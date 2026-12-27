@@ -30,8 +30,9 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.crypto.kdf import LABEL_CREDENTIAL_SIG, credential_key
 from tests.platform.hub.conftest import HubHarness, SignedClient
 from tests.platform.hub.device.support import Fleet, org_device_scene
-from tests.platform.hub.events.support import Scene
+from tests.platform.hub.events.support import Scene, stored_org
 from tests.platform.hub.orgs.support import Actor, World
+from tests.platform.hub.seeding import storing
 
 Json = dict[str, Any]
 CANARY = "CANARY-hub13-7f3c9a"
@@ -68,14 +69,14 @@ class Desk:
 
     def stranger_device(self) -> Actor:
         """An enrolled org device of another org (eligible for nobody of the scene)."""
-        return self.fleet.org_device(self.world.public_org())
+        return self.fleet.org_device(stored_org(self.world))
 
     def ck(self, user: Actor, epoch: int) -> bytes:
         """The user's CK of `epoch`, stored as an epoch at the hub on first use."""
         key = self.keys.get((user.id, epoch))
         if key is None:
             key = self.keys[(user.id, epoch)] = secrets.token_bytes(32)
-            with self.hub.pool.connection() as connection, connection.transaction():
+            with storing(self.hub.pool) as connection:
                 connection.execute(
                     "INSERT INTO hub.scope_epoch (scope, scope_id, epoch, created_at) VALUES ('cred', %s, %s, %s)",
                     (user.id, epoch, self.hub.clock()),

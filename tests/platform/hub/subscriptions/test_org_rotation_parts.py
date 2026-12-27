@@ -4,6 +4,7 @@ nothing the organization reads; its end switches the key and every record at onc
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import timedelta
 from typing import Any
 from uuid import UUID
@@ -23,6 +24,7 @@ from agent_platform.errors import NEXT_FOR_REASON
 from tests.platform.hub.agents.test_own_identity_areas import admin_agent
 from tests.platform.hub.credentials.test_device import PROGRAM_LOGIN
 from tests.platform.hub.github.support import Studio
+from tests.platform.hub.seeding import storing
 from tests.platform.hub.subscriptions import test_org_kas as kas
 from tests.platform.hub.subscriptions import test_org_owned as first_program
 from tests.platform.hub.subscriptions.test_org_owned import _key_epoch, _rotation_state
@@ -62,6 +64,25 @@ def _finish(studio: Studio, rotation: str, epoch: int = 2, *, by: Any = None, re
     wraps = [studio.wrap(caller, epoch, reader) for reader in readers]
     url = f"/v1/orgs/{studio.org}/credentials/rotations/{rotation}/finish"
     return caller.browser.post(url, json={"epoch": epoch, "wraps": wraps})
+
+
+def slowest_in_parts(
+    studio: Studio, epoch: int, records: list[Json], readers: list[Any], once: Callable[[Callable[[], None]], float]
+) -> tuple[float, float]:
+    """The rotation to `epoch` as the agent tool sends it with more than `orgowned.MAX_ROTATED` records, each request
+    measured on its own by `once`: the slowest part and the end (the timing tests of a full organization)."""
+    rotation = str(uuid7())
+
+    def part(given: list[Json]) -> None:
+        answer = _upload(studio, rotation, given, epoch)
+        assert (answer.status_code, answer.json()) == (200, {"records": len(given)}), answer.text
+
+    def end() -> None:
+        answer = _finish(studio, rotation, epoch, readers=readers)
+        assert (answer.status_code, answer.json()) == (200, {"epoch": epoch, "records": len(records)}), answer.text
+
+    parts = [records[at : at + orgowned.MAX_PART] for at in range(0, len(records), orgowned.MAX_PART)]
+    return max([once(lambda p=given: part(p)) for given in parts]), once(end)  # type: ignore[misc]
 
 
 def _uploaded(studio: Studio) -> int:
@@ -222,15 +243,16 @@ def test_the_rights_are_those_of_the_rotation_in_one_request(desk: Any) -> None:
     assert (_uploaded(studio), studio.org_epoch()) == (0, 1)
 
 
-def test_one_request_takes_222_records_and_names_the_way_for_more(desk: Any) -> None:
-    """The rotation in one request keeps its bound; beyond it the refusal says that the records come in parts."""
+def test_one_request_takes_100_records_and_names_the_way_for_more(desk: Any) -> None:
+    """The rotation in one request takes as many records as a part, since 222 took over 100 ms (M73); beyond them the
+    refusal says that the records come in parts."""
     studio = _studio(desk)
     readers = [studio.scene.device, studio.scene.other_device, studio.scene.admin]
-    assert orgowned.MAX_ROTATED == 222
+    assert orgowned.MAX_ROTATED == orgowned.MAX_PART == 100
     record = _again(studio, _created(studio))
     body = {"epoch": 2, "wraps": [studio.wrap(studio.scene.admin, 2, reader) for reader in readers]}
     url = f"/v1/orgs/{studio.org}/credentials/rotate"
-    for count in (223, 422):  # up to every record an organization can hold
+    for count in (101, 222, 422):  # up to every record an organization can hold
         more = studio.scene.admin.browser.post(url, json={**body, "records": [record] * count}, extensions=UNCHECKED)
         assert more.json() == {"error": "size_exceeded", "detail": {"reason": "rotation_in_parts"}}
     beyond = studio.scene.admin.browser.post(url, json={**body, "records": [{}] * 423}, extensions=UNCHECKED)
@@ -239,7 +261,7 @@ def test_one_request_takes_222_records_and_names_the_way_for_more(desk: Any) -> 
         {"error": "request_invalid", "detail": {"pointers": ["/records"]}},
     )
     assert studio.org_epoch() == 1
-    _refused(_key_epoch(studio, 2, readers, [record] * 222), 409, "version_conflict")  # judged, not counted out
+    _refused(_key_epoch(studio, 2, readers, [record] * 100), 409, "version_conflict")  # judged, not counted out
     assert _key_epoch(studio, 2, readers, [record]).json() == {"epoch": 2, "records": 1}
 
 
@@ -375,7 +397,7 @@ def test_the_job_and_a_request_never_wait_for_each_others_rows(desk: Any, owner:
         lock_owner(request, UUID(studio.org), ORG)
         # the rows a first part removes, held as its request holds them until its end
         request.execute("DELETE FROM hub.org_rotation_record WHERE org_id = %s AND kind = %s", (studio.org, FIRST))
-        with context.pool.connection() as waiting, waiting.transaction():
+        with storing(context.pool) as waiting:
             waiting.execute("SET LOCAL lock_timeout = '1s'")  # a job that waits fails here
             assert orgowned.prune_uploads(waiting, context.clock()) == 3
     assert {str(row[0]) for row in studio.rows("SELECT org_id FROM hub.org_rotation_record")} == {str(studio.org)}
