@@ -1382,8 +1382,9 @@ def test_a_model_choice_of_the_private_organization_beside_a_private_only_device
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """#2397 (V25): `PUT /v1/tasks/{task}/model` of a task of the private organization whose main session waits to start
-    on a device without `task.model` (`agent_hub.models.choice.replace_outdated`): the hub ends that start and places
-    its successor for the task's model (`load.decide` with `model`, `load.choose_reaching`, `load._reached`). With the
+    on a device without `task.model` (`agent_hub.models.choice.replace_outdated`): the hub ends that start and leaves
+    its successor for the scheduler's worker, which places it for the task's model right after the answer (ADR-2431,
+    `scheduler.reschedule`, `load.choose_reaching`, `load._reached`). With the
     switch on, the placement reads `PRIVATE_ORG_OF` and judges the serving and the private-only device - both run the
     model, the source does not - by the one rule at the volume bound of 180 candidates (`_judged`: once per request,
     exactly those two, an organization served); every successor lands on the serving device. Every one of `TRIES`

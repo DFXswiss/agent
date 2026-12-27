@@ -58,7 +58,8 @@ No request runs it, whether the switch `child_anywhere` is on or off (ADR-2431; 
 same, Review 2 of #2046 at 0420519e, finding 4): a request that would place a number of sessions -
 `PUT /v1/tasks/{task}/placement`, the attempts after a stored model credential (`agent_hub.sessions.model_retry`), the
 starts of `POST /v1/device/pr-watch` (`agent_hub.contexts.watch`) - and, since ADR-2431 decision 9 was amended, a
-request that creates one main session - `POST /v1/tasks` and a follow-up prompt (`agent_hub.tasks.service`) - creates
+request that creates one main session - `POST /v1/tasks`, a follow-up prompt (`agent_hub.tasks.service`) and
+`PUT /v1/tasks/{task}/model` that ends a waiting start (`agent_hub.models.choice.replace_outdated`) - creates
 them waiting (`core.AFTER_ANSWER`) or leaves the waiting ones as they are and records the signal `core.WAITING_SIGNAL`
 of their workgroup (`core.after_answer`); after its commit the subscriber queues this function for that workgroup on the
 scheduler's worker (`agent_hub.scheduler.signals.on_waiting`, which hands it to `on_workgroup`), which places them right

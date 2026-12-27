@@ -1059,9 +1059,10 @@ def start_hub(
         _LIVE_IMAGES.pop()
 
 
-PLACING_ROUTES = re.compile(r"/v1/tasks(/[^/]+/prompts)?")
-"""The paths of `POST /v1/tasks` and `POST /v1/tasks/{task}/prompts`: each leaves the main session it creates for the
-scheduler's worker right after its answer (ADR-2431 decision 9 as amended, `agent_hub.scheduler.core.AFTER_ANSWER`)."""
+PLACING_ROUTES = re.compile(r"POST /v1/tasks(/[^/]+/prompts)?|PUT /v1/tasks/[^/]+/model")
+"""`POST /v1/tasks`, `POST /v1/tasks/{task}/prompts` and `PUT /v1/tasks/{task}/model`: each leaves the main session it
+creates for the scheduler's worker right after its answer (ADR-2431 decision 9 as amended,
+`agent_hub.scheduler.core.AFTER_ANSWER`)."""
 
 
 def placed_after_the_answer(response: httpx.Response) -> None:
@@ -1070,11 +1071,11 @@ def placed_after_the_answer(response: httpx.Response) -> None:
     returned, as `inline_decisions` does for the access worker. The worker runs on its own thread as in production, and
     its statements count under `signal scheduler`, never under the route. Not while a test holds the worker
     (`tests/platform/hub/scheduler_hold.SCHEDULER_HELD`). Only these routes: each takes the global audit lock itself,
-    so a test that holds that lock calls neither, and the wait never meets a placement that waits for the test."""
+    so a test that holds that lock calls none, and the wait never meets a placement that waits for the test."""
     from agent_hub.scheduler import signals as scheduler_signals  # noqa: PLC0415 - imported with the app's areas
 
     request = response.request
-    if request.method == "POST" and PLACING_ROUTES.fullmatch(request.url.path) and not SCHEDULER_HELD.is_set():
+    if PLACING_ROUTES.fullmatch(f"{request.method} {request.url.path}") and not SCHEDULER_HELD.is_set():
         scheduler_signals.wait()
 
 

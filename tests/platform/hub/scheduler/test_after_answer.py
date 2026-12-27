@@ -18,10 +18,12 @@ and the scheduler's worker places them right after the answer, by the rule of `s
   that reached the session before the worker decided, each author once - while a new task notifies nobody, and the
   job `scheduler.reschedule` places a session whose worker never ran (the hub process ended between the answer and
   it).
+- `PUT /v1/tasks/{task}/model` that ends a start on a device without `task.model` creates its successor waiting and
+  answers; the worker places it for the task's model right after the answer, the job when the worker never ran.
 
 While the worker is held (`held`) the answer and the database show the state before the placement; once it ran, the
 sessions are where the in-request path put them, with the same `session.start` hints, and a placement that fails
-shows its reason as before. Outside `held` the test client waits for the worker after the two routes above
+shows its reason as before. Outside `held` the test client waits for the worker after the routes of `PLACING_ROUTES`
 (`tests/platform/hub/conftest.placed_after_the_answer`, `tests/platform/hub/scheduler_hold.py`). The starts of
 `POST /v1/device/pr-watch` are tested in `tests/platform/hub/contexts/test_pr_watch.py`."""
 
@@ -1035,6 +1037,87 @@ def test_a_main_session_whose_worker_never_ran_is_placed_by_the_job(desk: Desk, 
     assert device_of(desk, follow_up) is not None
     assert {hint["session_id"] for hint in hints(published, kind="session.start")} == {session, follow_up}
     assert desk.task(created)["state"] == "starting"
+    assert desk.task(task)["state"] == "starting"
+
+
+CHOSEN = "claude-opus-4-8"
+"""The model the owner chooses for a task whose start waits on a device without `task.model`."""
+
+
+def outdated_start(desk: Desk, *, capable: bool = True) -> tuple[str, str]:
+    """A task and its main session, placed on the scene's other device, which has not announced `task.model`, its
+    start not seen; the scene's device runs a chosen model (`capable`) or does not either."""
+    current, old = desk.scene.device, desk.scene.other_device
+    desk.execute("UPDATE hub.device SET features = '{}' WHERE id = ANY(%s::uuid[])", [current.id, old.id])
+    if capable:
+        desk.execute("UPDATE hub.device SET features = '{task.model}' WHERE id = %s", current.id)
+    desk.online(old, load=(1, 1))
+    desk.online(current, load=(90, 20))
+    task, session = desk.started()
+    assert device_of(desk, session) == old.id
+    return task, session
+
+
+def choose_model(desk: Desk, task: str) -> None:
+    response = desk.scene.writer.browser.put(f"/v1/tasks/{task}/model", json={"model_id": CHOSEN})
+    assert response.status_code == 200, response.text
+
+
+def successor_of(desk: Desk, task: str, ended_start: str) -> tuple[str, str | None]:
+    """The one successor of the start the model choice ended, and its device."""
+    first, second = mains(desk, task)
+    assert (first[0], first[1]) == (ended_start, "failed")
+    assert (second[1], second[3]) == ("requested", "model_outdated")
+    return second[0], second[2]
+
+
+def test_a_model_choice_leaves_the_successor_for_the_worker(
+    desk: Desk, published: MemoryPublisher, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The request ends the start on the device without `task.model` and creates its successor waiting, the task
+    `scheduling` without a reason ("queued"); it decides no placement (`load.decide` never runs). The worker places the
+    successor on the device that runs the model, with one `session.start`."""
+    task, session = outdated_start(desk)
+    published.clear()
+
+    def decided(*_args: Any, **_options: Any) -> Any:
+        raise AssertionError("the request decides no placement")
+
+    with held():
+        with monkeypatch.context() as request:
+            request.setattr(load, "decide", decided)
+            choose_model(desk, task)
+        successor, device = successor_of(desk, task, session)
+        assert device is None
+        assert (desk.task(task)["state"], desk.task(task)["state_reason"]) == ("scheduling", None)
+        assert hints(published, kind="session.start") == []
+    assert successor_of(desk, task, session) == (successor, desk.scene.device.id)
+    assert [hint["session_id"] for hint in hints(published, kind="session.start")] == [successor]
+    assert desk.task(task)["state"] == "starting"
+
+
+def test_a_model_choice_without_a_device_that_runs_it_shows_the_reason(desk: Desk) -> None:
+    """The failure stays visible: no device runs the model, so the worker leaves the successor waiting and the task
+    shows `device_outdated`, as the request did."""
+    task, session = outdated_start(desk, capable=False)
+    with held():
+        choose_model(desk, task)
+        assert (desk.task(task)["state"], desk.task(task)["state_reason"]) == ("scheduling", None)
+    assert (desk.task(task)["state"], desk.task(task)["state_reason"]) == ("scheduling", "device_outdated")
+    assert successor_of(desk, task, session)[1] is None
+
+
+def test_the_successor_of_a_model_choice_whose_worker_never_ran_is_placed_by_the_job(desk: Desk) -> None:
+    """The hub process ends between the answer and the worker: the successor waits, and the job places it."""
+    task, session = outdated_start(desk)
+    with pytest.MonkeyPatch.context() as lost:
+        lost.setattr(scheduler_signals, "_queue", lambda *_args: None)  # nothing reaches the worker any more
+        choose_model(desk, task)
+        scheduler_signals.wait()
+        assert successor_of(desk, task, session)[1] is None
+    assert jobs.sweep(desk.hub.app.state.hub) >= 1
+    scheduler_signals.wait()
+    assert successor_of(desk, task, session)[1] == desk.scene.device.id
     assert desk.task(task)["state"] == "starting"
 
 

@@ -6,6 +6,7 @@ It amends [ADR-079](079-no-approval-as-precondition.md) section 4 (the attempts 
 Of ADR-608 it changes how many tasks one report starts: at most one of the tasks a start is allowed for (five until #2638, two until #3005), the others with the device's next reports; a task a start is refused for takes no place (decision 7).
 Of ADR-079 section 4 it changes the rule that every attempt is created in the transaction that stores the credential: that transaction creates at most two (five until #3004), the scheduler's worker creates the others right after the answer, and the job `scheduler.reschedule` creates within 15 s every one the worker did not, from the write's durable mark (decision 8).
 Since its amendment of 2026-12-25 (#2763) `POST /v1/tasks` and a follow-up prompt that creates a main session place theirs after the answer as well (decision 9).
+Since 2026-12-27 (#3345) the same holds for `PUT /v1/tasks/{task}/model` that ends a waiting start (decision 9).
 
 - [KONZEPT](../KONZEPT.md): [E-87](../KONZEPT.md#e-87), [E-05](../KONZEPT.md#e-05)
 - Deviates from DESIGN.md: no
@@ -101,6 +102,8 @@ Since its amendment of 2026-12-25 (#2763) `POST /v1/tasks` and a follow-up promp
    That is the prompt that created it (a follow-up after the end of a session, or the first prompt of a captured task, which has no main session before it) and every later prompt that reached it before the worker decided, whose request found no waiting reason yet.
    The prompt of a new task (`POST /v1/tasks`) notifies nobody, as before (follow-up of #2763 after its Review 2).
    When the hub process ends between the answer and the worker, the waiting session is the durable mark: the job `scheduler.reschedule` places it within 15 s.
+   `PUT /v1/tasks/{task}/model` that ends a start on a device without `task.model` creates the successor waiting the same way (`models.choice.replace_outdated`, amended 2026-12-27, #3345; [ADR-641](641-choose-the-model-of-every-task.md) section 2).
+   Its placement in the request made single calls take more than 100 ms ([V25](../hub-call-inventory/V25.md)); the worker reads the chosen model from the task (`load.task_model`).
    A device's report of one transition keeps placing the one session it creates in its request, unchanged.
    A route whose sessions are counted by its input or by the stored data places none.
    A job keeps its own placements (`autofix.wake`, `openpulls.start_main`, the coordinator's wake), since it answers no request.

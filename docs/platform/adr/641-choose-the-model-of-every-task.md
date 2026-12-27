@@ -272,7 +272,9 @@ The owner ordered the fix: one outdated device must not block the choice for eve
   model) and no failure the platform answers with an automatic attempt (`agent_hub.sessions.recovery`).
   Its successor
   (`agent_hub.sessions.failover.successor`: a new session ID with the undelivered prompts) is placed for the model - on
-  a device that runs it, else it waits `device_outdated` (`agent_hub.models.choice.replace_outdated`); when nothing is
+  a device that runs it, else it waits `device_outdated` (`agent_hub.models.choice.replace_outdated`), by the
+  scheduler's worker right after the answer, until then the task is `scheduling` without a reason
+  ([ADR-2431](2431-multi-session-routes-place-after-the-answer.md) decision 9); when nothing is
   carried over and a person interrupted the waiting start, none follows and the task continues with the
   next prompt; a start without a prompt (`start: true`) that nobody interrupted gets its successor as well, and so does an
   interrupted start that holds a waiting instruction.

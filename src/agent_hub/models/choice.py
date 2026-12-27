@@ -8,8 +8,8 @@
   for a task pinned to a combination only a model of it (ADR-1027, `agent_hub.agents.pinning.check_model`,
   `409 combination_fixed`), the audit row `task.model {model_id}` (none for an unchanged value), for a chosen model
   every main session placed on a device without `task.model` whose start the hub has not seen begin ended and
-  continued by a successor placed for the model, and every such subagent ended without a successor
-  (`replace_outdated`),
+  continued by a successor, which the scheduler's worker places for the model right after the answer (ADR-2431), and
+  every such subagent ended without a successor (`replace_outdated`),
   the `task` frame and the hint `reconcile {}` to the devices of the task's live sessions (the new model serves the
   task's next session and its subagents that have no binding yet; a bound session keeps its model, ADR-791). The
   pattern of `PUT /v1/tasks/{task}/github-identity` (`agent_hub.github.routes.set_task_identity`).
@@ -88,7 +88,7 @@ from agent_hub.errors import HubError
 from agent_hub.log.platform import PlatformState
 from agent_hub.models import access, limits, quotas
 from agent_hub.models.allowed import check_task as check
-from agent_hub.scheduler import load
+from agent_hub.scheduler.core import AFTER_ANSWER, after_answer
 from agent_hub.sessions import failover, rows, transitions
 from agent_hub.sessions.derive import FAILED, MODEL_OUTDATED
 from agent_hub.sessions.effects import Effects
@@ -98,7 +98,6 @@ from agent_hub.subscriptions.accounts import duplicate_owners
 from agent_hub.subscriptions.shared import released_in
 from agent_hub.subscriptions.store import reading_of
 from agent_hub.tasks.service import task_for_write
-from agent_hub.usage import binding
 
 Connection = psycopg.Connection[Any]
 LOG = logging.getLogger("agent_hub.models.choice")
@@ -191,8 +190,10 @@ def replace_outdated(connection: Connection, task: TaskRow, now: datetime, *, ef
     the first prompt it takes, else for the person the ended start was for; when the ended start itself continued an
     earlier session - the successor of a session lost with its device, or an attempt of such a chain, `failover_of`
     set - it takes over that start's marks and continues the earlier session, so its device hands the interrupted
-    instruction over and restores from the checkpoint pinned for it) is placed by the scheduler for the task's
-    model (`load.decide` with `model`): on a device that runs it, else it waits `device_outdated`. The session ID
+    instruction over and restores from the checkpoint pinned for it) is created waiting without a device, its task
+    `scheduling` without a reason (`scheduler.core.AFTER_ANSWER`, ADR-2431): the request decides no placement, and the
+    scheduler's worker places it right after the answer for the task's model (`agent_hub.scheduler.reschedule`): on a
+    device that runs it, else it waits `device_outdated`. The session ID
     never goes to a second device. The device may already have begun the start it was sent (`session.start`) before
     the hub sees it leave `requested`: that start may still run there briefly on the access default until the device
     reconciles; its later reports are refused (the session ended). A session that started keeps running on the model
@@ -229,23 +230,13 @@ def replace_outdated(connection: Connection, task: TaskRow, now: datetime, *, ef
         )
         effects.hint(device, "reconcile", {})
         LOG.warning("session_taken_back session_id=%s device_id=%s reason=task_model", session_id, device)
-        decision = load.decide(
-            connection,
-            task.wg_id,
-            now,
-            binding.online_window(),
-            pin=load.task_pin(connection, task.id),
-            owner=task.owner_id,
-            task=task.id,
-            model=True,
-        )
         found = failover.successor(
             connection,
             task,
             session_id,
             was=WAS,
             triggered_by=triggered_by,
-            decision=decision,
+            decision=AFTER_ANSWER,
             now=now,
             effects=effects,
             reason=TAKEN_BACK,
@@ -255,6 +246,8 @@ def replace_outdated(connection: Connection, task: TaskRow, now: datetime, *, ef
         )
         if found is None:  # an interrupted start that takes no prompt: nothing follows until the next prompt
             refresh_task(connection, task, now, HUB, effects)
+        else:
+            after_answer(effects, task.wg_id)
 
 
 def _entry(kind: str, *, available: bool, reason: str | None = None, until: datetime | None = None) -> dict[str, Any]:
