@@ -54,8 +54,8 @@ def _start(connection: store.Connection, org_id: UUID, repo_id: UUID, day: date,
                 plan.plan_run(connection, outcome.started.run_id, now)
             return not outcome.started.joined  # one somebody started by hand this moment: the night waits for it
         reason = outcome.reason
-        if late and reason == plan.NOT_READ:
-            return plan.unread(connection, org_id, repo_id, day, now)
+        if late and reason == plan.NOT_READ and plan.unread(connection, org_id, repo_id, day, now):
+            return True
     LOG.info("measuring: the night's run of repository %s waits: %s", repo_id, reason)
     return False
 

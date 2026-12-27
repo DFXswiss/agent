@@ -90,12 +90,9 @@ function CapacityDetails({ hub, diskBar }: { readonly hub: HubDevice; readonly d
   return (
     <ul className="flex flex-wrap gap-x-4 text-sm text-gray-700" data-testid="devices.item.details">
       {details.map(([field, value]) => {
-        const text =
-          (field === 'sessions_per_vm' || field === 'vms_max') && value === 0
-            ? t(`devices.detail.${field}.none`)
-            : t(`devices.detail.${field}`, {
-                value: field.endsWith('_mib') ? gib.format(value / 1024) : String(value),
-              });
+        const text = t(`devices.detail.${field}`, {
+          value: field.endsWith('_mib') ? gib.format(value / 1024) : String(value),
+        });
         return (
           <li key={field} data-detail={field}>
             {text}
