@@ -268,6 +268,8 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             # the revision of a freeze, moved by every change (ADR-2363 point 5, migration
             # 20261223215905_merge_freeze_revision)
             ("merge_freeze_revision",),
+            # the links of the open merge obligations (ADR-1191, migration 20261226171500_merge_obligation_open)
+            ("merge_obligation_open",),
             # the kept state of a pull request of a milestone (ADR-1049 section 3, migration
             # 20261226105659_milestone_pr_state)
             ("milestone_pr_state",),
@@ -693,6 +695,7 @@ def test_public_has_no_rights(migrated_db: HubDatabase, owner: psycopg.Connectio
         "milestone_pr_state_new",
         "session_parent_device",  # ADR-1191, migration 20261224133000_session_parent_device_kept
         "session_children_device",
+        "merge_obligation_open",  # migration 20261226171500_merge_obligation_open
         "pr_link_auto_merge_pull",  # migration 20261222193551_pr_link_auto_merge_pull
         "topic_type_list_version",  # migration 20261223132236_topic_type_list_version
     )

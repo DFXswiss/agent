@@ -252,7 +252,7 @@ RULES: tuple[TableRule, ...] = (
     TableRule("support_person", ALL_ROWS),
     TableRule("support_release", ORG_ROWS),
     TableRule("support_access", WG_ROWS),
-    # the first accesses still to be told (migration 20261226171500_support_access_due): the job tells the restored ones
+    # the first accesses still to be told (migration 20261227101518_support_access_due): the job tells the restored ones
     TableRule("support_access_due", ORG_ROWS),
     TableRule("scope_epoch", SCOPE_ROWS),
     TableRule("key_wrap", SCOPE_ROWS),
@@ -872,6 +872,10 @@ EXCLUDED: Mapping[str, str] = {
         "the current row of subscription_address per record and organization (migration"
         " 20261224090137_subscription_address_head), derived: the insert trigger of subscription_address fills it"
         " again from the restored rows"
+    ),
+    "merge_obligation_open": (
+        "the links of the open rows of merge_obligation (migration 20261226171500_merge_obligation_open), derived: the"
+        " insert triggers of merge_obligation and merge_obligation_step fill it again from the restored rows"
     ),
     "subscription_usage_hour": (
         "the sums of subscription_usage per UTC hour (migration 20261225031248_subscription_usage_hour), derived: the"

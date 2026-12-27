@@ -646,7 +646,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "support_access_due": (
             "retention",
             "the first accesses still to be told: the job support.tell_access removes a row with its last notification,"
-            " within seconds (ADR-096 section 5, 20261226171500_support_access_due)",
+            " within seconds (ADR-096 section 5, 20261227101518_support_access_due)",
         ),
         "scope_epoch": ("entity", "one per key epoch of a scope"),
         "key_wrap": ("entity", "one per wrapped key of a member and epoch"),
@@ -781,6 +781,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "record",
             "one per change of a merge obligation: new review facts, the instruction, the fix, the close; a few per"
             " obligation, kept by decision (E-66, ADR-1153), append-only",
+        ),
+        "merge_obligation_open": (
+            "latest",
+            "one per link of an open merge obligation, removed when it is met; kept by the insert triggers of"
+            " merge_obligation and merge_obligation_step (ADR-1191, 20261226171500_merge_obligation_open)",
         ),
         "merge_review": (
             "record",
