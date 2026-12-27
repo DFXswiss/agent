@@ -248,6 +248,7 @@ view says so instead of offering the button (decisions/KOR-48.md).
 
 **Optional tests**: the instruction asks for the repository's tests with `test.run` ([Idee 27](../KONZEPT.md#k-idee-27),
 KOR-43) on the resolved workspace before the merge commit, when the repository has tests.
+Changed by [ADR-1088](1088-the-hub-orders-the-fix-of-a-conflict-as-priority-1.md) (amendment of 2026-12-27): the merge commit is pushed first, and the targeted tests run after the push.
 
 Identity and attribution follow ADR-078 for every one of these operations (`github_identity`, author, committer,
 co-authors, signature – the signature covers both parent lines).

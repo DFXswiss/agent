@@ -1564,6 +1564,32 @@ def test_the_conflict_job_with_the_hub_s_list() -> None:
     assert "the hub's read" not in plain
 
 
+@pytest.mark.parametrize(
+    "values",
+    [
+        {},
+        {"paths": ("src/a.py",), "overlap": 1},
+        {"paths": (), "overlap": 0},
+        {"reason": machine.MERGE_UNKNOWN},
+    ],
+    ids=["plain", "listed", "clean", "unknown"],
+)
+def test_every_conflict_job_merges_at_once_and_tests_after_the_push(values: dict[str, object]) -> None:
+    """ADR-1088, amendment of 2026-12-27: the session merges itself, a workspace with other work goes to a new subagent,
+    and the merge is pushed before any test."""
+    job = texts.text(_order("conflict", **values), REPO, 7)
+    assert job.count(texts.MERGE_SELF) == 1
+    assert "never leave the merge to a subagent whose turn still runs" in job
+    assert job.count(texts.DIRTY) == 1
+    assert "neither wait nor discard anything" in job
+    assert "start a new subagent (subagent.request) at once, whose empty workspace" in job
+    assert "which never merges, closes or force-pushes the pull request" in job
+    assert "a subagent started for this merge reports the pushed SHA to the session that started it" in job
+    assert job.count("the targeted tests") == job.count(texts.PUSH_FIRST) == 1
+    assert "before any test: the base moves while a test run waits" in job
+    assert job.index("push to the same branch") < job.index("Run the targeted tests")
+
+
 def test_the_round_after_the_limit_asks_the_person() -> None:
     state = replace(step(facts(turn_ended=False), State()), rounds=machine.ROUNDS)
     asked = step(facts(review1=Review(machine.DEFECTS, 9, NOW)), state)
