@@ -764,18 +764,30 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
   // the task page's head (the DFX Work design)
   '?tab=pulls': ['src/ui/screens/home/PullLine.tsx', 'src/ui/screens/task/TaskHeadLine.tsx'],
   // the tab "Browser" of a session, the one place of the live picture and the record: the cards of the browser in the two
-  // looks of the conversation, and a question that waits for a sign-in, which mostly stands in that browser (ADR-106)
-  '?tab=browser': ['src/ui/browser/ClaudeState.tsx', 'src/ui/browser/StateCard.tsx', 'src/ui/screens/home/Actions.tsx'],
+  // looks of the conversation, a question that waits for a sign-in, which mostly stands in that browser (ADR-106), and
+  // the way back of the full record
+  '?tab=browser': [
+    'src/ui/browser/ClaudeState.tsx',
+    'src/ui/browser/StateCard.tsx',
+    'src/ui/screens/home/Actions.tsx',
+    'src/ui/screens/task/BrowserRecordScreen.tsx',
+  ],
   // the task's tab "Details": the rows of the task lists
   '?tab=details': [
     'src/ui/screens/tasks/TableView.tsx',
     'src/ui/screens/tasks/TaskCardTable.tsx',
     'src/ui/screens/tasks/TaskItem.tsx',
   ],
-  // the charges total of a task (`charges.ts`) in the card "Activity" of the tab "Details"
-  '?tab=charges': ['src/ui/task-tabs/details/charges.ts'],
-  // the drill-down of the cost monitoring: person -> tasks -> the task's consumption (ADR-1010 section 7)
-  '?tab=consumption': ['src/ui/screens/costs/parts.tsx', 'src/ui/task-tabs/details/DetailsTab.tsx'],
+  // the charges total of a task (`charges.ts`) in the card "Activity" of the tab "Details", and the way back of
+  // the full lists of the charges
+  '?tab=charges': ['src/ui/task-tabs/details/charges.ts', 'src/ui/screens/task/ChargesScreen.tsx'],
+  // the drill-down of the cost monitoring: person -> tasks -> the task's consumption (ADR-1010 section 7), and the
+  // way back of the full lists of the consumption
+  '?tab=consumption': [
+    'src/ui/screens/costs/parts.tsx',
+    'src/ui/task-tabs/details/DetailsTab.tsx',
+    'src/ui/screens/task/ConsumptionScreen.tsx',
+  ],
   // the tab "Sessions" of a task (the start tree of that task) leads to the one of the organization (ADR-715)
   '/o/:org/starts': ['src/ui/task-tabs/sessions/SessionsTab.tsx'],
   // the page "Monitors" (ADR-940 P4): the link "All monitors" of a task's monitor block, and the way back of its full
@@ -929,9 +941,10 @@ const SUB_PAGES: Readonly<
     landing: '/o/:org/t/:task',
     module: 'src/ui/screens/task/glance/GlancePullsScreen.tsx',
   },
-  // the action record of a session's browser: the tab "Browser" of the session shows the newest ten
+  // the action record of a session's browser: the tab "Browser" of the session shows the newest ten; its address lies
+  // below the task of the session, its way back leads to that tab
   '/o/:org/t/:task/sessions/:session/record': {
-    landing: '/o/:org/s/:session',
+    landing: '/o/:org/t/:task',
     module: 'src/ui/screens/task/BrowserRecordScreen.tsx',
   },
   // the people of a task: the tab "People" shows the first ten

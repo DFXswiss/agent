@@ -14,7 +14,7 @@ function world(seqs: readonly number[], next: number | null) {
     client: {
       request: async (_method: string, target: string) => {
         targets.push(target);
-        return { events: seqs.map((seq) => ({ scope_seq: seq })), next_before: next };
+        return { events: seqs.map((seq) => ({ scope_seq: seq, received_at: null, event: {} })), next_before: next };
       },
     },
     read: async (_org: string, _scope: string, items: readonly StoredEvent[]) =>

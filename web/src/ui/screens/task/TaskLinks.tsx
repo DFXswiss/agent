@@ -447,30 +447,32 @@ export function TaskLinks({ row, writer }: { readonly row: TaskRow; readonly wri
           {t('ticketing.links.empty')}
         </p>
       )}
-      {links.length > 0 && (
-        <Preview
-          total={read!.total}
-          more={read!.next !== null}
-          allTo={`/o/${encodeURIComponent(row.org_id)}/t/${encodeURIComponent(taskId)}/links`}
-          testId="task.links.overview"
-        >
-          <OverviewList
-            label={t('ticketing.links.heading')}
-            items={links.map((link): LinkItem => ({
-              link,
-              org: row.org_id,
-              writer,
-              removing,
-              onRemove: (item) => void remove(item),
-            }))}
-            getKey={linkKey}
-            Row={LinkRow}
-            rowAttributes={linkAttributes}
-            framed={false}
-            testId="task.links.list"
-          />
-        </Preview>
-      )}
+      <section aria-labelledby={`${id}-heading`}>
+        {links.length > 0 && (
+          <Preview
+            total={read!.total}
+            more={read!.next !== null}
+            allTo={`/o/${encodeURIComponent(row.org_id)}/t/${encodeURIComponent(taskId)}/links`}
+            testId="task.links.overview"
+          >
+            <OverviewList
+              label={t('ticketing.links.heading')}
+              items={links.map((link): LinkItem => ({
+                link,
+                org: row.org_id,
+                writer,
+                removing,
+                onRemove: (item) => void remove(item),
+              }))}
+              getKey={linkKey}
+              Row={LinkRow}
+              rowAttributes={linkAttributes}
+              framed={false}
+              testId="task.links.list"
+            />
+          </Preview>
+        )}
+      </section>
       {code !== null && (
         <p className="text-sm text-red-800" role="alert" data-testid="task.links.remove-error" data-code={code}>
           {t('ticketing.links.remove-failed', { reason: error(code).title })}

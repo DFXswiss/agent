@@ -72,7 +72,7 @@ describe('the full list of the operations of a task', () => {
     });
     show(t);
     await waitFor(() => expect(items()[0]).toHaveAttribute('data-operation', 'op-101'));
-    expect(screen.getByTestId('task.operations.page.title')).toHaveTextContent('Operations of #7 Own task');
+    expect(screen.getByTestId('task.operations.page.title')).toHaveTextContent('Operations of Own task');
     expect(screen.getByTestId('task.operations.page.rows')).toHaveAttribute('data-total', '100');
     toEnd('task.operations.page.rows');
     readOn('task.operations.page.rows');

@@ -54,7 +54,7 @@ describe('the full list of the charges of a task per session', () => {
     });
     showSessions(t);
     expect(await screen.findByText(/Session s0000000/)).toBeVisible();
-    expect(screen.getByTestId('task.charges.page.title')).toHaveTextContent('Charges per session of #7 Own task');
+    expect(screen.getByTestId('task.charges.page.title')).toHaveTextContent('Charges per session of Own task');
     expect(screen.getByTestId('task.charges.page.back')).toHaveAttribute('href', `/o/${t.org}/t/${TASK}?tab=charges`);
     toEnd('task.charges.page.rows');
     readOn('task.charges.page.rows');
@@ -63,9 +63,9 @@ describe('the full list of the charges of a task per session', () => {
     fireEvent.click(within(failed).getByTestId('task.charges.page.more-failed.retry'));
     await waitFor(() => expect(screen.queryByTestId('task.charges.page.more-failed')).toBeNull());
     expect(t.client.of(CHARGES).map((call) => call.target.split('?')[1])).toEqual([
-      'limit=100',
-      'before=c1&limit=100',
-      'before=c1&limit=100',
+      'people=10&limit=100',
+      'people=10&before=c1&limit=100',
+      'people=10&before=c1&limit=100',
     ]);
   });
 
@@ -110,7 +110,7 @@ describe('the charges of a task per person', () => {
     expect(all).toHaveTextContent('12');
     expect(all).toHaveAttribute('href', `/o/${t.org}/t/${TASK}/charges/people`);
     expect(screen.queryByTestId('charges.sessions.overview.show-all')).toBeNull();
-    expect(t.client.of(CHARGES).map((call) => call.target.split('?')[1])).toEqual(['limit=10']);
+    expect(t.client.of(CHARGES).map((call) => call.target.split('?')[1])).toEqual(['people=10&limit=10']);
   });
 
   it('names the number of the sessions in the link to all of them', async () => {
@@ -134,6 +134,11 @@ describe('the charges of a task per person', () => {
     showPeople(t);
     await screen.findByTestId('task.charges.people.page.rows');
     fireEvent.change(screen.getByRole('searchbox', { name: 'Search people' }), { target: { value: 'not attr' } });
+    // no loaded person matches: the end of the list is in view and asks for the next page
+    await waitFor(() => {
+      if (t.client.of(PEOPLE).length < 2) readOn('task.charges.people.page.rows');
+      expect(t.client.of(PEOPLE)).toHaveLength(2);
+    });
     await waitFor(() =>
       expect(screen.getByTestId('task.charges.people.page.rows').querySelectorAll('[data-user]')).toHaveLength(1),
     );

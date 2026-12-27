@@ -21,6 +21,7 @@ import {
   TOPIC as WORK_TOPIC,
 } from '../core/work/fixtures';
 import { taskRow, type TaskWorld } from '../core/tasks/world';
+import { readOn } from './reach';
 import {
   defs,
   entry,
@@ -421,9 +422,15 @@ describe('the history tab', () => {
     fireEvent.change(screen.getByRole('searchbox', { name: 'Search the history' }), {
       target: { value: 'not recorded' },
     });
+    // no loaded entry matches: the end of the list is in view and asks for one page after the other
+    const pages = () => t.client.of(PATH).map((call) => new URLSearchParams(call.target.split('?')[1]).get('before'));
+    for (const page of ['100', '200'])
+      await waitFor(() => {
+        if (!pages().includes(page)) readOn('task.history.page.rows');
+        expect(pages()).toContain(page);
+      });
     await waitFor(() => expect(what()).toEqual(['Urgency: not recorded → Low']));
-    const pages = t.client.of(PATH).map((call) => new URLSearchParams(call.target.split('?')[1]).get('before'));
-    expect(pages).toEqual([null, '100', '200']);
+    expect(pages()).toEqual([null, '100', '200']);
   });
 
   it('drops a reading that answers after the task moved to another workgroup', async () => {

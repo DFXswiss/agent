@@ -289,7 +289,13 @@ function ListingView({ listing, all }: { readonly listing: Listing; readonly all
           {t(`operations.listing.empty.${listing.kind}`)}
         </p>
       ) : (
-        <Overview total={null} more={listing.entries.length > OVERVIEW_LIMIT} allTo={all} testId="operation.listing">
+        <Overview
+          total={null}
+          more={listing.entries.length > OVERVIEW_LIMIT}
+          allTo={all}
+          testId="operation.listing"
+          inner
+        >
           <OverviewList<ListEntry>
             items={listing.entries}
             getKey={entryKey}
@@ -337,7 +343,7 @@ function IssueView({ issue, all }: { readonly issue: IssueContent; readonly all:
         {t('operations.issue.comments', { shown: issue.comments.length, total: issue.commentsTotal ?? '?' })}
       </p>
       {issue.comments.length > 0 && (
-        <Overview total={null} more={issue.comments.length > OVERVIEW_LIMIT} allTo={all} testId="operation.issue">
+        <Overview total={null} more={issue.comments.length > OVERVIEW_LIMIT} allTo={all} testId="operation.issue" inner>
           <OverviewList<IssueComment>
             items={issue.comments}
             getKey={commentKey}

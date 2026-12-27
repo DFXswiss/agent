@@ -17,11 +17,7 @@ import { readOn } from './reach';
 
 async function chat() {
   const t = await taskWorld();
-  act(() => {
-    putTasks(t.store, [taskRow(t, {}) as TaskRow]);
-    // the session of the items: a run of its files links to the list page of the session
-    putSession(t.store, sessionRow(t, { session_id: MAIN, task_id: TASK }) as SessionRow, [], Date.now());
-  });
+  act(() => putTasks(t.store, [taskRow(t, {}) as TaskRow]));
   mount(t, [{ path: '/o/:org/t', element: <ChatTab taskId={TASK} orgId={t.org} /> }], `/o/${t.org}/t`);
   return t;
 }
@@ -61,6 +57,8 @@ describe('file groups', () => {
     const toggle = screen.getByTestId('chat.files.toggle');
     expect(toggle).toHaveAttribute('aria-expanded', 'false');
     expect(toggle).not.toHaveAttribute('aria-controls');
+    // the session of the files is read: their list page lies below it
+    act(() => putSession(t.store, sessionRow(t, { session_id: MAIN, task_id: TASK }) as SessionRow, [], Date.now()));
     fireEvent.click(toggle);
     expect(toggle).toHaveAttribute('aria-expanded', 'true');
     expect(toggle).toHaveTextContent('Hide files');

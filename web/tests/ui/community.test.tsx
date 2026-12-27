@@ -748,6 +748,7 @@ describe('muted users', () => {
     await screen.findAllByTestId('community.mutes.item');
     expect(w.spies.mutes).toHaveBeenLastCalledWith(100, null);
     toEnd('community.mutes.page.rows');
+    readOn('community.mutes.page.rows');
     await waitFor(() => expect(w.spies.mutes).toHaveBeenLastCalledWith(100, 'b1'));
     w.spies.setMuted.mockRejectedValueOnce(new HubError('unavailable', 503));
     fireEvent.click(screen.getAllByTestId('community.mutes.unmute')[0]!);

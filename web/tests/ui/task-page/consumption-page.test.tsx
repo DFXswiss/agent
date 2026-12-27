@@ -77,7 +77,7 @@ describe('the full list of the sessions of a task with their consumption', () =>
     });
     show(t, 'sessions');
     expect((await screen.findAllByTestId('consumption.session'))[0]).toHaveTextContent('Subagent (level 1) s0000000');
-    expect(screen.getByTestId(`${PAGE}.title`)).toHaveTextContent('Consumption per session of #7 Own task');
+    expect(screen.getByTestId(`${PAGE}.title`)).toHaveTextContent('Consumption per session of Own task');
     expect(screen.getByTestId(`${PAGE}.back`)).toHaveAttribute('href', `/o/${t.org}/t/${TASK}?tab=consumption`);
     toEnd(`${PAGE}.rows`);
     readOn(`${PAGE}.rows`);

@@ -11,7 +11,7 @@ import { TaskScreen } from '../../src/ui/screens/task/TaskScreen';
 import { tab } from '../../src/ui/task-tabs/participants';
 import { taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
 import { mount, TASK, verified } from './chat-world';
-import { toEnd } from './reach';
+import { readOn, toEnd } from './reach';
 
 const BOB = '0190f000-0000-7000-8000-0000000000b0';
 const starters = (count: number, from = 0) =>
@@ -94,6 +94,7 @@ describe('the list page of the people', () => {
     mount(t, [{ path: '/o/:org/t/:task/people', element: <PeopleScreen /> }], `/o/${t.org}/t/${TASK}/people`);
     await screen.findAllByTestId('task.people.row');
     toEnd('task.people.page.rows');
+    readOn('task.people.page.rows');
     await waitFor(() => expect(asked(t).at(-1)!.target).toContain('before=b'));
     expect(asked(t)[0]!.target).toContain('limit=100');
   });

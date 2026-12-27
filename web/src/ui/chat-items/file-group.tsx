@@ -48,7 +48,7 @@ function FileGroup({ item }: ChatItemProps) {
       </button>
       {open && (
         <div id={id}>
-          <Overview total={null} more={to !== null} {...(to !== null && { allTo: to })} testId="chat.files">
+          <Overview total={null} more={to !== null} {...(to !== null && { allTo: to })} testId="chat.files" inner>
             <OverviewList<TimelineItem>
               items={newestFiles(files)}
               getKey={fileKey}

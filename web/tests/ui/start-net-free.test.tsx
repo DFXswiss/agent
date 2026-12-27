@@ -389,15 +389,20 @@ describe('the start page of net free', () => {
     expect(await screen.findByTestId('subscriptions.overview.figure.free')).toHaveTextContent(/8,1\s%/);
     // the reads: those of "My subscriptions", the counters of the situation view of before and the hub's counters of
     // the organization card and the two cards of tasks, and the reader's open deploy requests (ADR-849 section 7), no
-    // other route of the organization (the reader's open steps are `/v1/me/open-steps`, ADR-2911)
+    // other route of the organization (the reader's open steps are `/v1/me/open-steps`, ADR-2911) but the one list of
+    // its tasks: each of the two cards of tasks reads its first ten there
     const reads = t.client.calls.map((call) => call.target.split('?')[0]!);
     const counts = `/v1/orgs/${t.org}/tasks/counts`;
     const deploys = `/v1/orgs/${t.org}/deploy-attention`;
+    const tasks = `/v1/orgs/${t.org}/tasks`;
     expect(reads.filter((read) => read.startsWith('/v1/orgs/') || read.includes('/attention'))).toEqual(
-      reads.filter((read) => read === ACROSS_PATH || read === counts || read === deploys),
+      reads.filter((read) => read === ACROSS_PATH || read === counts || read === deploys || read === tasks),
     );
     expect(reads).toContain(ACROSS_PATH);
     expect(reads).toContain(counts);
+    const lists = t.client.calls.filter((call) => call.target.split('?')[0] === tasks);
+    expect(lists).toHaveLength(2);
+    for (const call of lists) expect(new URLSearchParams(call.target.split('?')[1]).get('limit')).toBe('10');
   });
 
   it('names the course incomplete until its last page is read (SUB-COURSE-PAGED)', async () => {

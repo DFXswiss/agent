@@ -125,6 +125,7 @@ export function SessionGraph({ entry }: { readonly entry: SessionEntry }) {
           allTo={sessionsPath(org, task)}
           filters={{ session: current }}
           testId="session.graph"
+          inner
         />
       </div>
     </Card>

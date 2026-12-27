@@ -63,6 +63,8 @@ export interface OverviewProps {
   readonly inline?: boolean;
   /** Prefix of the test ids: `<testId>.figures`, `.figure.<id>`, `.show-all`, `.remainder`. */
   readonly testId?: string;
+  /** The element around it carries the test id `testId` itself: only the parts have one here, so no id stands twice. */
+  readonly inner?: boolean;
 }
 
 const LINK = 'inline-flex min-h-11 items-center self-start text-sm text-blue-800 underline';
@@ -72,7 +74,7 @@ export function Overview(props: OverviewProps) {
   const { t, locale } = useI18n();
   const whole = allTo !== undefined && (props.more === true || (total !== null && total > limit));
   return (
-    <section className="flex min-w-0 flex-col gap-4" data-testid={testId}>
+    <section className="flex min-w-0 flex-col gap-4" data-testid={props.inner === true ? undefined : testId}>
       {/* the summary as the design's tiles: as many as fit in a row (at least 180 px each, 140 px below `md`), equal
           heights, the label above and the number at the foot; on a phone the label and the number share one line. An
           inline summary keeps its figures side by side, each as wide as it is. */}
