@@ -286,7 +286,9 @@ def test_the_next_step_of_every_open_pull_request(desk: Desk, seed: Seed) -> Non
         " VALUES (%(wg)s, %(user)s, 'read', 0, true)",
         {"wg": hidden, "user": str(desk.scene.admin.id)},
     )
-    led, secret = seed.task(desk.scene.wg, writer), seed.task(hidden, writer)
+    led, secret = seed.task(desk.scene.wg, writer), seed.task(hidden, writer, session="idle")
+    # every link is older than the job of number 3, so the session works on that one (`store.Touches.on`)
+    made = now - timedelta(minutes=10)
     plain = seed.task(desk.scene.wg, writer, session="idle")
     main = str(desk.fleet.rows("SELECT id FROM hub.session WHERE task_id = %s", led)[0][0])
     tasks = {1: led, 2: led, 3: led, 4: plain, 5: secret, 8: led}
@@ -294,7 +296,7 @@ def test_the_next_step_of_every_open_pull_request(desk: Desk, seed: Seed) -> Non
         seed.pull(app, number, changed_at=now, author=f"author-{number}")
         if number in tasks:
             row = {"id": seed.id(), "org_id": seed.org, "repo_id": app, "number": number, "task_id": tasks[number]}
-            link = {"operation_id": seed.id(), "role": "created", "source": "operation", "at": now, "session_id": main}
+            link = {"operation_id": seed.id(), "role": "created", "source": "operation", "at": made, "session_id": main}
             seed.insert("core_pull_task", {**row, **(link if tasks[number] == led else {**link, "session_id": None})})
 
     def kept(number: int, step: str, **values: Any) -> Json:
@@ -376,10 +378,32 @@ def test_the_next_step_of_every_open_pull_request(desk: Desk, seed: Seed) -> Non
         },
     )
     assert works()[3]["by"] == {"kind": "test_run", "id": operation}
+    # a review works on the pull request it read
+    review = seed.id()
+    profile = json.dumps({"name": "review", "operations": [], "reads": "all"})
+    seed.run(
+        "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, parent_session_id, depth, state, created_at,"
+        " agent_profile) SELECT %(id)s, task_id, org_id, wg_id, owner_id, id, 1, 'working', %(now)s, %(profile)s::jsonb"
+        " FROM hub.session WHERE id = %(main)s",
+        {"id": review, "now": now, "profile": profile, "main": main},
+    )
+    read_link = {"operation_id": seed.id(), "role": "read", "source": "operation", "at": now, "session_id": review}
+    row = {"id": seed.id(), "org_id": seed.org, "repo_id": app, "number": 2, "task_id": led}
+    seed.insert("core_pull_task", {**row, **read_link})
+    assert (works()[2]["kind"], works()[2]["by"]) == ("running", {"kind": "review", "id": review})
     # nothing runs any more: the delivered job rests
     desk.fleet.rows("UPDATE hub.operation SET state = 'succeeded' WHERE id = %s RETURNING id", operation)
-    desk.fleet.rows("UPDATE hub.session SET state = 'stopped' WHERE id = %s RETURNING id", main)
+    desk.fleet.rows("UPDATE hub.session SET state = 'stopped' WHERE task_id = %s RETURNING id", led)
+    desk.fleet.rows("UPDATE hub.session SET state = 'idle' WHERE task_id = %s RETURNING id", plain)
     assert (works()[3]["kind"], works()[3]["step"], works()[3]["by"]) == ("idle", "review_1", None)
+    # the hub has the merge of a pull request in its queue, also one no task works on
+    merge = {"org_id": seed.org, "wg_id": desk.scene.wg, "repo": "example-org/app", "number": 6, "base": "develop"}
+    made_by = {"actor_kind": "hub", "origin": "coordinator", "idempotency_key": "next-step-1"}
+    times = {"state": "queued", "created_at": now, "updated_at": now}
+    seed.insert("merge_request", {"id": seed.id(), "head_sha": SHA_A, **merge, **made_by, **times})
+    queued = works()[6]
+    assert (queued["kind"], queued["step"], queued["by"]) == ("waiting", "merge_queued", {"kind": "hub", "id": None})
+    assert (queued["since"], queued["until"]) == (format_time(now), None)
 
 
 def test_the_person_of_the_list_is_the_rule_of_the_task_list() -> None:
