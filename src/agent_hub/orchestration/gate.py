@@ -210,9 +210,10 @@ def check(  # noqa: PLR0917 - one write, as the pipeline holds it
 ) -> None:
     """Refuse an orchestrator's write on a task or a pull request another orchestrator of the user leads."""
     try:
-        request: Request = (path, json.loads(body) if body else None)
+        parsed = json.loads(body) if body else None
     except (ValueError, RecursionError):
-        return  # the route refuses the body itself
+        parsed = None  # it names no target; the path still does, and a route without a body would not refuse this one
+    request: Request = (path, parsed)
     now = context.clock()
     with context.pool.connection() as connection:
         targets = GUARDED[route](connection, request)
