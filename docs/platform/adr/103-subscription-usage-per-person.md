@@ -11,6 +11,7 @@ workspace sees the whole use of the workspace's subscriptions by the sessions of
 every person; §7 added on 2026-12-11 (the owner's decision): the page lists the people across subscriptions, the
 subscription is a detail;
 section 6 added on 2026-12-25: sums per hour for the windows of a shared subscription;
+section 8 added on 2026-12-27: the sessions only for one subscription, a session or a task;
 amended by [ADR-796](796-calm-pages.md#amendment-2026-12-26-explanations-stand-behind-the-i-symbol) (2026-12-26): §4 and §7 - the sentences that explain the usage through DFX access and the unit stand behind the i symbol
 
 - [KONZEPT](../KONZEPT.md): [E-30](../KONZEPT.md#e-30), [E-31](../KONZEPT.md#e-31), [E-04](../KONZEPT.md#e-04)
@@ -173,6 +174,7 @@ although `hub.subscription_usage` keeps every row per session.
   use, requests and tokens;
   at most 500, the latest first, `by_session_truncated`) and the filters `session` and `task`, which narrow the
   breakdown and leave out people and subscriptions without such use; the figures stay those of the whole span.
+  Amended by §8 (2026-12-27): the breakdown comes only for one `subscription`, a `session` or a `task`.
 - **Names**: the hub has none.
   The agent tool and the web client name an own record as "My subscriptions" /
   `subscriptions list` do (opened only when an own record served), another person's by its owner (amended by
@@ -281,6 +283,26 @@ detail".
   Amended 2026-12-26: the sentence that explains the unit stands behind the i symbol of the page's heading (`subusage.figures.info`).
 - **Agent tool**: `subscriptions usage` passes `people` (named and marked like the people of an entry) and
   `people_total` on, with `unit`, the sentence of the unit.
+
+### 8. Change 2026-12-27: the sessions only for one subscription, a session or a task
+
+`GET /v1/me/subscriptions/usage` listed every session of every person on every subscription (§5).
+With the use of a week in production the answer held 8,342 sessions in 4.7 MB and took up to 483 ms, against the bound of 100 ms for every request (ADR-1191).
+Reading 20 subscriptions per statement brought it to 141.7 ms; what was left was the sessions themselves, which no page showed: only the page of one subscription lists them.
+
+- **`by_session` comes only for a request that asks for it**: with the new query parameter `subscription` (that subscription's entry alone, with `people` and `people_total` over it) or with the filters `session` and `task` of §5.
+  Every other request gets the same figures as before without the lists; `sessions` still counts them.
+- **The figures come from the sums per hour** (§6), with the five-minute rows only at the edges of a span, so they stay exact to five minutes.
+  The sums name no organization, so whose use a member sees (ADR-896) is decided by the session's organization, from which the hub writes that of the five-minute rows.
+- **Open: a long span over all subscriptions.**
+  At the volume of production the running windows, one subscription and one task are answered within 100 ms.
+  `period=range` over all subscriptions still grows with the sessions of its span and took up to 233.0 ms for 30 days and 902.2 ms for 91 days ([V-PR3222](../hub-call-inventory/V-PR3222.md)); one subscription took at most 60.6 ms for 91 days.
+  With `task` or `session` such a span is not measured; it reads every subscription those sessions used.
+  It needs sums per day and a count of distinct sessions that does not read each of them; that repair follows on its own.
+- **The clients**: the page of a subscription asks for its subscription, `subscriptions usage --subscription <id>` as well.
+  Without one of the three the tool shows `by_session` as null and says how to get it.
+- **Mixed versions**: an older hub refuses the unknown parameter, and both clients ask once more without it.
+  An older client shows no list of sessions unless it asks with `session` or `task`; every figure stays (SUB-USAGE-SESSIONS).
 
 ## Consequences
 

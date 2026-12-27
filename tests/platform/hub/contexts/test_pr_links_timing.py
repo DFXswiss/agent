@@ -4,7 +4,8 @@ with the volume of the largest organization - thousands of links, most of them e
 tasks - read page by page as `agent-platform pr list` and the web's "Pull requests" view read it.
 
 The bound holds for every single request of `WARMUP` and `RUNS` reads, each read the whole open list (every page of
-`LIMIT`), in one round without a repetition (ADR-1191 section 2). The seed is the test's own bulk SQL, written by the
+`LIMIT`), in one round without a repetition, by the hub's own clock and not rounded (ADR-1191 section 2: the time in the
+hub counts, the client's does not; `agent_hub.http.timing`). The seed is the test's own bulk SQL, written by the
 fixture `opened` before the test's call as marked fixture setup (`tests/platform/hub/statement_budget.py`). Marked
 `timing`: CI runs it without coverage tracing (CONTRIBUTING, "Tests marked `timing`")."""
 
@@ -18,6 +19,7 @@ from typing import Any
 import pytest
 
 from agent_hub.crypto.ids import uuid7
+from agent_hub.http import timing
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints
@@ -31,6 +33,7 @@ TASKS = 40
 LIMIT = 200
 WARMUP, RUNS = 5, 40
 BUDGET_MS = 100.0
+ROUTE = "GET /v1/workgroups/{wg}/pr-links"
 SEEDED = ("hub.pr_link", "hub.pr_link_watch", "hub.task_mode", "hub.pr_link_auto_merge", "hub.auto_merge_state")
 """The tables `seed` fills, quieted before the first timed read (`tests/platform/hub/quiet.py`, CONTRIBUTING)."""
 
@@ -142,7 +145,7 @@ def job_summary(line: str) -> None:
 
 @pytest.mark.timing
 def test_the_open_pull_requests_of_a_large_workgroup_answer_within_100_ms(
-    checkpoints: Checkpoints, opened: int
+    checkpoints: Checkpoints, opened: int, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     scene = checkpoints.scene
     path = f"/v1/workgroups/{scene.wg}/pr-links"
@@ -156,15 +159,21 @@ def test_the_open_pull_requests_of_a_large_workgroup_answer_within_100_ms(
     assert counts["open"] == opened
     assert 0 < counts["waiting"] < opened
     assert counts["waiting"] == sum(1 for row in rows if row["auto_merge"]["state"] == "waiting")
-    # the measure of ADR-1191 section 2 is each request: its maximum, by the first page (with `counts`) and the later
-    # pages, is printed and written to the job summary of the run
+    # the measure of ADR-1191 section 2 is each request at the hub; the client's maxima, by the first page (with
+    # `counts`) and the later pages, are printed beside it and written to the job summary of the run
+    figures = timing.Timings()
+    monkeypatch.setattr(timing, "TIMINGS", figures)
     times: dict[str, list[float]] = {"first": [], "later": []}
     for _ in range(WARMUP + RUNS):
         read_all(scene.reader.browser, path, {"state": "open"}, times)
+    [route] = [kept for kept in figures.snapshot().routes if f"{kept.method} {kept.route}" == ROUTE]
+    slowest = route.largest * 1000
     maxima = {kind: round(max(each), 1) for kind, each in times.items()}
-    print("per request, the maximum in ms (first page with counts, later pages):", maxima)
+    line = f"at the hub {slowest:.1f}; at the client (first page with counts, later pages) {maxima}"
+    print("per request, the maximum in ms:", line)
     job_summary(
         "`test_pr_links_timing.py` (the open pull requests of a workgroup, `pr-links?state=open`), per request the"
-        f" maximum in ms (first page with counts, later pages): {maxima}"
+        f" maximum in ms: {line}"
     )
-    assert max(maxima.values()) <= BUDGET_MS, maxima
+    assert route.count == sum(len(each) for each in times.values())  # the hub measured every request
+    assert slowest <= BUDGET_MS, line
