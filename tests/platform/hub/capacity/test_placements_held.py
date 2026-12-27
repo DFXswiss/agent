@@ -181,6 +181,6 @@ def test_a_list_in_another_form_ends_nothing(scene: Moves, change: str) -> None:
         "both-forms": {"held": [], "placement_id": placement, "reason": "released"},
         "neither-form": {},
     }
-    refused = scene.fleet.client(scene.short).post(CANCEL, json=bodies[change])
-    assert 400 <= refused.status_code < 500
+    refused = scene.fleet.client(scene.short).post(CANCEL, json=bodies[change], extensions={"contract": False})
+    assert (refused.status_code, refused.json()["error"]) == (400, "request_invalid")
     assert placements(scene, session) == [(scene.room.id, "running", None)]
