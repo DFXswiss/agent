@@ -232,6 +232,8 @@ Sections 4 to 7 correct the other four points; each holds for every later remova
   - `adopt` at a device's first announcement that its runner carries out the access orders (`access.py:2794-2803`, from `src/agent_hub/stream/presence.py:149-153`);
   - the urgency signal `on_changed_work` (`src/agent_hub/urgency/signals.py:60-86`, call at `:73`) and the job `switched_off` (`src/agent_hub/urgency/jobs.py:45-86`, call at `:70`);
   - placements: `src/agent_hub/sessions/lifecycle.py:69`, `src/agent_hub/operations/children.py:214`, `src/agent_hub/sessions/child_retry.py:270` and `:318`.
+  - the registration of a `subagent.request` that places the child on another device: it leaves a row of `hub.access_pending` too, but `pending.decide` makes the child's first decision for it (`agent_hub.sessions.child_retry.begin`).
+    A child that waits without a device leaves no row; its placement decides (`agent_hub.sessions.child_retry.place`).
   Which sessions each occasion decides again, and under which further conditions (feature switches, limits, whether an order would change), is decided by the cited function; this list does not restate it.
   A session that meets none of these occasions keeps its order.
 - At a decision no step serves the removed model: for a required model a step serves only when the catalog allows the model for its access kind (`Reader.serves`, `access.py:1704-1713`).
