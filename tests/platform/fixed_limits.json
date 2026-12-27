@@ -1066,6 +1066,7 @@
   },
   "src/agent_hub/tasks/read.py": {
    "CHILDREN_MAX": "page",
+   "HELD_MAX": "page",
    "LIST_MAX": "page",
    "ORG_TOTAL_MAX": "page",
    "SESSIONS_MAX": "open",

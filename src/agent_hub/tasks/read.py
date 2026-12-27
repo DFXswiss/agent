@@ -344,6 +344,27 @@ ORG_TOTAL_MAX = 1_000
 as `agent_hub.automation.store.RUNS_TOTAL_MAX`)."""
 
 
+HELD_MAX = 5_000
+"""The most tasks `_held` names: with more of them the walk of `list_org_tasks`, which needs 1,001, ends early."""
+
+
+def _held(connection: Connection, org: UUID, required: tuple[str, list[Any]]) -> list[UUID] | None:
+    """The tasks of the organization whose attention record meets `required` (`query.required_of`). None when they are
+    more than `HELD_MAX`, and when a task without a record meets it as well (`situation empty`): no record names it."""
+    condition, values = required
+    ((alias, codes),) = COUNTED_SOURCES.items()
+    record = f"CROSS JOIN LATERAL ({codes}) {alias} WHERE"
+    found = connection.execute(
+        "SELECT CASE WHEN count(*) <= %s THEN coalesce(array_agg(h.task_id), '{}') END"
+        f" FROM (SELECT a.task_id FROM hub.task_attention a {record} a.org_id = %s AND {condition} LIMIT %s) h"
+        " HAVING NOT EXISTS (SELECT 1 FROM (SELECT NULL::text AS category, NULL::text AS reason) a"
+        f" {record} {condition})",
+        [HELD_MAX, org, *values, HELD_MAX + 1, *values],
+        prepare=False,
+    ).fetchone()
+    return None if found is None else found[0]
+
+
 def list_org_tasks(
     connection: Connection,
     org: UUID,
@@ -354,21 +375,29 @@ def list_org_tasks(
     limit: int,
     ticket: TicketFilter,
     joined: JoinedCondition = NO_JOINED_CONDITION,
+    required: tuple[str, list[Any]] | None = None,
 ) -> dict[str, Any]:
     """The tasks of the workgroups `wgs` of the organization in one list, by the latest activity, then the ID (both
     descending), and `total`, the tasks the filters leave in all of them, not only behind the cursor, counted up to
     `ORG_TOTAL_MAX` + 1. The caller checked that the user reads each of `wgs`. `joined` is the condition of a query's
     hub part with the derived sources the statement joins (`agent_hub.tasks.query.joined_condition`), as the counters
-    read it.
+    read it, and `required` what that query requires of the attention record alone
+    (`agent_hub.tasks.query.required_of`).
 
     Each page is a read of its own: a task with new activity since the page before stands at the start of the list, so
     the later pages do not hold it, also when no page showed it yet, and `total` is counted again.
 
-    One statement, so one snapshot: `matched` walks the tasks in the list's order (the index `task_org_activity`), as
-    IDs with their activity, and ends at the total's bound (ADR-1191). The first page is its start. A later page is
-    taken from it as well while it holds every matching task; else the same walk starts at the cursor and ends with
-    the page. Only the tasks of the page get their columns. It is planned for its own values (`prepare=False`): the
-    generic plan of a prepared statement knows neither how many workgroups the caller reads nor what a filter leaves."""
+    A walk through the tasks that finds few of them ends nowhere and reads the attention record of every task (75 ms
+    and more at 100,000 tasks). So the records that meet `required` are read first, and when they are few, the
+    statement takes only their tasks (`_held`). It still checks the whole filter; a task whose record meets it only
+    since that first read is on the list the next time it is read.
+
+    The page and the total are one statement, so one snapshot: `matched` walks the tasks in the list's order (the index
+    `task_org_activity`), as IDs with their activity, and ends at the total's bound (ADR-1191). The first page is its
+    start. A later page is taken from it as well while it holds every matching task; else the same walk starts at the
+    cursor and ends with the page. Only the tasks of the page get their columns. It is planned for its own values
+    (`prepare=False`): the generic plan of a prepared statement knows neither how many workgroups the caller reads nor
+    what a filter leaves."""
     clauses_of, params_of, joins = joined
     clauses = ["t.org_id = %s", "t.wg_id = ANY(%s)", *clauses_of]
     params: list[Any] = [org, wgs, *params_of]
@@ -385,6 +414,10 @@ def list_org_tasks(
     if joins:  # the records of this organization alone, as `TicketFilter.clauses` reads them
         attention = " LEFT JOIN hub.task_attention a ON a.org_id = %s AND a.task_id = t.id"
         params.insert(0, org)
+    held = None if required is None else _held(connection, org, required)
+    if held is not None:
+        clauses.append("t.id = ANY(%s)")
+        params.append(held)
     source = f"hub.task t{attention}{''.join(f' {join}' for join in joins)}"
     matching = f"SELECT t.id, t.last_activity_at AS at FROM {source} WHERE {' AND '.join(clauses)}"
     walk = " ORDER BY t.last_activity_at DESC, t.id DESC LIMIT %s"

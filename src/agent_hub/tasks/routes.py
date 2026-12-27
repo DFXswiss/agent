@@ -438,6 +438,11 @@ class Asked:
         reader = task_query.Reader(user, now, self.zone, lambda: readable)
         return task_query.joined_condition(self.query, reader, read.COUNTED_SOURCES)
 
+    def required(self, user: UUID, now: datetime, readable: list[UUID]) -> tuple[str, list[Any]] | None:
+        """What the query requires of the attention record alone (`agent_hub.tasks.query.required_of`)."""
+        reader = task_query.Reader(user, now, self.zone, lambda: readable)
+        return task_query.required_of(self.query, reader, read.COUNTED_SOURCES)
+
     @property
     def sort(self) -> tuple[tuple[str, bool], ...]:
         return () if self.query is None else self.query.order
@@ -802,8 +807,11 @@ def _org_list(
         listed = readable if chosen is None else [wg for wg in readable if wg in chosen]
         ticket = _own(connection, user, ticket, mine)
         joined = read.NO_JOINED_CONDITION if asked is None else asked.joined(user, now, readable)
+        required = None if asked is None else asked.required(user, now, readable)
         with task_query.bounded(connection, asked is not None):
-            body = read.list_org_tasks(connection, org, listed, ticket=ticket, joined=joined, **options)
+            body = read.list_org_tasks(
+                connection, org, listed, ticket=ticket, joined=joined, required=required, **options
+            )
             return _with_readers(context, connection, user, body, asked, now=now)
 
 

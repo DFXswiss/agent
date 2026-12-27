@@ -987,6 +987,22 @@ def joined_condition(
     return [sql], params, [f"CROSS JOIN LATERAL ({provided[alias]}) {alias}" for alias in sorted(used)]
 
 
+def required_of(query: Query | None, reader: Reader, provided: Mapping[str, str]) -> tuple[str, list[Any]] | None:
+    """What a query's `where` requires of the `provided` sources alone (`joined_condition`), over their columns with its
+    parameters: the whole tree, or the clauses of its outer `and`, that read nothing else. A task that fails it does
+    not match the tree. None when no clause is of that kind."""
+    if query is None or query.where is None:
+        return None
+    where = query.where
+    parts = where.children if isinstance(where, Group) and where.op == "and" else (where,)
+    alone = tuple(
+        part
+        for part in parts
+        if all(leaf.field.derived is not None and leaf.field.derived[0] in provided for leaf in _leaves(part))
+    )
+    return _sql(Group("and", alone), reader) if alone else None
+
+
 # --- the order of the list by hub fields ---
 
 
