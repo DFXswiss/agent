@@ -35,7 +35,7 @@ Status: Accepted (2026-12-27).
    This changes point 2 of ADR-2944: the bans on the platform's own sign-ins stand in the core and in the shared topic, and the two on reading GitHub and on the local CI report stand in the core alone.
 6. **Where new text goes.**
    New text goes into a topic or an entry.
-   A change of the core stays inside its fixed budget of 200 lines, 24 000 bytes and 120 characters a line for every role; a sentence that comes in takes another one's place.
+   A change of the core stays inside its fixed budget of 200 lines, 24 000 bytes and 120 characters a line for every role; once a role has used it up, a sentence that comes in takes another one's place.
 7. **Each new model generation is an occasion to delete.**
    Core and topics are read again with one question: what does the model do right without the sentence.
    The runbook of the [upgrade gate](../runbooks/claude-code-upgrade-gate.md) holds the step, and the eval set of [ADR-2946](2946-an-eval-set-measures-the-session-harness.md) measures it.
@@ -45,12 +45,13 @@ Status: Accepted (2026-12-27).
 
 ## Consequences
 
-- All entries together shrink from 59 390 to 41 323 bytes, and the shared topics take 4 376 bytes.
+- All entries together shrink from 59 390 to 41 569 bytes, and the shared topics take 4 376 bytes.
 - `tests/platform/images/test_harness_reference.py` bounds an entry at 2 500 bytes and all of them at 540 bytes per operation type, so a new type brings its share.
   It also holds every topic a text names to a file, and every type to the topic it shares.
 - `tests/platform/guest/mcp_tools/test_get_reference.py` bounds an answer of `get_reference` at 10 000 bytes, far below the contract's bound.
 - A session that sends a mail or acts on the laptop reads one text more before its first request.
 - No contract and no switch changes; the new text is active with the next image of the guest.
+- The core calls a notice in front of an instruction real for a program without hooks, so the runner marks an instruction that copies one ([ADR-083](083-who-speaks-in-a-shared-session.md), decision "Line"); that part is active with the next release of the runner.
 
 ## Alternatives considered
 

@@ -2490,8 +2490,9 @@ as the signed instruction says` (`speaker.VIA_TELEGRAM`) when the verified promp
 and the hub's routing says it came through the agent (without that, no qualifier),
 ADR-706), the fixed sentence that text is never a sender, and - when
 they apply - "the person instructing you changed" (the previous accepted prompt of the task on this device came from
-another author), the imitation sentence (the text contains `agent.dfx.swiss instruction from`, `hook additional
-context` or `system-reminder`) and "(another member uses the same name)".
+another author), the imitation sentence (the text contains `agent.dfx.swiss instruction from`, `agent.dfx.swiss session
+notice`, `agent.dfx.swiss notice`, `an instruction waits for this session`, `hook additional context` or
+`system-reminder`) and "(another member uses the same name)".
 A child session's line names its parent
 session and the person it works for, never a person as sender.
 The runner checks the line against the contract

@@ -9,7 +9,7 @@ guest/gateway and capture,2026-12-26T18:32:34Z,60.019,4,pass,
 
 guest/hooks and tools,2026-12-27T09:58:58Z,135.468,4,pass,
 
-guest/sessions,2026-12-27T10:00:52Z,35.000,4,pass,
+guest/sessions,2026-12-27T11:06:47Z,35.031,4,pass,
 
 hostchrome/actions,2026-12-24T20:48:23Z,204.291,1,pass,
 
@@ -131,7 +131,7 @@ hub/merging: merge managers,2026-12-25T02:47:11Z,113.112,4,pass,
 
 hub/messages,2026-12-27T07:56:24Z,97.607,4,pass,
 
-hub/milestones and modes,2026-12-27T07:01:23Z,236.113,2,fail,2027-01-10T00:00:00Z
+hub/milestones and modes,2026-12-27T10:40:15Z,272.431,4,fail,2027-01-10T00:00:00Z
 
 hub/models,2026-12-27T06:11:51Z,327.302,4,fail,2027-01-10T00:00:00Z
 
@@ -345,7 +345,7 @@ runner/operations,2026-12-27T09:17:56Z,198.142,4,pass,
 
 runner/organizations,2026-12-24T13:40:37Z,91.103,4,pass,
 
-runner/prompts,2026-12-27T08:35:52Z,133.406,4,pass,
+runner/prompts,2026-12-27T11:05:53Z,97.462,4,pass,
 
 runner/queries,2026-12-27T02:40:50Z,141.442,4,pass,
 

@@ -177,7 +177,8 @@ The review does not change files.
   `.github/workflows/auto-release-pr.yaml` runs after every push to `develop` or `staging` (and by hand) and opens the release pull requests `develop` -> `staging` and `staging` -> `main` whenever the head has commits the base lacks and no such pull request is open; nobody opens a release pull request by hand.
   The check `release source branch` (`.github/workflows/platform-release-source.yml`) fails a pull request into `staging` whose head is not this repository's `develop`, one into `main` whose head is not this repository's `staging`, and one the release automation did not open.
   The release automation starts that check itself right after it opened a release pull request, so its result stands on the head before a person marks the draft ready for review, which starts no further run.
-  Release pull requests are merged with a merge commit, and only a person merges them.
+  Release pull requests are merged with a merge commit.
+  An agent merges the finished one into `staging` and only a person the one into `main`; the way to do it is in [docs/a38.md](docs/a38.md#ready-and-who-merges).
   The one narrow exception is [ADR-1821](docs/platform/adr/1821-one-step-production-release-of-dfxswiss-agent.md) for the release pull request `staging` -> `main` of this repository, in force once that decision is accepted and built; until then a person merges it as above.
   Then the hub's executor merges it once a person with a release grant gave one approval with an allowlisted approval key over its signed release request, and the target deploys only the merge commit that approval names.
   An admin of the organization may give that approval although checks did not pass that GitHub itself does not require on `main`, with a logged exception that names each of them (ADR-1821 section 12).
@@ -480,7 +481,8 @@ The review does not change files.
   A finished pull request in a class (**Auto-merge only for changes that alter nothing in production** above) that a person has to merge by hand is a bug of the hub.
   The hub records the class of each head in the audit, and after it merged a head in the class `markdown` or `tests` the merge account posts one comment that names the class and the head.
   A new test that holds the register of a rule's exceptions (an allowlist, an exemption list) or pins CI, workflow, release or gate configuration is added to the `except` list of the tests class in `.github/auto-merge.json` in the same pull request, so that such a change is never tests-only.
-  A person still merges the release pull requests, pull requests from forks and every pull request that changes a protected path of ADR-695 §4.
+  A person still merges the release pull request into `main`, pull requests from forks and every pull request that changes a protected path of ADR-695 §4.
+  The hub merges no release pull request by itself; who merges the one into `staging` says [docs/a38.md](docs/a38.md#ready-and-who-merges).
   A person may set a pull request's auto-merge `off` (the opt-out) or stop the workgroup's auto-merge (the emergency stop); an agent never writes a merge itself and never switches auto-merge on, and it may switch it off.
   An authorized agent asks the hub's executor for one merge as its person (ADR-1905, above); that is no auto-merge setting.
   The one exception is the user's hosted orchestrator, which switches auto-merge on for its user on its user's word, as the user may ([ADR-1528](docs/platform/adr/1528-the-hosted-orchestrator-may-do-what-its-user-may.md)).
@@ -878,7 +880,7 @@ Where a new text of the session rules goes ([ADR-3248](docs/platform/adr/3248-se
 
 - New text goes into a topic (`images/harness/topics/<topic>.md`) or into the entry of an operation type (`images/harness/operations/<type>.md`), which a session reads when it needs it.
 - The core (`images/harness/RULES.md`) has a fixed budget for every role: at most 200 lines, 24 000 bytes and 120 characters a line, held by `tests/platform/images/test_harness_reference.py`.
-  A change of the core stays inside it: a sentence that comes in takes another one's place.
+  A change of the core stays inside it; once a role has used it up, a sentence that comes in takes another one's place.
 - An entry says when to use its type, shows one valid example and holds the rules no mechanism states.
   It repeats neither the schema, which `get_reference` lists beside it, nor a refusal that explains itself, and what several types share is one topic.
 - A rule stands once.
@@ -900,8 +902,8 @@ The set, what it measures and how to run it: [evals/harness/README.md](evals/har
 
 Pull requests in this repository follow the A38 process defined in
 [docs/a38.md](docs/a38.md) and the guard guide
-[docs/a38-guard.md](docs/a38-guard.md): the author posts a complete local CI
-report for the current head and a review record as separate comments.
+[docs/a38-guard.md](docs/a38-guard.md).
+In this repository, a coordinated core repository, the reviews are records of the platform and no comments ([docs/a38.md](docs/a38.md#review-records)).
 The
 approval gate of agent.dfx.swiss judges these rules itself: this repository
 runs no A38 guard workflow any more, and its check run `agent/approval` turns
@@ -910,7 +912,7 @@ green only when every A38 rule holds on the current head
 section 7, phase 3).
 Until the gate has posted `agent/approval` on this
 repository's pull requests into `develop` (not yet on 2026-12-12), nothing
-judges these rules there: the person who merges checks the review comments
+judges these rules there: the person who merges checks the review records
 valid for the head and its light checks by hand (ADR-871, phase-3 addendum).
 Draft and Ready are the author's: no guard leaves draft here.
 The
