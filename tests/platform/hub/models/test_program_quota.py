@@ -346,14 +346,16 @@ def test_with_multi_agent_off_a_reading_is_dropped_like_an_ignored_item(
 
 
 def _of_program(keys: Keys, family: str | None) -> dict[str, Any]:
-    """The writer's reading of the first (`family` None) or the second program's subscription, both stored."""
+    """The writer's full reading of the first (`family` None) or the second program's subscription, both stored."""
     keys.bill.meter.subscribe(keys.bill.scene.writer)
     _record(keys, "subscription")
     meter = keys.bill.meter
     meter.desk.online(meter.low)
     meter.desk.online(meter.high)
-    body = {"owner_id": keys.bill.scene.writer.id, "windows": [_window("five_hour", 42, None)]}
-    return {**body, "fetched_at": format_time(_now(keys))} | ({} if family is None else {"family": family})
+    now = _now(keys)
+    full = _window("five_hour", 100, format_time(now + timedelta(hours=3)))
+    body = {"owner_id": keys.bill.scene.writer.id, "windows": [full], "fetched_at": format_time(now)}
+    return body | ({} if family is None else {"family": family})
 
 
 def _read(keys: Keys) -> tuple[int, int]:
@@ -374,7 +376,8 @@ def test_only_the_elected_device_reports_with_and_without_a_central_executor(
 ) -> None:
     """One election and one acceptance rule for both programs: the reading of the elected device is kept - without a
     central executor the owner's online device with the smallest ID, with one only a central executor -, the other
-    device's is refused and changes nothing; the item reads the measuring executors once (`binding.measuring`)."""
+    device's is refused and changes nothing. The kept one ends the mark made before it, so both handlers took it; the
+    item reads the measuring executors once (`binding.measuring`)."""
     body = _of_program(keys, family)
     meter = keys.bill.meter
     devices = {"low": meter.low, "high": meter.high}
@@ -403,4 +406,4 @@ def test_only_the_elected_device_reports_with_and_without_a_central_executor(
     assert meter.status("quota", {**body, "fetched_at": format_time(now)}, devices[elected]) == ("ok", None)
     assert len(reads) == 1
     assert _read(keys) == ((1, 0) if family is None else (0, 1))
-    assert queued != []
+    assert _open(keys, key) == []  # the models area's handler took the full reading as well: the mark ended
