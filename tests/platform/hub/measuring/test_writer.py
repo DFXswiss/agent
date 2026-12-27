@@ -80,7 +80,8 @@ def test_a_run_of_both_lists_sends_at_most_the_requests_of_the_inventory() -> No
     for tests in ([A], [A, B]):
         github.asked.clear()
         repository = github.repository("org", CORE)
-        repository.write(repository.standing(), {TESTS: tests, TIMES: [slow]}, "Enter the results.", text)
+        proposal = writer.Proposal("Enter the results.", text, github.kept, github.keep)
+        repository.write(repository.standing(), {TESTS: tests, TIMES: [slow]}, proposal)
     assert github.branch().files[TIMES] == "endpoint\nx,120\n"
     assert len(github.asked) == 12, github.asked
 
