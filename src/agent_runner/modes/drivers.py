@@ -55,6 +55,7 @@ from agent_runner.modes import state
 from agent_runner.modes.state import TaskMode
 from agent_runner.operations import records as operations
 from agent_runner.operations.journal import CHANNEL
+from agent_runner.orchestrator import gate
 from agent_runner.orgs.db import session as store_session
 from agent_runner.pings.send import stable_ping_id
 from agent_runner.prompts import speaker
@@ -261,7 +262,8 @@ async def deliver(
     Review 2 of #2335 finding 4), or checks that what it keeps is still undecided; when it answers False nothing is
     sent (Review 2 of #2335 at 80407f6, finding 6). With `bind`, a registration whose answer is unknown - the guest
     unreachable, a lost answer, a server error - counts as handed: the guest may hold it, and its acceptance decides;
-    only a definitive answer of the guest below `500` (`_refused`, also `401`) is no hand-over. With `again` (a
+    only a definitive answer of the guest below `500` (`_refused`, also `401`) and the refusal of `orchestrator.gate`,
+    which sends nothing, are no hand-over. With `again` (a
     registration again of a bound continuation the guest confirmed, `notices.delivery.again`) it goes only to a
     guest of `guest_features.CONTINUATION_AGAIN`, marked `again`, and nothing is sent to any other guest (Review 1 of
     #2335 at 820195a, finding 3). With `retry` (a registration once more that is not marked,
@@ -283,6 +285,8 @@ async def deliver(
             if acts != actor:
                 return False  # held: stored for nobody, also a wake stored for the chooser at an earlier pass
         row = await (running_vm(deliverer, session_id) if still is not None else wake_vm(deliverer, session_id))
+        if row is not None and await gate.holds(env, session_id, row.id):
+            row = None  # a hosted orchestrator's tools are not back in its VM: a later pass hands it (`_with_turn`)
         goes, turn = await _with_turn(env, row, turn, bind, again=again, retry=retry)
         if not goes:
             return False
@@ -341,7 +345,10 @@ def _refused(failed: RunnerError) -> bool:
     """The guest answered the registration definitively (`deliver`): any HTTP answer below `500`, whatever class the
     client raises for it - `GuestRefused`, and `GuestUnauthorized` for `401` (`guestlink.errors`) -, so it holds nothing
     of it. Every failure without such a status - unreachable, a server error, an answer out of form - leaves the answer
-    unknown (Review 2 of #2335 at 80407f6, finding 5)."""
+    unknown (Review 2 of #2335 at 80407f6, finding 5). `gate.RESTORING` refuses the prompt before anything is sent, also
+    when the hold began only after `deliver` asked `gate.holds`."""
+    if failed.code == gate.RESTORING:
+        return True
     status = failed.status if isinstance(failed, GuestError) else None
     return status is not None and status < 500
 

@@ -147,6 +147,14 @@ class Book:
             self._grants = dict(grants)
             self._served = dict(served)
 
+    def amend(self, prefix: str, grants: Mapping[bytes, tuple[str, str]], served: Mapping[str, Served]) -> None:
+        """Put `grants` and `served` in the place of every entry whose key begins with `prefix`; the others stay."""
+        with self._lock:
+            kept = {known: value for known, value in self._grants.items() if not value[1].startswith(prefix)}
+            others = {key: value for key, value in self._served.items() if not key.startswith(prefix)}
+            self._grants = {**kept, **grants}
+            self._served = {**others, **served}
+
     def find(self, token: bytes | None) -> Served | str:
         if token is None:
             return GRANT_UNKNOWN
