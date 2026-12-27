@@ -39,6 +39,26 @@ An older hub sends no `ai_value`, which every client reads as "the AI value over
 - The settings write follows the write rule: a caller who is no admin of a known organization `403 forbidden` (`agent_hub.orgs.rights.require` with `write`, as `PUT /v1/orgs/{org}/task-handling`), an unknown or malformed one `404 not_found`.
 - Audit: `read.org.costs.value` and `read.org.costs.value.settings` (empty detail, `audit/read.org.costs.value.json`, `audit/read.org.costs.value.settings.json`), `org.ai_value_settings` (the number of rows written and the tiers whose price changed, `audit/org.ai_value_settings.json`).
 
+## Both programs (amendment of 2026-12-27)
+
+The overview counts the records of both kinds, `claude_subscription` and `openai_subscription`, and offers the plans of both providers (ADR-1164 section 3).
+The hub migration `20261227164258_ai_value_second_program_tiers` only widens the two CHECKs of the tiers; every stored price and assignment keeps its value and its meaning.
+
+- `api/org-costs-value.response.json`: `$defs/tier` has eight more values: `openai_plus`, `openai_pro_100`, `openai_pro_200`, `openai_pro_500`, `openai_business_standard`, `openai_business_premium`, `openai_enterprise` and `openai_edu`.
+  `tiers` and the `prices` of the settings answers and of the write hold at most 14 entries instead of 6.
+- `api/org-costs-value.response.json`: each entry of `subscriptions` names `offered_tiers` (optional), the plans of the record's provider, the only tiers an assignment of it takes.
+- A record the organization owns counts for it by the ownership, for either kind, with `counted_by` `use`.
+- `PUT /v1/orgs/{org}/costs/value/settings` refuses a plan of the other provider with `400 request_invalid` and the pointer `/assignments/<i>/tier`, for either kind; `null` is always taken.
+- `audit/org.ai_value_settings.json`: `tiers` takes the 14 names.
+- Fixtures: `both-programs.json` of the answer, of both settings answers and of the write, `org-costs-value.response/invalid/offered-tier-unknown.json`, `audit/org.ai_value_settings/valid/every-tier.json`.
+
+Mixed versions:
+
+- A web page loaded before the change leaves out the rows whose tier it does not know until it is reloaded; the sums are the hub's and stay right.
+  It offers the first six tiers for every record, and the hub refuses one of them for a record of the second program.
+- An agent tool from before the change prints and sends the tier names as they come; it holds no list of its own.
+- A hub from before the change sends no `offered_tiers` and counts records of the first kind only, so a client then offers the first six tiers; it refuses a new tier with `400 request_invalid`.
+
 ## The view types (UI health report)
 
 - `enums/ui-views.json` and its copy `src/agent_hub/telemetry/views.py`: `costs.value`, `costs.value-tasks`, `costs.value-people`, `costs.value-models`, `costs.value-assumptions`, `costs.value-subscriptions`, after `costs.person-models`, for the routes `/o/:org/costs/value`, `…/tasks`, `…/people`, `…/models`, `…/assumptions`, `…/subscriptions`.

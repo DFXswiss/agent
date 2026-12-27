@@ -5587,7 +5587,7 @@ The code is `web/src/core/costs/value.ts` and `web/src/ui/screens/costs/value/`,
 - **Assumptions and prices** (`/o/:org/costs/value/assumptions`, a calm landing page).
   The subscription cost of the period ("{cost}, from {priced} of {count} counted subscriptions"), then the hub's `tiers` in a `ResponsiveTable`: tier, subscriptions, active days, the monthly price in force at the end of the period ("No price" while null, with "{n} other prices in the period" while `price_changes` is above 0), the cost and the hub's share as a `UsageBar`.
   One line names the counted subscriptions without a tier (`unassigned`) while there are some.
-  The tiers are the closed list of the contract, translated by the client ("Pro", "Max 5x", "Max 20x", "Team Standard", "Team Premium", "Enterprise").
+  The tiers are the closed list of the contract, translated by the client ("Pro", "Max 5x", "Max 20x", "Team Standard", "Team Premium", "Enterprise" of the one provider, "ChatGPT Plus", "ChatGPT Pro 100", "ChatGPT Pro 200", "ChatGPT Pro 500", "ChatGPT Business Standard", "ChatGPT Business Premium", "ChatGPT Enterprise", "ChatGPT Edu" of the other).
   "What applies to this period" lists every code of `assumptions` that is not one of the method as a sentence; "How the values are computed" (`?method=1`, closed by default) lists the eleven codes of the method.
   Every one of the 18 codes has a sentence in German and English, `view_only_not_counted` among them (a subscription only shared to look at - not assigned to the organization by an active member or through the operator pool, and not serving one of its sessions in the period - is not counted).
 - **Stored settings.**
@@ -5605,6 +5605,7 @@ The code is `web/src/core/costs/value.ts` and `web/src/ui/screens/costs/value/`,
   Each row also shows its stored tier, when its record was created, its active days, its cost and why it is counted.
   The search filters by that name.
   An admin chooses the tier in a select, which waits until the stored settings are read; the choice is saved at once (`assignments`) and the page reads the stored settings and the answer again.
+  The select offers the plans of the subscription's provider only (`offered_tiers`); an older hub names none and counts subscriptions of the first provider only, so its six plans are offered.
   The client suggests no tier: the plan of a subscription is sealed in its record, and the client does not read it for this page.
   A member is told that only an admin sees the single subscriptions.
 - **Overlap with the cost monitoring.**

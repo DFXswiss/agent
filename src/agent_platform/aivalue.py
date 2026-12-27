@@ -20,9 +20,10 @@
   answers the settings after the write with the rows it added (`written`), printed as they come. A member who is no
   admin gets `not_admin` for the read and the write (the write also anyone else of a known organization, the hub's
   `403`); a reader who is no member, or an unknown organization, gets the hub's `not_found`; an entry the hub refuses
-  (`400 request_invalid` with its pointer: an unknown tier, a subscription the organization does not count, an amount
-  above the hub's bound) is `hub_refused`, `reason` `ai_value_setting_refused`, with the hub's `pointers` and the
-  command-line entries they name (`options`).
+  (`400 request_invalid` with its pointer: an unknown tier, a subscription the organization does not count, a tier that
+  is no plan of the subscription's provider (`offered_tiers` of `costs value`), an amount above the hub's bound) is
+  `hub_refused`, `reason` `ai_value_setting_refused`, with the hub's `pointers` and the command-line entries they name
+  (`options`).
 
 Every figure, share and order is the hub's; the tool computes nothing. It adds only what a reader needs beside it:
 `labels` (the names of the two values), `headline` (both values as USD text, display only - the amounts stay micro-USD
@@ -286,11 +287,13 @@ def register(tree: Tree) -> None:
         action="append",
         metavar="TIER=USD",
         help="monthly price of a tier in USD (at most 6 decimals) or none; tiers: pro, max_5x, max_20x, "
-        "team_standard, team_premium, enterprise; repeatable",
+        "team_standard, team_premium, enterprise, openai_plus, openai_pro_100, openai_pro_200, openai_pro_500, "
+        "openai_business_standard, openai_business_premium, openai_enterprise, openai_edu; repeatable",
     )
     sub.add_argument(
         "--tier",
         action="append",
         metavar="SUBSCRIPTION=TIER",
-        help="the tier of a subscription (its ID) or none; repeatable",
+        help="the tier of a subscription (its ID), a plan of its provider (offered_tiers of costs value), or none; "
+        "repeatable",
     )

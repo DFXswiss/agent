@@ -12,7 +12,7 @@ import '../../../../core/i18n/lazy/value';
 import { createContext, useContext, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { exactTime } from '../../../../core/calm/time';
-import { saveValueSettings, type Tier, TIERS, type ValueSubscription } from '../../../../core/costs/value';
+import { saveValueSettings, type Tier, type ValueSubscription } from '../../../../core/costs/value';
 import { requestErrorCode } from '../../../../core/requests/client';
 import { FullListPage } from '../../../calm/FullListPage';
 import { NameWithId } from '../../../calm/NameWithId';
@@ -66,7 +66,8 @@ function SubscriptionRow({ item }: RowProps<ValueSubscription>) {
           data-testid="value.subscription.tier"
         >
           <option value={NONE}>{tierName(t, null)}</option>
-          {TIERS.map((value) => (
+          {/* the plans of the record's provider: the hub refuses any other */}
+          {item.offeredTiers.map((value) => (
             <option key={value} value={value}>
               {tierName(t, value)}
             </option>

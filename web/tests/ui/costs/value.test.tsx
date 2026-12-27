@@ -20,6 +20,7 @@ import {
   open,
   ORG,
   paramsOf,
+  settingsFixture,
   settingsOf,
   writtenOf,
 } from './value-world';
@@ -619,6 +620,27 @@ describe('the assumptions and the prices per tier', () => {
     expect(screen.getByTestId('value.prices.max_20x')).toHaveValue('200');
   });
 
+  it.each([
+    ['pro', 'Pro'],
+    ['openai_pro_100', 'ChatGPT Pro 100'],
+    ['openai_edu', 'ChatGPT Edu'],
+  ])('lets an admin price the tier %s, named %s', async (tier, name) => {
+    const { calls } = open(
+      PAGE,
+      hub(() => fixtureOf('both-programs.json')),
+      { role: 'admin' },
+    );
+    await waitFor(() => expect(screen.getByTestId('value.prices.form')).toBeInTheDocument());
+    expect(within(screen.getByTestId('value.tiers.table')).getByText('ChatGPT Pro 200')).toBeInTheDocument();
+    expect(within(screen.getByTestId('value.prices.form')).getByText(name)).toBeInTheDocument();
+    fireEvent.change(screen.getByTestId(`value.prices.${tier}`), { target: { value: '100' } });
+    fireEvent.click(screen.getByTestId('value.prices.save'));
+    await waitFor(() => expect(screen.getByTestId('value.prices.saved')).toBeInTheDocument());
+    expect(calls().find((call) => call.method === 'PUT')!.body).toEqual({
+      prices: [{ tier, monthly_price_micro_usd: 100_000_000 }],
+    });
+  });
+
   it("says while the admin's stored settings are read, and a failed read with its reason and Reload", async () => {
     let stored: () => unknown = pending;
     open(
@@ -828,6 +850,42 @@ describe('the counted subscriptions and their tiers', () => {
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'pool' } });
     await waitFor(() => expect(screen.getAllByTestId('value.subscription.row')).toHaveLength(1));
     expect(screen.getByTestId('value.subscriptions.page.back')).toHaveAttribute('href', `${VALUE}/assumptions`);
+  });
+
+  it.each([
+    { row: 0, id: '01a26000-0000-7000-8000-00000000000a', stored: 'max_20x', chosen: 'pro', first: 'Pro', plans: 6 },
+    {
+      row: 1,
+      id: '01a26000-0000-7000-8000-00000000000c',
+      stored: 'openai_pro_200',
+      chosen: 'openai_plus',
+      first: 'ChatGPT Plus',
+      plans: 8,
+    },
+  ])('offers and saves only the plans of the provider of subscription $row', async (kind) => {
+    const { calls } = open(
+      PAGE,
+      hub(
+        () => fixtureOf('both-programs.json'),
+        () => writtenOf(0, 1),
+        () => settingsFixture('both-programs.json'),
+      ),
+      { role: 'admin' },
+    );
+    await waitFor(() => expect(screen.getAllByTestId('value.subscription.tier')[kind.row]).toBeEnabled());
+    const select = screen.getAllByTestId('value.subscription.tier')[kind.row] as HTMLSelectElement;
+    expect(select).toHaveValue(kind.stored);
+    const options = within(select).getAllByRole('option') as HTMLOptionElement[];
+    const listed = (fixtureOf('both-programs.json').subscriptions as { offered_tiers: string[] }[])[kind.row]!;
+    expect(options.map((option) => option.value)).toEqual(['', ...listed.offered_tiers]);
+    expect(options).toHaveLength(kind.plans + 1);
+    expect(options[1]).toHaveTextContent(kind.first);
+    expect(screen.getAllByTestId('value.subscription.cost')[kind.row]).toHaveTextContent('$46.67');
+    fireEvent.change(select, { target: { value: kind.chosen } });
+    await waitFor(() => expect(screen.getByTestId('value.subscriptions.saved')).toBeInTheDocument());
+    expect(calls().find((call) => call.method === 'PUT')!.body).toEqual({
+      assignments: [{ subscription_id: kind.id, tier: kind.chosen }],
+    });
   });
 
   it('names the cut of the hub and a period without subscriptions', async () => {

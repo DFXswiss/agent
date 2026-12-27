@@ -22,8 +22,21 @@ import { type CostQuery, queryParams } from './period';
 export const VALUE_VIEWS = ['subscription', 'api'] as const;
 export type ValueView = (typeof VALUE_VIEWS)[number];
 
-/** The subscription tiers in the order of the hub's tier list (ADR-1164 section 3). */
-export const TIERS = ['pro', 'max_5x', 'max_20x', 'team_standard', 'team_premium', 'enterprise'] as const;
+/** The plans a hub from before 2026-12-27 knows: it counts the subscriptions of their provider only and names no
+ *  `offered_tiers`. */
+const FIRST_TIERS = ['pro', 'max_5x', 'max_20x', 'team_standard', 'team_premium', 'enterprise'] as const;
+/** The subscription tiers of both providers in the order of the hub's tier list (ADR-1164 section 3). */
+export const TIERS = [
+  ...FIRST_TIERS,
+  'openai_plus',
+  'openai_pro_100',
+  'openai_pro_200',
+  'openai_pro_500',
+  'openai_business_standard',
+  'openai_business_premium',
+  'openai_enterprise',
+  'openai_edu',
+] as const;
 export type Tier = (typeof TIERS)[number];
 
 /** The assumption codes of the contract (closed list, sorted as the hub sends them). */
@@ -76,7 +89,8 @@ export const FACTOR_REASONS = [
 /** `other`: a code this client has no sentence for (a newer hub); the page says a generic sentence, never a guess. */
 export type FactorReason = (typeof FACTOR_REASONS)[number] | 'other';
 
-/** How a subscription is counted: its use names the organization, it served one of its sessions, or both. */
+/** How a subscription is counted: the organization owns it or its use names the organization, it served one of its
+ *  sessions, or both. */
 export const COUNTED_BY = ['use', 'served', 'both'] as const;
 export type CountedBy = (typeof COUNTED_BY)[number];
 
@@ -135,6 +149,8 @@ export interface ValueSubscription {
   readonly ownerId: string | null;
   /** The operator's pool reaches the organization through the record under the one rule of the shared subscriptions. */
   readonly pool: boolean;
+  /** The plans of the record's provider: the tiers the hub takes for it. */
+  readonly offeredTiers: readonly Tier[];
 }
 
 export interface ValueAnswer {
@@ -322,6 +338,7 @@ function subscriptionRow(value: unknown): ValueSubscription {
     countedBy: oneOf(COUNTED_BY)(row.counted_by),
     ownerId: orNull(row.owner_id, text),
     pool: flag(row.pool),
+    offeredTiers: row.offered_tiers === undefined ? FIRST_TIERS : rows(row.offered_tiers, tier),
   };
 }
 

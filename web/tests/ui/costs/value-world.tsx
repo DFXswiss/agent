@@ -55,6 +55,10 @@ export const settingsOf = (patch: Record<string, unknown> = {}): Record<string, 
   ...patch,
 });
 
+/** Another valid answer of the stored settings by its file name. */
+export const settingsFixture = (name: string): Record<string, unknown> =>
+  fixture(`org-costs-value-settings.response/valid/${name}`);
+
 const SETTINGS = `/v1/orgs/${ORG}/costs/value/settings`;
 
 /** The value requests' answers: the answer of a period (`get`), the save (`put`) and the stored settings (`stored`);
