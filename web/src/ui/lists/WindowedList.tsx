@@ -296,6 +296,12 @@ export function WindowedList<T>(props: WindowedListProps<T>) {
   const loaded = props.loaded ?? n;
   const reads = hasMore && props.onLoadMore !== undefined;
   const failed = reads && !loading && props.failed === true;
+  // a read that fails is announced once, when it fails (state derived during render, no effect)
+  const [failedSeen, setFailedSeen] = useState(failed);
+  if (failed !== failedSeen) {
+    setFailedSeen(failed);
+    if (failed) setMessage(t('lists.failed'));
+  }
   const id = (part: ListPart) => props.testIds?.[part] ?? `${testId}.${part}`;
   const count = (value: number) => formatNumber(value, locale);
   // the rows in the document: the window, and the focused row when the window left it
@@ -476,9 +482,8 @@ export function WindowedList<T>(props: WindowedListProps<T>) {
       return;
     }
     const { known, loaded: before, begun } = asked;
-    if (reads && props.failed === true) {
+    if (failed) {
       forget();
-      setMessage(t('lists.failed'));
       return;
     }
     const brought = keys.some((key) => !known.has(key));
