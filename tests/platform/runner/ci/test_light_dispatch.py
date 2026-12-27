@@ -21,6 +21,7 @@ from agent_runner.ci import light
 from agent_runner.ci.controller import Controller
 from agent_runner.ci.github import AppGitHub, GitHubUnavailable, Pull
 
+from ..github.run10_kit import rest_only
 from .kit import REPO, SHA, config
 from .test_controller import NEW, _controller, _tick
 from .test_gate_start import AUTHOR, review_comment
@@ -352,9 +353,7 @@ def app(repo: Repo) -> AppGitHub:
     async def sleep(_seconds: float) -> None:
         return None
 
-    return AppGitHub(
-        config(), lambda: PEM, transport=httpx.MockTransport(repo), wall=lambda: 1_800_000_000.0, sleep=sleep
-    )
+    return AppGitHub(config(), lambda: PEM, transport=rest_only(repo), wall=lambda: 1_800_000_000.0, sleep=sleep)
 
 
 def run(coroutine: Any) -> Any:

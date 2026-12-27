@@ -51,15 +51,15 @@ Executor:
    head; the App's pre-check reads the upstream's tip with a read token of the upstream (`_upstream_tip`) and the
    executor moves the branch with `workflows: write` when the new line changes `.github/workflows/` against the old
    head or differs there from the default branch (`push.app_widens`));
-3. no commit written (every change on the upstream already, or no commit of its own): the branch is **not** moved,
-   the result names the old head (`up_to_date`), never the upstream tip; otherwise the lease: the branch is read again;
-   at the new head already means an earlier attempt moved it and its answer was lost (success); it must else still be
-   at the head the pre-check saw (else `non_fast_forward`); then the branch is moved from exactly that head
-   (`gitsend.move`), else with `PATCH /repos/{repo}/git/refs/heads/{branch} {sha, force: true}`. A refused update is
-   settled like `github.push`: at the new head means an earlier attempt won, anything else is `non_fast_forward`. The
-   workspace is not touched: its directory still holds the files from before the rebase, and the new head is no state
-   of it (`gittree.stands_on`), so `github.commit` refuses the branch until a `github.checkout` of the new head, the
-   step its refusal names (ADR-2032).
+3. no commit written (every change on the upstream already, or no commit of its own): the branch is **not** moved, the
+   result names the old head (`up_to_date`), never the upstream tip; otherwise the lease: the branch is read again; at
+   the new head already means an earlier attempt moved it and its answer was lost (success); it must else still be at
+   the head the pre-check saw (else `non_fast_forward`); then the branch is moved from exactly that head
+   (`gitsend.move`), else with GitHub's GraphQL mutation `updateRefs`, which names that head as well (`MOVE`). A refused
+   move is settled like `github.push`: at the new head means an earlier attempt won, anything else is
+   `non_fast_forward`. The workspace is not touched: its directory still holds the files from before the rebase, and the
+   new head is no state of it (`gittree.stands_on`), so `github.commit` refuses the branch until a `github.checkout` of
+   the new head, the step its refusal names (ADR-2032).
 
 Result `{branch, onto, upstream, old_sha, new_sha, base_sha, commits, up_to_date, url, written?}` (`commits`: the number
 of commits written again; `written`, when the branch was moved: GitHub's verification `{verified, reason}` of each of
@@ -71,7 +71,8 @@ be readable in the fork (forks share their network's objects at GitHub); histori
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Iterable, Mapping, Sequence
+import re
+from collections.abc import AsyncIterator, Callable, Iterable, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -119,6 +120,14 @@ NO_ONTO = "The branch to rebase onto does not exist in the upstream."
 NOT_LINEAR = "The branch holds merge commits or does not continue its merge base: it cannot be replayed."
 TOO_MANY = f"The branch holds more than {MAX_COMMITS} commits after its merge base."
 TOO_MANY_BLOBS = "The rebase needs more single file reads than allowed."
+MOVE = (
+    "mutation($repository: ID!, $name: GitRefname!, $before: GitObjectID!, $after: GitObjectID!) {"
+    " updateRefs(input: {repositoryId: $repository,"
+    " refUpdates: [{name: $name, beforeOid: $before, afterOid: $after, force: true}]}) { clientMutationId } }"
+)
+"""The move of a branch where GitHub takes no push (`_set`): `beforeOid` is the commit the branch must be at."""
+NODE_RE = re.compile(r"^[A-Za-z0-9+/=_-]{1,200}$")
+"""GitHub's node ID of a repository, by which GraphQL names it."""
 AUTHOR = "A commit of the branch has an author line that cannot be written again."
 
 
@@ -302,7 +311,8 @@ async def _merged(
     (`merge_lists.merge_text`)."""
     plan = merge3.merge_entries(o, a, b)
     conflicts = sorted(plan.conflicts)
-    result = dict(plan.result)
+    result = gitobj.Leaves(plan.result)
+    result.bare = gitobj.standing(result, gitobj.merged_bare(o, a, b))
     texts: dict[str, bytes] = {}
     await reads.fetch(
         [a[path][1] for path in plan.content],
@@ -327,7 +337,7 @@ async def _merged(
     return result, sorted(set(conflicts)), texts
 
 
-def _entries(old: merge_base.Files, new: merge_base.Files) -> list[dict[str, Any]]:
+def _entries(old: merge_base.Files, new: merge_base.Files, fmt: str = gitobj.SHA1) -> list[dict[str, Any]]:
     kind = {gitobj.SUBMODULE_MODE: "commit"}
     entries: list[dict[str, Any]] = [
         {"path": path, "mode": old[path][0], "type": kind.get(old[path][0], "blob"), "sha": None}
@@ -339,7 +349,7 @@ def _entries(old: merge_base.Files, new: merge_base.Files) -> list[dict[str, Any
         for path, entry in sorted(new.items())
         if old.get(path) != entry
     ]
-    return entries
+    return [*entries, *gitobj.bare_entries(old, new, gitobj.bare(new), fmt)]
 
 
 def _author(found: Mapping[str, Any]) -> signing.Person:
@@ -467,27 +477,38 @@ async def _move(ctx: OperationContext, github: GitHubClient, *, branch: str, hea
     try:
         if await push.app_widens(github, repo, head, current):
             async with ops.widened_client(ctx.context, ctx.operation, ctx.data, "workflows") as wide:
-                await _set(wide, repo, branch, head, current)
+                await _set(wide, repo, branch, head, current, log=ctx.env.log)
         else:
-            await _set(github, repo, branch, head, current)
+            await _set(github, repo, branch, head, current, log=ctx.env.log)
     except GitHubError as error:
         if refused_here(error) or error.kind not in ("unprocessable", "conflict"):
             raise
-        if await push.head(github, repo, branch) != current:
+        found = await push.head(github, repo, branch)
+        if found == head:  # nothing moved: GitHub refuses for another reason, a rule of the branch
+            raise
+        if found != current:
             raise OperationFailed("non_fast_forward", message=LEASE) from None
 
 
-async def _set(github: GitHubClient, repo: str, branch: str, head: str, current: str) -> None:
-    """Move `branch` from exactly `head` to `current` (`gitsend.move`: GitHub holds the lease itself); where the push
-    did not do it, over REST, whose forced update names the refusal, only while the branch is still at `head`."""
-    if await gitsend.move(github, repo, branch, head, current):
+async def _set(
+    github: GitHubClient, repo: str, branch: str, head: str, current: str, *, log: Callable[[str], None]
+) -> None:
+    """Move `branch` from exactly `head` to `current`: with a push (`gitsend.move`), else with GitHub's `updateRefs`
+    (`MOVE`). Both name `head`, and GitHub compares it as it moves the branch, so a commit somebody else pushed
+    meanwhile is never overwritten: the move is refused (ADR-370). The forced update of REST names no such commit and is
+    not used."""
+    if await gitsend.move(github, repo, branch, head, current, log=log):
         return
     found = await push.head(github, repo, branch)
     if found == current:  # the push arrived although its answer did not
         return
     if found != head:
         raise OperationFailed("non_fast_forward", message=LEASE)
-    await github.request("PATCH", f"/repos/{repo}/git/refs/heads/{_ref(branch)}", body={"sha": current, "force": True})
+    node = ops.text(ops.obj((await github.request("GET", f"/repos/{repo}")).data).get("node_id"), NODE_RE)
+    ref = f"{gitsend.HEADS}{branch}"
+    done = await github.graphql(MOVE, {"repository": node, "name": ref, "before": head, "after": current})
+    if not isinstance(done.get("updateRefs"), dict):  # no error, but no move either: the branch itself tells (`_move`)
+        raise GitHubError("unprocessable", status=200)
 
 
 @dataclass(frozen=True)
@@ -522,7 +543,7 @@ async def _plan(
     tree = await merge_base.commit_tree(github, repo, tip, fmt)
     files = await merge_base.tree_files(github, repo, tip, fmt)
     reads = _Reads(github, repo, upstream)
-    held = set((await bulkio.run(gitobj.trees, files, fmt)).values())
+    held = set((await bulkio.run(gitobj.trees, files, fmt, gitobj.bare(files))).values())
     steps: list[_Step] = []
     new: dict[str, bytes] = {}
     for item in line:
@@ -533,11 +554,11 @@ async def _plan(
             raise OperationFailed(
                 "conflicts_unresolved", message=_conflict_message(item["sha"], labels.head, conflicts)
             )
-        entries = _entries(files, merged)
+        entries = _entries(files, merged, fmt)
         if not entries:
             continue  # its change is on the new base already (as git rebase drops it)
         reads.texts.update(texts)
-        made = await bulkio.run(gitobj.tree_objects, merged, fmt)
+        made = await bulkio.run(gitobj.tree_objects, merged, fmt, gitobj.bare(merged))
         new.update({sha: content for sha, content in made.values() if sha not in held})
         steps.append(_Step(item, tree, entries, texts, made[""][0]))
         tree, files = made[""][0], merged
@@ -571,12 +592,12 @@ async def _write(
     paths = [str(entry["path"]) for step in steps for entry in step.entries]
     async with (
         _writer(ctx, github, paths) as writer,
-        gitsend.held(writer, repo, root, [*brought, *more], []) as failed,
+        gitsend.held(writer, repo, root, [*brought, *more], [tip] if len(steps) == 1 else []) as failed,
     ):
-        seen = failed is None
+        seen, until = failed is None, gitsend.clock() + gitsend.HELD_S
         for step in steps:
             parent = written[-1] if written else tip
-            if seen:
+            if seen and gitsend.clock() < until:
                 try:
                     written.append(await _replay(ctx, github, step.item, parent=parent, tree=step.tree, before=before))
                     continue

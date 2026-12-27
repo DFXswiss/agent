@@ -10,6 +10,9 @@ import copy
 from pathlib import Path
 from typing import Any
 
+import pytest
+
+from agent_doubles.github.objects import TREE_MODE, Commit, Signature, TreeEntry
 from agent_guest.schema import SchemaSet
 from agent_runner.github import merge_prep
 from agent_runner.orgs.db import session as store_session
@@ -553,5 +556,35 @@ def test_a_pushed_commit_the_head_moved_past_is_safe_to_replace(
         advance(github, "feature", {"other.txt": "someone else\n"})  # the head moves past the pushed commit
         op = await r.run(sid, "github.merge_base", {"repo": REPO, "number": 1})
         assert op.state == "succeeded", op.answer
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+@pytest.mark.parametrize("ours", [False, True], ids=["the base", "both sides"])
+def test_a_merge_commit_keeps_the_empty_directories_of_the_merge(
+    store_dsn: str, start_github: Any, tmp_path: Path, ours: bool
+) -> None:
+    """An entry of an empty directory that the base added stands in the merge as in any merge of git's, also when both
+    sides hold the same ones."""
+    github = start_github(world=world())
+    advance(github, "main", {"docs/new.md": "new\n"})
+    found = repo(github)
+    empty = TreeEntry("void", TREE_MODE, found.objects.put_tree([]))
+    who = Signature("A", "a@example.com", 1)
+    for branch in ["main", "feature"][: 1 + ours]:
+        tip = found.refs[f"refs/heads/{branch}"]
+        tree = found.objects.put_tree([*found.objects.tree(found.objects.commit(tip).tree), empty])
+        found.refs[f"refs/heads/{branch}"] = found.objects.put_commit(Commit(tree, (tip,), who, who, "m", None))
+
+    async def body(r: R10) -> None:
+        sid = await r.session()
+        op = await r.run(sid, "github.merge_base", {"repo": REPO, "number": 1})
+        assert op.state == "succeeded", op.answer
+        params = {"repo": REPO, "branch": "feature", "message": "Merge main into feature.", "merge": True}
+        op = await r.run(sid, "github.commit", params)
+        assert op.result is not None, op.answer
+        made = found.objects.commit(op.result["commit_sha"]).tree
+        assert [path for path, item in found.objects.walk(made) if item == empty] == ["void"]
+        assert "docs/new.md" in found.objects.files(made)
 
     run10(store_dsn, github, tmp_path, body)

@@ -773,7 +773,122 @@ def test_master_is_a_release_base_of_the_hubs_merge_outside_the_core_list() -> N
         "held:person",
         "held:stage",
         "held:waits_for",
+        "held:asked",
     }
+
+
+@pytest.mark.parametrize(
+    ("facts", "reason"),
+    [
+        (guardless(), "release_base"),
+        # what only keeps the hub from merging is not named before the release base
+        (guardless(protected=True, fork=True), "release_base"),
+        (guardless(changes_requested=True), "changes_requested"),
+        (guardless(wording=False), "pr_text"),
+        (guardless(migrations="failure"), "migrations"),
+        (guardless(mergeable=False, wording=False), "not_mergeable"),
+    ],
+    ids=["ready", "hub-only", "changes", "text", "migrations", "first"],
+)
+def test_a_release_base_is_named_only_once_nothing_a_person_waits_for_is_open(
+    ops: Ops, facts: Any, reason: str
+) -> None:
+    """Red before: a base `main` was held `release_base` before the build was judged, so the status of the task said
+    that only a person's merge was missing."""
+    ready(ops, facts, base="main", seen={**READ, "base_ref": "main"})
+    assert merged(ops) == {reason: 1}
+    assert asked(ops) == []
+    assert marks(ops) == [(None, f"held:{reason}")]
+
+
+@pytest.fixture
+def answered(monkeypatch: pytest.MonkeyPatch, builder: list[Any]) -> dict[str, Any]:
+    """The facts and the base the next builds answer (`builder`), changed by the test."""
+    found: dict[str, Any] = {"facts": guardless(), "base": BASE}
+
+    async def build_of(_read: Any, _repo: str, _number: int, **_named: Any) -> hubfacts.Built:
+        return hubfacts.Built(HEAD, found["base"], stored(found["facts"], config=NO_FILE), cast(Any, None))
+
+    monkeypatch.setattr(hubfacts, "build", build_of)
+    return found
+
+
+def _stale(ops: Ops) -> None:
+    """The kept build is older than `hubfacts.MAX_AGE_S`."""
+    ops.hub.clock.advance(hubfacts.MAX_AGE_S + 1)
+
+
+def test_a_rebuild_holds_the_build_in_the_transaction_that_keeps_it(ops: Ops, answered: dict[str, Any]) -> None:
+    """Red before: each rebuild emptied the hold until the job's next pass, and the status of the task flipped."""
+    kept(ops)
+    read(ops, READ)
+    answered["facts"] = guardless(protected=True)
+    for _build in range(2):
+        assert build(ops) == 1
+        assert marks(ops) == [(None, "held:protected_path")]
+        assert merged(ops) == {}
+        _stale(ops)
+    answered["facts"] = guardless()
+    assert build(ops) == 1
+    assert marks(ops) == [(None, None)]  # the job asks for it
+    assert merged(ops) == {"asked": 1}
+
+
+def test_a_judgement_that_fails_keeps_the_build_for_the_job(
+    ops: Ops, answered: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    kept(ops)
+    read(ops, READ)
+
+    def broken(*_args: Any) -> None:
+        raise RuntimeError("invented")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(outside_merge, "_refusal", broken)
+        assert build(ops) == 1
+    assert builds(ops) == [(HEAD, BASE, None, True)]
+    assert merged(ops) == {"asked": 1}
+
+
+def _ended(ops: Ops) -> None:
+    ops.desk.execute("UPDATE hub.merge_request SET state = 'refused', ended_at = %s", ops.hub.clock())
+
+
+def test_a_head_asked_before_is_left_to_a_person_once_its_request_ended(ops: Ops, answered: dict[str, Any]) -> None:
+    """Red before: after the ask no build was judged again, so a refused merge hid what is open, and after a change of
+    the base the status stayed undecided. The hub still asks for a head once."""
+    ready(ops)
+    assert merged(ops) == {"asked": 1}
+    # while the request lives nothing is held: the executor reads the build and judges it itself
+    ops.hub.clock.advance(1)
+    ops.desk.execute("UPDATE hub.pull_record_pull SET updated_at = %s", ops.hub.clock())
+    ops.hub.clock.advance(1)
+    answered["facts"] = guardless(changes_requested=True)
+    assert build(ops) == 1
+    assert marks(ops) == [(HEAD, None)]
+    _stale(ops)
+    assert build(ops) == 0
+    _ended(ops)
+    assert build(ops) == 1
+    assert marks(ops) == [(HEAD, "held:changes_requested")]
+    answered["facts"] = guardless()
+    assert build(ops) == 0
+    _stale(ops)
+    assert build(ops) == 1
+    assert marks(ops) == [(HEAD, "held:asked")]
+    _stale(ops)
+    assert build(ops) == 0  # held for good
+    # retargeted: the build of the new base passes as well, and the head was asked before
+    other = "develop-next"
+    answered["base"] = other
+    read(ops, {**READ, "base_ref": other})
+    ops.hub.clock.advance(1)
+    ops.desk.execute("UPDATE hub.pull_record_pull SET updated_at = %s", ops.hub.clock())
+    ops.hub.clock.advance(1)
+    assert build(ops) == 1
+    assert marks(ops) == [(HEAD, "held:asked")]
+    assert merged(ops) == {}
+    assert len(asked(ops)) == 1
 
 
 @pytest.mark.parametrize("origin", ["api", "auto_merge", "merge_order", "coordinator"])
