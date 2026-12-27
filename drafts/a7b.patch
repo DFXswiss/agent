@@ -2045,12 +2045,15 @@ index e4bee34cb..f93c526ce 100644
  const QUIET_LINK = 'flex min-h-11 items-center text-sm text-blue-800 hover:underline';
  
 diff --git a/web/src/ui/screens/home/Overview.tsx b/web/src/ui/screens/home/Overview.tsx
-index 3fe98f2e2..892f494d6 100644
+index 3fe98f2e2..bc3b5c57a 100644
 --- a/web/src/ui/screens/home/Overview.tsx
 +++ b/web/src/ui/screens/home/Overview.tsx
-@@ -22,8 +22,7 @@ import { Link } from 'react-router-dom';
+@@ -20,10 +20,9 @@ import '../../../core/i18n/lazy/home';
+ import { type ReactNode, useEffect } from 'react';
+ import { Link } from 'react-router-dom';
  import { refreshAcross } from '../../../core/attention/load';
- import { FIRST_TILE, TILE_FIELD, TILES, type Tile, tileCount, tileSplit } from '../../../core/attention/tiles';
+-import { FIRST_TILE, TILE_FIELD, TILES, type Tile, tileCount, tileSplit } from '../../../core/attention/tiles';
++import { FIRST_TILE, TILES, type Tile, tileCount, tileSplit } from '../../../core/attention/tiles';
  import { formatNumber, type I18n } from '../../../core/i18n';
 -import type { AttentionAcross, AttentionSummary } from '../../../core/store/slices/attention';
 -import { orgEntry } from '../../../core/store/slices/orgs';
