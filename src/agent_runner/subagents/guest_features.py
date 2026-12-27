@@ -584,6 +584,11 @@ BODY_FIELDS = frozenset({"body_offset", "body_next_offset", "comment_offset", "c
 """The fields of `READABLE` in a full answer of `github.get_issue` or `github.get_pull_request`."""
 
 
+GUEST_HUB_LINK = Change("GUEST-HUB-LINK")
+"""The guest change that takes the hub's code of the session VM's own link (`POST /v1/hub-link`, ML-06 second part) and
+then reports the VM's health to the hub itself (`agent_runner.vm.guest_hub`): an older guest has no such route, so the
+device hands a code only to a guest with this change."""
+
 HUB_PULL_STATE = Change("HUB-PULL-STATE")
 """The guest change that knows `hub_read_at` in the brief result of `github.get_pull_request` (ADR-1417 addendum of
 2026-12-21: the answer came from the hub's state of a core pull request, `github.hubpull`)."""
