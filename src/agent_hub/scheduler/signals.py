@@ -23,7 +23,8 @@ signalled again while more remain), then places them. Signals carry identifiers 
 reconcile hints of the device area, the subscribers read with the pool of a bound hub context (bound by the tasks
 routes and by the job `scheduler.reschedule`, `agent_hub.scheduler.jobs`) and send nothing before one is bound - the
 job's sweep places those sessions at its next run. A subscriber only queues the work on a background thread (the
-emitter may run on the event loop or in a request); failures there are logged. `wait` drains the queues (tests, shutdown).
+emitter may run on the event loop or in a request); failures there are logged. `wait` drains the queues (tests,
+shutdown).
 
 There are two such threads, each with its own queue (`_Lane`, ADR-2964). `_PLACING` runs only `run`, the placement of
 waiting sessions, which waits for no audit lock (`agent_hub.scheduler.reschedule`, "Locks"). `_WRITING` runs the work
