@@ -15,8 +15,7 @@ It starts no test and measures nothing. The part `platform tests` of `platform-p
     these come from a change alone, never from time;
   - a row the branch changed that does not pass, such as a red run it entered. A branch that changes nothing but the
     lists enters what a run gave and did not cause it, so a red run holds it as little as an old one;
-  - a row that is too old, when the base has no row of that name or one that still passes now: time alone would have
-    made the row of the base old as well.
+  - a row that is too old, when the base has no row of that name.
   Every other reason is named and holds nothing: the row was old or red without the change.
 
 `scripts/due_tests.py check` and `scripts/response_times_touched.py` judge beside it that the change renewed what it
@@ -85,13 +84,6 @@ class Judged(NamedTuple):
     rows: Mapping[str, Any]
     soon: Sequence[str]
     """The rows that pass now and are too old within `SOON`."""
-    passes: Callable[[Any], bool]
-    """Whether a row of this list, such as one of the base, holds nothing at the same moment."""
-
-
-def holds_nothing(row: Any, reason: str | None, now: datetime) -> bool:
-    """Whether a row passes or is ignored at `now`; both lists read `ignored_until` the same way."""
-    return reason is None or (row is not None and times.times.ignored(row.ignored_until, now)[0] is not None)
 
 
 def of_heavy(root: Path, now: datetime) -> Judged:
@@ -107,11 +99,7 @@ def of_heavy(root: Path, now: datetime) -> Judged:
         and heavy.reason_of(rows[run.name], now + SOON, age) == "too_old"
     ]
     report = heavy.summary(verdict, definition, inventory)
-
-    def passes(row: Any) -> bool:
-        return holds_nothing(row, heavy.reason_of(row, now, age), now)
-
-    return Judged(HEAVY, heavy.message(verdict), report, verdict.problems, rows, soon, passes)
+    return Judged(HEAVY, heavy.message(verdict), report, verdict.problems, rows, soon)
 
 
 def of_times(root: Path, now: datetime) -> Judged:
@@ -126,11 +114,7 @@ def of_times(root: Path, now: datetime) -> Judged:
         and times.reason_of(rows[name], now) is None
         and times.reason_of(rows[name], now + SOON) == "too_old"
     ]
-
-    def passes(row: Any) -> bool:
-        return holds_nothing(row, times.reason_of(row, now), now)
-
-    return Judged(TIMES, times.message(verdict), times.summary(verdict), verdict.problems, rows, soon, passes)
+    return Judged(TIMES, times.message(verdict), times.summary(verdict), verdict.problems, rows, soon)
 
 
 def heavy_before(root: Path, commit: str) -> dict[str, Any]:
@@ -174,7 +158,7 @@ def own(judged: Judged, before: Mapping[str, Any], entered_only: bool) -> list[s
             if reason not in BY_ROW:
                 holds = True
             elif reason == "too_old":
-                holds = name not in before or judged.passes(before[name])
+                holds = name not in before
             else:
                 changed = name not in before or judged.rows[name] != before[name]
                 holds = changed and not (reason == "failed" and entered_only)

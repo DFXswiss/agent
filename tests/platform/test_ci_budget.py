@@ -779,8 +779,12 @@ def test_no_unaccounted_automatic_or_heavy_work(files: dict[str, Any]) -> None:
 @pytest.mark.parametrize(
     ("base", "checks"),
     [
-        # the files of develop and staging hold no rule: GitHub never holds the owner's merge by hand (ADR-1921,
-        # tests/platform/test_develop_merge_gate.py)
+        # the statuses of the dispatched runs, no job names (tests/platform/test_develop_merge_gate.py)
+        (
+            "develop",
+            ["platform-pr-check / check (workflow_dispatch)", "platform-static / static (workflow_dispatch)"],
+        ),
+        ("staging", ["check", "static", "release source branch"]),
         ("main", ["check", "static", "release source branch", "release gate"]),
     ],
 )

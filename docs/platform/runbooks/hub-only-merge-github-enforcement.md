@@ -36,10 +36,10 @@ A read GitHub refuses (401, 403 or 404) is recorded as `unreadable`, never as "n
   So a release into its `main` is held only by the person's release grant and the hub's assessment.
 - Where the rulesets require an approving review (`develop` of `front-api`, and `staging` and `main` of every other repository that has them), GitHub counts it only from an account with write access, so the hub's merge waits for that person's approval, exactly as a person's merge does today.
 - `main` stays a person's merge (`merge: human` in `src/agent_runner/github/approval-policy.json`), and the hub merges into `staging` or `main` only on a person's request under a release grant (ADR-1660), never on its own paths.
-- No ruleset of `develop` or `staging` of DFXswiss/agent requires a check or a merge queue: GitHub never holds the owner's merge by hand (the owner's correction of 2026-12-27, [ADR-1921](../adr/1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md#amendment-of-2026-12-27-red-light-checks-show-before-staging)).
-  The hub judges the light checks itself before its own merges.
-  Should such a ruleset exist without a bypass for the owner, a person switches it off.
-- The App gets no bypass, since it needs none; whether a ruleset with a bypass for the owner is wanted is open for the owner.
+- The ruleset of `develop` of DFXswiss/agent requires the commit statuses of the two light runs once an administrator applied [develop.json](ci-rules/develop.json) (owner order of 2026-12-27, [ADR-1921](../adr/1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md#amendment-of-2026-12-27-github-holds-every-merge-on-the-light-checks)).
+  It holds the hub's merges and a person's direct merge alike.
+  No ruleset of `develop` requires a merge queue or the check runs `check` and `static`; should one exist, a person switches it off, since it would block every merge.
+- No ruleset gets a bypass actor: the App needs none, and adding one would weaken the base.
 
 ## Release requirements that stay
 
