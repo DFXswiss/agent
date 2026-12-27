@@ -99,7 +99,7 @@ jobs:
           case "$EVENT" in
             workflow_dispatch)
               if [ "$HEAD_INPUT" != "$BRANCH_TIP" ]; then
-                echo "::error title=ci after review 1::the branch moved after the gate's check (${HEAD_INPUT} -> ${BRANCH_TIP}); post Review 1 for the new head"
+                echo "::error title=ci after review 1::the branch moved after the gate's check (${HEAD_INPUT} -> ${BRANCH_TIP}); the new head needs its own dispatch"
                 exit 1
               fi
               ;;

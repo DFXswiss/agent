@@ -39,7 +39,7 @@ up. Without a `close` nothing is lost: the runner's next poll opens the ticket. 
 ticket the worker tries again, as with a held row.
 
 The worker (`_drained`) holds one entry per ticket, oldest first, each try in a transaction of its own: the placement
-lock first, for at most `BRIEF_WAIT_MS` in its queue (`occupancy.lock_alone`), then the rows, as every judgement. An
+lock first, for at most `TRY_WAIT_MS` in its queue (`occupancy.lock_alone`), then the rows, as every judgement. An
 entry that met the held lock goes back to the front of the queue, since every other entry meets the same lock: no
 younger ticket is judged before it. One whose task, session or ticket row is held goes to the end, so it holds back no
 other task. The worker then pauses for `PAUSE_S` without a transaction or a connection, and the entry is tried again
@@ -55,7 +55,7 @@ What guarantees progress: each try takes a place in the queue of the placement l
 never the other writers of the audit chain. A placement that takes the audit lock as well holds that one while it waits
 here, so at most one of them stands before the worker, beside the one that holds the lock; a request only tries and
 stands nowhere. So a ticket is judged at the first try before which those two together hold the lock for less than
-`BRIEF_WAIT_MS`. No statement waits longer than that. The limit of this: PostgreSQL keeps a place only while a statement
+`TRY_WAIT_MS`. No statement waits longer than that. The limit of this: PostgreSQL keeps a place only while a statement
 waits in it, so while single placements hold the lock for longer than that, the ticket is tried again after `PAUSE_S`.
 The log above makes such a time visible, and the holder of the lock is what has to become shorter then.
 
@@ -84,8 +84,8 @@ the ticket. It takes the place of the ticket's pending poll or refusal, and no l
 that came while the worker tried the `close` (`_drained`): nobody wants that start any more. It needs no placement lock
 (`_closed`), so it goes before every judgement, also before one that met the held lock; one that met the held row again
 goes to the end. It has no end by time (`Entry.until`): it is tried until the row is free. The runner reads no answer to
-its `close`, so it needs to ask for nothing; should this process stop before the row is free, the lease of the ticket or
-of its placement ends them, as when no `close` came at all.
+its `close`, so it needs to ask for nothing; should this process stop before the row is free, or a try fail unexpectedly
+(`_closed`), the lease of the ticket or of its placement ends them, as when no `close` came at all.
 
 Every wait keeps its end (`starts.BACKSTOP`): a ticket past it whose polls meet a held lock all the time is ended by
 `left` itself once the worker had `GRACE` to judge it. While a rollout holds the caller's device closed `left` marks the
@@ -136,6 +136,9 @@ GIVE_UP_S = 10.0
 (`starts.LEASE`), so it never judges a ticket whose runner is gone for longer."""
 PAUSE_S = 0.02
 """The worker's pause after a try that met the held lock or a held row, outside any transaction."""
+FAILED_PAUSE_S = 1.0
+"""The worker's pause after a drain that failed beside a judgement (`_drained`): long enough that a failure which stays
+costs one try and one log entry a second, short beside the leases of the tickets that wait."""
 CLOSE = "close"
 """The action of a request that gives its start up."""
 HELD_BACK = "held_back"
@@ -537,12 +540,37 @@ def queue(context: HubContext, device: UUID, req: starts.Request) -> None:
         if closes:
             _pending.move_to_end(key, last=False)
         if "drain" not in _drain:
-            # the worker thread carries no context: its statements count under `signal work-start` (http.timing)
-            _drain["drain"] = _worker.submit(timing.owned("signal", "work-start", _drained))
+            _start()
+
+
+def _start() -> None:
+    """Start the one drain; the caller holds `_lock` and found no other."""
+    # the worker thread carries no context: its statements count under `signal work-start` (http.timing)
+    _drain["drain"] = _worker.submit(timing.owned("signal", "work-start", _drained))
 
 
 def _drained() -> None:
-    """On the worker: the pending judgements, oldest first, until none is left."""
+    """On the worker: the pending judgements, oldest first, until none is left. A failure beside a judgement ends this
+    drain; after `FAILED_PAUSE_S` it starts a new one when anything is pending then, so nothing waits for a further
+    request - a `close` gets none. Its entry `drain` stays during the pause, so no request starts a second one, and it
+    is given up or replaced under the lock under which `_pending` is read: were it to stay without a drain, no request
+    of this process would ever start one again."""
+    try:
+        _drain_pending()
+    except Exception:
+        try:
+            LOG.error("work_start.drain_failed", exc_info=True)
+        finally:
+            time.sleep(FAILED_PAUSE_S)
+            with _lock:
+                _drain.pop("drain", None)
+                if _pending:
+                    _start()
+
+
+def _drain_pending() -> None:
+    """The loop of `_drained`. It takes the entry `drain` back under the same lock under which it found nothing pending,
+    so no request that comes then is left without a drain."""
     while True:
         with _lock:
             if not _pending:
@@ -554,26 +582,31 @@ def _drained() -> None:
         except Exception:
             LOG.error("work_start.judgement_failed kind=%s", entry.req.kind, exc_info=True)
             met = None
+        if met in {"lock", "row"}:
+            _again(key, entry, first=met == "lock")  # before `_tell`, whose failure would lose the entry in hand
         _tell(key, entry)
         if met is None:
             _over(key)
-            continue
-        if met == "late":
+        elif met == "late":
             with _lock:
                 if key not in _pending:  # a request that came during the last try goes on with the same wait
                     _waiting.pop(key, None)
-            continue
-        with _lock:
-            # a request of the ticket that came meanwhile stands there already; it gives way to a `close` alone, since
-            # nobody wants that start any more
-            if entry.req.action == CLOSE or key not in _pending:
-                _pending[key] = entry
-            if met == "lock":
-                _pending.move_to_end(key, last=False)
-                # a `close` needs no lock: none waits behind the entry that does
-                for one in [other for other, waiting in _pending.items() if waiting.req.action == CLOSE]:
-                    _pending.move_to_end(one, last=False)
-        time.sleep(PAUSE_S)
+        else:
+            time.sleep(PAUSE_S)
+
+
+def _again(key: Key, entry: Entry, *, first: bool) -> None:
+    """Put an entry back that is to be tried again; `first`: it met the held lock (module docstring)."""
+    with _lock:
+        # a request of the ticket that came meanwhile stands there already; it gives way to a `close` alone, since
+        # nobody wants that start any more
+        if entry.req.action == CLOSE or key not in _pending:
+            _pending[key] = entry
+        if first:
+            _pending.move_to_end(key, last=False)
+            # a `close` needs no lock: none waits behind the entry that does
+            for one in [other for other, waiting in _pending.items() if waiting.req.action == CLOSE]:
+                _pending.move_to_end(one, last=False)
 
 
 def _tell(key: Key, entry: Entry) -> None:
@@ -633,7 +666,13 @@ def _judged(  # noqa: PLR0911 - every end of a try answers apart
 def _closed(entry: Entry) -> Literal["row"] | None:
     """One try of a `close` its request left (module docstring): the request was checked already, so it only ends the
     ticket, without the placement lock. A run ticket that was not committed yet may turn out to belong to another
-    operation: then it is not the caller's to close."""
+    operation: then it is not the caller's to close.
+
+    The limit: a try that fails unexpectedly (the database is gone) is logged as `work_start.judgement_failed`, and the
+    `close` is not tried again. What the ticket holds then ends as when no `close` came: a grant by its lease
+    (`starts.LEASE`), an attempt or placement that has not started once the ticket's time lapsed (`source_gone`), a
+    running attempt with its operation. A few more tries `PAUSE_S` apart would be over before such a failure is, and
+    tries without an end would keep a `close` that can never succeed."""
     req = entry.req
     key = (req.session_id, req.ticket, entry.device, req.kind)
     try:
