@@ -152,7 +152,7 @@ import tempfile
 import time
 import unicodedata
 from collections import Counter
-from collections.abc import Awaitable, Callable, Collection, Iterator, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Collection, Coroutine, Iterator, Mapping, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
@@ -339,6 +339,10 @@ FLUSH_SECONDS = 5.0
 (`WorkVms._cut`)."""
 LOCK_SECONDS = 1.0
 """How long the boundary guard waits at a time for the lock of a VM it ends (`WorkVms._lock_to_end`)."""
+HELD_SECONDS = 30.0
+"""How long it waits in all for the lock of a VM it ended by force already; then the next round looks at it."""
+STORE_SECONDS = 2.0
+"""How long the boundary guard waits for the store before it ends VMs without its answer (`_in_time`)."""
 NOT_THE_VOLUME = frozenset({"instance_present", "relist_failed", "not_relisted"})
 """The causes of `WorkVms.instance_held` that do not say the volume is away: answered with `NOT_RESUMED`."""
 UNAVAILABLE = {"boundary": NO_BOUNDARY, "volume": NO_VOLUME}
@@ -2938,7 +2942,7 @@ class WorkVms:
         """Clone, start and wait for the VM; the seconds of each phase go into `phases` when given. Returns the VM with
         the disk its clone really got (`_clone_disk`). A base or clone that failed is made once more, from
         the image that is ready now, when `_replaced` allows it. A VM the guard or a release ends from here on does not
-        start (`_asked`)."""
+        start (`_asked_start`)."""
         lima = self.deps.lima_for(probe.slot)
         asked = await self._asked_start(probe)
         lap = time.monotonic()
@@ -3045,6 +3049,8 @@ class WorkVms:
             self.deps.log(f"runner.workvm start_failed workvm_id={vm.id} {failure(error)}")
             await self._remove(vm, reason="failed")
             self.allocated.pop(vm.id, None)
+            if error.code == "lima_cut_off" and not await self._boundary_holds():
+                raise OperationFailed("workvm_unavailable", message=NO_BOUNDARY) from None
             raise OperationFailed("upstream_error", retryable=True, message=not_started(error)) from None
         self.deps.log(
             f"runner.workvm created workvm_id={vm.id} slot={vm.slot} cpus={vm.cpus} scope={vm.scope} pooled=0"
@@ -3890,11 +3896,11 @@ class WorkVms:
 
     async def _settled(self, vm: WorkVm | None) -> WorkVm | None:
         """The VM a request or call found, once more when it is left `stopping` because its end was not confirmed (after
-        a start that failed, `_back_to_stopped`, by the guard, `_cut`, or by the slot pass, `_settle_not_running`): its
-        end is asked for again now, so the session need not wait for the slot pass, and confirmed it is `stopped` and
-        starts as any stopped one. None: deleted meanwhile. While its end fails it may still run: `workvm_unavailable`,
-        the VM and its files stay. A stop in progress holds the VM's lock until its row is settled: such a VM is
-        returned as it is."""
+        a start that failed, `_back_to_stopped`, by the guard, `_cut`, or by the slot pass, `_settle_not_running`) or
+        because its stop was cancelled while it still ran (`stop`): its end is asked for again now, so the session need
+        not wait for the slot pass, and confirmed it is `stopped` and starts as any stopped one. None: deleted
+        meanwhile. While its end fails it may still run: `workvm_unavailable`, the VM and its files stay. A stop in
+        progress holds the VM's lock until its row is settled: such a VM is returned as it is."""
         if vm is None or vm.state != "stopping":
             return vm
         lock = self._lock(vm.id)
@@ -3903,7 +3909,7 @@ class WorkVms:
         async with lock:
             current = await records.get(self.deps.db, vm.id)
             if current is not None and current.state == "stopping":
-                if not await self._halted(vm):
+                if not await self._halted(vm, flush=True):
                     message = NO_VOLUME if await self.volume_away() else NOT_ENDED
                     raise OperationFailed("workvm_unavailable", message=message)
                 ended = Ended(vm.id, vm.task_id, "stopped", "instance_not_running")
@@ -4007,8 +4013,8 @@ class WorkVms:
         any is given back while its session is suspended (`give_back_pass`). When Lima fails to stop it, a VM that may
         hold unsaved work is ended by force (`_halted`) and stays stopped with its disk; one that still runs then is
         `running` again and the next stop tries again. Only a VM with nothing unsaved, or one of `OWNED_SCOPES`, is
-        deleted (`failed`). A VM on another device has no stopped state (`placed_source`): it is deleted with the reason
-        of the stop."""
+        deleted (`failed`); one the boundary guard ended during its stop stays with its disk all the same. A VM on
+        another device has no stopped state (`placed_source`): it is deleted with the reason of the stop."""
         if vm.remote_placement is not None:
             return await self._stop_placed(vm, reason=reason, unless_busy=unless_busy or reason == "idle")
         async with self._lock(vm.id):
@@ -4027,13 +4033,16 @@ class WorkVms:
             open_runs = {job_id: run for job_id, run in self.runs.items() if run.workvm_id == vm.id}
             await self._settle_runs(current, ended=Ended(vm.id, vm.task_id, "stopped", reason))
             await self.wait_captures(vm.id)
+            asked = ask(vm.lima_name)
             kept_for = "owned" if current.scope in OWNED_SCOPES | {PLACED_SCOPE} else await self._unsaved(current)
             try:
                 # under the lock to its end: a cancelled caller leaves no stop behind that meets a later start
                 await settled(self.deps.lima_for(vm.slot).stop, vm.lima_name)
             except LimaError as error:
                 self.deps.log(f"runner.workvm stop_failed workvm_id={vm.id} {failure(error)}")
-                if not await self._forced(current, kept_for, open_runs):
+                # ended by the boundary guard meanwhile: that is no failure of the VM
+                cause = kept_for or ("boundary" if asked.over() else None)
+                if not await self._forced(current, cause, open_runs):
                     return False
             stopped = await records.update(self.deps.db, vm.id, state="stopped", stopped_at=self.deps.now())
             assert stopped is not None
@@ -4058,13 +4067,16 @@ class WorkVms:
         await records.update(self.deps.db, vm.id, expect=("stopping",), state="running")
         return False
 
-    async def _halted(self, vm: WorkVm) -> bool:
-        """End the VM's processes at once (`limactl stop -f`); its disk stays. True when it runs no more: also when
+    async def _halted(self, vm: WorkVm, *, flush: bool = False) -> bool:
+        """End the VM's processes at once (`limactl stop -f`); its disk stays. `flush`: it may have run until now, so it
+        writes its page cache first, for at most `FLUSH_SECONDS` (`_flush`). True when it runs no more: also when
         Lima refused and its listing names the instance `Stopped` (it had ended before). Nothing else confirms the end:
         one listed `Broken` may still have a process, and one it does not list at all may be out of sight only (the
         volume of the slot homes went away). The caller holds the VM's lock, and a cancelled one leaves only once the
         call ended (`settled`), so it never meets a later start."""
         lima = self.deps.lima_for(vm.slot)
+        if flush:
+            await self._flush(vm)
         try:
             await settled(lima.halt, vm.lima_name)
         except LimaError as error:
@@ -4710,10 +4722,12 @@ class WorkVms:
             if current is None or current.state != vm.state:
                 return False  # changed since the listing
             instances, _ = await self._instances(vm.slot, self.deps.lima_for(vm.slot))
-            status = next((item.status for item in instances or () if item.name == vm.lima_name), status)
+            if instances is None:
+                return False  # not listed now: the next pass asks again
+            status = next((item.status for item in instances if item.name == vm.lima_name), status)
             if status == "Running":
                 return False
-            if status != STOPPED and not await self._halted(vm):
+            if status != STOPPED and not await self._halted(vm, flush=True):
                 await records.update(self.deps.db, vm.id, expect=(vm.state,), state="stopping")
                 return vm.state != "stopping"
             await self._settle_runs(vm, ended=Ended(vm.id, vm.task_id, "stopped", "instance_not_running"))
@@ -4734,7 +4748,7 @@ class WorkVms:
             current = await records.get(self.deps.db, vm.id)
             if current is None or current.state != "stopped":
                 return  # started again since the listing
-            ended = await self._halted(vm)
+            ended = await self._halted(vm, flush=True)
             self.nothing_unsaved.discard(vm.id)  # it ran after the look of its stop
         self.deps.log(f"runner.workvm slot_settled workvm_id={vm.id} state=stopped ended={str(ended).lower()}")
 
@@ -5133,9 +5147,9 @@ class WorkVms:
         (`lima.end_starts`), whatever the store or Lima name of it, so none comes up later; one asked for from now on
         looks at the boundary itself (`started_since`). The pool entries are taken out before the live rows are read: an
         assignment turns an entry into a row in one transaction, so a VM assigned meanwhile is in one of the two. When
-        one of the two reads fails, the VMs the other one named end all the same, the rest by what Lima lists
-        (`_guard_rest`), then the failure goes on. The two endings are teardowns by name: the stop of the daemon gives
-        them their time (`lifecycle`)."""
+        one of the two reads fails or does not answer in time (`_in_time`), the VMs the other one named end all the
+        same, the rest by what Lima lists (`_guard_rest`), then the failure goes on. The two endings are teardowns by
+        name: the stop of the daemon gives them their time (`lifecycle`)."""
         taken: list[Pooled] = []
         live: list[WorkVm] = []
         marks = tuple({_mark(self.deps.lima_for(slot)) for slot in range(self.deps.settings.slots)})
@@ -5143,10 +5157,9 @@ class WorkVms:
         end_starts(lambda name: name.startswith(marks))
         try:
             try:
-                for entry in await records.pool(self.deps.db):
-                    await self._step("guard_pass", "pool_entry", self._take_out(entry, taken))
+                await _in_time(self._take_pool(taken))
             finally:
-                live += await records.live(self.deps.db, "starting", "running", "stopping")
+                live += await _in_time(records.live(self.deps.db, "starting", "running", "stopping"))
         finally:
             named = {*(vm.lima_name for vm in live), *(entry.lima_name for entry in taken)}
             endings = {"ends": self._guard_ends(live, taken, stopped, removed), "rest": self._guard_rest(named)}
@@ -5233,8 +5246,15 @@ class WorkVms:
         cut_off(self.deps.lima_for(item.slot), lima_name)
         self.deps.log(f"runner.workvm boundary_cut_off instance={lima_name}")
 
+    async def _take_pool(self, taken: list[Pooled]) -> None:
+        for entry in await records.pool(self.deps.db):
+            await self._step("guard_pass", "pool_entry", self._take_out(entry, taken))
+
     async def _take_out(self, entry: Pooled, taken: list[Pooled]) -> None:
-        """Remove the entry; only the caller whose removal took the row deletes its instance (`_drop`)."""
+        """Remove the entry; only the caller whose removal took the row deletes its instance (`_drop`). One started
+        since the guard began, after the boundary came back, stays (`_since`)."""
+        if self._since(entry.lima_name):
+            return
         if await records.pool_remove(self.deps.db, entry.lima_name):
             taken.append(entry)
 
@@ -5247,12 +5267,16 @@ class WorkVms:
     async def _guard_one(
         self, vm: WorkVm, left: dict[str, WorkVm | Pooled], stopped: list[str], removed: list[str]
     ) -> None:
-        """End one VM for the guard; counted only when it was really stopped or deleted (review of HOT-59)."""
+        """End one VM for the guard; counted only when it was really stopped or deleted (review of HOT-59). One that is
+        deleted is ended by force first, since its deletion may wait for its lock or the store."""
         if self._since(vm.lima_name):
             return
         fresh = vm.state == "starting" and not self._resumed(vm)
         if fresh or vm.scope in OWNED_SCOPES or self._beyond(vm):
             deleted = False
+            if not self._beyond(vm):
+                with contextlib.suppress(LimaError):  # tried again below
+                    await self._halt_ahead(self.deps.lima_for(vm.slot), vm.lima_name)
             try:
                 deleted = await self.delete(vm, reason="failed")
             finally:
@@ -5276,9 +5300,9 @@ class WorkVms:
         `unsaved.LOOK_SECONDS`, so whatever is in it counts as unsaved. It gets `FLUSH_SECONDS` to write its page cache
         to its disk, then its processes on the host end, and with them its network (`_halted`); from then on it is no
         longer in `left`. One that still runs then stays `stopping`, and the next round tries again. When a step before
-        that fails (the store is away), its processes end all the same, still under the VM's lock: after it the VM may
-        have been started again. One started since the guard began, after a stop that held the lock, stays (`_since`).
-        """
+        that fails (the store is away, or does not answer in time), its page cache is written and its processes end all
+        the same, still under the VM's lock: after it the VM may have been started again. One started since the guard
+        began, after a stop that held the lock, stays (`_since`)."""
         lock = self._lock(vm.id)
         flush = await self._lock_to_end(vm, lock)
         if flush is None:
@@ -5291,7 +5315,7 @@ class WorkVms:
                     return False
             except Exception:
                 if vm.lima_name in left:
-                    await self._halted(vm)
+                    await self._halted(vm, flush=flush)
                 raise
         finally:
             lock.release()
@@ -5302,10 +5326,11 @@ class WorkVms:
     async def _lock_to_end(self, vm: WorkVm, lock: asyncio.Lock) -> bool | None:
         """Take the VM's lock for its end: True when its page cache is still to be written, False when that was done or
         it needs none. None without the lock: the VM was started again since the guard began (`_since`), also while this
-        waits. A start or stop in progress may hold the lock for minutes, and the VM would run without the boundary
-        meanwhile: it is ended by force first (`_halt_ahead`). Before that a VM that ran - also one in the middle of its
-        stop, which may still look through it (`stop`) - gets `FLUSH_SECONDS`: `LOCK_SECONDS` for a short use of the
-        lock to end by itself, then the write of its page cache."""
+        waits, or the lock stayed held for `HELD_SECONDS` more, and the next round goes on with it. A start or stop in
+        progress may hold the lock for minutes, and the VM would run without the boundary meanwhile: it is ended by
+        force first (`_halt_ahead`). Before that a VM that ran - also one in the middle of its stop, which may still
+        look through it (`stop`) - gets `FLUSH_SECONDS`: `LOCK_SECONDS` for a short use of the lock to end by itself,
+        then the write of its page cache."""
         flush = vm.state != "starting"
         if lock.locked():
             if flush:
@@ -5320,7 +5345,8 @@ class WorkVms:
             if not self._since(vm.lima_name):
                 with contextlib.suppress(LimaError):  # tried again under the lock (`_halted`)
                     await self._halt_ahead(self.deps.lima_for(vm.slot), vm.lima_name)
-        while not self._since(vm.lima_name):
+        until = time.monotonic() + HELD_SECONDS
+        while not self._since(vm.lima_name) and time.monotonic() < until:
             with contextlib.suppress(TimeoutError):
                 async with asyncio.timeout(LOCK_SECONDS):
                     await lock.acquire()
@@ -5351,17 +5377,15 @@ class WorkVms:
     async def _cut_down(self, vm: WorkVm, left: dict[str, WorkVm | Pooled], *, flush: bool) -> bool:
         """The steps of `_cut`, under the VM's lock; `flush`: its page cache is still to be written (`_lock_to_end`). A
         VM whose deletion failed meanwhile only loses its processes, and the sweep deletes it."""
-        current = await records.update(
-            self.deps.db, vm.id, expect=("starting", "running", "stopping"), state="stopping"
+        current = await _in_time(
+            records.update(self.deps.db, vm.id, expect=("starting", "running", "stopping"), state="stopping")
         )
         if current is None:
-            found = await records.get(self.deps.db, vm.id)
+            found = await _in_time(records.get(self.deps.db, vm.id))
             if found is not None and found.state == "deleting":
                 await self._halted(vm)
             return False
-        if flush:
-            await self._flush(vm)
-        if not await self._halted(vm):
+        if not await self._halted(vm, flush=flush):
             return False
         left.pop(vm.lima_name, None)
         await self._settle_runs(current, ended=Ended(vm.id, vm.task_id, "stopped", "failed"), ask=False)
@@ -6836,6 +6860,21 @@ async def _to_the_end[T](coroutine: Awaitable[T]) -> T:
     if cancelled:
         raise asyncio.CancelledError
     return future.result()
+
+
+async def _in_time[T](statement: Coroutine[Any, Any, T]) -> T:
+    """The answer of the store to a step of the boundary guard, or `TimeoutError` after `STORE_SECONDS`: no VM runs on
+    without the boundary because the store hangs. A step that hangs is cancelled but not waited for, since its cancel
+    may hang as well."""
+    task = asyncio.create_task(statement, name=f"{TEARDOWN}guard store")
+    task.add_done_callback(lambda ended: ended.cancelled() or ended.exception())  # its late failure is no news
+    try:
+        await asyncio.wait({task}, timeout=STORE_SECONDS)
+        if not task.done():
+            raise TimeoutError
+        return task.result()
+    finally:
+        task.cancel()
 
 
 def _task_of(task_id: str) -> str | None:

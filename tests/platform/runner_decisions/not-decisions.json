@@ -590,7 +590,8 @@
       "FETCH_TIMEOUT": "transport",
       "MAX_INTERVAL_MS": "format",
       "MAX_STEP_MS": "format",
-      "MAX_TIME_MS": "format"
+      "MAX_TIME_MS": "format",
+      "SHELL_SLACK": "transport"
     },
     "agent_runner.workvm.journal": {
       "ANSWER_ATTEMPTS": "transport",

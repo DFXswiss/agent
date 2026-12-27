@@ -958,6 +958,8 @@ refused address-independently; private ranges are in the table.
   - the work VM of a session or task, and one the hub placed here: it gets at most 5 seconds to write its page cache to its disk, then its processes on the host are ended by force (`limactl stop -f`), and its network with them.
     A start or stop in progress does not hold this up: the VM is ended by force first and settled once that step is over.
     A VM in the middle of its stop gets the same 5 seconds before that, a VM that is only starting none.
+    It stays with its disk also when Lima's stop fails because of that end and nothing in it was unsaved.
+    When that step still holds the VM's lock 30 seconds later, the round ends without it and the next one goes on.
     It stays `stopped` with its disk (log `runner.workvm stopped … reason=failed unsaved=not_looked`): a look for unsaved work would keep it running, so it counts as unsaved.
     Its running jobs and processes end (`lost`).
     One that Lima cannot end stays `stopping`, and the next round tries again: the slot pass sets no VM `running` while the boundary does not hold.
@@ -967,7 +969,9 @@ refused address-independently; private ranges are in the table.
   - The log line `runner.workvm boundary_failed stopped=<n> deleted=<n>` counts both.
   - The pool entries are taken out of the pool before the live VMs are read, so a VM assigned from the pool meanwhile ends too.
   - Once begun, the ending goes on to its end also when the daemon stops meanwhile.
-  - When a step before the forced end fails (the store is away), the forced end follows all the same, under the VM's lock, so it never meets a VM that was started again.
+  - When a step before the forced end fails or the store does not answer within 2 seconds, the forced end follows all the same, under the VM's lock, so it never meets a VM that was started again.
+    A VM the guard deletes is ended by force before its deletion begins, since that may wait for the store.
+    A new VM whose start the boundary refuses is answered `workvm_unavailable` with that reason.
     A pool entry whose deletion Lima refuses is stopped by force, and the sweep deletes it.
   - An ending that the daemon's stop cuts off still hands over its `limactl stop -f`, and the daemon's end waits for that call within its time limit (log `runner.workvm boundary_cut_off instance=<name>`).
     The reconciliation at the next start of the daemon then sets the row of a session's VM `stopped` with its disk and deletes the others.
@@ -1130,6 +1134,7 @@ machine-id at first boot (cloud-init new instance-id).
   When neither `limactl stop` nor the end by force is confirmed after a failed start, the row is `stopping`, not `stopped`, so its slot stays taken and the guard and the slot pass go on with it, also when Lima does not name the instance (the volume went away).
   The next request or call of its session asks for that end again: once it is confirmed the VM starts as any stopped one, else the answer is `workvm_unavailable` and its files stay.
   Only Lima's status `Stopped` confirms an end: a VM listed `Broken` (one of its two processes is gone) is ended by force first, and it is `stopping` while that fails.
+  Before each of these ends by force it gets at most 5 seconds to write its page cache to its disk, since it may have run until then.
   A `stopped` VM whose instance runs after all is ended by force at once and stays `stopped`: another VM may hold its slot.
   The cleanup of a failed start leaves the VM alone when another call started it again meanwhile.
   One that held nothing unsaved at its stop, or whose instance is gone, is deleted (`failed`) and a new one obtained -
