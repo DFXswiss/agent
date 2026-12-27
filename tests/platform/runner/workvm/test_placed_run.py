@@ -855,6 +855,39 @@ def test_a_run_whose_relay_is_away_says_so_and_starts_no_command(
     assert rows(scene[DEVICE_B], "SELECT state, delete_reason FROM runner.workvm") == [("deleted", "run_ended")]
 
 
+@dataclass
+class RestartedHub(RelayHub):
+    """The first attempt is bound to the key of a VM that went with its daemon's restart: every other key is refused as
+    the hub refuses it (`agent_hub.runplace.relay`)."""
+
+    def _report(self, device: str, body: Mapping[str, Any]) -> Mapping[str, Any]:
+        from agent_runner.sync.http import HubRefusal  # noqa: PLC0415
+
+        if body.get("run_key") is not None and body["placement_id"] == next(iter(self.attempts)):
+            raise HubRefusal(409, "id_conflict")
+        return super()._report(device, body)
+
+
+def test_an_attempt_bound_to_the_key_of_a_lost_vm_goes_back_and_the_run_starts_on_a_new_one(
+    scene: dict[str, Device], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The target restarted between the key and the start: the attempt ends before `started`, so the operation's one
+    start is still there for the next attempt."""
+    from agent_runner.runplace import modelaccess  # noqa: PLC0415
+
+    monkeypatch.setattr(modelaccess, "POLL_SECONDS", 0.01)
+    hub = RestartedHub(choose=lambda refused: DEVICE_A if DEVICE_B in refused else DEVICE_B)
+    result = play(scene, hub, params={**PARAMS, "model": MODEL})
+    assert result["state"] == "passed"
+    assert [(attempt["target"], attempt["state"]) for attempt in hub.attempts.values()] == [
+        (DEVICE_B, "refused"),
+        (DEVICE_A, "ended"),
+    ]
+    assert (scene[DEVICE_B].world.started, len(scene[DEVICE_A].world.started)) == ([], 1)
+    assert any("cause=run_key_taken" in line for line in scene[DEVICE_B].world.logs)
+    assert rows(scene[DEVICE_B], "SELECT state, delete_reason FROM runner.workvm") == [("deleted", "run_ended")]
+
+
 def test_a_vm_that_cannot_open_its_grant_says_so(scene: dict[str, Device], monkeypatch: pytest.MonkeyPatch) -> None:
     from agent_runner.runplace import modelaccess  # noqa: PLC0415
     from agent_runner.workvm import testrun  # noqa: PLC0415
