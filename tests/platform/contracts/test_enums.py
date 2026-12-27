@@ -656,6 +656,8 @@ core repository in their own reads or no longer does."""
 ADR1516_AUDIT = "org.pull_overview"
 """ADR-1516 (contracts/changes/ADR-1516.md): an admin changed the organization's list of the open pull request
 overview."""
+ADR2813_AUDIT = "org.unique_name"
+"""ADR-2813 (contracts/changes/ADR-2813.md): an admin set, changed or removed the organization's unique name."""
 MERGE_RULES_AUDIT = "org.merge_rule"
 """ADR-1153, amendment of 2026-12-26 (contracts/changes/ADR-1153-merge-rules.md): an admin changed when the hub merges
 the pull requests of a repository into a base."""

@@ -2190,6 +2190,10 @@
       "group": "org"
     },
     {
+      "action": "org.unique_name",
+      "group": "org"
+    },
+    {
       "action": "org.merge_rule",
       "group": "org"
     },

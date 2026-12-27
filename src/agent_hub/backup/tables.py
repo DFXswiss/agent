@@ -540,6 +540,9 @@ RULES: tuple[TableRule, ...] = (
     TableRule("org_task_handling", "org_id = %(org)s"),
     # the org's list of repositories of the open pull request overview (ADR-1516 section 1)
     TableRule("core_pull_overview", "org_id = %(org)s"),
+    # every unique name the org ever had, before the current one, which refers to its row (ADR-2813)
+    TableRule("org_unique_name", ORG_ROWS, append_only=True),
+    TableRule("org_current_name", ORG_ROWS),
     # when the hub merges, per repository and base (ADR-1153, amendment of 2026-12-26)
     TableRule("core_merge_rule", "org_id = %(org)s"),
     # the history of the open pull requests of the overview's list, append-only (`agent_hub.pulls.history`)

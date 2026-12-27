@@ -100,6 +100,7 @@ AUDIT_ACTIONS = frozenset(
         "read.org.pull_records",  # pull request records (`agent_hub.records.routes`)
         "read.org.pull_record_findings",  # pull request records (`agent_hub.records.routes`)
         "org.pull_overview",  # ADR-1516
+        "org.unique_name",  # ADR-2813
         "read.org.merge_rules",  # when the hub merges, per repository and base (`agent_hub.automerge.mergerules`)
         "org.merge_rule",  # ADR-1153, amendment of 2026-12-26
         "read.platform.github_hooks",
