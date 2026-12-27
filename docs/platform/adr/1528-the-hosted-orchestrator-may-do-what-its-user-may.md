@@ -61,6 +61,7 @@ The hub refuses the routes of these steps to every agent paired to a platform se
 A step that has no hub route of its own (an option of a command) is refused by the tool only, as each item says:
 
 - Adding a passkey or an approval key of the release to production (`passkey add`, the approval passkeys): a WebAuthn ceremony of the person's authenticator.
+  So is every approval of a release, since 2026-12-26 also with a passkey the person signs in with (ADR-849 section 5).
 - Removing a passkey or an approval key: the account's security and the key approval of a release to production stay with the person.
 - Confirming or revoking an agent of the account (`agents confirm`, `agents revoke`): the account's security.
 - A new recovery code, a sealed key bundle or a rotation of the credential key (`recovery new`, `credentials rotate`): the account's security.

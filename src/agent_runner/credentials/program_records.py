@@ -158,17 +158,20 @@ async def _open(context: Any, org: str, kind: str, record_id: str) -> Opened:
         return await _further(context, cached)
     failed = CredentialUnavailable("invalid")
     try:
-        primary = await _primary(context, org, kind, record_id)
-    except CredentialUnavailable as exc:
-        failed, primary = exc, None
-    if primary is not None:
-        return primary
-    async with session(context.pool) as conn:
-        if await _known_elsewhere(conn, org, kind, record_id):
+        try:
+            primary = await _primary(context, org, kind, record_id)
+        except CredentialUnavailable as exc:
+            failed, primary = exc, None
+        if primary is not None:
+            return primary
+        async with session(context.pool) as conn:
+            if await _known_elsewhere(conn, org, kind, record_id):
+                raise failed
+        found = await subscriptions.fetch(context, record_id, kind)
+        if found is None or found.owner != org:
             raise failed
-    found = await subscriptions.fetch(context, record_id, kind)
-    if found is None or found.owner != org:
-        raise failed
+    finally:  # no cycle with its traceback, also when a later read gives the record (`GitHubClient._ask`)
+        del failed
     if not found.primary:
         return await _further(context, found)
     # the primary one after all: the cached one is another record or an older state of it

@@ -282,12 +282,15 @@ class Shared:
         return str(self.owner) if self.orgs else None
 
 
-def usable_by(connection: Connection, user: UUID, platform: PlatformState | None) -> list[Shared]:
-    """The subscriptions of other owners the caller's sessions may use, every one (module docstring)."""
+def usable_by(
+    connection: Connection, user: UUID, platform: PlatformState | None, *, jit_off: bool = False
+) -> list[Shared]:
+    """The subscriptions of other owners the caller's sessions may use, every one (module docstring); `jit_off` as in
+    `released_in`."""
     orgs = [str(org.id) for org in member_orgs(connection, user)]
     found = [
         Shared(release.id, release.owner, bool(release.pooled), release.named, release.pooled)
-        for release in released_in(connection, orgs, platform)
+        for release in released_in(connection, orgs, platform, jit_off=jit_off)
         if release.owner != user
     ]
     # the organization's subscription login of a further program's family (ADR-1882 as amended on 2026-12-23): held,
