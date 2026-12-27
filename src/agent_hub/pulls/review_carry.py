@@ -90,9 +90,7 @@ _NEWEST: LiteralString = (
     "SELECT DISTINCT ON (y.run) y.run, y.id, y.head_sha, y.blockers, y.at FROM hub.pull_record y WHERE {pull}"
     " AND y.kind = 'review' ORDER BY y.run, y.at DESC, y.id DESC"
 )
-_OPEN: LiteralString = (
-    "(SELECT n.*, bool_or(n.blockers > 0) OVER () AS blocked FROM (" + _NEWEST + ") n) x"
-)
+_OPEN: LiteralString = "(SELECT n.*, bool_or(n.blockers > 0) OVER () AS blocked FROM (" + _NEWEST + ") n) x"
 """The newest review of each run (at most two rows), each with whether any of them names a merge blocker."""
 _CLEAN: LiteralString = "NOT x.blocked"
 _BLOCKED: LiteralString = "SELECT count(*) FROM (" + _NEWEST + ") n WHERE n.blockers > 0"
