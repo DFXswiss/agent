@@ -753,7 +753,7 @@ POST /v1/me/step-confirmations/{confirmation_id}/decline,2.0,2026-12-26T09:30:05
 
 GET /v1/me/subscriptions,4.0,2026-12-25T07:40:06.900Z,
 
-GET /v1/me/subscriptions/summary,25.9,2026-12-26T19:03:45.294Z,
+GET /v1/me/subscriptions/summary,36.7,2026-12-27T00:28:58.010Z,
 
 GET /v1/me/subscriptions/usage,4.0,2026-12-25T07:40:27.345Z,
 
@@ -831,7 +831,7 @@ POST /v1/orgs/{org}/boards/{board}/unarchive,3.8,2026-12-26T10:21:23.126Z,
 
 GET /v1/orgs/{org}/boards/{board}/view,6.3,2026-12-26T20:04:13.076Z,
 
-GET /v1/orgs/{org}/catch-up,4.7,2026-12-26T11:01:39.015Z,
+GET /v1/orgs/{org}/catch-up,9.6,2026-12-26T22:23:59.700Z,
 
 GET /v1/orgs/{org}/costs,9.6,2026-12-26T09:25:34.203Z,
 

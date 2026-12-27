@@ -579,7 +579,8 @@ The platform never writes an allowed-signers list: a retired key's line is remov
   - Request → Response: `{wraps:[{scope,scope_id,epoch,recipient_id,wrap,sig}]}` → `{stored,ignored}`; `wrapped_by` = the caller (an own-identity agent: the agent); a wrap to an agent is announced on its user's channel
 - Endpoint: `GET /v1/orgs/{org}/catch-up`
   - Right: org:member
-  - Request → Response: → list of `{scope,scope_id,epoch,recipient_id}` without wrap that this caller may create (W2); for an own-identity agent the slots it may fill as its user's agent, with its user's `cred` scope (ADR-082 §9.4)
+  - Request → Response: → list of `{scope,scope_id,epoch,recipient_id}` without wrap that this caller may create (W2); for an own-identity agent the slots it may fill as its user's agent, with its user's `cred` scope (ADR-082 §9.4);
+    for a caller that reads the organization's own `cred` scope (an active admin or an admin's agent, ADR-1892) also the slots of that scope for the active admins and their agents, never for a device (KM-35), in every epoch the caller has a wrap of that a current reader made, at most 200 per answer (the newest epochs when there are more)
 - Endpoint: `GET /v1/orgs/{org}/quotas`
   - Right: org:member
   - Request → Response: → `{own:{windows:[as GET /v1/me/quotas],unreadable:{since}|null,limited:{at,until,readable}|null},operator:{granted,subscriptions:[{label,state:usable|exhausted|blocked|deferred|ignored,readable,used_percent|null,free_percent?,release_at?,resets_at,limited_at,until,fetched_at,fable?:{used_percent|null,resets_at|null,release|null}}]},platform:{available}}`:
@@ -5815,11 +5816,15 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     Stored in `hub.work_start` (no audit row of its own: the generic `request.write`), a run's attempts in `hub.run_placement`; see 13-work-vm.md §2, §7 and §12.2a.
     **ML-18**: while the switch `work_vm_anywhere` is on and the caller announced `work.placed`, a ticket of the kind `work` is placed on the first eligible device with room by the occupancy order, the caller's own device one candidate among the others, and no session or task moves for it (`agent_hub.workplace.store`).
     Its answer is `{state: placed, placement_id, device_id, placement_state, reason}` or `waiting` (a wait without any device names the reason `ineligible` in the ticket); a closed ticket whose VM booted answers its placement, and a `close` ends its placement that has not started.
-    Every other caller, and every caller while the switch is off, keeps the answers above; while it is off the hub reads nothing more for it and places nothing new.
+    Every other caller, and every caller while the switch is off, keeps the answers above; while it is off the hub looks for no new placement and still settles the placements it made before.
     The switch gates only new placements: a ticket placed while it was on that comes back on the path of these answers (the switch off, or its caller without `work.placed`) is never answered as the caller's own grant.
     A grant on another device, a live placement or a size of another class makes it judged anew in the caller's class, and its unstarted placement ends `cancelled` with the reason `withdrawn`.
     A `close` ends that placement too, and a closed ticket whose VM started on a placement answers that placement.
-    While the switch is off the job `workplace.switched_off` ends every running placement, so that answer names `cancelled` with the reason `switched_off`.
+    That answer names the placement's state and reason as they are: `running` while it lives, else its end (`ended`, `lost` with `device_lost` once its target's lease ran out, or `cancelled` with the reason of whoever ended it).
+    A closed ticket whose VM never started on a placement answers `closed`.
+    While the switch is off the job `workplace.switched_off` ends every placement still running, `cancelled` with the reason `switched_off`; one that ended before keeps its state and reason.
+    The job ends an unstarted placement the same way once its ticket's time lapsed 10 minutes ago or longer, and that ticket stays open: the source's next poll is judged anew.
+    A ticket the hub placed whose size the caller's class does not offer ends at that judgement with `impossible` and the reason `disk`, whether its placement still lives or ended before.
     The switch stays off until the session's calls reach a placed VM between two devices (the sealed records of `agent_runner.workvm.remote` over a stream between the devices, which is not part of this endpoint).
 - Endpoint: `POST /v1/device/work-placements/report` **(ML-18)**
   - Right: device, `device` (the placement's target, else `404 not_found`); served whether the feature `work_vm_anywhere` is on or off, so a placement made while it was on is settled after it went off (the switch gates only new placements)
@@ -6901,6 +6906,7 @@ Every call is journaled, except refusals beyond
 the per-session limits below; every journaled read is also an audit row (`read.session.<tool>`), also a read refused
 before it was forwarded or answered (`rejected`); identical reads within 300 s are counted in one `audit.repeat` row
 like reads over HTTP (ADR-063 section 3).
+`get_reference` is the one exception ([ADR-2944](../adr/2944-session-rules-are-a-core-with-a-reference-on-demand.md)): it returns text of the image and no platform data, so neither a call nor its refusal is journaled or audited, and it has a bucket of its own under the limit below.
 A read whose arguments the tool refused (`params_invalid`) or that
 failed inside the tool is audited but sends no `platform.read` event (its body would carry unchecked arguments);
 rights refusals keep their event (KOR-03).
@@ -6956,6 +6962,12 @@ Integers reject booleans.
 - Tool: `get_notifications`
   - Arguments: `{}`
   - Result: content-free pending pings `[{ping_id,kind,level?,ref,at}]`; marks them delivered
+- Tool: `get_reference`
+  - Arguments: `{operation?,topic?}`, exactly one of them
+  - Result: `{found:true,name,text,allowed?,parameters?}` – the text of an operation type or of a topic of the rules as this session reads it (`05-runner.md` §8);
+    for an operation also `allowed` (whether the rights profile allows the type) and `parameters` `[{name,type,required,description?}]`, generated from `contracts/ops/<type>.params.json`
+  - A name that is unknown, or whose text holds for other sessions only, answers `{found:false,entries:[{name,when}]}`: every topic, or the types closest to it (every type when none is close)
+  - The guest answers it alone from the installed files (ADR-2944): nothing goes to the runner or the hub, and what the caller sends is only looked up in the loaded index
 - Tool: `read_skill` (ADR-433 §4)
   - Arguments: `{skill?,path?,offset?}`
   - Result: without `skill` `{skills:[{name,description}],next_offset}`, the organization's skills of this start (`offset` counts skills);
@@ -6967,6 +6979,7 @@ Integers reject booleans.
     the guest parses it strictly - no duplicate keys, no `NaN`/`Infinity` - and applies the storable rule of the object form before every check, an empty `params` next to it is ignored, both with content or text that is no such JSON object are `params_invalid`)
   - Result: `{operation_id,status:"succeeded"|"failed"|"rejected"|"duplicate"|"denied"|"pending",result?,error?,duplicate_of?,waiting?}`; waits up to 20 s for a final state, else `pending`; a `pending` operation that waits for GitHub carries `waiting {reason:"github_quota"|"github_unavailable",until,message}` (HOT-52: the platform checks it again at `until` and goes on or holds it again;
     a guest with the change `HOT-52-waiting` gets it at once)
+  - A request the guest refuses itself says what helps to request it again (ADR-2944): the `message` of `params_invalid` names the example of the type, the one of `unknown_type` the closest known types, each with the next step; the `local_error` the runner gets stays the plain sentence
 - Tool: `get_operation`
   - Arguments: `{operation_id,wait_seconds?≤30}`
   - Result: as above; waits up to `wait_seconds` (30 when absent) for a final state, else `pending`; a `pending` answer to a main session about its own operation carries `wake?` (WAKE-NOTE), the platform's sentence that the session gets a prompt when the operation is final, so with nothing else to do it ends its turn instead of asking again (`05-runner.md` §9 "Wake";
