@@ -682,7 +682,7 @@ def test_the_table_says_how_the_read_of_the_markers_stands(
     [
         ({}, {}, ("current", 0)),
         ({}, {"read_at": -1}, ("waiting", 0)),
-        ({}, {"read_failure": "forbidden"}, ("failed", 0)),
+        ({}, {"read_failure": "forbidden", "read_failure_at": 0}, ("failed", 0)),
         ({"seen_sha": SHA_B}, {}, ("waiting", 0)),
         ({"seen_sha": SHA_B, "refused_sha": SHA_B, "refused": "unreadable"}, {}, ("failed", 0)),
         ({"failed_at": 0}, {}, ("failed", 0)),

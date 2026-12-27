@@ -942,6 +942,7 @@ def test_every_read_is_audited_and_timed(desk: Desk, seed: Seed) -> None:
         "records": 0,
         "findings": 0,
         "repairs": 0,
+        "notes": 0,
         "github": 0,
         "github_entries": 0,
     }

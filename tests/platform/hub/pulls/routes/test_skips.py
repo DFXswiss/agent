@@ -8,6 +8,7 @@ import io
 import logging
 import tarfile
 import time
+from collections.abc import Callable
 from datetime import timedelta
 from types import SimpleNamespace
 from typing import Any
@@ -179,9 +180,11 @@ def test_a_broken_archive_is_unreadable(data: bytes) -> None:
 
 def test_the_read_rests_after_each_slice_of_computing(monkeypatch: pytest.MonkeyPatch) -> None:
     """E-87: a request of the hub waits for one slice at most, however large the archive is."""
-    now, rests = [0.0], []
-    monkeypatch.setattr(skips.time, "thread_time", lambda: now[0])
-    pace = skips.Pace(rests.append)
+    now = [0.0]
+    rests: list[float] = []
+    monkeypatch.setattr(time, "thread_time", lambda: now[0])
+    stopped: list[bool] = []
+    pace = skips.Pace(lambda: bool(stopped), rests.append)
     pace()
     assert rests == []
     now[0] += skips.SLICE
@@ -191,6 +194,10 @@ def test_the_read_rests_after_each_slice_of_computing(monkeypatch: pytest.Monkey
     now[0] += skips.SLICE
     pace()
     assert rests == [skips.REST] * 2
+    now[0] += skips.SLICE
+    stopped.append(True)
+    with pytest.raises(skips.Unread, match="stopped"):
+        pace()
 
 
 def test_the_body_of_a_response_is_read_once_and_within_its_bounds(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -220,7 +227,7 @@ class Host:
         self.asked.append(str(request.url))
         if isinstance(self.answer, Exception):
             raise self.answer
-        return self.answer or httpx.Response(200, content=archive(FILES))
+        return self.answer or httpx.Response(200, stream=httpx.ByteStream(archive(FILES)))
 
     def source(self) -> skips.Source:
         return skips.Source(httpx.MockTransport(self))
@@ -233,7 +240,7 @@ def wanted(private: bool | None = False) -> skips.Wanted:
 def test_a_public_repository_is_read_without_a_request_of_the_api(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(sources, "SOURCE", [None])  # nothing asks for a link
     host = Host()
-    assert host.source().read(wanted()) == MARKERS
+    assert host.source().read(wanted(), bool) == MARKERS
     assert host.asked == [f"https://codeload.github.com/invented/one/tar.gz/{SHA_A}"]
 
 
@@ -247,7 +254,7 @@ def test_a_private_repository_is_read_by_one_link(monkeypatch: pytest.MonkeyPatc
 
     monkeypatch.setattr(sources, "SOURCE", [SimpleNamespace(link=link)])
     host = Host()
-    assert host.source().read(wanted(private)) == MARKERS
+    assert host.source().read(wanted(private), bool) == MARKERS
     assert links == [sources.Commit("org", "invented/one", "hidden", SHA_A)]
     assert host.asked == ["https://codeload.github.com/signed"]
 
@@ -265,7 +272,7 @@ def test_an_archive_host_that_does_not_answer_is_named_without_the_link(
     answer: httpx.Response | Exception, code: str
 ) -> None:
     with pytest.raises(skips.Unread) as refused:
-        Host(answer).source().read(wanted())
+        Host(answer).source().read(wanted(), bool)
     assert (refused.value.code, refused.value.__cause__) == (code, None)
     assert "signed" not in str(refused.value)
 
@@ -280,7 +287,8 @@ class Double:
         self.asked: list[tuple[str, str, str]] = []
         self.answer: skips.Markers | Exception = dict(MARKERS)
 
-    def read(self, repo: skips.Wanted) -> skips.Markers:
+    def read(self, repo: skips.Wanted, stopped: Callable[[], bool]) -> skips.Markers:
+        assert not stopped()
         self.asked.append((repo.name, repo.branch, repo.head))
         if isinstance(self.answer, Exception):
             raise self.answer
@@ -343,12 +351,13 @@ def test_a_repository_is_read_once_per_commit_and_not_more_often_than_the_wait(
 
 
 def test_one_pass_reads_one_repository_the_longest_unread_first(desk: Desk, seed: Seed, source: Double) -> None:
-    for name, facts in {
+    repos: dict[str, dict[str, Any]] = {
         "one": {},
         "two": {},
         "gone": {"unlisted_at": seed.now},
         "watched": {"coordinated": False},
-    }.items():
+    }
+    for name, facts in repos.items():
         made = seed.repo(f"invented/{name}", **facts)
         seed.branch(made, "trunk", head_sha=SHA_A)
         seed.branch(made, "main", head_sha=SHA_B)
@@ -378,6 +387,25 @@ def test_a_failed_read_keeps_the_markers_and_is_tried_again(
     assert [run(desk, skips.RETRY - timedelta(seconds=1)), run(desk, timedelta(seconds=1))] == [0, 1]
     assert rows(desk, "SELECT head_sha, failed_at, failure FROM hub.core_skip_read") == [(SHA_B, None, None)]
     assert rows(desk, "SELECT 1 FROM hub.core_skip WHERE gone_at IS NULL") == []
+
+
+def test_a_hub_that_stops_does_not_wait_for_the_read(
+    desk: Desk, seed: Seed, source: Double, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Its pool is closed then: the pass ends without a write, and a later one reads the repository anew."""
+    seed.branch(seed.repo("invented/one"), "develop", head_sha=SHA_A)
+    pool = SimpleNamespace(connection=desk.hub.pool.connection, closed=False)
+
+    def read(_repo: skips.Wanted, stopped: Callable[[], bool]) -> skips.Markers:
+        pool.closed = True
+        assert stopped()
+        raise skips.Unread("stopped")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(source, "read", read)
+        assert skips.run_job(SimpleNamespace(pool=pool, clock=desk.hub.clock)) == 0
+    assert rows(desk, "SELECT read_at, failed_at FROM hub.core_skip_read") == [(None, None)]
+    assert run(desk, skips.RETRY) == 1
 
 
 def test_a_read_another_pass_began_meanwhile_is_left_to_it(desk: Desk, seed: Seed) -> None:

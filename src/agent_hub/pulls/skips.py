@@ -15,7 +15,8 @@ branch the changes go into (`develop`, else `main`, else the first listed one).
   the condition holds: `skipif`, `test.skip(condition, …)`, `condition ? describe : describe.skip`, `pytest.skip()`
   while a test runs, and every marker inside an `if`.
 - **Beside the requests.** The hub is one process, so the read rests after every `SLICE` of computing (`Pace`): a
-  request never waits for more than one slice (ADR-1191).
+  request never waits for more than one slice (ADR-1191). A hub that stops does not wait for the read: it breaks off
+  once the pool of connections is closed, and a later pass reads the repository anew.
 """
 
 from __future__ import annotations
@@ -151,14 +152,18 @@ def markers(path: str, text: bytes) -> Iterator[tuple[int, str]]:
 
 
 class Pace:
-    """Rests after every `SLICE` of computing of this thread, so the interpreter is free for the requests."""
+    """Rests after every `SLICE` of computing of this thread, so the interpreter is free for the requests; `Unread` once
+    the hub `stopped`."""
 
-    def __init__(self, rest: Callable[[float], object] = time.sleep) -> None:
+    def __init__(self, stopped: Callable[[], bool], rest: Callable[[float], object] = time.sleep) -> None:
+        self._stopped = stopped
         self._rest = rest
         self._since = time.thread_time()
 
     def __call__(self) -> None:
         if time.thread_time() - self._since >= SLICE:
+            if self._stopped():
+                raise Unread("stopped")
             self._rest(REST)
             self._since = time.thread_time()
 
@@ -202,7 +207,7 @@ def scan(archive: BinaryIO, pace: Callable[[], None]) -> Markers:
     try:
         with tarfile.open(fileobj=archive, mode="r|gz", bufsize=CHUNK) as files:
             while (member := files.next()) is not None:
-                files.members.clear()  # a stream is never read twice, and a large repository has many files
+                files.members.clear()  # type: ignore[attr-defined] # never read twice, and there are many files
                 pace()
                 path = member.name.partition("/")[2]
                 if not member.isreg() or _language(path) is None:
@@ -232,7 +237,7 @@ class Source:
             return sources.PUBLIC.format(repo=wanted.name, head=wanted.head)
         return cast(str, sources.SOURCE[0].link(sources.Commit(wanted.org, wanted.name, wanted.alias, wanted.head)))
 
-    def read(self, wanted: Wanted) -> Markers:
+    def read(self, wanted: Wanted, stopped: Callable[[], bool]) -> Markers:
         """`Unread`, `NotWritten` or `DfxAppError`, each with its `code`, when there is none."""
         link = self._link(wanted)
         try:
@@ -242,7 +247,7 @@ class Source:
             ):
                 if response.status_code != 200:
                     raise Unread(f"http_{response.status_code}")
-                return scan(cast(BinaryIO, _Body(response.iter_raw(CHUNK))), Pace())
+                return scan(cast(BinaryIO, _Body(response.iter_raw(CHUNK))), Pace(stopped))
         except httpx.TimeoutException:
             raise Unread("timeout") from None  # the link may open a private repository, so no log gets it
         except httpx.HTTPError:
@@ -331,10 +336,12 @@ def run_job(context: Any) -> int:
     found: Markers | None = None
     code = ""
     try:
-        found = SOURCE[0].read(wanted)
+        found = SOURCE[0].read(wanted, lambda: context.pool.closed)
     except (Unread, NotWritten, DfxAppError) as error:
         code = error.code
         LOG.warning("pulls.skips repo=%s not_read=%s", wanted.repo_id, code)
+    if context.pool.closed:
+        return 0
     with transaction(context.pool) as connection:
         if found is None:
             fail(connection, wanted, code, context.clock())

@@ -1276,14 +1276,16 @@ The platform never writes an allowed-signers list: the line of a retired approva
     a repository that is not a listed and coordinated core repository of the organization `404 not_found` (`repo`)
 - Endpoint: `GET /v1/orgs/{org}/github/{owner}` **(new, [ADR-2895](../adr/2895-the-overview-page-of-a-github-owner.md))**
   - Right: org:member
-  - Request → Response: → `{owner,now,totals,missing,ignored,repos}`: the listed and coordinated core repositories of the GitHub owner (compared without case) in the organization;
+  - Request → Response: → `{owner,now,totals,missing,ignored,ignored_by_repo,repos}`: the listed and coordinated core repositories of the GitHub owner (compared without case) in the organization;
     the figures of all of them (`totals`, `null` without data, never `0`), how many have no current data (`missing`), the ignored entries that expire first (at most 10, with `target` as in the result of `task.capture`, §9);
+    per repository how many measurements and tests are ignored, each with its state and the time it was read, the most first (`ignored_by_repo`, [ADR-3234](../adr/3234-ignored-measurements-and-tests-per-repository.md));
     per repository its open pull requests by state, the CI of its branches, its open release pull requests with what holds them (`holds`) and the counts of its two lists on `develop` and `staging`;
     everything is read from the hub's tables and judged at the time of the read; read log `read.org.github`;
     an owner without such a repository `404 not_found`, the same answer as for a caller who is no member
 - Endpoint: `GET /v1/orgs/{org}/github/{owner}/entries?list&repo&branch&state&after` **(new, [ADR-2895](../adr/2895-the-overview-page-of-a-github-owner.md))**
   - Right: org:member
   - Request → Response: → `{owner,now,branch,repos,total,entries,next}`: the rows of the lists on `branch` (`develop` without the parameter) that match, at most 100 a page (`after` the `next` of the page before), how many match in all (`null` while the hub holds none of the lists asked for), and per repository the state of each list; read log `read.org.github_entries`;
+    `state=skipped` answers every ignored test of `develop`: the ignored test runs and the tests skipped in the code (`marker` with line and kind), and per repository the state of that read (`markers`); with `list=response-times` or `branch=staging` `400 request_invalid` (ADR-3234);
     a `repo` that is not a listed and coordinated core repository of the owner in the organization `404 not_found`, as for an unknown owner
 - Endpoint: `GET /v1/orgs/{org}/release-reviews?repo&number` **(new, contracts/changes/RELEASE-REVIEWS.md)**
   - Right: org:member

@@ -936,6 +936,7 @@ describe('the lists', () => {
       read_at: null,
       problem: null,
       lists: { 'response-times': file(values) },
+      markers: null,
     });
     t.client.on(rows(t), () =>
       entries({ total: null, entries: [], repos: [facts('bare', { state: 'none', counts: null })] }),
@@ -972,6 +973,7 @@ describe('the lists', () => {
       read_at: null,
       problem: null,
       lists: { 'test-results': file(values) },
+      markers: null,
     });
     // the hub names every repository of the owner, and no number for one without a list it read
     t.client.on(rows(t), () =>
@@ -1002,6 +1004,7 @@ describe('the lists', () => {
       read_at: null,
       problem,
       lists: { 'test-results': file(), 'response-times': file(times) },
+      markers: null,
     });
     t.client.on(rows(t), () =>
       entries({
