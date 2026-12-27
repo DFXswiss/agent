@@ -75,6 +75,35 @@ def test_the_rows_of_the_test_runs_merge_as_their_script_does() -> None:
         assert merged(sides[1], sides[0], sides[2]) == results.text_of(rows), (ours, old, theirs)
 
 
+def test_a_run_one_side_set_back_stays_beside_a_conflict_of_another_row() -> None:
+    """A revert brings the older run of its row back; the other side left that row alone and renewed another one."""
+    results = script("last_test_results")
+    early, late = TEST_ROWS[2], TEST_ROWS[6]
+    old = listed(TESTS, f"hub/a,{late}", f"hub/b,{TEST_ROWS[0]}")
+    back = listed(TESTS, f"hub/a,{early}", f"hub/b,{early}")
+    on = listed(TESTS, f"hub/a,{late}", f"hub/b,{late}")
+    want = listed(TESTS, f"hub/a,{early}", f"hub/b,{late}")
+    for ours, theirs in ((back, on), (on, back)):
+        assert merged(old, ours, theirs) == want
+        assert results.text_of(results.resolved(marked(ours, old, theirs), ["hub/a", "hub/b"], NOW)) == want
+        # without the ancestor nothing tells who changed the row, so the newer run stays
+        assert merged(None, ours, theirs) == on
+        shown = f"<<<<<<< ours\n{ours}=======\n{theirs}>>>>>>> theirs\n"
+        assert results.text_of(results.resolved(shown, ["hub/a", "hub/b"], NOW)) == on
+
+
+def test_a_run_of_the_future_never_hides_a_real_failure() -> None:
+    """The parity test above holds the script to the same; a failure of the future stays, for it hides nothing."""
+    ahead, failed = f"hub/a,{TEST_ROWS[8]}", f"hub/a,{TEST_ROWS[3]}"
+    wrong, real, never = listed(TESTS, ahead), listed(TESTS, failed), listed(TESTS, f"hub/a,{TEST_ROWS[0]}")
+    for old in (None, wrong, real, never):
+        assert merged(old, wrong, real) == real
+        assert merged(old, real, wrong) == real
+    red = listed(TESTS, f"hub/a,{TEST_ROWS[9]}")
+    passed = listed(TESTS, f"hub/a,{TEST_ROWS[2]}")
+    assert merged(never, red, passed) == merged(never, passed, red) == red
+
+
 def test_an_endpoint_one_side_measured_merges_as_its_script_does() -> None:
     """Both sides measured it: a value of production goes before a newer one of a test, and no row says which one is
     of production, so the session decides (`CONTRIBUTING.md`, "Every hub call within 100 ms")."""

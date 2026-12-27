@@ -4,6 +4,7 @@
 import { useEffect, useState } from 'react';
 import { formatAccountCode } from '../../../../core/crypto/identity';
 import { ownAccountCode } from '../../../../core/org/admit';
+import { Info, InfoRow } from '../../../calm/Info';
 import { useStore } from '../../../hooks/useStore';
 import { useI18n } from '../../../i18n';
 import { useAppEnv } from '../../../shell/context';
@@ -30,7 +31,15 @@ export function AccountCode() {
   if (code === null) return null;
   return (
     <div className="flex flex-col gap-2" data-testid="passkeys.account-code">
-      <h3 className="text-sm font-semibold text-gray-900">{t('passkeys.account-code.title')}</h3>
+      <InfoRow
+        info={
+          <Info topic={t('passkeys.account-code.title')} testId="passkeys.account-code.info">
+            {t('passkeys.account-code.about')}
+          </Info>
+        }
+      >
+        <h3 className="text-sm font-semibold text-gray-900">{t('passkeys.account-code.title')}</h3>
+      </InfoRow>
       <p>{t('passkeys.account-code.explain')}</p>
       <p className="font-mono text-lg" data-testid="passkeys.account-code.value">
         {code}
