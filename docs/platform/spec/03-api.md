@@ -813,7 +813,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
     Facts that did not come in that time refuse it with `review_facts_missing`, and a rule of `main` whose type the hub does not know with `rule_` and the type.
     The first approval that counts creates in the same transaction the one merge request of origin `release` (`ordered`), and an approval again after such a refusal the next one; audit `pr.release_approval {event, pull, state, reason, count}`; read audit `read.workgroup.release_approvals`.
     `GET` also answers `canary: {model_access, created}`: whether a canary task of the caller would have a model access to run on, and the answered requests that have their canary (ADR-1821 section 13; the task itself is `release_request` of `POST /v1/tasks`, §4.6)
-- Endpoint: `GET /v1/workgroups/{wg}/release-overview?repo=&number=` **(ADR-1821 section 12, only while the switch `merge_requests` is on)**
+- Endpoint: `GET /v1/workgroups/{wg}/release-overview?repo=&number=&part=&before=&limit=` **(ADR-1821 section 12, only while the switch `merge_requests` is on)**
   - Right: wg:read
   - Request → Response: → `{pull, head, base, read_at, pulls, pulls_total, migrations, switches, checks, checks_state, open, exception, lock}`: what the release pull request `staging` -> `main` of `dfxswiss/agent` brings, from the hub's own tables only (another `repo` is `400 request_invalid` at `/repo`, a pull request that is not it `404 not_found`).
     `head` is its current head, `base` the head of `main`; `read_at`, `pulls` (`{number, title}`, the newest 200, `title` null for one the hub does not keep), `pulls_total`, `migrations` (`{series, names}`) and `switches` belong to exactly this pair and are all null while the job `release.overview` has not read it.
@@ -826,6 +826,11 @@ The platform never writes an allowed-signers list: the line of a retired approva
     `github_behind`, `github_blocked` (a rule of GitHub the hub cannot name),
     `release_reviews` (the approval policy asks for clean reviews of the head), `release_head` (the policy names another head of `main`), `fork`, `merge_method` (GitHub allows no merge method the hub orders), `release_blocked` (another rule), one of the workgroup's own merge constraints as the merge executor judges them
     (`merge_criteria`, `branch_protected`, `merge_verdicts_unread`, `separate_duties_unread`, `facts_unread`, `checks_not_green`; ADR-1316 D-7), `checks_running`, `checks_missing`, `checks_unclear` or `checks_red`; a missing approving review is none, since the approval gives it; read audit `read.workgroup.release_overview`
+    With `limit` (1 to 200) alone (contracts/changes/LISTS-RELEASE.md) `pulls`, `migrations` (both series together), `switches`, `checks`, `open` and the names in `exception` hold at most that many entries, and the totals are `pulls_total`, `total` of each series, `switches_total`, `checks_total`, `open_total` and `checks_total` in `exception`.
+    `checks` then begins with the ones that did not pass, followed by those `open` names, by the release gate and the ones GitHub requires on `main` and by the others; `checks_not_passed` counts the failed, missing and running ones.
+    What the hub refuses is decided over every check, never over a shortened list.
+    With `part` (`pulls`, `migrations`, `switches` or `checks`) one page of that list instead: `{pull, head, base, read_at, part, <part>, total, next_before}`, at most `limit` (default 50) entries behind `before`; the list and `total` are null while the pair is not read, and `pulls` ends after the newest 1000.
+    Every page of `checks` also carries `checks_state`, `open`, `exception` and `lock`, whole whatever `limit` says: the approval and its exception are confirmed there.
 - Endpoint: `GET /v1/orgs/{org}/merge-freeze` / `PUT /v1/orgs/{org}/merge-freeze` **(ADR-1660, only while the switch `merge_requests` is on)**
   - Right: org:member / org:member and a live merge manager
   - Request → Response: → `{frozen, set_by, set_at, can_manage}` / `{frozen}` → `merge_freeze`: the emergency stop of every merge of the organization (`hub.merge_freeze`), set only by a live merge manager (anyone else `403 forbidden` reason `not_merge_manager`), never by a session; it holds no text; audit `org.merge_freeze {frozen}`; read audit `read.org.merge_freeze`
@@ -3505,7 +3510,7 @@ a version of the record that names another App clears it; the hub's provider of 
 both `null` withdraws it, one without the other or the record's own chosen installation or account `400 request_invalid`); the same rights and refusals as `.../installation`, which it does not change; a version of the record that names another App clears it;
 the hub verifies it in the background and reads through it only `heads.read` for a repository the organization's current setting lists, never in the request; audit `github.head_read_installation {app_id,installation_id,account_id}` |
 | `GET /v1/me/subscriptions` | user | `[?shared=brief]` (SUB-SHARED-BRIEF: every row of `shared` without `mine`, `tasks` and `tasks_truncated`, which the hub then does not read;
-another value `400 request_invalid` `/shared`) → `{subscriptions:[{id,owner_id,primary,version,epoch,created_at,updated_at,reading,state,fable_state,duplicate,need}]}` (`need`:
+another value `400 request_invalid` `/shared`) → `{subscriptions:[{id,provider,owner_id,primary,version,epoch,created_at,updated_at,reading,state,fable_state,duplicate,need}]}` (`provider`: the provider family of the record's agent program, `claude` or `openai`, the same field in every list of subscriptions, SUB-PROVIDER) (`need`:
 what the record needs before it can be measured again, `{cause,blocker,since}` – `cause` `token_expiring`/`token_expired`/`token_refused`/`renewal_failed`, or `unreadable` for an unreadable reading an older device reported without a need (the hub derives it, no client does), `blocker` `mailbox_missing`/`human_check`/`login_failed`/`manual` or `null` while the platform logs it in itself,
 `since` since when – or `null`; kept in `subscription_need` from the measuring device's `quota.need` until a reading without one; SUB-NEED, 05-runner.md §10.6a) (`duplicate`: the primary record's account is already a subscription of one of the caller's organizations, the selection skips it;
 HOT-39, ADR-081 §8): every `claude_subscription` record of the caller (newest change first) with its newest reading `{fetched_at,device_id,unreadable,windows:[{window,used_percent,resets_at,severity}]}` or `null` (the primary record's from the owner's quota windows of the newest measuring device, a further one's from `subscription_quota`;
@@ -3578,10 +3583,13 @@ Without such a session every further subscription counts as before.
 While the switch is off the field is absent.
 The answer holds figures only, never the samples, so it stays below the 8 MiB the signed clients accept for 200 own subscriptions, 1000 token files and up to 5000 subscriptions of other owners (about 1.1 KB an item; ADR-788: those are never cut, a caller above 5000 is logged, `shared.SHARED_ANSWER`) (the paging `cursor` of the removed raw history is not needed).
 Malformed query: `400 request_invalid` with the pointer |
-| `GET /v1/me/subscriptions/usage` | user | `?period=five_hour\|week\|range[&since&until][&session][&task]` →
-`{period,since?,until?,subscriptions:[{subscription_id,owner_id,primary,own,workspace,since,until,measured:{used_percent,resets_at,fetched_at}\|null,total\|null,people:[{user_id,requests,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,tokens,sessions,token_share,estimated_percent,by_session:[{session_id,task_id\|null,readable,wg_id\|null,org_id\|null,first_at,last_at,requests,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,tokens}],by_session_truncated?}]}]}`:
+| `GET /v1/me/subscriptions/usage` | user | `?period=five_hour\|week\|range[&since&until][&subscription][&session][&task]` →
+`{period,since?,until?,subscriptions:[{subscription_id,owner_id,primary,provider,own,workspace,since,until,measured:{used_percent,resets_at,fetched_at}\|null,total\|null,people:[{user_id,requests,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,tokens,sessions,token_share,estimated_percent,by_session?:[{session_id,task_id\|null,readable,wg_id\|null,org_id\|null,first_at,last_at,requests,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,tokens}],by_session_truncated?}]}]}`:
 who used how much of which subscription, of every agent program (KOR-75, ADR-103, ADR-1882 amendment of 2026-12-27).
+Each entry names its `provider` like every list of subscriptions (SUB-PROVIDER).
 `by_session` (ADR-103 §5): the person's sessions on the subscription in the span, the latest use first, at most 500 (`by_session_truncated: true` when cut); `readable` with `wg_id` and `org_id` (else null) when the caller reads the session's workgroup, so the client may open the task's title; times exact to five minutes.
+It is listed only for a request with `subscription`, `session` or `task` (ADR-103 §8, SUB-USAGE-SESSIONS): the sessions of every subscription together do not fit into 100 ms (ADR-1191).
+`subscription` (a UUID, `400 request_invalid` otherwise) keeps that subscription's entry alone, with `people` and `people_total` over it.
 `session`/`task` (UUIDs, `400 request_invalid` otherwise) keep only that session's or that task's sessions in `by_session` and leave out every person and subscription without such use; the figures stay those of the whole span.
 `five_hour`/`week`: the running window of each subscription by its newest reading (`measured`), else the last 5 h / 7 d (`measured` null); `range`: `since` required, `until` default now, at most 92 days, `measured` null.
 Every own subscription with every person and the `total`; every subscription of the caller's workspace (ADR-896: another owner's that the caller's sessions may use through one of the caller's organizations, the scope of `shared`) when anybody used it in the span, with `workspace: true`, every person of its use by the sessions of those organizations and the caller's own use, and their `total`;
@@ -3667,7 +3675,7 @@ The owner's upload of a new version of the second program's primary record (`PUT
 The request makes no signature check: the hub makes the missing ones right after the answer, and the next read names such a record in `owner_requests` when it verifies and waits, else in neither.
 `program_records` (ADR-1882 as amended on 2026-12-21 and 2026-12-24): the organization's `openai_subscription` records, at most 201, the primary one first, then its `kas` record (ADR-418 as amended on 2026-12-23, listed whatever the switch `org_kas` says, while `org_subscriptions` is on, without which this route is not served),
 each sealed as stored, which an admin's client lists and seals again with every rotation of the organization's key.
-Beside `kind` and `record` each subscription names the fields of a `subscription_row` (ID, state, reading, need) without `fable_state` and `duplicate`.
+Beside `kind` and `record` each subscription names the fields of a `subscription_row` (ID, `provider`, state, reading, need) without `fable_state` and `duplicate`.
 The `kas` record is no subscription and has no address: `addresses` names the two subscription kinds only.
 An admin's agent paired to a platform session gets no `kas` item (the KAS login never reaches a session, ADR-418 as amended).
 `?records=sealed` (ADR-1892 §6c) adds `records:[{id,record}]`, every subscription record of the organization sealed as stored (one statement, at most 200), and `addresses` of the subscriptions of both programs (at most 401), `addresses:[{id,kind,version,sealed:[sealed_subscription_address],due:[org]}]` (three statements).
@@ -4988,6 +4996,19 @@ judges only the newest of each device, the one with the highest `seq`.
     - Every request names the device (`X-Agent-Device`) and the placement (`X-Agent-Placement`) and is signed by the device's key over `P‖"archive-request\0"‖canonical({build_id, device, executor, kind, method, part, placement, sha256, v: 1})` (`part` -1 for an opening, `sha256` of the body) in `X-Agent-Signature`.
     - The executor serves `ci_head` only to the device of the build's current placement while it builds and takes `ci_image` only from it while it uploads, by the orders of its own desired state; the image archive at most the rule's `max_bytes`, with the size and SHA-256 the device reported to the hub, renamed to its final name only after its last part.
     - Refusals (JSON `{error}`): `403` `signature_invalid`, `not_placed`; `409` `part_order`; `413` `oversized`; `404` `head_missing`; `400` `request_invalid`, `part_invalid`, `image_mismatch`, `image_incomplete`.
+  - The images of the VMs (ML-05 part 2 step 2, [ADR-2020](../adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) D-2020-8; built, `agent_runner.central.archive` and `agent_runner.central.imagerun`; dormant until a runner announces `central.images`):
+    - `POST .../vm_image` and `PUT .../vm_image/<i>` take the image of a VM image build exactly as `ci_image` takes an image archive (kind `vm_image`, 04-crypto.md §4.15f), admitted by the entry of `vm_images.stores` of the executor's own desired state instead of an order.
+      They take it only from the device that entry names, for the attempt in `X-Agent-Placement` (`placements`), once that device reported the image built, with the `sha256` and `size_bytes` of its report and at most the entry's `max_bytes` (at most 64 GiB).
+      The image is kept under its SHA-256 in a directory of its own, never in the spool of the image builds.
+    - The executor reports to `POST /v1/device/image-builds/{id}/report` `stored` for each entry whose image it keeps complete with that size, and `refused` (`oversized`, `image_mismatch`, `image_incomplete`) for a transfer it refused for those reasons; a `503`, `429` or other `5xx` is sent again after its `Retry-After`, a lost answer at the next pass.
+    - `GET /archive/v1/images/<sha256>` serves an image the executor keeps - the `address` of `GET /v1/device/images` and of a start order - to a device its verified platform log certifies.
+      The request is signed with that device's key in the `agent-request-v1` form of device requests, as the launcher's `hub.Client.Fetch` sends it: headers `Agent-Key` `device.<device ID without dashes>`, `Agent-Time` within 120 s, `Agent-Nonce` and `Agent-Signature`.
+      The signature covers the host line of `ARCHIVE_URL`, the request target as received and the SHA-256 of the empty body.
+      It answers the whole image (`200`) or one range `Range: bytes=<first>-[<last>]` (`206`); the bytes are not signed, and the device checks size and SHA-256.
+      The executor records no nonce of a fetch (`archive.Channel.fetching`), so the same signed fetch can be repeated within the 120 s window.
+      That is accepted: a fetch only reads, over TLS, bytes the device checks against the digest of its order, so a repetition reveals and changes nothing more than the first fetch.
+    - It keeps the images `vm_images` names `current` or `previous` and those of its stores, and removes every other file of its directory only while the field is there.
+    - Refusals (JSON `{error}`): `403` `signature_invalid`; `404` `image_missing`; `416` `range_invalid`; `400` `request_invalid` (another path, a body, or a failure of the disk other than a missing image).
 
 A valid central executor takes a function once its runner announces the feature of it (`Agent-Features`):
 `requests` (`central.requests`: `GET /v1/me/devices?purpose=` prefers it for every purpose but `request`, §4.1),
@@ -5448,9 +5469,10 @@ A `target` is `{id, wg, device_sig, device_kem, reader_kem, ask, version, record
   - Auth, right: browser, `wg:write` (an agent paired to a session is refused, ADR-1750 G1)
   - Request → Response: `{record, device_sig, device_kem, reader_kem, ask}` → `{id}`; `record.header` is `{v:1, alg:"A256GCM-HKDF", id, wg, epoch, author, ts, salt, nonce}`, its `id` the target's ID, its `wg` the path's, its `author` the caller (or the caller's own-identity agent) whose identity key verifies `sig`, its `epoch` the workgroup key's current one (`400 epoch_stale`)
   - The same request again answers the same `{id}`; another target with that ID is `409 id_conflict`; a malformed key or a person who does not read the workgroup is `400 request_invalid` with its pointer
-- Endpoint: `GET /v1/workgroups/{wg}/deploy-targets?before&limit`
+- Endpoint: `GET /v1/workgroups/{wg}/deploy-targets?before&limit&total`
   - Auth, right: browser, `wg:read` (read resource `workgroup.deploy_targets`)
-  - Request → Response: → `{targets:[target], more}`, newest first, retired ones included; `limit` 1 to 50 (default 20), `before` the ID of the last target of the previous page
+  - Request → Response: → `{targets:[target], more, total?}`, newest first, retired ones included; `limit` 1 to 50 (default 20), `before` the ID of the last target of the previous page
+  - `total` `true`: the first page also names how many targets the workgroup has, retired ones included; 201 means more than 200
 - Endpoint: `GET /v1/deploy-targets/{id}`
   - Auth, right: browser, `wg:read` of the target's workgroup (read resource `deploy_target`)
   - Request → Response: → `{target}`, also a retired one
@@ -5865,7 +5887,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
   - Request → Response: `{owner_id,record,expected_version,request_id}` → `{version}`; user records only (a company record is written by an admin, `403 forbidden`)
 - Endpoint: `GET /v1/device/subscriptions`
   - Right: eligible for the user's `CK`
-  - Request → Response: `?owner_id=&kind=` → `{subscriptions:[{id,owner_id,primary,version,epoch,created_at,updated_at}]}`: every record of the owner of `kind`, `claude_subscription` without one; clears the device's notice of `(owner, kind)`; `404` otherwise (KOR-69).
+  - Request → Response: `?owner_id=&kind=` → `{subscriptions:[{id,provider,owner_id,primary,version,epoch,created_at,updated_at}]}`: every record of the owner of `kind`, `claude_subscription` without one; clears the device's notice of `(owner, kind)`; `404` otherwise (KOR-69).
     `kind=openai_subscription` lists an organization's subscriptions of the second program, the primary one included (ADR-1882 as amended on 2026-12-24); another kind is `400 request_invalid`
 - Endpoint: `GET /v1/device/subscriptions/{id}`
   - Right: as above
@@ -6051,6 +6073,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     `grant_yield` is a grant whose disk fits only with the device's ready agent pool VMs, which the runner then gives back.
     **ML-16** (contracts/changes/ML-16-WORK-START-HELD-BACK.md): the answer `waiting` of a judgement of the kinds `work` and `ci` adds `held_back` `{reason, short, disk: {need_mib, free_mib}, memory: {need_mib, free_mib}, cores: {need, device}, message}`.
     It names the ticket's reason, the figures of the caller's device the judgement read, the resources below the need and one sentence for the session; a poll before the retry time answers `waiting` without it, and an older runner ignores it.
+    **PR 3021** (contracts/changes/PR-3021-WORK-START-ROLLOUT.md): the answers `waiting`, `unplaced` and `moving` of a judgement add `rollout: true` while a release request holds the caller's device closed; that time counts toward no bound (13 §2).
     A signed device polls a session-owned ticket, refuses its grant or closes it.
     The hub weighs the disk of the size with the device's disk figures (contracts/changes/WORK-DISK.md): no grant while it does not fit the caller's device now, no move to a target where it does not fit now.
     The answer `impossible` of WORK-DISK is `{state, reason, need_mib, max_mib, message}`.
@@ -6213,7 +6236,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
   - The launcher (ADR-2020 section 3 point 1): a start order of `GET /v1/device/launcher/orders` names its image by `sha256`, `size_bytes` and `address` (`contracts/launcher/objects.json` `$defs/start_image`; the launcher reads `params.image.address`).
     The hub takes the image from its image registry when it queues the start (`agent_hub.images.store.start_image`, used by the order producer of ML-09), and the order's signature covers it; the images of a launcher's report (`$defs/image`) name no address.
     No start order is queued while the image has no address, and no route `/v1/device/launcher/images/{sha256}` exists: the hub never serves the bytes of an image.
-    The launcher fetches the image from the address with a request signed with its device key and checks the SHA-256 and the size before use; the central executor that accepts such signed ranged requests is part 2 of ML-05.
+    The launcher fetches the image from the address with a request signed with its device key and checks the SHA-256 and the size before use; the central executor accepts such signed requests, also of one range, since ML-05 part 2 step 2 (§4.16a "The archive channel", the images of the VMs).
 - Endpoint: `POST /v1/device/image-builds/{id}/report` **(ML-05)**
   - Right: device, `device`: the build's device (`started`, `built`, `failed`) or its executor (`stored`, `refused`), else `404 not_found`; only while `central_images` is on
   - Request → Response: body of one closed variant per event, `{event, placements}` with `{sha256, size_bytes}` for `built` and `stored` and `{reason}` for `failed` and `refused` (a field of another event, a missing field or a null is `400 request_invalid`) → `{state}`.
@@ -8113,7 +8136,7 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
     the one exception is a head the visual baseline carry of ADR-1525 keeps: both reviews name the reviewed head, and an approved visual review by a poster with write access names the merged head;
     the light checks are judged on the newest run of each light check the repository's trusted `.github/pr-guard.json` names, on exactly the head;
     a runner of version 6, or of version 7 before WP-29c (the version is not raised, so the hub cannot tell them apart), still refuses in its pre-check with `review_rule=<code>` or `checks_rule=<code>`, with the Review 2 model of its own policy or of `review2_models` (fail closed)
-  - Hub check H3c (ADR-695 addendum of 2026-12-14): the hub refuses a release with `merge_release_base`, because a person merges releases.
+  - Hub check H3c (ADR-695 addendum of 2026-12-14): the hub refuses a release with `merge_release_base`, because a session merges no release.
     A release is a pull request into `staging` or `main`, or one from `develop`, `staging` or `main` of the same repository into any base.
     The hub decides on `merge_release` of the registration, which the runner measures from the branches its pre-check read against the hub's `limits.release_bases` and `limits.release_heads`.
     A fact that could not be read refuses as well, and a merge without `merge_release` is refused with `runner_outdated`, which a device that did not announce `code.runner_outdated` reads as `rights_denied`.
@@ -8629,7 +8652,7 @@ the host operations of ADR-904 stages S4a and S4b), `label_forbidden` (the opera
 `review_duplicate` (a review comment that repeats a review of the same kind for the same head with the same result - its number of defects, for Review 2 also its `blocks_merge` -, or whose repetition the hub cannot rule out; a Review 2 of another known model is no repetition, an unknown model on either side is one; ADR-1145).
 `vm_size_invalid` (a `workvm.request`, `test.run` or a work VM tool that must obtain a VM names no cores and no declaration with `cpus` while the hub names no default `default_cpus`, a declaration without cores, names cores that are no size of the table of the device's class, a size name, or a RAM or disk that does not follow from the cores).
 With the hub's default such a request without a size gets 1 core; the runner refuses an invalid size before any other check (`13-work-vm.md` §2).
-`merge_release_base` (the hub refuses a `github.merge` of a release, which only a person merges: a pull request into `staging` or `main`, or one from `develop`, `staging` or `main` of the same repository into any base, also when its base or head cannot be read; ADR-695 addendum of 2026-12-14).
+`merge_release_base` (the hub refuses a `github.merge` of a release, which no session merges: a pull request into `staging` or `main`, or one from `develop`, `staging` or `main` of the same repository into any base, also when its base or head cannot be read; ADR-695 addendum of 2026-12-14).
 `runner_outdated` (the hub refuses a registration of a runner older than its release that does not send what the hub needs to judge the operation; only to a device that announced `code.runner_outdated`, with `runner_outdated: {needs}`; `contracts/changes/RUNNER-OUTDATED.md`).
 Every other device reads for it the code of the same refusal before, by the operation's type (`params_invalid`, for a `github.merge` `rights_denied`), also in its lists of operations.
 `params_lost` (the hub cannot route a registration that names `handover` to the central executor of the operation's route, which kept the parameters of its pre-check: nothing ran, and a new attempt starts with a new route; §8.3, ADR-538 §4b point 1).
