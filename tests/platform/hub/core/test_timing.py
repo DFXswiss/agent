@@ -1634,7 +1634,9 @@ def test_the_lease_renewal_has_its_owner_also_without_a_listening_bus(
     """A second live service with a bus that never listens: its start logs that and still renews the leases, under
     `task live.leases` and not under the lifespan that started it."""
     service = StreamService(timed.app.state.hub, renew_seconds=0.001)
-    service.bus = SimpleNamespace(start=lambda: None, wait_ready=lambda: False, stop=lambda: None)  # type: ignore[assignment]
+    service.bus = SimpleNamespace(  # type: ignore[assignment]
+        start=lambda: None, wait_ready=lambda: False, send_events=lambda texts: None, stop=lambda: None
+    )
     portal = timed.base.portal
     assert portal is not None
 

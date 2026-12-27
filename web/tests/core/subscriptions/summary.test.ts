@@ -986,6 +986,15 @@ describe('what the page shows', () => {
     expect(found[1]!.need).toEqual({ cause: 'provider_refused', blocker: 'manual', since: NOW - 60_000 });
   });
 
+  const reported = ['token_expiring', 'token_expired', 'token_refused', 'renewal_failed'];
+  it.each(reported)("shows %s of the second program's login as of a record", (cause) => {
+    const need = { cause, blocker: 'manual', since: iso(NOW - 60_000) };
+    const summary = parseSummary(asked(NOW, [PROGRAM], variant(NOW, [account(id(1)), programAccount(need)])));
+    const [, found] = withFiles([row(id(1))], summary);
+    expect([found!.key, found!.status]).toEqual([PROGRAM, 'login_needed']);
+    expect(found!.need).toEqual({ cause, blocker: 'manual', since: NOW - 60_000 });
+  });
+
   it('leaves a malformed login of the second program out, and a `program` of any other subscription', () => {
     const parse = (value: unknown) => parseAccount(value);
     expect(parse(programAccount())).not.toBeNull();

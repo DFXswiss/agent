@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import io
+import sys
 from collections.abc import Callable, Mapping, Sequence
 from datetime import timedelta
 from pathlib import Path
@@ -33,6 +34,7 @@ from agent_runner.workvm.work_cap import Cap
 from ..runplace.test_stream_wiring import context as device_context
 from .kit import TASK, WG, World, session
 from .test_remote_calls_stream import ORG, PLACEMENT, SESSION, Hub
+from .test_remote_processes import AGENT, ECHO
 
 OTHER = "0193002d-0000-7000-8000-0000000000d2"
 AWAY = HubTransportError("hub_unreachable")
@@ -545,6 +547,203 @@ def test_a_call_that_still_runs_ends_with_its_placement(world: World) -> None:
         await asyncio.gather(waiting, return_exceptions=True)
         await shell.close()
         assert reports.life()[-1] == ("ended", "withdrawn")
+        await nothing_left(world, target, vm)
+
+    world.run(body)
+
+
+class Machine:
+    """The shell of the world's VM whose long-lived processes are the Python program `ECHO`."""
+
+    def __init__(self, shell: Any, started: list[list[str]]) -> None:
+        self.shell, self.started = shell, started
+
+    def argv(self, argv: Sequence[str]) -> list[str]:
+        self.started.append(list(argv))
+        return [sys.executable, "-c", ECHO]
+
+    async def __call__(self, argv: Sequence[str], **options: Any) -> jobs.ShellResult:
+        found: jobs.ShellResult = await self.shell(argv, **options)
+        return found
+
+
+async def echoed(process: Any) -> None:
+    process.stdin.write(b"one\n")
+    await process.stdin.drain()
+    assert await asyncio.wait_for(process.stdout.readuntil(b"\n"), 10.0) == b"one\n"
+
+
+def test_a_long_lived_process_keeps_its_vm_in_use_and_ends_with_its_placement(world: World) -> None:
+    """The relay of a job, as a watched browser or its screen: it starts a stopped VM like a call, runs through the VM's
+    own shell, and the VM does not idle while it lives; it ends with the placement."""
+
+    async def body(vms: WorkVms) -> None:
+        link, reports = Hub(), Reports()
+        target = carrier(vms, reports, link)
+        vm = await started(target, reports)
+        plain, begun = vms.deps.shell_for, list[list[str]]()
+        vms.deps.shell_for = lambda found: Machine(plain(found), begun)
+        shell = source_shell(link)
+        idle = timedelta(seconds=world.settings.idle_seconds + 1)
+        world.now += idle
+        assert await vms.idle_pass() == [vm.id]
+
+        relay = await shell.spawn(AGENT)
+        assert [found.state for found in await records.live(vms.deps.db)] == ["running"]
+        assert (begun, vms.last_call[vm.id]) == ([AGENT], world.now)
+        assert vm.id not in vms.calls
+        await echoed(relay)
+        world.now += idle
+        await until(lambda: vms.last_call[vm.id] == world.now)
+        assert await vms.idle() == []
+        assert await vms.idle_pass() == []
+
+        relay.kill()
+        await asyncio.wait_for(relay.wait(), 10.0)
+        server = target.calls.server(PLACEMENT)
+        assert server is not None
+        await until(lambda: server.processes == 0)
+        world.now += idle
+        await asyncio.sleep(3 * target.report_seconds)
+        assert [found.id for found in await vms.idle()] == [vm.id]  # nothing uses it any more
+
+        last = await shell.spawn(AGENT)
+        await echoed(last)
+        target.follow([])
+        await over(target)
+        assert server.processes == 0
+        assert await asyncio.wait_for(last.wait(), 10.0) == remote.LOST
+        await shell.close()
+        await nothing_left(world, target, vm)
+
+    world.run(body)
+
+
+def test_a_process_started_while_the_idle_pass_looks_keeps_its_vm(world: World) -> None:
+    """The pass counted the VM as unused and asks for its jobs; before the answer a person opens a process there, which
+    is no call in progress and in no job list."""
+
+    async def body(vms: WorkVms) -> None:
+        link, reports = Hub(), Reports()
+        target = carrier(vms, reports, link)
+        vm = await started(target, reports)
+        plain, listed, relays = vms.deps.shell_for, vms._jobs, list[Any]()
+        vms.deps.shell_for = lambda found: Machine(plain(found), [])
+        shell = source_shell(link)
+
+        async def busy_meanwhile(vm: records.WorkVm) -> list[dict[str, Any]]:
+            relays.append(await shell.spawn(AGENT))
+            await until(lambda: vm.id not in vms.calls)
+            return await listed(vm)
+
+        vms._jobs = busy_meanwhile  # type: ignore[method-assign]
+        world.now += timedelta(seconds=world.settings.idle_seconds + 1)
+        assert await vms.idle_pass() == []
+        assert [found.state for found in await records.live(vms.deps.db)] == ["running"]
+        (relay,) = relays
+        await echoed(relay)
+        target.follow([])
+        await over(target)
+        await shell.close()
+        await nothing_left(world, target, vm)
+
+    world.run(body)
+
+
+@pytest.mark.parametrize("case", ["the-vm-does-not-start", "the-process-does-not-start"])
+def test_a_process_that_fails_to_start_on_the_target_leaves_no_use(world: World, case: str) -> None:
+    """The source hears `SpawnFailed`; the target counts no process and no call, and the next start works."""
+
+    class Broken(Machine):
+        def argv(self, _argv: Sequence[str]) -> list[str]:
+            raise OSError(2, "secret")
+
+    async def body(vms: WorkVms) -> None:
+        link, reports = Hub(), Reports()
+        target = carrier(vms, reports, link)
+        vm = await started(target, reports)
+        plain = vms.deps.shell_for
+        shell = source_shell(link)
+        if case == "the-vm-does-not-start":
+            world.now += timedelta(seconds=world.settings.idle_seconds + 1)
+            assert await vms.idle_pass() == [vm.id]
+            world.exhausted.add(ORG)  # never started without the organization's credit
+        else:
+            vms.deps.shell_for = lambda found: Broken(plain(found), [])
+        with pytest.raises(remote.SpawnFailed) as failed:
+            await shell.spawn(AGENT)
+        assert "secret" not in str(failed.value)
+        server = target.calls.server(PLACEMENT)
+        assert server is not None
+        await until(lambda: server.processes == 0)
+        assert vm.id not in vms.calls
+        world.exhausted.clear()
+        vms.deps.shell_for = lambda found: Machine(plain(found), [])
+        await echoed(await shell.spawn(AGENT))
+        target.follow([])
+        await over(target)
+        await shell.close()
+        await nothing_left(world, target, vm)
+
+    world.run(body)
+
+
+def test_a_last_use_that_cannot_be_written_takes_no_answer(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The call ran and the process runs: both reach the session although the VM's row could not be written."""
+
+    async def body(vms: WorkVms) -> None:
+        async def update(*_: Any, **__: Any) -> None:
+            raise RuntimeError("secret")
+
+        link, reports = Hub(), Reports()
+        target = carrier(vms, reports, link)
+        vm = await started(target, reports)
+        plain = vms.deps.shell_for
+        vms.deps.shell_for = lambda found: Machine(plain(found), [])
+        monkeypatch.setattr(placed_target, "records", SimpleNamespace(**{**vars(records), "update": update}))
+        shell = source_shell(link)
+        assert await version(shell) == jobs.HELPER_VERSION
+        relay = await shell.spawn(AGENT)
+        await echoed(relay)
+        line = f"runner.workvm placed_use_unwritten workvm_id={vm.id} error=RuntimeError"
+        assert world.logs.count(line) == 2
+        target.follow([])
+        await over(target)
+        await shell.close()
+        await nothing_left(world, target, vm)
+
+    world.run(body)
+
+
+def test_a_process_whose_start_is_given_up_does_not_stay(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Cancelled right after the process started, before its server had it: the process is ended."""
+
+    async def body(vms: WorkVms) -> None:
+        reports = Reports()
+        target = carrier(vms, reports)
+        vm = await started(target, reports)
+        writing, ended = asyncio.Event(), list[object]()
+
+        async def update(*_: Any, **__: Any) -> None:
+            writing.set()
+            await asyncio.Event().wait()
+
+        async def process(_shell: Any, _argv: Any) -> str:
+            return "process"
+
+        with monkeypatch.context() as patched:
+            patched.setattr(placed_target, "records", SimpleNamespace(**{**vars(records), "update": update}))
+            patched.setattr(placed_target, "spawn_process", process)
+            patched.setattr(placed_target, "spawner", SimpleNamespace(end=ended.append))
+            _call, spawn = target._shell(vm, target._holder(order()))
+            starting = asyncio.ensure_future(cast(Any, spawn(AGENT)))
+            await asyncio.wait_for(writing.wait(), 10.0)
+            starting.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await starting
+            assert ended == ["process"]
+        target.follow([])
+        await over(target)
         await nothing_left(world, target, vm)
 
     world.run(body)

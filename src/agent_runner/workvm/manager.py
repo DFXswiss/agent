@@ -4393,7 +4393,9 @@ class WorkVms:
         """`limactl stop` a running VM (its jobs end and are recorded `lost`); False when it does not run. A stop for
         `idle` backs off while a call is in progress (a call counts before it reads the VM's state, `call`), with
         `unless_busy` also while a job runs or the VM is no longer `_unused` (a working session used it since the look
-        of `give_way`) - checked under the VM's lock, so nothing started in between is ended. Before the stop, once no
+        of `give_way`) - checked under the VM's lock, so nothing started in between is ended. A placed VM is looked at
+        for a new use at every stop for `idle`: a long-lived process of its session leaves no call in progress and
+        stands in no job list (`placed_target`). Before the stop, once no
         call can begin in it, a task or session VM is looked through for unsaved work (`_unsaved`): only one without
         any is given back while its session is suspended (`give_back_pass`). When Lima fails to stop it, a VM that may
         hold unsaved work is ended by force (`_halted`) and stays stopped with its disk; one that still runs then is
@@ -4407,7 +4409,9 @@ class WorkVms:
             if current is None or current.state != "running":
                 return False
             if reason == "idle" and (
-                self.calls[vm.id] or (unless_busy and (not await self._unused(current) or await self._busy(current)))
+                self.calls[vm.id]
+                or ((unless_busy or current.scope == PLACED_SCOPE) and not await self._unused(current))
+                or (unless_busy and await self._busy(current))
             ):
                 return False
             await records.update(self.deps.db, vm.id, state="stopping")

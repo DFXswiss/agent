@@ -125,12 +125,17 @@ class _Output:
         self.file.close()
 
 
+class _Unconnected(Exception):
+    """This device or the target cannot take part, or the store cannot say so; logged by `PlacedShell._connected`."""
+
+
 class PlacedShell:
     """The `jobs.Shell` of a placed VM: `remote.RemoteShell`, opened with the first call, with the answers of
     `shell.VmShell` where no VM answers - `EXIT_TIMEOUT` after the call's time or while the target cannot be reached -,
     so every caller of `Deps.shell_for` reads both alike; such an answer names in `lost` what is known of the call.
     While a call has no stream it asks `ended` every `QUEUE_POLL` whether the hub ended the placement: nobody answers it
-    then, so it ends at once. A long-lived process (`argv`) is no call of the stream."""
+    then, so it ends at once. `spawn` starts a long-lived process over the same stream (`browser_live.spawn_process`
+    takes it for the VM's own)."""
 
     def __init__(
         self,
@@ -159,10 +164,7 @@ class PlacedShell:
         sent = remote.Sent()
 
         async def answered() -> ShellResult:
-            async with self.lock:
-                if self.remote is None:
-                    self.remote = await self.connect()
-                shell = self.remote
+            shell = await self._connected()
             return await shell(argv, stdin=source, timeout=timeout, limit=limit, out=target, sent=sent)
 
         call, watch = asyncio.ensure_future(answered()), asyncio.ensure_future(self._hopeless(sent))
@@ -175,10 +177,18 @@ class PlacedShell:
                 raise WorkVmError("workvm_unavailable")
             found = call.result()
             return found if sent.refused is None else dataclasses.replace(found, lost=Lost(sent.ran, False))
-        except (remote.LinkBroken, remote.CallFailed, TimeoutError, CryptoError, WorkVmError) as error:
+        except (
+            _Unconnected,
+            remote.LinkBroken,
+            remote.CallFailed,
+            TimeoutError,
+            CryptoError,
+            WorkVmError,
+        ) as error:
             await _stopped(call)
             ended = watch.result() if watch.done() else await self._ended()
-            self.log(f"error={type(error).__name__}")
+            if not isinstance(error, _Unconnected):  # logged with its own type
+                self.log(f"error={type(error).__name__}")
             return ShellResult(EXIT_TIMEOUT, b"", False, Lost(sent.ran, ended))
         finally:
             try:
@@ -212,9 +222,29 @@ class PlacedShell:
             self.log(f"asked_error={type(error).__name__}")
             return False
 
-    def argv(self, _argv: Sequence[str]) -> list[str]:
-        """The command line of a long-lived process in the VM (`browser_live.spawn_process`): there is none here."""
-        raise WorkVmError("workvm_unavailable")
+    async def spawn(self, argv: Sequence[str]) -> remote.RemoteProcess:
+        """A long-lived process in the VM (`remote.PROCESSES`); `remote.SpawnFailed` when it does not start, also while
+        this device or the target cannot take part. The connection and the start share one `START_SECONDS`."""
+        try:
+            async with asyncio.timeout(remote.START_SECONDS):
+                shell = await self._connected()
+                return await shell.spawn(argv)
+        except _Unconnected:
+            raise remote.SpawnFailed("workvm_unavailable") from None
+        except TimeoutError as error:
+            self.log(f"error={type(error).__name__}")
+            raise remote.SpawnFailed("workvm_unavailable") from None
+
+    async def _connected(self) -> remote.RemoteShell:
+        """The one shell of the placement's stream; `_Unconnected` for whatever failed, logged by its type alone."""
+        async with self.lock:
+            if self.remote is None:
+                try:
+                    self.remote = await self.connect()
+                except Exception as error:
+                    self.log(f"error={type(error).__name__}")
+                    raise _Unconnected from None
+            return self.remote
 
     async def close(self) -> None:
         if self.remote is not None:

@@ -72,6 +72,9 @@
     ["visual_result", ["approved", "rejected"]],
     ["automerge_class", ["bugfix", "feature_off", "tests"]]
   ],
+  "checks": [
+    ["pull_record_carried_proof", "CHECK ((carried_proof = ANY (ARRAY['patch'::text, 'lists'::text])))"]
+  ],
   "plaintext_allowed": [
     "repo_id",
     "visual_result"
@@ -152,6 +155,10 @@
       "a CHECK that ties facts to the kind names only the kind's values: the closed columns of a release and a visual",
       "record are tied to a count instead (pull_record_release_pair, pull_record_visual_pair), so each list is exact;",
       "the auto-merge class is tied to a review by its run (pull_record_automerge_class_review)"
+    ],
+    "checks": [
+      "pull_record_carried_facts names the kind `carried_review` beside `carried_proof`, so the column's own check is",
+      "compared as a whole (ADR-2930, migration 20261226150000_review_carry)"
     ],
     "plaintext_allowed": [
       "the row ID of a listed core repository (`hub.core_repo`), as every table of ADR-1137; `visual_result` is a code of",
