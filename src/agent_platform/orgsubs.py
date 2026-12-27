@@ -377,8 +377,8 @@ def _program_entry(record_id: str, version: int, body: dict[str, Any], now: floa
     """What a dry run and an answer show of the login: its kind, ID and version and whether it may move now - never a
     token."""
     due = _renewal_due(body, now)
-    entry: dict[str, Any] = {"id": record_id, "kind": PROGRAM_KIND, "provider": PROGRAM_PROVIDER, "version": version}
-    entry["renewal_due"] = due is not None
+    entry: dict[str, Any] = {"id": record_id, "kind": PROGRAM_KIND, "provider": sublist.SECOND_PROVIDER}
+    entry.update(version=version, renewal_due=due is not None)
     if due is not None:
         entry["retry_after"] = format_time(datetime.fromtimestamp(due, UTC))
     return entry
