@@ -487,9 +487,8 @@ class Resumer:
             current = await self._move(sid, reason, vm_id, restarted=vm_id is not None and not ran)
             if current is None or current.state != "resuming":
                 return self._not_moved(sid, current)
-            if sid not in self.opened:
-                # an earlier attempt's request may have reached the guest, whatever state the caller read (`_create`)
-                session = replace(session, state="resuming")
+            # an earlier attempt's request may have reached the guest, whatever state the caller read (`_create`)
+            session = replace(session, state=session.state if sid in self.opened else "resuming")
             try:
                 if isinstance(placed, Exception):
                     raise placed
