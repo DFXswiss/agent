@@ -1640,8 +1640,9 @@ def test_the_idle_pass_deletes_an_expired_vm_only_as_it_still_is(
         await asyncio.gather(*starts)
         return changed
 
-    assert world.run(body) == []
+    changed = world.run(body)
     assert kept_with_its_disk(world) == state
+    assert changed == []
 
 
 def test_a_keep_time_renewed_right_before_the_mark_keeps_the_vm(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1664,8 +1665,9 @@ def test_a_keep_time_renewed_right_before_the_mark_keeps_the_vm(world: World, mo
         assert looks >= 2
         return changed
 
-    assert world.run(body) == []
+    changed = world.run(body)
     assert kept_with_its_disk(world) == "stopped"
+    assert changed == []
 
 
 def test_a_vm_started_again_while_the_disk_is_short_is_not_dropped(
@@ -1686,8 +1688,9 @@ def test_a_vm_started_again_while_the_disk_is_short_is_not_dropped(
         monkeypatch.setattr(records, "live", started_after)
         return await vms._drop_one_stopped()
 
-    assert world.run(body) is False
+    dropped = world.run(body)
     assert kept_with_its_disk(world) == "running"
+    assert dropped is False
 
 
 def test_a_stopped_vm_a_call_waits_for_goes_neither_for_its_age_nor_for_the_disk(world: World) -> None:

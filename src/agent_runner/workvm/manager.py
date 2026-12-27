@@ -3632,9 +3632,8 @@ class WorkVms:
     ) -> bool:
         found: set[str] = set() if holders is None else holders
         async with self._lock(vm.id):
-            if same_stop and not await self._boundary_holds():  # it may have failed while this waited for the lock
-                return False
-            current = await records.get(self.deps.db, vm.id)
+            # the boundary may have failed while this waited for the lock
+            current = None if same_stop and not await self._boundary_holds() else await records.get(self.deps.db, vm.id)
             if (
                 current is None
                 or current.state == "deleted"
@@ -4604,13 +4603,16 @@ class WorkVms:
         for vm in await records.live(self.deps.db, "stopped"):
             if self.deps.now() - (vm.stopped_at or vm.last_used_at) < keep or not await self._boundary_holds():
                 continue
-            if await self._step("idle_pass", f"workvm_id={vm.id}", self.delete(vm, reason="idle", same_stop=True)):
-                changed.append(vm.id)
+            await self._step("idle_pass", f"workvm_id={vm.id}", self._expire(vm, changed))
         for vm in await records.live(self.deps.db, "running"):
             if vm.scope in OWNED_SCOPES or self.calls[vm.id]:
                 continue
             await self._step("idle_pass", f"workvm_id={vm.id}", self._idle_one(vm, changed))
         return changed
+
+    async def _expire(self, vm: WorkVm, changed: list[str]) -> None:
+        if await self.delete(vm, reason="idle", same_stop=True):
+            changed.append(vm.id)
 
     async def _idle_one(self, vm: WorkVm, changed: list[str]) -> None:
         await self._settle_runs(vm, ended=None)

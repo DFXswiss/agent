@@ -711,11 +711,11 @@ def test_an_expired_vm_whose_slot_is_held_goes_only_as_it_still_is(one_slot: Wor
         found: list[str] = []
         if why == "guarding":
 
-            async def round_of(*_lists: list[str]) -> None:
+            async def round_of(_stopped: list[str], _removed: list[str]) -> None:
                 one_slot.boundary = True
                 found.extend(await vms.idle_pass())
 
-            vms._guard_all = round_of  # type: ignore[method-assign]
+            vms._guard_all = round_of  # type: ignore[method-assign,assignment]
             one_slot.boundary = False
             await vms.guard_pass()
         else:
@@ -730,9 +730,10 @@ def test_an_expired_vm_whose_slot_is_held_goes_only_as_it_still_is(one_slot: Wor
         assert vm.id not in vms.parked_deleting
         return [workvm_id for workvm_id in found if workvm_id == vm.id]
 
-    assert one_slot.run(body) == []
+    changed = one_slot.run(body)
     assert not any(name == "delete" for name, _ in one_slot.calls)
     assert by_task(one_slot)[TASK]["state"] == "stopped"
+    assert changed == []
 
 
 def test_a_short_disk_quota_does_not_loop_on_a_stopped_vm_that_lima_keeps(world: World) -> None:
