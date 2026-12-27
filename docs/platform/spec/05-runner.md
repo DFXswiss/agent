@@ -708,6 +708,9 @@ Steps (each idempotent):
   `Agent-Device-Name` (percent-encoded UTF-8; left out when nothing is known), `03-api.md` §6.2.
   It is the proposal
   for the device's label; the hub sees it in plaintext like `os` and `arch` (`04-crypto.md` §7).
+- Host name (`agent_runner.hardware.this_host_name`, ADR-3033, read again on every connect so a renamed computer shows its new name): the first label of the host name, without the domain, never `localhost` and never empty.
+  It goes with every upgrade request as the header `Agent-Host-Name` (percent-encoded UTF-8; left out when no host name is known or it cannot be read), `03-api.md` §6.2.
+  The runner decides nothing by it (E-76): it is the device's display name only, and devices stay interchangeable (E-78).
 - Every hub response is verified against the pinned hub key (`agent-response-v1`); verification failure =
   transport error (retry), never acted upon.
 
