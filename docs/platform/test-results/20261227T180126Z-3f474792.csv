@@ -1,0 +1,7 @@
+3f474792,2026-12-27T17:04:03Z,5.995,8,pass,,web core/basics
+3f474792,2026-12-27T17:04:18Z,12.734,8,pass,,web core/costs and subscriptions
+3f474792,2026-12-27T17:50:14Z,717.216,8,fail,2027-01-10T00:00:00Z,web e2e volume/costs and subscriptions
+3f474792,2026-12-27T17:39:51Z,436.447,8,fail,2027-01-10T00:00:00Z,web e2e volume/home and overview
+3f474792,2026-12-27T17:59:28Z,223.327,8,pass,,web e2e/subscriptions costs and support
+3f474792,2026-12-27T17:05:20Z,122.227,8,pass,,web ui/basics
+3f474792,2026-12-27T17:04:44Z,72.800,8,pass,,web ui/costs and subscriptions
