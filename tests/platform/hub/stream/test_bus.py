@@ -19,8 +19,9 @@ from agent_core.record.connection import parse_connection_string
 from agent_hub.db.pool import open_pool
 from agent_hub.events.notify import CHANNEL as EVENT_CHANNEL
 from agent_hub.events.notify import Appended
+from agent_hub.http import timing
 from agent_hub.stream import bus as bus_module
-from agent_hub.stream.bus import NOTIFY_LIMIT, STREAM_CHANNEL, Bus, BusMessage, decode, encode
+from agent_hub.stream.bus import NOTIFY_ALL, NOTIFY_LIMIT, STREAM_CHANNEL, Bus, BusMessage, decode, encode
 from agent_hub.stream.publish import Audience, Published
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.stream.support import wait_for
@@ -169,15 +170,27 @@ def test_an_event_notification_outlives_a_failed_batch(migrated_db: HubDatabase)
 
 
 def test_the_stop_sends_what_is_unsent_and_what_comes_after_it(
-    migrated_db: HubDatabase, caplog: pytest.LogCaptureFixture
+    migrated_db: HubDatabase, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Both go out on a connection of their own, whose statements the hub's timing counts like those of the pool
+    (ADR-1191 section 7): the sender's under its thread, a late job's under the job."""
+    figures = timing.Timings()
+    monkeypatch.setattr(timing, "TIMINGS", figures)
+    notify_all = timing.shape_of(NOTIFY_ALL)
+
+    def sends() -> dict[str, int]:
+        return {found.owner: found.count for found in figures.snapshot().statements if found.shape == notify_all}
+
     with psycopg.connect(migrated_db.writer_url, autocommit=True) as listener:
         listener.execute(f"LISTEN {EVENT_CHANNEL}")
         with running_bus(migrated_db, Recorder()) as bus:
             bus._pool = NoConnection()  # type: ignore[assignment]
             bus.send_events([_event(3)])
             bus.stop()
-            bus.send_events([_event(4)])  # a job that outlived the stop
+            assert sends() == {"thread live_bus.send": 1}
+            with timing.attributed("test.late"):  # a job that outlived the stop
+                bus.send_events([_event(4)])
+            assert sends() == {"thread live_bus.send": 1, "job test.late": 1}
             found = [notification.payload for notification in listener.notifies(timeout=5, stop_after=2)]
             assert found == [_event(3), _event(4)]
             assert "lost at the stop" not in caplog.text

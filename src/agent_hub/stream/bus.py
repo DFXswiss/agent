@@ -24,7 +24,8 @@ A batch that cannot be sent is logged. Its event notifications stay first in lin
 doubling to 5 s) until they are out, since a listener learns of a stored event only this way; one that was sent after
 all arrives twice, which a listener ignores. The other frames and hints of the batch are dropped, as the hub never
 queues them for a receiver (03-api.md section 6.2). `stop` sends what is queued; what is handed over later, or still
-unsent then, goes out on a connection of its own (`_send_apart`).
+unsent then, goes out on a connection of its own (`_send_apart`); what that cannot send either is lost and logged, and
+the next event of its scope closes the gap.
 When the listening connection breaks, the bus reconnects (backoff 0.2 s doubling to 5 s) and reports the gap
 (`on_gap`): notifications sent meanwhile are lost, so the process resyncs every local receiver.
 """
@@ -225,7 +226,9 @@ class Bus:
                 kept, delay = [], RECONNECT_MIN_SECONDS
                 continue
             kept = [message for message in batch if message[0] == EVENT_CHANNEL]
-            if kept and self._stop.wait(delay):
+            if not kept:
+                continue  # nothing waits, so the next event notification is still sent again after the shortest wait
+            if self._stop.wait(delay):
                 self._send_apart([text for _, text in kept])
                 kept = []
             delay = min(delay * 2, RECONNECT_MAX_SECONDS)
@@ -243,9 +246,11 @@ class Bus:
 
     def _send_apart(self, texts: Sequence[str]) -> None:
         """Send event notifications the sender no longer takes, on a connection of their own: the bus is stopping, and
-        the pool may be closing."""
+        the pool may be closing. Its statement, the commit included (autocommit), is timed as those of the pool
+        (`timing.TimedCursor`). When this fails too, the notifications are lost and logged."""
+        kwargs = {**self._connect_kwargs, "autocommit": True, "cursor_factory": timing.TimedCursor}
         try:
-            with self._connect(**self._connect_kwargs, autocommit=True) as connection:
+            with self._connect(**kwargs) as connection:
                 connection.execute(NOTIFY_ALL, ([EVENT_CHANNEL] * len(texts), list(texts)))
         except Exception:
             LOG.error("live bus: %d event notification(s) are lost at the stop", len(texts), exc_info=True)

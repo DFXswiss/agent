@@ -193,10 +193,11 @@ def test_sender_batches(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_the_events_of_a_failed_batch_are_sent_again_first(monkeypatch: pytest.MonkeyPatch) -> None:
     """A batch that fails keeps its event notifications, in their order and before what follows, until one gets
-    through; its frames are dropped. The waits double, up to their bound, and start anew after a success."""
+    through; its frames are dropped. The waits double, up to their bound, and start anew after a success; a failed
+    batch of frames alone waits for nothing and lengthens no wait."""
     sent: list[list[str]] = []
     waits: list[float] = []
-    failures = [True, True, False, True, False]
+    failures = [True, True, True, False, True, False]
 
     class Pool:
         @contextmanager
@@ -220,6 +221,10 @@ def test_the_events_of_a_failed_batch_are_sent_again_first(monkeypatch: pytest.M
         return False
 
     monkeypatch.setattr(bus._stop, "wait", wait)
+    bus.send("a frame alone")
+    bus._queue.put(None)
+    bus._send_loop()
+    assert (failures, waits) == ([True, True, False, True, False], [])
     bus.send("a frame")
     bus.send_events(["the first", "the second"])
     bus._send_loop()

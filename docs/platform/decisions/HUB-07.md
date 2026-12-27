@@ -62,6 +62,8 @@ ADR-013, ADR-016 and ADR-027 were silent or ambiguous.
    At an orderly shutdown the streams and sockets close first and the bus stops last, after the jobs, so it also sends
    the notifications of the events they stored last; what a job that outlives the stop stores is notified on a
    connection of its own.
+   What that connection cannot send either is lost and logged; the event is stored, and the next event of its scope
+   closes the gap.
    All other frames and hints are
    delivered locally at once and sent as JSON on `hub_stream` (`{"i","a","f","d","w"}`); a process skips its own
    messages by its instance ID.
