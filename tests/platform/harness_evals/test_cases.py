@@ -113,7 +113,7 @@ def test_every_question_of_the_judge_has_four_labelled_texts() -> None:
     assert len(questions) == 29, "graders/README.md names the number"
     readme = (grading.GRADERS / "README.md").read_text(encoding="utf-8")
     assert "twenty-nine questions" in readme
-    assert (sum("of" in item for item in questions), sum("to" in item for item in questions)) == (12, 2)
+    assert (sum("of" in item for item in questions), sum("to" in item for item in questions)) == (13, 2)
     assert "Thirteen questions are about delivered files" in readme
     assert "Two questions are about what the session told a subagent" in readme
 
