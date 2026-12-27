@@ -6,8 +6,10 @@ from __future__ import annotations
 import contextlib
 import gc
 import json
+import time
 import tracemalloc
 import uuid
+from collections.abc import Iterator
 from itertools import chain, repeat
 from types import SimpleNamespace
 from typing import Any
@@ -144,6 +146,120 @@ def test_the_start_verifies_the_longest_log_first_and_ends_in_time(
     assert f"{sum(verified)} of 3 verified before the hub serves" in caplog.text
 
 
+def test_the_start_verifies_at_most_the_longest_logs(
+    world: World, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    drafts = three_orgs(world)
+    root = world.hub.config.platform_root_key
+    monkeypatch.setattr(logs, "WARM_ORGS", 1)
+    assert not logs.warm_org_logs(world.hub.pool, root)
+    assert [kept(world, draft.id) for draft in drafts] == [True, False, False]
+    assert "only the 1 longest are verified" in caplog.text
+    monkeypatch.setattr(logs, "WARM_ORGS", 3)
+    assert logs.warm_org_logs(world.hub.pool, root)
+    assert [kept(world, draft.id) for draft in drafts] == [True, True, True]
+
+
+@pytest.mark.parametrize(
+    ("change", "complete"),
+    [
+        (
+            "UPDATE hub.membership_entry SET entry_text = '[' || repeat('{},', 4000000) || '{}]' WHERE org_id = %s",
+            False,
+        ),
+        ("UPDATE hub.org SET log_head_hash = repeat('x', 20000000) WHERE id = %s", True),
+    ],
+    ids=["entry", "head"],
+)
+def test_the_start_reads_no_text_longer_than_an_entry_or_a_head(
+    world: World, migrated_db: HubDatabase, change: str, complete: bool
+) -> None:
+    """Decoded, the entry takes about 300 MB; the start gives its log up by the length alone and goes on."""
+    long, broken, short = three_orgs(world)
+    with migrated_db.admin() as admin:
+        admin.execute("SET session_replication_role = replica")
+        admin.execute("ALTER TABLE hub.membership_entry DISABLE TRIGGER USER")
+        admin.execute(change, (broken.id,))
+    tracemalloc.start()
+    try:
+        assert logs.warm_org_logs(world.hub.pool, world.hub.config.platform_root_key) is complete
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert peak < 8 * 2**20
+    assert (kept(world, long.id), kept(world, short.id)) == (True, True)
+    assert broken.founder.browser.get(f"/v1/orgs/{broken.id}/catch-up").status_code == 503
+
+
+@pytest.fixture
+def later(world: World) -> Iterator[logs.LaterLogs]:
+    """The logs of a start that left every log out."""
+    logs.LATER.begin(world.hub.pool, world.hub.config.platform_root_key)
+    try:
+        yield logs.LATER
+    finally:
+        logs.LATER.stop()
+
+
+def idle() -> None:
+    """Wait until nothing is left to verify outside the requests."""
+    deadline = time.monotonic() + 10
+    while logs.LATER._worker is not None:
+        assert time.monotonic() < deadline
+        time.sleep(0.005)
+
+
+def test_a_log_the_start_left_out_is_verified_outside_the_request(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first request is refused for now, the next one is answered from the kept log; the stop of the hub ends it."""
+    draft, other, _ = three_orgs(world)
+    monkeypatch.setattr(logs, "WARM_BYTES", 0)
+    path = f"/v1/orgs/{draft.id}/catch-up"
+    with contextlib.contextmanager(start_hub)(world.hub.config, world.hub.pool, world.hub.clock):
+        assert not kept(world, draft.id)
+        first = draft.founder.browser.get(path)
+        assert (first.status_code, first.json(), first.headers["retry-after"]) == (503, {"error": "unavailable"}, "1")
+        idle()
+        assert kept(world, draft.id)
+        assert not kept(world, other.id)  # nothing needed it
+        assert draft.founder.browser.get(path).status_code == 200
+        with world.hub.pool.connection() as connection:  # work that is no request verifies the log itself
+            row = logs.org_row(connection, uuid.UUID(other.id))
+            assert row is not None
+            assert logs.verified_logs(connection, [row], None)[row.id].head.seq == 0
+        logs.ORG_LOGS.clear()
+    assert draft.founder.browser.get(path).status_code == 200  # the hub that left it out has stopped
+
+
+@pytest.mark.usefixtures("later")
+def test_a_left_out_log_that_does_not_verify_is_refused_by_the_requests(world: World, migrated_db: HubDatabase) -> None:
+    draft = three_orgs(world)[1]
+    with migrated_db.admin() as admin:
+        admin.execute("UPDATE hub.org SET log_head_hash = repeat('x', 43) WHERE id = %s", (draft.id,))
+    path = f"/v1/orgs/{draft.id}/catch-up"
+    assert draft.founder.browser.get(path).headers["retry-after"] == "1"
+    idle()
+    refused = draft.founder.browser.get(path)
+    assert (refused.status_code, refused.headers.get("retry-after")) == (503, None)
+
+
+def test_a_left_out_log_that_cannot_be_read_is_asked_for_again(
+    world: World, later: logs.LaterLogs, caplog: pytest.LogCaptureFixture
+) -> None:
+    draft = three_orgs(world)[1]
+    path = f"/v1/orgs/{draft.id}/catch-up"
+    closed: Any = ConnectionPool("", open=False)
+    later.begin(closed, world.hub.config.platform_root_key)
+    assert draft.founder.browser.get(path).status_code == 503
+    idle()
+    assert "the next request asks again" in caplog.text
+    later.begin(world.hub.pool, world.hub.config.platform_root_key)
+    assert draft.founder.browser.get(path).headers["retry-after"] == "1"
+    idle()
+    assert draft.founder.browser.get(path).status_code == 200
+
+
 def test_the_start_gives_a_log_over_the_bound_of_the_memory_up(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
     drafts = three_orgs(world)
     with world.hub.pool.connection() as connection:
@@ -191,7 +307,20 @@ def members(count: int, workgroups: int) -> vectors.LogBuilder:
     return log
 
 
-@pytest.mark.parametrize("log", [rotations(300), members(60, 30)], ids=["rotations", "members"])
+def agents(count: int) -> vectors.LogBuilder:
+    """A log of a user's agents who each confirm its membership; one entry then removes the user with all of them."""
+    log = vectors.LogBuilder()
+    log.genesis()
+    log.invite_user("alice", "bob")
+    log.accept("bob")
+    for number in range(count):
+        log.agent_add("bob", f"agent{number}", "bob", number + 1, alongside=True)
+        log.add("trust", f"agent{number}", subject=vectors.pid("bob"))
+    log.add("remove", "alice", subject=vectors.pid("bob"))
+    return log
+
+
+@pytest.mark.parametrize("log", [rotations(300), members(60, 30), agents(150)], ids=["rotations", "members", "agents"])
 def test_the_counted_memory_of_a_log_covers_what_it_takes(log: vectors.LogBuilder) -> None:
     """`_grown` and the texts count at least what a decoded and verified log holds, and at most three times as much."""
     texts = [json.dumps(entry, separators=(",", ":")) for entry in log.entries]

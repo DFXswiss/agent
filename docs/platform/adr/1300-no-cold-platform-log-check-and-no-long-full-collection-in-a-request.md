@@ -13,7 +13,14 @@ The longest logs come first, the step ends after 5 seconds, also within a log, a
 Its statements wait at most 10 ms for a lock and run at most 90 ms each.
 Its memory is counted, the texts of a log before one is read and its states entry by entry, and a log that takes it over 200 MiB (`WARM_BYTES`) is given up.
 It does not run when the platform log was not verified.
-A log the step did not verify is left to the requests, whose first one can then still take over 100 ms; no failure stops the start.
+No failure stops the start.
+
+Amended 2026-12-27 by #3197: the start checks the length of every entry of a log and of its head in the database before it reads one, because decoding a text that is no well-formed entry can take about 25 times its length.
+A log with an entry over 64 KiB (`WARM_ENTRY_BYTES`) is left out as well.
+A log the start left out by one of its limits or by an error is verified outside the requests, once a request needs it (`LaterLogs`).
+That request, and every other one that needs the log before it is verified, is refused with `503 unavailable` and `Retry-After: 1`, as the hub refuses other answers it is still preparing.
+Work that is no request, such as a job, verifies the log itself.
+A log that does not verify is still refused by the request that needs it.
 
 (Numbered after its pull request, `adr/README.md`.)
 
