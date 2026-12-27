@@ -99,7 +99,11 @@ export function ReadAt({ facts, now }: { readonly facts: ReadFacts; readonly now
 const FILE_TONE: Readonly<Record<string, Tone>> = { refused: 'bad', none: 'neutral' };
 
 /** The words of the states that name the figures of the last list, where the hub never held one. */
-const FIRST: Readonly<Partial<Record<ListFile['state'], string>>> = { waiting: 'unread', refused: 'unreadable' };
+const FIRST: Readonly<Partial<Record<ListFile['state'], string>>> = {
+  waiting: 'unread',
+  refused: 'unreadable',
+  failed: 'silent',
+};
 
 /** The state of a list that is not simply current: that there is none, or which figures the page shows instead. */
 export function FileNote({ file, now }: { readonly file: ListFile; readonly now: number }) {

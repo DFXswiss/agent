@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/task-sessions.response.json",
+  "title": "GET /v1/tasks/{task}/sessions response",
+  "description": "Every session of the task (with `parent` those this session started itself), newest first (created_at, then the session's ID, both descending), at most limit (default 50, at most 200). A row carries its parent, depth and agent_path, so its name needs no row of another page.",
+  "type": "object",
+  "properties": {
+    "sessions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "session": {
+            "$ref": "objects.json#/$defs/session_row"
+          },
+          "usage": {
+            "anyOf": [
+              {
+                "$ref": "objects.json#/$defs/usage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "children": {
+            "$ref": "../common.json#/$defs/count",
+            "description": "how many sessions it started itself"
+          }
+        },
+        "required": [
+          "session",
+          "usage",
+          "children"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 0,
+      "maxItems": 200
+    },
+    "next_before": {
+      "$ref": "../common.json#/$defs/next_before"
+    },
+    "total": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 10001,
+      "description": "the sessions of the whole list, the same on every page; counted up to 10001, which means that many or more"
+    }
+  },
+  "required": [
+    "sessions",
+    "next_before",
+    "total"
+  ],
+  "additionalProperties": false
+}

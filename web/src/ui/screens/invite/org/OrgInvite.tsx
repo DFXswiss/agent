@@ -336,7 +336,8 @@ export function OrgInvite({
         disabled={disabled}
         data-testid="invite.display-name"
       />
-      <p id="invite-display-name-hint" className="text-sm text-gray-700">
+      {/* who sees the name is a consent: it stays in the open (C15) */}
+      <p id="invite-display-name-hint" className="text-sm text-gray-700" data-testid="invite.display-name.hint">
         {t('invite.name.hint')}
       </p>
       {nameInvalid && (
@@ -442,7 +443,6 @@ export function OrgInvite({
           >
             <h3 className="font-semibold">{t('invite-org.intro.new.title')}</h3>
             {nameField(step.step === 'create_passkey')}
-            <p>{t('invite.create.explain')}</p>
             <button
               type="submit"
               className={PRIMARY}

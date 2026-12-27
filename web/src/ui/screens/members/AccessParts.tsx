@@ -9,7 +9,8 @@
 //   loading and a failure, `Overview` with five figures - accounts (the roles as its hint), permanent access, sign-in
 //   passkeys (a disc), connected agents (a square), valid browser sessions - and, closed until asked for (its
 //   remainder), the split of the permanent access as an `aria-hidden` bar of theme tokens with its legend, the inactive
-//   items, the organization's devices with the link to the devices page and why other members' times are private;
+//   items and the organization's devices with the link to the devices page (why other members' times are private
+//   stands behind the (i) of the card's title);
 //   then the time of the count (relative, the exact time on request) and the hub's `counting` while a count runs. The
 //   client decides no state of its own: whether the totals are current is the hub's `counting`.
 // - `accessColumns`: the hub's figures of each person as one column of the member table, "permanent (passkeys +
@@ -40,6 +41,7 @@ import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
 import { Card } from '../../calm/Card';
 import { Disclosure } from '../../calm/Disclosure';
+import { Info } from '../../calm/Info';
 import { TimeLabel } from '../../calm/TimeLabel';
 import { type Column, ResponsiveTable } from '../../calm/ResponsiveTable';
 import { type Figure, Overview } from '../../calm/Overview';
@@ -189,7 +191,6 @@ function SummaryDetail({ org, totals }: { readonly org: string; readonly totals:
           {t('members.accounts.devices.link')}
         </Link>
       </p>
-      <p className={QUIET}>{t('members.accounts.restricted.note')}</p>
     </div>
   );
 }
@@ -247,7 +248,15 @@ export function AccessSummary({
           { id: 'sessions', label: t('members.accounts.sessions'), value: number(totals.access.sessions) },
         ];
   return (
-    <Card title={t('members.accounts.title')} testId="members.accounts">
+    <Card
+      title={t('members.accounts.title')}
+      info={
+        <Info topic={t('members.accounts.title')} testId="members.accounts.info">
+          {t('members.accounts.restricted.note')}
+        </Info>
+      }
+      testId="members.accounts"
+    >
       <div className="flex min-w-0 flex-col gap-3 p-4">
         <ReadState
           read={{ answer: value, error: read.error, reload: read.reload }}

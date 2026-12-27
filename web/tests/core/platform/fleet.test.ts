@@ -13,6 +13,7 @@ import {
   ciPullsOf,
   fleetQueueOf,
   groupsOf,
+  isOutdated,
   isPlatformAdmin,
   type KnownNames,
   mergeNames,
@@ -509,6 +510,38 @@ describe('parseFleet', () => {
     expect(fleetQueueOf({ ...queue, reasons: { other: 1 } })).toBeNull();
     expect(fleetQueueOf({ ...queue, waiting: { work: 1 } })).toBeNull();
     expect(workStateOf({ ...workState, vms: { work: counts, ci: counts } })).toBeNull();
+  });
+
+  it('keeps the time the hub built the answer for and its mark "outdated" only with that time', () => {
+    const BUILT = '2026-12-26T20:00:00.000Z';
+    // an older hub sends neither: a current answer without a time
+    const older = parseFleet(body());
+    expect(older).not.toHaveProperty('built_at');
+    expect(older).not.toHaveProperty('outdated');
+    expect(isOutdated(older)).toBe(false);
+    expect(isOutdated(null)).toBe(false);
+    // a fresh answer: its time, no mark
+    const fresh = parseFleet({ ...body(), built_at: BUILT, outdated: false });
+    expect(fresh.built_at).toBe(BUILT);
+    expect(fresh).not.toHaveProperty('outdated');
+    expect(isOutdated(fresh)).toBe(false);
+    // an outdated answer: both, read as outdated
+    const old = parseFleet({ ...body(), built_at: BUILT, outdated: true });
+    expect(old).toMatchObject({ built_at: BUILT, outdated: true });
+    expect(isOutdated(old)).toBe(true);
+    // a mark without a time to name, a time that is no time and a mark that is no boolean are left out
+    for (const bad of [
+      { outdated: true },
+      { built_at: 'yesterday', outdated: true },
+      { built_at: 5, outdated: true },
+    ]) {
+      const parsed = parseFleet({ ...body(), ...bad });
+      expect(parsed, JSON.stringify(bad)).not.toHaveProperty('built_at');
+      expect(parsed, JSON.stringify(bad)).not.toHaveProperty('outdated');
+    }
+    expect(parseFleet({ ...body(), built_at: BUILT, outdated: 'yes' })).not.toHaveProperty('outdated');
+    // a hand-made answer with the mark but no time is not read as outdated either
+    expect(isOutdated({ ...older, outdated: true })).toBe(false);
   });
 
   it('is read with GET /v1/platform/fleet', async () => {
