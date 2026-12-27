@@ -184,15 +184,10 @@ def pr_links_join(page: str, alias: str) -> str:
     `task_columns(alias)`. The figures per row would read the links three times per row, and inside a subquery the
     planner can estimate the links of a task only as the average over all tasks, which scans the table when a few tasks
     hold many links (the volume data set: 1,000 links of two tasks, WM-08)."""
-    return _pr_links_of(f"l.task_id IN (SELECT id FROM {page})", alias)
-
-
-def _pr_links_of(condition: str, alias: str) -> str:
-    """The LEFT JOIN of `pr_links_join` over the links `l` the `condition` selects."""
     return (
         f"LEFT JOIN (SELECT l.task_id, count(*) AS total, count(*) FILTER (WHERE l.outcome IS NULL) AS open,"
         f" bool_or(l.outcome IS DISTINCT FROM 'closed') AS live FROM hub.pr_link l"
-        f" WHERE {condition} GROUP BY l.task_id) {alias} ON {alias}.task_id = t.id"
+        f" WHERE l.task_id IN (SELECT id FROM {page}) GROUP BY l.task_id) {alias} ON {alias}.task_id = t.id"
     )
 
 
@@ -462,16 +457,10 @@ def task_json(connection: Connection, task_id: UUID | str) -> dict[str, Any] | N
 
 def tasks_json(connection: Connection, task_ids: Sequence[UUID | str]) -> dict[UUID, dict[str, Any]]:
     """The task rows in the API form by task ID, in one query for all of them (ADR-1191); an unknown task is left
-    out. Each row is the one `task_json` answers.
-
-    The figures of the links are read by the named IDs, not per row (`TASK_COLUMNS`): inside a subquery the planner
-    takes the links of a task for the average of all tasks and scanned the whole table, up to 113 ms for a task of ten
-    links beside one of a million."""
-    ids = [UUID(str(task_id)) for task_id in task_ids]
+    out. Each row is the one `task_json` answers."""
     found = connection.execute(
-        f"SELECT t.id, {task_columns('pl')} FROM hub.task t {_pr_links_of('l.task_id = ANY(%b::uuid[])', 'pl')}"
-        " WHERE t.id = ANY(%b::uuid[])",
-        (ids, ids),
+        f"SELECT t.id, {TASK_COLUMNS} FROM hub.task t WHERE t.id = ANY(%b::uuid[])",
+        ([UUID(str(task_id)) for task_id in task_ids],),
     ).fetchall()
     return {cast(UUID, row[0]): _task(tuple(row[1:])) for row in found}
 

@@ -21,7 +21,6 @@ from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.kept import history
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.orgs.support import new_id
-from tests.platform.hub.seeding import seeding
 from tests.platform.hub.tasks.support import audit_rows, frames
 
 
@@ -202,7 +201,7 @@ def _monitor_rows(ops: Ops, tasks: list[str], state: str) -> None:
     """Monitor records of `tasks` in `state`, inserted as the volume data set inserts them (no mode row: unless the
     task's mode is on, the hub names them `off`)."""
     now = _now(ops)
-    with seeding(ops.hub.pool) as connection, connection.cursor() as cursor:  # own rows, off the hub's timed pool
+    with ops.hub.pool.connection() as connection, connection.transaction(), connection.cursor() as cursor:
         cursor.executemany(
             "INSERT INTO hub.monitor (task_id, org_id, wg_id, state, interval_s, wakes_per_hour,"
             " daily_cost_cap_micro_usd, state_at, created_at, updated_at) SELECT id, org_id, wg_id, %s, 180, 6,"
@@ -334,21 +333,21 @@ def test_the_list_says_when_it_is_cut(ops: Ops) -> None:
 def _more_monitors(ops: Ops, task: str, count: int) -> None:
     """`count` more monitors of new tasks in `task`'s workgroup, older than `task`'s monitor."""
     ids = [new_id() for _ in range(count)]
-    with seeding(ops.hub.pool) as connection:  # the test's own bulk rows, off the hub's timed pool
-        connection.execute(
-            "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)"
-            " SELECT unnest(%s::uuid[]), org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at"
-            " FROM hub.task WHERE id = %s",
-            (ids, task),
-        )
-        connection.execute(
-            "INSERT INTO hub.monitor (task_id, org_id, wg_id, state, interval_s, wakes_per_hour,"
-            " daily_cost_cap_micro_usd, state_at, created_at, updated_at)"
-            " SELECT unnest(%s::uuid[]), org_id, wg_id, 'running', interval_s, wakes_per_hour,"
-            " daily_cost_cap_micro_usd, state_at, created_at, updated_at - interval '1 second'"
-            " FROM hub.monitor WHERE task_id = %s",
-            (ids, task),
-        )
+    ops.desk.execute(
+        "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)"
+        " SELECT unnest(%s::uuid[]), org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at"
+        " FROM hub.task WHERE id = %s",
+        ids,
+        task,
+    )
+    ops.desk.execute(
+        "INSERT INTO hub.monitor (task_id, org_id, wg_id, state, interval_s, wakes_per_hour, daily_cost_cap_micro_usd,"
+        " state_at, created_at, updated_at)"
+        " SELECT unnest(%s::uuid[]), org_id, wg_id, 'running', interval_s, wakes_per_hour, daily_cost_cap_micro_usd,"
+        " state_at, created_at, updated_at - interval '1 second' FROM hub.monitor WHERE task_id = %s",
+        ids,
+        task,
+    )
 
 
 def test_the_list_says_when_it_was_cut(ops: Ops) -> None:
@@ -470,19 +469,19 @@ def test_more_than_a_thousand_monitors_are_counted_exactly(ops: Ops) -> None:
     task, _session = _on(ops)
     _checked(ops, task)
     _more_monitors(ops, task, 1_004)
-    with seeding(ops.hub.pool) as connection:  # the test's own bulk rows, off the hub's timed pool
-        connection.execute(
-            "INSERT INTO hub.task_mode (task_id, mode, version, state, chosen_by, way, changed_at)"
-            " SELECT m.task_id, t.mode, t.version, t.state, t.chosen_by, t.way, t.changed_at"
-            " FROM hub.monitor m CROSS JOIN hub.task_mode t"
-            " WHERE t.task_id = %s AND t.mode = 'monitor' AND m.task_id <> %s",
-            (task, task),
-        )
-        connection.execute(
-            "UPDATE hub.monitor SET state = 'stale' WHERE task_id IN"
-            " (SELECT task_id FROM hub.monitor WHERE task_id <> %s ORDER BY task_id DESC LIMIT 3)",
-            (task,),
-        )
+    ops.desk.execute(
+        "INSERT INTO hub.task_mode (task_id, mode, version, state, chosen_by, way, changed_at)"
+        " SELECT m.task_id, t.mode, t.version, t.state, t.chosen_by, t.way, t.changed_at"
+        " FROM hub.monitor m CROSS JOIN hub.task_mode t"
+        " WHERE t.task_id = %s AND t.mode = 'monitor' AND m.task_id <> %s",
+        task,
+        task,
+    )
+    ops.desk.execute(
+        "UPDATE hub.monitor SET state = 'stale' WHERE task_id IN"
+        " (SELECT task_id FROM hub.monitor WHERE task_id <> %s ORDER BY task_id DESC LIMIT 3)",
+        task,
+    )
     body = ops.scene.reader.browser.get("/v1/monitors", params={"limit": "10"}).json()
     assert body["by_state"] == {"running": 1_002, "degraded": 0, "stale": 3, "paused": 0, "off": 0}
     assert (body["total"], len(body["monitors"]), body["truncated"]) == (1_005, 10, True)

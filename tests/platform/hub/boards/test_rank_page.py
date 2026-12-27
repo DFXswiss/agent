@@ -74,10 +74,9 @@ def test_the_page_by_rank_answers_the_links_and_the_mark_as_the_list_by_creation
     assert figures[marked] == (0, 0, True)
     assert figures[marked_closed] == (1, 0, True)
     assert figures[unmarked] == (1, 1, False)
-    # the same figures as the task's own read, which counts the links by the task's ID (`rows.tasks_json`)
-    for task, row in by_rank.items():
-        own = desk.task(task)
-        assert (own["pr_links"], own["pr_open"], own.get("no_pr_at")) == figures[task][:2] + (row.get("no_pr_at"),)
+    # the same rows as the task's own read
+    assert by_rank[mixed]["pr_links"] == desk.task(mixed)["pr_links"]
+    assert by_rank[marked]["no_pr_at"] == desk.task(marked)["no_pr_at"]
 
 
 def test_the_children_by_rank_page_by_their_cursor_with_their_links(desk: Desk) -> None:

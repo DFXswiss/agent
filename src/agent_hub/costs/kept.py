@@ -10,7 +10,7 @@ longest span of 92 days, more than a request can sum within 100 ms. The hub keep
   type (`hub.cost_day`), per task (`hub.cost_day_task`, `hub.cost_day_task_hours`) and the tokens per session, per
   model and per task and model (`hub.cost_day_session`, `hub.cost_day_model`, `hub.cost_day_task_model`). One statement
   deletes the differences and adds them, so a snapshot sees either a difference or the sums that took it in.
-- **Read** (`ROWS`, `task_rows`, `per_bucket`, `tokens_per_task`, `tokens_per_model`, `token_buckets`, `params`). A
+- **Read** (`ROWS`, `per_task`, `per_bucket`, `tokens_per_task`, `tokens_per_model`, `token_buckets`, `params`). A
   request sums the kept rows of the whole UTC days of its span, the differences of these days not folded yet, and the
   hour rows of the hours before the first and after the last whole day (`ROWS`). Every amount is the sum of the hour
   rows' amounts, each rounded once as `prices.AMOUNT_SQL` does, so the answer is that of the hour rows. `source`
@@ -97,7 +97,7 @@ def _hour_rows(*spans: tuple[str, str]) -> str:
     """The hour rows between each pair of parameters, with their bucket and amount."""
     found = " UNION ALL ".join(
         "SELECT c.session_id, c.task_id, c.source, c.model_id, c.quantity, c.spread, c.hour, c.price_id,"
-        " c.value_micro_usd, c.source AS resource FROM hub.cost_hour c WHERE c.org_id = %(org)s"
+        " c.value_micro_usd, c.source AS resource FROM hub.cost_hour c{of} WHERE c.org_id = %(org)s"
         f" AND c.hour >= %({start})s AND c.hour < %({end})s{{also}}"
         for start, end in spans
     )
@@ -113,22 +113,32 @@ ROWS = {
     DAYS: (
         _hour_rows(("start", "whole_from"), ("whole_to", "end"))
         + f" UNION ALL SELECT {_COLUMNS}, {_BUCKET}, r.amount, r.unpriced"
-        " FROM (SELECT c.* FROM hub.cost_day_delta c WHERE c.org_id = %(org)s AND c.hour >= %(whole_from)s"
+        " FROM (SELECT c.* FROM hub.cost_day_delta c{of} WHERE c.org_id = %(org)s AND c.hour >= %(whole_from)s"
         " AND c.hour < %(whole_to)s{also}) r"
     ),
 }
 """The rows a request sums itself: `session_id`, `task_id`, `source`, `model_id`, `quantity`, `spread`, the bucket `b`,
 the `amount` in micro-USD (`tokens` their stored value, `held` 0, null without a price) and the quantity without a
-price (`unpriced`), `{also}` a further condition on the stored row `c`. `HOURS`: every hour row of the span; `DAYS`:
-those of the span's edges and the differences of its whole days, beside the kept sums (`_WHOLE`)."""
+price (`unpriced`), `{of}` a join and `{also}` a further condition on the stored row `c`. `HOURS`: every hour row of the
+span; `DAYS`: those of the span's edges and the differences of its whole days, beside the kept sums (`_WHOLE`)."""
 _WHOLE = "c.org_id = %(org)s AND c.day >= %(day_from)s AND c.day < %(day_to)s"
 """The kept rows `c` of the span's whole days."""
 _PIECES = (
     "unnest(%(p_day)s::date[], %(p_since)s::int[], %(p_until)s::int[], %(p_bucket)s::int[]) AS p(day, since, until, b)"
 )
 """The whole days of the span cut at the starts of its buckets (`pieces`)."""
+TASKS = {
+    HOURS: (
+        "SELECT c.task_id FROM hub.cost_hour c WHERE c.org_id = %(org)s AND c.hour >= %(start)s AND c.hour < %(end)s"
+    ),
+    DAYS: (
+        f"SELECT c.task_id FROM hub.cost_day_task c WHERE {_WHOLE} UNION ALL SELECT r.task_id FROM"
+        f" ({ROWS[DAYS].format(of='', also='')}) r"
+    ),
+}
+"""The tasks with a computed cost in the span: what a person's tasks are looked up among."""
 _TOKENS = " AND c.source = 'tokens'"
-TOKEN_ROWS = {source: rows.format(also=_TOKENS) for source, rows in ROWS.items()}
+TOKEN_ROWS = {source: rows.format(of="", also=_TOKENS) for source, rows in ROWS.items()}
 """`ROWS` of the tokens alone (the AI value overview)."""
 _WAITING = (
     "SELECT d.session_id FROM hub.cost_day_delta d WHERE d.org_id = %(org)s AND d.hour >= %(whole_from)s"
@@ -162,25 +172,22 @@ def _cut(array: str) -> str:
     return f"({array}[p.until] - CASE WHEN p.since = 0 THEN 0 ELSE {array}[p.since] END)"
 
 
-TASK_COLUMNS = ("amount", *(f"c_{source}" for source in COMPUTED), "held", "tokens")
-"""The columns of `task_rows` after `task_id`: the amount, its split by type, and two quantities."""
+_PER_TASK = (
+    f"task_id, {SUM}(amount) AS amount, "
+    + ", ".join(f"{SUM}(c_{source}) AS c_{source}" for source in COMPUTED)
+    + f", {SUM}(held) AS held, {SUM}(tokens) AS tokens"
+)
 
 
-def task_rows(source: str, relation: str) -> str:
-    """SQL: the computed costs of the span as rows of a task (`task_id`, `TASK_COLUMNS`), several per task: the rows
-    `relation` (`ROWS[source]`) split by type and, of `DAYS`, the kept sums of every whole day."""
-    own = ", ".join(f"CASE WHEN r.source = '{one}' THEN r.amount END AS c_{one}" for one in COMPUTED)
-    found = (
-        f"SELECT r.task_id, r.amount, {own}, CASE WHEN r.source = 'held' THEN r.quantity END AS held,"
-        f" CASE WHEN r.source = 'tokens' THEN r.quantity END AS tokens FROM {relation} r"
-    )
-    if source == HOURS:
-        return found
-    split = ", ".join(f"c.amount_{one} AS c_{one}" for one in COMPUTED)
+def per_task(of: str = "") -> str:
+    """SQL: the kept sums and the rows of `cost` (`ROWS[DAYS]`) per task, split by type."""
+    split = ", ".join(f"c.amount_{source} AS c_{source}" for source in COMPUTED)
+    own = ", ".join(f"CASE WHEN r.source = '{source}' THEN r.amount END" for source in COMPUTED)
     return (
-        f"SELECT c.task_id, {' + '.join(f'c.amount_{one}' for one in COMPUTED)} AS amount, {split},"
-        f" c.quantity_held AS held, c.quantity_tokens AS tokens FROM hub.cost_day_task c WHERE {_WHOLE}"
-        f" UNION ALL {found}"
+        f"SELECT {_PER_TASK} FROM (SELECT c.task_id, {' + '.join(f'c.amount_{one}' for one in COMPUTED)} AS amount,"
+        f" {split}, c.quantity_held AS held, c.quantity_tokens AS tokens FROM hub.cost_day_task c{of} WHERE {_WHOLE}"
+        f" UNION ALL SELECT r.task_id, r.amount, {own}, CASE WHEN r.source = 'held' THEN r.quantity END,"
+        " CASE WHEN r.source = 'tokens' THEN r.quantity END FROM cost r) s GROUP BY task_id"
     )
 
 
@@ -203,8 +210,8 @@ _SIGN = "(CASE WHEN side.most THEN -1 ELSE 1 END)"
 
 
 def _person_buckets() -> str:
-    """The buckets of a person's tasks, of whichever tasks are fewer (`read._of_person`: `part` holds them, `side.most`
-    says that they are the others'): the sums of the person's tasks, or those of the organization minus those of the others'
+    """The buckets of a person's tasks, of whichever tasks are fewer (`read._MINE`: `part` holds them, `side.most` says
+    that they are the others'): the sums of the person's tasks, or those of the organization minus those of the others'
     tasks, which is the same number because every sum is one of whole numbers. A person with every task of the
     organization costs no more than one with a few.
 

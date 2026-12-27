@@ -24,7 +24,6 @@ from agent_hub.prflow.plan import Assessment
 from agent_hub.pulls.told import TOLD
 from tests.platform.hub.operations.support import NOT_CONTRACT, Ops, tag
 from tests.platform.hub.orgs.support import new_id
-from tests.platform.hub.seeding import storing
 
 TYPE = "github.update_pull_request"
 REPO = "invented-org/invented-core"
@@ -876,7 +875,7 @@ def test_a_ready_the_job_closed_without_a_compensation_is_settled(
 
 def _readied(ops: Ops, repo: UUID, now: Any, *outcomes: str) -> tuple[Any, Any]:
     """The hub's Ready of `HEAD` recorded with the run rows `outcomes` at `now` (`claimed`, then its outcome)."""
-    with storing(ops.hub.pool) as connection:
+    with ops.hub.pool.connection() as connection:
         assert readying.ordered(connection, repo, 7, HEAD, head_key="k" * 43, now=now) == readying.RECORDED
         key = connection.execute("SELECT org_id, key FROM hub.core_pull_intent").fetchone()
         assert key is not None
