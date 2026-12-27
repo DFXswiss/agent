@@ -60,21 +60,24 @@ export interface Pulls {
 
 const LOADING: PullsStatus = { kind: 'loading' };
 
+/** A status and the filter it belongs to. */
+interface Held {
+  readonly of: string | null;
+  readonly status: PullsStatus;
+}
+
 /** The pull requests of one repository with `query`'s filters: the first page, read again on every live frame (the
  *  pages loaded beyond it are dropped then), and further pages on request. The rows of one filter never stand under
  *  another one: from the change on the list is loading until the new filter is answered. */
 export function usePulls(org: string, query: Omit<PullQuery, 'after'>): Pulls {
   const { app } = useAppEnv();
   const changes = useChanges(org);
-  const [held, setHeld] = useState<{ readonly of: string | null; readonly status: PullsStatus }>({
-    of: null,
-    status: LOADING,
-  });
+  const [held, setHeld] = useState<Held>({ of: null, status: LOADING });
   // the status as last set (before React renders it): "Load more" reads from it, never from an older render
-  const latest = useRef<PullsStatus>(held.status);
-  const put = useCallback((of: string, next: PullsStatus) => {
-    latest.current = next;
-    setHeld({ of, status: next });
+  const latest = useRef<Held>(held);
+  const put = useCallback((of: string, status: PullsStatus) => {
+    latest.current = { of, status };
+    setHeld(latest.current);
   }, []);
   const generation = useRef(0);
   const { repo, cls, author, withoutTask, release, ignored, countedAs } = query;
@@ -85,11 +88,13 @@ export function usePulls(org: string, query: Omit<PullQuery, 'after'>): Pulls {
   useLayoutEffect(() => {
     shown.current = filter;
   }, [filter]);
-  // the read whose first page the list shown comes from: while a newer read is on its way the list is of the old
-  // filter or an older frame, and its cursor `next` belongs to that read, so no further page is read for it
+  // the read whose first page the list shown comes from: while a newer read is on its way the list is of an older
+  // frame, and its cursor `next` belongs to that read, so no further page is read for it
   const listed = useRef(0);
   useEffect(() => {
     const mine = (generation.current += 1);
+    // what another filter left goes for good: back at it before the one between is answered, it does not return
+    if (latest.current.of !== filter) put(filter, LOADING);
     loadPulls(app.tasks, org, { repo, cls, author, withoutTask, release, ignored, countedAs }).then(
       (page) => {
         if (generation.current !== mine) return;
@@ -102,7 +107,7 @@ export function usePulls(org: string, query: Omit<PullQuery, 'after'>): Pulls {
     );
   }, [app, org, repo, cls, author, withoutTask, release, ignored, countedAs, filter, changes, put]);
   const loadMore = useCallback(() => {
-    const now = latest.current;
+    const now = latest.current.status;
     if (now.kind !== 'ready' || now.next === null || now.more) return;
     if (listed.current !== generation.current || shown.current !== filter) return;
     const mine = generation.current;
@@ -110,7 +115,7 @@ export function usePulls(org: string, query: Omit<PullQuery, 'after'>): Pulls {
     put(filter, asked);
     // a further page lands only on the list it extends: a newer read (a new filter or a live frame) replaces that
     // list, and the further page is dropped then, in whichever order the answers arrive
-    const extending = () => latest.current === asked && generation.current === mine && shown.current === filter;
+    const extending = () => latest.current.status === asked && generation.current === mine && shown.current === filter;
     loadPulls(app.tasks, org, { repo, cls, author, withoutTask, release, ignored, countedAs, after: now.next }).then(
       (page) => {
         if (extending())
