@@ -1088,9 +1088,7 @@ class TestRuns:
             "declared": _declared(choice),
         }
         # before the first ask: a runner that ends right after it still leaves the ticket
-        if self.keep is not None and await self.keep.put(
-            runkeep.BEGUN, run.identity.task_id, run.operation_id, begun
-        ):
+        if self.keep is not None and await self.keep.put(runkeep.BEGUN, run.identity.task_id, run.operation_id, begun):
             run.begun = begun
         await self._insert(run, None, digest)
         await self._event(run, "running")

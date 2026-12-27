@@ -200,7 +200,7 @@ def test_a_child_that_is_being_handled_is_not_taken_up_beside_it(rig: Rig) -> No
             work.close()
             return False
 
-        found.service.schedule = busy  # type: ignore[method-assign]
+        found.service.schedule = busy  # type: ignore[method-assign, assignment]
         assert await answers(found, op_id) == NOT_TAKEN_UP
         assert (await found.stored(child)).state == "requested"
         assert creates(found) == []
@@ -356,7 +356,10 @@ def test_an_instruction_that_failed_for_good_holds_back_no_later_one(rig: Rig) -
         op = await found.ops.op(lost)
         assert (op.state, op.error_code, op.attempt) == ("failed", "upstream_error", ATTEMPTS)
         assert guest(found).prompt_errors == []
-        assert (await rows(found, child))[-1].delivered_at is None
+        given_up = (await rows(found, child))[-1]
+        assert (given_up.delivered_at, given_up.ended_at) == (None, None)
+        await found.state(child, "prompt_refused", reason="delivery_failed", prompt_id=lost)
+        assert (await rows(found, child))[-1] == given_up  # its operation told the parent already: nothing to end
         later = await instructed(found, parent, child, delivered=False)
         await found.ops.pipeline.process(later)
         assert (await found.ops.op(later)).state == "succeeded"

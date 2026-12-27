@@ -47,9 +47,7 @@ TAIL = "tail"
 RESULT = "result"
 LOST = "lost"
 PART = ".part"
-_NAME_RE = re.compile(
-    r"^[0-9a-f-]{36}\.([0-9a-f-]{36})\.(?:workspace|snapshot|begun|tail|result|lost)(?:\.part)?$"
-)
+_NAME_RE = re.compile(r"^[0-9a-f-]{36}\.([0-9a-f-]{36})\.(?:workspace|snapshot|begun|tail|result|lost)(?:\.part)?$")
 
 
 def _names(root: Path) -> list[str]:

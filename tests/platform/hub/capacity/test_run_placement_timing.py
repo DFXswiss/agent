@@ -503,6 +503,20 @@ def _measure(
         "run admission, every target booked full",
         lambda index: str(poll(mains[2 * TRIES + index], 3000 + index).get("reason")),
     )
+    _no_target(desk, answers=answers, mains=mains, poll=poll, at_hub=at_hub)
+    _occupancy(desk, figures=figures, answers=answers)
+
+
+def _no_target(
+    desk: Desk,
+    *,
+    answers: dict[str, list[str]],
+    mains: list[str],
+    poll: Callable[[str, int], dict[str, Any]],
+    at_hub: Callable[..., None],
+) -> None:
+    """No device takes a placed run: the tickets wait, and are judged again during a rollout of the caller."""
+    scene, hub = desk.scene, desk.hub
     with hub.pool.connection() as connection, connection.transaction():
         connection.execute("UPDATE hub.device SET features = array_remove(features, 'run.placed')")
     at_hub(
@@ -518,7 +532,6 @@ def _measure(
         lambda index: str(poll(mains[3 * TRIES + index], 4000 + index).get("rollout")),
     )
     assert set(answers["run poll during a rollout"]) == {"True"}, answers
-    _occupancy(desk, figures=figures, answers=answers)
 
 
 _GONE = {

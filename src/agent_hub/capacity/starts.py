@@ -1371,7 +1371,7 @@ def dispatch(  # noqa: PLR0911, PLR0912 - closed, refused, run, placed and today
     )
 
 
-def _dispatch_legacy(  # noqa: PLR0911 - the built admission of kinds `work` and `ci`, unchanged
+def _dispatch_legacy(  # the built admission of kinds `work` and `ci`, unchanged
     db: room.Connection,
     device: UUID,
     req: Request,

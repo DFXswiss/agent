@@ -1651,6 +1651,9 @@ test run, never in the work VM ([E-90](../KONZEPT.md#e-90), ADR-1594, §12.1a).
   An operation the restart interrupted keeps its turn until it is over: a heavy run requested meanwhile for the same task and repository is refused `limit_exceeded`, also while the interrupted one has no run (retryable then, so an identical run still joins it).
   The result of a run that ended answers its operation however often the end of the operation could not be stored; the command never runs a second time for it.
   A kept record the new process cannot read ends the run like a lost one.
+  The workspace is kept with its SHA-256 and with the result files of earlier runs in it; one that no longer matches is exported anew (`runner.testrun snapshot_mismatch`).
+  The end of the output is kept every 30 seconds while the job runs and when the runner stops, so a lost run whose VM cannot be asked any more ends with its last lines.
+  A placed run (§12.2a) goes on as well: its record holds the ticket, and the next process follows the attempt with it.
   While the volume of the slot homes is away (§6.1, HOT-25) `TestRuns.reconcile` judges nothing (`runner.testrun reconcile_held cause=volume_not_in_place`): the runs stay `running` and the daemon task asks again every round.
   The tail stays (ADR-087 §5): the daemon task `workvm` first takes the live VMs, then reconciles the runs, and only after that reconciliation ran the work VM reconciliation deletes the VMs it took (a VM obtained meanwhile stays).
   For a run that is not taken up again (its operation ended meanwhile) and whose VM is still `running`, the newest job of the VM with the run's command is killed (`KILL`), its tail and log reference are taken as in a run's `finally`, the result carries `log`, `tail` and `summary` and the final event `log` and `summary`, and only then the VM is deleted (`restart`).

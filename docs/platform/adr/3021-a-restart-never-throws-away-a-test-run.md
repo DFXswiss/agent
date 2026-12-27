@@ -1,6 +1,6 @@
 # ADR-3021: A restart of the runner never throws away a test run or a subagent's start
 
-Status: Accepted (2026-12-26); amends [ADR-041](041-runner-operation-pipeline.md) ("No double execution"), [ADR-080](080-test-runs-as-operations.md), [ADR-087](087-device-failure.md) section 5, [ADR-618](618-platform-release-in-minutes.md) section 2 and [ADR-1849](1849-a-test-or-ci-vm-lives-at-most-90-minutes.md).
+Status: Accepted (2026-12-26); amends [ADR-041](041-runner-operation-pipeline.md) ("No double execution"), [ADR-080](080-test-runs-as-operations.md), [ADR-087](087-device-failure.md) section 5, [ADR-618](618-platform-release-in-minutes.md) section 2, [ADR-1776](1776-placed-test-runs.md) section 6 and [ADR-1849](1849-a-test-or-ci-vm-lives-at-most-90-minutes.md).
 
 - [KONZEPT](../KONZEPT.md): [E-76](../KONZEPT.md#e-76)
 - Deviates from DESIGN.md: no
@@ -42,7 +42,9 @@ Meanwhile starts that waited for disk ended after 300 seconds, although the clos
    The attempts are those the pipeline already has (four), so a run that every restart kills still ends; its last answer names the reason and the output.
    Until then the operation keeps its turn: a heavy run requested meanwhile for the same pull request is refused as if the lost one still went.
 5. **What is kept lies sealed on the device.**
-   `<runner home>/run-files` holds, per operation and sealed with the task's key, the workspace, the note of the job that began, and the result or the lost output.
+   `<runner home>/run-files` holds, per operation and sealed with the task's key, the workspace with its digest, the note of the run that began, the end of its output, and the result or the lost output.
+   The workspace is kept with the result files of earlier runs in it ([ADR-2488](2488-a-test-run-hands-over-result-files.md)), whose archives may go meanwhile; one whose digest is not the kept one is exported anew.
+   The end of the output is kept every 30 seconds and when the runner stops, so a lost run whose VM cannot be asked any more still tells its last lines.
    They go with the end of the operation.
 6. **A subagent's start and instruction are repeated.**
    Both are the same step when repeated: a child that started is answered, a start cut off goes on (on another VM when a guest may hold a half-made session), and an instruction is registered under the same prompt ID.
@@ -51,6 +53,10 @@ Meanwhile starts that waited for disk ended after 300 seconds, although the clos
 7. **A start that waits during a rollout is not ended.**
    While a release request holds the caller's device closed, the hub's backstop does not end the ticket and counts anew from the last such judgement; the runner's queue deadline follows the field `rollout` of the answer.
    A pause older than 60 minutes no longer counts, so a rollout that ended early keeps nothing waiting.
+8. **A placed run goes on over a restart of its session's device.**
+   The runner keeps the ticket of a placed run ([ADR-1776](1776-placed-test-runs.md)) before it first asks the hub, and neither cancels the attempt nor closes the ticket when it stops.
+   The next one asks with the same ticket, which the hub answers with the same attempt, also when the run ended meanwhile, and takes its result.
+   An attempt nobody can follow any more is cancelled at the hub: the operation ended meanwhile, the record cannot be read, or the hub places no run of this device any more.
 
 ## Rejected
 
@@ -60,6 +66,6 @@ Meanwhile starts that waited for disk ended after 300 seconds, although the clos
 ## Limits
 
 - The first rollout of this release still ends the runs on each device, because the old process ends them when it stops; the new one starts them again.
-- A placed run ([ADR-1776](1776-placed-test-runs.md)) is not continued: its attempt is cancelled and the next one is placed anew.
+- A restart of the device a placed run was placed on still ends it once it has started (`vm_lost`): the hub gives its one authorization to a run that is there, and the target takes up no attempt that runs (ADR-1776 section 3).
 - The start of a child placed here for a parent on another device still fails `device_shutdown` when it is cut off.
 - A device that fails or is reinstalled loses its runs as before ([ADR-087](087-device-failure.md) section 3.3).

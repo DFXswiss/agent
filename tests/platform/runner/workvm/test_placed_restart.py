@@ -104,7 +104,9 @@ def runs_on(devices: dict[str, Device]) -> None:
     devices[DEVICE_B].world.scripts["pytest -q"] = (b"collected 3 items\n", "running", None)
 
 
-def ends(devices: dict[str, Device]) -> None:
+async def ends(devices: dict[str, Device]) -> None:
+    """The command ends; the hub knows the run as `running` a moment before its job is there."""
+    await until(lambda: devices[DEVICE_B].world.helper.jobs)
     (job,) = devices[DEVICE_B].world.helper.jobs.values()
     job.output, job.state, job.exit_code = PYTEST_PASS, "exited", 0
 
@@ -121,14 +123,14 @@ def test_a_placed_run_goes_on_after_a_restart_of_the_device_of_its_session(scene
         left = rows(scene[DEVICE_A], "SELECT state FROM runner.test_run")
         assert left == [("running",)]
         if case == "ended meanwhile":
-            ends(scene)
+            await ends(scene)
             await until(lambda: state_of(hub) == "ended")
         waiting = asyncio.ensure_future(new.execute(again()))
         await asyncio.sleep(0.05)
         assert not waiting.done()  # it waits for the look at the runs of the runner before
         assert await new.reconcile() == 1
         if case == "running":
-            ends(scene)
+            await ends(scene)
         return await waiting
 
     result = restarted(scene, hub, at="placed" if case == "placed" else "running", then=then)
@@ -154,7 +156,7 @@ def test_a_placed_run_waits_until_the_new_runner_knows_the_hub(scene: dict[str, 
 
         new.placed = placed
         await new.reconcile()
-        ends(scene)
+        await ends(scene)
         return await new.execute(again())
 
     assert restarted(scene, hub, at="running", then=then)["state"] == "passed"

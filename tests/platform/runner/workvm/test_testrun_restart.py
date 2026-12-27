@@ -522,9 +522,7 @@ def test_a_run_that_goes_on_in_a_silent_vm_ends_with_the_output_from_before_the_
 def test_the_end_of_the_output_is_kept_twice_a_minute_and_when_the_runner_stops(world: World) -> None:
     async def body(vms: WorkVms) -> list[str | None]:
         _, runs = runner(world, vms.deps.db)
-        run: Any = SimpleNamespace(
-            run_id="tr-a", begun={}, identity=SimpleNamespace(task_id=TASK), operation_id=OP
-        )
+        run: Any = SimpleNamespace(run_id="tr-a", begun={}, identity=SimpleNamespace(task_id=TASK), operation_id=OP)
         now = [0.0]
         runs.clock = lambda: now[0]
         spool = testrun.Spool(world.tmp / "output", 1024)
@@ -543,7 +541,7 @@ def test_the_end_of_the_output_is_kept_twice_a_minute_and_when_the_runner_stops(
         def unreadable(_size: int) -> bytes:
             raise OSError("gone")
 
-        spool.last = unreadable  # type: ignore[method-assign]
+        spool.last = unreadable  # type: ignore[method-assign, assignment]
         found.append(await kept(60, b"e"))
         run.run_id = "tr-b"  # the end of the output of another run is not this one's
         found.append(await kept(0, b""))
@@ -557,7 +555,7 @@ def test_the_end_of_the_output_is_kept_twice_a_minute_and_when_the_runner_stops(
     assert any("record_unreadable run_id=tr-b error=KeyError" in line for line in world.logs)
 
 
-# -- the workspace of a run started again --------------------------------------------------------------------------------
+# -- the workspace of a run started again ------------------------------------------------------------------------------
 
 
 def test_a_run_started_again_gets_the_same_workspace_and_files_of_earlier_runs(world: World) -> None:
