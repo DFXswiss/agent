@@ -1043,6 +1043,9 @@
    "NOTIFY_LIMIT": "page",
    "RECONNECT_MAX_SECONDS": "time"
   },
+  "src/agent_hub/stream/service.py": {
+   "FILL_LIMIT": "page"
+  },
   "src/agent_hub/stream/sse.py": {
    "KBPS_MAX": "rate",
    "MAX_BROWSERS": "open",
