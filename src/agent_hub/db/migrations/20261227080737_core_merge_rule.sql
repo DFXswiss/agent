@@ -1,5 +1,5 @@
--- 20261227000419_core_merge_rule: When the hub merges a pull request, a setting per repository and base in place of a constant (ADR-1153, amendment of 2026-12-26)
--- requires: 20261226234000_org_unique_name
+-- 20261227080737_core_merge_rule: When the hub merges a pull request, a setting per repository and base in place of a constant (ADR-1153, amendment of 2026-12-26)
+-- requires: 20261227044500_audit_wait_installation
 -- requires: 20261217195912_pull_overview
 --
 -- `hub.core_merge_rule` is an organization's setting of when the hub merges a finished pull request of a repository
@@ -44,14 +44,29 @@ ALTER TABLE hub.audit_read_wait DROP CONSTRAINT audit_read_wait_action_check;
 ALTER TABLE hub.audit_read_wait ADD CONSTRAINT audit_read_wait_action_check
   CHECK (
     action LIKE 'read.%'
-    OR action IN ('audit.repeat', 'org.pull_overview', 'org.unique_name', 'org.merge_rule',
-      'github.head_read_installation', 'device.launcher_order', 'pr.release_approval')
+    OR action IN (
+      'audit.repeat',
+      'org.pull_overview',
+      'org.unique_name',
+      'org.merge_rule',
+      'github.installation',
+      'github.head_read_installation',
+      'device.launcher_order',
+      'pr.release_approval'
+    )
     OR (
       action IN ('request.write', 'request.refused')
       AND (
-        (detail->>'method' = 'PUT'
-          AND detail->>'route' IN ('/v1/orgs/{{org}}/pull-overview', '/v1/orgs/{{org}}/unique-name',
-            '/v1/orgs/{{org}}/merge-rules', '/v1/github-identities/{{id}}/head-read-installation'))
+        (
+          detail->>'method' = 'PUT'
+          AND detail->>'route' IN (
+            '/v1/orgs/{{org}}/pull-overview',
+            '/v1/orgs/{{org}}/unique-name',
+            '/v1/orgs/{{org}}/merge-rules',
+            '/v1/github-identities/{{id}}/installation',
+            '/v1/github-identities/{{id}}/head-read-installation'
+          )
+        )
         OR (detail->>'method' = 'POST'
           AND detail->>'route' IN ('/v1/device/launcher/orders/{{id}}/result', '/v1/device/launcher/report'))
         OR (

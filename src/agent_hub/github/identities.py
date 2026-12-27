@@ -494,7 +494,7 @@ def set_installation(
     # the audit detail is flat: the list as `<installation>:<account>`, named when there is or was one
     names = ",".join(f"{item['installation_id']}:{item['account_id']}" for item in wanted)
     detail = {**chosen, "further": names} if wanted or row[3] else chosen
-    append_audit(
+    waiting = readwait.record(
         connection,
         AuditRow(
             at=now,
@@ -508,6 +508,8 @@ def set_installation(
             detail=detail,
         ),
     )
+    if waiting is not None:
+        deferred()  # the row is committed with the change and waits for its place (`agent_hub.audit.readwait`)
     return {**chosen, "further": wanted}
 
 

@@ -515,7 +515,7 @@ CORE_SETTINGS = {
     # overview, at most one row per organization with the ordered `owner/name` of its repositories as an admin wrote
     # them; its counts are read from `hub.core_pull` (section 3), so it keeps no state of a pull request itself
     "core_pull_overview": ("org_id", "repos", "set_by", "set_at"),
-    # ADR-1153, amendment of 2026-12-26 (migration `20261227000419_core_merge_rule`): when the hub merges, one row per
+    # ADR-1153, amendment of 2026-12-26 (migration `20261227080737_core_merge_rule`): when the hub merges, one row per
     # organization, repository and base as an admin wrote it; it names no pull request
     "core_merge_rule": ("org_id", "repo", "base", "merge_after", "pulls", "set_by", "set_at"),
 }

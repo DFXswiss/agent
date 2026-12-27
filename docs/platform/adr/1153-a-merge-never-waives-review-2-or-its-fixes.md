@@ -179,7 +179,7 @@ Decision of the owner of 2026-12-26: a rule of the organization about a reposito
 The amendment of 2026-12-24 stood in the code as such a constant; it is now one value of a setting.
 
 - **The setting.**
-  `hub.core_merge_rule` (migration `20261227000419_core_merge_rule`) keeps, per organization, repository and target branch, when the hub merges a finished pull request.
+  `hub.core_merge_rule` (migration `20261227080737_core_merge_rule`) keeps, per organization, repository and target branch, when the hub merges a finished pull request.
   `review1`: after a clean Review 1, and Review 2 follows the merge as the amendment of 2026-12-24 says.
   `both`: after both reviews, which also holds without a rule.
 - **Whose pull requests.**
