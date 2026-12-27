@@ -997,7 +997,7 @@ refused address-independently; private ranges are in the table.
   - Limit: when the process of the daemon ends before these calls do (its time limit at the stop, a crash), a VM may run on until the first round of the next daemon.
 - A stopped VM does not start while the boundary does not hold: the call or request is refused with the reason and the sentence that the VM is kept with its files.
   It starts again with its disk on the next call once the boundary holds (§7).
-  The time a stopped VM is kept (`decisions.idle.workvm_keep_stopped_s`) does not run meanwhile, since no session can fetch its files, and it is not deleted for its age then.
+  The time a stopped VM is kept (`decisions.idle.workvm_keep_stopped_s`) does not run meanwhile, since no session can fetch its files, and it is not deleted then, neither for its age nor for its disk.
   A stopped VM goes for its age or for its disk only while it is still stopped since the stop that was looked at: one a call started again, one a call waits for, or one whose keep time the guard renewed meanwhile, stays with its files.
 - HOT-57: the runner's check includes the watcher: without a fresh `ok` state no new work VM starts (`watcher_down`)
   even when the anchor loaded once still looks right.
@@ -1392,6 +1392,12 @@ machine-id at first boot (cloud-init new instance-id).
   It has no stopped state: its disk is on the target and goes with the placement, so what stops a VM of this device (idle, a paused session, no credit) deletes a placed one, and what was installed in it is gone.
   The idle end looks at the last use again under the VM's lock, so a call that ended just before keeps the VM; the end for missing credit and the end of an idle or orphaned browser VM do not wait while this device's volume is away.
   Every end of the VM ends its placement at the hub (`POST /v1/device/work-placements/cancel`); while the hub does not take that, the row stays `deleting` and the daemon task `workvm_placed` tells it again.
+  A start given up before its VM had a row keeps that end in `runner.workvm_placement_end` until the hub took it, also over a restart of the runner.
+  A start given up when its VM runs already ends a VM that only this start knew (a test run's or a browser's), also one cancelled or withdrawn after the hub said that the VM runs and before its caller has it.
+  When the runner's store fails at the end of a test run's or a browser's VM, also after its run, the next round of the daemon task `workvm_placed` ends it.
+  A session's or task's VM stays then only after an explicit request (`workvm.request`), for the next call or the idle end.
+  An implicit start (the first call of a tool, such as `workvm_exec`) that is given up ends its VM, and a VM whose task volume does not open is deleted in every scope.
+  Once a minute a device that announced `work.placed` also reports every placement it holds, one call per device, and the hub ends a running one that two reports in a row do not name (`source_forgot`, 03-api.md §6.1): a runner that crashed before it recorded the VM, or lost its store, leaves no VM behind on another device.
   That task also asks the hub every 60 s how each placement stands, takes up the placed VMs again after a restart of the runner, and ends a VM whose placement ended with the reason `failed`, its running jobs `lost`.
   No long-lived process reaches a placed VM yet: the live picture of a browser and an SSH agent connection answer `workvm_unavailable` there.
 - **Not written any more** ([ADR-3022](../adr/3022-what-the-hub-stops-keeping.md)): a work VM is not logged.

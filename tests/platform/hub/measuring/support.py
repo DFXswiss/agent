@@ -32,6 +32,11 @@ def _sha(*parts: object) -> str:
     return hashlib.sha1(repr(parts).encode(), usedforsecurity=False).hexdigest()
 
 
+def _blob(text: str) -> str:
+    """An ID that holds the content of a file; `\\udcff` in the text stands for a byte that is no UTF-8."""
+    return base64.urlsafe_b64encode(text.encode(errors="surrogateescape")).decode()
+
+
 def _named(pull: dict[str, Any]) -> dict[str, Any]:
     """A pull request as GitHub's list names it."""
     return {**pull, "head": {"ref": pull["head"], "repo": {"full_name": CORE}}, "base": {"ref": pull["base"]}}
@@ -120,12 +125,16 @@ class GitHub:
             for name, text in self.commits[params["ref"]].files.items():
                 if name.startswith(place):
                     child, deeper, _ = name.removeprefix(place).partition("/")
-                    sha = _sha("tree", child) if deeper else base64.urlsafe_b64encode(text.encode()).decode()
+                    sha = _sha("tree", child) if deeper else _blob(text)
                     below[child] = {"path": place + child, "type": "dir" if deeper else "file", "sha": sha}
+            file = place.removesuffix("/")
+            if file in self.commits[params["ref"]].files:
+                sha = _blob(self.commits[params["ref"]].files[file])
+                return found({"path": file, "type": "file", "sha": sha})
             return found(list(below.values())) if below else SimpleNamespace(status=404, data={})
         if rest.startswith("git/blobs/"):
-            text = base64.urlsafe_b64decode(rest.removeprefix("git/blobs/")).decode()
-            return found({"content": base64.encodebytes(text.encode()).decode()})
+            content = base64.urlsafe_b64decode(rest.removeprefix("git/blobs/"))
+            return found({"content": base64.encodebytes(content).decode()})
         assert (rest, params["head"], params["base"]) == ("pulls", f"invented-org:{results.BRANCH}", results.BASE)
         return found([_named(pull) for pull in self.pulls if pull["state"] == params["state"]])
 
