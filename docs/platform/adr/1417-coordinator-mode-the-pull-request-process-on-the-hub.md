@@ -595,6 +595,7 @@ At 20:24:19 seventeen pull requests stood at `merge_unknown` and five at `change
   A head without any answer waits while the reader works, for at most `MERGE_WAIT`, and is then reviewed.
   While the reader cannot read (`Facts.unreadable`) it does not wait at all.
   A count of changed files of an earlier head then answers whether the pull request holds a change (`change_unread`).
+  Nor does a review then wait for the facts that would name an earlier clean head for the reduced review (ADR-3099): it is the full review at once (`machine._awaits_reviewed`).
 - **A late start is an error the hub shows.**
   A finished head that has no review job, or no run of its light checks after its clean Review 1, for `LATE_AFTER` is late (`machine._lateness`, `State.late`).
   The hub starts no light checks for the head of a fork or for a draft a person holds until a newer Review 1 of the head ends the hold, so none is late there (`store.light_absent`).

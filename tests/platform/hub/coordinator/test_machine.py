@@ -1766,6 +1766,20 @@ def test_a_job_waits_for_the_facts_that_decide_the_reduced_review_and_no_longer(
     assert comments is not None
 
 
+def test_no_review_waits_for_facts_a_throttled_reader_cannot_bring() -> None:
+    """ADR-1417, addendum "A review needs no fresh read": while the reader cannot read, neither run waits for the facts
+    that would name an earlier clean head; the job comes at once and is the full review."""
+    throttled = facts(records=True, reviewed_unread=True, unreadable=True)
+    start = replace(observed(), step=machine.OBSERVE, since=NOW)
+    first = step(throttled, start).order
+    assert first is not None
+    assert (first.kind, first.reviewed) == ("review_1", None)
+    reviewed = replace(throttled, review1=replace(clean(1), at=NOW))
+    second = step(reviewed, replace(start, step=machine.REVIEW_1)).order
+    assert second is not None
+    assert (second.kind, second.reviewed) == ("review_2", None)
+
+
 RECORD = "0193002d-0000-7000-8000-0000000000a1"
 """The clean Review 1 record of `OTHER` a scope of records names."""
 BLOCKING = machine.Found("0193002d-0000-7000-8000-0000000000a2", 2, "c" * 40, 2)

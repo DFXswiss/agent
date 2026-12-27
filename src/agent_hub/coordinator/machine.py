@@ -132,7 +132,8 @@ resolutions; every other head, and one whose class cannot be told, gets the job'
 of the whole diff. The head is named, with the base commit it was reviewed against, only while the base is that one,
 was not rewritten since and nobody requests changes; while the hub has not read the latter for the head yet
 (`Facts.reviewed_unread`), the job of a run waits at most `CARRY_WAIT` for it - Review 1 from the observation of the
-head, Review 2 from its Review 1 - and is the full review after that.
+head, Review 2 from its Review 1 - and is the full review after that, or at once while the hub cannot read
+(`Facts.unreadable`).
 
 **The hub's own writes** (owner decision of 2026-12-21, ADR-1316 D-1 as extended, ADR-1417 section 6): while the hub's
 writer can write for the task's organization (`Facts.hub_writes`, `writes.writes_for`), the label `ci` of a draft before
@@ -1500,8 +1501,8 @@ def _awaits_carry(facts: Facts, state: State, run: int, now: datetime) -> bool:
 def _awaits_reviewed(facts: Facts, state: State, reviews: dict[int, Review | None], now: datetime) -> bool:
     """A run without a job waits for the facts that say whether an earlier clean head may be named (module docstring,
     "Reduced review of a conflict resolution"), at most `CARRY_WAIT` from the observation of the head, or from its
-    Review 1 when that is there."""
-    if not (facts.records and facts.reviewed_unread):
+    Review 1 when that is there; not at all while the reader cannot get them (`Facts.unreadable`)."""
+    if not (facts.records and facts.reviewed_unread) or facts.unreadable:
         return False
     first = reviews[1]
     if first is None:
