@@ -83,7 +83,7 @@
   "urgency.hold.rule": "Die Aufgabe geht weiter, sobald der Wert bei {threshold} oder darüber liegt und die Pause mindestens 15 Minuten gedauert hat. Eine höhere Dringlichkeit hebt die Pause sofort auf, wenn der Wert ihre Schwelle erreicht; „{urgent}“ immer.",
   "urgency.quota.general": "freie Abo-Kontingent",
   "urgency.quota.fable": "freie Fable-Kontingent",
-  "urgency.quota.openai": "freie Abo-Kontingent des zweiten Agent-Programms",
+  "urgency.quota.openai": "freie Kontingent der ChatGPT-Abos",
   "consent": "Mit DFX-Zugang weiterarbeiten",
   "consent.always": "Immer so",
   "consent.hint": "Der DFX-Zugang wird nach Verbrauch vom Guthaben der Organization abgerechnet. Ohne Antwort geht die Aufgabe von selbst mit deinem Abo weiter, sobald es wieder frei ist.",

@@ -58,7 +58,7 @@ from agent_hub.log.platform import PlatformState
 from agent_hub.subscriptions import ownuse, usagedays
 from agent_hub.subscriptions import verdict as verdict_rule
 from agent_hub.subscriptions.shared import STILL_USABLE, usable_by, usable_names
-from agent_hub.subscriptions.store import FAMILY_KINDS, family_records, owner_records, provider_of
+from agent_hub.subscriptions.store import family_records, owner_records, provider_of
 
 Connection = psycopg.Connection[Any]
 HOUR = timedelta(hours=1)
@@ -269,7 +269,7 @@ def listed(connection: Connection, caller: UUID, platform: PlatformState | None)
     shared = {}
     for item in usable_by(connection, caller, platform):
         shared[item.id] = item.workspace()
-        kinds[item.id] = SUBSCRIPTION if item.family is None else FAMILY_KINDS[item.family]
+        kinds[item.id] = item.kind
     return Listed(own, shared, kinds)
 
 
