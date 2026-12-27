@@ -421,32 +421,142 @@ def test_a_wipe_during_a_call_leaves_its_output_sealed(tmp_path: Path) -> None:
     asyncio.run(scene())
 
 
-def test_an_input_file_that_cannot_be_opened_leaves_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The disk is full once the input's file exists: the file and its directory go, and the VM sees nothing."""
+async def next_answer(link: remote.Link, keys: remote.RecordSeal) -> tuple[bytes, Any, Any, int]:
+    """The target's next record: its kind, error, detail and number."""
+    message = await asyncio.wait_for(link.recv(), 5.0)
+    assert isinstance(message, bytes)
+    kind, header, _body, number = remote.opened(keys, "target", message)
+    return kind, header.get("error"), header.get("detail"), number
+
+
+FAILED = (remote.REFUSED, "call_failed", "OSError", 0)
+
+
+@pytest.mark.parametrize("step", ["open", "write", "close"])
+def test_an_input_file_that_cannot_be_opened_leaves_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, step: str
+) -> None:
+    """The disk is full once the input's file exists, at its open, at a write or at its close: the source hears
+    `call_failed` at once, a repetition of the ID as well, the file and its directory go, and the VM sees nothing."""
     vm = Recorder()
     scratch = tmp_path / "kept"
-    failed = threading.Event()
     open_write = sealfile.open_write
 
-    def full(path: Path, seal: sealfile.Seal) -> BinaryIO:
-        open_write(path, seal).close()
-        assert path.exists()
-        failed.set()
+    def no_space(*_args: Any) -> int:
         raise OSError(errno.ENOSPC, "No space left on device")
+
+    def full(path: Path, seal: sealfile.Seal) -> BinaryIO:
+        file = open_write(path, seal)
+        assert path.exists()
+        if step == "open":
+            file.close()
+            no_space()
+        elif step == "write":
+            monkeypatch.setattr(file, "write", no_space)
+        else:
+            monkeypatch.setattr(file, "_raw", Full(file._raw))  # type: ignore[attr-defined]
+        return file
 
     async def scene() -> None:
         shell, hub = placed(vm, tmp_path)  # type: ignore[arg-type]
         monkeypatch.setattr(sealfile, "open_write", full)
-        argv = argv_of("browser.call")
-        header = {"call": "7" * 32, "kind": "browser.call", "argv": argv, "timeout": 5.0, "limit": 64, "input": True}
+        keys, call, argv = hub.server.seal, "7" * 32, argv_of("browser.call")
+        header = {"call": call, "kind": "browser.call", "argv": argv, "timeout": 5.0, "limit": 64, "input": True}
         async with hub.opener() as link:
-            await link.send(remote.sealed(hub.server.seal, "source", 0, remote.OPEN, header))
-            await until(failed.is_set)
-            await until(lambda: not any(scratch.iterdir()))
+            await link.send(remote.sealed(keys, "source", 0, remote.OPEN, header))
+            if step != "open":  # its answer comes before any input
+                last = {"call": call, "more": False, "count": 1}
+                await link.send(remote.sealed(keys, "source", 1, remote.DATA, last, body=b"input"))
+            assert await next_answer(link, keys) == FAILED
+        assert hub.server.running == {}
+        assert list(scratch.iterdir()) == []
+        async with hub.opener() as link:  # the repetition needs no input
+            await link.send(remote.sealed(keys, "source", 0, remote.OPEN, header))
+            assert await next_answer(link, keys) == FAILED
         await shell.close()
 
     asyncio.run(scene())
     assert vm.calls == []
+
+
+class Full:
+    """The raw file of a sealed one on a full disk."""
+
+    def __init__(self, raw: BinaryIO) -> None:
+        self.raw = raw
+
+    def write(self, _data: bytes) -> int:
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    def close(self) -> None:
+        self.raw.close()
+
+
+@pytest.mark.parametrize("sent", [0, 1], ids=["before-the-first-record", "after-the-first-record"])
+def test_a_kept_answer_that_cannot_be_read_is_answered_as_failed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, sent: int
+) -> None:
+    """The disk fails while the target reads the kept output, before or after a first record of it went out: the source
+    raises `CallFailed` at once on its one stream, a repetition of the ID hears `call_failed` as its first record, and
+    the output goes."""
+    output = b"o" * (3 * remote.CHUNK)
+    open_read = sealfile.open_read
+
+    async def vm(_argv: Any, *, out: Path | BinaryIO | None = None, **_options: Any) -> ShellResult:
+        write_out(out, output)
+        return ShellResult(0, b"", False)
+
+    class Failing:
+        """Reads two pieces: one record goes out only when the piece after it was read."""
+
+        def __init__(self, file: BinaryIO) -> None:
+            self.file, self.left = file, 2 * sent
+
+        def read(self, size: int) -> bytes:
+            if self.left == 0:
+                raise OSError(errno.EIO, "Input/output error")
+            self.left -= 1
+            return self.file.read(size)
+
+        def close(self) -> None:
+            self.file.close()
+
+    async def scene() -> None:
+        shell, hub = placed(vm, tmp_path)  # type: ignore[arg-type]
+        monkeypatch.setattr(sealfile, "open_read", lambda path, seal: Failing(open_read(path, seal)))
+        with pytest.raises(remote.CallFailed, match="OSError"):
+            await asyncio.wait_for(shell(argv_of("crypt"), stdin=None, timeout=60.0, limit=1 << 20), 5.0)
+        assert (hub.streams, hub.sent["target"]) == (1, sent + 1)
+        assert list((tmp_path / "kept").iterdir()) == []
+        [call] = hub.server.kept
+        header = {"call": call, "kind": "crypt", "argv": argv_of("crypt"), "timeout": 5.0, "limit": 64, "input": False}
+        async with hub.opener() as link:
+            await link.send(remote.sealed(hub.server.seal, "source", 0, remote.OPEN, header))
+            assert await next_answer(link, hub.server.seal) == FAILED
+        assert hub.server.executions == 1
+        await shell.close()
+
+    asyncio.run(scene())
+
+
+def test_a_cleanup_that_fails_takes_no_call_its_answer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The input cannot be removed after the call ran: the source gets the call's answer, and nothing stays running."""
+    vm = Recorder()
+
+    def stuck(self: Path, missing_ok: bool = False) -> None:
+        raise OSError(errno.EIO, "Input/output error")
+
+    async def scene() -> None:
+        shell, hub = placed(vm, tmp_path)  # type: ignore[arg-type]
+        with monkeypatch.context() as patch:
+            patch.setattr(Path, "unlink", stuck)
+            call = shell(argv_of("browser.call"), stdin=b"in", timeout=60.0, limit=1024)
+            assert (await asyncio.wait_for(call, 5.0)).returncode == 0
+        assert hub.server.running == {}
+        await shell.close()
+
+    asyncio.run(scene())
+    assert len(vm.calls) == 1
 
 
 def test_a_call_whose_directory_cannot_be_made_is_answered_as_failed(
@@ -507,7 +617,8 @@ def test_a_wipe_while_the_input_comes_refuses_the_call(tmp_path: Path, monkeypat
             await link.send(remote.sealed(keys, "source", 1, remote.DATA, {"call": call, "more": True}, body=b"x" * 99))
             await until(lambda: any(scratch.rglob("in")))
             sealfile.forget(TASK)
-            await link.send(remote.sealed(keys, "source", 2, remote.DATA, {"call": call, "more": False}, body=b"y"))
+            last = {"call": call, "more": False, "count": 2}
+            await link.send(remote.sealed(keys, "source", 2, remote.DATA, last, body=b"y"))
             message = await asyncio.wait_for(link.recv(), 5.0)
             assert isinstance(message, bytes)
             kind, answer, _body, number = remote.opened(keys, "target", message)
