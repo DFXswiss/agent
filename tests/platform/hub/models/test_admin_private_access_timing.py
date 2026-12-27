@@ -135,9 +135,16 @@ def _warmed(keys: Keys, records: int = ADMIN_ORGS * RELEASED) -> None:
     the write path and the job `subscriptions.warm_signatures` (module docstring, "Warm as production is warm"): the
     job's own work, `verdict.warm`, outside the fixture's setup, so the statement budget judges its statements as a
     job's; at least `records` are judged."""
+    _checked(keys, records)
+    _started(keys)
+
+
+def _checked(keys: Keys, records: int) -> None:
+    """`verdict.warm` over every stored record of both agent programs, at least `records` of them: it keeps the
+    signature checks and, on its way, the verified membership logs of the records' owners, which a start verifies
+    before the hub serves as well (`orgs.logs.warm_org_logs`)."""
     judged = verdict.warm(lambda: transaction(keys.hub.pool), keys.hub.config.platform_root_key)
     assert judged >= records, judged
-    _started(keys)
 
 
 def _started(keys: Keys) -> None:
@@ -922,6 +929,7 @@ def test_the_second_programs_decision_of_the_private_organization_answers_within
         orgs,
     )
     records = {org: _program_record(keys, org) for org in orgs}
+    _checked(keys, len(records))  # their logs and signatures as a start or the write path leaves them
     with keys.hub.pool.connection() as connection:
         served = {private: shared.admin_orgs(connection, private, keys.bill.scene.writer.id, on=True, devices=False)}
         assert shared.candidates_of(connection, served) == {private: shared.ADMIN_PRIVATE_LIMIT}
@@ -994,6 +1002,7 @@ def _program_task_scene(keys: Keys, count: int, *, default: bool = True) -> list
     orgs = [_admin_org(keys, writer) for _ in range(count)]
     for org in orgs:
         _program_record(keys, org)
+    _checked(keys, count)
     keys.execute(
         "UPDATE hub.device SET features = features || %s::text[] WHERE id = %s",
         [ADMIN_PRIVATE, MODEL_ACCESS_ORDER, "agent.codex-app-server"],

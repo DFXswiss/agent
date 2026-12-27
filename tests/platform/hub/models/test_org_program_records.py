@@ -26,7 +26,7 @@ from agent_hub.sessions import child_retry
 from agent_hub.subscriptions import shared, summary, verdict
 from agent_hub.usage import binding
 from tests.platform.hub.models.support import Keys
-from tests.platform.hub.models.test_access import T0, _current, _decide, _log, _refused, _settings
+from tests.platform.hub.models.test_access import T0, _current, _decide, _log, _refused, _settings, org_credential
 from tests.platform.hub.models.test_admin_private_access import (
     LIMIT,
     ON,
@@ -73,14 +73,8 @@ def bound(keys: Keys) -> Iterator[None]:
 
 
 def _further(keys: Keys, org: str | None = None) -> str:
-    """A further subscription of the second program of the organization (`is_primary` false)."""
-    record = new_id()
-    keys.execute(
-        "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
-        " owner_kind, created_at, is_primary) VALUES (%s, %s, %s, 1, 1, 'h', %s, %s, %s, 'org', %s, false)",
-        record, org or _desk(keys).org, KIND, b"ct", bytes(64), T0, T0,
-    )  # fmt: skip
-    return record
+    """A further subscription of the second program of the organization (`is_primary` false), signed by an admin."""
+    return org_credential(keys, org or _desk(keys).org, KIND)
 
 
 def _announce(keys: Keys, *devices: Any) -> None:

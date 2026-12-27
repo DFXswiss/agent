@@ -60,6 +60,7 @@ from tests.platform.hub.models.test_access import (
     _session,
     _settings,
     _task,
+    org_credential,
 )
 from tests.platform.hub.models.test_access_urgency import NEXT, _again, _holds, _later, _low, _now, _placed, _used
 from tests.platform.hub.models.test_quotas import _grant_operator_subscriptions
@@ -1044,7 +1045,10 @@ PROGRAM_KIND = "openai_subscription"
 
 def _program_record(keys: Keys, org: str, owner_kind: str = "org") -> str:
     """The organization's (or, with `owner_kind` `user`, a person's) primary record of the second program's
-    subscription (the migration `20261221215857_org_program_subscription` admits the organization's)."""
+    subscription (the migration `20261221215857_org_program_subscription` admits the organization's); an organization's
+    is signed by an admin of it, as the decision asks its verdict."""
+    if owner_kind == "org":
+        return org_credential(keys, org, PROGRAM_KIND, primary=True)
     record = new_id()
     keys.execute(
         "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"

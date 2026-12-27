@@ -22,6 +22,7 @@ from agent_hub.crypto.encoding import b64u_decode, canonical, format_time, parse
 from agent_hub.crypto.ids import uuid7
 from agent_hub.crypto.keys import Identity
 from agent_hub.device.features import MODEL_ACCESS_ORDER, PROGRAM_RECORDS
+from agent_hub.log.entries import entry_hash
 from agent_hub.models import access, choice, limits, quotas
 from agent_hub.models.access import FILE, FREE, MISSING, OPERATOR, SHARED, UNUSABLE, USED_UP, Order, Settings, Step
 from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR
@@ -33,7 +34,7 @@ from tests.platform.hub.events.support import Json
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_choice import _record
 from tests.platform.hub.models.test_quotas import _grant_operator_subscriptions, _subscription
-from tests.platform.hub.orgs.support import REGISTERED, Actor, new_id
+from tests.platform.hub.orgs.support import REGISTERED, Actor, OrgDraft, new_id
 from tests.platform.hub.usage.support import window
 
 CATALOG = json.loads(TEST_MODEL_CATALOG.read_text(encoding="utf-8"))
@@ -487,18 +488,28 @@ def _further(
     return record
 
 
-def _sealed(keys: Keys, record: str, owner: str, *, forged: bool) -> tuple[str, bytes, bytes]:
+def _sealed(
+    keys: Keys,
+    record: str,
+    owner: str,
+    *,
+    forged: bool = False,
+    kind: str = "claude_subscription",
+    author: Actor | None = None,
+) -> tuple[str, bytes, bytes]:
     """The stored header text, ciphertext and signature of a subscription record of `owner` (`_further`), with the
-    owner's `CK` epoch 1 at the hub; `forged`: signed with a key that is no writer's of the owner."""
+    owner's `CK` epoch 1 at the hub; `author`: who wrote it for an organization (default: the owner itself); `forged`:
+    signed with a key that is no writer's of the owner."""
     keys.execute(
         "INSERT INTO hub.scope_epoch (scope, scope_id, epoch, created_at) VALUES ('cred', %s, 1, %s)"
         " ON CONFLICT DO NOTHING",
         owner,
         T0,
     )
-    signer = Identity.generate() if forged else REGISTERED[owner]
+    writer = owner if author is None else author.id
+    signer = Identity.generate() if forged else REGISTERED[owner] if author is None else author.identity
     fields = credential_format.new_header(
-        id=record, owner=owner, kind="claude_subscription", version=1, epoch=1, author=owner, ts=format_time(T0)
+        id=record, owner=owner, kind=kind, version=1, epoch=1, author=writer, ts=format_time(T0)
     )
     sealed = credential_format.seal_credential(secrets.token_bytes(32), fields, b"{}", signer.sig)
     return (
@@ -506,6 +517,67 @@ def _sealed(keys: Keys, record: str, owner: str, *, forged: bool) -> tuple[str, 
         b64u_decode(str(sealed["ct"])),
         b64u_decode(str(sealed["sig"])),
     )
+
+
+def org_admin(keys: Keys, org: str) -> Actor:
+    """An admin of `org` by its verified membership log, who may write its records (`agent_hub.subscriptions.verdict`):
+    the founder of the scene's organization, else the writer. An organization a test made of rows alone
+    (`_private_org`) has no log: it gets the one entry of its founding, by the writer, as its creation stores it."""
+    scene = keys.bill.scene
+    admin: Actor = scene.admin
+    founder: Actor = scene.writer
+    if org == keys.org:
+        return admin
+    bare = keys.rows(
+        "SELECT private, default_wg::text FROM hub.org o WHERE id = %s"
+        " AND NOT EXISTS (SELECT 1 FROM hub.membership_entry e WHERE e.org_id = o.id)",
+        org,
+    )
+    for private, default_wg in bare:
+        entry = OrgDraft(scene.world, founder, private=private, id=org, default_wg=default_wg).genesis()
+        keys.execute(
+            "INSERT INTO hub.membership_entry (org_id, seq, entry_text, entry_hash, type, by_id, subject_id,"
+            " received_at) VALUES (%s, 0, %s, %s, 'genesis', %s, %s, %s)",
+            org,
+            canonical(entry).decode("ascii"),
+            entry_hash(entry),
+            founder.id,
+            founder.id,
+            T0,
+        )
+        keys.execute("UPDATE hub.org SET log_head_seq = 0, log_head_hash = %s WHERE id = %s", entry_hash(entry), org)
+    return founder
+
+
+def org_credential(
+    keys: Keys,
+    org: str,
+    kind: str,
+    *,
+    primary: bool = False,
+    author: Actor | None = None,
+    forged: bool = False,
+    at: datetime = T0,
+) -> str:
+    """A subscription `org` owns (ADR-1892), sealed under epoch 1 of its credential key and signed by `author`
+    (default: an admin of it, `org_admin`; `forged`: with a stranger's key), so the hub's verdict judges it as one the
+    credential routes stored; its record ID."""
+    record = uuid7()
+    header, ct, sig = _sealed(keys, record, org, forged=forged, kind=kind, author=author or org_admin(keys, org))
+    keys.execute(
+        "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at, owner_kind,"
+        " created_at, is_primary) VALUES (%s, %s, %s, 1, 1, %s, %s, %s, %s, 'org', %s, %s)",
+        record,
+        org,
+        kind,
+        header,
+        ct,
+        sig,
+        at,
+        at,
+        primary,
+    )
+    return record
 
 
 def _read(keys: Keys, record: str, owner: str, windows: list[Json], fetched: datetime) -> None:
@@ -1057,17 +1129,13 @@ def test_a_record_the_hub_does_not_verify_is_no_candidate(keys: Keys) -> None:
     assert decided.key is None
 
 
-def org_further(keys: Keys, author: Actor, used: float) -> str:
+def org_further(keys: Keys, author: Actor, used: float, *, forged: bool = False) -> str:
     """A subscription the organization owns (ADR-1892), released for its sessions, with a reading whose five-hour
-    window is `used` percent full: sealed under the organization's credential key of epoch 1, signed by `author`, and
-    held by the scene's device (a wrap of the current epoch, `eligibility.ORG_KEY_HOLDER`); its record ID."""
-    org, record = keys.org, uuid7()
-    keys.execute(
-        "INSERT INTO hub.scope_epoch (scope, scope_id, epoch, created_at) VALUES ('cred', %s, 1, %s)"
-        " ON CONFLICT DO NOTHING",
-        org,
-        T0,
-    )
+    window is `used` percent full: sealed under the organization's credential key of epoch 1, signed by `author`
+    (`forged`: with a stranger's key in its name), and held by the scene's device (a wrap of the current epoch,
+    `eligibility.ORG_KEY_HOLDER`); its record ID."""
+    org = keys.org
+    record = org_credential(keys, org, "claude_subscription", author=author, forged=forged)
     keys.execute(
         "INSERT INTO hub.key_wrap (scope, scope_id, epoch, recipient_id, wrap, wrapped_by, sig, created_at)"
         " VALUES ('cred', %s, 1, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING",
@@ -1076,21 +1144,6 @@ def org_further(keys: Keys, author: Actor, used: float) -> str:
         b"\x00" * 80,
         keys.bill.scene.admin.id,
         b"\x00" * 64,
-        T0,
-    )
-    fields = credential_format.new_header(
-        id=record, owner=org, kind="claude_subscription", version=1, epoch=1, author=author.id, ts=format_time(T0)
-    )
-    sealed = credential_format.seal_credential(secrets.token_bytes(32), fields, b"{}", author.identity.sig)
-    keys.execute(
-        "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at, owner_kind,"
-        " created_at, is_primary) VALUES (%s, %s, 'claude_subscription', 1, 1, %s, %s, %s, %s, 'org', %s, false)",
-        record,
-        org,
-        canonical(sealed["header"]).decode("ascii"),
-        b64u_decode(str(sealed["ct"])),
-        b64u_decode(str(sealed["sig"])),
-        T0,
         T0,
     )
     keys.execute(
@@ -1103,22 +1156,6 @@ def org_further(keys: Keys, author: Actor, used: float) -> str:
     windows = [window("five_hour", used, format_time(LATER)), window("seven_day", 0, format_time(LATER))]
     _read(keys, record, org, windows, T0)
     return record
-
-
-def test_a_subscription_the_organization_owns_serves_its_sessions(keys: Keys) -> None:
-    """The regression of 2026-12-22: a subscription an organization owns (ADR-1892) whose record its admin wrote is a
-    candidate of the organization's sessions by the hub's verdict - before, every such record was `unverifiable`, so
-    the decision gave it `not_eligible` and never placed a session on it. One a member that is no admin signed stays
-    `not_eligible`, however free its reading."""
-    scene = keys.bill.scene
-    owned = org_further(keys, scene.admin, 60)
-    foreign = org_further(keys, scene.reader, 5)
-    session = _session(keys)
-    _settings(keys, "subscription")
-    assert _decide(keys, session, T0) == Order("subscription", SHARED, owned)
-    found = _candidates(keys, session)
-    assert (found[owned]["reason"], found[owned]["free"]) == (None, pytest.approx(40.0))
-    assert (found[foreign]["reason"], found[foreign]["free"]) == ("not_eligible", None)
 
 
 def test_the_order_between_the_kinds_with_the_owners_own_accesses(keys: Keys) -> None:
@@ -1289,6 +1326,10 @@ def test_the_hosted_orchestrator_runs_on_the_subscriptions_of_an_organization_of
         "SELECT org_id::text FROM hub.access_decision WHERE session_id = %s AND chosen = %s", session, pooled
     )
     assert row == (private,)  # the decision belongs to the session's own organization
+    # whatever kind the owner prefers: their own API key serves it no more than their own subscription
+    _settings(keys, "api_key")
+    assert _decide(keys, session, T0) == Order("subscription", SHARED, pooled)
+    _settings(keys)
     # a required model the subscriptions do not run: no access, never another model and never DFX access
     _task(keys, session, model_id=DEEPSEEK)
     assert _decide(keys, session, T0) == Order(reason=access.UNAVAILABLE)

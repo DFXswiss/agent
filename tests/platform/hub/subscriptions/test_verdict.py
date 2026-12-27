@@ -21,7 +21,7 @@ from agent_hub.crypto.errors import CryptoError
 from agent_hub.crypto.ids import uuid7
 from agent_hub.log.wraps import cred_readers
 from agent_hub.models import candidate_rows, verdict_key
-from agent_hub.orgs.logs import platform_state
+from agent_hub.orgs.logs import org_row, org_rows, platform_state
 from agent_hub.subscriptions import verdict
 from tests.platform.hub.agents.own import own_agent
 from tests.platform.hub.credentials.support import Desk, Json
@@ -655,6 +655,37 @@ def test_a_record_of_an_organization_verifies_by_the_readers_of_its_own_key(desk
         map(str, records.values()), "verified"
     )
     assert listed[str(records["agent"])]["figure"]["usable"] is True
+
+
+def test_the_rows_of_several_organizations_are_read_in_one_statement(desk: Desk, monkeypatch: Any) -> None:
+    """The access decision of an admin's private organization judges the records of every organization it is served for
+    in one call (`access._program_reads`, ADR-1907): their rows come from one statement, a single organization's from
+    its own. Each record is judged by the log of its own organization: the admin of one is no writer of the other."""
+    drafts = [desk.world.public_org() for _ in range(2)]
+    records = {_org_record(desk, draft, draft.founder): UUID(draft.id) for draft in drafts}
+    foreign = _org_record(desk, drafts[0], drafts[1].founder)
+    asked: list[Any] = []
+
+    def single(connection: Any, org: UUID) -> Any:
+        asked.append(org)
+        return org_row(connection, org)
+
+    def together(connection: Any, orgs: Any) -> Any:
+        asked.append(sorted(orgs))
+        return org_rows(connection, orgs)
+
+    monkeypatch.setattr(verdict, "org_row", single)
+    monkeypatch.setattr(verdict, "org_rows", together)
+    wanted = {**dict.fromkeys(records, verdict.VERIFIED), foreign: verdict.UNVERIFIABLE}
+    pairs = [*records.items(), (foreign, UUID(drafts[0].id))]
+    with desk.hub.pool.connection() as connection:
+        assert verdict.of_records(connection, pairs, None) == wanted  # reads the records whole and keeps their checks
+        asked.clear()
+        assert verdict.of_records(connection, pairs, None) == wanted
+        assert asked == [sorted(records.values())]
+        asked.clear()
+        assert verdict.of_records(connection, pairs[:1], None) == {pairs[0][0]: verdict.VERIFIED}
+        assert asked == [pairs[0][1]]
 
 
 def _central_executor(desk: Desk, draft: OrgDraft) -> tuple[Actor, PlatformLog]:

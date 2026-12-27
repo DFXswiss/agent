@@ -181,6 +181,31 @@ def test_a_used_up_own_subscription_waits_unless_the_session_may_cross(keys: Key
     assert (order.kind, order.source, order.key, order.wait_until is None) == ("subscription", SHARED, shared, False)
 
 
+@programs.both
+def test_a_subscription_the_organization_owns_serves_only_with_a_record_that_verifies(
+    keys: Keys, program: programs.Program
+) -> None:
+    """The regression of 2026-12-22 and its counterpart, the same for both agent programs: a subscription an
+    organization owns (ADR-1892) whose record its admin wrote is a candidate of the organization's sessions by the
+    hub's verdict. One a member that is no admin signed, and one a stranger signed in the admin's name, are
+    `not_eligible`, however free their readings - also when nothing else is left."""
+    scene = keys.bill.scene
+    foreign = program.owned(keys, scene.reader, 5)
+    forged = program.owned(keys, scene.admin, 5, forged=True)
+    owned = program.owned(keys, scene.admin, 60)
+    _settings(keys, "subscription")
+    session = program.session(keys)
+    assert _decide(keys, session, _now(keys)) == Order("subscription", SHARED, owned)
+    found = _candidates(keys, session)
+    assert (found[owned]["reason"], found[owned]["free"]) == (None, pytest.approx(40.0))
+    for refused in (foreign, forged):
+        assert (found[refused]["reason"], found[refused]["free"]) == (access.NOT_ELIGIBLE, None)
+    program.withdrawn(keys, owned)
+    alone = _decide(keys, session, _now(keys))
+    assert alone is not None
+    assert alone.key is None
+
+
 def test_the_own_subscription_is_no_candidate_when_its_catalog_does_not_serve_the_model(keys: Keys) -> None:
     """A required model the subscriptions' catalog does not allow: the own free subscription was never compared, so
     the decision log lists it nowhere - and the pool is not looked at for it either (`access._higher_pool`)."""

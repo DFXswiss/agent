@@ -23,9 +23,9 @@ from agent_hub.models import access, limits
 from agent_hub.models.access import Order
 from tests.platform.hub.events.support import Json
 from tests.platform.hub.models.support import Keys
-from tests.platform.hub.models.test_access import OPUS, T0, _further, _session
+from tests.platform.hub.models.test_access import OPUS, T0, _further, _session, org_credential, org_further
 from tests.platform.hub.models.test_choice import _quota, _record
-from tests.platform.hub.orgs.support import Actor, new_id
+from tests.platform.hub.orgs.support import Actor
 from tests.platform.hub.usage.support import window
 
 
@@ -95,17 +95,28 @@ class Program:
         if self.family is None:
             reader = keys.bill.scene.reader.id
             return _further(keys, reader) if shown is None else _further(keys, reader, windows=shown, fetched=now)
-        holds_key(keys)
-        record = new_id()
-        keys.execute(
-            "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
-            " owner_kind, created_at, is_primary) SELECT %s, %s, %s, 1, 1, 'h', %s, %s, %s, 'org', %s,"
-            " NOT EXISTS (SELECT 1 FROM hub.credential c WHERE c.owner_id = %s AND c.kind = %s)",
-            record, keys.org, self.kind, b"ct", bytes(64), now, now, keys.org, self.kind,
-        )  # fmt: skip
+        record = self._stored(keys, keys.bill.scene.admin, forged=False)
         if shown is not None:
             self.read(keys, record, shown)
         return record
+
+    def owned(self, keys: Keys, author: Actor, used: float, *, forged: bool = False) -> str:
+        """A subscription the organization owns itself, whose record `author` wrote (`forged`: a stranger's key signed
+        it in that name), with a reading of its 5-hour window, `used` percent, and its week whole; its record ID."""
+        if self.family is None:
+            record = org_further(keys, author, used, forged=forged)
+        else:
+            record = self._stored(keys, author, forged=forged)
+        self.read(keys, record, windows(used, 0, keys.hub.clock()))
+        return record
+
+    def _stored(self, keys: Keys, author: Actor, *, forged: bool) -> str:
+        """A record of the second program's kind of the organization, the first one its primary one."""
+        holds_key(keys)
+        held = keys.rows("SELECT 1 FROM hub.credential WHERE owner_id = %s AND kind = %s", keys.org, self.kind)
+        return org_credential(
+            keys, keys.org, self.kind, primary=not held, author=author, forged=forged, at=keys.hub.clock()
+        )
 
     def read(self, keys: Keys, record: str, found: list[Json]) -> None:
         """The newest reading of `record` (a further one of either program, or the second program's own one), now."""

@@ -29,7 +29,7 @@ from agent_hub.central import relay as central_relay
 from agent_hub.models import access
 from tests.platform.hub.models import programs
 from tests.platform.hub.models.support import Keys
-from tests.platform.hub.models.test_access import T0, _current, _log, _settings
+from tests.platform.hub.models.test_access import T0, _current, _log, _settings, org_credential
 from tests.platform.hub.models.test_pinned import CODEX_LOGIN, _desk, _order, _put, _record
 from tests.platform.hub.models.test_review_child import ASTRA, CODEX, FABLE, _accepted, _instructed, _main, _review
 from tests.platform.hub.orgs.support import new_id
@@ -39,20 +39,8 @@ KIND = "openai_subscription"
 
 def _org_record(keys: Keys, org: str | None = None) -> str:
     """The organization's subscription of the second program: its primary record of the kind (the check
-    `credential_org_check` admits it); `org` another organization than the scene's."""
-    record = new_id()
-    keys.execute(
-        "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
-        " owner_kind, created_at, is_primary) VALUES (%s, %s, %s, 1, 1, 'h', %s, %s, %s, 'org', %s, true)",
-        record,
-        org or _desk(keys).org,
-        KIND,
-        b"ct",
-        bytes(64),
-        T0,
-        T0,
-    )
-    return record
+    `credential_org_check` admits it), signed by an admin of it; `org` another organization than the scene's."""
+    return org_credential(keys, org or _desk(keys).org, KIND, primary=True)
 
 
 @pytest.fixture(autouse=True)
@@ -229,8 +217,8 @@ def test_an_organization_serves_a_session_of_the_family_only_with_a_record_its_d
 ) -> None:
     """`access._served`, the rule of the hosted orchestrator's organization, for the second program: the organization
     holds a record of the family and the session's device its key, by the one rule (`released_owners`) - no relay or
-    executor is asked. A further record counts on a device that opens it; the API key of the family is no subscription
-    of an organization."""
+    executor is asked. A further record counts on a device that opens it. A pin to the API key of the family changes
+    nothing: the hosted orchestrator runs on the organization's subscription, as with the first program."""
     session, record = _pinned_main(keys)
     facts = _facts(keys, session)
 
@@ -246,21 +234,25 @@ def test_an_organization_serves_a_session_of_the_family_only_with_a_record_its_d
 
     assert served()
     assert not served(device=UUID(str(new_id())))
-    assert not served(pinned=combinations.find(CODEX, "openai", combinations.API_KEY))
+    assert served(pinned=combinations.find(CODEX, "openai", combinations.API_KEY))
     keys.execute("UPDATE hub.credential SET is_primary = false WHERE id = %s", record)
     assert not served(takes_further=False)
     assert served(takes_further=True)
 
 
+@pytest.mark.parametrize("kind", [combinations.SUBSCRIPTION, combinations.API_KEY])
 def test_the_hosted_orchestrator_runs_on_the_organizations_subscription_of_its_family(
-    keys: Keys, monkeypatch: pytest.MonkeyPatch
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, kind: str
 ) -> None:
     """`access.pooled` for the second program: a hosted orchestrator takes the organization's subscription whatever its
-    owner holds or allows, and never the owner's own record; with the organization's used up it waits for it."""
-    session, record = _pinned_main(keys)
-    _record(keys, keys.bill.scene.writer.id, KIND)
+    owner holds or allows, and never the owner's own record; with the organization's used up it waits for it. So it
+    does with its task pinned to the API key, as the first program's with the preference for its own key."""
+    _session, record = _pinned_main(keys)
+    _record(keys, keys.bill.scene.writer.id, f"openai_{kind}")
     monkeypatch.setattr(access, "pool_org", lambda _connection, facts: facts.org)
-    _again(keys, session)
+    assert _put(keys, {**CODEX_LOGIN, "access_kind": kind}).status_code == 200  # the default a new task is pinned to
+    _task, session = _desk(keys).started()
+    assert _facts(keys, session).pinned == combinations.find(CODEX, "openai", kind)
     assert _order(keys, session)[:3] == ("subscription", "shared", record)
     now = keys.hub.clock()
     keys.execute(

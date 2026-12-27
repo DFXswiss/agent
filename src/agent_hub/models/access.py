@@ -258,6 +258,7 @@ from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, TaskRow, lock_task, refresh_task
 from agent_hub.subscriptions import shared as shared_rule
 from agent_hub.subscriptions import summary
+from agent_hub.subscriptions import verdict as verdict_rule
 from agent_hub.subscriptions.accounts import duplicate_owners
 from agent_hub.subscriptions.sessions import served_one
 from agent_hub.subscriptions.shared import Release, Shared, released_in
@@ -709,8 +710,9 @@ class OrgReads:
     """The organization's further subscriptions as `_shared` reads them before it judges them for one session: the
     releases, the hub's verdict of each record (in the same order), every limit that holds for them (`limits.active`:
     the state each has for everybody, and the marks `candidates` reads for one session), those whose token needs a
-    login, and their newest readings by record. Nothing of it depends on the session; the releases and
-    verdicts come from the organization's prepared candidate list (`agent_hub.models.candidate_rows`, ADR-1963)."""
+    login, and their newest readings by record. Nothing of it depends on the session; the first program's releases and
+    verdicts come from the organization's prepared candidate list (`agent_hub.models.candidate_rows`, ADR-1963), the
+    second program's from the records themselves (`_program_reads`)."""
 
     releases: list[Any]
     keys: list[str]
@@ -910,9 +912,11 @@ def _program_reads(connection: Connection, scope: Scope, family: str) -> OrgRead
     organization. The records of the organizations served are read with the volume bound of ADR-1907 section 7a in their
     own statement, which fails closed (`shared.admin_records`, `shared.admin_further`). The limits of the one a runner
     reads without naming it are kept under the family's key of its organization as well (`store.access_keys`), so they
-    count with those of its ID. Its verdict is the one of the write that stored it
-    (`credentials.records.verified_record`): the prepared lists that keep the verdict of a stored record hold the first
-    program's kind alone (`candidate_rows`), and checking it here would verify logs within the request."""
+    count with those of its ID. Each record's verdict is the one rule of both programs (`verdict.of_records`), by which
+    the first program's candidates are judged as well: by the digest of the stored bytes, with the signature checks
+    this process keeps since before it served (`verdict.warm`). It is asked here and not kept in the prepared lists,
+    whose rows belong to a release of a further subscription (`hub.subscription_use`), which an organization's own
+    record of this program does not have (ADR-1963, section 1b)."""
     kind = FAMILY_KINDS[family]
     primary = org_record(connection, scope.org, kind)
     unnamed = {} if primary is None else {primary: scope.org}
@@ -929,7 +933,8 @@ def _program_reads(connection: Connection, scope: Scope, family: str) -> OrgRead
     found = limits.active(connection, [*keys, *by_family.values()], scope.now)
     active = {key: [*found.get(key, []), *found.get(by_family.get(key, ""), [])] for key in keys}
     ids = list(owners)
-    verdicts = [summary.VERIFIED] * len(ids)
+    judged = verdict_rule.of_records(connection, owners.items(), scope.platform, kinds=(kind,))
+    verdicts = [judged[record] for record in ids]
     return OrgReads(releases, keys, verdicts, active, needing_login(connection, ids), readings_of(connection, ids))
 
 
@@ -1753,13 +1758,12 @@ OWNER_ORGS = (
 def _served(connection: Connection, facts: Facts, org: UUID) -> bool:
     """The organization has subscriptions for a session on the device: the operator's by the verified platform log,
     or a further subscription released for it that the device may open. For a session of the second agent program a
-    record of its family that the device may open (`_program_reads` reads the same ones); its API key is no
-    subscription, so a session pinned to one is served by no organization and runs on its owner's own key."""
+    record of its family that the device may open (`_program_reads` reads the same ones). The access kind the task is
+    pinned to is not asked, for either program: the hosted orchestrator runs on the organization's subscriptions
+    (`pooled`), and on its owner's own access only where no organization serves it."""
     program = _program(facts)
     if program is not None:
-        if program.kind != "subscription":
-            return False
-        kind = program.credential_kind
+        kind = FAMILY_KINDS[program.family]
         held = org_record(connection, org, kind) is not None or (
             facts.takes_further and bool(shared_rule.org_further(connection, org, kind))
         )

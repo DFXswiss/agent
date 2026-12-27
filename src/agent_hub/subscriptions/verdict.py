@@ -90,7 +90,7 @@ from agent_hub.crypto.errors import CryptoError, fail
 from agent_hub.crypto.keys import ed25519_verify
 from agent_hub.log.platform import PlatformState
 from agent_hub.log.wraps import cred_readers
-from agent_hub.orgs.logs import member_orgs, org_row, platform_state, verified_log
+from agent_hub.orgs.logs import OrgRow, member_orgs, org_row, org_rows, platform_state, verified_log
 
 Connection = psycopg.Connection[Any]
 LOG = logging.getLogger("agent_hub.subscriptions")
@@ -186,7 +186,7 @@ def _author_key(connection: Connection, owner: UUID, author: str, writers: Write
 class Writers:
     """The writers of one owner's records as one read looks them up (module docstring): every author once, the
     readers of the owner's `CK` once, when the first device author comes; `platform` the verified platform state;
-    `org` the owner is an organization (ADR-1892)."""
+    `org` the owner is an organization (ADR-1892), `row` its row when the caller read it already (`_rows_of`)."""
 
     connection: Connection
     owner: UUID
@@ -194,6 +194,7 @@ class Writers:
     keys: dict[str, bytes | None] = field(default_factory=dict)
     found: dict[str, str] | None = None
     org: bool = False
+    row: OrgRow | None = None
 
     def key(self, author: str) -> bytes | None:
         """The signing key of `author` when it is a writer of the owner's records, else None (`_author_key`)."""
@@ -207,7 +208,7 @@ class Writers:
         for it; for an organization the readers of its own `cred` scope by its own verified log (module docstring)."""
         if self.found is None:
             if self.org:
-                found = org_row(self.connection, self.owner)
+                found = self.row or org_row(self.connection, self.owner)
                 orgs = [] if found is None else [found]
             else:
                 orgs = member_orgs(self.connection, self.owner)
@@ -526,6 +527,14 @@ def _verdicts(
     return {identity.id: verdict(connection, identity, epochs, writers, check=check) for identity in identities}
 
 
+def _rows_of(connection: Connection, owners: dict[UUID, list[Any]]) -> dict[UUID, OrgRow]:
+    """The rows of the organizations among the owners of these rows of `_DIGESTS`, in one statement when there are
+    several: the access decision of an admin's private organization asks for the records of every organization it is
+    served for (ADR-1907), and `Writers.readers` reads the row of a single one itself."""
+    orgs = [owner for owner, held in owners.items() if any(row[2] == ORG for row in held)]
+    return {row.id: row for row in org_rows(connection, orgs)} if len(orgs) > 1 else {}
+
+
 def of_records(
     connection: Connection,
     records: Iterable[tuple[UUID, UUID]],
@@ -537,8 +546,8 @@ def of_records(
     subscriptions" shows, also for the rows of other owners' subscriptions (`summary.shared_rows`) and for the access
     plan that places sessions on them (`agent_hub.models.access`, ADR-818 section 3). A record the hub does not hold
     as the owner's subscription is `unverifiable`. `kinds`: the stored kinds a record may have - the first program's
-    subscriptions for every reader, both `KINDS` for `warm`, which judges the second program's logins as well (their
-    rows of "My subscriptions", `summary.program_rows`).
+    subscriptions unless the reader names others: the access decision of the second program names that program's kind
+    (`agent_hub.models.access._program_reads`), and `warm` both `KINDS`.
 
     A record whose check this process keeps is found by the digest of its bytes in its row and not read (module
     docstring); the others are read whole and judged with the writers and the epochs read after them, so a record
@@ -555,8 +564,10 @@ def of_records(
             owners.setdefault(owner, []).append(row)
     signed: dict[UUID, tuple[UUID, Any]] = {}
     unread: list[UUID] = []
+    orgs = _rows_of(connection, owners)
     for owner, held in owners.items():
-        writers = Writers(connection, owner, platform, org=any(row[2] == ORG for row in held))
+        org = any(row[2] == ORG for row in held)
+        writers = Writers(connection, owner, platform, org=org, row=orgs.get(owner))
         for row in held:
             epoch = _signed_of(row, writers)
             if epoch is _NOT_MADE:
