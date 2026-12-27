@@ -135,6 +135,8 @@ PLACES: Mapping[str, str] = {
     "rights_lost": "last_attempt",
     "grant_revoked": "last_attempt",
     "order_ended": "last_attempt",
+    "task_closed": "last_attempt",
+    "link_conditions": "last_attempt",
     "github_refused": "last_attempt",
     "not_found": "last_attempt",
     "attempts_exhausted": "last_attempt",
@@ -170,6 +172,7 @@ ATTEMPT_REASONS = frozenset(
         "rights_lost",
         "grant_revoked",
         "order_ended",
+        "task_closed",
         "github_refused",
         "not_found",
         "attempts_exhausted",
@@ -185,7 +188,8 @@ ATTEMPT_REASONS = frozenset(
         "review_unanswered",
     }
 )
-"""The reasons of an ended merge request that say something no other entry says."""
+"""The reasons of an ended merge request that say something no other entry says (`link_conditions` is none of them: the
+entries of the extra conditions say which one does not hold, and auto-merge still merges the pull request)."""
 RULE_REASON = "rule_"
 """The prefix of the reason that names a protection rule the hub does not know (`automerge.release_hold.RULE`)."""
 WAIT_REASONS = frozenset({"github_approval_pending"})
