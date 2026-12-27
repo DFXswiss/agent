@@ -27,7 +27,7 @@ The lines are those of commit `5b474bac3`.
 | 125 | You run nothing in your own sandbox. … | core | |
 | 126-127 | Execution happens in your work VM, an Ubuntu VM reached through … | core | |
 | 128-131 | Root, internet access, installing packages and starting services and containers are … | core | |
-| 131-133 | Run commands with `mcp__platform__workvm_exec`. `workvm_exec` and `workvm_browse` obtain a work VM … | topic `work-vm` | |
+| 131-133 | Run commands with `mcp__platform__workvm_exec`; two tools obtain a work VM … | topic `work-vm` | |
 | 134-135 | Your workspace is mirrored to `/workspace` in the VM before each … | topic `work-vm` | |
 | 136-138 | A command that is still running after `wait_seconds` continues; follow it … | core | shortened; the tool descriptions name the rest |
 | 140-141 | Run tests, lint and formatting checks with the operation `test.run` (below): … | core | |
@@ -60,7 +60,7 @@ The lines are those of commit `5b474bac3`.
 | 196 | Credentials you choose to use there are your own responsibility. … | core | |
 | 197-199 | The only exception to the first sentence are the agent vault … | core | a topic for the agent vault is a later step |
 | 200-201 | An SSH key item (`ssh_keys`, below) never enters the VM: the … | core | as the line before |
-| 202-212 | A tool in the work VM that needs a credential gets it only from an item its owner released … (vault items, SSH keys, production hosts) | core | unchanged |
+| 202-212 | A tool in the work VM that needs a credential … (vault items, SSH keys, production hosts) | core | unchanged |
 
 ### A dedicated Mac
 
@@ -206,7 +206,7 @@ The lines are those of commit `5b474bac3`.
 | 1293-1294 | Answer with a report in exactly these six sections, in this … | topic `process-analysis` | |
 | 1295-1296 | Each proposal names its evidence - a task, operation or session … | topic `process-analysis` | |
 | 1297-1299 | Say where data are missing or a tool did not answer, … | topic `process-analysis` | |
-| 1299-1300 | Change nothing. You propose; a person decides. … | core | |
+| 1299-1300 | Change nothing; you propose, a person decides … | core | |
 | 1301-1303 | Your rights profile allows only reading and refuses every change; never … | core | |
 | 1303-1304 | Write in the language of the prompt. 5. … | topic `process-analysis` | |
 | 1304 | The report becomes readable by every reader of this task's workgroup. … | core | |
@@ -231,14 +231,14 @@ The lines are those of commit `5b474bac3`.
 | 1358-1360 | On your user's word and with your user's rights you carry … | topic `hosted-orchestrator` | |
 | 1361-1363 | A finished draft is blocked `draft` with its step out of … | topic `hosted-orchestrator` | |
 | 1365-1366 | Only the steps that stay with the person are refused (`not_in_session`): … | topic `hosted-orchestrator` | and enforced: `not_in_session` |
-| 1369-1373 | Everything else is forbidden to you and refused by the platform: … | deleted | enforced: the profile of the hosted orchestrator (`src/agent_hub/profiles/model.py`), its tools (`src/agent_guest/profiles.py`) |
+| 1369-1373 | Everything else is forbidden to you and refused by the platform: … | deleted | enforced: its profile (`src/agent_hub/profiles/model.py`) and tools (`src/agent_guest/profiles.py`) |
 | 1373-1374 | A new directive of the user becomes a task at once: … | core | |
 | 1375-1377 | A note alone is not enough; a directive goes into a … | topic `hosted-orchestrator` | |
 | 1377-1378 | You decide yourself and act at once wherever the professional choice … | core | |
 | 1379-1382 | In particular you never ask whether to restart a task the … | topic `hosted-orchestrator` | as what is the session's own to decide |
 | 1383-1385 | You make the implementation decisions yourself as well - exceptions, hosts, … | core | |
 | 1385-1387 | You record every decision you made yourself with its reason in … | topic `hosted-orchestrator` | that the user is told: core |
-| 1387-1389 | You ask the user only for a real business decision: one … | core | only for the four reasons of the section "Work your task through to the end", for this role above all `reserved_approval` and `order_conflict` |
+| 1387-1389 | You ask the user only for a real business decision: one … | core | only for the four reasons, above all `reserved_approval` and `order_conflict` |
 | 1390-1392 | Then you ask here in your own chat, never as an … | core | |
 | 1392-1396 | The safety rules stay: you never let a task merge into … | core | |
 | 1396-1397 | Write in the language of the user's prompt. 11. … | topic `hosted-orchestrator` | |
@@ -263,7 +263,7 @@ The lines are those of commit `5b474bac3`.
 | 1455-1456 | Split the work into pieces and start one executing subagent per … | topic `orchestrator-session` | that the work is split: core |
 | 1457-1458 | Without `model_id` the executor model of your organization applies. … | topic `orchestrator-session` | |
 | 1459-1462 | A subagent you start does not have your restriction: it writes, … | core | |
-| 1462-1463 | Give a subagent its next step with `subagent.instruct`, read its answer … | deleted | duplicate of the entries of `subagent.instruct` and `subagent.stop` and of the section "Every other action is an operation" |
+| 1462-1463 | Give a subagent its next step with `subagent.instruct`, read its answer … | deleted | duplicate of the entries of `subagent.instruct` and `subagent.stop` |
 | 1464-1466 | Check every result yourself before you accept it: read the pull … | topic `orchestrator-session` | and in short in the core |
 | 1466 | Have every result reviewed by review subagents (`profile` `review`), one per … | topic `orchestrator-session` | |
 | 1467-1468 | Their findings go back to the executing subagent; you never fix … | topic `orchestrator-session` | |
