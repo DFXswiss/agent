@@ -1354,7 +1354,7 @@
             "api": {
               "type": "integer",
               "minimum": 1,
-              "description": "subscriptions interface version; KOR-69 sends 1, KOR-75 sends 2 (the hub accepts usage.subscription_id, ADR-103), HOT-39 sends 3 (the hub accepts quota.account_ref, ADR-081 section 8), SUB-NEED sends 4 (the hub accepts quota.need, 05-runner.md section 10.6a), SUB-RELEASE-ORGS sends 5 (every row of shared carries orgs, ADR-788), ADR-818 sends 6 (the hub decides the model access of every session: sessions[].access, child_access of a registration answer, and it accepts the outbox items access_observation and access_refused and child_model of a registration), the owner decision of 2026-12-14 sends 7 (the hub accepts the renewal write of an owner's openai_subscription without a request, PUT /v1/device/credentials/{owner}/openai_subscription with renewal true, from the device it names for the owner in quota_poll_owners; a runner renews such a login only towards such a hub), and 8 (the hub accepts quota.family, the readings of an owner's own openai_subscription login kept under the family's own key; a runner reads that login's quota only towards such a hub), and 9 (ADR-1882 as amended on 2026-12-24: the hub lists an organization's openai_subscription records with kind of GET /v1/device/subscriptions, takes the renewal of a further one by its ID and keeps the quota.need of each; a runner lists, renews and reports them by ID only towards such a hub); 7, 8 and 9 only while the feature multi_agent is on, else 6"
+              "description": "subscriptions interface version; KOR-69 sends 1, KOR-75 sends 2 (the hub accepts usage.subscription_id, ADR-103), HOT-39 sends 3 (the hub accepts quota.account_ref, ADR-081 section 8), SUB-NEED sends 4 (the hub accepts quota.need, 05-runner.md section 10.6a), SUB-RELEASE-ORGS sends 5 (every row of shared carries orgs, ADR-788), ADR-818 sends 6 (the hub decides the model access of every session: sessions[].access, child_access of a registration answer, and it accepts the outbox items access_observation and access_refused and child_model of a registration), the owner decision of 2026-12-14 sends 7 (the hub accepts the renewal write of an owner's openai_subscription without a request, PUT /v1/device/credentials/{owner}/openai_subscription with renewal true, from the device it names for the owner in quota_poll_owners; a runner renews such a login only towards such a hub), and 8 (the hub accepts quota.family, the readings of an owner's own openai_subscription login kept under the family's own key; a runner reads that login's quota only towards such a hub), and 9 (ADR-1882 as amended on 2026-12-24: the hub lists an organization's openai_subscription records with kind of GET /v1/device/subscriptions, takes the renewal of a further one by its ID and keeps the quota.need of each; a runner lists, renews and reports them by ID only towards such a hub), and 10 (ADR-1882, amendment of 2026-12-27: the hub accepts quota.family together with quota.subscription_id, the reading of exactly that openai_subscription record of the owner; a runner names the record only towards such a hub); 7 to 10 only while the feature multi_agent is on, else 6"
             },
             "duplicates": {
               "type": "array",
@@ -3501,6 +3501,39 @@
             ],
             "additionalProperties": false
           }
+        },
+        "vm_images": {
+          "type": "object",
+          "description": "ML-05 part 2 step 1 (ADR-2020 D-2020-8, ADR-538 section 4c): the same three parts GET /v1/device/images answers, built by the same store function (agent_hub.images.store.device_view, agent_hub.images.device_state), so the hub alone decides what a device builds, uploads and keeps - images: the current and previous image of each kind with its address while its executor serves images and the newest retired ones the device may delete; builds: the image builds placed on the device, each with its attempt (placements) and its executor's archive channel (one that has not started only while the device still takes builds); stores: while the device serves images itself (a valid central certificate, central.images announced, online, a usable channel), the builds whose image it keeps. Only while the switch central_images is on, to a platform device that announced vm.image_build or central.images; absent for every other device, whose answer is the one without this field",
+          "properties": {
+            "images": {
+              "type": "array",
+              "items": {
+                "$ref": "device-images.response.json#/$defs/image"
+              },
+              "maxItems": 20
+            },
+            "builds": {
+              "type": "array",
+              "items": {
+                "$ref": "device-images.response.json#/$defs/build"
+              },
+              "maxItems": 256
+            },
+            "stores": {
+              "type": "array",
+              "items": {
+                "$ref": "device-images.response.json#/$defs/store"
+              },
+              "maxItems": 256
+            }
+          },
+          "required": [
+            "images",
+            "builds",
+            "stores"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [
