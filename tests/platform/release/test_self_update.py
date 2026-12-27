@@ -1225,6 +1225,19 @@ def test_the_limit_of_a_running_command_counts_the_time_the_device_sleeps(monkey
     assert su.bounded(["/bin/sleep", "5"], {}, Path("/"), 3600) is None
 
 
+def test_the_limit_of_a_command_counts_the_time_its_start_takes(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The Mac sleeps between the call and the process: no new two hours begin with it."""
+    slept, clock, opened = [0.0], time.monotonic, su.tempfile.TemporaryFile
+
+    def sleeps() -> Any:
+        slept[0] = 7200.0
+        return opened()
+
+    monkeypatch.setattr(su, "uptime", lambda: clock() + slept[0])
+    monkeypatch.setattr(su.tempfile, "TemporaryFile", sleeps)
+    assert su.bounded(["/bin/sleep", "5"], {}, Path("/"), 3600) is None
+
+
 def test_a_clone_whose_making_or_fetch_failed_is_made_anew(bench: Bench) -> None:
     broken = bench.place.git
     bench.place.git = "/usr/bin/false"

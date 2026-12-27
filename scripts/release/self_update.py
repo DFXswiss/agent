@@ -637,7 +637,8 @@ def bounded(
     not is killed with every process it started (`end`): None. It reads `stdin` from a file: `communicate` does not go
     on with what a pipe did not take before a look. `NotStarted` when there never was a process; a fault of that file
     once there is one says nothing. In place of the input a check may be given: it is asked when only the start of the
-    process is left, and what it raises starts nothing."""
+    process is left, and what it raises starts nothing. The time counts from the call, with that start."""
+    limit = uptime() + seconds
     given = None
     try:
         given = tempfile.TemporaryFile()  # noqa: SIM115 - closed below, whatever its close answers
@@ -662,7 +663,6 @@ def bounded(
             with contextlib.suppress(OSError):
                 given.close()
     with process:
-        limit = uptime() + seconds
         seen: dict[int, str] = {}
         while True:
             with contextlib.suppress(subprocess.TimeoutExpired):

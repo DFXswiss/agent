@@ -994,11 +994,12 @@ def main(argv: Sequence[str]) -> int:
     """`install` alone, without the runner's command line and its packages (module docstring): the facts on stdout, a
     refusal as `runner.error code=<code> [name=<name>]` on stderr with exit 1. No person started it, so it ends no
     running VM (`_refuse_running`) and adds no slot (`_served`). With `--check`, or `--check-running` when the
-    runner is not restarted, it changes nothing (`check_slots`)."""
+    runner is not restarted, it changes nothing (`check_slots`), nor with `--idle`: no slot runs a VM (`cmd_idle`)."""
     parser = argparse.ArgumentParser(prog="workvm-install")
     parser.add_argument("--runner-account", required=True)
     parser.add_argument("--check", action="store_true")
     parser.add_argument("--check-running", action="store_true")
+    parser.add_argument("--idle", action="store_true")
     given = parser.parse_args(argv)
     args = argparse.Namespace(
         runner_account=given.runner_account,
@@ -1019,6 +1020,8 @@ def main(argv: Sequence[str]) -> int:
     try:
         if given.check or given.check_running:
             return check_slots(ctx, restarts=not given.check_running)
+        if given.idle:
+            return cmd_idle(argparse.Namespace(first=0), ctx)
         return cmd_install(args, ctx)
     except RunnerError as error:
         print(f"runner.error code={error.code}" + (f" name={error.name}" if error.name else ""), file=sys.stderr)

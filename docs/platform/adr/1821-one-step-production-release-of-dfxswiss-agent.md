@@ -494,9 +494,11 @@ There is no feature switch.
   The work VM part of the host (`workvm install`) runs from the service's own clone of the proven commit, in a directory of root's, with the service's Python and without the packages of the release's environment, which belongs to the runner account (`workvm_source` when it cannot be read).
   Every update installs that part, because only the runner account's plan could say that nothing changed.
   It installs it between the stop of the old runner and the start of the new one, and its way back installs the previous release's part again before that runner starts: a runner beside the boundary of another release would end the work VMs that run.
-  The source of the previous release is loaded before the switch, so the way back needs nothing from GitHub; without it no switch begins (`workvm_source`).
+  Which release that is says root's own note `installation` beside the service's configuration, never the link `current`, which belongs to the runner account.
+  The note names the approved release whose installation the device has, and the commit `current` named then; without it, or when `current` moved since, no switch begins (`way_back_unapproved`).
+  Its source is loaded before the switch, so the way back needs nothing from GitHub; without it no switch begins either (`workvm_source`).
   A changed number of slots ends no running VM.
-  With fewer slots, or one the boundary blocks, the update refuses with `workvm_slots_busy` before its switch while a VM runs, asks again after the drain, and the part itself refuses the same way when a VM still runs in a slot that would go.
+  With fewer slots, or one the boundary blocks, the update refuses with `workvm_slots_busy` before its switch while a VM runs, asks again after the drain and once the old runner stopped, and the part itself refuses the same way when a VM still runs in a slot that would go.
   When the runner already runs the release it is not restarted and would not know the boundary of another number of slots, so the update refuses that with `workvm_slots_changed`, whether a VM runs or not.
   Every slot the installed wrapper names and every account the boundary blocks must answer with its UID, because a lookup that fails looks like a missing account; else the update refuses with `workvm_slots_busy` and `unknown`.
   More slots than are installed it never adds; an operator adds them with `workvm install`.
@@ -504,7 +506,9 @@ There is no feature switch.
   The release command, which an operator runs, takes it from the release's directory as before, and runs it before the new runner starts, because it may change the number of slots.
   It never ends a work VM for that either: it asks before the switch, after the drain and once the old runner stopped, whether one runs in a slot the new release or the way back would take away, and changes nothing then (`workvm_slots_busy`).
   With fewer slots than installed none may run in any slot, because a runner that starts after a failed installation counts the fewer ones and would end them all.
-  When one started right before the stop, or an installation failed after it had changed the slot accounts, no runner starts while that VM runs (exit 3), and a person decides.
+  When one started right before the stop, no runner starts while that VM runs (exit 3), and a person decides.
+  The same holds, for the release command and for an update of the device itself, when the installation of the way back failed: the boundary may still be the new release's, also with the same number of slots.
+  The update service then starts no runner either, because the switch counts as unfinished.
   The installation counts in the time the drain holds, and a new runner that would have less than two minutes for its health check is never started (`switch_out_of_time`), so no held operation runs twice.
 - **A device proves that it starts work VMs.**
   A runner that is connected may still refuse every work VM: on 2026-12-26 a release changed the slots after it had started the runners, and no device started one.

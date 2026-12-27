@@ -291,7 +291,7 @@ repository/contracts,2026-12-26T15:59:27Z,109.838,2,pass,
 
 repository/harness evals,2026-12-27T00:13:38Z,84.808,2,pass,
 
-repository/images and migrations,2026-12-27T02:39:11Z,121.471,4,pass,
+repository/images and migrations,2026-12-27T03:40:58Z,105.291,4,pass,
 
 runner/assignments and catch-up,2026-12-25T12:08:37Z,67.764,4,pass,
 
@@ -339,7 +339,7 @@ runner/model,2026-12-26T19:57:55Z,366.158,4,pass,
 
 runner/modes and profiles,2026-12-26T22:14:12Z,42.805,2,pass,
 
-runner/operations,2026-12-27T02:40:31Z,275.182,4,pass,
+runner/operations,2026-12-27T03:42:04Z,278.727,4,pass,
 
 runner/organizations,2026-12-24T13:40:37Z,91.103,4,pass,
 
@@ -371,11 +371,11 @@ runner/vm: golden image,2026-12-26T10:38:01Z,162.296,4,pass,
 
 runner/vm: pool and placement,2026-12-26T20:07:51Z,58.645,2,pass,
 
-runner/workvm,2026-12-27T02:43:01Z,324.683,4,pass,
+runner/workvm,2026-12-27T03:44:36Z,293.615,4,pass,
 
 runner/workvm: browser,2026-12-26T20:13:43Z,70.098,4,pass,
 
-runner/workvm: manager and remote shell,2026-12-27T02:45:56Z,179.330,4,pass,
+runner/workvm: manager and remote shell,2026-12-27T03:47:16Z,176.450,4,pass,
 
 "runner/workvm: slots, sizing and start",2026-12-26T20:10:32Z,87.097,2,pass,
 
