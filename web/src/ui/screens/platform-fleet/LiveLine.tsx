@@ -1,6 +1,7 @@
 // The line above the content of every page of the platform overview (06-web.md section 7.6): "Live" while the shown
-// answer is current, else - the hub marked it `outdated` - a quiet status that it is being updated, with the time the
-// hub built it for (`built_at`, as the page shows times). The age is the hub's word, never the client's.
+// answer is current, else - the hub marked it `outdated`, or no current answer came since the page was shown again or
+// since a read failed (`useFleet.ts`) - a quiet status that it is being updated, with the time the hub built it for
+// (`built_at`, as the page shows times). The age is the hub's word, never the client's.
 import '../../../core/i18n/lazy/platform-fleet';
 import { type Fleet, isOutdated } from '../../../core/platform/fleet';
 import { TimeLabel } from '../../calm/TimeLabel';

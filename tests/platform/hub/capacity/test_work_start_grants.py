@@ -176,6 +176,7 @@ def test_a_further_grant_counts_the_ram_of_an_image_build_placed_beside_it(
     with scene.desk.hub.pool.connection() as connection:
         reserved = diskroom.reservations(connection, [str(scene.short.id)], scene.now())[str(scene.short.id)]
     assert reserved.image_memory_mib == (BUILD_MIB if counting else 0)
+    assert reserved.image_cpus == (1 if counting else 0)
     client = scene.fleet.client(scene.short)
     assert client.post(PATH, json=sized(first, 1, 1)).json() == {"state": "grant"}  # the first: its runner decides
     expected = (answer, "busy" if answer == "waiting" else None)  # RAM beside the open grant (ML-15) names `busy`

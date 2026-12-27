@@ -153,6 +153,20 @@ def test_the_two_witnesses_must_agree(scene: Checks) -> None:
     assert scene.reason() == "not_current"
 
 
+@pytest.mark.parametrize("state", ["pending", "success", "failure"])
+def test_the_hub_s_entry_of_the_light_checks_is_no_check(scene: Checks, state: str) -> None:
+    """ADR-2915: neither witness counts `agent/light-checks`, so its entry alone is a head without a check and beside
+    other checks it keeps no answer back."""
+    scene.send(("status", status(31, state, 1, context=derive.LIGHT_STATUS)))
+    assert scene.read() == {"kept": True, "head_sha": HEAD, "check_runs": [], "statuses": []}
+    scene.send(("status", status(32, "success", 2)))
+    scene.reader(ci="success", ci_counts=Jsonb({"success": 1}))
+    assert scene.read()["statuses"] == [
+        {"context": "agent/hub", "state": "success"},
+        {"context": derive.LIGHT_STATUS, "state": state},
+    ]
+
+
 def test_a_step_of_the_projector_between_the_reads(scene: Checks, monkeypatch: pytest.MonkeyPatch) -> None:
     last = scene.send(("status", status(21, "success", 1)))
     scene.agree()

@@ -4,11 +4,12 @@ placed since the measurement holds its three resources beside the new one."""
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from agent_hub.capacity.single import short, unmeasured
+from agent_hub.capacity.single import Placed, short, unmeasured
 from agent_hub.scheduler import diskroom
 from agent_hub.scheduler.core import Candidate, Capacity, Load
 
@@ -68,8 +69,6 @@ def test_a_vm_placed_since_the_measurement_holds_its_cpu_ram_and_disk(
 
 
 def test_the_promises_of_the_hub_count_against_the_ram_and_the_disk() -> None:
-    from dataclasses import replace  # noqa: PLC0415 - only here
-
     found = device()
     memory = replace(found, reserved=diskroom.Reserved(work_memory_mib=2049))
     assert short(memory, "M6", 1) == "memory need_mib=2048 free_mib=2047"
@@ -93,11 +92,33 @@ def test_a_figure_a_device_does_not_report_is_not_judged() -> None:
     )
 
 
-def test_only_the_vms_placed_after_the_measurement_are_unmeasured() -> None:
-    """As the disk reservations: the skew of the two clocks counts for the VM."""
-    since = NOW - diskroom.SKEW
-    placed = [(4, since - timedelta(seconds=1)), (2, since), (1, since + timedelta(seconds=1)), (8, NOW)]
+def test_a_vm_is_unmeasured_until_a_measurement_after_the_device_first_sampled_it() -> None:
+    """Both times are the device's own: a VM it has not sampled is in no measurement, however late that one is."""
+    second = timedelta(seconds=1)
+    placed: list[Placed] = [(4, NOW - second), (2, NOW), (1, NOW + second), (8, None)]
     figures = {diskroom.MEASURED_AT: int(NOW.timestamp())}
-    assert unmeasured(figures, placed) == [1, 8]
+    assert unmeasured(figures, placed) == [2, 1, 8]
+    assert unmeasured({diskroom.MEASURED_AT: int((NOW + timedelta(days=1)).timestamp())}, placed) == [8]
     assert unmeasured({}, placed) == [4, 2, 1, 8]
     assert unmeasured(figures, []) == []
+
+
+def test_the_cores_of_unmeasured_image_builds_count_against_the_free_cpu() -> None:
+    held = replace(device(used=0), reserved=diskroom.Reserved(image_cpus=7))
+    assert short(held, "M6", 1) == ""  # eight cores free: the seven promised and the new one
+    held = replace(device(used=0), reserved=diskroom.Reserved(image_cpus=8))
+    assert short(held, "M6", 1) == "cpu need=9 free=8.00"
+
+
+def test_the_legacy_disk_room_is_spent_by_each_promise_since_the_report() -> None:
+    """A runner before DISK-MEASURED.md reports only the disk it may still promise: every VM placed since takes its
+    whole disk from it, so successive placements never spend the same room twice."""
+    older = {"cpus": 8, "memory_free_mib": 65536, diskroom.ROOM: 2 * ONE}
+    assert short(device(older), "M6", 1) == ""
+    assert short(device(older), "M6", 1, held=[1]) == ""
+    assert short(device(older), "M6", 1, held=[1, 1]) == "disk"
+    promised = replace(device(older), reserved=diskroom.Reserved(work_mib=ONE))
+    assert short(promised, "M6", 1) == ""
+    assert short(promised, "M6", 1, held=[1]) == "disk"
+    reclaims = device({**older, diskroom.RECLAIM: ONE})
+    assert short(reclaims, "M6", 1, held=[1, 1]) == ""

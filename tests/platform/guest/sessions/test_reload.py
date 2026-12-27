@@ -81,7 +81,7 @@ def test_reload_resumes_the_conversation_with_the_second_server(
     assert run is not None
     assert (run.resume, run.mcp_configs) == (RESUME, (CONFIG,))
     assert meta(session_paths)["notice"]["sentences"] == [SENTENCE]
-    assert sessions.take_notice(context, SESSION) == harness.NOTICE_PREFIX + SENTENCE
+    assert manager.take_notice(SESSION) == harness.NOTICE_PREFIX + SENTENCE
 
 
 def test_reload_adds_the_sentence_to_a_pending_notice(

@@ -271,6 +271,8 @@ describe('workgroup screen', () => {
     fireEvent.click(within(opened(row())).getByTestId('workgroups.placement.open'));
     const select = await screen.findByTestId<HTMLSelectElement>('workgroups.placement.session-vm-cpus');
     expect(select.value).toBe('4');
+    // the package and what the size applies to, behind the (i) of the label
+    expect(explained('workgroups.placement.session-vm-cpus.info')).toMatch(/^Package: 1 CPU core.*replaced\.$/);
     // chosen and chosen back: the size the hub has, so nothing of it is sent
     fireEvent.change(select, { target: { value: '8' } });
     fireEvent.change(select, { target: { value: '4' } });

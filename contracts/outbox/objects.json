@@ -5597,6 +5597,27 @@
             "body"
           ],
           "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "origin_seq": {
+              "$ref": "../common.json#/$defs/positive"
+            },
+            "item_kind": {
+              "type": "string",
+              "const": "run_usage"
+            },
+            "body": {
+              "$ref": "#/$defs/body_run_usage"
+            }
+          },
+          "required": [
+            "origin_seq",
+            "item_kind",
+            "body"
+          ],
+          "additionalProperties": false
         }
       ]
     },
@@ -6225,6 +6246,83 @@
       },
       "required": [
         "url",
+        "at"
+      ],
+      "additionalProperties": false
+    },
+    "body_run_usage": {
+      "description": "ADR-2970 (contracts/changes/ADR-2970.md): what a test run used of one model through its own grant of the central model relay since the previous item; taken only from the executor that issued the run's grant, booked to the run's session once per item, without the session's context figures",
+      "type": "object",
+      "properties": {
+        "placement_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "model": {
+          "$ref": "../common.json#/$defs/model_id"
+        },
+        "delta": {
+          "type": "object",
+          "properties": {
+            "requests": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "input_tokens": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "output_tokens": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "cache_read_tokens": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "cache_write_tokens": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "thinking_tokens": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "cost_micro_usd": {
+              "$ref": "../common.json#/$defs/count"
+            }
+          },
+          "required": [
+            "requests",
+            "input_tokens",
+            "output_tokens",
+            "cache_read_tokens",
+            "cache_write_tokens",
+            "thinking_tokens",
+            "cost_micro_usd"
+          ],
+          "additionalProperties": false
+        },
+        "cost_basis": {
+          "type": "string",
+          "enum": [
+            "provider",
+            "list_price",
+            "subscription_equivalent"
+          ]
+        },
+        "access_origin": {
+          "type": "string",
+          "enum": [
+            "own",
+            "operator",
+            "platform"
+          ],
+          "description": "whose model access the requests used, as in the item usage"
+        },
+        "at": {
+          "$ref": "../common.json#/$defs/time"
+        }
+      },
+      "required": [
+        "placement_id",
+        "model",
+        "delta",
+        "cost_basis",
+        "access_origin",
         "at"
       ],
       "additionalProperties": false
