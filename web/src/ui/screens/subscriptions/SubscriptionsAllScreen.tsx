@@ -249,8 +249,9 @@ function ListBody({
   return (
     <>
       {page !== null && page.entries.size === 0 && (
-        <p className="text-gray-700" data-testid="subscriptions.empty">
-          {t('subscriptions.empty')}
+        // whether one waits comes first: a list that holds none does not say it while the hub may know one
+        <p className="text-gray-700" data-testid={unknown ? 'subscriptions.all.none' : 'subscriptions.empty'}>
+          {t(unknown ? 'subscriptions.waiting.unknown' : 'subscriptions.empty')}
         </p>
       )}
       {page !== null && page.entries.size > 0 && (

@@ -1,5 +1,5 @@
 // A read a page repeats, held in its state (`core/subscriptions/read.ts`): `begin` numbers the next read, whose answers
-// and failure count only as far as no later read has answered; what an earlier right read is not shown.
+// and failure count only as far as no later read has answered; what an earlier right read is dropped.
 import { useCallback, useRef, useState } from 'react';
 import {
   amended,
@@ -24,10 +24,15 @@ export interface ReadRun<T> {
 /** `right`: the right the reads are made with now. `at` goes on with a read already begun. */
 export function useRead<T>(right: boolean) {
   const [known, setKnown] = useState<Read<T>>(() => unread(right));
+  // state derived during render: what an earlier right read is dropped, not only hidden, so it does not come back with
+  // the right while the new read is still out
+  const read = readFor(known, right);
+  if (read !== known) setKnown(read);
+  const { turn } = read;
   const issued = useRef(0);
   const at = useCallback(
     (generation: number): ReadRun<T> => {
-      const id = { right, generation };
+      const id = { turn, generation };
       return {
         generation,
         offer: (next) => setKnown((held) => offered(held, id, next)),
@@ -36,12 +41,12 @@ export function useRead<T>(right: boolean) {
         amend: (next) => setKnown((held) => amended(held, id, next)),
       };
     },
-    [right],
+    [turn],
   );
   const begin = useCallback(() => {
     issued.current += 1;
     return at(issued.current);
   }, [at]);
   const quiet = useCallback(() => setKnown(quieted), []);
-  return { read: readFor(known, right), at, begin, quiet };
+  return { read, at, begin, quiet };
 }

@@ -979,7 +979,9 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   Whether one waits says the hub's `org_subscription_requests` of `GET /v1/me/attention/summary` alone; the page compares no two counters.
   A number that is not known (its newest read failed, an older hub) warns of nothing: that hint is absent, and the plain links stay.
   The number of the organizations counts only for an active admin: once that role ended, the one read before warns of nothing.
-  Every number, figure and failure belongs to the newest answered read made with the right the reader has now (`useRead`): a late answer of an earlier read changes nothing, and what was read before the role `operator` began or ended is not shown.
+  Every number, figure and failure belongs to the newest answered read made with the right the reader has now (`useRead`, for the number of the organizations `loadAcross`): a late answer of an earlier read changes nothing.
+  What was read before the role `operator` began or ended is dropped: it is not shown again either when the role comes back, before a new read answered.
+  A first part of new figures that does not replace complete ones shown ends no failure; the figures taken over do.
   The overview reads the hub's summary and no list: neither `GET /v1/me/subscriptions` nor a record, and it stores no address.
   One exception: for the holder of the role `operator` with a granted organization the hub matches a token file to the record of its name by the keys of the sealed names, so for that holder the overview reads and opens the list as well (`useNamedSummary`); otherwise its totals would differ from those of the list.
   Directly

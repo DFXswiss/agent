@@ -204,7 +204,8 @@ export function useSummary(
       const cycle = run.generation;
       // the pages of the course one after the other (SUB-COURSE-PAGED): each shown at once and named incomplete
       // (`courseIncomplete`) until the last one is there - unless a complete course of the same range is shown, which
-      // stays until the new one is complete; `loadSummary` calls it only while this read is live
+      // stays until the new one is complete, and with it a failure known (`answered`); `loadSummary` calls it only while
+      // this read is live
       const onPage = (partial: Summary) => {
         run.answer((known) =>
           known !== null && known.range === rangeId && !courseIncomplete(known.summary)
