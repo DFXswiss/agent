@@ -148,9 +148,9 @@ It supersedes every sentence above, and every sentence of another ADR, that give
 
 - A session of the first and of the second agent program goes through the same walk (`agent_hub.models.access.walk`, `pooled`, `candidates`, `choose`), with the order and the crossing rules of this section.
 - Its owner's own subscription comes first.
-  The organization's subscriptions serve it where `fallback_own_to_dfx`, the task's consent or the missing own access allow it, and the own one competes with them by the selection figure (section 3).
+  The organization's subscriptions serve it where `fallback_own_to_dfx`, the task's consent or an own access that is missing, refused or needs a login allows it, and the own one competes with them by the selection figure (section 3).
 - All records of the organization, and for an admin's private organization those of every organization it is served for, stand in one ranking (`access.order_key`).
-- Staying on the running subscription, probation, deferral, the `429` marks, starts in flight, waits, the hold of a refused record and the decision log with its reasons are the same for both.
+- Staying on the running subscription, probation, deferral, the `429` marks, starts in flight, waits, the hold of the owner's own refused record and the decision log with its reasons are the same for both.
 - The second program supplies only its records and limit keys (`access._program_reads`, `limits.own_key` and `limits.own_api_key` with the family).
 - Every record is served only while the hub's verdict verifies it (`agent_hub.subscriptions.verdict`), for both programs; for the organization's records of the second program the decision asks for it itself ([ADR-1963](1963-the-access-decision-reads-a-prepared-candidate-list.md) section 1b).
 - A pinned session walks only the steps of its pinned kind, for both programs.

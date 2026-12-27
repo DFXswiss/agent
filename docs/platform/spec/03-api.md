@@ -2692,7 +2692,8 @@ names its own in `combination_detail` (below).
   record's ID, released by the one rule of the organization's first-program subscriptions (ADR-1882 as amended on
   2026-12-23, `access.released_owners`): the session's device holds that key, and its runner opens the record.
   An organization that holds further `openai_subscription` records (ADR-1882 as amended on 2026-12-24) has its sessions on a device that announced `model.program_records` placed on the usable one with the highest selection figure; every other device gets the primary record alone.
-  A session keeps the usable record it runs on, unless it waits on it or got a `429` there; a record that is deferred, on probation or refused the session lately serves only while no other one is free.
+  A session keeps the usable record it runs on, unless it waits on it or got a `429` there; it also keeps the one it runs on while that record is merely deferred.
+  Every other record that is deferred, on probation or refused the session lately is passed over; while none is free, the session waits for the earliest release among them (`access.pool`), as with the first program.
   Equal figures go to the record with the fewest placements, then to the lower ID.
   A reviewer of ADR-1882 starts on a further record only on such a device, also after a refusal for lack of capacity.
   Its next attempt after such a refusal judges the access again: with none usable it falls back to the base's model with the reason `quota` or `credential`, with a usable one no other device could ever start with `no_device`; while such a device is only closed for new sessions, offline or full, it waits on its own model (ADR-1882, amendment of 2026-12-26).
@@ -2700,9 +2701,10 @@ names its own in `combination_detail` (below).
   The own step of both kinds is the owner's own record of the pinned kind,
   `openai_api_key` or `openai_subscription`, an owner record under `CK` exactly like `anthropic_api_key` and
   `claude_subscription` (§4.8, `PUT /v1/me/credentials/{kind}`), from which the order walks its own step (`own`).
-  Only when neither exists is the session `combination_unavailable` with `combination_detail` `credential`; a record
-  that cannot be used now (the device cannot open the own record, no such relay serves the session) is tried again later, and once the session's task has read production logs the family is
-  left out before any record is read.
+  The session is `combination_unavailable` with `combination_detail` `credential` when no record serves it and none gives it a time to wait for: no record exists, the own record is refused by its provider or needs a login, or the organization's record is not eligible (the session's device does not hold the organization's key, or the record's signature does not verify) or needs a login.
+  Such a session is not tried again by itself.
+  A record that gives a time is waited for: the own record the device cannot open is tried again after `access.RECHECK`, a record that is used up, deferred, rate limited or refuses the session's model at its release, and an organization's record that is blocked or was refused by the runner after `limits.PROBE`.
+  Once the session's task has read production logs, a family outside the permitted ones (`combinations.LOG_PROVIDERS`) is left out before any record is read.
   The decision log row of an order on the organization's record names no source, so it counts for none of the first
   program's subscriptions of the organization (the end of an outage, the hold by urgency).
   Its subscription login is the device request `program.login`, routed like `claude.login` (§4.10), and only the
@@ -6826,7 +6828,7 @@ Outbox item kinds and their effect at the hub (closed list `contracts/enums/outb
     an unknown session or an order the hub never made `404 not_found`, a session of another device `403 forbidden`): the hub keeps the refusal as a limit `runner_refused` with the reason in `hub.access_limit` - the access the order named is none on that device for 300 s, for a record only while its version is the refused one;
     amendment of 2026-12-23 (second review of #2229, L1): a refusal `model_not_served` is a fact of the session's model on that device, so its limit holds for the refused session alone and every other session on the device keeps the access (`agent_hub.models.limits.refuses`);
     another device may still be ordered it,
-    except the organization's record of a further program, which a refusal by a central executor that serves the session's relay bars for the sessions that relay serves (`access.candidates`, ADR-1882 decision 4) - and decides again for that session at once (`hub.session_access`, `hub.access_decision`, trigger `refusal`); a new order is announced with the hint `reconcile`
+    also the organization's record of a further program (`access.candidates`, ADR-1882 as amended on 2026-12-23) - and decides again for that session at once (`hub.session_access`, `hub.access_decision`, trigger `refusal`); a new order is announced with the hint `reconcile`
 - `item_kind`: `access_observation` **(new, ADR-818 §6)**
   - Body: `{session_id,seq,status:"401"|"403"|"402",record_version?,at}`, `{session_id,seq,status:"429",retry_after?,at}` (`retry_after`: FIX-02 amendment 2026-12-11, only to a hub with `model_fallback.api` ≥ 4: the provider's `Retry-After` in seconds) or `{session_id,seq,status:"model_not_in_plan",model,at}`
     `record_version` (ADR-818 §6 amendment 2026-12-14, only to a hub with `model_fallback.api` ≥ 5 and only for a further subscription): the record version the session's gateway held when the guest journaled the answer, 1 to 2^31 - 1.

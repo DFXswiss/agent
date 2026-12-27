@@ -369,7 +369,7 @@ It must work in production as it is now, without the relay.
 
 1. **One rule for both.**
    The organization's record of the second program's family is released to a session by exactly the function that releases the organization's first-program subscriptions (`agent_hub.models.access.released_owners`, the rule of `eligibility.eligible_owners`): the session's device holds the organization's credential key.
-   `access._org_reads`, `access._program_reads` and `access._served` call that one function; `org_relayed` is gone.
+   `access._shared`, for the records of both programs, and `access._served` read the release through that one function; `org_relayed` is gone.
    When gate 3 brings the relay of [KONZEPT E-95](../KONZEPT.md#e-95), that change is made in `released_owners` for both, never for one of them alone.
    A refusal by the runner of the session's device bars the record for the session, as for every own and shared record (`limits.refused_by` with the session's device).
 2. **Access on the device.**
@@ -520,7 +520,8 @@ It supersedes the sentence "one record per organization, not a list" of the amen
    Each record is judged by its own limits, its own newest reading and its own need of a login; the marks under the organization's family key count for the primary one alone.
    A record that needs a login is refused, as an owner's own refused login is.
    Among the free ones the session keeps the one it runs on, unless it waits on it or got a `429` there; else the highest selection figure wins, then the fewest placements, then the ID (`access.order_key`).
-   A record that is deferred, on probation or refused this session lately is passed over while another one is free.
+   A record that is deferred, on probation or refused this session lately is passed over while another one is free; while none is, the session waits for the earliest release among them.
+   A record the session's device does not hold the organization's key of, or whose signature does not verify, is not eligible and names no time to wait for: without another access the session ends `combination_unavailable`.
    The two locks of the first program's choice are taken before the placements are counted, and the decision log names every record with its reason, a record that refuses the session's model with `refuses_model` as the first program's.
 3. **The reads.**
    The primary record is found first and the further ones by one statement of their own (`shared.ORG_FURTHER`, for the organizations of ADR-1907 `shared.ADMIN_FURTHER` under the same volume bound).

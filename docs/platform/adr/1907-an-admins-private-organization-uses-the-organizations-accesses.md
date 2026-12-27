@@ -73,7 +73,9 @@ They read the session's own organization; for a session of P they also read the 
   The records of all X are found in one statement (`shared.ADMIN_RECORDS`, with the volume bound of section 7a) and their release in one batched `released_owners` call (two statements, `_ELIGIBLE_OWNERS` and `_ORG_OWNERS` of `eligibility.eligible_owners`).
   Both are read once per pass of `decide_again` (`Pass.shared`); limits, readings, needs and marks are one statement each for all records.
   Each record of X is judged exactly as for a session of X: released by the same one rule as P's own record (`access.released_owners`: the session's device holds X's credential key), its limits under the record's ID and for X's primary record also X's family key, its newest reading; a wait names the earliest release among them.
-  The hold of a refused record (`access._holds`) and the former access of a move (`Reader.former`) judge the very record the order names, P's or an X's.
+  The former access of a move (`Reader.former`) judges the very record the order names, P's or an X's.
+  Only the owner's own record is held while its provider refuses it (`access._holds`).
+  A session on a refused record of P or of an X leaves it for a free one, or looks again after `limits.PROBE` when nothing else serves it.
   The hold by urgency judges such a session by no figure of the first program's subscriptions, as every session of that program (`figure_org` reads nothing for it).
 - The hosted orchestrator keeps its own rule (`pool_org`); a session that is the hosted orchestrator gets no organizations X on top.
 - The same rule decides the model picker of P (`GET /v1/orgs/{org}/models`, `choice.shared_with`), the default access kind of a workgroup of P (`agent_hub.agents.defaults`), the occasions on which the hub decides again (`agent_hub.models.occasions`: a release or reading of X's record also looks at the waiting sessions of P) and the names an explanation shows (`agent_hub.models.explain`).
@@ -191,8 +193,9 @@ They read the session's own organization; for a session of P they also read the 
 - A session of P pinned to the second program's subscription adds, while the switch is on and `admin_served` names organizations X, one statement for their records (`shared.ADMIN_RECORDS`, probes of the unique index `credential_owner_primary`, with the count of section 7a), run with the count's settings (`shared.pinned`: three statements).
   Only when an X holds one, it adds the release's read once for all of them (one batched `released_owners` call, two statements) and one statement each for the limits, readings, needs and marks of all records, as for a session of X; in a pass of `decide_again` the records' statement and the release are read once for all sessions.
   The picker of P adds `ADMIN_RECORDS` once, only while P holds no record of its own.
-  A Review 2 reviewer's access of a task of P (`review_child._access`) follows the walk's order: the owner's own record first, then, only when that does not serve and the crossing rules allow it, P's records with `ADMIN_ORGS` without a device and one `ADMIN_RECORDS`.
-  All these records are judged together (`review2_fallback.judged`), before an API key or the base model.
+  A Review 2 reviewer's access of a task of P (`review_child._access`) follows the walk's order: the owner's own record first, then, only when that does not serve and the crossing rules allow it, P's records.
+  Only when P holds none or none of them is usable, it reads the organizations X (`ADMIN_ORGS` without a device) and their records (one `ADMIN_RECORDS`).
+  The records of one organization are judged together (`review2_fallback.judged`), one organization after the other up to the first with a usable one, before an API key or the base model.
   Figures: `test_the_second_programs_decision_of_the_private_organization_answers_within_100_ms` of the timing test below, 3 organizations X each holding a record, one-core work VM, one run under the `timing` job's command on 2026-12-23.
   The release is real, no stub: the session's device holds each X's key, so the decision reads `released_owners` itself (no relay takes part).
   Each of 20 calls of `access.decide` is timed around the hub's function and held to 100 ms; on the merge e2c0a48 (develop d1ad0a5 into 57d87ad): P's session 1.2 to 4.8 ms, a session of an X 3.7 to 6.1 ms; P's model picker 7.5 to 12.7 ms by the hub's measure of each request ([V7](../hub-call-inventory/V7.md)).

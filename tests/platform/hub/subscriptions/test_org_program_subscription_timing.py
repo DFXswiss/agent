@@ -40,11 +40,11 @@ from uuid import UUID
 
 import pytest
 
-from agent_hub.agents import review_child
+from agent_hub.agents import combinations, review_child
 from agent_hub.crypto.ids import uuid7
 from agent_hub.features import ORG_PROGRAM_SUBSCRIPTIONS
 from agent_hub.http import timing
-from agent_hub.models import access, combinations
+from agent_hub.models import access
 from agent_hub.subscriptions import orgowned
 from tests.platform.hub.central.test_central import certificate, post
 from tests.platform.hub.credentials.login_timing import BOUND, TRIES, report, slowest, status
