@@ -63,7 +63,12 @@ class Hub:
         self.own_identity: Json | None = None
         """A GitHub identity of the user itself, which the rotation of the organization's key leaves out."""
         self.own_program: Json | None = None
-        """The user's own primary record of the second program's subscription kind (`GET /v1/me/credentials/...`)."""
+        """The user's own primary record of the second program's subscription kind (`GET /v1/me/credentials/...`); a
+        further one lies in `records` like those of the first program."""
+        self.knows_use = True
+        """False: a hub from before 2026-12-27, which refuses the field `use` of an item."""
+        self.uses: dict[str, Json | None] = {}
+        """The `use` the last write of an item named, by record; None for an item without one."""
         self.renewal: Callable[[Json], Json] | None = None
         """A renewal the elected device stores while the program login moves: called at the item's write with the
         stored record (`renewals` times), it returns the renewed record, and the write is refused `version_conflict`."""
@@ -106,7 +111,7 @@ class Hub:
                 raise PlatformError("hub_refused", hub_error="not_found")
             return {"record": self.own_program}
         if (method, path) == ("GET", "/v1/me/subscriptions"):
-            return {"subscriptions": [self._meta(rid) for rid, owner in self.owners.items() if owner == self.user]}
+            return {"subscriptions": self._first_program()}
         if method == "GET" and path in (f"{base}/subscriptions", f"{base}/subscriptions?records=sealed"):
             rows = [self._meta(rid) for rid, owner in self.owners.items() if owner == self.org]
             answer: Json = {"subscriptions": rows, "rotation_due": False}
@@ -167,6 +172,11 @@ class Hub:
             return self._rotated(body["epoch"], body["records"])
         raise AssertionError((method, path))
 
+    def _first_program(self) -> list[Json]:
+        """The user's own rows as `GET /v1/me/subscriptions` lists them: those of the first program."""
+        own = [rid for rid, owner in self.owners.items() if owner == self.user]
+        return [self._meta(rid) for rid in own if self.records[rid]["header"]["kind"] == KIND]
+
     def _rotated(self, epoch: int, records: list[Json]) -> Json:
         assert epoch == self.org_epoch + 1
         for record in records:
@@ -218,12 +228,22 @@ class Hub:
             return {"state": "failed"}
         header = body["record"]["header"]
         assert (header["owner"], header["version"]) == (item["to_owner"], body["expected_version"] + 1)
-        if header["kind"] == PROGRAM:
+        if "use" in body and not self.knows_use:
+            refused = PlatformError("hub_refused", hub_error="request_invalid", status=400)
+            refused.detail = {"pointers": ["/use"]}
+            raise refused
+        self.uses[rid] = body.get("use")
+        if header["kind"] == PROGRAM and rid not in self.records:
             return self._program_item(item, body)
         if self.conflict == rid:
             self.conflict = None
             raise PlatformError("hub_refused", hub_error="version_conflict")
-        self.records[rid], self.owners[rid] = body["record"], item["to_owner"]
+        if header["kind"] == PROGRAM:  # a further one of the user: it lies beside the organization's others
+            del self.records[rid], self.owners[rid]
+            self.program[rid] = body["record"]
+            self.program_rows = [{"kind": PROGRAM, "record": found} for found in self.program.values()]
+        else:
+            self.records[rid], self.owners[rid] = body["record"], item["to_owner"]
         item["state"] = "done"
         return {"state": "done", "version": header["version"]}
 
@@ -248,7 +268,10 @@ class Hub:
         if to_org:
             self.own_program, self.program[item["subscription_id"]] = None, record
         else:
-            self.own_program = record
+            if self.own_program is None:
+                self.own_program = record
+            else:  # beside the user's own login it becomes a further one
+                self.records[item["subscription_id"]], self.owners[item["subscription_id"]] = record, self.user
             del self.program[item["subscription_id"]]
         self.program_rows = [{"kind": PROGRAM, "record": found} for found in self.program.values()]
         item["state"] = "done"
@@ -302,12 +325,18 @@ class Account:
         if hasattr(self, "rotated") and self.hub.org_epoch >= 1:
             self.ok[self.hub.org_epoch] = self.rotated
 
-    def own(self, email: str) -> str:
-        """An own further subscription with `email` (and its own mailbox), sealed under the user's `CK`."""
+    def own(self, email: str, kind: str = "claude_subscription", **words: Any) -> str:
+        """An own further subscription of `kind` with `email` (of the first program with its own mailbox), sealed under
+        the user's `CK`."""
         rid = uuid7()
         body: Json = {"email": email, "kind": "oauth_login", "name": email.split("@", maxsplit=1)[0], "token": "t"}
-        body["mailbox"] = {"imap_host": "h", "imap_port": 993, "imap_user": "u", "imap_password": "p", "email": email}
-        fields = new_header(id=rid, owner=self.user_id, kind=KIND, version=1, epoch=1, author=self.actor, ts=TS)
+        if kind == KIND:
+            box = {"imap_host": "h", "imap_port": 993, "imap_user": "u", "imap_password": "p", "email": email}
+            body["mailbox"] = box
+        else:
+            body["account_id"] = "acc"
+        body.update(words)
+        fields = new_header(id=rid, owner=self.user_id, kind=kind, version=1, epoch=1, author=self.actor, ts=TS)
         self.hub.records[rid] = seal_credential(self.ck[1], fields, body_json(body), self.signer.sig)
         self.hub.owners[rid] = self.user_id
         return rid
@@ -388,6 +417,69 @@ def test_one_subscription_moves_by_its_id_and_back(account: Account) -> None:
     assert set(account.hub.program) == {rid}
     orgsubs.transfer(account, _one_args(account, rid, back=True), None)  # type: ignore[arg-type]
     assert account.hub.program == {}
+
+
+@pytest.mark.parametrize("known", [True, False])
+@pytest.mark.parametrize("kind", [KIND, PROGRAM])
+@pytest.mark.parametrize("use", [None, {"pool": True, "orgs": []}])
+def test_a_further_subscription_moves_with_its_use(account: Account, kind: str, use: Json | None, known: bool) -> None:
+    """Owner order of 2026-12-27: a further subscription of either program moves by its ID, both ways, and its item names
+    the use its record holds sealed. Without one an organization's record names none (it serves that organization) and a
+    person's the empty one. An older hub refuses the field, and the record moves without it."""
+    _with_key(account)
+    words = {} if use is None else {"use": use}
+    rid, other = account.own("seat@example.com", kind, **words), account.own("other@example.com", kind)
+    account.hub.own_program = _own_program(account, _login())
+    account.hub.knows_use = known
+    planned = orgsubs.transfer(account, _one_args(account, rid, dry_run=True), None)  # type: ignore[arg-type]
+    assert ([row["id"] for row in planned["subscriptions"]], account.hub.jobs) == ([rid], {})
+    moved = orgsubs.transfer(account, _one_args(account, rid), None)  # type: ignore[arg-type]
+    assert [(item["id"], item["state"]) for item in moved["moved"]] == [(rid, "done")]
+    assert account.hub.uses == {rid: use if known else None}
+    assert account.hub.owners.get(other) == account.user_id
+    held = account.hub.program[rid] if kind == PROGRAM else account.hub.records[rid]
+    assert _open_org(account, held).get("use") == use
+    back = orgsubs.transfer(account, _one_args(account, rid, back=True), None)  # type: ignore[arg-type]
+    assert [(item["id"], item["state"]) for item in back["moved"]] == [(rid, "done")]
+    assert account.hub.uses == {rid: (use or {"pool": False, "orgs": []}) if known else None}
+    assert account.hub.owners[rid] == account.user_id
+    assert _opened(account, rid, account.ck[1]).get("use") == use
+
+
+def test_another_refusal_of_an_item_is_passed_on(account: Account) -> None:
+    """`_put_item` leaves the use out only where the hub names that field."""
+    for detail, item in (({"pointers": ["/record"]}, {"use": {}}), ({"pointers": ["/use"]}, {}), ({}, {"use": {}})):
+        calls: list[Json] = []
+
+        def call(_method: str, _path: str, body: Any = None, *, seen: Any = calls, named: Any = detail) -> Json:
+            seen.append(body)
+            error = PlatformError("hub_refused", hub_error="request_invalid", status=400)
+            error.detail = dict(named)
+            raise error
+
+        account.hub.call = call  # type: ignore[method-assign, assignment]
+        with pytest.raises(PlatformError) as refused:
+            orgsubs._put_item(account, "/v1/x", dict(item))  # type: ignore[arg-type]
+        assert (refused.value.fields["hub_error"], len(calls)) == ("request_invalid", 1)
+
+
+def test_a_further_record_is_opened_as_the_kind_the_caller_asks_for(account: Account) -> None:
+    """`_open` is the first program's: a record of the second one is `header_invalid`, one that is gone `not_found`."""
+    rid = account.own("seat@example.com", PROGRAM)
+    caller: Any = account
+    assert orgsubs._open_any(caller, rid, None)[2] == PROGRAM
+    for record_id, code in ((rid, "header_invalid"), (uuid7(), "not_found")):
+        with pytest.raises(subscriptions.Unverifiable) as refused:
+            orgsubs._open(caller, record_id, None)
+        assert refused.value.code == code
+
+
+def test_a_further_login_whose_renewal_is_due_is_not_moved(account: Account) -> None:
+    _with_key(account)
+    rid = account.own("seat@example.com", PROGRAM, **_login(expires_in=60))
+    with pytest.raises(PlatformError) as refused:
+        orgsubs.transfer(account, _one_args(account, rid), None)  # type: ignore[arg-type]
+    assert (refused.value.fields["reason"], account.hub.jobs) == ("renewal_due", {})
 
 
 def test_a_refused_move_of_one_subscription_says_why(account: Account, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -1,9 +1,9 @@
 """Claude subscriptions in the hub fake as `agent_hub.subscriptions.routes` and `store` run them (ADR-090, 03-api.md
 section 4.8):
 
-- the primary record of a user is the `claude_subscription` row of `HubFake.credentials`; further records live in
-  `records` by ID with their reading (`readings`, by ID; the primary one's under the user's ID);
-- `GET /v1/me/subscriptions`: the caller's records, newest first, with their readings, and `shared` as it is (ADR-703);
+- the primary record of a user is the row of `HubFake.credentials`, one of each program; further records of both live
+  in `records` by ID with their reading (`readings`, by ID; the primary one's under the user's ID);
+- `GET /v1/me/subscriptions`: the caller's records of the first program, newest first, with their readings, and `shared` as it is (ADR-703);
 - `GET /v1/subscriptions/{id}`: an own record, else `404`;
 - `PUT /v1/subscriptions/{id}`: an own further record (the primary one is `403 forbidden`) signed by the caller under
   the current `CK` epoch (`409 epoch_stale`), at the stored version (`409 version_conflict`);
@@ -35,6 +35,8 @@ from agent_runner.crypto.errors import CryptoError
 from ..hubfake import HubFake, Json, Request, now_ms_text
 
 KIND = "claude_subscription"
+PROGRAM_KIND = "openai_subscription"
+KINDS = (KIND, PROGRAM_KIND)
 
 
 @dataclass
@@ -132,17 +134,18 @@ def add(hub: HubFake, owner: str, record: Json, reading: Json | None = None) -> 
     return str(header["id"])
 
 
-def list_rows(hub: HubFake, user: str) -> list[Json]:
-    """The caller's records as `GET /v1/me/subscriptions` lists them, in the hub's order (`owner_records`: newest
+def list_rows(hub: HubFake, user: str, kinds: tuple[str, ...] = (KIND,)) -> list[Json]:
+    """The caller's records of `kinds` as `GET /v1/me/subscriptions` lists those of the first program, in the hub's order (`owner_records`: newest
     change first, then the ID descending): the fake knows no time of a change, so every record of one answer has the
     same `updated_at` and the IDs decide."""
     found = state_of(hub)
     listed = []
-    primary = hub.credentials.get((user, KIND))
-    if primary is not None:
-        listed.append((primary["record"], True, found.readings.get(user)))
+    for kind in kinds:
+        primary = hub.credentials.get((user, kind))
+        if primary is not None:
+            listed.append((primary["record"], True, found.readings.get(user)))
     for record_id, row in found.records.items():
-        if row["owner_id"] == user:
+        if row["owner_id"] == user and row["record"]["header"]["kind"] in kinds:
             listed.append((row["record"], False, found.readings.get(record_id)))
     listed.sort(key=lambda item: str(item[0]["header"]["id"]), reverse=True)
     changed = now_ms_text()
@@ -171,7 +174,7 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
         return list_rows(hub, user)
 
     def own(user: str, record_id: str) -> Json | None:
-        return next((row for row in rows(user) if row["id"] == record_id), None)
+        return next((row for row in list_rows(hub, user, KINDS) if row["id"] == record_id), None)
 
     def listing(request: Request, body: Any) -> tuple[int, Any]:
         if found.raw_list is not None:
@@ -206,7 +209,7 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
             checked = verify_credential(record, key)
         except CryptoError:
             return 400, {"error": "signature_invalid"}
-        if (checked["owner"], checked["kind"], checked["id"]) != (user.id, KIND, record_id):
+        if (checked["owner"], checked["id"]) != (user.id, record_id) or checked["kind"] not in KINDS:
             return 400, {"error": "header_invalid"}
         if checked["epoch"] != user.cred_epoch:
             return 409, {"error": "epoch_stale"}
@@ -229,7 +232,7 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
         if row is None:
             return 404, {"error": "not_found"}
         if row["primary"]:
-            hub.credentials.pop((user, KIND))
+            hub.credentials.pop((user, row["record"]["header"]["kind"]))
         else:
             del found.records[record_id]
         return 200, {}

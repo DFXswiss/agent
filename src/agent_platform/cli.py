@@ -379,6 +379,8 @@ def cmd_set_program_subscription(account: Account, args: argparse.Namespace, con
     try:
         stored = put_record(account, "openai_subscription", body, plain=lambda: named)
     except PlatformError as error:
+        if error.fields.get("hub_error") == claude.DUPLICATE:
+            raise PlatformError(claude.DUPLICATE) from None
         if ref is None or error.fields.get("hub_error") != "params_invalid":
             raise
         stored = put_record(account, "openai_subscription", body)
