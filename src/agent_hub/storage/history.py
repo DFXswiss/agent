@@ -1367,9 +1367,10 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         "prompt_steps_by_time": ("seeded", "one row of the migration; restore replaces the seeded row"),
         "org_member_span_fill": (
             "cursor",
-            "one row, the cursor of the one-time fill of the membership spans, written by the job's first pass and"
-            " moved by the fill (orgs.fill_member_spans); no row: the fill has not started; not exported, so a restore"
-            " starts without a row and the hub's first start fills again",
+            "one row, the cursor of the one-time fill of the membership spans, seeded as done on a hub without an org"
+            " (20261227003000_org_member_span_fill_seed), else written by the job's first pass and moved by the fill"
+            " (orgs.fill_member_spans); no row: the fill has not started; not exported, so a restore keeps the seeded"
+            " row",
         ),
         "subscription_step_fill": (
             "cursor",

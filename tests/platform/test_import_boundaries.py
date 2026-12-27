@@ -230,11 +230,16 @@ def test_the_guests_cryptography_is_imported_only_when_a_boot_key_is_made() -> N
     # the guest's part of a handed-over operation (ADR-538 section 4b) seals to the named executor and opens with the
     # boot key in the control process too: `handover` calls the key's method and the module's primitives, and only the
     # control route of the hand-over imports `handover` - a module of `control_routes` as well
+    # the session VM's own link to the hub (ML-06 second part) makes its Ed25519 key in the control process too:
+    # `hublink` calls `bootkey.ed25519_key`, and only the control route of the link imports `hublink`
     assert importers_of("agent_guest.bootkey", "agent_guest.bootkey.create") == {
         "agent_guest.control",
         "agent_guest.relay_grant",
         "agent_guest.handover",
+        "agent_guest.hublink",
     }
+    assert importers_of("agent_guest.hublink") == {"agent_guest.control_routes.hub_link"}
+    assert importers_of("agent_guest.control_routes.hub_link") == set()
     assert importers_of("agent_guest.relay_grant", "agent_guest.relay_grant.open_grant") == {
         "agent_guest.control_routes.credential"
     }
