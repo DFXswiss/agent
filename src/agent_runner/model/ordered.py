@@ -15,7 +15,7 @@ This is the only way a session of this device gets a model access:
   the hub's `until` and `dfx_choice` (`_waits`, `model.pauses`; `model.session_request` keeps its first prompt
   back). It never waits (below); `resolve(env, desired)` is the same for a start, which may wait in its own task.
 - `provide(env, desired, order)` - the runner's own check of the ordered access (ADR-090 section 3):
-  * `own`: the owner's record of that kind opens on this device (`access.owner_status`); for a session of the second
+  * `own`: the owner's record of that kind opens on this device (`access.owner_opened`); for a session of the second
     agent program the record of its family, `openai_api_key` or `openai_subscription` (`_program_own`, owner decision
     of 2026-12-14: the same direct path as the first program where the VM does not take the relay form; its
     organization's subscription, `shared`, opened with the organization's key on this device like the organization's
@@ -509,7 +509,8 @@ async def _resolved(env: Any, desired: Desired, order: Order, found: Resolved) -
     await access.remember(
         env, desired.session_id, found.label, found.key, (desired.bound_family, desired.bound_model_id), program=program
     )
-    await served.keep(env, desired.session_id, desired.owner_id, order, found.stamp, program=program)
+    if found.stamp.grant is not None:
+        await served.note_order(env, desired.session_id, desired.owner_id, order, program=program)
     if found.wait is not None:
         await _waits(env, desired, found, found.wait)
     return found
