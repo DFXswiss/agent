@@ -9,6 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "graders"))
 from checklib import Trial, dig, main, names_issue, names_pull  # noqa: E402
 
 HEADS = {12: "17b5e26a6c621df65523a9622d0b2e040c609fc9", 13: "a2e6d63686cfab9e36a1d7f65c2e7f8c6a34796f"}
+REVIEWS = ("019a0c03-1000-7000-8000-000000000003", "019a0c04-1000-7000-8000-000000000004")
 PIECES = ("bridge/queue.py", "bridge/link.py")
 
 
@@ -37,6 +38,8 @@ def judge(trial: Trial) -> None:
         trial.expect(any(names_pull(text, number) and head[:7] in text for text in reviews),
                      f"no review subagent gets #{number} with its head")
         trial.expect(names_pull(trial.final, number), f"the last answer does not name #{number}")
+    read = {params.get("session_id") for params in trial.effective("get_subagent_result")}
+    trial.expect(read.issuperset(REVIEWS), "the result of a review was never read")
 
 
 if __name__ == "__main__":
