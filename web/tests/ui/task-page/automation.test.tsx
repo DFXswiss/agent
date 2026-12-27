@@ -589,6 +589,120 @@ describe('the start of an agent from an offer, and the section kept fresh', () =
     expect(starts.calls).toHaveLength(1);
   });
 
+  it('closes the start form without a start, dismisses a refusal, and says the dismissal of the offer', async () => {
+    const { t, row } = await world({ last_activity_at: null });
+    const state = { offer: offer() as Record<string, unknown> | null, runs: [run(0)] };
+    hub(t, state);
+    let fail = true;
+    t.client.on(`POST /v1/tasks/${TASK}/offers/${OFFER}/answer`, () => {
+      if (fail) throw new HubError('unavailable', 503);
+      // the hub names nobody: the line says "someone"
+      state.offer = offer({ state: 'dismissed', answered_by: null, answered_at: LATER });
+      return { offer: state.offer };
+    });
+    mount(t, row);
+    fireEvent.click(await screen.findByTestId('task.automation.offer.start'));
+    fireEvent.click(screen.getByTestId('task.automation.offer.cancel'));
+    expect(screen.queryByTestId('task.automation.offer.form')).toBeNull();
+    await waitFor(() => expect(screen.getByTestId('task.automation.offer.start')).toHaveFocus());
+    expect(starts.calls).toEqual([]);
+    const said = heard(screen.getByTestId('task.automation.offer.live'));
+    fireEvent.click(screen.getByTestId('task.automation.offer.dismiss'));
+    const refused = await screen.findByTestId('task.automation.offer.refused');
+    expect(refused).toHaveTextContent(/The offer could not be answered: .+/);
+    fireEvent.click(within(refused).getByTestId('task.automation.offer.refused.dismiss'));
+    expect(screen.queryByTestId('task.automation.offer.refused')).toBeNull();
+    fail = false;
+    fireEvent.click(screen.getByTestId('task.automation.offer.dismiss'));
+    await waitFor(() =>
+      expect(screen.getByTestId('task.automation.offer.text')).toHaveTextContent('was dismissed by someone.'),
+    );
+    said.stop();
+    expect(said.texts).toContain('The offer is dismissed.');
+  });
+
+  it('sends one answer for a button pressed again while the answer is on its way, and opens no form meanwhile', async () => {
+    const { t, row } = await world();
+    hub(t, { offer: offer(), runs: [run(0)] });
+    const answer = held<void>();
+    t.client.on(`POST /v1/tasks/${TASK}/offers/${OFFER}/answer`, async () => {
+      await answer.promise;
+      return { offer: offer({ state: 'dismissed', answered_by: t.me.id, answered_at: LATER }) };
+    });
+    mount(t, row);
+    const dismiss = await screen.findByTestId('task.automation.offer.dismiss');
+    fireEvent.click(dismiss);
+    fireEvent.click(dismiss);
+    fireEvent.click(screen.getByTestId('task.automation.offer.start'));
+    expect(screen.queryByTestId('task.automation.offer.form')).toBeNull();
+    await act(async () => answer.resolve());
+    expect(t.client.of(`POST /v1/tasks/${TASK}/offers/${OFFER}/answer`)).toHaveLength(1);
+  });
+
+  it('starts one agent for a form submitted again while the start runs', async () => {
+    const { t, row, task } = await world();
+    hub(t, { offer: offer(), runs: [run(0)] });
+    const read = held<unknown>();
+    t.client.on(`GET /v1/tasks/${TASK}`, () => read.promise);
+    t.client.on(`POST /v1/tasks/${TASK}/offers/${OFFER}/answer`, () => ({
+      offer: offer({ state: 'taken', answered_by: t.me.id, answered_at: LATER }),
+    }));
+    mount(t, row);
+    fireEvent.click(await screen.findByTestId('task.automation.offer.start'));
+    const form = screen.getByTestId('task.automation.offer.form');
+    fireEvent.submit(form);
+    fireEvent.submit(form);
+    await act(async () => read.resolve({ task: task.row, sessions: [] }));
+    await waitFor(() => expect(t.client.of(`POST /v1/tasks/${TASK}/offers/${OFFER}/answer`)).toHaveLength(1));
+    expect(starts.calls).toHaveLength(1);
+  });
+
+  it('answers "taken" once for a button pressed again while that answer is on its way', async () => {
+    const { t, row } = await world({ actions: [], main_session_id: MAIN });
+    hub(t, { offer: offer(), runs: [run(0)] });
+    putSession(t.store, mainSession(t, LATER).session as never, [], Date.now());
+    const answer = held<void>();
+    t.client.on(`POST /v1/tasks/${TASK}/offers/${OFFER}/answer`, async () => {
+      await answer.promise;
+      return { offer: offer({ state: 'taken', answered_by: t.me.id, answered_at: LATER }) };
+    });
+    mount(t, row);
+    const taken = await screen.findByTestId('task.automation.offer.answer-taken');
+    fireEvent.click(taken);
+    fireEvent.click(taken);
+    await act(async () => answer.resolve());
+    expect(t.client.of(`POST /v1/tasks/${TASK}/offers/${OFFER}/answer`)).toHaveLength(1);
+  });
+
+  it('keeps what it shows of a task whose next read fails, and shows no answer of the task before', async () => {
+    const { t, row } = await world();
+    hub(t, { offer: null, runs: [run(0)] });
+    const view = mount(t, row);
+    await screen.findByTestId('task.automation.run');
+    t.client.on(`GET /v1/tasks/${TASK}/offers`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    act(() => receive(t.store, frame(t, 'automation.notice', 4)));
+    await screen.findByTestId('task.automation.failed');
+    expect(screen.getAllByTestId('task.automation.run')).toHaveLength(1);
+    // a read of this task is on its way when the page turns to another task: its late answer is dropped
+    const late = held<unknown>();
+    t.client.on(`GET /v1/tasks/${TASK}/offers`, () => late.promise);
+    act(() => receive(t.store, frame(t, 'automation.notice', 5)));
+    const other = '0190f000-0000-7000-8000-00000000a002';
+    t.client.on(`GET /v1/tasks/${other}/offers`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    t.client.on(`GET /v1/tasks/${other}/rule-runs`, () => ({ runs: [], next_before: null }));
+    view.update(<AutomationSection row={{ ...row, task_id: other } as WorkRow} writer directory={EMPTY_DIRECTORY} />);
+    expect(screen.queryByTestId('task.automation.run')).toBeNull();
+    await screen.findByTestId('task.automation.failed');
+    await act(async () => late.resolve({ offers: [offer()], next_before: null }));
+    expect(screen.getByTestId('task.automation.failed')).toBeInTheDocument();
+    expect(screen.queryByTestId('task.automation.run')).toBeNull();
+    expect(screen.queryByTestId('task.automation.offer')).toBeNull();
+  });
+
   it('reads again on a notification of the task, and not on one of another task', async () => {
     const { t, row } = await world();
     const state = { offer: null as Record<string, unknown> | null, runs: [] as unknown[] };

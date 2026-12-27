@@ -130,6 +130,34 @@ describe('a list that brings rows while scrolling', () => {
     expect(onLoadMore).toHaveBeenCalledTimes(1);
   });
 
+  it('sends the focus that waits at the end to the first row of the last page, also after a failed read', () => {
+    vi.stubGlobal('IntersectionObserver', undefined);
+    const paging = { hasMore: true, onLoadMore: vi.fn(), loading: false };
+    const list = render(view({ items: make(4), ...paging, failed: true }));
+    fireEvent.click(screen.getByTestId('list.retry'));
+    list.rerender(view({ items: make(4), ...paging, loading: true }));
+    // the focus stays at the row the page follows; the next Tab reaches the end and waits there
+    expect(document.activeElement).toHaveAttribute('data-key', 'r3');
+    act(() => screen.getByTestId('list.older').focus());
+    expect(screen.getByTestId('list.older')).toHaveFocus();
+    // the last page: nothing more can be read, and the end goes once the focus went on
+    list.rerender(view({ items: make(6), ...paging, hasMore: false }));
+    expect(shown()).toEqual(span(0, 6));
+    expect(document.activeElement).toHaveAttribute('data-key', 'r4');
+    expect(screen.queryByTestId('list.older')).toBeNull();
+  });
+
+  it('sends the focus to the last row when the last page brings none', () => {
+    vi.stubGlobal('IntersectionObserver', undefined);
+    const paging = { hasMore: true, onLoadMore: vi.fn(), loading: false };
+    const list = render(view({ items: make(4), ...paging }));
+    act(() => screen.getByTestId('list.older').focus());
+    list.rerender(view({ items: make(4), ...paging, loading: true }));
+    list.rerender(view({ items: make(4), ...paging, hasMore: false }));
+    expect(document.activeElement).toHaveAttribute('data-key', 'r3');
+    expect(screen.queryByTestId('list.older')).toBeNull();
+  });
+
   it('reads on below the empty state, and works by keyboard without an observer', () => {
     vi.stubGlobal('IntersectionObserver', undefined);
     const onLoadMore = vi.fn();

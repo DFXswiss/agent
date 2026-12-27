@@ -151,6 +151,7 @@ class TestNames:
         [
             lambda w: w.create("golden", "/t.yaml"),
             lambda w: w.stop("golden"),
+            lambda w: w.halt("golden"),
             lambda w: w.delete("golden"),
             lambda w: w.rename("wp-test-a", "golden"),
             lambda w: w.rename("golden", "wp-test-a"),
@@ -234,6 +235,12 @@ class TestOperations:
         assert fake_limactl.instances["wp-test-a"]["status"] == "Stopped"
         with pytest.raises(LimaNotFound):
             wrapper.stop("wp-test-b")
+
+    def test_halt_ends_an_instance_by_force_and_keeps_it(self, fake_limactl: FakeLimactl) -> None:
+        fake_limactl.add("wp-test-a", "Running")
+        Lima(fake_limactl, prefix=PREFIX).halt("wp-test-a")
+        assert fake_limactl.calls[-1][0] == ["stop", "-f", "wp-test-a"]
+        assert fake_limactl.instances["wp-test-a"]["status"] == "Stopped"
 
     def test_delete_reports_missing_instances(self, fake_limactl: FakeLimactl) -> None:
         fake_limactl.add("wp-test-a")

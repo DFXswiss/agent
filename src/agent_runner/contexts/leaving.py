@@ -23,12 +23,13 @@ async def holds(context: Any, session: LocalSession, *, fresh: bool) -> str | No
     is older than its work - a new one is taken in any case. One that failed and waits for its next try
     (`Checkpointer`, backoff) is not tried earlier for a move: the hub asks again and again, and each try would count
     towards the last one (`checkpoint.MAX_ATTEMPTS`), after which the session's newest work is in no checkpoint; it
-    answers `checkpoint_due`. Without an enrolled device nothing holds."""
+    answers `checkpoint_due`, also with `fresh`. Without an enrolled device nothing holds."""
     env = contexts_for(context)
     if env is None:
         return None
     async with env.sessions.transaction() as conn:
-        if fresh:
+        waits = await store.postponed(conn, session.id, env.now())
+        if fresh and not waits:  # a new request would end the backoff of the one that waits (`store.mark_due`)
             await store.mark_due(
                 conn,
                 session_id=session.id,
@@ -37,9 +38,8 @@ async def holds(context: Any, session: LocalSession, *, fresh: bool) -> str | No
                 wg_id=session.wg_id,
                 at=env.now(),
             )
-        due = await store.current(conn, session.id)
-        waits = due is not None and await store.postponed(conn, session.id, env.now())
-    if due is not None and not waits:
+        due = None if waits else await store.current(conn, session.id)
+    if due is not None:
         await Checkpointer(env).take(due)
     return await kept(context, session)
 

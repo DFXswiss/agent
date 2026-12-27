@@ -37,9 +37,14 @@
       "enum": ["general", "fable"]
     },
     "cursor": {
-      "description": "SUB-COURSE-PAGED (ADR-2469): only with the course, the next page of it, `history_page.next` of the answer before (with the same span, `variant` and `names`); without it the first page.",
+      "description": "sent by older clients, accepted and ignored: every answer holds the whole course (SUB-SUMMARY-ORDER). An earlier hub sent the course in pages and read by it the next one (SUB-COURSE-PAGED, ADR-2469).",
       "type": "string",
       "pattern": "^[A-Za-z0-9_-]{22}\\.(0|[1-9][0-9]{0,6})$"
+    },
+    "order": {
+      "description": "SUB-SUMMARY-ORDER: the `order.id` of the answer before, sent with the same other parameters: the figures once they are made, else the order again. The hub starts a new order from the other parameters for one it does not keep: of another user, from before a restart, one whose answer was made more than 60 seconds ago or is not among the 64 newest, or the oldest of more than eight orders of the user that have not begun.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{22}$"
     }
   },
   "additionalProperties": false

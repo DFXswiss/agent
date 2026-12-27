@@ -50,6 +50,13 @@ type Status =
       readonly old: string | null;
     };
 
+const LOADING: Status = { kind: 'loading' };
+/** A status with the query it is of. */
+interface Held {
+  readonly of: string;
+  readonly status: Status;
+}
+
 const rowKey = (entry: Entry) => `${entry.repo} ${entry.list} ${entry.entry}`;
 
 /** The rows of a further page after the ones shown; a row that moved between two pages stands once. */
@@ -68,6 +75,9 @@ const STATE_TONE: Readonly<Record<Entry['state'], Tone>> = {
 function EntryLine({ item }: RowProps<Item>) {
   const { t } = useI18n();
   const result = useResult()(item);
+  // the result stands beside the reason, unless the reason says it already or there is none
+  const known = item.reason !== 'never' && item.reason !== 'unreadable';
+  const said = item.list === TESTS && item.reason === 'failed';
   const time = (key: string, at: string | null, expires = false) =>
     at !== null && (
       <span className="inline-flex min-w-0 flex-wrap items-center gap-x-1">
@@ -82,9 +92,8 @@ function EntryLine({ item }: RowProps<Item>) {
       </div>
       <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 text-sm text-gray-700">
         <StateLabel label={t(`github-owner.entry.${item.state}`)} tone={STATE_TONE[item.state]} code={item.state} />
-        {item.reason === null ? (
-          <span>{result.text}</span>
-        ) : (
+        {known && !said && <span data-testid="github-owner.entry.result">{result.text}</span>}
+        {item.reason !== null && (
           <span data-testid="github-owner.entry.reason">
             {t(`github-owner.reason.${wordOf(item.reason, item.list)}`)}
           </span>
@@ -102,12 +111,14 @@ function EntryLine({ item }: RowProps<Item>) {
 }
 
 /** The rows in the first of `orgs` that maintains a repository of `owner`, page by page until `enough` of them are
- *  read, null when none does. */
+ *  read, null when none does. When a page after the `depth` rows already shown cannot be read, what was read before it
+ *  still counts and `failed` says it; a page of those rows fails the whole read. */
 async function read(
   context: TasksContext,
   orgs: readonly string[],
   owner: string,
   query: EntryQuery,
+  depth: number,
   enough: (rows: number) => boolean,
 ) {
   for (const org of orgs) {
@@ -115,10 +126,15 @@ async function read(
       let page = await loadEntries(context, org, owner, query);
       let { entries } = page;
       while (page.next !== null && !enough(entries.length)) {
-        page = await loadEntries(context, org, owner, { ...query, after: page.next });
+        try {
+          page = await loadEntries(context, org, owner, { ...query, after: page.next });
+        } catch (error) {
+          if (entries.length < depth) throw error;
+          return { org, page, entries, failed: true };
+        }
         entries = append(entries, page.entries);
       }
-      return { org, page, entries };
+      return { org, page, entries, failed: false };
     } catch (error) {
       if (sendErrorCode(error) !== 'not_found') throw error;
     }
@@ -133,7 +149,7 @@ async function read(
 function useEntries(owner: string, orgs: string | null, query: EntryQuery) {
   const { app } = useAppEnv();
   const changes = useAnyChange(orgs);
-  const [status, setStatus] = useState<Status>({ kind: 'loading' });
+  const [held, setHeld] = useState<Held>({ of: '', status: LOADING });
   const [turn, setTurn] = useState(0);
   /** The read under way: the query it is of (null: none), whether one more has to follow it, and whether the reader
    *  asked for a further page meanwhile. */
@@ -142,6 +158,9 @@ function useEntries(owner: string, orgs: string | null, query: EntryQuery) {
   const shown = useRef({ of: '', rows: 0 });
   const { list, repo, branch, state } = query;
   const of = JSON.stringify([owner, orgs, list, repo, branch, state]);
+  // rows of another filter are none of this one: until its own are there, the page reads
+  const status = held.of === of ? held.status : LOADING;
+  const setStatus = useCallback((next: Status) => setHeld({ of, status: next }), [of]);
 
   /** Takes the lane for a read; `current` says whether it still is the newest one, `end` gives the lane back. */
   const enter = useCallback(() => {
@@ -156,6 +175,14 @@ function useEntries(owner: string, orgs: string | null, query: EntryQuery) {
       },
     };
   }, [of]);
+
+  // a page that was left asks for nothing more
+  useEffect(
+    () => () => {
+      lane.current = { generation: lane.current.generation + 1, of: null, again: false, more: false };
+    },
+    [],
+  );
 
   useEffect(() => {
     if (orgs === null) return;
@@ -172,33 +199,32 @@ function useEntries(owner: string, orgs: string | null, query: EntryQuery) {
       lane.current.more = false;
       return !more;
     };
-    read(app.tasks, orgs === '' ? [] : orgs.split(' '), owner, { list, repo, branch, state }, enough).then(
+    read(app.tasks, orgs === '' ? [] : orgs.split(' '), owner, { list, repo, branch, state }, depth, enough).then(
       (found) => {
         if (!current()) return;
         shown.current = { of, rows: found?.entries.length ?? 0 };
         setStatus(
-          found === null
-            ? { kind: 'none', repo: repo ?? '' }
-            : { kind: 'ready', ...found, more: false, failed: false, old: null },
+          found === null ? { kind: 'none', repo: repo ?? '' } : { kind: 'ready', ...found, more: false, old: null },
         );
         end();
       },
       (error: unknown) => {
         if (!current()) return;
         const code = sendErrorCode(error);
-        const kept = shown.current.of === of;
-        setStatus((last) =>
-          kept && last.kind === 'ready' ? { ...last, more: false, old: code } : { kind: 'error', code },
-        );
+        setHeld((last) => ({
+          of,
+          status:
+            last.of === of && last.status.kind === 'ready'
+              ? { ...last.status, more: false, old: code }
+              : { kind: 'error', code },
+        }));
         end();
       },
     );
-  }, [app, owner, orgs, list, repo, branch, state, of, changes, turn, enter]);
+  }, [app, owner, orgs, list, repo, branch, state, of, changes, turn, enter, setStatus]);
 
   const loadMore = useCallback(() => {
     if (status.kind !== 'ready' || status.more || status.page.next === null) return;
-    // until the rows of a new filter are there, the ones shown and their cursor are of the old one
-    if (shown.current.of !== of) return;
     setStatus({ ...status, more: true, failed: false });
     if (lane.current.of !== null) {
       lane.current.more = true;
@@ -221,10 +247,15 @@ function useEntries(owner: string, orgs: string | null, query: EntryQuery) {
         end();
       },
     );
-  }, [app, owner, list, repo, branch, state, of, status, enter]);
+  }, [app, owner, list, repo, branch, state, of, status, enter, setStatus]);
   const retry = useCallback(() => setTurn((value) => value + 1), []);
-  return { status, loadMore, retry };
+  // the repositories to choose from stay while the rows of another filter are read
+  const repos = held.status.kind === 'ready' ? held.status.page.repos : undefined;
+  return { status, repos, loadMore, retry };
 }
+
+/** Whether a repository keeps none of the lists asked for: a fact, not a read that is still to come. */
+const keepsNone = (files: readonly ListFile[]) => files.every((file) => file.state === 'none');
 
 /** How many rows match while not every one is loaded, and which repositories have no list or none that is up to date. */
 function Intro({ page }: { readonly page: EntryPage }) {
@@ -238,7 +269,8 @@ function Intro({ page }: { readonly page: EntryPage }) {
   // a repository has no data only while the hub holds no row of any list asked for; with rows of one of them, a list
   // that is not up to date makes it old, and one it does not keep changes nothing
   const absent = (files: readonly ListFile[]) => files.every((file) => file.counts === null);
-  const unread = names(absent);
+  const none = names(keepsNone);
+  const unread = names((files) => absent(files) && !keepsNone(files));
   const stale = names(
     (files, old) => !absent(files) && (old || files.some((file) => file.state !== 'current' && file.state !== 'none')),
   );
@@ -250,6 +282,7 @@ function Intro({ page }: { readonly page: EntryPage }) {
           {count('github-owner.entries.total', page.total, true).replace('{branch}', page.branch)}
         </p>
       )}
+      {none !== '' && <p data-testid="github-owner.entries.none">{t('github-owner.entries.none', { repos: none })}</p>}
       {unread !== '' && (
         <p data-testid="github-owner.entries.unread">{t('github-owner.entries.unread', { repos: unread })}</p>
       )}
@@ -264,26 +297,31 @@ const orUndefined = (value: string): string | undefined => (value === '' ? undef
 
 function Entries({ page }: { readonly page: ListName | 'ignored' }) {
   const { owner = '' } = useParams();
-  const { t, error } = useI18n();
-  const [repo] = useQueryParam('repo');
-  const [state] = useQueryParam('state');
-  const [branch] = useQueryParam('branch');
   const [wanted] = useQueryParam('org');
   const known = useOrgs();
   // the organization the figure is of comes with its link; an address without one, or with another, asks each
   const orgs = known !== null && known.split(' ').includes(wanted) ? wanted : known;
-  const { status, loadMore, retry } = useEntries(owner, orgs, {
+  return <Rows key={JSON.stringify([owner, orgs])} owner={owner} orgs={orgs} page={page} />;
+}
+
+/** The page of one owner in one set of organizations, with a state of its own (as the overview's `Visit`). */
+function Rows(props: { owner: string; orgs: string | null; page: ListName | 'ignored' }) {
+  const { owner, orgs, page } = props;
+  const { t, error } = useI18n();
+  const [repo] = useQueryParam('repo');
+  const [state] = useQueryParam('state');
+  const [branch] = useQueryParam('branch');
+  const { status, repos, loadMore, retry } = useEntries(owner, orgs, {
     list: page === 'ignored' ? undefined : page,
     repo: orUndefined(repo),
     branch: orUndefined(branch),
     state: page === 'ignored' ? 'ignored' : orUndefined(state),
   });
   const ready = status.kind === 'ready' ? status : null;
-  const repos = ready?.page.repos;
   const filters = useMemo<FilterDef[]>(() => {
     const names = (repos ?? []).map((item) => bareName(item.repo));
     // the repository of the address stays a choice of the filter while the hub names none
-    if (repo !== '' && repos === undefined) names.push(repo);
+    if (repo !== '' && !names.some((name) => name.toLowerCase() === repo.toLowerCase())) names.push(repo);
     return [
       {
         key: 'repo',
@@ -370,9 +408,11 @@ function Entries({ page }: { readonly page: ListName | 'ignored' }) {
             {t(
               ready === null
                 ? 'github-owner.entries.loading'
-                : ready.page.total === null
-                  ? 'github-owner.ignored.unknown'
-                  : 'github-owner.entries.empty',
+                : ready.page.total !== null
+                  ? 'github-owner.entries.empty'
+                  : ready.page.repos.every((item) => keepsNone(Object.values(item.lists)))
+                    ? 'github-owner.entries.no-list'
+                    : 'github-owner.ignored.unknown',
             )}
           </p>
         )

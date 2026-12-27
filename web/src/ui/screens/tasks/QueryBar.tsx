@@ -18,6 +18,7 @@ import { Names } from '../../../core/query/plan';
 import type { QueryProblem } from '../../../core/query/search';
 import { sendErrorCode } from '../../../core/tasks/send';
 import { useStore } from '../../hooks/useStore';
+import { Info, InfoRow } from '../../calm/Info';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
 import { Picker } from '../../lists/Picker';
@@ -118,12 +119,17 @@ export function QueryBar({
   };
   return (
     <section className="flex min-w-0 flex-col gap-2" aria-labelledby={`${id}-label`} data-testid="query">
-      <label id={`${id}-label`} htmlFor={`${id}-input`} className="text-sm font-medium">
-        {t('query.label')}
-      </label>
-      <p id={`${id}-help`} className="text-xs text-gray-700">
-        {t('query.help')}
-      </p>
+      <InfoRow
+        info={
+          <Info topic={t('query.label')} testId="query.info">
+            {t('query.help')}
+          </Info>
+        }
+      >
+        <label id={`${id}-label`} htmlFor={`${id}-input`} className="text-sm font-medium">
+          {t('query.label')}
+        </label>
+      </InfoRow>
       <form
         // the options float below the form: below the field and its buttons on a phone, never over "Apply query"
         className="relative flex min-w-0 flex-wrap items-center gap-2"
@@ -156,7 +162,7 @@ export function QueryBar({
             placeholder={t('query.placeholder')}
             spellCheck={false}
             autoComplete="off"
-            aria-describedby={`${id}-help${problemText === null ? '' : ` ${id}-problem`}`}
+            aria-describedby={problemText === null ? undefined : `${id}-problem`}
             aria-invalid={problemText !== null}
             onChange={(event) => {
               setDraft(event.target.value);

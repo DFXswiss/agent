@@ -839,7 +839,6 @@ export function OverviewScreen() {
       {writable.length > 0 ? (
         <Disclosure summary={t('tasks.analysis')} inline testId="tasks.org-analysis">
           <div className="flex min-w-0 flex-col items-start gap-2">
-            <p className="text-sm text-gray-700">{t('analysis.intro')}</p>
             <AnalysisButton
               org={org}
               scope="org"

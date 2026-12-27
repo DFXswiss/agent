@@ -53,6 +53,8 @@ export interface OverviewProps {
   readonly allTo?: string;
   /** The filters chosen on this page, taken along to the sub-page (by the keys of its address; null or '': none). */
   readonly filters?: AddressChanges;
+  /** What the link to the sub-page carries in the history entry (`location.state`), for example where it was shown. */
+  readonly allState?: unknown;
   readonly remainder?: Remainder;
   /** The figures side by side in one wrapping row, each as wide as it is, instead of the grid of the summary: for a
    *  figure that stands beside the controls of its chart (the start page of net free, ADR-1189). */
@@ -125,6 +127,7 @@ export function Overview(props: OverviewProps) {
             <Link
               className={LINK}
               to={addressWith(allTo, props.filters ?? {})}
+              state={props.allState}
               data-testid={`${testId}.show-all`}
               {...(total !== null && { 'data-total': total })}
             >

@@ -2742,6 +2742,33 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": [],
     },
+    "org.unique_name": {
+        "properties": {
+            "before": [
+                {
+                    "type": "string",
+                    "pattern": "^[a-z0-9][a-z0-9-]{0,38}[a-z0-9]$",
+                    "not": {
+                        "type": "string",
+                        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+                    },
+                },
+                {"type": "null"},
+            ],
+            "after": [
+                {
+                    "type": "string",
+                    "pattern": "^[a-z0-9][a-z0-9-]{0,38}[a-z0-9]$",
+                    "not": {
+                        "type": "string",
+                        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+                    },
+                },
+                {"type": "null"},
+            ],
+        },
+        "required": ["before", "after"],
+    },
     "outbox.rejected": {
         "properties": {
             "origin_seq": [{"type": "integer", "minimum": 1, "maximum": 9007199254740991}],
@@ -2772,6 +2799,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "orchestrator_claim",
                         "relay_key",
                         "central_channel",
+                        "run_usage",
                     ],
                 }
             ],
@@ -3485,6 +3513,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.me": {"properties": {}, "required": []},
     "read.me.mailboxes": {"properties": {}, "required": []},
     "read.me.model_credentials": {"properties": {}, "required": []},
+    "read.me.open_steps": {"properties": {}, "required": []},
     "read.me.orchestration": {"properties": {}, "required": []},
     "read.me.orchestrator": {"properties": {}, "required": []},
     "read.me.personal_rules": {"properties": {}, "required": []},

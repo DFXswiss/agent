@@ -1,4 +1,5 @@
-"""The wake of an idle main session for a subagent or an operation it waits for (05-runner.md section 9).
+"""The wake of an idle main session for a subagent, an operation or a person's open step it waits for (05-runner.md
+section 9).
 
 A ping reaches a session only with the answer of its next hook (`agent_guest.pings`); an idle session never makes one,
 so a session that waits for a subagent's turn or a pending operation had to keep asking. Instead a main session
@@ -6,15 +7,17 @@ so a session that waits for a subagent's turn or a pending operation had to keep
 hands it a prompt when the thing it waits for is done:
 
 1. **Candidates** (`_CANDIDATES`): the stored `subagent.finished` and `operation.finished` pings themselves
-   (`runner.ping`) that are not delivered (a session that was working when one came sees it with its next tool call
-   and needs no wake), younger than `WINDOW_S`, of a main session (depth 0; a subagent keeps waiting with
-   `wait_seconds`) that is `idle` or `suspended`. Never a ping stored with `wake` false (`runner.ping.wake`, runner
-   migration `20261210102738_wait_wake`: the end of a child whose VM moved, `FinishedPing.wake` - the ping of its last
-   turn told the parent of that turn already), one of an operation of the class `ask` (`ASK`: the person's answer
-   comes as a prompt anyway), one whose wake the guest accepted, or one of an operation a working mode's driver
-   requested and wakes for itself (`modes.drivers.wake`, `_driven`). Nor one the hub's turn rules of a mode on for the
-   task leave quiet (`runner.task_mode.turns`: an operation it named quiet, a child the session stopped itself;
-   `_CANDIDATES`): in the coordinator mode the hub's next job is the session's next turn.
+   (`runner.ping`), and the `whiteboard.entry` ping of an open step the session recorded with `person.request` once the
+   person closed it (`STEP`; an entry on its whiteboard alone wakes nobody), that are not delivered (a session that was
+   working when one came sees it with its next tool call and needs no wake), younger than `WINDOW_S`, of a main session
+   (depth 0; a subagent keeps waiting with `wait_seconds`) that is `idle` or `suspended`. Never a ping stored with
+   `wake` false (`runner.ping.wake`, runner migration `20261210102738_wait_wake`: the end of a child whose VM moved,
+   `FinishedPing.wake` - the ping of its last turn told the parent of that turn already), one of an operation of the
+   class `ask` (`ASK`: the person's answer comes as a prompt anyway), one whose wake the guest accepted, or one of an
+   operation a working mode's driver requested and wakes for itself (`modes.drivers.wake`, `_driven`). Nor one the
+   hub's turn rules of a mode on for the task leave quiet (`runner.task_mode.turns`: an operation it named quiet, a
+   child the session stopped itself; `_CANDIDATES`): in the coordinator mode the hub's next job is the session's next
+   turn.
    A task whose hand-back no job of the hub continues gets no turn rules (ADR-1417 addendum "The hand-back"), so
    every such ping wakes it as for every task.
 2. **Hand over** (`hand_over`): at once by the notifiers (`expect`, after `subagent_finished.notify` and
@@ -55,9 +58,13 @@ CAUSE = "wait"
 """The cause of the wake as a prompt of the platform (`credentials.acting.continuation`, migration
 `20261210102738_wait_wake`)."""
 KIND = "session.wake"
+STEP = "whiteboard.entry"
+"""The hub's ping that also says a person closed an open step of the session (`_CANDIDATES`, ADR-2911)."""
 TEXTS = {
     SUBAGENT: "A turn of your subagent {ref} ended. Read its answer with get_subagent_result and continue.",
     OPERATION: "Operation {ref} finished. Read its result with get_operation and continue.",
+    STEP: "The open step {ref} you recorded for a person was closed. Read its task with get_task and its whiteboard"
+    " with get_whiteboard (level task) and continue with what waited for it.",
 }
 FREE = frozenset({"idle", "suspended"})
 WINDOW_S = 3600
@@ -97,6 +104,9 @@ _CANDIDATES = (
     " OR (g.kind = %(subagent)s AND m.turns->>'wake_on_stopped_child' = 'false' AND EXISTS (SELECT 1"
     " FROM runner.operation q WHERE q.session_id = g.session_id AND q.type = 'subagent.stop'"
     " AND q.params->>'session_id' = g.ref::text AND NOT q.state = ANY(%(refused)s)))))"
+    " AND (g.kind <> %(step)s OR EXISTS (SELECT 1 FROM runner.operation p WHERE p.task_id = s.task_id"
+    " AND p.session_id = g.session_id AND p.type = 'person.request'"
+    " AND p.registration->'person_request'->>'task_id' = g.ref::text))"
 )
 """The pings that may wake their session (module docstring, step 1): a ping of a wanted kind that may wake, not
 delivered, younger than `WINDOW_S`, of an idle or suspended main session, and not of an operation of the class `ask`.
@@ -105,6 +115,9 @@ ADR-1417 addendum of 2026-12-21), the end of an operation the hub named quiet (`
 `wake_on_stopped_child` false, the end of a child the session stopped itself: in the coordinator mode such a turn
 would only hold back the hub's next job (task 01a2977e, 2026-12-21 07:43Z). The ping stays and the session sees it
 with its next prompt.
+A `whiteboard.entry` ping wakes only when its reference is the task of an open step the session itself recorded
+(`person.request`): the hub names that task when the person closed it, and the entry otherwise
+(`agent_hub.notifications.rules`).
 A task whose hand-back no job of the hub continues gets no turn rules (ADR-1417 addendum "The hand-back")."""
 REFUSED = ("rejected", "denied", "duplicate", "failed", "expired")
 """Operation states that did nothing: a refused `subagent.stop` stopped no child."""
@@ -117,6 +130,7 @@ def _params(**extra: object) -> dict[str, object]:
         "window": WINDOW_S,
         "operation": OPERATION,
         "subagent": SUBAGENT,
+        "step": STEP,
         "ask": sorted(ASK),
         "refused": list(REFUSED),
         **extra,
