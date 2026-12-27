@@ -7,10 +7,13 @@ const SCENES = {
   'task-ci': {},
   capture: { info: 'tickets.capture.handling.info' },
   home: { info: 'analysis.info' },
-  'release-keys': { info: 'release.keys.info', before: click('release.keys.open') },
-  'keys-first': { info: 'release.keys.info' },
-  'keys-second': { info: 'release.keys.info' },
-  'keys-further': { info: 'release.keys.info', before: async (p) => { await click('release.keys.open')(p); await click('release.keys.further')(p); } },
+  'release-keys': { info: 'release.keys.create.info', before: click('release.keys.open') },
+  'release-keys-ready': { info: 'release.keys.details.info', before: async (p) => { await click('release.keys.open')(p); await click('release.keys.details.toggle')(p); } },
+  'release-keys-further': { info: 'release.keys.create.info', before: async (p) => { await click('release.keys.open')(p); await click('release.keys.further')(p); } },
+  'deploy-no-key': { info: 'release.keys.create.info' },
+  deploy: { info: 'deploy.count.info' },
+  // its list draws only the rows of the window, so the page is pictured as large as the window, at the symbol
+  'deploy-all-keys': { info: 'deploy.count.info', before: (p) => p.getByTestId('deploy.count.info').first().evaluate((e) => e.scrollIntoView({ block: 'start' })) },
   'session-measured': { info: 'workvm.panel.info' },
   'session-none': { info: 'workvm.panel.info' },
 };

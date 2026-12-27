@@ -27,6 +27,7 @@ import { servedHold } from '@tests/core/urgency/served';
 import { mixedChecks, pointsWith, treeAnswer } from '@tests/core/merges/tree-answers';
 import { company, COMPANY, own, OWN, sealed, world as identityWorld } from '@tests/core/github/identity-hub';
 import { approvalAuthenticator } from '@tests/core/deploy/world';
+import { keysAnswer } from '@tests/core/release/key-pages';
 import { consumptionBody } from '@tests/core/consumption/world';
 import * as rec from '@tests/core/records/fixtures';
 import { MAIN, mount, TASK, verified } from '@tests/ui/chat-world';
@@ -91,6 +92,16 @@ async function deploy(keys: number, sub = '') {
   const id = await made.propose();
   made.open(`/deploy/${made.target.id}/${id}${sub}`);
   return made.t;
+}
+
+/** The release card of a person whose sign-in passkey can approve. */
+async function releaseWithKey() {
+  const t = await SCENES.release!();
+  const auth = await approvalAuthenticator('agent.dfx.swiss', 'https://agent.dfx.swiss');
+  const key = await auth.add(new Uint8Array([1, 7]));
+  const signIn = [{ credential_id: key.id, public_key: key.point, created_at: '2026-11-19T08:00:00.000Z' }];
+  t.client.on('GET /v1/me/approval-passkeys', (_: unknown, target: string) => keysAnswer({ rpId: 'agent.dfx.swiss', signIn, dedicated: [] }, target));
+  return t;
 }
 
 /** A session's page with the measured figures of its work VM (ADR-3022), or with none measured. */
@@ -161,15 +172,9 @@ const SCENES: Record<string, () => Promise<any>> = {
     return t;
   },
   'release-keys': () => SCENES.release!(),
-  'keys-first': () => deploy(0),
-  'keys-second': () => deploy(1),
-  async 'keys-further'() {
-    const t = await SCENES.release!();
-    const auth = await approvalAuthenticator('agent.dfx.swiss', 'https://agent.dfx.swiss');
-    const key = await auth.add(new Uint8Array([1, 7]));
-    t.client.on('GET /v1/me/approval-passkeys', () => ({ rp_id: 'agent.dfx.swiss', approval_passkeys: [{ credential_id: key.id, public_key: key.point, created_at: '2026-11-19T08:00:00.000Z' }] }));
-    return t;
-  },
+  'release-keys-ready': () => releaseWithKey(),
+  'release-keys-further': () => releaseWithKey(),
+  'deploy-no-key': () => deploy(0),
   'session-measured': () => measuredSession(true),
   'session-none': () => measuredSession(false),
   async tasks() {
@@ -241,14 +246,13 @@ const SCENES: Record<string, () => Promise<any>> = {
     putTasks(t.store, [taskRow(t)] as never);
     t.client.on(`GET /v1/tasks/${TASK}`, () => ({ task: taskRow(t), sessions: [] }));
     t.client.on(`GET /v1/workgroups/${t.wg}/merge-grants`, () => ({ grants: [{ id: '0193002d-0000-7000-8000-0000000000b1', person_id: t.me.id, repo: 'dfxswiss/agent', base: 'main', release: true, until: null, set_by: t.me.id, set_at: '2026-11-19T10:00:00.000Z', revoked_by: null, revoked_at: null }], cut: false, can_manage: false }));
-    t.client.on('GET /v1/me/approval-passkeys', () => ({ rp_id: 'agent.dfx.swiss', approval_passkeys: [] }));
+    t.client.on('GET /v1/me/approval-passkeys', (_: unknown, target: string) => keysAnswer({ rpId: 'agent.dfx.swiss', signIn: [], dedicated: [] }, target));
     const link = { ...(await sealedRow(t, { task: TASK, ref: { repo: 'example-org/agent', number: 42 } })), stale: false, person_id: t.me.id };
     t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, (_: unknown, target: string) => (target.includes('state=obligation') ? { items: [], next_cursor: null } : { items: [link], next_cursor: null, counts: { open: 1, conflict: 0, untold: 0, waiting: 1, stale: 0 }, stale_people: [], open_people: [{ person_id: t.me.id, count: 1 }] }));
     mount(t, pullsRoutes as never, `/o/${t.org}/w/${t.wg}/pulls`, 'de', undefined, undefined, { userId: t.me.id, client: t.client as never });
     return t;
   },
   deploy: () => deploy(2),
-  'deploy-keys': () => deploy(0),
   'deploy-all-keys': () => deploy(12, '/keys'),
   async workgroups() {
     const f = await fx(() => import('@tests/ui/workgroups.test'));

@@ -15,7 +15,7 @@ For every opened symbol the run pressed Escape and saw the text close while the 
 
 ## Second round
 
-30 sheets at head `5e4775cf1a90d391cc603f27b241a99f2f97279c`, named `<page>-<width>.png`: phone 390 x 844, tablet 820 x 1180, desktop 1440 x 900.
+36 sheets, those of the approval keys and the deploy request at head `2ffe71170492e3c33aeefa4a8ac2d9895a007b39`, the others at `5e4775cf1a90d391cc603f27b241a99f2f97279c`, named `<page>-<width>.png`: phone 390 x 844, tablet 820 x 1180, desktop 1440 x 900.
 Each sheet holds four pictures: light closed, light open, dark closed, dark open.
 Where a page here and one of the first round show the same thing, the sheet is the newer state.
 
@@ -23,9 +23,12 @@ Where a page here and one of the first round show the same thing, the sheet is t
 - `task-ci`: the tab "CI" of a task, closed only, because its one explanation was deleted.
 - `capture`: the form "Capture task" with the symbol of the choice how the task is handled.
 - `home`: the home page with the symbol of "Optimize processes"; the subscriptions there could not be loaded, because the in-memory world does not answer that read.
-- `release-keys`, `keys-further`: the dialog of the approval keys of a release, without a key and with one.
-- `keys-first`, `keys-second`: the approval keys on the page of a deploy request, first and second step; the keys are made in the browser for the picture.
+- `release-keys`, `release-keys-ready`, `release-keys-further`: the dialog of the approval keys of a release: no usable key, the sign-in passkey as key with the details for an operator opened, and a separate key in addition.
+- `deploy-no-key`, `deploy`: a deploy request without a usable key, and with two keys; the keys are made in the browser for the picture.
+- `deploy-all-keys`: the page of all approval keys, as large as the window, because its list draws only the rows in the window.
 - `session-measured`, `session-none`: a session whose work VM has measured figures, and one without a measured work VM.
+
+The pictures of the release card, the approval keys and the deploy request of the first round are removed: `develop` changed those pages since.
 
 They are made as below with `node shots2.mjs all` in place of `shots.mjs`, then `node sheets.mjs <directory>` for the sheets.
 

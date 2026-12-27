@@ -3,7 +3,7 @@ import { chromium } from 'playwright-core';
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 const to = process.argv[2];
 mkdirSync(to, { recursive: true });
-const PAGES = ['pull-list', 'task-ci', 'capture', 'home', 'release-keys', 'keys-first', 'keys-second', 'keys-further', 'session-measured', 'session-none'];
+const PAGES = ['pull-list', 'task-ci', 'capture', 'home', 'release-keys', 'release-keys-ready', 'release-keys-further', 'deploy-no-key', 'deploy', 'deploy-all-keys', 'session-measured', 'session-none'];
 const LABEL = { 'light-closed': 'light, closed', 'light-open': 'light, open', 'dark-closed': 'dark, closed', 'dark-open': 'dark, open' };
 const b = await chromium.launch({ executablePath: '/usr/local/bin/chromium', args: ['--no-sandbox'] });
 for (const page of PAGES) for (const w of [390, 820, 1440]) {
