@@ -586,6 +586,25 @@
       "owner": "ADR-1811"
     },
     {
+      "method": "PUT",
+      "path": "/v1/orgs/{org}/unique-name",
+      "name": "org-unique-name",
+      "section": "4.3",
+      "auth": "browser",
+      "rights": [
+        "org:admin"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/org-unique-name.request.json",
+      "response": "api/org-unique-name.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-2813"
+    },
+    {
       "method": "POST",
       "path": "/v1/orgs/{org}/log",
       "name": "org-log-append",

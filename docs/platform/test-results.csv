@@ -129,7 +129,7 @@ hub/merging,2026-12-26T19:20:48Z,360.612,4,pass,
 
 hub/merging: merge managers,2026-12-25T02:47:11Z,113.112,4,pass,
 
-hub/messages,2026-12-25T02:49:14Z,80.655,4,pass,
+hub/messages,2026-12-26T11:39:03Z,69.627,2,pass,
 
 hub/milestones and modes,2026-12-26T19:40:33Z,269.569,2,pass,
 
@@ -193,7 +193,7 @@ hub/pulls: routes,2026-12-27T00:26:38Z,483.348,2,fail,2027-01-10T00:00:00Z
 
 hub/records,2026-12-27T00:35:47Z,77.971,2,pass,
 
-hub/requests,2026-12-25T08:04:42Z,84.630,2,pass,
+hub/requests,2026-12-26T11:39:53Z,59.974,2,pass,
 
 hub/scheduler,2026-12-26T22:20:14Z,310.523,4,pass,
 
@@ -277,7 +277,7 @@ realhub/messages,2026-12-25T05:06:40Z,58.785,4,pass,
 
 realhub/query,2026-12-25T05:07:27Z,102.279,4,pass,
 
-realhub/tasks and tickets,2026-12-25T05:08:50Z,53.753,4,pass,
+realhub/tasks and tickets,2026-12-26T11:43:00Z,45.194,2,pass,
 
 realhub/work logs and workflows,2026-12-25T05:34:26Z,51.796,4,pass,
 
@@ -287,7 +287,7 @@ repository/basics,2026-12-27T00:44:06Z,78.497,4,pass,
 
 repository/ci rules,2026-12-26T19:56:20Z,341.634,2,pass,
 
-repository/contracts,2026-12-26T15:59:27Z,109.838,2,pass,
+repository/contracts,2026-12-26T16:18:13Z,60.467,2,pass,
 
 repository/harness evals,2026-12-27T00:13:38Z,84.808,2,pass,
 
@@ -413,7 +413,7 @@ tool/work management,2026-12-26T21:11:08Z,147.890,4,pass,
 
 web build and scripts,2026-12-24T15:57:14Z,22.345,4,pass,
 
-web core/account and organization,2026-12-26T17:35:55Z,7.316,4,pass,
+web core/account and organization,2026-12-27T02:11:15Z,9.865,4,pass,
 
 web core/agents and chat,2026-12-27T01:27:24Z,6.088,4,pass,
 
@@ -449,7 +449,7 @@ web e2e devices/github and pulls,2026-12-27T02:46:27Z,66.101,4,pass,
 
 web e2e devices/models and subscriptions,2026-12-27T02:14:09Z,420.051,4,pass,
 
-web e2e devices/orchestrator,2026-12-26T19:09:02Z,68.934,4,pass,
+web e2e devices/orchestrator,2026-12-27T00:20:20Z,85.298,4,pass,
 
 web e2e devices/tasks,2026-12-27T01:20:24Z,257.593,8,pass,
 
