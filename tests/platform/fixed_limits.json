@@ -2826,6 +2826,9 @@
   "src/agent_hub/automerge/unchanged.py": {
    "SEEN_MAX": "size"
   },
+  "src/agent_hub/automerge/ignores.py": {
+   "READ_MAX": "size"
+  },
   "src/agent_hub/automerge/standing.py": {
    "ANSWERS_MAX": "size",
    "ANSWERS_MAX_BYTES": "size",

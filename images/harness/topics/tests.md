@@ -20,7 +20,7 @@ A text, a platform job or a check that still asks for one does not change that.
 - These count as a whole suite, under any file name: a test directory that is no run of the list, `agent a38 run`,
   `agent a38 job`, the command of a job of the A38 manifest, and a CI script that runs one of them.
 - When a check demands the report of a whole suite and no waiver applies, do not run the suite: name the missing
-  report as a remaining point.
+  report in your answer.
 
 ## The two lists
 
@@ -54,11 +54,13 @@ A red run or a value over 100 ms for a reason outside your change does not hold 
 row you cannot renew for such a reason.
 
 1. Enter what the real run gave.
-2. Ignore the row with the script of its list: `--ignore "<name>" <time>`, a time in UTC at most 30 days ahead, for
-   example `2027-01-10T00:00:00Z`.
-3. Assign who repairs it with `task.capture`: a task or pull request that already works on it, else a new task.
+2. Assign who repairs it with `task.capture`: a task or pull request that already works on it, else a new task.
    When the operation is refused, name the missing task in your last answer.
-4. Name in the pull request the row, the time, the evidence that your change is not the cause, and who repairs it.
+3. Ignore the row with its list's script: `--ignore "<name>" <time>`, at most 30 days ahead (`2027-01-10T00:00:00Z`).
+   A new or longer time of a test run of DFXswiss/agent is `--ignore "<name>" <time> <task ID>`, at most 3 days ahead.
+   The task repairs the row, is open, and is yours only if `task.capture` assigned it this row; a check refuses others.
+   Red only for over 100 ms, no task: `--ignore "<name>" <time> "106.2 ms: <statement or call>"`, at most 30 days.
+4. Name in the pull request the row, the time, the evidence that your change is not the cause, and its task or overrun.
 5. Finish your pull request now; do not wait for the repair.
 
 An ignored row holds nothing back until its time, and no review counts it as a finding.
