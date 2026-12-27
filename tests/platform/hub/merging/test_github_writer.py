@@ -468,7 +468,7 @@ def test_a_second_attempt_with_a_token_of_another_installation_is_metered_there(
     asking = AppWriter(tokens, access=lambda _org, _repo: True, transport=httpx.MockTransport(replaced_meanwhile))
     assert asking.merged_at(gift) is None
     assert {item.identity: item.remaining for item in meter.drain()} == {
-        "installation:7373": 70,
+        "installation:7373": None,  # counted there, but a `401` tells nothing about the rate limit (`Meter.headers`)
         "installation:8484": 4000,
     }
 
