@@ -120,6 +120,8 @@ The same holds for some correct resolutions the hub cannot prove:
 - a CSV file whose rows cannot be told apart, because one stands there twice or the first column holds the value: it keeps the reviews only when every changed row of both sides is there;
 - a CSV file in which both sides took the same row out and put different ones in;
 - a CSV file, except a list of results, in which both sides added a row of the same name with other values: these may be one row or two;
+- a list of results in which both sides changed a row and one of the two times has another form than its script writes: the script may still read it as the newer one;
+- a list of measurements in which one side alone set a row back to never measured, to an older time, to a faster value of the same time or to a time ahead of the clock: the hub keeps that row, as a merge without a conflict does, the script the other one;
 - a CSV file whose first row one side changed, added or moved: nobody can tell a header from a row; only a list of runs or measurements may get or lose its column `ignored_until`;
 - a file both sides changed with only blank or repeated lines between the two changes.
 

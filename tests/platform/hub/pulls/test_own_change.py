@@ -507,6 +507,26 @@ def test_a_time_the_script_does_not_write_is_a_row_of_neither_side(time: str) ->
     assert not own_change.rows_kept(old, own, new, new.replace("2026-12-05T10:00:00.000Z", time))
 
 
+def test_no_side_stands_where_a_time_only_the_scripts_read_may_be_the_newer_one() -> None:
+    """The scripts take a space for the `T`; the older run or faster measurement must not keep the reviews."""
+    runs = [rows(run("a", day, result)) for day, result in ((1, "pass"), (10, "pass"), (12, "fail"))]
+    times = [measured(duration, f"2026-12-{day}") for duration, day in (("1", "01"), ("5", "04"), ("150", "05"))]
+    for old, own, new in (runs, times):
+        new = new.replace("T10:", " 10:")
+        for mine, theirs in ((own, new), (new, own)):
+            assert not any(own_change.rows_kept(old, mine, theirs, head) for head in (old, own, new))
+        assert own_change.rows_kept(old, old, new, new)  # one side alone changed it
+
+
+def test_of_two_equal_measurements_of_one_time_the_one_of_the_base_stays() -> None:
+    module = script("response_times")
+    old, new = measured("1", "2026-12-01"), measured("20", "2026-12-04").replace(".000Z", ".0019Z")
+    own = measured("20.0", "2026-12-04", "2027-01-02T00:00:00Z").replace(".000Z", ".0011Z")
+    head = module.text_of(module.resolved(conflict(own, old, new), ("GET /v1/a",)))
+    assert own_change.rows_kept(old, own, new, head)
+    assert not own_change.rows_kept(old, own, new, own)
+
+
 def test_a_run_one_side_renamed_and_the_other_renewed_is_never_there_twice() -> None:
     old, own = rows(run("a", 1), run("b", 1)), rows(run("c", 1), run("b", 1))
     new = rows(run("a", 12, "fail"), run("b", 1))

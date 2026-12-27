@@ -430,6 +430,8 @@ def _merged_row(old: Row | None, own: Row | None, new: Row | None, header: Row) 
     mine, theirs, before = own[:-1], new[:-1], None if old is None else old[:-1]
     ahead, ahead_now = _ahead(own, header), _ahead(new, header)
     won: Row | None
+    if mine not in (theirs, before) and theirs != before and None in _times(own, new, header):
+        return ((),)  # a script may still read the time, so neither row is known to be the newer one: none may stand
     if ahead != ahead_now and NEVER not in _times(own, new, header):  # a wrong clock gives way to a real run
         won = new if ahead else own
     elif theirs in (mine, before):
@@ -446,7 +448,7 @@ def _times(own: Row, new: Row, header: Row) -> tuple[datetime | None, datetime |
 
 def _newer(own: Row, new: Row, header: Row) -> Row | None:
     """The newer of two rows, None where the list alone does not say which one its script keeps; of one time the failed
-    run or the slower measurement, else the own row."""
+    run, else the own one, or the slower measurement, else the one of the base."""
     mine, theirs = _times(own, new, header)
     if mine is None or theirs is None:
         return None
@@ -472,7 +474,7 @@ def _of_one_time(own: Row, new: Row, header: Row) -> Row | None:
         return None
     if not (math.isfinite(mine) and math.isfinite(theirs)):
         return None
-    return new if theirs > mine else own
+    return own if mine > theirs else new
 
 
 def _ahead(row: Row, header: Row) -> bool:
