@@ -45,6 +45,8 @@
   "takeover.ended.timeout": "Verbindung beendet: Die Zeit für diese Übernahme ist abgelaufen.",
   "takeover.ended.broken": "Verbindung beendet: Die Daten der Verbindung waren beschädigt.",
   "takeover.ended.unreachable": "Verbindung beendet: Das Gerät der Session hat die Plattform nicht erreicht.",
+  "takeover.login.ended": "Verbindung beendet: Die Anmeldung braucht den Bildschirm nicht mehr.",
+  "takeover.login.unreachable": "Verbindung beendet: Das Gerät der Anmeldung hat die Plattform nicht erreicht.",
   "note.workvm": "Nur der Plattform-Browser wird aufgezeichnet und live gezeigt. Der Browser der Arbeits-VM (workvm_browse und Skripte dort) wird weder aufgezeichnet noch live gezeigt.",
   "live.badge": "Live",
   "live.age": "{age} alt",

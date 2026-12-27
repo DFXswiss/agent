@@ -34,6 +34,8 @@
 //   `verify`, `reason` and the new stages). `setSubscriptionMailbox` sets or removes the mailbox of an existing one. A
 //   login that needs the new path (own mailbox, record first, registration) is refused for an older device
 //   (`no_device_available`); otherwise the single login of KOR-69 stays (no record first, no slot).
+// - ADR-106 (section 3a): an automatic login on a parallel device that can also show its screen
+//   (`subscriptionDevices().screen`) says `vnc: true`, so the person can take a waiting check for humans over.
 // - ADR-1892: an active admin manages the organization's subscriptions like its own. `openSubscription`,
 //   `changeSubscription` and `setSubscriptionMailbox` take the organization (`org`): opened and sealed with its key
 //   (`orgkeys.ts`), the user the author; `orgLoginDevices` names the devices that hold its key and
@@ -83,6 +85,8 @@ export const KIND = 'claude_subscription';
 export const LOGIN: Capability = 'subscription_login';
 /** A device that runs logins side by side, each with the subscription's own mailbox (KOR-73, ADR-100). */
 export const PARALLEL: Capability = 'subscription_parallel';
+/** A device that can offer the screen of such a login while its check for humans waits (ADR-106 section 3a). */
+export const SCREEN: Capability = 'subscription_screen';
 export const MAX_ORGS = 50;
 /** Where the user revokes a token at the provider (the platform cannot). */
 export const REVOKE_URL = 'https://claude.ai/settings';
@@ -446,12 +450,19 @@ export async function subscriptionDevices(context: TasksContext): Promise<{
   readonly preselected: string | null;
   /** The preselected device runs logins side by side with the subscription's own mailbox (KOR-73). */
   readonly parallel: boolean;
+  /** The preselected device can offer the login's screen (`SCREEN`). */
+  readonly screen: boolean;
 }> {
   const found = await connectDevices(context, LOGIN);
   const devices = found.devices.filter((item) => item.can.includes(LOGIN));
   const chosen = devices.find((item) => item.device === found.preselected);
-  return { devices, preselected: found.preselected, parallel: chosen?.can.includes(PARALLEL) === true };
+  return { devices, preselected: found.preselected, ...abilities(chosen) };
 }
+
+const abilities = (chosen: DeviceChoice | undefined) => ({
+  parallel: chosen?.can.includes(PARALLEL) === true,
+  screen: chosen?.can.includes(SCREEN) === true,
+});
 
 /** The feature of a device whose login program is missing (`agent_runner.sync.ws.LOGIN_CLI_MISSING`): it serves no
  *  login (`can` without `subscription_login`). */
@@ -478,6 +489,7 @@ export async function loginDevices(context: TasksContext): Promise<{
   readonly devices: readonly DeviceChoice[];
   readonly preselected: string | null;
   readonly parallel: boolean;
+  readonly screen: boolean;
   readonly cause: NoDeviceCause;
 }> {
   const found = await subscriptionDevices(context);
@@ -541,6 +553,8 @@ export interface LoginInput {
   readonly create?: NewRecord;
   /** KOR-73: the subscription holds its own mailbox – automatic on a parallel device, the relay otherwise. */
   readonly ownMailbox?: boolean;
+  /** The device can offer the login's screen (`SCREEN`): an automatic login on a parallel device then asks for it. */
+  readonly screen?: boolean;
 }
 
 const trimmed = (value: string | undefined): string | undefined => {
@@ -604,6 +618,7 @@ export async function orgLoginDevices(
   readonly devices: readonly DeviceChoice[];
   readonly preselected: string | null;
   readonly parallel: boolean;
+  readonly screen: boolean;
   readonly cause: NoDeviceCause;
 }> {
   const purpose = wanted ?? (parallel ? PARALLEL : LOGIN);
@@ -624,7 +639,7 @@ export async function orgLoginDevices(
       wanted === undefined && listed.devices.some((item) => item.features?.includes(LOGIN_CLI_MISSING) === true)
         ? 'login_cli_missing'
         : 'device_outdated';
-  return { devices, preselected, parallel: chosen?.can.includes(PARALLEL) === true, cause };
+  return { devices, preselected, ...abilities(chosen), cause };
 }
 
 /** Seals and posts `claude.login` for a further subscription to `device` (module comment); with `org` the login of
@@ -645,6 +660,8 @@ export async function startSubscriptionLogin(
   const mode: LoginMode = input.ownMailbox === true ? 'automatic' : input.mode;
   const body: Record<string, unknown> = { mode, subscription_id: input.subscriptionId };
   if (parallel) body.extended = true;
+  // only an automatic login has a sandbox with a screen, and only `extended` waits for a person there
+  if (parallel && mode === 'automatic' && input.screen === true) body.vnc = true;
   for (const field of ['name', 'note', 'email'] as const) {
     const value = trimmed(input[field]);
     if (value !== undefined && (field !== 'email' || mode === 'automatic')) body[field] = value;
@@ -709,6 +726,8 @@ export interface BatchOptions {
   readonly onStarted?: (started: BatchStarted) => void;
   /** Asked before each start: false starts no further login (the dialog was closed). */
   readonly active?: () => boolean;
+  /** The device can offer a login's screen (`LoginInput.screen`). */
+  readonly screen?: boolean;
 }
 
 /** One start of a batch: refused for the rate (`rate_limited`), it waits the refusal's `Retry-After` and tries again,
@@ -752,6 +771,7 @@ export async function addSubscriptions(
       mode: entry.record.mailbox === undefined ? 'manual' : 'automatic',
       create: entry.record,
       ...(entry.account !== undefined && { account: entry.account }),
+      ...(options.screen === true && { screen: true }),
     };
     const started = await startOne(context, device, input, wait);
     found.push(started);

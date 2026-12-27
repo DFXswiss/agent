@@ -92,6 +92,8 @@ Status: Accepted (2026-11-24)
     A checkpoint and an attachment with one ID have windows of their own, and each commit writes only those of its route.
   - A stop of the hub loses nothing: the window is committed, and the next sweep of any hub process writes it.
     Before, a killed process lost the repeat counts of these requests.
+  - A window that is over and not written yet, for example because every sweep fails, is counted in `reads_waiting` of `GET /v1/orgs/{org}/audit/verify` as one waiting row (#3468).
+    The verification therefore never says that nothing waits while the row of such a window is missing; an open window is not over and is not counted.
   - The row of a refused piece takes the way of the read log's rows of section 3 while the lock is held (`agent_hub.audit.readwait.PIECE_ROUTES`, migration `20261225094600_audit_wait_pieces`), so neither an accepted nor such a refused piece waits for a writer of the chain.
     A refusal for a quota writes its own row and still waits, as the commit does.
   - Reads are unchanged: the position stays in the key of a `GET`, because reading many pages is many rows (section 3).
