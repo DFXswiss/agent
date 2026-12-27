@@ -13,6 +13,9 @@ kind (`access_of`):
   agent program (or, for an admin's private organization, an organization of the rule alone, `shared.admin_orgs` with
   `devices` false, ADR-1907 section 5) - in this
   order, the rule by which `subscription_usage` keeps a row;
+- else, when the runner says that a subscription it cannot name may have served the request (`subscription_unknown`,
+  ADR-103 section 1), `unknown`: `access_origin` is what the session ran on when the runner handled the record, so it
+  names neither that subscription nor its kind;
 - else whose access the runner reports (`access_origin`): `operator` is `pool` (the operator's token files, which
   `subscription_usage` never holds, ADR-896 section 7), `platform` is `platform`, `own` is the session's access kind
   (`subscription`: `own_subscription`, else `own_key`);
@@ -141,13 +144,16 @@ def access_of(
     origin: str | None,
     session_access: str | None,
     cost_basis: str,
+    unknown: bool = False,
 ) -> str:
     """The access kind of a `usage` item (module docstring): `record` the pool, primary-of-owner and organization flags
     of the record it names (None: it names none, or none the hub keeps), `origin` its `access_origin`, `session_access`
-    the session's reported `model_access`, `cost_basis` the item's."""
+    the session's reported `model_access`, `cost_basis` the item's, `unknown` its `subscription_unknown`."""
     found = None if record is None else _of_record(*record)
     if found is not None:
         return found
+    if unknown:
+        return UNKNOWN
     if origin == "own":
         return OWN_SUBSCRIPTION if session_access == "subscription" else OWN_KEY
     if origin in BY_ORIGIN:
@@ -181,7 +187,8 @@ def row_of(
             names = {"owner": owner, "orgs": orgs, "record": body.subscription_id}
             row = connection.execute(RECORD_SERVED, names).fetchone()
         found = None if row is None else (bool(row[0]), bool(row[1]), bool(row[2]))
-    access = access_of(found, body.access_origin, session_access, body.cost_basis)
+    unknown = body.subscription_unknown is True
+    access = access_of(found, body.access_origin, session_access, body.cost_basis, unknown)
     # the base handler keeps the same model in `usage_model_counter` (1-200 characters), or none
     model = body.model or session_model or ""
     key = (slot, session_id, org, str(person or owner), access, model)

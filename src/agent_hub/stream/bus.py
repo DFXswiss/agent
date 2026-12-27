@@ -20,6 +20,12 @@ hub's pool. Its transactions store nothing and a notification does not survive a
 commits do not wait for the disk (`synchronous_commit` off for each alone, `NOTIFY_ALL`); and since no transaction that
 stores an event notifies in a hub process, none holds the server's one lock of notifying commits while its own commit
 goes to the disk (ADR-1191, #3300).
+A batch that cannot be sent is logged. Its event notifications stay first in line and are sent again (backoff 0.2 s
+doubling to 5 s) until they are out, since a listener learns of a stored event only this way; one that was sent after
+all arrives twice, which a listener ignores. The other frames and hints of the batch are dropped, as the hub never
+queues them for a receiver (03-api.md section 6.2). `stop` sends what is queued; what is handed over later, or still
+unsent then, goes out on a connection of its own (`_send_apart`); what that cannot send either is lost and logged, and
+the next event of its scope closes the gap.
 When the listening connection breaks, the bus reconnects (backoff 0.2 s doubling to 5 s) and reports the gap
 (`on_gap`): notifications sent meanwhile are lost, so the process resyncs every local receiver.
 """
@@ -150,6 +156,9 @@ class Bus:
         self._ready = threading.Event()
         self._queue: queue.SimpleQueue[tuple[str, str] | None] = queue.SimpleQueue()
         """The messages to send, each with its channel; None ends the sender."""
+        self._ending = threading.Lock()
+        self._ended = False
+        """Whether `stop` ended the queue (under `_ending`): no event notification is queued behind its end."""
         self._threads: list[threading.Thread] = []
         self.listener_pid: int | None = None
 
@@ -174,8 +183,10 @@ class Bus:
     def stop(self, timeout: float = 5.0) -> None:
         """Stop both threads (queued messages are sent first); an empty notification wakes the listener."""
         self._stop.set()
-        self._queue.put((STREAM_CHANNEL, WAKE))
-        self._queue.put(None)
+        with self._ending:
+            self._ended = True
+            self._queue.put((STREAM_CHANNEL, WAKE))
+            self._queue.put(None)
         for thread in self._threads:
             thread.join(timeout)
         self._threads = []
@@ -185,16 +196,25 @@ class Bus:
         self._queue.put((STREAM_CHANNEL, text))
 
     def send_events(self, texts: Sequence[str]) -> None:
-        """Queue the notifications of events that are committed, in their order (`agent_hub.db.pool.HubPool.carry`)."""
-        for text in texts:
-            self._queue.put((EVENT_CHANNEL, text))
+        """Queue the notifications of events that are committed, in their order (`agent_hub.db.pool.HubPool.carry`);
+        once the bus stopped, the caller sends them itself (a pass of a job that outlived the hub's stop)."""
+        with self._ending:
+            if not self._ended:
+                for text in texts:
+                    self._queue.put((EVENT_CHANNEL, text))
+                return
+        self._send_apart(texts)
 
     def _send_loop(self) -> None:
+        kept: list[tuple[str, str]] = []  # the event notifications of a batch that failed
+        delay = RECONNECT_MIN_SECONDS
         while True:
-            first = self._queue.get()
-            if first is None:
-                return
-            batch = [first]
+            batch = kept
+            if not batch:
+                first = self._queue.get()
+                if first is None:
+                    return
+                batch = [first]
             with contextlib.suppress(queue.Empty):
                 while len(batch) < 100:
                     following = self._queue.get_nowait()
@@ -202,12 +222,38 @@ class Bus:
                         self._queue.put(None)
                         break
                     batch.append(following)
-            try:
-                with self._pool.connection() as connection:
-                    channels, texts = [channel for channel, _ in batch], [text for _, text in batch]
-                    connection.execute(NOTIFY_ALL, (channels, texts))
-            except Exception:
-                LOG.error("live bus: %d message(s) could not be sent", len(batch), exc_info=True)
+            if self._send(batch):
+                kept, delay = [], RECONNECT_MIN_SECONDS
+                continue
+            kept = [message for message in batch if message[0] == EVENT_CHANNEL]
+            if not kept:
+                continue  # nothing waits, so the next event notification is still sent again after the shortest wait
+            if self._stop.wait(delay):
+                self._send_apart([text for _, text in kept])
+                kept = []
+            delay = min(delay * 2, RECONNECT_MAX_SECONDS)
+
+    def _send(self, batch: Sequence[tuple[str, str]]) -> bool:
+        """Send one batch over the pool; False, with the failure logged, when that did not work."""
+        try:
+            with self._pool.connection() as connection:
+                channels, texts = [channel for channel, _ in batch], [text for _, text in batch]
+                connection.execute(NOTIFY_ALL, (channels, texts))
+        except Exception:
+            LOG.error("live bus: %d message(s) could not be sent", len(batch), exc_info=True)
+            return False
+        return True
+
+    def _send_apart(self, texts: Sequence[str]) -> None:
+        """Send event notifications the sender no longer takes, on a connection of their own: the bus is stopping, and
+        the pool may be closing. Its statement, the commit included (autocommit), is timed as those of the pool
+        (`timing.TimedCursor`). When this fails too, the notifications are lost and logged."""
+        kwargs = {**self._connect_kwargs, "autocommit": True, "cursor_factory": timing.TimedCursor}
+        try:
+            with self._connect(**kwargs) as connection:
+                connection.execute(NOTIFY_ALL, ([EVENT_CHANNEL] * len(texts), list(texts)))
+        except Exception:
+            LOG.error("live bus: %d event notification(s) are lost at the stop", len(texts), exc_info=True)
 
     def _dispatch(self, channel: str, payload: str) -> None:
         if payload == WAKE:

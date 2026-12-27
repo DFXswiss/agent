@@ -473,8 +473,16 @@ class UsageBody(Strict):
     """The person whose turn made the request (ADR-083 section 2); null for several authors or none, absent from an
     older runner."""
     subscription_id: Uuid7 | None = None
-    """The Claude subscription record that served the request (ADR-103 section 1); null when the access was no
-    subscription record, absent from an older runner."""
+    """The subscription record that served the request (ADR-103 section 1); null when the access was no subscription
+    record or it is not known (`subscription_unknown`), absent from an older runner."""
+    subscription_unknown: Literal[True] | None = None
+    """A subscription may have served the request and the runner cannot say which (ADR-103 section 1; only towards a hub
+    with `subscriptions.usage_unknown`): the access kind of the request is not known either."""
+
+    @model_validator(mode="after")
+    def _unknown_is_true(self) -> UsageBody:
+        _absent_not_null(self, ("subscription_unknown",))
+        return self
 
 
 class RunUsageBody(Strict):
