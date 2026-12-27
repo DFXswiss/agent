@@ -131,7 +131,7 @@ hub/merging: merge managers,2026-12-25T02:47:11Z,113.112,4,pass,
 
 hub/messages,2026-12-27T07:56:24Z,97.607,4,pass,
 
-hub/milestones and modes,2026-12-27T07:01:23Z,236.113,2,fail,2027-01-10T00:00:00Z
+hub/milestones and modes,2026-12-27T10:40:15Z,272.431,4,fail,2027-01-10T00:00:00Z
 
 hub/models,2026-12-27T06:11:51Z,327.302,4,fail,2027-01-10T00:00:00Z
 
@@ -173,7 +173,7 @@ hub/operations: register and dispatch,2026-12-27T08:51:23Z,258.105,4,fail,2027-0
 
 hub/orchestration,2026-12-27T07:26:35Z,84.393,4,fail,2027-01-10T00:00:00Z
 
-hub/organizations,2026-12-27T09:06:16Z,381.367,4,fail,
+hub/organizations,2026-12-27T09:06:16Z,381.367,4,fail,2027-01-03T00:00:00Z
 
 hub/outbox,2026-12-27T07:00:31Z,297.021,2,pass,
 
@@ -219,7 +219,7 @@ hub/subscriptions,2026-12-27T09:10:08Z,334.954,4,fail,2027-01-10T00:00:00Z
 
 hub/supervision,2026-12-26T16:49:43Z,160.712,2,pass,
 
-hub/tasks,2026-12-27T07:37:56Z,264.408,4,fail,
+hub/tasks,2026-12-27T07:37:56Z,264.408,4,fail,2027-01-03T00:00:00Z
 
 hub/tasks: creation and prompts,2026-12-27T07:40:35Z,166.743,4,pass,
 
@@ -301,7 +301,7 @@ runner/basics,2026-12-27T07:31:58Z,56.991,4,pass,
 
 runner/central,2026-12-26T22:09:33Z,40.715,2,pass,
 
-runner/ci,2026-12-27T08:03:27Z,74.081,4,pass,
+runner/ci,2026-12-27T10:16:20Z,142.355,4,pass,
 
 runner/contexts,2026-12-27T07:33:39Z,107.206,4,pass,
 
