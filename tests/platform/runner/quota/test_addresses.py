@@ -1,0 +1,263 @@
+"""U-RUN-quota, ADR-1892 section 6d: the device that measures a subscription stores its account's address, sealed for
+the members of each organization the hub names due (`agent_runner.quota.addresses`): the address the record names, for
+the second program the one of its access token, for a setup token the one the provider's profile names."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from collections.abc import Awaitable, Callable
+from typing import Any
+from urllib.parse import parse_qs, urlsplit
+
+import httpx
+import pytest
+
+from agent_runner.credentials import subscriptions
+from agent_runner.crypto.log import vectors as v
+from agent_runner.crypto.subaddress import PROFILE_CLAIM, open_address
+from agent_runner.encoding import b64u_encode
+from agent_runner.orgs.db import session
+from agent_runner.orgs.keys import store_scope_key
+from agent_runner.quota import addresses, outcome
+
+from ..credentials.identity_kit import ORG_A
+from ..credentials.kit import ALICE, Env, kit_env
+from ..credentials.subscription_kit import KIND, PROGRAM_KIND, SubscriptionHub, subscription_body
+
+NOW = 1_795_000_000.0
+DESIRED = {"quota_poll_owners": [ALICE], "subscriptions": {"api": 10, "outcomes": True}}
+KEY = v.scope_key("org", ORG_A, 1)
+
+
+class AddressHub:
+    """The two routes of the addresses on the rig's hub: what is due and what was written."""
+
+    def __init__(self, hub: SubscriptionHub) -> None:
+        self.hub, self.asked, self.puts = hub, 0, []  # type: ignore[var-annotated]
+        self.due: dict[str, list[str]] = {}
+        self.refusals: list[tuple[int, dict[str, Any]]] = []
+        original = hub.hub.route
+
+        def route(method: str, target: str, body: Any) -> tuple[int, dict[str, Any]]:
+            split = urlsplit(target)
+            parts = split.path.strip("/").split("/")
+            if parts == ["v1", "device", "subscription-addresses"]:
+                return self.listing(parse_qs(split.query)["owner_id"][0])
+            if parts[:3] == ["v1", "device", "subscriptions"] and parts[4:] == ["addresses"]:
+                hub.hub.check("api/device-subscription-addresses.request.json", body)
+                if self.refusals:
+                    return self.refusals.pop(0)
+                self.puts.append((parts[3], body))
+                self.due[parts[3]] = []
+                return 200, {"written": len(body["addresses"]), "unchanged": 0}
+            answer: tuple[int, dict[str, Any]] = original(method, target, body)
+            return answer
+
+        hub.hub.route = route  # type: ignore[method-assign]
+
+    def listing(self, owner: str) -> tuple[int, dict[str, Any]]:
+        self.asked += 1
+        found = [
+            {
+                "id": record_id,
+                "kind": item.record["header"]["kind"],
+                "version": item.record["header"]["version"],
+                "sealed": [],
+                "due": self.due.get(record_id, [ORG_A]),
+            }
+            for record_id, item in sorted(self.hub.served.items())
+            if item.owner_id == owner
+        ]
+        self.hub.hub.check("api/device-subscription-addresses-list.response.json", {"addresses": found})
+        return 200, {"addresses": found}
+
+    def named(self) -> list[tuple[str, str | None]]:
+        """Each written record with the address a member opens, None for one that names none."""
+        found: list[tuple[str, str | None]] = []
+        for record_id, body in self.puts:
+            record = self.hub.served[record_id].record
+            assert (body["version"], body["sig"]) == (record["header"]["version"], record["sig"])
+            for item in body["addresses"]:
+                assert (item["org_id"], item["epoch"]) == (ORG_A, 1)
+                email = item["sealed"] and open_address(
+                    KEY, org_id=ORG_A, epoch=1, record_id=record_id, sealed=item["sealed"]
+                )
+                found.append((record_id, email))
+        return found
+
+
+Body = Callable[[Env, SubscriptionHub, AddressHub, addresses.AddressWriter, list[httpx.Request]], Awaitable[None]]
+
+
+def run(dsn: str, body: Body, profile: httpx.Response | Exception | None = None, *, key: bool = True) -> None:
+    async def main() -> None:
+        async with kit_env(dsn) as env:
+            await env.add_ck()
+            if key:
+                async with session(env.context.pool) as conn:
+                    await store_scope_key(conn, env.sync.storage_key, ("org", ORG_A, 1), KEY, source="wrap")
+            hub = SubscriptionHub(env.hub).install()
+            routes = AddressHub(hub)
+            seen: list[httpx.Request] = []
+
+            def provider(request: httpx.Request) -> httpx.Response:
+                seen.append(request)
+                if isinstance(profile, Exception):
+                    raise profile
+                return profile or httpx.Response(500)
+
+            writer = addresses.AddressWriter(
+                env.context,
+                usage_url="https://provider.example/api/oauth/usage",
+                client=lambda: httpx.AsyncClient(transport=httpx.MockTransport(provider)),
+            )
+            await body(env, hub, routes, writer, seen)
+
+    asyncio.run(main())
+
+
+async def synced(env: Env, kind: str = KIND) -> None:
+    assert await subscriptions.sync_owner(env.context, ALICE, kind)
+
+
+def access_token(email: str) -> str:
+    part = b64u_encode(json.dumps({PROFILE_CLAIM: {"email": email}}).encode())
+    return f"e30.{part}.c2ln"
+
+
+def test_a_record_gets_the_address_it_names(store_dsn: str) -> None:
+    async def body(env: Env, hub: SubscriptionHub, routes: AddressHub, writer: Any, seen: list[Any]) -> None:
+        record = hub.add(subscription_body(), owner=ALICE)
+        await synced(env)
+        await writer.tick({**DESIRED, "subscriptions": {"api": 10}}, [ALICE], NOW)  # an older hub is never asked
+        assert routes.asked == 0
+        await writer.tick(DESIRED, [ALICE], NOW)
+        assert routes.named() == [(record, "team@example.com")]
+        await writer.tick(DESIRED, [ALICE], NOW + 1)  # nothing new: not asked again before `POLL_S`
+        assert routes.asked == 1
+        await writer.tick(DESIRED, [ALICE], NOW + addresses.POLL_S)
+        assert (routes.asked, len(routes.puts), seen) == (2, 1, [])
+        assert "team@example.com" not in env.log()
+
+    run(store_dsn, body)
+
+
+def test_a_new_version_is_written_at_once(store_dsn: str) -> None:
+    async def body(env: Env, hub: SubscriptionHub, routes: AddressHub, writer: Any, _seen: list[Any]) -> None:
+        record = hub.add(subscription_body(), owner=ALICE)
+        await synced(env)
+        await writer.tick(DESIRED, [ALICE], NOW)
+        hub.add(subscription_body(email="other@example.com"), owner=ALICE, version=2, record_id=record)
+        routes.due.clear()  # the login cleared the stored address
+        await synced(env)
+        await writer.tick(DESIRED, [ALICE], NOW + 1)
+        assert [email for _record, email in routes.named()[-1:]] == ["other@example.com"]
+
+    run(store_dsn, _tolerant(body))
+
+
+def _tolerant(body: Body) -> Body:
+    """The first write names the version it opened, which the served record no longer has: only the last is opened."""
+
+    async def found(env: Env, hub: SubscriptionHub, routes: AddressHub, writer: Any, seen: list[Any]) -> None:
+        original = routes.named
+
+        def last() -> list[tuple[str, str | None]]:
+            routes.puts[:] = routes.puts[-1:]
+            return original()
+
+        routes.named = last  # type: ignore[method-assign]
+        await body(env, hub, routes, writer, seen)
+
+    return found
+
+
+def test_the_second_program_names_the_address_of_its_token(store_dsn: str) -> None:
+    async def body(env: Env, hub: SubscriptionHub, routes: AddressHub, writer: Any, seen: list[Any]) -> None:
+        body = {"token": access_token("seat@example.com"), "refresh_token": "r", "account_id": "a"}
+        records = {hub.add(body, owner=ALICE, kind=PROGRAM_KIND) for _ in range(2)}
+        await synced(env, PROGRAM_KIND)
+        await writer.tick(DESIRED, [ALICE], NOW)
+        assert dict(routes.named()) == dict.fromkeys(records, "seat@example.com")
+        assert seen == []
+
+    run(store_dsn, body)
+
+
+def test_a_setup_token_is_named_by_the_providers_profile(store_dsn: str) -> None:
+    async def body(env: Env, hub: SubscriptionHub, routes: AddressHub, writer: Any, seen: list[Any]) -> None:
+        record = hub.add(subscription_body(email=None), owner=ALICE)
+        await synced(env)
+        await writer.tick(DESIRED, [ALICE], NOW)
+        assert routes.named() == [(record, "holder@example.com")]
+        assert [request.url.path for request in seen] == ["/api/oauth/profile"]
+
+    run(store_dsn, body, httpx.Response(200, json={"account": {"email": "holder@example.com"}}))
+
+
+@pytest.mark.parametrize("answer", [httpx.Response(403), httpx.Response(200, json={"account": {}})])
+def test_a_login_nobody_names_is_ended_as_absent_and_asked_again_after_a_day(
+    store_dsn: str, answer: httpx.Response
+) -> None:
+    async def body(env: Env, hub: SubscriptionHub, routes: AddressHub, writer: Any, seen: list[Any]) -> None:
+        record = hub.add(subscription_body(email=None), owner=ALICE)
+        await synced(env)
+        await writer.tick(DESIRED, [ALICE], NOW)
+        assert routes.named() == [(record, None)]
+        routes.due.clear()  # an absent address stays due for the device
+        await writer.tick(DESIRED, [ALICE], NOW + addresses.POLL_S)
+        assert len(seen) == 1
+        routes.due.clear()
+        await writer.tick(DESIRED, [ALICE], NOW + addresses.ABSENT_S + 1)
+        assert len(seen) == 2
+
+    run(store_dsn, body, answer)
+
+
+@pytest.mark.parametrize("answer", [httpx.Response(500), httpx.ConnectError("no route"), httpx.Response(200, text="x")])
+def test_a_provider_without_an_answer_writes_nothing(store_dsn: str, answer: httpx.Response | Exception) -> None:
+    async def body(env: Env, hub: SubscriptionHub, routes: AddressHub, writer: Any, seen: list[Any]) -> None:
+        hub.add(subscription_body(email=None), owner=ALICE)
+        await synced(env)
+        await writer.tick(DESIRED, [ALICE], NOW)
+        assert (routes.puts, len(seen)) == ([], 1)
+
+    run(store_dsn, body, answer)
+
+
+def test_an_organization_whose_key_the_device_does_not_hold_is_left(store_dsn: str) -> None:
+    async def body(env: Env, hub: SubscriptionHub, routes: AddressHub, writer: Any, _seen: list[Any]) -> None:
+        hub.add(subscription_body(), owner=ALICE)
+        await synced(env)
+        await writer.tick(DESIRED, [ALICE], NOW)
+        assert (routes.asked, routes.puts) == (1, [])
+
+    run(store_dsn, body, key=False)
+
+
+def test_a_refused_write_is_tried_again_with_the_next_round(store_dsn: str) -> None:
+    async def body(env: Env, hub: SubscriptionHub, routes: AddressHub, writer: Any, _seen: list[Any]) -> None:
+        record = hub.add(subscription_body(), owner=ALICE)
+        await synced(env)
+        routes.refusals.append((409, {"error": "version_conflict", "detail": {"expected": 2}}))
+        await writer.tick(DESIRED, [ALICE], NOW)
+        assert routes.puts == []
+        await writer.tick(DESIRED, [ALICE], NOW + 1)
+        assert routes.named() == [(record, "team@example.com")]
+        await writer.tick(DESIRED, [], NOW + 2)  # no longer the measuring device: its state goes
+        assert writer.owners == {}
+
+    run(store_dsn, body)
+
+
+def test_only_a_hub_that_names_it_takes_failures_and_addresses() -> None:
+    assert outcome.accepted(DESIRED) is True
+    older = ({"subscriptions": None}, {"subscriptions": {"api": 99}}, {"subscriptions": {"outcomes": 1}})
+    for state in (None, {}, *older):
+        assert outcome.accepted(state) is False
+    assert outcome.failure({"owner_id": ALICE}, outcome.UNREACHABLE, NOW) == {
+        "owner_id": ALICE,
+        "failure": "unreachable",
+        "fetched_at": "2026-11-18T11:06:40.000Z",
+    }

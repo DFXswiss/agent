@@ -834,6 +834,7 @@ While the switch `org_program_subscriptions` is off, neither a login nor a move 
 
 - The central executor read the quota of one second-program record per owner, the one of `/v1/device/credentials`; the hub refused `quota.family` with a record ID.
   A further record of an organization was therefore never measured: its reading and its state stayed empty, and the list called it not measured.
+  Since [ADR-1892](1892-subscriptions-owned-by-an-organization.md) section 6d no list knows that state any more.
 - When the measured record was removed while a further one existed, nothing measured the one that was left.
 - The first reading after a login waited for the next round of the task `quota`, for both programs.
 

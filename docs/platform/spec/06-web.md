@@ -989,7 +989,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   Then the list itself, the card table "Subscriptions", in the open, with "Add subscription" in its head and the way to the full list: at
   most ten subscriptions, the least free first (the hub's order `least_free`), one line each: the name (another owner's
   subscription by its owner or "Shared subscription", its ID behind the copy control), one word about its use
-  ("usable", "not usable", "view only", "not verifiable", what it needs, "no data", "not measured yet"), the share
+  ("usable", "not usable", "view only", "not verifiable", what it needs, "no data", the cause of a failed measurement, ADR-1892 §6d), the share
   left as a bar with "net 23.5% free" and the time to its reset or until it is usable again.
   The rows that need something are every row that asks its owner for a login or a check, also when it has a figure (one the provider refused, the own subscription only once it has a reading), and a row the platform logs in again by itself while it has no figure.
   A refused subscription has the figure 0 % until a new login or, for a further record whose block is not confirmed, until a reading or an answered request shows its current version works.

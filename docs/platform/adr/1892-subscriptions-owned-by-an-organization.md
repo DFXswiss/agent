@@ -2,6 +2,7 @@
 
 Status: Proposed (2026-12-21); amended 2026-12-23 (section 6b: every subscription is titled with its address, sealed for the organization's members).
 Amended again 2026-12-23 (section 6c): the address travels sealed in the record's addresses instead of an event, which replaces the event, the writers, the checks and the reads of section 6b.
+Amended 2026-12-27 (section 6d): the measuring device stores the address, and a subscription is listed only with the outcome of its measurement; it ends Limit 1 and Limit 2 of section 6c.
 Amended 2026-12-24 by [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md) (section 1: the store admits several subscriptions of the second program per organization).
 Section 6b amends [ADR-754](754-the-owner-of-an-organizations-shared-subscription.md) for the name of a row.
 The decision amends [ADR-078](078-github-identities.md) and rule KM-35 of the [key model](../key-model.md) for the `cred` scope of an organization, and [ADR-090](090-every-subscription-logged-in-centrally.md) section 1 (the owner of a subscription).
@@ -266,7 +267,7 @@ The design of this amendment (the task's decision of 2026-12-23 for #2312, settl
   A refused later request of a record keeps the organizations the earlier requests stored: the agent tool names them in `written` and the refusal with the other organizations in `skipped`.
   An organization whose current key or verified log the web lost between choosing the organizations and sending them is named `unwritable` with the record, as one the web never held a key of.
   The deletion of a record, the creation of one under a retired ID and a login with a new account also clear a row that ended an address as `absent`, so a record created again under the same ID and version is due again.
-- Limit 1 - a person's login with a new account: the login (`claude.login` with `request_id`) runs on a platform device (`src/agent_hub/subscriptions/routes.py:520-525`), which holds no member key.
+- Limit 1 (until section 6d) - a person's login with a new account: the login (`claude.login` with `request_id`) runs on a platform device (`src/agent_hub/subscriptions/routes.py:520-525`), which holds no member key.
   A device reads an organization's scope only while a workgroup of it is assigned to it (`src/agent_hub/log/state.py:287-288`), and from P7 of ADR-538 a runner of the platform holds no organization scope at all (`docs/platform/key-model.md:383`).
   So the device cannot seal the new address.
   The hub clears the stored addresses of that record in the same transaction as the record's write (`addresses.clear_for_login`, `src/agent_hub/subscriptions/routes.py:541-544`), and the owner's client - an admin's for an organization's record - writes the new ones, one per organization, in one request with its next visit.
@@ -275,9 +276,10 @@ The design of this amendment (the task's decision of 2026-12-23 for #2312, settl
   The clear runs only when the login stored a new version: a repeat of a login already stored clears nothing.
   The owner's own upload of the primary record (`PUT /v1/me/credentials/{kind}`) clears the same way when it names another account than the stored version, or none, and keeps the addresses for the same account.
   The second program's record (`openai_subscription`) names no account (`account_ref`), so every new version the owner uploads clears its addresses; a repeat of the stored bytes keeps them.
-- Limit 2 - the operator's pool in an organization without an operator member: such an organization's scope key is wrapped only for its members, so nobody who opens the record can seal for it; the row stays without an address and says so with its ID and the step that works (`outside`: an admin of the organization adds a platform operator as a member, whose next visit stores it).
+- Limit 2 (until section 6d) - the operator's pool in an organization without an operator member: such an organization's scope key is wrapped only for its members, so nobody who opens the record can seal for it; the row stays without an address and says so with its ID and the step that works (`outside`: an admin of the organization adds a platform operator as a member, whose next visit stores it).
 - Existing records get their addresses once: an admin runs `agent-platform subscriptions addresses --org <org_id>` for the organization's records (or opens "My subscriptions"); a person's own records are filled by the person's client on the next visit or by `agent-platform subscriptions addresses`.
   The central executor is no writer in this change: renewals keep the addresses, and an organization's records are written by its admins' clients.
+  Since section 6d it is the writer, and these steps are needed only where an organization's own devices keep the platform out.
 - The reasons a row names, each with the subscription's ID and a repair that works, in German, English and the agent tool (`subscriptions.address.missing.*`, `agent_platform/subaddresses.MISSING`): the hub's `admins`, `owner`, `admins_login`, `owner_login`, `outside`.
   The reader adds `unopened` (a sealed address that does not open with the key), `unloaded` (an answer without the address, or a key of the organization the reader does not hold), `none`, `unverifiable`, `program`, `file` (a token file) and `gone` (no longer in the reader's list).
   The agent tool names its own command where the page names a visit or a reload.
@@ -301,6 +303,44 @@ The design of this amendment (the task's decision of 2026-12-23 for #2312, settl
   The figures come from the timing job of `platform-runner`, which a person starts.
   The current address of a record and organization is read from `hub.subscription_address_head` (migration `20261224090137_subscription_address_head`), one row per pair kept by an insert trigger of the history, on its primary key; no read scans the history of a pair.
   The write takes the organizations' rows and the record's row on their primary keys, then one insert; the clear of a login one insert from the head on its primary key.
+
+### 6d. Amended 2026-12-27: every subscription shows its address and the outcome of its measurement
+
+The owner decided on 2026-12-27 that every subscription shows its e-mail address without exception and that no subscription exists without a measurement.
+It holds for both agent programs and for every record of an owner alike, in every answer, in the agent tool and on every page.
+
+**The address is stored by the device that measures the subscription.**
+
+- That device opens each record of its owner anyway, and it holds the scope key of each organization it is assigned in, since only an assigned device is elected (section 6).
+  So Limit 1 of section 6c rested on a login device without a member key, which the central executor is not; no key is given to anyone new.
+- It asks the hub what is due (`GET /v1/device/subscription-addresses?owner_id=`) when it holds a new version of a record and every 900 seconds, and writes with `PUT /v1/device/subscriptions/{id}/addresses` (`agent_runner.quota.addresses`).
+  The hub admits only the device that measures the owner now, and checks target, epoch, version and signature as for a client (`addresses.write_measured`).
+- The writer runs at the start of a round, before the readings, so a new record has its address when it is first listed.
+- Targets are those of section 6c and, for a record of the operator's pool, every organization the verified platform log grants the pool (`addresses.reach`).
+  That ends Limit 2: a pool record needs no operator who is a member, and a stored address is shown whoever its owner is a member with.
+- A record of the first program that names no address, a setup token, is asked for at the provider's profile with its own token.
+  A login of the second program names its address in its access token, which the login now also stores in the record.
+- A client never ends an address the device stored for the version the client opened; the owner's and the admins' clients read a stored address where their opened record names none.
+- What stays without an address, each with its sentence: a setup token whose provider refuses the profile (`absent`; a login with the account names it), and a row of an organization whose own devices keep the platform out, until a client stores it.
+
+**A subscription is listed only with the outcome of its measurement.**
+
+- An outcome is a reading, a refused reading (`unreadable`) or a failure with its cause and time (`hub.subscription_failure`, `agent_hub.subscriptions.outcomes`).
+  The state "not measured yet" is gone from the model, the API, the agent tool and the pages.
+- Every list, count and figure reads the one rule `outcomes.HAS_OUTCOME`; a record without an outcome is in none of them.
+  The routes by a record's ID serve it from its creation, so a login, its check and its removal never wait.
+- The device reads a new record right after its login ([ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md), amendment of 2026-12-27) and reports why when it got no reading: `rate_limited`, `unreachable`, `provider_error`, `invalid_answer`, `no_windows`, `unopened` or `no_login`.
+- A record no device reported about within two minutes of its last change gets the hub's cause `no_device` (job `subscriptions.outcomes`), so none stays out of sight.
+- A failure never hides a reading: a record that has one keeps showing it with its time, and the next reading ends the failure.
+- Rejected: a login that completes only with the first reading.
+  It would hold the request of the login on the provider's answer, a failed measurement would fail a login that worked, and records that come by a transfer or an upload have no login that could wait.
+- Rejected: showing the record at once with a state "being measured", which is the removed state under another name.
+- The measurement runs on the device, never in a request; the hub adds one indexed probe per record to the statements that list records.
+- At deployment the central executor starts anew and holds no schedule, so its first round reads every record, also those that never had a reading; the job names the rest.
+- Compatibility: the device state announces both with `subscriptions.outcomes` true.
+  It is a field of its own and no level of `subscriptions.api`, because the levels above 6 end while the switch `multi_agent` is off and this holds for both programs.
+  A runner that does not know it reports readings only, and its owner's records without one show `no_device`; a hub that does not send it gets neither failures nor addresses.
+- Consequence for a rotation of `OCK`: it names every record of the organization, so a rotation started within the first seconds of a new record is refused with `version_conflict` and is started again.
 
 ### 7. Performance
 

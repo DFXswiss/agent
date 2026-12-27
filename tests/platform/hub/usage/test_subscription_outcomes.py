@@ -1,0 +1,158 @@
+"""U-HUB-usage, ADR-1892 section 6d: a subscription is listed only with the outcome of its measurement - a reading, a
+refused reading or a failure with its cause - for both agent programs (`agent_hub.subscriptions.outcomes`). No answer
+knows a state "not measured yet": a record without an outcome is in no list and no figure, its route by ID serves it,
+and one no device reported about in time gets the hub's own cause."""
+
+from __future__ import annotations
+
+import secrets
+from datetime import timedelta
+from typing import Any
+from uuid import UUID
+
+import pytest
+
+from agent_hub.subscriptions import outcomes, summary
+from tests.platform.hub.kept import history
+from tests.platform.hub.orgs.support import Actor, new_id
+from tests.platform.hub.usage.support import Meter, window
+
+CLAUDE, PROGRAM = "claude_subscription", "openai_subscription"
+
+
+def _record(meter: Meter, owner: Actor, kind: str = CLAUDE, *, primary: bool = False) -> str:
+    record = new_id()
+    meter.execute(
+        "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
+        " created_at, is_primary) VALUES (%s, %s, %s, 1, 1, 'h', %s, %s, %s, %s, %s)",
+        record,
+        owner.id,
+        kind,
+        secrets.token_bytes(32),
+        secrets.token_bytes(64),
+        meter.hub.clock(),
+        meter.hub.clock(),
+        primary,
+    )
+    return record
+
+
+def _listed(owner: Actor) -> dict[str, dict[str, Any]]:
+    response = owner.browser.get("/v1/me/subscriptions")
+    assert response.status_code == 200, response.text
+    return {item["id"]: item for item in response.json()["subscriptions"]}
+
+
+def _failure(owner: Actor, cause: str, at: str, record: str | None = None, **extra: str) -> dict[str, Any]:
+    named = {} if record is None else {"subscription_id": record}
+    return {"owner_id": owner.id, **named, **extra, "failure": cause, "fetched_at": at}
+
+
+def _pending(meter: Meter, *records: str) -> set[str]:
+    with meter.hub.pool.connection() as connection:
+        return {str(item) for item in outcomes.pending(connection, records)}
+
+
+def test_a_record_is_listed_only_with_an_outcome(meter: Meter) -> None:
+    writer = meter.scene.writer
+    own, read, failed = _record(meter, writer, primary=True), _record(meter, writer), _record(meter, writer)
+    assert _listed(writer) == {}
+    assert _pending(meter, own, read, failed) == {own, read, failed}
+    at = meter.time(-3)
+    body = {**meter.quota_body(writer.id, window("seven_day", 12), fetched=at), "subscription_id": read}
+    assert meter.status("quota", body, meter.low) == ("ok", None)
+    assert set(_listed(writer)) == {read}
+    assert meter.status("quota", _failure(writer, "unreachable", at, failed), meter.low) == ("ok", None)
+    assert meter.status("quota", _failure(writer, "rate_limited", at), meter.low) == ("ok", None)  # the own one
+    listed = _listed(writer)
+    assert {key: (item["reading"] is None, item.get("failure")) for key, item in listed.items()} == {
+        own: (True, {"cause": "rate_limited", "at": at}),
+        read: (False, None),
+        failed: (True, {"cause": "unreachable", "at": at}),
+    }
+    assert _pending(meter, own, read, failed) == set()
+
+
+def test_the_reading_ends_a_failure_and_a_later_failure_hides_no_reading(meter: Meter) -> None:
+    writer = meter.scene.writer
+    record = _record(meter, writer)
+    first, second, third = meter.time(-9), meter.time(-6), meter.time(-3)
+    assert meter.status("quota", _failure(writer, "provider_error", second, record), meter.low) == ("ok", None)
+    # an older report than the kept one changes nothing
+    assert meter.status("quota", _failure(writer, "unreachable", first, record), meter.low) == ("ok", None)
+    assert _listed(writer)[record]["failure"] == {"cause": "provider_error", "at": second}
+    body = {**meter.quota_body(writer.id, window("seven_day", 5), fetched=third), "subscription_id": record}
+    assert meter.status("quota", body, meter.low) == ("ok", None)
+    assert meter.rows("SELECT count(*) FROM hub.subscription_failure") == [(0,)]
+    assert [entry[0] for entry in history(meter.hub.pool, "subscription_failure")] == ["delete"]  # E-66
+    assert meter.status("quota", _failure(writer, "unreachable", meter.time(-1), record), meter.low) == ("ok", None)
+    [found] = _listed(writer).values()
+    assert (found["reading"]["fetched_at"], found.get("failure")) == (third, None)
+    # a report from before the reading is dropped
+    meter.execute("DELETE FROM hub.subscription_failure")
+    assert meter.status("quota", _failure(writer, "unreachable", first, record), meter.low) == ("ok", None)
+    assert meter.rows("SELECT count(*) FROM hub.subscription_failure") == [(0,)]
+
+
+def test_a_failure_of_a_second_program_record_names_that_record(meter: Meter) -> None:
+    writer = meter.scene.writer
+    record = _record(meter, writer, PROGRAM, primary=True)
+    at = meter.time(-2)
+    with meter.hub.pool.connection() as connection, connection.transaction():
+        outcomes.fail(
+            connection,
+            record=UUID(record),
+            owner=UUID(str(writer.id)),
+            cause="no_windows",
+            at=meter.hub.clock() - timedelta(seconds=2),
+            device=UUID(meter.low.id),
+        )
+        assert outcomes.failures(connection, [record]) == {UUID(record): {"cause": "no_windows", "at": at}}
+        # another owner's record, and one that is gone, keep nothing
+        for owner, named in ((str(meter.scene.reader.id), record), (str(writer.id), new_id())):
+            outcomes.fail(
+                connection,
+                record=UUID(named),
+                owner=UUID(owner),
+                cause="unreachable",
+                at=meter.hub.clock(),
+                device=UUID(meter.low.id),
+            )
+        assert outcomes.failures(connection, [record]) == {UUID(record): {"cause": "no_windows", "at": at}}
+
+
+@pytest.mark.parametrize("kind", [CLAUDE, PROGRAM])
+def test_a_record_no_device_reported_about_shows_that_after_the_wait(meter: Meter, kind: str) -> None:
+    writer = meter.scene.writer
+    record = _record(meter, writer, kind)
+    with meter.hub.pool.connection() as connection, connection.transaction():
+        assert outcomes.expire(connection, meter.hub.clock() + outcomes.WAIT - timedelta(seconds=1)) == []
+        assert outcomes.pending(connection, [record]) == {UUID(record)}
+        late = meter.hub.clock() + outcomes.WAIT
+        assert [str(found) for found, _owner in outcomes.expire(connection, late)] == [record]
+        assert outcomes.expire(connection, late) == []
+        assert outcomes.failures(connection, [record])[UUID(record)]["cause"] == outcomes.NO_DEVICE
+        assert outcomes.pending(connection, [record]) == set()
+
+
+def test_the_failure_goes_with_its_record(meter: Meter) -> None:
+    writer = meter.scene.writer
+    record = _record(meter, writer)
+    assert meter.status("quota", _failure(writer, "no_login", meter.time(-1), record), meter.low) == ("ok", None)
+    meter.execute("DELETE FROM hub.credential WHERE id = %s", record)
+    assert meter.rows("SELECT count(*) FROM hub.subscription_failure") == [(0,)]
+
+
+def test_only_the_measuring_device_reports_a_failure(meter: Meter) -> None:
+    writer = meter.scene.writer
+    record = _record(meter, writer)
+    refused = meter.status("quota", _failure(writer, "unreachable", meter.time(-1), record), meter.high)
+    assert refused == ("rejected", "forbidden")
+    assert _pending(meter, record) == {record}
+
+
+def test_no_part_of_the_figures_knows_an_unmeasured_subscription() -> None:
+    source = (summary.__file__, outcomes.__file__)
+    for path in source:
+        with open(path, encoding="utf-8") as found:
+            assert "unmeasured" not in found.read()

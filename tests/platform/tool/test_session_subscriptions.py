@@ -57,13 +57,12 @@ def test_session_show_names_the_subscriptions_that_served_it(tool: Tool, hub: Hu
     assert code == 0, shown
     found = shown["subscriptions"]
     assert (found["access"], found["unattributed_tokens"]) == ("subscription", 40)
-    # another owner's further subscription: by its label and the title of the address the hub returns with the entry,
-    # never by its owner (ADR-703, owner order of 2026-12-23: none stored here, so the title says so with its ID); the
+    # another owner's further subscription: by the title of the address the hub returns with the entry, never by a
+    # label or its owner (ADR-703, ADR-1892 section 6d: none stored here, so the title says so with its ID); the
     # one in use now takes the address of its served entry
-    label = f"shared-{theirs['subscription_id'][-8:]}"
     now = {key: value for key, value in _now(theirs).items() if key != "owner_id"}
     title = subaddresses.missing("owner", theirs["subscription_id"])
-    assert found["now"] == {**now, "own": False, "name": None, "label": label, **title}
+    assert found["now"] == {**now, "own": False, "name": None, **title}
     assert "address" not in found["served"][0]
     first, second, third = found["served"]
     assert (first["own"], first["name"], first["tokens"], first["first_at"]) == (False, None, 100, SPAN["first_at"])
@@ -224,9 +223,9 @@ def test_session_show_says_why_the_session_runs_on_its_subscription(tool: Tool, 
     # the line is the page's, word for word (`test_session_decision_text.py` holds every branch to the page)
     assert found["text"] == "Runs on max-01 \N{EN DASH} 72.5% free, the most of the subscriptions it may use."
     mine, shared, hidden, full = found["candidates"]
-    # an own record by its name, another owner's by its label, a hidden one by nothing
+    # an own record by its name, another owner's by its title, a hidden one by nothing
     assert (mine["own"], mine["name"], mine["label"], mine["net_free"]) == (True, "Team", None, "40%")
-    assert (shared["own"], shared["name"], shared["label"]) == (False, None, f"shared-{theirs[-8:]}")
+    assert (shared["own"], shared["name"], shared["label"]) == (False, None, None)
     assert (hidden["own"], hidden["name"], hidden["label"], hidden["net_free"]) == (False, None, None, None)
     assert (full["label"], full["eligible"], full["reason"], full["until"], full["net_free"]) == (
         "max-02",
@@ -597,11 +596,12 @@ def test_the_decision_names_the_reason_of_a_stored_address(
     assert text.startswith(f"The subscription it waits on, {name}, is used up.")
 
 
-def test_session_show_names_a_further_subscription_of_another_owner_by_its_label(
+def test_session_show_names_a_further_subscription_of_another_owner_by_its_address(
     tool: Tool, hub: HubFake, account: User
 ) -> None:
-    """ADR-703: another owner's further subscription that served a session is named by its label as `subscriptions
-    list` names the shared ones, never by its owner (no `owner_id`), also one the list does not hold (no longer shared);
+    """ADR-703: another owner's further subscription that served a session is named by its title as `subscriptions
+    list` names the shared ones, never by a label or its owner (no `owner_id`), also one the list does not hold (no
+    longer shared);
     another person's primary subscription keeps its owner; the list is not read for it."""
     task = new_task(tool, default_wg(hub, account))
     session = add_session(hub, task)
@@ -614,7 +614,6 @@ def test_session_show_names_a_further_subscription_of_another_owner_by_its_label
     code, shown = tool.run("session", "show", "--session", session)
     assert code == 0, shown
     found = shown["subscriptions"]
-    label = f"shared-{pooled[-8:]}"
     # its title: the address the hub returns with the entry, here none - that fact with its ID and who stores it
     # (owner order of 2026-12-23), never the owner's name
     title = subaddresses.missing("owner", pooled)
@@ -623,9 +622,8 @@ def test_session_show_names_a_further_subscription_of_another_owner_by_its_label
         "primary": False,
         "own": False,
         "name": None,
-        "label": label,
         **title,
     }
     first, second = found["served"]
-    assert (first["label"], "owner_id" in first, first["title"]) == (label, False, title["title"])
+    assert ("label" in first, "owner_id" in first, first["title"]) == (False, False, title["title"])
     assert (second["owner_id"], "label" in second, second["address_missing"]) == (owner, False, "owner")

@@ -619,7 +619,7 @@ class QuotaBody(Strict):
         ]
         | None
     ) = None
-    """Why the measurement gave no reading (ADR-1892 section 6d, only towards `subscriptions.api >= 11`), the third form
+    """Why the measurement gave no reading (ADR-1892 section 6d, only towards `subscriptions.outcomes`), the third form
     beside windows and `unavailable`: it replaces no reading the hub holds (`agent_hub.subscriptions.outcomes`)."""
     fetched_at: Time
     limited: QuotaLimited | None = None

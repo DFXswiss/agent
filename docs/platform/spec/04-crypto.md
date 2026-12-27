@@ -654,8 +654,9 @@ record's `email` (at most 254 characters); the sealed text is 12 bytes of nonce,
 tag, 496 b64u characters, so its length tells nothing of the address.
 A reader refuses another length (`header_invalid`), a text that does not open (`decrypt_failed`) and a padding or
 plaintext that is not exactly this form (`header_invalid`).
-Writers: the client that opened the record - its owner for a person's record, an active admin for an organization's -
-under the organization's current epoch; the hub checks the length, the target organizations and the epoch and opens
+Writers: the device that measures the record's owner and holds `OK_e` as an assigned device (ADR-1892 §6d), and the
+client that opened the record - its owner for a person's record, an active admin for an organization's -, each under the
+organization's current epoch; the hub checks the length, the target organizations and the epoch and opens
 nothing (03-api.md, `PUT /v1/subscriptions/{id}/addresses`).
 Each write names the record version the writer opened and that record's signature; the hub refuses another version or
 signature, so an address sealed from a record a login replaced meanwhile, or from a record deleted and created again

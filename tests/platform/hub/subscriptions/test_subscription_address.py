@@ -38,6 +38,7 @@ from tests.platform.hub.credentials.test_device import program_device
 from tests.platform.hub.github.support import Studio
 from tests.platform.hub.lock_waits import until_waiting
 from tests.platform.hub.orgs.support import Actor
+from tests.platform.hub.subscriptions.outcome_support import FAILED, measured
 from tests.platform.hub.subscriptions.test_org_owned import _body, _created, _first_key, _online, _org_record
 from tests.platform.hub.subscriptions.test_org_owned_timing import _seed
 from tests.platform.hub.subscriptions.test_org_program_subscription import _login, _store
@@ -79,6 +80,7 @@ def _record(studio: Studio, owner: str, owner_kind: str, kind: str = "claude_sub
         owner_kind,
         kind != "claude_subscription",
     )
+    measured(studio.execute, record)
     return record
 
 
@@ -91,6 +93,7 @@ def _released(studio: Studio, record: str, owner: str, *, pool: bool = False, or
         pool,
         Jsonb([studio.org] if orgs is None else orgs),
     )
+    measured(studio.execute, record)
 
 
 def _sealed(studio: Studio, record: str, email: str = "team@example.com") -> dict[str, Any]:
@@ -476,13 +479,18 @@ def test_a_verified_version_without_an_address_ends_the_stored_one(desk: Any) ->
     item = _sealed(studio, ours)
     _wrote(_write(scene.admin, ours, item))
     ended = {"org_id": studio.org, "epoch": item["epoch"], "sealed": None}
-    _wrote(_write(scene.admin, ours, ended))
+    # the address was written for this very version: the measuring device had it from the provider, so it stays
+    # (ADR-1892 section 6d)
+    _wrote(_write(scene.admin, ours, ended), written=0, unchanged=1)
+    assert _shared(scene.reader, ours) == {"sealed": item, "missing": None}
+    studio.execute("UPDATE hub.credential SET version = 2 WHERE id = %s", ours)
+    _wrote(_write(scene.admin, ours, ended, version=2))
     assert studio.rows(
         "SELECT reason, sealed, epoch, author_id FROM hub.subscription_address WHERE record_id = %s ORDER BY id", ours
     ) == [("written", item["sealed"], item["epoch"], UUID(str(scene.admin.id))), ("absent", None, None, None)]
     assert _shared(scene.reader, ours) == {"sealed": None, "missing": "absent"}
     # its epoch is checked as any other: an epoch that is not the current one is refused
-    refused = _write(scene.admin, ours, {**ended, "epoch": item["epoch"] + 1})
+    refused = _write(scene.admin, ours, {**ended, "epoch": item["epoch"] + 1}, version=2)
     assert refused.status_code == 400, refused.text
 
 
@@ -891,8 +899,10 @@ def test_the_current_row_is_one_per_pair_however_long_the_history(desk: Any, own
     assert "DISTINCT" not in addresses.CLEAR
 
 
-def test_a_pool_owner_who_left_shows_no_stored_address_and_another_operator_does_not_repair_it(desk: Any) -> None:
-    # finding 4 of the second review of #2312: a stored address no longer wins once its writer left the organization
+def test_a_pool_owner_who_left_still_shows_the_stored_address(desk: Any) -> None:
+    # ADR-1892 section 6d: the row of a pooled record keeps its address after its owner left the organization, because
+    # the measuring device keeps it current for every organization the pool reaches; without a stored one the row says
+    # that nobody of the organization can store it
     studio = Studio(desk)
     scene = studio.scene
     owner = str(scene.reader.id)
@@ -908,21 +918,16 @@ def test_a_pool_owner_who_left_shows_no_stored_address_and_another_operator_does
 
     # while the pool's owner is a member, the address it stored is the row's
     assert annotated() == {"sealed": item, "missing": None}
-    # the owner leaves: nobody of the organization can replace that address any more, so it is never shown
+    # the owner leaves
     studio.execute(
         "UPDATE hub.org_member SET removed_seq = joined_seq + 1000 WHERE org_id = %s AND principal_id = %s",
         studio.org,
         owner,
     )
-    assert annotated() == {"sealed": None, "missing": "outside"}
-    # another member - an operator joining or any other - does not repair it: only the subscription's own owner can
-    # store it, so the reason stays and its step names that owner
-    other = str(scene.admin.id)
-    assert studio.rows(
-        "SELECT 1 FROM hub.org_member WHERE org_id = %s AND principal_id = %s AND removed_seq IS NULL",
-        studio.org,
-        other,
-    ) == [(1,)]
+    assert annotated() == {"sealed": item, "missing": None}
+    # a login ends it: nobody of the organization can store the new one, only the measuring device
+    with studio.hub.pool.connection() as connection, connection.transaction():
+        addresses.clear_for_login(connection, UUID(pooled), studio.hub.clock())
     assert annotated() == {"sealed": None, "missing": "outside"}
 
 
@@ -934,12 +939,13 @@ def test_an_ended_address_names_the_record_without_one(desk: Any) -> None:
     person = str(scene.admin.id)
     mine = _record(studio, person, "user")
     _wrote(_write(scene.admin, mine, _sealed(studio, mine)))
-    _wrote(_write(scene.admin, mine, {"org_id": studio.org, "epoch": _epoch(studio), "sealed": None}))
+    studio.execute("UPDATE hub.credential SET version = 2 WHERE id = %s", mine)
+    _wrote(_write(scene.admin, mine, {"org_id": studio.org, "epoch": _epoch(studio), "sealed": None}, version=2))
     with studio.hub.pool.connection() as connection, connection.transaction():
         [ended] = addresses.annotate(connection, [addresses.Wanted(mine, person, (studio.org,))])
     assert ended == {"sealed": None, "missing": "absent"}
     item = _sealed(studio, mine, "again@example.com")
-    _wrote(_write(scene.admin, mine, item))
+    _wrote(_write(scene.admin, mine, item, version=2))
     with studio.hub.pool.connection() as connection, connection.transaction():
         [found] = addresses.annotate(connection, [addresses.Wanted(mine, person, (studio.org,))])
     assert found == {"sealed": item, "missing": None}
@@ -1011,6 +1017,7 @@ def test_the_address_calls_answer_within_100_ms(desk: Any, owner: Any) -> None:
             " SELECT r, %s, %s, %s, 'written', %s, now() FROM unnest(%s::uuid[]) r, generate_series(0, %s) i",
             (studio.org, epoch, text, admin.id, ids, HISTORY),
         )
+        owner.cursor().executemany(FAILED, [(rid,) for rid in ids])  # listed only with an outcome
     owner.execute("ANALYZE hub.subscription_address")
     owner.execute("ANALYZE hub.subscription_address_head")
     figures: dict[str, float] = {}
@@ -1019,6 +1026,15 @@ def test_the_address_calls_answer_within_100_ms(desk: Any, owner: Any) -> None:
     base = f"/v1/orgs/{studio.org}/subscriptions"
     item = {"org_id": studio.org, "epoch": epoch, "sealed": text}
     [(version, sig)] = studio.rows("SELECT version, sig FROM hub.credential WHERE id = %s", ids[0])
+    _online(studio, scene.device)
+    device = desk.client(scene.device)
+    # the write that changes every address of a record: a new sealing each time, as after a login
+    fresh = iter([{**item, "sealed": f"{index:04d}" + text[4:]} for index in range(2 * TRIES)])
+
+    def measured_write() -> None:
+        body = {"version": int(version), "sig": b64u_encode(bytes(sig)), "addresses": [next(fresh)]}
+        status(device.put(f"/v1/device/subscriptions/{ids[0]}/addresses", json=body), 200)
+
     calls = {
         "GET /v1/me/subscriptions?shared=brief (200 shared rows with addresses)": (
             "GET",
@@ -1039,6 +1055,16 @@ def test_the_address_calls_answer_within_100_ms(desk: Any, owner: Any) -> None:
             "PUT",
             "/v1/subscriptions/{id}/addresses",
             lambda: status(_write(admin, ids[0], item, version=int(version), sig=b64u_encode(bytes(sig))), 200),
+        ),
+        "GET /v1/device/subscription-addresses (200 records with addresses)": (
+            "GET",
+            "/v1/device/subscription-addresses",
+            lambda: status(device.get(f"/v1/device/subscription-addresses?owner_id={studio.org}"), 200),
+        ),
+        "PUT /v1/device/subscriptions/{id}/addresses": (
+            "PUT",
+            "/v1/device/subscriptions/{id}/addresses",
+            measured_write,
         ),
     }
     for name, (method, route, call) in calls.items():

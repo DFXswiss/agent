@@ -526,12 +526,17 @@ def test_the_summary_counts_the_shared_subscriptions(meter: Meter) -> None:
     # the owner reads the same record among the own ones
     owned = reader.browser.get("/v1/me/subscriptions/summary").json()["general"]["subscriptions"]
     assert [row["source"] for row in owned if row["key"] == shared] == ["record"]
-    # without a reading it is listed without a figure and counts as not measured
+    # one whose measurement has no outcome is in no answer; one whose measurement failed is listed without a figure
     unread = _signed(meter, reader)
     _use(meter, unread, reader, orgs=[meter.desk.org])
     listed = writer.browser.get("/v1/me/subscriptions/summary").json()["general"]
+    assert [row for row in listed["subscriptions"] if row["key"] == unread] == []
+    failed = {"owner_id": reader.id, "subscription_id": unread, "failure": "unreachable", "fetched_at": meter.time(-1)}
+    assert meter.status("quota", failed, meter.low) == ("ok", None)
+    listed = writer.browser.get("/v1/me/subscriptions/summary").json()["general"]
     [bare] = [row for row in listed["subscriptions"] if row["key"] == unread]
     assert (bare["source"], bare["figure"], bare["state"], bare["measured_at"]) == ("shared", None, None, None)
+    assert bare["failure"]["cause"] == "unreachable"
     assert listed["sections"][0]["counted"] == 2
     # a record the hub does not verify: the verdict its owner reads, and no figure, however its reading stands
     forged = _signed(meter, reader, forged=True)

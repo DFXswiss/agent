@@ -264,7 +264,8 @@ def addresses_of(
     for record, kind, version in records:
         stored = held.get(record, {})
         sealed = [stored[org].body() for org in sorted(orgs) if org in stored and stored[org].sealed is not None]
-        due = [org for org in sorted(orgs) if org in epochs and _due(stored.get(org), epochs[org], version, measured=measured)]
+        named = [org for org in sorted(orgs) if org in epochs]
+        due = [org for org in named if _due(stored.get(org), epochs[org], version, measured=measured)]
         found.append({"id": record, "kind": kind, "version": version, "sealed": sealed, "due": due})
     return found
 

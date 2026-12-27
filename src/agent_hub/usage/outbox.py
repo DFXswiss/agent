@@ -76,7 +76,7 @@ the further subscription or, without `subscription_id`, for the owner's primary 
 the next measurement.
 A measurement of the account an upload named already leaves that naming as it is (`accounts.NAME`).
 
-With `failure` (ADR-1892 section 6d; only from a runner told `subscriptions.api >= 11`) the measurement gave no reading:
+With `failure` (ADR-1892 section 6d; only from a runner told `subscriptions.outcomes`) the measurement gave no reading:
 its cause is kept for the record (`agent_hub.subscriptions.outcomes.fail`) and nothing else of the item's owner changes;
 the next reading, or `unavailable: true`, ends it.
 

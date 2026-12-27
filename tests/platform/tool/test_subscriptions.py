@@ -11,7 +11,8 @@ from typing import Any, cast
 
 import pytest
 
-from agent_platform import devicereq, subaddresses, subscriptions
+from agent_hub.subscriptions import outcomes
+from agent_platform import devicereq, subaddresses, subscriptions, subsummary
 from agent_platform.account import Account
 from agent_platform.errors import PlatformError
 from agent_platform.resign import Resigner
@@ -633,7 +634,7 @@ def test_list_shows_the_subscriptions_of_other_owners_apart(
         "outside",
     )
     assert "sealed" not in str(listed)  # the sealed address is opened, never shown
-    assert (second["label"], second["use"]) == (f"shared-{pooled[-8:]}", {"pool": True, "orgs": []})
+    assert ("label" in second, second["use"]) == (False, {"pool": True, "orgs": []})
     assert (second["week_percent"], second["state"]["usable"], "device_id" in second) == (70.0, True, False)
     assert (second["mine"]["five_hour"]["tokens"], second["mine"]["five_hour"]["estimated_percent"]) == (4000, 20.0)
     assert len(second["tasks"]) == 1
@@ -1008,9 +1009,9 @@ def test_usage_names_the_people_of_the_workspace(tool: Tool, hub: HubFake, accou
     ]
 
 
-def test_usage_names_a_shared_subscription_by_its_label(tool: Tool, hub: HubFake, account: User) -> None:
-    """ADR-703: another owner's further subscription is named by its label as `list` names the shared ones, never by
-    its owner - also one `list` does not hold (no longer shared), with and without own
+def test_usage_names_a_shared_subscription_by_its_address(tool: Tool, hub: HubFake, account: User) -> None:
+    """ADR-703: another owner's further subscription is named by its title as `list` names the shared ones, never by
+    a label or its owner - also one `list` does not hold (no longer shared), with and without own
     subscriptions in the answer; nothing is listed when nothing was used."""
     span = {"since": "2026-11-26T10:00:00.000Z", "until": "2026-11-26T13:00:00.000Z"}
     pooled = uuid7()
@@ -1019,11 +1020,60 @@ def test_usage_names_a_shared_subscription_by_its_label(tool: Tool, hub: HubFake
              "measured": None, "total": None, "people": [_person(account.id, 5, 0.5, None)]}  # fmt: skip
     state_of(hub).usage = {"period": "five_hour", "subscriptions": [entry]}
     [shown] = tool.run("subscriptions", "usage")[1]["subscriptions"]
-    assert (shown["label"], "owner_id" in shown) == (f"shared-{pooled[-8:]}", False)
+    gone = f"Subscription {pooled} is no longer in your list - it was removed or is no longer shared with you."
+    assert ("label" in shown, "owner_id" in shown, shown["title"]) == (False, False, gone)
     own = add(hub, account.id, sealed(hub, account, body(name="Team")), reading(40.0))
     mine: Json = {**entry, "subscription_id": own, "owner_id": account.id, "own": True, "total": {}}
     state_of(hub).usage = {"period": "five_hour", "subscriptions": [mine, entry]}
     first, second = tool.run("subscriptions", "usage")[1]["subscriptions"]
-    assert (first["name"], "label" in first, second["label"]) == ("Team", False, f"shared-{pooled[-8:]}")
+    assert (first["name"], first["title"], second["title"]) == ("Team", "team@example.com", gone)
     state_of(hub).usage = {"period": "five_hour", "subscriptions": []}
     assert tool.run("subscriptions", "usage")[1]["subscriptions"] == []
+
+
+def test_a_record_without_a_reading_says_why(tool: Tool, hub: HubFake, account: User) -> None:
+    """ADR-1892 section 6d: the hub lists a record only with the outcome of its measurement; one whose measurement
+    failed shows the failure with its cause and time, one with a reading none, an unknown cause its bare fact."""
+    failed = add(hub, account.id, sealed(hub, account, body(name="Team")))
+    read = add(hub, account.id, sealed(hub, account, body(name="Other")), reading(40.0))
+    at = "2026-12-27T14:00:00.000Z"
+    failures = state_of(hub).failures
+
+    def shown() -> dict[str, Json]:
+        code, found = tool.run("subscriptions", "list")
+        assert code == 0, found
+        return {item["id"]: item for item in found["subscriptions"]}
+
+    failures[failed] = {"cause": "unreachable", "at": at}
+    rows = shown()
+    assert (rows[failed]["measured_at"], rows[failed]["failure"]) == (
+        None,
+        {"cause": "unreachable", "at": at, "text": subsummary.FAILURE_TEXTS["unreachable"]},
+    )
+    assert rows[failed]["title"] == "team@example.com"
+    assert rows[read]["measured_at"] is not None
+    assert rows[read].get("failure") is None
+    failures[failed] = {"cause": "of_a_newer_hub", "at": at}
+    assert shown()[failed]["failure"]["text"] == subsummary.FAILURE_OTHER
+    failures[failed] = {"at": at}
+    assert tool.run("subscriptions", "list")[1]["reason"] == "response_invalid"
+
+
+def test_every_cause_of_the_hub_has_its_text() -> None:
+    assert set(subsummary.FAILURE_TEXTS) == {*outcomes.CAUSES, outcomes.NO_DEVICE}
+
+
+def test_a_setup_token_shows_the_address_the_platform_stored(tool: Tool, hub: HubFake, account: User) -> None:
+    """ADR-1892 section 6d: a record that names no address shows the one the measuring device had from the provider and
+    sealed for the members; `subscriptions addresses` never ends it."""
+    acme = team(tool, "Acme")
+    record = add(hub, account.id, sealed(hub, account, body(name="Team", email=None)), reading(40.0))
+    [bare] = tool.run("subscriptions", "list")[1]["subscriptions"]
+    assert bare["address_missing"] == "none"
+    kept = _sealed_for(tool, acme, record, "holder@example.com")["sealed"]
+    entry = {"id": record, "kind": "claude_subscription", "version": 1, "sealed": [kept], "due": []}
+    state_of(hub).own_addresses = [entry]
+    [named] = tool.run("subscriptions", "list")[1]["subscriptions"]
+    assert (named["title"], "address_missing" in named) == ("holder@example.com", False)
+    code, stored = tool.run("subscriptions", "addresses")
+    assert (code, stored["written"], stored["skipped"]) == (0, [], []), stored

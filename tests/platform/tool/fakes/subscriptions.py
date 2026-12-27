@@ -68,6 +68,10 @@ class Subscriptions:
     """Record IDs the list marks `duplicate` (HOT-39)."""
     needs: dict[str, Json] = field(default_factory=dict)
     """Record ID -> the `need` the list names (SUB-NEED)."""
+    failures: dict[str, Json] = field(default_factory=dict)
+    """Record ID -> the `failure` of a record without a reading (ADR-1892 section 6d)."""
+    own_addresses: list[Json] | None = None
+    """`own_addresses` of `GET /v1/me/subscriptions`, sent as it is; None leaves it out (an older hub)."""
     summary: Json | None = None
     """The answer of `GET /v1/me/subscriptions/summary` (SUB-SUMMARY), sent as it is; None answers no subscription.
     That default is no pair the hub sends beside a list with records: a test that lists records without setting it
@@ -154,6 +158,7 @@ def list_rows(hub: HubFake, user: str) -> list[Json]:
             "created_at": changed,
             "updated_at": changed,
             "reading": reading,
+            **({"failure": found.failures[record["header"]["id"]]} if record["header"]["id"] in found.failures else {}),
             "duplicate": record["header"]["id"] in found.duplicates,
             "need": found.needs.get(record["header"]["id"]),
             "record": record,
@@ -178,6 +183,8 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
         answer: Json = {"subscriptions": [{k: v for k, v in row.items() if k != "record"} for row in found_rows]}
         if found.shared is not None:
             answer["shared"] = found.shared
+        if found.own_addresses is not None:
+            answer["own_addresses"] = found.own_addresses
         return 200, answer
 
     def get(request: Request, body: Any, record_id: str) -> tuple[int, Any]:

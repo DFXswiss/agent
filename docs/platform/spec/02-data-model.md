@@ -2759,6 +2759,10 @@ The backup exports none of them: a restored hub projects its audit again.
     `user_id` is the admin, also when the admin's own agent uploaded the record.
     The end of the rotation copies them into `credential`; a row is never changed, `credential_id` has no foreign key
   - Notes: the job `subscriptions.prune_rotations` removes the rows of a reached epoch and those older than an hour; the person's next rotation removes the former upload
+- Table: `subscription_failure`
+  - Columns: `credential_id` PK → `credential` (deleted with it), `owner_id`, `cause` CHECK in (`rate_limited`,`unreachable`,`provider_error`,`invalid_answer`,`no_windows`,`unopened`,`no_login`,`no_device`), `failed_at`, `device_id` NULL (null: the hub's own `no_device`)
+  - Notes: why the newest measurement of a subscription gave no reading (ADR-1892 §6d, hub migration `20261227143500_subscription_failure`); replaced by a newer failure, ended by the next reading, earlier rows in `row_history`.
+    A subscription is listed only with a row here or a reading (`agent_hub.subscriptions.outcomes.HAS_OUTCOME`); the job `subscriptions.outcomes` writes `no_device` for a record without either two minutes after its last change
 - Table: `subscription_address` [AO]
   - Columns: `id` PK (identity), `record_id` (the `credential` it belongs to, no foreign key), `org_id`, `epoch` NULL (at least 1), `sealed` NULL (exactly 496 characters), `reason` CHECK in (`written`,`login`), `author_id` NULL, `written_at`; `sealed`, `epoch` and `author_id` are set exactly when `reason = 'written'`; index (`record_id`, `org_id`, `id` DESC)
   - Notes: the e-mail address of a subscription sealed for the members of one organization (ADR-1892 §6c, 04-crypto.md §4.4d, hub migration `20261223200000_subscription_address`); the current address of a record in an organization is its row with the highest `id`; a person's login with a new account appends a row without `sealed` (`reason` `login`); never changed or deleted
