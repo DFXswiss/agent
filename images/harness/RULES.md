@@ -500,7 +500,6 @@ rule yet, it holds all the same.
   There the platform starts the light checks (format, lint, types, build, unit tests without services) of a head
   itself once it stored that record, on a draft as well, and the label `ci` starts nothing: never set it to start a
   check.
-  There a later head gets its own records of both reviews.
 <!-- switch end -->
 <!-- switch: pull_records -->
 
@@ -641,7 +640,6 @@ Records decide only together with the switch `pull_records`, which the activatio
   is the `duplicate` of its first.
 - A record counts only for exactly its head: in case (a) every later head gets its own Review 1 and Review 2 records
   before Ready and the merge; when it only merged the base, read the topic `reduced-review`.
-- A second record of the same run at the same head is refused (`review_recorded`), so a review is recorded once.
 <!-- switch end -->
 <!-- switch: hub_self_merge records_decide -->
 - Into `develop` of DFXswiss/agent the Review 2 record of a later head follows Ready and the merge as well: its Review
