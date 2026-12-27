@@ -1542,8 +1542,9 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: retry-policy, threshold, policy-check, local-state
-  - Where: `src/agent_runner/skills/fetch.py` `load` (287), `pin` (144), `_take` (178), `trim` (225); `src/agent_runner/skills/manifest.py` `plan` (229), `check_skill` (282), `fits_guest` (294)
+  - Where: `src/agent_runner/skills/fetch.py` `load` (287), `pin` (144), `_take` (178), `trim` (225); `src/agent_runner/skills/manifest.py` `plan` (229), `check_skill` (282), `fits_guest` (294), `fits_pasting_guest` (303)
   - Decides: that the set is pinned and read with the task owner's own GitHub connection, how long one request, one attempt and the whole load may take (30, 300, 480 s), that `source_unreachable` is tried again after 5 and 20 s, which files of the repository form a valid set (the manifest's limits and checks), and which sets the device keeps per commit.
+    Also which valid set is too large for a guest that pastes every `SKILL.md` into the harness (a block over 57 344 characters or more than 64 backticks in a row).
   - Package: WP-33
 - ID: AD-03
   - Risk: medium
@@ -1551,6 +1552,7 @@ covers that.
   - Kind: choose, admit, threshold
   - Where: `src/agent_runner/skills/session_request.py` `amend` (136), `_caught_up` (57); `src/agent_runner/skills/settings.py` `load` (86)
   - Decides: the source of a session (the workgroup's override, else the organization's source), how long the device catches up on the settings before it fails the start `settings_unreadable` (20 s), and that a start fails `skills_unavailable` or `guest_outdated` instead of starting without the set.
+    A set over the bounds of `fits_pasting_guest` (AD-02) is `guest_outdated` as well on a guest without `ADR-433-on-demand`.
   - Package: WP-33
 - ID: AS-01
   - Risk: medium
@@ -3249,8 +3251,8 @@ covers that.
   - Risk: low
   - Verdict: moves
   - Kind: policy-check
-  - Where: `src/agent_guest/skills.py` `check` (168), `imitates` (111)
-  - Decides: that the guest refuses a set with duplicate names or paths, a protected path segment, content that is not canonical, files, a set, a description, the paths of a skill or the harness block over the bounds, or a `SKILL.md` that imitates a line only the platform writes.
+  - Where: `src/agent_guest/skills.py` `check` (167), `imitates` (110)
+  - Decides: that the guest refuses a set with duplicate names or paths, a protected path segment, content that is not canonical, files, a set, a description or the harness block over the bounds, or a `SKILL.md` that imitates a line only the platform writes.
   - Package: WP-33
 - ID: AG-01
   - Risk: low
@@ -4937,6 +4939,8 @@ covers that.
   - Items: GU-18
 - Module: `src/agent_guest/control_routes/purge.py`
   - Items: none - carries out the runner's `purge` of an ended session; `503` while journal records are not acknowledged protects data the runner still needs
+- Module: `src/agent_guest/control_routes/reference.py`
+  - Items: none - names the session's role and switches to the API process
 - Module: `src/agent_guest/control_routes/sessions.py`
   - Items: none - routes to manager
 - Module: `src/agent_guest/control_routes/skills.py`
@@ -5042,6 +5046,8 @@ covers that.
   - Items: none - reads stored pings
 - Module: `src/agent_guest/mcp_tools/get_operation.py`
   - Items: none - forwards a read
+- Module: `src/agent_guest/mcp_tools/get_reference.py`
+  - Items: none - reads an installed reference file
 - Module: `src/agent_guest/mcp_tools/get_subagent_result.py`
   - Items: none - forwards a read
 - Module: `src/agent_guest/mcp_tools/get_task.py`
@@ -5110,6 +5116,8 @@ covers that.
   - Items: GU-18
 - Module: `src/agent_guest/questions.py`
   - Items: none - applies the hub's question rule of a session's start to `AskUserQuestion` (refused while the start held one) and holds the refusal sentences; which reasons count the hub names (ADR-2194, ADR-820 D-820-5)
+- Module: `src/agent_guest/reference.py`
+  - Items: none - reads, filters and answers the installed reference files
 - Module: `src/agent_guest/registry.py`
   - Items: none - module discovery only
 - Module: `src/agent_guest/relay.py`

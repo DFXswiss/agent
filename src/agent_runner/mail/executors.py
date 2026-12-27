@@ -201,7 +201,10 @@ async def find(ctx: OperationContext) -> dict[str, Any]:
         ctx, mailbox, {"count": len(found), "waited_seconds": waited, "timed_out": timed_out, "result": outcome}
     )
     if failure is not None:
-        raise failure
+        try:
+            raise failure
+        finally:  # no cycle with its traceback (`GitHubClient._ask`)
+            del failure
     return answer(mailbox, found, waited, timed_out)
 
 
@@ -351,7 +354,10 @@ async def _write[T](
     except Exception as error:
         failure = _failure(error, unsure=unsure)
         await _write_audit(ctx, mailbox, action, count, failure.code)
-        raise failure from None
+        try:
+            raise failure from None
+        finally:
+            del failure
     await _write_audit(ctx, mailbox, action, count, "ok")
     return {"mailbox": {"id": mailbox.id, "name": mailbox.name, "email": mailbox.email}, **result}
 
