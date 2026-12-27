@@ -1016,8 +1016,7 @@ def _shared_row(
     release: Any, verdict: str, reading: dict[str, Any] | None, limit: limits.Limit | None, now: datetime
 ) -> summary.Row:
     """The row of "My subscriptions" of a released subscription (`Draft.row`)."""
-    shared = Shared(release.id, release.owner, bool(release.pooled), release.named)
-    return summary.shared_row(shared, verdict, reading, limit, now)
+    return summary.shared_row(Shared.of(release), verdict, reading, limit, now)
 
 
 def recheck(now: datetime, span: timedelta, waiting: datetime | None = None) -> datetime:

@@ -100,6 +100,9 @@ The provider measures the quota per subscription only; nobody measures it per pe
   own records and calls another person's "subscription of <owner>" (amended by
   [ADR-703](703-subscriptions-my-tasks-may-use.md) §6: another owner's further record as "Shared subscription" with its
   ID, never by its owner; another person's primary one stays "subscription of <owner>").
+  Corrected on 2026-12-27: `primary` says the same for the subscriptions of both programs.
+  It is true for a person's own one of either program, also another person's, and false for every one an organization holds.
+  Before, the use per person named another person's own one of the second program as a further one, and the use per session named an organization's primary record of that program as a person's own one.
   The overview of this section
   is unchanged; its per-session breakdown (`by_session`) lists only sessions of rows the caller already saw, and a task
   title only where the caller reads the workgroup.

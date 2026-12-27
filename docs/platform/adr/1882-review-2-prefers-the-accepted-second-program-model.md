@@ -852,6 +852,9 @@ A list that holds subscriptions of both programs must say which entry is which; 
 4. **The web** names the provider in the line of every subscription of the full list; the count per provider stands in its line of the overview ([ADR-796](796-calm-pages.md) section 13).
    So do the rows of "Who used how much" per subscription and of the counted subscriptions of the AI value overview.
    `GET /v1/orgs/{org}/quotas` and the section "Model access of the organization" list no subscription of the operator any more: a token file of a platform device is none (ADR-538 §5a).
+5. **No default provider** (added on 2026-12-27).
+   Every subscription of another owner a caller's sessions may use names the kind of its record inside the hub (`shared.Shared.kind`), and each list derives the provider from it.
+   Before, one of the first program named none, and each reader filled it in.
 
 ### Not built
 

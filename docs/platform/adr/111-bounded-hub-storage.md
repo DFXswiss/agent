@@ -374,9 +374,11 @@ Expected growth per day of what is now kept
     Note (task 01a2699c): runners before that task derived each `since` anew at every sample from two clocks, a few milliseconds off each time, so every non-empty queue counted as changed and reached the upper bound;
     the hub now keeps the stored entries when only `since` moved by less than 1 s (`agent_hub.outbox.handlers_metrics.steady_entries`), which absorbs that jitter, and the runner reports a wall time stored once per request
 - Table (what writes): `row_history`: session placement
-  - Rows per day: 1 per placement, plus 1 per wait, retry or move, plus 1 per release request, answer or clearing of a capacity move, 1 per change of a session's `state_reason` and 1 per change of a task's move marks
+  - Rows per day: 1 per placement, plus 1 per wait, retry or move, plus 1 per release request, answer or clearing of a capacity move and 1 per change of a task's move marks
+  - Rows per day for the state reason: 1 more per change of a session's `state_reason`, only when the same update would not already write a row for another watched column; otherwise that one row holds the old reason as well
   - Bytes per day: about 0.4 KB per placement
-  - Basis: the watched placement, release and reason columns of `session` (`agent_hub.storage.history.SESSION_PLACEMENT`, `SESSION_RELEASE`, `SESSION_REASON`) and `moved_at`, `move_after_turn` of `task`
+  - Basis: the watched placement and release columns of `session` (`agent_hub.storage.history.SESSION_PLACEMENT`, `SESSION_RELEASE`) and `moved_at`, `move_after_turn` of `task`
+  - Basis for the state reason: the watched column `state_reason` of `session` (`agent_hub.storage.history.SESSION_REASON`)
 - Table (what writes): `row_history`: quota readings
   - Rows per day: at most 96 per window of a primary record (`five_hour`, `seven_day`, `weekly:<model>`) and per further subscription (until 2026-12-27 also per platform device with token files)
   - Bytes per day: about 34 KB per window, 58 KB per further subscription

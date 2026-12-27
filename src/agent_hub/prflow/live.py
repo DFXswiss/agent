@@ -667,17 +667,19 @@ def _light_files(connection: Any, write: Write, repo_id: UUID) -> tuple[str, ...
 
 def _picked(connection: Any, write: Write, repo_id: UUID, now: datetime, *, mirror: bool) -> Write | str:
     """The write with the runs the kept data names for it (`runs`); `DEFERRED` while the mirror does not answer, holds
-    no run of a head whose runs a re-run or an approval names, or an approval has nothing to decide yet
-    (`runs.awaited`): an approval that names no run is `done` only when the runs of the head were released already."""
+    no run of a head whose runs a re-run or an approval names, a light run a re-run may still need goes (`runs.going`),
+    or an approval has nothing to decide yet (`runs.awaited`): an approval that names no run is `done` only when the
+    runs of the head were released already."""
     found = mirror_runs.pull_runs(connection, write.repo, write.number, write.head_sha, now, enabled=mirror)
     if found is None:
         return DEFERRED
     if write.kind == "ci_cancel":
         going = runs.cancelled(found, write.number, write.workflows)
         return replace(write, runs=going.ids, unproven=going.refused)
-    if not found.runs or (write.kind == "ci_approve" and runs.awaited(found, now)):
+    again = write.kind == "ci_rerun"
+    if not found.runs or (runs.going(found, write.number, write.workflows) if again else runs.awaited(found, now)):
         return DEFERRED
-    if write.kind == "ci_rerun":
+    if again:
         return replace(write, runs=runs.rerun(found, write.number, write.workflows).ids)
     since, apart = connection.execute(LINEAR, (repo_id, write.base)).fetchone() or (None, False)
     target = runs.Target(write.number, write.head_sha, write.head_ref, write.base)

@@ -121,6 +121,7 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.pulls import review_source, tasks
 from agent_hub.records import hub_records, kinds
 from agent_hub.scheduler import load
+from agent_hub.scheduler.core import Decision
 from agent_hub.sessions.derive import CLOSED, STOPPING
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.lifecycle import create_main_session
@@ -492,17 +493,27 @@ def _record(connection: Connection, pull: Pull, kind: str, now: datetime) -> Ste
     return Step("left", why=why, recorded=kind)
 
 
-def start_main(connection: Connection, task: TaskRow, now: datetime, online_seconds: int, effects: Effects) -> UUID:
+def start_main(
+    connection: Connection,
+    task: TaskRow,
+    now: datetime,
+    online_seconds: int,
+    effects: Effects,
+    *,
+    decided: Decision | None = None,
+) -> UUID:
     """A new main session of the task, placed by the scheduler and created at least one tick after its newest one (as
     `contexts.watch._start`), reopening a closed task as a person's prompt does; also the start of the coordinator's
-    wake for a job no session can take (`agent_hub.coordinator.store.wake`, ADR-1417 addendum of 2026-12-21)."""
+    wake for a job no session can take (`agent_hub.coordinator.store.wake`, ADR-1417 addendum of 2026-12-21).
+    `decided`: the placement the caller decided before it ended the session this one replaces
+    (`agent_hub.coordinator.untaken`)."""
     from agent_hub.tasks.service import TICK  # noqa: PLC0415 - the tasks area imports this one
 
     newest = connection.execute(
         "SELECT max(created_at) FROM hub.session WHERE task_id = %s AND depth = 0", (task.id,)
     ).fetchone()
     at = now if newest is None or newest[0] is None else max(now, cast(datetime, newest[0]) + TICK)
-    decision = load.decide(
+    decision = decided or load.decide(
         connection,
         task.wg_id,
         at,
