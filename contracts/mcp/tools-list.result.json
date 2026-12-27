@@ -21,6 +21,8 @@
               "get_task_messages",
               "get_whiteboard",
               "get_notifications",
+              "get_reference",
+              "read_skill",
               "request_operation",
               "get_operation",
               "list_operations",
@@ -71,8 +73,8 @@
         ],
         "additionalProperties": false
       },
-      "minItems": 16,
-      "maxItems": 16
+      "minItems": 17,
+      "maxItems": 17
     }
   },
   "required": [

@@ -636,6 +636,7 @@ def test_a_task_that_waits_for_a_persons_answer_settles_at_once(
         [1],
     )
     assert (waited["agent_state"], waited["next_action"]) == ("question", action)
+    assert waited["agent_reason"] == reason
 
 
 def test_a_prompt_in_the_queue_holds_the_wait_of_a_task_with_an_open_question(

@@ -119,6 +119,7 @@ def feature_facts(repo: Repo, **changes: Any) -> Facts:
         light_missing=False,
         red_checks=False,
         head_sha=HEAD,
+        from_admin=True,
     )
     return replace(facts, **changes)
 
@@ -198,6 +199,15 @@ def _feature_cases(repo: Repo) -> Iterator[Case]:
     yield Case(
         "feature_merge_order_clean",
         _inputs(repo, branch, base, feature(repo, change_class="none"), conditions=order),
+    )
+    member = feature(repo, from_admin=False)
+    yield Case("feature_of_a_member", _inputs(repo, branch, base, member))
+    itself = Conditions(self_merge=True)
+    yield Case("feature_of_a_member_self_merge", _inputs(repo, branch, base, member, conditions=itself))
+    yield Case("feature_of_a_member_merge_order", _inputs(repo, branch, base, member, conditions=order))
+    yield Case(
+        "feature_of_a_member_light_missing",
+        _inputs(repo, branch, base, replace(member, review2="missing", checks="none", light_missing=True)),
     )
     yield Case("feature_review2_defects", _inputs(repo, branch, base, feature(repo, review2="defects")))
     yield Case("feature_review1_unreported", _inputs(repo, branch, base, feature(repo, review1=None)))

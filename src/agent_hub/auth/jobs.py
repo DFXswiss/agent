@@ -42,10 +42,16 @@ USER_ROWS = (
     "DELETE FROM hub.subscription_use WHERE owner_id = %(user)s",
     "DELETE FROM hub.subscription_account WHERE owner_id = %(user)s",
     "DELETE FROM hub.subscription_need WHERE owner_id = %(user)s",
-    # the backfill's cursor first (20261224093006_subscription_step_fill): a step of it holds the row until it commits
+    # the backfill's cursor first (20261224093006_subscription_step_fill): a step of it, or of the check of the newest
+    # rows after a start (subscriptions.check_newest), holds the row until it commits
     # and may have read the user's samples, so the deletion waits for that step (one step, a few ms) and then sees
     # its rows; later steps skip while the deletion holds the row and find no samples of the user afterwards
     "SELECT 1 FROM hub.subscription_step_fill WHERE id = 1 FOR UPDATE",
+    # the gap rows of the user's samples (20261226092037_subscription_step_gap): a step of the job
+    # subscriptions.fill_gaps holds its row until it commits and reads only the samples of that row's owner, so the
+    # deletion waits for a step on one of the user's samples and then sees its rows; a later step skips the deleted rows
+    "DELETE FROM hub.subscription_step_gap g USING hub.subscription_sample s WHERE s.owner_id = %(user)s"
+    " AND g.credential_id = s.credential_id AND g.bucket = s.bucket",
     # the steps and the newest rows of the user's samples (the user's own records lose theirs with the record): found
     # through the samples' owner index, as the steps' only index leads with the record
     # (20261224091001_subscription_step)
@@ -82,7 +88,17 @@ USER_ROWS = (
     " AND h.hour = date_trunc('hour', u.slot, 'UTC') AND NOT EXISTS (SELECT 1 FROM hub.subscription_usage r"
     " WHERE r.credential_id = h.credential_id AND r.slot >= h.hour AND r.slot < h.hour + interval '1 hour'"
     " AND r.user_id = h.user_id AND r.session_id = h.session_id AND r.owner_id <> %(user)s)",
-    "DELETE FROM hub.subscription_usage WHERE owner_id = %(user)s",
+    # the day rows of the user's five-minute rows (20261226115432_usage_day) lose what these rows added, as late rows of
+    # the opposite sign for the hours that are summed already; an hour that is not is summed without them. The mark
+    # first, as above. One statement removes the rows and writes what they added, so a row that a push commits beside
+    # it is in both or in none. The day rows and late rows of the user's own records go with the record
+    "SELECT 1 FROM hub.usage_day_fill WHERE source = 'subscription_usage' FOR UPDATE",
+    "WITH gone AS (DELETE FROM hub.subscription_usage WHERE owner_id = %(user)s RETURNING slot, credential_id, org_id,"
+    " user_id, input_tokens + output_tokens + cache_read_tokens + cache_write_tokens AS tokens)"
+    " INSERT INTO hub.subscription_usage_late (slot, credential_id, org_id, user_id, tokens)"
+    " SELECT g.slot, g.credential_id, g.org_id, g.user_id, -sum(g.tokens)::bigint FROM hub.usage_day_fill f"
+    " JOIN gone g ON g.slot >= f.folded_from AND g.slot < f.folded_to WHERE f.source = 'subscription_usage'"
+    " GROUP BY 1, 2, 3, 4",
     "DELETE FROM hub.credential WHERE owner_id = %(user)s",
     "DELETE FROM hub.quota_snapshot WHERE owner_id = %(user)s",
     "DELETE FROM hub.quota_unreadable WHERE owner_id = %(user)s",

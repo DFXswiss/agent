@@ -109,10 +109,19 @@ from typing import Any
 
 from agent_cli import local_ci_gate
 from agent_cli.a38_errors import GuardError
-from agent_runner.github import a38_local_ci, app, approval_policy, attribution, ops, review_once, review_records
+from agent_runner.github import (
+    a38_local_ci,
+    absent,
+    app,
+    approval_policy,
+    attribution,
+    ops,
+    review_once,
+    review_records,
+)
 from agent_runner.github.a38 import GuardApi, Transient
 from agent_runner.github.client import GitHubClient, GitHubError
-from agent_runner.github.merge import GOOD_CONCLUSIONS, HUB_STATUS, checks_of, checks_state, statuses_of
+from agent_runner.github.merge import GOOD_CONCLUSIONS, HUB_STATUSES, checks_of, checks_state, statuses_of
 
 TYPE = "github.approval_gate"
 """The background reader's type (`app.WANTED`): its App token's permissions."""
@@ -470,7 +479,7 @@ async def _record_review(
     try:
         threads = await asyncio.to_thread(threads_sync, api, repo, number)
     except Transient as transient:
-        raise transient.error from None
+        raise transient.taken() from None
     waiver = False
     if rule.waiver_accounts:
         comments = await client.items(f"/repos/{repo}/issues/{number}/comments", max_pages=10)
@@ -501,7 +510,7 @@ async def _review_facts(
     try:
         reasons, waiver, judged = await asyncio.to_thread(reviews_sync, api, rule, repo, number, inline, **named)
     except Transient as transient:
-        raise transient.error from None
+        raise transient.taken() from None
     if judged is not None and judged != head_sha:
         raise HeadMoved
     return reasons, waiver, None
@@ -732,7 +741,7 @@ async def _assessed(
     try:
         a38, assessed = await asyncio.to_thread(assess_sync, api, repo, number, patterns.value, **named)
     except Transient as transient:
-        raise transient.error from None
+        raise transient.taken() from None
     if assessed is not None and assessed != head_sha:
         raise HeadMoved
     if patterns.unverifiable:
@@ -768,8 +777,9 @@ async def read_facts(
     base_ref = str(base.get("ref"))
     found = await checks_of(client, repo, head_sha)
     runs = [run for run in found["check_runs"] if run["name"] != check_name]
-    # the hub's own explanation of the head (`HUB_STATUS`, ADR-1661 step 5) is no check of it, like the gate's own
-    statuses = [status for status in found["statuses"] if status["context"] not in (check_name, HUB_STATUS)]
+    # the hub's own statuses (`HUB_STATUSES`: its explanation of the head, ADR-1661 step 5, and its entry of the light
+    # checks, PR-2915) are no checks of it, like the gate's own
+    statuses = [status for status in found["statuses"] if status["context"] not in HUB_STATUSES | {check_name}]
     failing = tuple(
         [run["name"] for run in runs if run["status"] == "completed" and run["conclusion"] not in GOOD_CONCLUSIONS]
         + [status["context"] for status in statuses if status["state"] in ("failure", "error")]
@@ -1076,16 +1086,9 @@ async def rule_of(client: GitHubClient, policy: approval_policy.Policy, repo: st
     branch = meta.get("default_branch")
     if not isinstance(branch, str) or not approval_policy.BRANCH_RE.fullmatch(branch):
         raise GitHubError("invalid_response")
-    try:
-        answer = await client.request(
-            "GET",
-            f"/repos/{repo}/contents/{approval_policy.OVERRIDE_PATH}",
-            params={"ref": branch},
-        )
-    except GitHubError as error:
-        if error.kind == "not_found":
-            return policy.rule
-        raise
+    answer = await absent.contents(client, repo, approval_policy.OVERRIDE_PATH, branch)
+    if answer is None:
+        return policy.rule
     content = answer.data.get("content") if isinstance(answer.data, dict) else None  # a directory is no file
     if not isinstance(content, str):
         raise approval_policy.PolicyInvalid("override is no file")

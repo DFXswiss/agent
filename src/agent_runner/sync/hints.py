@@ -43,6 +43,21 @@ async def hello(context: Any, hint: Mapping[str, object]) -> None:
 
 HANDLERS: dict[str, Callable[..., Any]] = {"hello": hello}
 
+AT_ONCE = "at_once"
+
+
+def at_once[Handler: Callable[..., Any]](handler: Handler) -> Handler:
+    """Marks a handler that only wakes a task of the daemon and never waits (no store, hub, guest or lock): the socket's
+    reader runs it as the hint arrives (`sync.ws`), so it never waits behind a handler that does."""
+    setattr(handler, AT_ONCE, True)
+    return handler
+
+
+def runs_at_once(handlers: Mapping[str, Callable[..., Any]], message: str | bytes) -> bool:
+    """Whether the frame's handler is marked `at_once`."""
+    hint = parse(message)
+    return hint is not None and getattr(handlers.get(hint["type"]), AT_ONCE, False) is True
+
 
 def parse(message: str | bytes) -> dict[str, Any] | None:
     """The hint object of a text frame, None for anything else."""

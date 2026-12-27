@@ -17,7 +17,7 @@ import pytest
 
 from agent_guest import profiler
 from agent_guest.schema import SchemaSet
-from agent_runner import httpshare
+from agent_runner import bulkio, httpshare
 from agent_runner.guestlink import client as client_module
 from agent_runner.guestlink.client import FOLDER_KEY_HEADER, GuestClient, Health, JournalPage
 from agent_runner.guestlink.errors import (
@@ -404,6 +404,33 @@ def test_files_import_streams_with_its_length() -> None:
     assert "Transfer-Encoding" not in seen[0].headers
     assert seen[0].content == b"abcdef"
     assert len(seen) == 1
+
+
+def test_streams_into_a_guest_go_piece_by_piece_in_turn(monkeypatch: pytest.MonkeyPatch) -> None:
+    # 2026-12-26: the transfers of all sessions share what a pass of the loop takes (`bulkio.turn`), files and contexts.
+    turns: list[int] = []
+
+    async def turn(size: int) -> None:
+        turns.append(size)
+
+    monkeypatch.setattr(bulkio, "turn", turn)
+    large = bytes(bulkio.TURN_BYTES + 1)
+
+    async def pieces() -> Any:
+        yield large
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.content == large
+        return httpx.Response(200, json={"files": 1, "bytes": len(large)})
+
+    async def body() -> None:
+        async with mock(handler) as client:
+            await client.import_files(SESSION, "work", pieces(), size=len(large))
+            assert turns == [bulkio.TURN_BYTES, 1]
+            await client.stage_context(SESSION, pieces(), len(large))
+
+    run(body())
+    assert turns == [bulkio.TURN_BYTES, 1] * 2
 
 
 def test_export_failures() -> None:

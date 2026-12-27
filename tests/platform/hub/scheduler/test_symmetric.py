@@ -24,7 +24,7 @@ import pytest
 
 from agent_hub.capacity import balance
 from agent_hub.operations import placement
-from agent_hub.scheduler import load, occupancy
+from agent_hub.scheduler import diskroom, load, occupancy
 from agent_hub.scheduler.core import (
     Candidate,
     Capacity,
@@ -48,22 +48,24 @@ def dev(
     units: int = 0,
     score: int | None = 40,
     cores: int = 0,
-    free: int = 100,
+    ram_mib: int = 60000,
     online: bool = True,
     failures: int = 0,
     age: float = 0,
     queued: int = 0,
 ) -> Candidate:
-    """A candidate with `units` of work, the stored `score` measured `age` s ago and `free` VM slots."""
-    optional = {"vms_queued": queued} if queued else {}
+    """A candidate with `units` of work, the stored `score` measured `age` s ago, `ram_mib` of RAM really
+    free and `queued` MiB of RAM its waiting VMs still need."""
+    optional = {"memory_measured_free_mib": ram_mib, "memory_free_mib": ram_mib, "memory_queued_mib": queued}
     return Candidate(
         device_id=device_id,
         online=online,
-        capacity=Capacity(vm_memory_budget_mib=65536, vm_slots_total=100, vm_slots_free=free, optional=optional),
+        capacity=Capacity(vm_memory_budget_mib=65536, vm_slots_total=100, optional=optional),
         load=None if score is None else Load(score=score, measured_at=NOW - timedelta(seconds=age)),
         start_failures=failures,
         occupancy=units,
         cores=cores,
+        session_memory_mib=8192,
     )
 
 
@@ -280,6 +282,23 @@ def test_the_pending_count_of_the_candidates_names_the_states_of_its_index() -> 
     assert [part.strip().strip("'") for part in named.split(",")] == list(occupancy.OCCUPYING)
 
 
+def test_the_awaited_sessions_of_the_reservations_name_the_states_of_their_index() -> None:
+    """The reservations of every placement (`diskroom.RESERVED_SQL`) read a device's sessions without a VM by the states
+    and the time of the partial index `session_device_awaited`, and the index holds every column they read: a drift
+    would drop the index silently and bring back the walk of every pending session of every candidate (ADR-2928)."""
+    migrations = Path(__file__).resolve().parents[4] / "src/agent_hub/db/migrations"
+    (path,) = migrations.glob("*_session_device_awaited.sql")
+    index = path.read_text().split("CREATE INDEX CONCURRENTLY session_device_awaited", 1)[1].split(";", 1)[0]
+    assert "(device_id, (coalesce(placed_at, created_at)))" in index
+    assert "INCLUDE (wg_id, parent_session_id, state, placed_at, created_at)" in index
+    assert "vm_id IS NULL" in index
+    named = index.split("state IN (", 1)[1].rsplit(")", 1)[0]
+    assert [part.strip().strip("'") for part in named.split(",")] == list(occupancy.OCCUPYING)
+    states = ", ".join(repr(state) for state in occupancy.OCCUPYING)
+    assert f"s.device_id = d.id AND s.vm_id IS NULL AND s.state IN ({states})" in diskroom.RESERVED_SQL
+    assert "AND coalesce(s.placed_at, s.created_at) > %(pending)s GROUP BY s.wg_id" in diskroom.RESERVED_SQL
+
+
 def test_the_turn_rotates_by_the_round() -> None:
     ranks = occupancy.turns([C, A, B, A])
     assert ranks == {A: 0, B: 1, C: 2}
@@ -318,10 +337,10 @@ def test_the_weight_counts_only_when_every_device_reports_its_cores() -> None:
     [
         ("paused or offline", dev(A, online=False), "offline"),
         ("broken: repeated start failures", dev(A, failures=FAILING_THRESHOLD), f"failing({FAILING_THRESHOLD})"),
-        ("full: no slot and no VM", dev(A, free=0), "full"),
+        ("full: no free RAM", dev(A, ram_mib=0), "full(memory need_mib=8192 free_mib=0)"),
         ("stale data: a score 31 s old", dev(A, age=31), "stale(31)"),
         ("no score at all", dev(A, score=None), "none"),
-        ("strained: VMs wait in its queue", dev(A, queued=2), "strained(queue)"),
+        ("strained: VMs wait in its queue", dev(A, queued=2048), "strained(queue)"),
     ],
 )
 def test_an_empty_device_that_is_not_eligible_takes_nothing(name: str, blocked: Candidate, reason: str) -> None:
@@ -348,7 +367,7 @@ def test_the_avoided_device_stays_avoided() -> None:
 
 
 def test_when_every_device_is_strained_the_least_strained_comes_before_the_occupancy() -> None:
-    decision = choose([dev(A, queued=5), dev(B, units=30, queued=1)], now=NOW)
+    decision = choose([dev(A, queued=5120), dev(B, units=30, queued=1024)], now=NOW)
     assert decision == Placement(B, 8000)
 
 
@@ -383,8 +402,8 @@ def test_a_child_stays_with_its_parent_only_while_the_parent_is_as_little_occupi
     assert placement.balance_key(pair, weights) <= placement.balance_key((other, other.fit()), weights)
     busier = dev(A, units=5)
     assert placement.balance_key((busier, busier.fit()), weights) > placement.balance_key((other, other.fit()), weights)
-    strained = dev(B, units=0, queued=1)
-    assert placement.balance_key((strained, strained.fit()), weights)[0] == room_key(strained, strained.fit())
+    strained = dev(B, units=0, queued=1024)
+    assert placement.balance_key((strained, strained.fit()), weights)[0] == (False, room_key(strained, strained.fit()))
     assert placement.balance_key(pair, weights) < placement.balance_key((strained, strained.fit()), weights)
 
 
@@ -395,7 +414,7 @@ def test_a_child_follows_the_order_of_every_candidate() -> None:
     assert [item.device_id for item in placement.order(equal, NOW)] == [B, A]
     busier = [dev(A, units=5, score=10), dev(B, units=3, score=90)]
     assert [item.device_id for item in placement.order(busier, NOW)] == [B, A]
-    strained = dev(B, units=0, queued=1)
+    strained = dev(B, units=0, queued=1024)
     assert room_key(strained, strained.fit()) > room_key(dev(A, units=3), dev(A, units=3).fit())
     assert [item.device_id for item in placement.order([dev(A, units=3), strained], NOW)] == [A, B]
 

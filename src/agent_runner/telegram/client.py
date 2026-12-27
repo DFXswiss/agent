@@ -83,7 +83,7 @@ from typing import Any, cast
 
 import httpx
 
-from agent_runner.httpshare import tls_context
+from agent_runner.httpshare import AsyncClient, tls_context
 from agent_runner.quota.reader import retry_after as header_retry_after
 from agent_runner.telegram.forms import TOKEN_PATTERN
 
@@ -387,7 +387,7 @@ class TelegramClient:
         self.bot_id = int(token.split(":", 1)[0])
         """The bot's ID: the token's numeric prefix (the credential's `bot_id`)."""
         self._options = options or TelegramOptions()
-        self._client = httpx.AsyncClient(
+        self._client = AsyncClient(
             transport=self._options.transport,
             follow_redirects=False,
             timeout=self._options.timeout,
@@ -629,7 +629,10 @@ class TelegramClient:
         error = self._refusal(status, headers, _object(None if isinstance(raw, _TooLarge) else raw), token)
         logger.info("telegram download: status %s, %s", status, error.kind)
         self._pause_for(error)
-        raise error
+        try:
+            raise error
+        finally:  # no cycle with its traceback (`GitHubClient._ask`)
+            del error
 
     def _check_pause(self, method: str) -> None:
         left = self.paused()
@@ -668,7 +671,10 @@ class TelegramClient:
         error = self._refusal(status, headers, body, token)
         logger.info("telegram %s: status %s, %s", method, status, error.kind)
         self._pause_for(error)
-        raise error
+        try:
+            raise error
+        finally:
+            del error
 
     async def _exchange(
         self, request: httpx.Request, cap: int, *, identity_only: bool = False

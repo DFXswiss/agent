@@ -22,6 +22,7 @@ of the subscriptions the figure "Action needed" counts below them, the milestone
 the switch "Fable" (§3a) in the head of the page, the list of the ten least free closed behind one line (`?list=1`); `?charts=1` is no longer read
 Amended 2026-12-14 by the owner's order in [ADR-1189](1189-start-page-net-free.md): while the feature `start_net_free` is on, the figure "Net free (DFX Workspace)" and the course of §3c in the general variant also stand on the start page, from the same reads and components as this page.
 Amended 2026-12-24 by [ADR-2721](2721-read-the-course-from-prepared-rows-only.md): §3c - the hub reads every value of the course from rows it prepares with each sample and none from a sample in the request; an own record counts the caller's own samples alone.
+Amended 2026-12-26 by [ADR-1189](1189-start-page-net-free.md) section 11: the bar chart "Token use per hour" stands on the start page as well, below the course, and both charts stand one below the other at every width.
 
 - [KONZEPT](../KONZEPT.md): [E-30](../KONZEPT.md#e-30), [E-04](../KONZEPT.md#e-04)
 - Deviates from DESIGN.md: no
@@ -362,7 +363,7 @@ subscriptions of the operator, records measured by the central executor, and end
      without a figure has none.
      The legend names every line once; the tooltip and the data table (the time "… · preview", now
      "… · now") mark the foreseen values, so the dashes are never the only sign of the preview.
-     A phone's sparkline
+     The drawing below 861 px (over the full width of the card, [ADR-1189](1189-start-page-net-free.md) section 11)
      draws the same on one time axis (solid up to the line "now", dashed steps on the light background after it, the
      dot at 100 %), labelled with each line's value at now (the figure the list shows, never an older or a foreseen
      one) and the caption of the preview.

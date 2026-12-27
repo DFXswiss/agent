@@ -6,13 +6,18 @@ from __future__ import annotations
 
 import threading
 import uuid
+from collections.abc import Sequence
 from datetime import timedelta
+from typing import Any
 
+import psycopg
 import pytest
 
+from agent_hub.audit import chain
 from agent_hub.crypto.keys import Identity
 from agent_hub.errors import HubError
 from agent_hub.log.entries import sign_log_entry
+from agent_hub.orgs import append as org_append
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.orgs.support import (
     Actor,
@@ -54,6 +59,113 @@ def test_grant_appends_and_projects(world: World, published: MemoryPublisher) ->
     assert ("user", member.id, "wraps") in frames
     actions = [row[0] for row in world.rows("SELECT action FROM hub.audit WHERE action LIKE 'log.%%' ORDER BY seq")]
     assert actions == ["log.genesis", "log.invite", "log.accept", "log.wg_create", "log.grant"]
+
+
+def _granted_in_turn(draft: OrgDraft, admin: Actor, member: Actor, wg: str, count: int) -> None:
+    """`count` pending grants of `member` on `wg`, read and write in turn (a grant must change the access)."""
+    for number in range(count):
+        _grant(draft, admin, member, wg, "write" if number % 2 else "read")
+
+
+@pytest.mark.parametrize(("count", "appends"), [(1, 1), (10, 1), (1000, 20)])
+def test_a_batch_appends_its_audit_rows_after_its_entries(
+    world: World, monkeypatch: pytest.MonkeyPatch, count: int, appends: int
+) -> None:
+    """ADR-1191: a batch asks for the global audit lock only after its last entry is written, and inserts its audit
+    rows `AUDIT_ROWS` at a time, not one by one (1,000 is the most entries of a request)."""
+    draft = world.public_org()
+    admin, member = draft.founder, world.user()
+    world.join(draft, member)
+    wg = _new_wg(world, draft, admin)
+    _granted_in_turn(draft, admin, member, wg, count)
+    sent: list[str] = []
+    with world.hub.pool.connection() as connection, connection.transaction():
+        original = connection.execute
+
+        def recorded(query: Any, *args: Any, **kwargs: Any) -> Any:
+            sent.append(str(query))
+            return original(query, *args, **kwargs)
+
+        with monkeypatch.context() as patched:
+            patched.setattr(connection, "execute", recorded)
+            draft.append_on(connection, admin)
+    entries = [at for at, query in enumerate(sent) if query.startswith("INSERT INTO hub.membership_entry ")]
+    locks = [at for at, query in enumerate(sent) if query == chain._LOCK_WAITING]
+    rows = [at for at, query in enumerate(sent) if query.startswith("INSERT INTO hub.audit ")]
+    assert (len(entries), len(locks), len(rows)) == (count, appends, appends)
+    assert entries[-1] < locks[0] < rows[0]
+    assert world.rows("SELECT (detail->>'seq')::int FROM hub.audit WHERE action = 'log.grant' ORDER BY seq") == [
+        (seq,) for seq in range(draft.submitted, len(draft.entries))
+    ]
+
+
+def test_a_batch_writes_the_audit_rows_an_append_per_entry_writes(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The appends of a batch give every row the place, the content and the chain values that an append of its own per
+    entry gives it, also across the end of a step (three rows here, so the four rows take two): the same batch is
+    appended entry by entry first and rolled back."""
+    monkeypatch.setattr(org_append, "AUDIT_ROWS", 3)
+    draft = world.public_org()
+    admin, member = draft.founder, world.user()
+    world.join(draft, member)
+    wg = _new_wg(world, draft, admin)
+    _grant(draft, admin, member, wg)
+    assert draft.post(admin, draft.wraps(admin, "wg", wg, 1, [member])).status_code == 200
+    created = new_id()
+    draft.add("wg_create", admin, wg=created, epoch=1)
+    _grant(draft, admin, member, wg, "write")
+    draft.add("ungrant", admin, subject=member.id, wg=wg)
+    draft.add("rotate", admin, scope="wg", scope_id=wg, epoch=2)
+    wraps = draft.wraps(admin, "wg", created, 1, [admin]) + draft.wraps(admin, "wg", wg, 2, [admin])
+    ((head,),) = world.rows("SELECT max(seq) FROM hub.audit")
+    query = "SELECT to_jsonb(a) FROM hub.audit a WHERE seq > %s ORDER BY seq"
+
+    def one_by_one(connection: psycopg.Connection[Any], rows: Sequence[chain.AuditRow]) -> list[chain.StoredAudit]:
+        return [chain.append_audit(connection, row) for row in rows]
+
+    with (
+        monkeypatch.context() as patched,
+        world.hub.pool.connection() as connection,
+        connection.transaction(force_rollback=True),
+    ):
+        patched.setattr(org_append, "append_audits", one_by_one)
+        draft.append_on(connection, admin, wraps)
+        expected = connection.execute(query, (head,)).fetchall()
+    assert world.rows(query, head) == []
+    draft.append(admin, wraps)
+    assert world.rows(query, head) == expected
+    assert [row[0]["action"] for row in expected] == ["log.wg_create", "log.grant", "log.ungrant", "log.rotate"]
+    with world.hub.pool.connection() as connection:
+        assert chain.verify_chain(connection).ok
+
+
+def test_a_batch_that_fails_at_an_entry_in_the_middle_leaves_nothing(world: World) -> None:
+    """An entry the database refuses (a workgroup ID another organization has) ends the whole batch: neither the
+    entries before it nor an audit row of the batch stay, and the next batch goes on at the same places."""
+    other = world.public_org()
+    draft = world.public_org()
+    admin, member = draft.founder, world.user()
+    world.join(draft, member)
+    wg = _new_wg(world, draft, admin)
+    query = (
+        "SELECT (SELECT max(seq) FROM hub.audit), (SELECT count(*) FROM hub.membership_entry),"
+        " (SELECT count(*) FROM hub.wg_access), (SELECT log_head_seq FROM hub.org WHERE id = %s)"
+    )
+    before = world.rows(query, draft.id)
+    _grant(draft, admin, member, wg)
+    draft.add("wg_create", admin, wg=other.default_wg, epoch=1)
+    _grant(draft, admin, member, wg, "write")
+    with pytest.raises(psycopg.errors.UniqueViolation):
+        draft.append(admin, draft.wraps(admin, "wg", other.default_wg, 1, [admin]))
+    assert world.rows(query, draft.id) == before
+    draft.drop_pending()
+    _granted_in_turn(draft, admin, member, wg, 2)
+    draft.append(admin)
+    ((audited, entries, access, head),) = before
+    assert world.rows(query, draft.id) == [(audited + 2, entries + 2, access + 1, head + 2)]
+    with world.hub.pool.connection() as connection:
+        assert chain.verify_chain(connection).ok
 
 
 def test_expected_seq_mismatch_is_seq_conflict(world: World) -> None:

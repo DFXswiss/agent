@@ -13,7 +13,10 @@ after it; while it rests it counts on no device.
 **What may move** (every point must hold, checked again under the audit lock and the row locks, `_movable`):
 
 1. the newest main session of an open task, `idle`, on an online device, without an open mark (a `suspended` session
-   takes no place, `occupancy.OCCUPYING`: releasing it would balance nothing);
+   takes no place, `occupancy.OCCUPYING`: releasing it would balance nothing), whose device did not answer `busy`
+   within `marks.MOVE_COOLDOWN`: a session with files git does not hold, its own or a subagent's, stays with them
+   (05-runner.md section 6.7), and asking it again every round would hold its prompts back and keep the others from
+   being asked;
 2. idle for at least `IDLE_SECONDS` (its newest transition), so a session between two prompts of a person stays;
 3. its task did not move within `marks.MOVE_COOLDOWN` (`task.moved_at`, any move) and waits for no move after a turn;
 4. not bound to its device (`marks.bound_to_device`: a dedicated Mac, an orchestrator), not chosen onto a device by
@@ -35,6 +38,8 @@ other (convergence). The shares count the moves in flight (`inflight`): an open 
 its session still takes a place there, no longer on its source. The targets are tried in the order of their share once
 they take the session (`order_key`), so with devices of different cores no improving target is passed over behind one
 that does not improve; equal shares keep the scheduler's order of the plan (load score, then turn), never a device ID.
+A device whose runner is delayed (`agent_hub.scheduler.core.delayed`) is no target of this step: the move would only
+even out the work, nothing waits for it, and the session's next prompt would wait there.
 
 **How fast**: at most `BALANCE_PER_ROUND` request per source device and round, never while a release was requested on
 the device within the round's interval (`rebalance.requested_lately`, any path), and at most `TRIES_PER_DEVICE`
@@ -60,6 +65,7 @@ from agent_hub.capacity import marks, rebalance, room
 from agent_hub.capacity.steps import Steps
 from agent_hub.db.pool import transaction
 from agent_hub.scheduler import load, occupancy
+from agent_hub.scheduler.core import delayed
 from agent_hub.sessions.effects import Effects
 
 Connection = psycopg.Connection[Any]
@@ -78,6 +84,7 @@ IDLE_SQL = (
     " AND s.id = (SELECT n.id FROM hub.session n WHERE n.task_id = s.task_id AND n.depth = 0"
     " ORDER BY n.created_at DESC, n.id DESC LIMIT 1)"
     f" AND NOT {marks.OPEN_SQL}"
+    " AND NOT (s.release_outcome IS NOT DISTINCT FROM 'busy' AND s.release_requested_at > %(cooled)s)"
     " AND COALESCE((SELECT max(x.received_at) FROM hub.session_transition x WHERE x.session_id = s.id), s.created_at)"
     " <= %(idle)s"
     " ORDER BY COALESCE((SELECT max(x.received_at) FROM hub.session_transition x WHERE x.session_id = s.id),"
@@ -213,7 +220,7 @@ def consider(
     kept = [
         (placement, item)
         for placement, item in zip(chosen.candidates, chosen.judged, strict=True)
-        if placement.device_id in counted.units
+        if placement.device_id in counted.units and not delayed(item)  # nothing waits for this move
     ]
     # the plan judged its candidates before the lock: the image builds' RAM is read again under it, as the bookings
     fresh = room.with_image_memory(connection, [item for _placement, item in kept])

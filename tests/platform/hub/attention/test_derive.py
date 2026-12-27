@@ -18,6 +18,7 @@ from tests.platform.contracts.harness import CONTRACTS
 MAIN = uuid.UUID(int=1)
 OP = uuid.UUID(int=2)
 OLDER = uuid.UUID(int=3)
+PERSON = uuid.UUID(int=4)
 WAIT_UNTIL = datetime(2026, 12, 19, 18, 0, tzinfo=UTC)
 
 
@@ -192,7 +193,7 @@ def test_every_outcome_of_every_table_is_a_listed_reason_of_its_category() -> No
             Attention("needs_decision", "question", "operation", OP),
         ),
         (
-            _inputs("idle", main_state="idle", pulls_open=True, asked=_op("human.approval", "succeeded")),
+            _inputs("idle", main_state="idle", pull="merge", asked=_op("human.approval", "succeeded")),
             Attention("needs_decision", "approval", "operation", OP),
         ),
         (
@@ -202,7 +203,7 @@ def test_every_outcome_of_every_table_is_a_listed_reason_of_its_category() -> No
         # ADR-1490: an escalation of the hub's supervision comes before the merge, after an untold conflict and a
         # question, and never while the task works
         (
-            _inputs("idle", main_state="idle", pulls_open=True, pulls_unfinished=True),
+            _inputs("idle", main_state="idle", pull="pull_review_missing", pulls_unfinished=True),
             Attention("blocked", "pulls_unfinished", "session", MAIN),
         ),
         (
@@ -360,6 +361,26 @@ def test_every_outcome_of_every_table_is_a_listed_reason_of_its_category() -> No
             Attention("needs_decision", "credit_empty", "session", MAIN),
         ),
         (_inputs("idle", main_state="stopped", main_reason="agent_exited"), Attention("done", "idle")),
+        # ADR-2911: an open step waits for its person until the task is closed - without a session, after one worked on
+        # it, before its own pull request and conflict; the used-up credit comes first, a session at work shows itself
+        (_inputs("idle", main_id=None, step_of=PERSON), Attention("needs_decision", "assigned", "user", PERSON)),
+        (
+            _inputs("idle", main_state="idle", step_of=PERSON, pull="merge", conflict_untold=True),
+            Attention("needs_decision", "assigned", "user", PERSON),
+        ),
+        (
+            _inputs("idle", main_id=None, step_of=PERSON, assigned_to=PERSON),
+            Attention("needs_decision", "assigned", "user", PERSON),
+        ),
+        (
+            _inputs("idle", main_state="idle", main_reason="credit_exhausted", step_of=PERSON),
+            Attention("needs_decision", "credit_empty", "session", MAIN),
+        ),
+        (
+            _inputs("working", main_state="working", main_working=True, step_of=PERSON),
+            Attention("working", "working"),
+        ),
+        (_inputs("closed", main_id=None, step_of=PERSON), Attention("done", "closed")),
     ],
 )
 def test_derivation(inputs: Inputs, expected: Attention) -> None:
@@ -468,6 +489,7 @@ WORK_BY_SITUATION = {
     "decision": "waiting",
     "stuck": "noagent",
     "paused": "noagent",
+    "pull": "noagent",
     "result": "noagent",
     "todo": "noagent",
     "working": "working",

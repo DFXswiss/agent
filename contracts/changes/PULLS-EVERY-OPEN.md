@@ -26,11 +26,12 @@ No field of an existing answer changes.
 - The filter by person takes the person's tasks of `overview.candidates` and the grouped rule of `overview.mine_sql`, as `open-counts` does; `none` takes `tasks.none_where`.
 - No new index and no migration; no protected path of auto-merge is changed.
 - `tests/platform/hub/pulls/routes/test_pulls_open_all.py` checks every state, blocker and next actor, the totals, each filter and order with its pages, the person of a readable workgroup, a hidden task, the refusals and the switch off.
-- `tests/platform/hub/pulls/routes/test_pulls_open_all_timing.py` (marked `timing`) holds every request and every statement to 100 ms at 350 open and 14,000 ended pull requests over 7 repositories; its figures are in `docs/platform/hub-call-inventory.md` at M68.
+- `tests/platform/hub/pulls/routes/test_pulls_open_all_timing.py` (marked `timing`) holds every request and every statement to 100 ms at 350 open and 14,000 ended pull requests over 7 repositories; its figures are in `docs/platform/hub-call-inventory/V-PR2829.md` (until #2829 entry M68).
 
 ## Clients
 
 - The web client reads the list on the one page (`web/src/ui/screens/open-pulls/EveryOpenPull.tsx`, `web/src/core/repos/openAll.ts`) while `pulls_one_page` is on: the feature list and the release list, each with the hub's total, filters, order and "Load more" and "Load all" (`docs/platform/spec/06-web.md` section 5.6).
+- Amended 2026-12-26 by [ADR-1516](../../docs/platform/adr/1516-open-pull-request-overview-from-an-organization-setting.md) section 12: the pull request of this area removes "Load more" and "Load all"; with it the page shows at most ten entries of each list, and the new list page `/o/:org/pulls/open` reads the further pages while scrolling.
 - The person of the filter at the top of the page is the list's `person`; the client counts nothing and keeps no answer across loads.
 - While `pulls_age_filter` is on, the age of the filter at the top is the list's `age`, and the list's own age control is not shown.
 

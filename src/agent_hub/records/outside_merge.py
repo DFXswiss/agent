@@ -44,8 +44,8 @@ the one merge executor carries it out.
    hub's newest read names the build's base (`base_refusal`: a pull request retargeted after its build, also to a
    release base, is held `base_moved` or `release_base`) and the assessment passes, the merge executor is asked once per
    head (`requests.enqueue_automatic`, origin `requests.OUTSIDE`, `ASKED`); else the row keeps why (`HOLD`,
-   `held:<reason>`) until its next build. While a build of its head waits without a hold, the read counts the row busy
-   (`outside_read._BUSY`), so a retarget is read within a minute.
+   `held:<reason>`, `named`) until its next build. While a build of its head waits without a hold, the read counts
+   the row busy (`outside_read._BUSY`), so a retarget is read within a minute.
 4. **The executor** claims, revalidates and writes the request as any other: its pull request's facts are the row
    (`requests.OUTSIDE_PULL`, whose base is the build's only while the hub's newest read names the same base, so a
    retarget after the request is refused `base_mismatch` on revalidation), its assessment is `assessed` (the executor's
@@ -53,9 +53,10 @@ the one merge executor carries it out.
    workgroup's kept criteria), and the writer of the shared provider admits such a repository only while the switch is
    on (`access`). A request into `main` of `dfxswiss/agent` is refused by `requests._insert` in any case.
 
-`selfmerge.worked_on` of #2550 is not asked here: it reads `hub.core_pull_task`, which holds no row of a pull request
-outside the core repositories, and such a pull request leaves draft only by the Ready check H3e on a session's request
-(`agent_hub.records.outside_ready`), never by the hub's own decision.
+**Whose pull request** (the owner's decision of 2026-12-26, `agent_hub.automerge.admins`): the hub asks for the merge
+only of a pull request an admin's task created (`admins.OUTSIDE`); every other one is kept `held:not_admin` for a
+person, since no merge order reaches outside the core repositories. Such a pull request leaves draft only by the Ready
+check H3e on a session's request (`agent_hub.records.outside_ready`), never by the hub's own decision.
 
 Until #2550 is on the base branch, `conditions()` finds neither `agent_hub.automerge.selfmerge` nor
 `Conditions.self_merge` and answers the conditions without it (`SELF_MERGE`); the to-do of #2558 replaces that with the
@@ -79,7 +80,7 @@ from uuid import UUID
 from psycopg.types.json import Jsonb
 
 from agent_hub import github_access
-from agent_hub.automerge import holds, hubfacts
+from agent_hub.automerge import admins, holds, hubfacts
 from agent_hub.automerge.conditions import Conditions, Facts
 from agent_hub.automerge.rules.read import is_holding
 from agent_hub.db.pool import transaction
@@ -109,6 +110,8 @@ NO_CHECKS = outside_ready.NO_CHECKS
 SELF_MERGE = "agent_hub.automerge.selfmerge"
 """The module of #2550 that keeps the switch `hub_self_merge` (`conditions`)."""
 HELD_PREFIX = "held:"
+LEFT_TO_A_PERSON = ("fork", "base_not_allowed", "protected_path")
+"""The failing rules that keep the hub from merging the head, and no person (`named`)."""
 RELEASE_BASES = ("main", "master", "staging")
 """The bases the hub's own merge outside the core list never asks for (`released`): the release bases of
 `merging.is_release` and `master`, the default branch of many repositories outside it, which stays with a person."""
@@ -160,7 +163,8 @@ BUILD_DUE: LiteralString = (
     " AND (p.merge_built_at IS NULL OR p.merge_built_at < p.updated_at OR (p.merge_built_at < %(stale)s"
     " AND NOT (p.merge_head IS NOT DISTINCT FROM p.head_sha AND (p.merge_asked IS NOT DISTINCT FROM p.head_sha"
     " OR COALESCE(p.merge_failure, '') IN ('held:release_base', 'held:person', 'held:stage', 'held:waits_for')"
-    " OR (COALESCE(p.merge_failure, '') = 'held:earlier_open' AND " + holds.OUTSIDE + ")))))"
+    " OR (COALESCE(p.merge_failure, '') = 'held:earlier_open' AND " + holds.OUTSIDE + ")"
+    " OR (COALESCE(p.merge_failure, '') = 'held:not_admin' AND NOT " + admins.OUTSIDE + ")))))"
     " AND " + _BLOCKERS_1 + " = 0 AND " + _BLOCKERS_2 + " = 0"
     " ORDER BY p.merge_built_at NULLS FIRST, p.id LIMIT %(limit)s"
 )
@@ -170,7 +174,8 @@ build: one range of `pull_record_pull_merge_due` (made anew on `merge_built_at` 
 row's head that is held for good (`HELD_FOR_GOOD`: its head asked already, a release base, a merge only a person
 gives or a pair of branches off the profile's path) is not rebuilt for its age, only once the row changed (the review
 findings of #2558 and #2665). One held for an earlier pull request (`held:earlier_open`) is rebuilt for its age once
-that one is no longer open (`holds.OUTSIDE`), so a long wait spends none of the hour's builds."""
+that one is no longer open (`holds.OUTSIDE`), and one of no admin (`held:not_admin`) once its person is an admin
+(`admins.OUTSIDE`), so a long wait spends none of the hour's builds."""
 HELD_FOR_GOOD = ("held:release_base", "held:person", "held:stage", "held:waits_for")
 """The holds of a build `BUILD_DUE` rebuilds only once the row changed: none changes while the head and the read stay
 (the base of the build, the verdict `person` of a head in no class, the stage of the profile the build's trusted state
@@ -189,12 +194,15 @@ ROW: LiteralString = (
     + _BLOCKERS_2
     + ", "
     + holds.OUTSIDE
+    + ", "
+    + admins.OUTSIDE
     + " FROM hub.pull_record_pull p"
     " WHERE p.org_id = %s AND p.repo = %s AND p.number = %s"
 )
 """The row of a pull request (`pull_record_pull_key`) with its build, the hub's read and the merge blockers of its
 Review 1 and Review 2 record of its head (each one probe of `pull_record_outside_review`; null without a record), and
-whether an earlier pull request its text names is open (`holds.OUTSIDE`)."""
+whether an earlier pull request its text names is open (`holds.OUTSIDE`) and whether it comes from an admin
+(`admins.OUTSIDE`)."""
 CANDIDATES: LiteralString = (
     "SELECT id FROM hub.pull_record_pull WHERE merge_head IS NOT NULL AND merge_failure IS NULL AND state = 'open'"
     " AND merge_built_at >= %(fresh)s AND merge_head = head_sha AND merge_asked IS DISTINCT FROM head_sha"
@@ -225,7 +233,7 @@ def _code(text: object) -> str:
 
 
 def self_merge() -> bool:
-    """Whether the hub merges every finished pull request by itself (`selfmerge.on` of #2550, switch
+    """Whether the hub merges every finished pull request of an admin by itself (`selfmerge.on` of #2550, switch
     `hub_self_merge`); False while the base branch has no such module (module docstring)."""
     try:
         module = importlib.import_module(SELF_MERGE)
@@ -236,7 +244,7 @@ def self_merge() -> bool:
 
 def conditions() -> Conditions:
     """The conditions of an outside pull request's merge: none of a link (it has none), with `self_merge` while the hub
-    merges every finished pull request by itself (`self_merge`) and `Conditions` names it."""
+    merges every finished pull request of an admin by itself (`self_merge`) and `Conditions` names it."""
     if not self_merge() or "self_merge" not in Conditions.__dataclass_fields__:
         return Conditions()
     changes: dict[str, Any] = {"self_merge": True}
@@ -272,6 +280,7 @@ def facts_of(row: Any, now: datetime) -> Facts | None:
         guard_source="approval" if guarded else found.guard_source,
         waits_for=read.get(holds.WAITS_FOR) is True,
         earlier_open=row[13] is True,
+        from_admin=row[14] is True,
     )
 
 
@@ -320,6 +329,18 @@ def judged(row: Any, repo: str, now: datetime) -> tuple[merge_contract.Assessmen
     return found, codes
 
 
+def named(codes: tuple[str, ...]) -> str:
+    """The failing rule the row keeps: the first one a person's merge waits for as well, and one of `LEFT_TO_A_PERSON`
+    only while nothing else is open, so such a hold says that only a person's merge is missing."""
+    return next((code for code in codes if code not in LEFT_TO_A_PERSON), codes[0])
+
+
+def _withheld(found: merge_contract.Assessment) -> str:
+    """The reason of an assessment without a failing rule that does not let the hub merge (`engine.withheld`)."""
+    own = found.stage != "feature" or found.provenance.get("from_admin") is True
+    return merge_engine.withheld(found.verdict, own)
+
+
 def assessed(pool: Any, request: Pinned, now: datetime, criteria: merge_engine.Criteria, switches: Any) -> Assessment:
     """The executor's assessment of a request of the origin `requests.OUTSIDE` (module docstring, step 4), with the
     reasons of `engine.HubAssessor`: `pull_unknown` while the switch is off or without a row, `FACTS_PENDING` while the
@@ -339,7 +360,7 @@ def assessed(pool: Any, request: Pinned, now: datetime, criteria: merge_engine.C
     if merge_engine.passes(found, request, request.origin):
         method = found.provenance.get("merge_method")
         return Assessment(True, request.head_sha, merge_engine.VERSION, method, ())
-    reason = codes[0] if codes else found.verdict
+    reason = codes[0] if codes else _withheld(found)
     return Assessment(False, found.head_sha or "", merge_engine.VERSION, None, (reason,), blockers=codes or (reason,))
 
 
@@ -420,7 +441,8 @@ async def build_due(context: Any, app: Any, scope: Any, budget: outside_read.Bud
     now = context.clock()
     limit = min(PER_PASS, budget.room(now))
     rows = _build_due(context, scope, now, limit) if limit > 0 else []
-    read = hubfacts.AppRead(app, context.clock)
+    # the answers a SHA fixes are shared with the builds of the core list (ADR-370 addendum of 2026-12-26)
+    read = hubfacts.AppRead(app, context.clock, settled=hubfacts.SETTLED)
     for row in rows:
         built: hubfacts.Built | None = None
         failure: str | None = outside_read.OUT_OF_SCOPE
@@ -462,7 +484,7 @@ def _refusal(connection: Any, row: Any, now: datetime, scope: Any) -> str | None
     assessment, codes = judged(found, repo, now)
     if assessment.verdict == "merge" and assessment.head_sha == head:
         return None
-    return codes[0] if codes else assessment.verdict
+    return named(codes) if codes else _withheld(assessment)
 
 
 def _enqueued(connection: Any, row: Any, now: datetime) -> str | None:

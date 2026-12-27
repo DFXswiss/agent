@@ -1825,8 +1825,9 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
 - ID: E-91
   - Ref: [E-91](../KONZEPT.md#e-91)
   - Rule (short): For the same user, every platform action on agent.dfx.swiss is available alike to a locally connected agent (Claude Code, Codex or another program) and to the hosted orchestrator, with the same capabilities, scope, approvals and results; the connection origin alone never grants or denies one, and personal confirmations and hardware-backed proofs stay required of both alike.
+    Both orchestrators of a user have the same mission, and the hosted one has every right it needs.
   - Status: offen
-  - Where: [ADR-1750](../adr/1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md) (rule, scope, gaps G1 to G7 in section 4); the gaps in [KONZEPT part D](../KONZEPT.md#d-offen)
+  - Where: [ADR-1750](../adr/1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md) (rule, scope, gaps G1 to G7 in section 4); [ADR-2807](../adr/2807-both-orchestrators-of-a-user-have-the-same-mission.md) and [orchestrator-mission.md](../orchestrator-mission.md) (the mission); the gaps in [KONZEPT part D](../KONZEPT.md#d-offen)
 - ID: E-92
   - Ref: [E-92](../KONZEPT.md#e-92)
   - Rule (short): Every VM is self-contained, and whether two VMs run on one device or on two makes no difference to interfaces, data, authorization, isolation, lifecycle or results; the hub places each VM on its own on the least loaded eligible device and reassigns only that VM, automatically, when the device cannot admit it, never by moving its session;
@@ -1871,9 +1872,9 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
 - ID: E-98
   - Ref: [E-98](../KONZEPT.md#e-98)
   - Rule (short): A session that is unsure of the right method evaluates the existing solutions, decides by the principle "consistent with what exists, and professional", records the decision and goes on; it does everything it can do and comes to a standstill only when that is done, naming each remaining point in one exact line.
-    A person is needed only for `sign_in`, `missing_access`, `reserved_approval` or `order_conflict`; a subagent reports to its main agent and does not ask.
+    No session asks a question; what only a person can do (`sign_in`, `missing_access`, `reserved_approval`, `order_conflict`, `security`) is an open step of that person, listed until it is closed ([ADR-2911](../adr/2911-sessions-ask-nothing-open-steps-for-a-person.md)); a subagent reports to its main agent.
   - Status: offen
-  - Where: [ADR-2194](../adr/2194-sessions-work-their-task-through-to-the-end.md): `images/harness/RULES.md` (section "Work your task through to the end"); the reason of `human.question` and the continuation of an early stop behind the switch `work_through` (`src/agent_hub/features.json`)
+  - Where: [ADR-2194](../adr/2194-sessions-work-their-task-through-to-the-end.md): `images/harness/RULES.md` (section "Work your task through to the end"); the reason of an open step and the continuation of an early stop behind the switch `work_through` (`src/agent_hub/features.json`)
 - ID: E-99
   - Ref: [E-99](../KONZEPT.md#e-99)
   - Rule (short): Where `claude-opus-5-5` was the platform's default for a session without a chosen model, it is `claude-opus-5-6`: the catalog's `first_program_defaults.opus` and DFX's executor and single-session model; the value is the hub's, every explicit or stored choice stays, and the Sonnet, Haiku and Fable defaults stay.

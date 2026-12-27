@@ -16,6 +16,8 @@ name: `trust {subject: user}`, signed by this agent for its user. Nothing confir
   cannot run without the person having named the organization:
   `agent-platform org catch-up --org <org_id> --trust "<org name>"`. The catch-up of that command then wraps the
   user's current `CK` to the organization's devices.
+- `agreed(account, orgs)`: the organizations of the user it joined by its own act and that wait for no confirmation: the
+  only ones a command takes as its default for a credential of the user (`orgkas.team_org`).
 """
 
 from __future__ import annotations
@@ -24,12 +26,12 @@ import shlex
 from typing import Any
 
 from agent_platform import membership
-from agent_platform.account import Account
+from agent_platform.account import Account, LogUnverifiable
 from agent_platform.errors import PlatformError
 from agent_platform.eventio import uuid_argument
 from agent_runner.crypto.log.state import OrgState
 from agent_runner.crypto.log.verify import VerifiedLog
-from agent_runner.crypto.log.wraps import unconfirmed
+from agent_runner.crypto.log.wraps import anchored, revoked_agents, unconfirmed
 
 COMMAND = "agent-platform org catch-up --org {org} --trust {name}"
 ASK = (
@@ -77,6 +79,31 @@ def pending(account: Account, orgs: list[str] | None = None) -> list[dict[str, A
             }
         )
     return found
+
+
+def agreed(account: Account, orgs: list[str]) -> frozenset[str]:
+    """The organizations among `orgs` - all of the user's - the user agreed to: it joined by its own entry, not by
+    `admit` (ADR-060), signed by itself or by an agent that is not revoked, or confirmed since (`wraps.anchored`), the
+    rule of `wraps.cred_readers`. An organization whose log this account does not trust (`founder_untrusted`) is none of
+    them, and its log may be the one that revokes an agent: then only what the user itself signed counts, its own
+    joining entry or its own confirmation. Any other failed read of a log is the caller's failure, never an answer about
+    the organization."""
+    states: dict[str, OrgState] = {}
+    for org in orgs:
+        try:
+            states[org] = account.org_log(org).state
+        except LogUnverifiable as error:
+            if error.fields.get("reason") != "founder_untrusted":
+                raise
+    user, complete = account.user_id, len(states) == len(set(orgs))
+    revoked = revoked_agents(states.values())
+    found = {org: state.member(user) for org, state in states.items()}
+    members = {org: member for org, member in found.items() if member is not None and member.consented}
+    return frozenset(
+        org
+        for org, member in members.items()
+        if anchored(member, revoked) and (complete or member.join_agent is None or user in member.anchors)
+    )
 
 
 def org_trust(account: Account, org: str, name: str) -> dict[str, Any]:

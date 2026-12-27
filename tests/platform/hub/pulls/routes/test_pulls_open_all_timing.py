@@ -7,9 +7,9 @@ held only by review rows of the source the switch `records_decide` does not coun
 the switch on and off: each row of a page takes both lookups of `agent_hub.pulls.review_source.hidden` per run.
 
 Measured, `ROUNDS` times each: every page of the feature list in each of the four orders (the "Load all" of the page),
-the release list, each state, each age of the page's age filter (`24h`, `3d`, `7d`) alone and with each person and
-`none`, each person and `none`, and each repository - every single request through the
-hub app as a member's signed request, from the client's call to its answer. Every request and every statement of the
+the release list, the short pages of 10 rows of a preview, each state, each age of the page's age filter (`24h`, `3d`,
+`7d`) alone and with each person and `none`, each person and `none`, and each repository - every single request through
+the hub app as a member's signed request, from the client's call to its answer. Every request and every statement of the
 route the hub records (`agent_hub.http.timing`) must hold the bound - no percentile and no second round (ADR-1191
 section 2). The test prints the figures a pull request names: the requests, the slowest request at the client and at the
 hub, and the slowest statement with its text. Marked `timing`: CI runs it without coverage tracing (CONTRIBUTING, "Tests
@@ -154,6 +154,10 @@ def lists(people: dict[str, str]) -> list[dict[str, str]]:
     """The queries of every list the test measures (module docstring)."""
     queries: list[dict[str, str]] = [{"sort": sort} for sort in every.SORTS]
     queries += [{"kind": "release"}]
+    # the previews of the page: 10 rows and the total, alone and with a person (contracts/changes/LISTS-OPEN-PULLS.md);
+    # every page of 10 is read here, the deepest one included
+    queries += [{"limit": "10"}, {"limit": "10", "kind": "release"}]
+    queries += [{"limit": "10", "person": person} for person in (*people.values(), "none")]
     queries += [{"state": state} for state in every.STATES]
     # the page's age filter at the top (`pulls_age_filter` on, the test hub's state; ADR-1516 section 11): each age
     # alone and with each person and `none`

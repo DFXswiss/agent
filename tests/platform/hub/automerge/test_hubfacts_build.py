@@ -144,10 +144,17 @@ class Rules:
     gated: list[dict[str, Any]] = field(default_factory=list)
     """The keyword arguments of every `gate_passes` call (empty: an ungated call)."""
     light: bool = True
+    named: list[bool] = field(default_factory=list)
+    """Whether each `light_passes` call was for a repository that must name a light check."""
     migrations: Any = "success"
+    judged: Any = None
+    """The changed files the last call of `migrations.state` got."""
     wording: bool = True
+    summary_both: bool = True
     bodies: tuple[str | None, str | None] = (None, None)
     ready_hold: Any = field(default_factory=lambda: {"state": "none", "holder": None, "else": "none"})
+    reading: dict[str, Any] = field(default_factory=lambda: {"carried_review": False})
+    """What the guard's reading says beyond the facts above."""
 
     def modules(self) -> dict[str, Any]:
         rules = self
@@ -165,7 +172,8 @@ class Rules:
         async def guard_of(read: Any, repo: str, head: str, base_ref: str) -> tuple[str, str]:
             return "success", "approval"
 
-        async def state(read: Any, repo: str, base_ref: str, statuses: Any) -> str:
+        async def state(read: Any, repo: str, base_ref: str, statuses: Any, files: Any) -> str:
+            rules.judged = files
             if isinstance(rules.migrations, Exception):
                 raise rules.migrations
             return str(rules.migrations)
@@ -180,16 +188,22 @@ class Rules:
                 return rules.gate_lets
             return rules.gate
 
-        async def light_passes(*_: Any) -> bool:
+        async def light_passes(*_: Any, named: bool) -> bool:
+            rules.named.append(named)
             return rules.light
 
         async def guarded(*_: Any) -> Any:
             return SimpleNamespace(
-                draft_hold="none", review1="clean", review2="clean", bodies=rules.bodies, ready_hold=rules.ready_hold
+                draft_hold="none",
+                review1="clean",
+                review2="clean",
+                bodies=rules.bodies,
+                ready_hold=rules.ready_hold,
+                **rules.reading,
             )
 
-        async def keeps(*_: Any) -> bool:
-            return rules.wording
+        async def wording(*_: Any) -> tuple[bool, bool]:
+            return rules.wording, rules.summary_both
 
         return {
             "guard_config": SimpleNamespace(trusted=trusted),
@@ -198,7 +212,7 @@ class Rules:
             "migrations": SimpleNamespace(state=state, files=files),
             "gate": SimpleNamespace(gate_passes=gate_passes, light_passes=light_passes),
             "guard": SimpleNamespace(guarded=guarded),
-            "text": SimpleNamespace(keeps=keeps),
+            "text": SimpleNamespace(wording=wording),
         }  # fmt: skip
 
 
@@ -246,7 +260,15 @@ EXPECTED = {
     "review2_model_read": True,
     "check_details": {"not_started": [], "helpers": [], "time_limit": []},
     "after_pulls": [],
+    "summary_both": True,
 }
+
+
+def test_a_missing_summary_block_is_a_fact_of_its_own(rules: Rules) -> None:
+    """ADR-702, amendment of 2026-12-26: a missing German block changes no fact of the merge."""
+    rules.summary_both = False
+    built = build(world())
+    assert built.facts == {**EXPECTED, "summary_both": False}
 
 
 def test_the_facts_of_a_finished_head(rules: Rules) -> None:
@@ -260,12 +282,13 @@ def test_the_facts_of_a_finished_head(rules: Rules) -> None:
     )
 
 
+@pytest.mark.parametrize("context", ["agent/hub", "agent/light-checks"])
 @pytest.mark.parametrize("state", ["pending", "failure", "error"])
-def test_the_hub_s_own_explaining_status_is_no_check_of_the_head(rules: Rules, state: str) -> None:
-    """ADR-1661 step 5: the status `agent/hub` the orchestration writes never counts against the head it explains."""
+def test_the_hub_s_own_explaining_status_is_no_check_of_the_head(rules: Rules, state: str, context: str) -> None:
+    """ADR-1661 step 5, ADR-2915: the statuses the hub writes never count against the head they explain."""
     assert hubfacts.HUB_STATUS == prflow_plan.CONTEXT
     read = world()
-    own = {"context": hubfacts.HUB_STATUS, "state": state}
+    own = {"context": context, "state": state}
     for sha in (HEAD, MERGE):
         listed = read.answers[f"/repos/{REPO}/commits/{sha}/status"]
         read.answers[f"/repos/{REPO}/commits/{sha}/status"] = {
@@ -273,6 +296,46 @@ def test_the_hub_s_own_explaining_status_is_no_check_of_the_head(rules: Rules, s
             "total_count": listed["total_count"] + 1,
         }
     assert build(read).facts == EXPECTED
+    # GitHub counts the hub's status in its own word, which then says `unstable`
+    read.pulls = [pull(mergeable_state="unstable")]
+    assert build(read).facts == EXPECTED
+
+
+@pytest.mark.parametrize("entry", ["pending", "failure", "error", "success", None])
+@pytest.mark.parametrize(
+    ("change", "other"),
+    [
+        ({"mergeable_state": "unstable"}, "pending"),
+        ({"mergeable_state": "unstable"}, "failure"),
+        ({"mergeable_state": "unstable"}, "run"),
+        ({"mergeable_state": "blocked"}, None),
+        ({"mergeable_state": "behind"}, None),
+        ({"mergeable_state": "dirty", "mergeable": False}, None),
+        ({"mergeable_state": "unstable", "mergeable": None}, None),
+    ],
+)
+def test_the_entry_of_the_light_checks_excuses_nothing_but_itself(
+    rules: Rules, change: dict[str, Any], other: str | None, entry: str | None
+) -> None:
+    """ADR-2915: another open or red check, or another word of GitHub, keeps the head from being mergeable."""
+    read = world()
+    statuses = [] if entry is None else [{"context": "agent/light-checks", "state": entry}]
+    if other in ("pending", "failure"):
+        statuses.append({"context": "external", "state": other})
+    if other == "run":
+        read.answers[f"/repos/{REPO}/commits/{HEAD}/check-runs"] = {"check_runs": [run_("check", "failure", ident=21)]}
+        read.answers[f"/repos/{REPO}/check-runs/21/annotations"] = []
+    read.answers[f"/repos/{REPO}/commits/{HEAD}/status"] = {"statuses": statuses, "total_count": len(statuses)}
+    read.pulls = [pull(**change)]
+    assert build(read).facts["mergeable"] is False
+
+
+def test_an_unstable_head_without_a_status_of_the_hub_is_not_mergeable(rules: Rules) -> None:
+    read = world()
+    read.pulls = [pull(mergeable_state="unstable")]
+    assert build(read).facts["mergeable"] is False
+    read.answers[f"/repos/{REPO}/commits/{HEAD}/status"] = GitHubAppError("unavailable", 502)
+    assert build(read).facts["mergeable"] is False
 
 
 def test_the_failing_values_of_facts_that_do_not_read(rules: Rules) -> None:
@@ -301,9 +364,15 @@ def test_the_failing_values_of_facts_that_do_not_read(rules: Rules) -> None:
         "merge_methods": [],
         "red_checks": True,
         "light_unread": True,
+        "migrations_unread": True,
         "review2_model_read": False,  # the policy did not load: no Review 2 model decided (WP-29b)
     } | {"migrations": "failure"}
     assert built.checked == hubfacts.Checked(False, None)
+
+
+def test_the_migrations_are_judged_on_the_changed_files(rules: Rules) -> None:
+    build(world())
+    assert [item["filename"] for item in rules.judged] == ["src/a.py", "b.md"]
 
 
 def test_the_budget_is_never_a_failing_value(rules: Rules) -> None:
@@ -399,6 +468,7 @@ def test_a_fork_s_head_gets_the_facts_of_the_approval_of_its_held_runs(rules: Ru
         "public_ci": True,
         "ci_unchanged": True,
         "enforced": True,
+        "reviews_on_head": True,
     }
     assert {name: value for name, value in built.facts.items() if name != hubfacts.FORK_APPROVAL} == {
         **EXPECTED,
@@ -453,8 +523,18 @@ def test_each_flag_of_the_fork_approval_fails_closed(
         "public_ci": True,
         "ci_unchanged": True,
         "enforced": True,
+        "reviews_on_head": True,
     }
     assert build(read).facts[hubfacts.FORK_APPROVAL] == {**expected, **flags}
+
+
+@pytest.mark.parametrize("reading", [{"carried_review": True}, {}])
+def test_a_review_an_earlier_head_was_given_allows_no_approval_of_a_fork(rules: Rules, reading: dict[str, Any]) -> None:
+    """A counted review comment the visual baseline carry keeps, or a reading that does not say whether one is."""
+    rules.config, rules.reading = dict(FORK_CONFIG), reading
+    read = world()
+    read.pulls = [_fork()]
+    assert build(read).facts[hubfacts.FORK_APPROVAL]["reviews_on_head"] is False
 
 
 @pytest.mark.parametrize(
@@ -820,6 +900,17 @@ def test_a_repository_the_hub_gates_runs_agent_ci_s_merge_gate(rules: Rules, mon
     assert held.facts == {**EXPECTED, "checks": "failure"}
     rules.gate_lets = True
     assert build(world()).facts == EXPECTED
+
+
+def test_a_repository_that_waits_for_the_app_must_name_a_light_check(
+    rules: Rules, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-2869: "no checks" is no pass in a repository of a second organization."""
+    assert {"21gifts/app", "21gifts/api"} == hubfacts.NAMED_LIGHT
+    build(world())
+    monkeypatch.setattr(hubfacts, "NAMED_LIGHT", frozenset({REPO.lower()}))
+    build(world())
+    assert rules.named == [False, True]
 
 
 def test_the_rule_modules_are_the_interfaces_names() -> None:

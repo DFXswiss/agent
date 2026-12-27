@@ -33,8 +33,8 @@ Connection = psycopg.Connection[Any]
 MANY = 1_000
 """Rows from which a table counts as one that grows: PostgreSQL rightly reads a table of a few pages whole."""
 TASKS, SESSIONS, ROWS = 4_000, 24_000, 40_000
-"""The history: ended tasks and sessions, and rows of the audit and of credentials."""
-GROWN = {"task", "session", "session_transition", "audit", "credential"}
+"""The history: ended tasks and sessions, and rows of the audit, of credentials and of operations."""
+GROWN = {"task", "session", "session_transition", "audit", "credential", "operation"}
 """The tables `_history` fills: the test asserts that they count as grown."""
 
 _STEPS = """
@@ -58,6 +58,16 @@ SELECT {_v7("'credential' || i")}, {_v7("'owner' || i")}, 'github', 1, 1, '{{}}'
   decode(repeat('00', 64), 'hex'), date_trunc('milliseconds', now()), date_trunc('milliseconds', now()), true
 FROM generate_series(1, %(rows)s) i
 """
+_OPERATIONS = f"""
+INSERT INTO hub.operation (id, org_id, wg_id, task_id, session_id, device_id, actor_id, type, state, created_at,
+  decided_at, finished_at, executor_id)
+SELECT {_v7("'operation' || i")}, p.org_id, p.wg_id, p.task_id, p.id, p.device_id, p.owner_id, 'github.commit',
+  'succeeded', p.created_at, p.created_at, p.created_at, %(executor)s
+FROM generate_series(1, %(rows)s) i
+  JOIN (SELECT *, row_number() OVER (ORDER BY id) AS r FROM hub.session WHERE state = 'stopped') p
+  ON p.r = 1 + i %% %(sessions)s
+"""
+"""Ended operations of the ended sessions, all routed to the central executor of the scene."""
 _COUNTS = "SELECT relname, reltuples FROM pg_class WHERE relnamespace = 'hub'::regnamespace AND relkind = 'r'"
 _SETTINGS = (
     "SELECT current_setting('plan_cache_mode'), current_setting('jit'), current_setting('transaction_isolation')"
@@ -66,7 +76,8 @@ _SETTINGS = (
 
 def _history(varied: Varied, database: HubDatabase) -> None:
     """Ended work of the scene's runner device beside its open sessions: copies of the scene's task and session, written
-    by the superuser without the hub's triggers (history, not new writes), then every table analyzed."""
+    by the superuser without the hub's triggers (history, not new writes) - but for the credentials, whose
+    `record_digest` only a trigger fills (ADR-1963) -, then every table analyzed."""
     with database.admin() as admin:
         admin.execute("SET session_replication_role = replica")
         place = {"id": _v7("'task' || i"), "number": "1000000 + i", "rank": "hub.rank_head(i)"}
@@ -82,6 +93,8 @@ def _history(varied: Varied, database: HubDatabase) -> None:
         clone(admin, "session", varied.session, SESSIONS, ended, tasks=TASKS, device=varied.runner.id)
         admin.execute(_STEPS)
         admin.execute(_AUDIT, {"rows": ROWS, "sessions": SESSIONS})
+        admin.execute(_OPERATIONS, {"rows": ROWS, "sessions": SESSIONS, "executor": varied.executor.id})
+        admin.execute("SET session_replication_role = origin")
         admin.execute(_CREDENTIALS, {"rows": ROWS})
         admin.execute("ANALYZE")
 

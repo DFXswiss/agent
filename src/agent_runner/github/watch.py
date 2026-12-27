@@ -37,7 +37,7 @@ every watching session in every live state itself, and computes nothing of a con
    (`text_mark`); a skip of that identity, a low quota or no connection ends only that read. That read is named to
    the round's GraphQL batch for the identity's key alone once the identity is picked and its client exists
    (`pullbatch.want`, ADR-809 section 3) and taken from that key's query when the query holds it and what
-   `GET /pulls/{n}` gives the judgement - `mergeable` settled, the title, text and changed file count, an author who
+   `GET /pulls/{n}` gives the judgement - the title, text and changed file count, an author who
    is a user or a bot (`pullbatch.pull` with `text`) -, else read with REST as before; the base tip comes from the
    batch when the query holds it. A
    `pull` that names another pull request than the link opens to, or is out of form, is ignored. A link the reader
@@ -73,7 +73,7 @@ every watching session in every live state itself, and computes nothing of a con
    then the row is renewed (new head and time, so a new notice ID). A new head on a tip whose conflict row stands is
    the same conflict: only the row's head moves and it is not told again on that tip.
 4. **Delivery** of a row that was not told, by the state of the session:
-   - `idle`, `suspended`: handed over at once (`_hand`, resumed when suspended);
+   - `idle`: handed over at once (`_hand`); `suspended`: resumed, and handed over by the round that finds it `idle`;
    - `working` and the start states after the agent came up (`agent_starting`, `prompt_delivering`): handed to the
      guest at once (`_hand`). The guest holds a prompt of a working session until the turn ends and meanwhile tells the
      agent with every tool answer to end its turn (`agent_guest.waiting`, #498): the turn is never interrupted and the
@@ -181,6 +181,9 @@ every watching session in every live state itself, and computes nothing of a con
    session is. A local link (step 1a) is judged and told, never reported. A failure of this step ends only this step.
    For a link with the hub's state the hub decides when the pull request is read for it (step 2, `text_due`); while it
    asks for none, the notice of a broken text is handed again from the last judgement with no read (`_hub_retell`).
+   Where the hub names its own judgement that the text keeps the rule (`text_kept`), the round reports no code under
+   the hub's mark and reads nothing (`_hub_kept`); where it names the count of the changed files of the head
+   (`changed_files`), a judgement made before GitHub counted them reads no count (`_hub_text`).
 11. **Served for the outcome round** (ADR-2032, the hub's switch `rounds_from_hub`): a `pull` that names `served_until`
    (the hub's time until which its state may be taken, named only from a current row of the hub's reader) and
    `ended_at` (GitHub's time of a merge the hub's reader keeps, null otherwise) is kept per link (`Memory.served`,
@@ -245,7 +248,8 @@ from agent_runner.operations.rules import branch_valid
 from agent_runner.orgs.keys import load_scope_key
 from agent_runner.prompts import queue, speaker
 from agent_runner.prompts.deliver import HOLD_S
-from agent_runner.prompts.resume import RESUMED, vm_running
+from agent_runner.prompts.resume import vm_running
+from agent_runner.prompts.wake import wake_aside
 from agent_runner.sessions import records
 from agent_runner.sessions.env import SessionEnv
 from agent_runner.sessions.records import LocalSession
@@ -315,6 +319,11 @@ class HubPull:
     covered_ended_at: datetime | None = None
     """GitHub's time of the merge of a covered link whatever the age of the hub's row, and of its close as the hub names
     it, only from a current row (step 12); None while open or without such a time."""
+    text_kept: bool = False
+    """The hub judged the title and text itself and they keep the rule (step 10): reported under `text_mark` with no
+    read."""
+    changed_files: int | None = None
+    """The count of the changed files the hub keeps for exactly `head_sha`, None when it names none (step 10)."""
 
     def as_pull(self) -> dict[str, Any]:
         """The fields of a GitHub answer the round reads of a pull request (`_deliver`)."""
@@ -359,7 +368,16 @@ def _hub_pull(value: object, repo: str, number: int) -> HubPull | None:
     covered = value.get("covered") is True
     covered_at = _time(value.get("covered_ended_at")) if covered and state in (MERGED, CLOSED) else None
     pulled = (str(state), str(head), head_sha, str(base), base_sha, due, mark)
-    return HubPull(*pulled, served_until, ended_at, covered=covered, covered_ended_at=covered_at)
+    files = value.get("changed_files")
+    return HubPull(
+        *pulled,
+        served_until,
+        ended_at,
+        covered=covered,
+        covered_ended_at=covered_at,
+        text_kept=due and value.get("text_kept") is True,
+        changed_files=files if type(files) is int and files >= 0 else None,
+    )
 
 
 @dataclass(frozen=True)
@@ -759,21 +777,23 @@ async def _waits(deliverer: Any, session_id: str) -> bool:
 
 async def _ready(deliverer: Any, session_id: str) -> bool:
     """The session may take a notice now (`_hand`): live on this device in `ACTIVE` or `HELD`, no pause holding it, no
-    prompt of a person waiting for it (`_waits`: that one comes first), and resumed when it was suspended."""
+    prompt of a person waiting for it (`_waits`: that one comes first), and resumed when it was suspended - `_waits`
+    then holds the notice back until the resumed agent is ready and the session `idle` (`prompts.wake.wake_aside`)."""
     env: SessionEnv = deliverer.env
     async with env.transaction() as conn:
         session = await records.get(conn, session_id)
     if session is None or credit.deferred(env, session) or await _waits(deliverer, session_id):
         return False
     # the resume (a VM start) runs without the session's lock: an instruction never waits for it
-    return session.state != "suspended" or await deliverer.resumer.resume(session) == RESUMED
+    return session.state != "suspended" or await wake_aside(deliverer, session)
 
 
 async def _hand(deliverer: Any, session_id: str, prompt_id: str, text: str, actor: str | None) -> bool:
-    """Hand a notice to a live session of this device (step 4): an `idle`/`suspended` one (resumed for it), or one in
-    `HELD`, whose guest holds it until the agent can take it. False when it must wait for a later round: a prompt of a
-    person waits - also one that arrived while the session was resumed (checked again before and inside the lock) -, a
-    pause holds the session, the deliverer's lock is taken, the guest refused."""
+    """Hand a notice to a live session of this device (step 4): an `idle` one (a `suspended` one is resumed for it and
+    takes it once `idle`, in a later round), or one in `HELD`, whose guest holds it until the agent can take it. False
+    when it must wait for a later round: the session was only resumed now, a prompt of a person waits - also one that
+    arrived while the session was resumed (checked again before and inside the lock) -, a pause holds the session, the
+    deliverer's lock is taken, the guest refused."""
     env: SessionEnv = deliverer.env
     if not await _ready(deliverer, session_id) or (lock := deliverer.lock(session_id)).locked():
         return False
@@ -1184,7 +1204,9 @@ async def _hub_round(deliverer: Any, link: Link, hub: HubPull, relay_actor: str 
     kept = memory(env.context)
     if found.state == CLEAN:
         kept.clean_at[link.candidate_key] = datetime.now(UTC)
-    if hub.text_due:
+    if hub.text_due and hub.text_kept:
+        _hub_kept(kept, link, hub, found)
+    elif hub.text_due:
         await _hub_text(deliverer, session, link, hub, found)
     else:
         await _hub_retell(deliverer, session, link, found)
@@ -1221,6 +1243,14 @@ async def _hub_conflict(
     )
 
 
+def _hub_kept(kept: Memory, link: Link, hub: HubPull, found: Found) -> None:
+    """The hub judged the title and text itself and they keep the rule (`HubPull.text_kept`, step 10): no code, reported
+    with the hub's mark, with no read; a broken one this daemon judged before is handed to nobody again."""
+    found.text_codes, found.text_mark = [], hub.text_mark
+    for told in (kept.texts, kept.text_own, kept.text_told):
+        told.pop(link.candidate_key, None)
+
+
 async def _hub_retell(deliverer: Any, session: LocalSession, link: Link, found: Found) -> None:
     """While the hub asks for no new judgement of the title and text (step 10), the notice of a broken one this daemon
     judged last is handed again - a session that could not take it in an earlier round gets it -, with no read and
@@ -1254,6 +1284,8 @@ async def _hub_text(deliverer: Any, session: LocalSession, link: Link, hub: HubP
                 return
             pullbatch.want(client, link.repo, link.number)  # for this identity's key alone, now that it may read
             read = await pulls.read_pull(client, link.repo, link.number, settled=False, text=True)
+            if read.get("changed_files", 0) is None and pulls.ref_of(read.get("head")).get("sha") == hub.head_sha:
+                read = {**read, "changed_files": hub.changed_files}  # the hub's count for exactly this head
             own = await _text_round(deliverer, client, session, link, pull=read, found=found)
             if own is not None:  # judged: the hub keeps the mark it asked under and asks again on a change
                 kept.text_own[link.candidate_key] = own
@@ -1354,9 +1386,12 @@ async def _github_round(deliverer: Any, link: Link, relay_actor: str | None) -> 
 TEXT_NOTICE = (
     "The title or text of pull request {repo}#{number} breaks the binding rule of its repository (CONTRIBUTING.md,"
     " section Pull request text), as it stands on GitHub now: {message} Fix it with github.update_pull_request; until"
-    " then github.merge and auto-merge refuse the pull request."
+    " then {held}."
 )
-"""The notice of a pull request text that breaks the rule (step 9)."""
+"""The notice of a pull request text that breaks the rule (step 9), with what waits for the fix (`held`)."""
+TEXT_HELD = "github.merge and auto-merge refuse the pull request"
+TEXT_NOT_READY = "the pull request does not leave draft, but no merge waits for it"
+"""What waits when nothing broken holds a merge, such as a missing summary block (`text_rules.Broken.holds`)."""
 
 
 def _text_key(pull: dict[str, Any], rule_digest: str) -> str:
@@ -1389,17 +1424,23 @@ async def _rule_of(kept: Memory, client: GitHubClient, repo: str, base_ref: str,
     kept.rules_asked.add(key)
     known = kept.rules.get(key)
     if known is not None and known[0] == tip:
-        return await asyncio.shield(known[1])
+        try:
+            return await asyncio.shield(known[1])
+        finally:  # no cycle with the traceback of its failure (`GitHubClient._ask`)
+            del known
     reading: asyncio.Future[tuple[Any, str]] = asyncio.get_running_loop().create_future()
     kept.rules[key] = (tip, reading)
     try:
         found = await pull_text.rule_with_digest(client, repo, base_ref)
     except BaseException as error:
         kept.rules.pop(key, None)  # the next round reads again (a newer read in flight is then only read once more)
-        failed = error if isinstance(error, GitHubError) else GitHubError("unreachable", cause=type(error).__name__)
-        reading.set_exception(failed)
-        reading.exception()  # every round that waits gets it raised; nobody must retrieve it
-        raise
+        unread = GitHubError("unreachable", cause=type(error).__name__)
+        try:
+            reading.set_exception(error if isinstance(error, GitHubError) else unread)
+            reading.exception()  # every round that waits gets it raised; nobody must retrieve it
+            raise
+        finally:
+            del reading
     reading.set_result(found)
     return found
 
@@ -1430,6 +1471,16 @@ async def _text_round(
     key = _text_key(pull, digest)
     judged = kept.texts.get(link.candidate_key)
     now = datetime.now(UTC)
+    if (judged is None or judged[0] != key) and pull.get("changed_files", 0) is None:
+        # a new head, title, text or rule while GitHub has not counted the changed files (`pullbatch.pull`): the count
+        # is read before the text is judged; a text judged before under the same key needs none and costs no read
+        try:
+            pull = await pulls.read_counted(client, link.repo, link.number)
+        except GitHubError:
+            return None  # not judged this round: the hub keeps what it has
+        if ops.obj(pull.get("base")).get("ref") != base_ref:
+            return None  # retargeted meanwhile: the rule read above is another base's, the next round judges it
+        key = _text_key(pull, digest)
     if judged is None or judged[0] != key:
         try:
             facts = await pull_text.facts_of(client, link.repo, link.number, pull, rule=rule)
@@ -1470,7 +1521,9 @@ async def _text_tell(
     told = f"{own}:{','.join(codes)}"
     if not broken or kept.text_told.get(link.candidate_key) == told or session.state in ENDED:
         return
-    text = speaker.inline(TEXT_NOTICE.format(repo=link.repo, number=link.number, message=text_rules.message(broken)))
+    held = TEXT_HELD if any(item.holds for item in broken) else TEXT_NOT_READY
+    message = text_rules.message(broken)
+    text = speaker.inline(TEXT_NOTICE.format(repo=link.repo, number=link.number, message=message, held=held))
     seed = hashlib.sha256(f"text:{link.session_id}:{link.repo.lower()}:{link.number}:{told}".encode()).digest()
     notice = uuid7(int(judged[2].timestamp() * 1000), seed[:10])
     if await _hand(deliverer, session.id, notice, text, await _acting(env, session.id, None)):
@@ -1968,6 +2021,12 @@ def covered_outcome(
     if found.state == CLOSED:
         return (found.state, found.ended_at) if found.ended_at is not None else (None, None)
     return ("open", None)
+
+
+def lists_core(context: Any, repo: str) -> bool:
+    """Whether the newest assignment listed `repo` as a core repository (`core_repos`): only a pull request of one is
+    named to the hub in the clear (`agent_runner.contexts.outcomes`)."""
+    return repo.lower() in (memory(context).core_repos or frozenset())
 
 
 def covered_pull(context: Any, link: tuple[str, int, str]) -> tuple[str, str] | None:

@@ -12,9 +12,12 @@ obligation, which facts are read and who is instructed (E-76: this device measur
   rule asks no A38 reviews is reported as it is (both words `none`); the hub decides what that means. The head, the
   base and its rule are read once per merged head (`merged_of`, `Kept.merged`; a policy that did not load is read
   again): a repeated `read_reviews` reads only Review 1 and Review 2 again, which the hub asks for while an obligation
-  waits for them. For a link whose outcome the hub covers (ADR-2032), the head and base are those the hub named
-  (`agent_runner.github.watch.covered_pull`), so its pull request is not read at GitHub; with the review records
-  deciding, the two words come from the hub as well, and only the rule of the base is read at GitHub, once per head.
+  waits for them. The repository's rule is read once per round and identity for all merged pull requests of the round
+  (`Kept.rules`). For a link whose outcome the hub covers (ADR-2032), the head and base are those the hub named
+  (`agent_runner.github.watch.covered_pull`), and for any other merged pull request the hub keeps current those of its
+  answer (`outcomes._merged_pull`), so its pull request is not read at GitHub; with the review records
+  deciding, the two words come from the hub as well, and only the rule of the base is read at GitHub, at most once per
+  round and identity.
 - **Instruction** (`instruct`): while the hub answers `instruct` with a session (`session_id`), the device hands that
   session the platform's instruction (`text`, sender line `speaker.PLATFORM_OBLIGATION`) as a notice of the platform
   (`notify`, the former branch keeper's way: a suspended session is resumed, a person's waiting prompt goes first), with
@@ -54,7 +57,8 @@ from agent_runner.github.client import GitHubClient
 from agent_runner.guestlink.errors import GuestError
 from agent_runner.prompts import queue, speaker
 from agent_runner.prompts.deliver import HOLD_S
-from agent_runner.prompts.resume import RESUMED, vm_running
+from agent_runner.prompts.resume import vm_running
+from agent_runner.prompts.wake import wake_aside
 from agent_runner.sessions import records
 from agent_runner.sessions.env import SessionEnv
 
@@ -120,6 +124,9 @@ class Kept:
     merged: dict[str, Merged] = field(default_factory=dict)
     """The merged head and base of each pull request (by operation ID) and the rule of that base, read once per merged
     head (module docstring, "Facts", `merged_of`)."""
+    rules: dict[tuple[str, str], Any] = field(default_factory=dict)
+    """The repositories' rules this round read, by repository and identity (`review_rule.requirement`): read once per
+    round for all its merged pull requests, and again in the next round (`new_round`)."""
 
 
 @dataclass(frozen=True)
@@ -145,10 +152,21 @@ def kept(env: Any) -> Kept:
     return made
 
 
+def new_round(env: Any) -> None:
+    """Forget the repositories' rules of the round before (`Kept.rules`)."""
+    kept(env).rules.clear()
+
+
 def wanted(env: Any, operation_id: str) -> bool:
     """Whether the hub's newest answer asked for the facts of the pull request (module docstring, "Facts")."""
     owed = kept(env).owed.get(operation_id)
     return owed is not None and owed.read
+
+
+def merged_known(env: Any, operation_id: str) -> bool:
+    """Whether the merged head, the base and its rule are kept already (`Kept.merged`), so they are read nowhere."""
+    merged = kept(env).merged.get(operation_id)
+    return merged is not None and merged.loaded
 
 
 def remember_core(env: Any, answer: Any) -> None:
@@ -163,7 +181,7 @@ async def read(
 ) -> None:
     """Read the facts of a merged pull request (`facts_at`) and keep them with its head and base for the report. The
     head, base and rule of the base are read once per merged head (`merged_of`, `Kept.merged`); `pulled`, the merged
-    head and base the hub named of a covered link (ADR-2032), stands in for GitHub's pull request."""
+    head and base the hub named (ADR-2032), stands in for GitHub's pull request."""
     found = kept(env)
     owed = found.owed.setdefault(operation_id, Owed())
     context = getattr(getattr(env, "sessions", None), "context", None)
@@ -177,7 +195,7 @@ async def read(
     named: dict[str, Any] = {} if context is None else {"reviews": reviews}  # no runner context: the comments
     merged = found.merged.get(operation_id)
     if merged is None or not merged.loaded or (pulled is not None and pulled[0] != merged.head):
-        merged = await merged_of(client, repo, number, pulled)
+        merged = await merged_of(client, repo, number, pulled, rules=found.rules)
         found.merged[operation_id] = merged
     facts = await facts_at(client, repo, number, merged, fallback=owed.fallback, **named)
     owed.head, owed.base, owed.read = merged.head, merged.base, False
@@ -204,9 +222,17 @@ async def facts_of(
     return await facts_at(client, repo, number, merged, fallback=fallback, reviews=reviews), merged.head, merged.base
 
 
-async def merged_of(client: GitHubClient, repo: str, number: int, pulled: tuple[str, str] | None = None) -> Merged:
+async def merged_of(
+    client: GitHubClient,
+    repo: str,
+    number: int,
+    pulled: tuple[str, str] | None = None,
+    *,
+    rules: dict[tuple[str, str], Any] | None = None,
+) -> Merged:
     """The merged head and base of a pull request - GitHub's pull request, or `pulled`, what the hub named of it - and
-    the rule of that base (`review_rule.requirement`; module docstring, "Facts")."""
+    the rule of that base (`review_rule.requirement`; module docstring, "Facts"), taken from `rules` where the round
+    read it already (`Kept.rules`)."""
     if pulled is None:
         data = ops.obj((await client.request("GET", f"/repos/{repo}/pulls/{number}")).data)
         head = ops.text(ops.obj(data.get("head")).get("sha"), ops.SHA_RE)
@@ -214,7 +240,7 @@ async def merged_of(client: GitHubClient, repo: str, number: int, pulled: tuple[
     else:
         head, base = pulled
     try:
-        need = await review_rule.requirement(client, repo, base)
+        need = await review_rule.requirement(client, repo, base, rules=rules)
     except approval_policy.PolicyInvalid:
         return Merged(head, base, None, loaded=False)
     return Merged(head, base, need)
@@ -346,9 +372,9 @@ async def _waits(deliverer: Any, session_id: str) -> bool:
 
 async def _vm(deliverer: Any, session_id: str) -> Any:
     """The running VM of the session when the instruction may be handed over now - resumed for it when it was
-    suspended -, else None: a session not `idle` or `suspended`, one a credit or model pause holds, or a person's
-    waiting prompt (the delivery resumes the session for it and hands it over first; the instruction follows in a later
-    round)."""
+    suspended, and `notify` hands a session it resumed nothing before it is `idle` (`prompts.wake.wake_aside`) -, else
+    None: a session not `idle` or `suspended`, one a credit or model pause holds, or a person's waiting prompt (the
+    delivery resumes the session for it and hands it over first; the instruction follows in a later round)."""
     env: SessionEnv = deliverer.env
     async with env.transaction() as conn:
         session = await records.get(conn, session_id)
@@ -357,7 +383,7 @@ async def _vm(deliverer: Any, session_id: str) -> Any:
     if await _waits(deliverer, session_id):
         return None
     # the resume (a VM start) runs without the session's lock: an instruction never waits for it
-    if session.state == "suspended" and await deliverer.resumer.resume(session) != RESUMED:
+    if session.state == "suspended" and not await wake_aside(deliverer, session):
         return None
     async with env.transaction() as conn:
         current = await records.get(conn, session_id)

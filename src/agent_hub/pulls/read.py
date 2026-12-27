@@ -86,6 +86,9 @@ instead of one decode per row (ADR-1191). A run of the review columns held only 
 `records_decide` does not count is answered as no review, and `merge_ready` and its class with it (`_SHOWN`)."""
 PULL_WIDTH = 52
 """The number of `PULL_COLUMNS`: 44 of the pull request, 8 of its task (`tasks.RESPONSIBLE_COLUMNS`)."""
+TASKLESS_COLUMNS: LiteralString = PULL_COLUMNS.removesuffix(tasks.RESPONSIBLE_COLUMNS) + ", ".join(["NULL"] * 8)
+"""`PULL_COLUMNS` of a page whose filter names only pull requests without a responsible task (`task=none`, `NO_TASK`):
+the task is null for each of them, so the page does not look for it once more with `TASK_JOIN` (ADR-1191)."""
 
 TASK_JOIN: LiteralString = tasks.responsible_join(repo="p.repo_id", number="p.number", title="p.title")
 """The responsible task of `p` (`agent_hub.pulls.tasks.responsible_join`, ADR-1137 section 6)."""
@@ -105,26 +108,27 @@ COUNT_COLUMNS: LiteralString = (
     " count(*) FILTER (WHERE p.release) AS release"
 )
 """The counts of the open pull requests `p` (`COUNTS`). The summary counts them once over the open pull requests of
-the listed repositories (`c`, grouped by repository) and once over those the caller ignores (`x`, from the caller's few
-rows by `core_pull_ignore_user`, each pull request by its key) and answers the difference: a probe per pull request
-would cost the summary its 100 ms (ADR-1137 section 7)."""
+the listed repositories (`c`, each repository by its own range of an index: grouped over all of them at once, the
+planner may sort every open pull request in a file first, 100 ms at 50,000, ADR-1191) and once over those the caller
+ignores (`x`, from the caller's few rows by `core_pull_ignore_user`, each pull request by its key) and answers the
+difference: a probe per pull request would cost the summary its 100 ms (ADR-1137 section 7)."""
 
 SUMMARY: LiteralString = (
     "WITH listed AS MATERIALIZED (SELECT r.id, r.full_name, r.alias, r.github_id, r.private, r.default_branch,"
     " r.listed_at, r.read_at, r.read_error, r.open_issues, r.reader, r.reconcile_seconds, r.reader_reset_at"
     " FROM hub.core_repo r WHERE r.org_id = %(org)s AND r.unlisted_at IS NULL AND r.coordinated),"
-    " c AS (SELECT p.repo_id, " + COUNT_COLUMNS + " FROM hub.core_pull p"
-    " WHERE p.repo_id = ANY(ARRAY(SELECT id FROM listed)) AND p.state = 'open' GROUP BY p.repo_id),"
     " x AS (SELECT p.repo_id, " + COUNT_COLUMNS + ", count(*) AS ignored"
     " FROM hub.core_pull_ignore i JOIN hub.core_pull p ON p.id = i.core_pull_id"
     " WHERE i.user_id = %(user)s AND i.removed_at IS NULL AND p.state = 'open' GROUP BY p.repo_id)"
     " SELECT r.id, r.full_name, r.alias, r.github_id, r.private, r.default_branch, r.listed_at, r.read_at,"
     " r.read_error, r.open_issues, r.reader, r.reconcile_seconds, r.reader_reset_at,"
-    " coalesce(c.open, 0) - coalesce(x.open, 0), coalesce(c.draft, 0) - coalesce(x.draft, 0),"
-    " coalesce(c.conflict, 0) - coalesce(x.conflict, 0), coalesce(c.red, 0) - coalesce(x.red, 0),"
-    " coalesce(c.merge_ready, 0) - coalesce(x.merge_ready, 0), coalesce(c.superseded, 0) - coalesce(x.superseded, 0),"
-    " coalesce(c.release, 0) - coalesce(x.release, 0), b.branches, coalesce(x.ignored, 0)"
-    " FROM listed r LEFT JOIN c ON c.repo_id = r.id LEFT JOIN x ON x.repo_id = r.id"
+    " c.open - coalesce(x.open, 0), c.draft - coalesce(x.draft, 0), c.conflict - coalesce(x.conflict, 0),"
+    " c.red - coalesce(x.red, 0), c.merge_ready - coalesce(x.merge_ready, 0), c.superseded - coalesce(x.superseded, 0),"
+    " c.release - coalesce(x.release, 0), b.branches, coalesce(x.ignored, 0)"
+    " FROM listed r LEFT JOIN x ON x.repo_id = r.id CROSS JOIN LATERAL (SELECT "
+    + COUNT_COLUMNS
+    + " FROM hub.core_pull p"
+    " WHERE p.repo_id = r.id AND p.state = 'open') c"
     " CROSS JOIN LATERAL (SELECT coalesce(jsonb_agg(jsonb_build_object('name', b.name, 'head_sha', b.head_sha,"
     " 'ci', b.ci, 'ci_counts', b.ci_counts, 'read_at', b.read_at) ORDER BY b.listed_at, b.name), '[]'::jsonb)"
     " AS branches FROM hub.core_branch b WHERE b.repo_id = r.id AND b.unlisted_at IS NULL) b"
@@ -412,12 +416,12 @@ def pulls(connection: Any, org: UUID, user: UUID, found: Filter, *, records: boo
     # every pull request of the organization before it filters (`ignored=1`: 50,000 for 500, ADR-1137 section 7)
     query: LiteralString = (
         "SELECT "
-        + PULL_COLUMNS
+        + (TASKLESS_COLUMNS if found.no_task else PULL_COLUMNS)
         + " FROM (SELECT p.* FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id WHERE "
         + " AND ".join(clauses)
         + " ORDER BY p.repo_id DESC, p.number DESC LIMIT %(limit)s) p JOIN hub.core_repo r ON r.id = p.repo_id"
         + SHOWN_JOIN
-        + TASK_JOIN
+        + ("" if found.no_task else TASK_JOIN)
         + " ORDER BY p.repo_id DESC, p.number DESC"
     )
     connection.execute(NO_JIT)

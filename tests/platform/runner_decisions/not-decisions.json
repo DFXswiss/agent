@@ -63,6 +63,11 @@
       "CONNECT_TIMEOUT": "transport",
       "READ_TIMEOUT": "transport"
     },
+    "agent_guest.hublink": {
+      "CALL_TIMEOUT_S": "transport",
+      "ENROLL_DEADLINE_S": "transport",
+      "_retry_after": "format"
+    },
     "agent_guest.journal": {
       "MAX_WAIT_SECONDS": "transport"
     },
@@ -125,7 +130,8 @@
       "WATCHED_POLL_SECONDS": "transport"
     },
     "agent_runner.bulkio": {
-      "IDLE_S": "bound"
+      "IDLE_S": "bound",
+      "_Turns.schedule": "bound"
     },
     "agent_runner.central.operations": {
       "KEEP_S": "format"
@@ -201,6 +207,9 @@
     "agent_runner.enroll.platform": {
       "TIMEOUT_S": "transport"
     },
+    "agent_runner.github.app": {
+      "JWT_KEEP_S": "crypto"
+    },
     "agent_runner.github.budgets": {
       "APPS_S": "transport",
       "PERIOD_S": "transport"
@@ -208,6 +217,13 @@
     "agent_runner.github.client": {
       "TIMEOUT_S": "transport",
       "UPLOAD_PACK_TIMEOUT_S": "transport"
+    },
+    "agent_runner.github.gitdata": {
+      "_common": "format"
+    },
+    "agent_runner.github.gitsend": {
+      "STALE_MAX": "transport",
+      "STALE_S": "transport"
     },
     "agent_runner.github.merge": {
       "LOCK_POLL_S": "transport"
@@ -252,6 +268,10 @@
     "agent_runner.install.release": {
       "FEED_MAX_DAYS": "crypto"
     },
+    "agent_runner.install.release_order": {
+      "OPEN_S": "transport",
+      "PERIOD_S": "transport"
+    },
     "agent_runner.install.root": {
       "STATUS_POLL_S": "transport",
       "UNLOAD_POLL_S": "transport",
@@ -284,6 +304,10 @@
     },
     "agent_runner.logstamp": {
       "CLOSE_S": "bound"
+    },
+    "agent_runner.loki.executors": {
+      "ASK_SECONDS": "transport",
+      "WAIT_SECONDS": "transport"
     },
     "agent_runner.mac.box": {
       "ACCOUNT_TIMEOUT": "transport",
@@ -496,6 +520,10 @@
       "SELFTEST_TIMEOUT_S": "physics",
       "TUI_TIMEOUT_S": "physics"
     },
+    "agent_runner.vm.guest_hub": {
+      "LINK_S": "transport",
+      "READ_S": "transport"
+    },
     "agent_runner.vm.lifecycle": {
       "WG_WAIT_NOTED_S": "format"
     },
@@ -568,8 +596,10 @@
     },
     "agent_runner.workvm.remote": {
       "ATTEMPTS": "transport",
+      "END_SECONDS": "transport",
       "IDLE_SECONDS": "transport",
       "MARGIN": "transport",
+      "START_SECONDS": "transport",
       "TIMEOUT_MAX": "transport"
     },
     "agent_runner.workvm.sshagent": {
@@ -581,6 +611,11 @@
     "agent_runner.workvm.testrun": {
       "ANSWER_MARGIN": "transport",
       "POLL_SECONDS": "transport"
+    },
+    "agent_runner.workvm.unsaved": {
+      "FIND_TIMEOUT": "transport",
+      "LOOK_SECONDS": "transport",
+      "PACK_TIMEOUT": "transport"
     },
     "agent_runner.model.provision": {
       "platform_policy": "format"

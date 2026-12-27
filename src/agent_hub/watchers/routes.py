@@ -17,7 +17,9 @@ reads the task and may not write it is `403 forbidden` on the two `task:write` r
 the workgroup: the caller of `PUT` and `DELETE …/watch` and the person of `POST …/watchers` is an active member with
 access to the task's workgroup - a support person, who reads a released workgroup without being a member, is
 `403 forbidden`, and a `user_id` that is no such member is `400 request_invalid` at `/user_id`. Repeating a watch or
-an unwatch changes nothing. The 201st open watch of a task is `413 quota_exceeded` (`agent_hub.watchers.store`).
+an unwatch changes nothing; such a repeat is read and answered before the global audit lock and the task's row, which
+only a change takes and under which the store decides again (ADR-1191: a repeat holds no lock a writer waits for). The
+201st open watch of a task is `413 quota_exceeded` (`agent_hub.watchers.store`).
 
 The list is newest first with the cursor of the other lists (`next_before`), `limit` 1 to 200 (default 50), and names
 only watchers who read the task; `total` is the hub's count of them. The read log `read.task.watchers` is written by
@@ -43,7 +45,7 @@ from agent_hub.notifications.work import readers
 from agent_hub.orgs import rights
 from agent_hub.sessions.taskstate import Actor, TaskRow, lock_task
 from agent_hub.tasks.links import readable_task
-from agent_hub.tasks.service import task_for_write
+from agent_hub.tasks.service import writable
 from agent_hub.watchers import mentions, store
 from agent_hub.workgroups.routes import path_id
 
@@ -67,10 +69,14 @@ def _own(context: HubContext, user: UUID, task_id: UUID, *, watch: bool) -> dict
     """`PUT` / `DELETE /v1/tasks/{task}/watch` in one transaction."""
     now, actor = context.clock(), Actor("user", user)
     with context.pool.connection() as connection, connection.transaction():
-        readable_task(connection, user, task_id)
-        task = cast(TaskRow, lock_task(connection, task_id))
-        if rights.wg_access(connection, task.wg_id, user) is None:
+        read = readable_task(connection, user, task_id)
+        if rights.wg_access(connection, read.wg_id, user) is None:
             raise HubError("forbidden")  # a support person reads the task and is no member of its workgroup
+        if store.watches(connection, task_id, user) == watch:
+            # a repeat changes nothing: answered without the global audit lock and the task's row (module docstring)
+            unchanged()
+            return {"task_id": str(task_id), "watching": watch}
+        task = cast(TaskRow, lock_task(connection, task_id))
         done = (
             store.add(connection, task, user, store.MANUAL, actor=actor, now=now)
             if watch
@@ -85,10 +91,16 @@ def _other(context: HubContext, user: UUID, task_id: UUID, person: UUID) -> dict
     """`POST /v1/tasks/{task}/watchers` in one transaction."""
     now = context.clock()
     with context.pool.connection() as connection, connection.transaction():
-        readable_task(connection, user, task_id)  # `404` for a task the caller cannot read, before any `403`
-        task = task_for_write(connection, user, task_id)
-        if person not in readers(connection, task.wg_id, [person]):
+        read = readable_task(connection, user, task_id)  # `404` for a task the caller cannot read, before any `403`
+        writable(connection, user, task_id)
+        if person not in readers(connection, read.wg_id, [person]):
             raise HubError("request_invalid", detail={"pointers": ["/user_id"]})
+        if store.watches(connection, task_id, person):
+            # a repeat changes nothing: answered without the global audit lock and the task's row (module docstring)
+            unchanged()
+            return {"task_id": str(task_id), "user_id": str(person), "watching": True}
+        # a change: the audit lock and the row, and `store.add` decides again under them
+        task = cast(TaskRow, lock_task(connection, task_id))
         if not store.add(connection, task, person, store.MANUAL, actor=Actor("user", user), now=now):
             unchanged()
     return {"task_id": str(task_id), "user_id": str(person), "watching": True}

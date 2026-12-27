@@ -121,6 +121,59 @@ def test_conflict_fixed_with_a_merge_commit_and_a_fast_forward_push(
     run10(store_dsn, github, tmp_path, body)
 
 
+LIST = "docs/runs.csv"
+HEADER = "test,last_run,duration_seconds,cpu_cores,result,ignored_until\n"
+
+
+def runs(**days: int) -> str:
+    """A list of test runs (`agent_runner.github.merge_lists`) with the day of the last run of each test."""
+    rows = [f"{name},2026-12-{day}T10:00:00Z,1.000,1,pass,\n" for name, day in sorted(days.items())]
+    return HEADER + "\n".join(rows)
+
+
+def test_a_list_whose_rows_decide_is_no_conflict(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
+    """ADR-3037: the merge commit needs nothing of the session, and a conflict beside the list stays one."""
+    data = world(**{LIST: runs(hub=22, web=20)})
+    data["repositories"][0]["branches"][0]["commits"][-1]["files"][LIST] = runs(hub=20, web=20)
+    github = start_github(world=data)
+    advance(github, "main", {LIST: runs(hub=21, runner=23, web=24)})
+
+    async def body(r: R10) -> None:
+        sid = await r.session()
+        op = await r.run(sid, "github.merge_base", {"repo": REPO, "number": 1})
+        assert op.state == "succeeded", op.answer
+        assert op.result is not None
+        assert op.result["conflicts"] == []
+        want = runs(hub=22, runner=23, web=24)
+        assert (root_of(r, sid) / LIST).read_text() == want
+        op = await r.run(sid, "github.commit", {"repo": REPO, "branch": "feature", "message": "Merge.", "merge": True})
+        assert op.state == "succeeded", op.answer
+        assert op.result is not None
+        assert files_of(github, op.result["commit_sha"])[LIST][1].decode() == want
+        advance(github, "main", {APP: "x = 3\n"})
+        op = await r.run(sid, "github.merge_base", {"repo": REPO, "number": 1, "discard": True})
+        assert op.state == "succeeded", op.answer
+        assert op.result is not None
+        assert op.result["conflicts"] == [{"path": APP, "kind": "content"}]
+        assert (root_of(r, sid) / LIST).read_text() == want
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+def test_two_modes_of_a_list_stay_a_conflict(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
+    """ADR-3037: both sides added the list with another mode; its rows decide nothing about that."""
+    github = start_github(world=world(**{LIST: {"content": runs(hub=22), "mode": "100755"}}))
+    advance(github, "main", {LIST: runs(web=24)})
+
+    async def body(r: R10) -> None:
+        op = await r.run(await r.session(), "github.merge_base", {"repo": REPO, "number": 1})
+        assert op.state == "succeeded", op.answer
+        assert op.result is not None
+        assert {"path": LIST, "kind": "content"} in op.result["conflicts"]
+
+    run10(store_dsn, github, tmp_path, body)
+
+
 def test_up_to_date_touches_nothing(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
     github = start_github(world=world())
 
@@ -159,9 +212,12 @@ def test_workspace_protection(store_dsn: str, start_github: Any, tmp_path: Path)
         assert "README.md" in message
         assert "extra.txt" in message
         assert "discard: true" in message
-        # ADR-084, KOR-48: deleting uncommitted work needs the person's agreement, asked as a reserved approval
-        agreed = "only after the person agreed to drop them: ask with human.approval and the reason reserved_approval"
+        # ADR-084, KOR-48, ADR-2911: deleting uncommitted work waits for the written approval of a person; that a
+        # step was closed is none, since every writer of the workgroup may close it
+        agreed = "only after the person of an open step for it (person.request, reason reserved_approval) approved it"
         assert agreed in message
+        assert "in an entry never edited (updated_at equals created_at)" in message
+        assert "a closed step alone is no approval" in message
         assert (root / "README.md").read_text() == "mine\n"  # nothing replaced
         op = await r.run(sid, "github.merge_base", {"repo": REPO, "number": 1, "discard": True})
         assert op.state == "succeeded", op.answer

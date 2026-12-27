@@ -88,8 +88,8 @@ from agent_hub.orgs.logs import member_orgs, org_row, platform_state, verified_l
 
 Connection = psycopg.Connection[Any]
 LOG = logging.getLogger("agent_hub.subscriptions")
-"""The log of the failures of `warm` (`subscriptions.warm_signatures ...`) and `check` (`subscriptions.check_signatures
-...`)."""
+"""The log of the failures of `warm` (`subscriptions.warm_signatures ...`) and of `check` and its hand-over
+(`agent_hub.subscriptions.checks`; `subscriptions.check_signatures ...`)."""
 WARM_NAME, CHECK_NAME = "subscriptions.warm_signatures", "subscriptions.check_signatures"
 VERIFIED, UNVERIFIABLE = "verified", "unverifiable"
 UNCHECKED = "unchecked"

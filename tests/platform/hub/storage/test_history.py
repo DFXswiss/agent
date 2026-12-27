@@ -203,9 +203,6 @@ NEVER_REMOVED = frozenset({"kept", "additive"})
 DYNAMIC = {
     # the restore replaces the seeded rows of an empty database by exported ones (`TableRule.seeded`)
     "backup/restore.py": "seeded tables only",
-    # the retention of the raw samples and their rollups in small statements (`PRUNE_SAMPLES`, `PRUNE_ROLLUPS`, #2752);
-    # the triggers of both tables archive what it removes
-    "monitoring/rollup.py": "metric_sample and metric_rollup only",
     # `agent-hub reports-reset` deletes the six projection tables of the reports by name, each `projection` in
     # `EXEMPT` (ADR-906 section 7, migration 20261219174310_reports; the open E-66 deviation of KONZEPT part D)
     "reports/projection.py": "the six report projection tables only",
@@ -1015,6 +1012,8 @@ def test_the_bump_columns_are_a_seventh_argument_only_where_a_table_has_some() -
         # E-93, ADR-1869 part 1: a pass that changes nothing but the times of a stored decision
         # (20261222132748_e93_pull_decision)
         "core_pull_decision",
+        # PR-2915: a failed post of a head's CI entry that changes only its retry (20261226132046_core_head_light)
+        "core_head_light",
         # ADR-1821 section 9: a re-read of a release pull request that changes nothing but its time
         # (20261219170459_release_approvals)
         "release_fact",
@@ -1033,6 +1032,9 @@ def test_the_bump_columns_are_a_seventh_argument_only_where_a_table_has_some() -
         # record; a write that changes nothing but `updated_at` keeps nothing (20261223213000_pull_record_pull), nor one
         # that changes nothing but the time of the hub's read (`read_at`, 20261224101011_pull_record_pull_hub)
         "pull_record_pull",
+        # the claim on the passes of a user's orchestrators: a renewal moves its end alone
+        # (20261226100731_orchestrator_claim_and_leads)
+        "orchestrator_claim",
     }
 
 

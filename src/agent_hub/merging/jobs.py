@@ -1,5 +1,6 @@
 """The job of the merge executor (ADR-1660 sections 4 and 7): `merging.execute` every 10 seconds, first after 30
-seconds, runs one pass of `executor.run_pass`. While the feature `merge_executor` of `features.json` is off it does
+seconds and at once when the hub queued a request or kept the facts one waits for (`agent_hub.jobs.wake`, ADR-2939),
+runs one pass of `executor.run_pass`. While the feature `merge_executor` of `features.json` is off it does
 nothing.
 
 With it on, the hub's start has put the assessor in place (`agent_hub.mergepolicy.engine.install`, ADR-1688), and the
@@ -41,6 +42,7 @@ from agent_hub.features import MERGE_EXECUTOR
 from agent_hub.jobs import Job
 from agent_hub.merging import executor, policy
 from agent_hub.merging.github_writer import AppWriter
+from agent_hub.merging.requests import EXECUTE_JOB
 from agent_hub.release import gate as release_gate
 
 LOG = logging.getLogger("agent_hub.merging")
@@ -126,15 +128,14 @@ def wire(context: Any) -> bool:
     if source == SHARED:
         tokens = cast(Any, tokens_of(context))
         # the scope of the installation that acts: what the organization's chosen installation reaches, as the provider
-        # reads it, and what the organization lists (ADR-1778)
-        scope = github_access.Scope(str(context.config.core_repos_org), tokens.installed)
+        # reads it, and what the organization lists (ADR-1778); a source of one installation has no `pending` (ADR-2842)
+        pending = getattr(tokens, "pending", lambda: False)
+        scope = github_access.Scope(str(context.config.core_repos_org), tokens.installed, pending=pending)
         # while the hub acts outside the core repositories, also a repository the installation reaches and the
         # organization does not list (switch `pull_records_outside_hub`, `agent_hub.records.outside_merge.access`)
         from agent_hub.records import outside_merge  # noqa: PLC0415 - the records area imports the merging area
 
-        writer = AppWriter(
-            tokens, access=outside_merge.access(scope, context.config.features), known=lambda: scope.known
-        )
+        writer = AppWriter(tokens, access=outside_merge.access(scope, context.config.features), known=scope.decides)
         label = "the shared provider"
     elif source == INSTALLATION:
         installation = github_access.installation_of(context.config)
@@ -143,7 +144,7 @@ def wire(context: Any) -> bool:
             return False
         scope = found
         own = github_access.InstallationTokens(installation, scope)
-        writer = AppWriter(own, access=scope.permits, known=lambda: scope.known, api_url=installation.api_url)
+        writer = AppWriter(own, access=scope.permits, known=scope.decides, api_url=installation.api_url)
         label = "the organization's installation"
     else:
         return False
@@ -174,4 +175,4 @@ def execute(context: Any) -> int:
     return moved
 
 
-JOBS = (Job("merging.execute", INTERVAL_SECONDS, execute, initial_delay_seconds=DELAY_SECONDS),)
+JOBS = (Job(EXECUTE_JOB, INTERVAL_SECONDS, execute, initial_delay_seconds=DELAY_SECONDS, wakeable=True),)

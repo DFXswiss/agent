@@ -70,6 +70,10 @@ The review does not change files.
   On the macOS of a runner device the platform runs exactly one program, the launcher: it starts, stops and deletes Lima VMs on the hub's order and reports their states, the capacity and its health (ADR-2020 section 3).
   Never put anything else of the platform on macOS: no further daemon, periodic job, database, account, sudo rule, wrapper or script, in code, in an installer, in a runbook or by hand.
   Put every other function on the hub, or inside a Lima VM where it must be on the device.
+  A runner device has one job, to host Lima VMs, and looks the same after every VM (2026-12-26): when a VM ended, the disk, directories, volumes, accounts and processes of the device and the hub's reservations on it are as before it started.
+  Whatever a change creates on the device for a VM, the same change removes with that VM.
+  What must exist before a start (macOS, Lima, the platform's one program and its update service, one current boot image per kind of VM) is the base state: listed, of stated size, never growing with the number of VMs.
+  Only the packages this job needs are installed on a runner device; never add another one, and uninstall what is left over.
   Never weaken a hard limit of the launcher (ADR-2020 section 6): no directory lookup at run time, bounded process creation, bounded memory, files and threads, a time limit on every call, no local database, no per-slot accounts and a watchdog that needs no login; each has its test.
   The inventory [runner-host-inventory.md](docs/platform/runner-host-inventory.md) lists what runs on macOS today and the work packages ML-01 to ML-22 that move it; fixes of what runs there until its package are allowed, extending it is not.
   The owner's one exception of 2026-12-25 ([KONZEPT E-96](docs/platform/KONZEPT.md#e-96) point 5, [ADR-1821](docs/platform/adr/1821-one-step-production-release-of-dfxswiss-agent.md) section 14): a runner device installs exactly the approved, signed release of the platform's own runner software by itself, with one service that does nothing else.
@@ -135,7 +139,22 @@ The review does not change files.
 - **Calm pages** ([KONZEPT E-70](docs/platform/KONZEPT.md#e-70), [ADR-796](docs/platform/adr/796-calm-pages.md)): every page of the web client, when it is opened, shows only data that is easy to understand, clearly arranged and professionally presented.
   Everything that does not meet this principle, such as a long list that needs scrolling, is a bug.
   A page opens with a compact overview; the full list is shown only on request, on a sub-page with its own address; nothing is removed, and function and content do not change.
-  Build pages from the building blocks in `web/src/ui/calm/` and keep the criteria C1–C14 ([06-web.md section 12.3c](docs/platform/spec/06-web.md#123c-calm-pages)).
+  A list on a page that shows anything else as well has at most 10 entries, and no more than these are loaded from the Agent API.
+  If there are more, one link with the total ("Show all 137") leads to a page of its own for this list, which keeps the chosen filters.
+  Only two views have no limit of 10: a page whose single purpose is one list, which has search, filters and order (`web/src/ui/calm/FullListPage`), and a conversation.
+  A list page may also carry the actions on its own list, the one that adds an entry included, because they serve only that list; anything else (another list, figures that do not filter it, other content) makes it a mixed page.
+  A conversation (chat, transcript, messages) is the single purpose of its view; its older entries come while scrolling.
+  A list page brings further entries by itself while scrolling, usable by keyboard and screen reader, with a bounded number of rows in the document; this is the one way for the whole client, and there are no numbered pages.
+  A control such as "50 more entries – show", "Load more", "Load all" or "Search further" exists nowhere.
+  A failed read shows its error with "Try again", which is no such control.
+  The rule holds for tables, cards, trees and lists in dialogs alike; a selection field with search is no list.
+  The web client is brought to this rule area by area; the guard's list of open places only shrinks, and a new list follows the rule from its first commit.
+  Until that list is empty, an existing list or control that a change neither adds nor makes worse is no defect of the change, also on a route the guard does not name.
+  A text that explains how a page, a figure, a filter or a control works is not visible on the page: it stands behind an i symbol beside the thing it explains (`web/src/ui/calm/Info`, criterion C15).
+  Visible stay headings, labels, values, states, errors and what to do about them, warnings before an action that cannot be undone or costs money, a consent, and the one sentence of an empty list.
+  In doubt, a sentence stays visible only if the person needs it now to act correctly, and then as short as possible.
+  A text that moves behind the symbol is shortened, and a text nobody needs is deleted.
+  Build pages from the building blocks in `web/src/ui/calm/` and keep the criteria C1–C15 ([06-web.md section 12.3c](docs/platform/spec/06-web.md#123c-calm-pages)).
   The guard of the volume suite checks every route; its allow-list `web/e2e/volume/calm-allow.ts` only shrinks: never add an entry, and remove a route's entry in the change that makes the route pass.
   What counts as a defect is in [REVIEW.md](REVIEW.md#calm-pages-e-70).
 - **Colours of the web client:** a colour class in `web/src` is a token of the theme or is listed as the same in both themes (`web/theme/tokens.ts`); the rule is [06-web.md section 12.3a](docs/platform/spec/06-web.md#123a-visual-design-dfx-work), and `web/tests/build/theme-tokens.test.ts` names it when it fails.
@@ -173,10 +192,10 @@ The review does not change files.
   Everything in this repository is written in English: documentation, rule texts, ADRs, code comments, commit messages, pull request titles and texts.
   A rule is stated as a rule, in the present tense, with what applies and to whom.
   It never quotes a person, names no speaker and carries no verbatim sentence; the reason and the date of a decision belong in the pull request that brings it, not in the rule text.
-  The only exceptions are the bilingual EN/DE review comments on pull requests (`Erster Review mit` / `Zweiter Review mit`), the optional labeled `DE:` block of the pull request summary, the German negatives the pull request text check recognises ("Pull request text" below), and the user-facing translations of the web client (`web/src/core/i18n`).
+  The only exceptions are the bilingual EN/DE review comments on pull requests (`Erster Review mit` / `Zweiter Review mit`), the required labeled `DE:` block of the pull request summary, the German negatives the pull request text check recognises ("Pull request text" below), and the user-facing translations of the web client (`web/src/core/i18n`).
   A further exception are the sentences and headings a test or check requires word for word, such as the heading "Priority 1 owner rules" that `tests/platform/hub/statement_budget.py` cites and the quoted ADR section titles used as references; they change only together with that test or check.
   A pull request brings every line it adds or changes in line with this rule; older text it does not touch is no defect of that pull request and is brought in line when it is next changed.
-  The visible pull-request summary is an `EN:` block, optionally followed by a labeled `DE:` block.
+  The visible pull-request summary is an `EN:` block followed by a `DE:` block with the same content in German; both are required.
 - Do not name private repositories, internal hostnames, or internal infrastructure.
 - Add or update tests in the same change.
 - **Switching a feature on or off is a one-line change.**
@@ -203,8 +222,10 @@ The review does not change files.
   This repository makes one exception to that rule, for the values measured in production: ["Every hub call within 100 ms"](#every-hub-call-within-100-ms) states it.
   One blank line stands between two rows of a list, so changes of neighbouring rows merge without a conflict.
   The scripts keep these lines.
-  A conflict of a list is resolved by its script: merge the base with `github.merge_base` or `git merge`, then run `python3 scripts/last_test_results.py --resolve` or `python3 scripts/response_times.py --resolve`.
-  It keeps the newer run or measurement of each row and takes rows from before the column `ignored_until` ([ADR-2777](docs/platform/adr/2777-a-row-of-the-two-lists-can-be-ignored-until-a-time.md)) as well.
+  `github.merge_base` merges a list by its rows itself ([ADR-3037](docs/platform/adr/3037-the-platform-merges-the-generated-lists-by-their-rows.md)).
+  A conflict it leaves, or one of `git merge`, is resolved by the script of the list: `python3 scripts/last_test_results.py --resolve` or `python3 scripts/response_times.py --resolve`.
+  The script of the test runs keeps a row as the side that changed it has it, and the newer run when both sides did; the one of the response times keeps the newer measurement.
+  Both take rows from before the column `ignored_until` ([ADR-2777](docs/platform/adr/2777-a-row-of-the-two-lists-can-be-ignored-until-a-time.md)) as well.
   It cannot tell a value measured in production, so whoever resolves `response-times.csv` checks those rows by the exception named below.
   That the static script of the issue coordinator still runs the whole `pytest` before Ready for review is no instruction to a session ([docs/issue-coordinator.md](docs/issue-coordinator.md)).
   Model lanes never execute tests themselves.
@@ -230,6 +251,7 @@ The review does not change files.
   (2) the label `ci` does not lift that gate, and a new commit voids it until a Review 1 comment names the new head; (3) then only the light checks start automatically, a draft only with the label `ci`.
   In a listed, coordinated core repository whose reviews are records, this repository among them, the Review 1 record of the head without a merge blocker takes the place of that comment in (1) to (3) ([docs/a38.md](docs/a38.md#review-records)).
   There the hub itself starts the light checks on that record, on a draft as well, with its job `prflow.dispatch`, where its flow plans the start (among others not for a head of a fork, a head with a conflict or a head whose check runs it already saw, `src/agent_hub/prflow/plan.py`).
+  The commit status `agent/light-checks` shows their state on the page of every such pull request: why they wait, the run while it goes and how it ended; it is no check of the head, no gate reads it and no rule may require it ([ADR-2915](docs/platform/adr/2915-the-state-of-the-light-checks-on-the-pull-page.md)).
   No review comment, no gate workflow, no label `ci` and no device starts them there, also not for a task in the working mode `coordinator` (ADR-1478, end of this rule), and the paragraphs below about the label `ci` and the gate's dispatch hold only for the other repositories.
   On a draft, a person sets the label `ci` first, then the Review 1 comment is posted.
   If the label comes after the comment, GitHub starts nothing by itself: the platform starts the gate once per pull request and head - when it adds `ci` itself, and through its CI controller when it finds `ci` on a draft whose current head has a Review 1 comment the A38 guard counts, whoever set the label (ADR-1145).
@@ -259,7 +281,7 @@ The review does not change files.
   A run a person starts on a newer staging head still replaces a run of an older staging head in the suite's group (the exception to (5)).
   A concurrency group holds one running and one pending run: a newly queued run of the group replaces the pending one, and `cancel-in-progress: false` protects only the run in progress.
   So in the groups with `cancel-in-progress: false` (the guard, `auto-release-pr`) a run in progress is never cancelled, a newer run replaces a waiting one of the same group, and the newest run decides; the deploy workflows (`agent-core-dev`, `agent-core-prd`) keep their serialization as it is, which today is no concurrency group at all.
-  The jobs of the heavy suites and of `heavy-results` share one more group per branch, `heavy-runner-<branch>` with `queue: max`, where up to 100 jobs wait in order and none replaces another: so one branch, and with it one pull request, never takes more than one hosted runner for heavy suites.
+  The jobs of the heavy suites, of `heavy-results` and of `due-tests` share one more group per branch, `heavy-runner-<branch>` with `queue: max`, where up to 100 jobs wait in order and none replaces another: so one branch, and with it one pull request, never takes more than one hosted runner for heavy suites.
   Only the job `cancelled` of a suite is outside it: it tests nothing and posts the status of a cancelled run at once.
   The canceller of a close keys a pull request whose head is `develop`, `staging` or `main` or a fork's branch by its own `refs/pull/<n>/merge`, built from its number, also when it was merged and `github.ref` is its base branch, so it never cancels the push runs of a long-lived branch.
   A newer commit or the close of a pull request cancels nothing in five cases, each stated below: the close of a pull request that GitHub reports as conflicting, a newer commit of a release pull request (the `pull_request` runs of `release source branch` and the release gate have no concurrency group and are never cancelled; with a merge conflict no newer run starts at all),
@@ -347,8 +369,11 @@ The review does not change files.
   The release pull request `staging` -> `main` needs more before its merge: fresh results of the heavy tests at its head, a release review and the Cloudflare security review ([A38 test and review protocol](docs/a38.md#test-and-review-protocol), [ADR-1065](docs/platform/adr/1065-a38-test-and-review-protocol.md), [ADR-2559](docs/platform/adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)).
   Its release gate (`.github/workflows/platform-release-gate.yml`) shows one status, `release gate`, which the ruleset of `main` requires once an administrator applied [main.json](docs/platform/runbooks/ci-rules/main.json); until then only merges through the hub wait for it; a light check not started or still running and a review not recorded yet are `pending`, never `failure`.
   That status links its run, whose job summary lists every light check, the results of the heavy tests and every record with its state, detail and link, and every job that did not pass with its log ([ADR-1065](docs/platform/adr/1065-a38-test-and-review-protocol.md) section 10).
-  The release automation opens the release pull request with the workflow token, whose events start no workflow, so a person first closes and reopens it; the required runs then end green and the status `release gate` holds the merge.
-  The gate starts no suite and needs no run of one: it reads the result file at exactly the head by itself and judges again on its schedule, and a green status ends on the first judgement after a result got too old.
+  The release automation opens the release pull request with the workflow token, and GitHub holds its first runs until a person approves them; closing and reopening the pull request starts them as well.
+  The required runs then end green and the status `release gate` holds the merge.
+  The gate starts no suite and needs no run of one: it reads the result file at exactly the head.
+  It runs like an ordinary check: when the release pull request is opened, reopened or gets a commit, and through GitHub's re-run button; nothing else starts it ([ADR-1065](docs/platform/adr/1065-a38-test-and-review-protocol.md) section 13).
+  Whoever merges re-runs its newest run once both reviews are recorded and the light checks ended, and again before a merge long after that: the 72 hours are judged at the moment of the run, and nothing ends a green status.
   The gate's required run of the release pull request judges like every other run and ends green; only a run that breaks ends red, and the status `release gate`, accepted only from the source GitHub Actions, holds the merge.
   No run of the gate is cancelled: a run that finds a newer judging run ends green as superseded, so the newest commit shows no cancelled check.
 - **No required checks on `develop`** (the correction of [ADR-1921](docs/platform/adr/1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md)).
@@ -389,10 +414,12 @@ The review does not change files.
   The platform then instructs that task: run the missing reviews at the merged head, post them on the merged pull request, and fix every defect in a follow-up pull request of the task into the base branch.
   The obligation is met only when those review comments exist and, after a Review 2 defect, the fix pull request is merged.
   Until then the task is not done, and the link is shown as "merged, review pending" or "merged, fix pending": on the web page "Pull requests" of the workgroup, whose sub-page "Merged, reviews or fixes pending" lists every such link, in `agent-platform pr list --obligations` and in `pr show` of the pull request.
-- **The hub merges every finished pull request by itself** ([KONZEPT E-60](docs/platform/KONZEPT.md#e-60), supplement of 2026-12-24; [the rule](docs/pull-request-lifecycle.md#the-hub-merges-by-itself)): while the hub's switch `hub_self_merge` is on, a pull request into `develop` whose conditions hold at its head is taken out of draft and merged by the hub at once, and nobody asks it to.
+- **The hub merges every finished pull request of an admin by itself** ([KONZEPT E-60](docs/platform/KONZEPT.md#e-60), supplements of 2026-12-24 and 2026-12-26; [the rule](docs/pull-request-lifecycle.md#the-hub-merges-by-itself)).
+  While the hub's switch `hub_self_merge` is on, a pull request into `develop` that a task of an admin of the organization created is taken out of draft and merged by the hub at once when its conditions hold at its head, and nobody asks it to.
+  Every other pull request waits `not_admin`: a person merges it, or an admin's merge order covers it.
   The class of the next rule then holds no merge back and stays information; while the switch is off, the next rules hold as written.
   Into `develop` of this repository the hub then asks for Review 1 and the green checks only, and Review 2 follows the merge (the exception of **Merge** above).
-  A finished pull request that must stay open is set to `off`; a draft alone holds nothing once both reviews are recorded and no session works on it.
+  A finished pull request that must stay open is set to `off`; a draft alone holds nothing once both reviews are recorded, also while a session still works on it.
 - **Auto-merge only for changes that alter nothing in production** ([ADR-1276](docs/platform/adr/1276-auto-merge-only-for-changes-that-alter-nothing-in-production.md)): auto-merge is only for tests, for features behind a switch that is off in production, and for bug fixes.
   Bug fixes and features behind a feature switch are merged directly as well, not only pull requests of tests ([correction of ADR-1276](docs/platform/adr/1276-auto-merge-only-for-changes-that-alter-nothing-in-production.md#correction-of-2026-12-16-bug-fixes-and-switched-features-merge-too)).
   The platform merges a pull request automatically only when its head is in a class, whatever the pull request's setting, the task's mode or the workgroup switch say; `off` on the pull request always wins.
@@ -540,6 +567,8 @@ This rule ([KONZEPT E-87](docs/platform/KONZEPT.md#e-87), [ADR-1191](docs/platfo
     A test value is entered only where the row holds no production value, and in a conflict the production value stays although the test value is newer.
     An endpoint the pull request touches keeps to the rule: it is measured again, its newer row is entered, and that row stays in a conflict.
     The production values are the rows measured on 2026-12-24 from 08:52 to 08:58 UTC (#2501); a pull request that enters later ones says so in its text.
+    Those over 100 ms also stand in [`production-values.csv`](docs/platform/measurements/production-values.csv), and a pull request that enters a later one over 100 ms adds it there.
+    `python3 scripts/response_times.py --keep-production` enters values of a test VM for endpoints no change touches: it leaves the row and the ignore of such a value as they are, unless the test VM was slower, and names it with both values.
 - The rule "Every page within 100 ms" above stays as it is and is the stricter bound for the requests a held page waits for.
 
 ## Complete test coverage is mandatory
@@ -743,6 +772,12 @@ What exists only here:
 - `python3 scripts/due_tests.py list --base origin/develop` names the runs a change touches, and without `--base` everything a release still needs.
 - `platform-pr-check` runs `python3 scripts/due_tests.py check`, which fails while a touched run is not renewed or did not pass.
 - `python3 scripts/due_tests.py run "<run>"` starts one run by itself, enters its row and prints a line; a checkout that did not run it itself enters that line with `python3 scripts/due_tests.py enter`.
+- `gh workflow run due-tests.yml --ref <branch>` (Actions -> due-tests -> Run workflow) runs on one GitHub runner, one after the other, exactly the runs the branch touches ([ADR-2968](docs/platform/adr/2968-the-heavy-tests-a-branch-touches-run-on-one-github-runner.md)).
+  With `-f runs="<run>; <run>"` it runs the named ones instead; the names are separated by `;`.
+  A person starts it, or an agent on a person's order; no event starts it, and it is no suite.
+  Its job summary, its log and its artifact `due-tests` hold the lines of the runs: enter them with `python3 scripts/due_tests.py enter` in a checkout of the branch and commit the rows.
+  A run that failed or cannot start there is named in the summary and stops no other; the workflow is red then, commits nothing and posts no commit status.
+  A newer start on the same branch replaces the older one; a newer commit does not, and `enter` refuses a line whose test files or commands changed since.
 - `python3 -I scripts/heavy_results_check.py` names the runs that are due; `python3 scripts/heavy_tests.py` names all runs, and with the name of one it prints the commands that start it.
 - `python3 scripts/last_test_results.py --ignore "<run>" <time>` ignores a row until then, `--unignore "<run>"` takes that back.
 - `scripts/last_test_results.py` enters the reports of real runs; three runs are a job of `platform-web`, and their rows come from their commands or from the list of jobs of a run of `heavy-results`.
@@ -774,11 +809,11 @@ The sums per event, with their runs and the basis of each estimate in `tests/pla
 - Push to `main` — 273 s: 249 for `platform tests`, on a measurement from before main held that step, 15 for `web checks and release build`, 4 for `check` and 5 for `static`.
 
 The runs of `web checks and release build` on a pull request replaced its estimate of 202 s with their longest time, 194 s, before ADR-2775; since then it installs `login` and the cached environment, and its cold runs took at most 166 s, so 194 s stays its figure; `tests/platform/test_ci_budget.py` names the run of each figure.
-The sum of a cold pull request update stays within the warning limit of 540 s; the warm figure is measured on the next run of the branch of ADR-2775.
+The sum of a cold pull request update stays within the warning limit of 540 s; the warm run of the branch of ADR-2775 took 364 s with the dispatch (run 51945072520 and its run of `static` 51945074512), named beside the cold figures, which stay.
 `tests/platform/test_ci_budget.py` sums every automatic job of every automatic workflow per event, fails above 600 s and checks that it names exactly the automatic jobs the workflow files run for each event.
 The job `check` of `platform-pr-check` compares the whole event with the budget ([ADR-2775](docs/platform/adr/2775-caches-of-the-light-checks-and-the-budget-of-the-event.md)).
 It sums the running time of the jobs of its run, the static checks included, the jobs of the run of `platform-static` for the same head and event, and the longest measured other automatic work of the event, 13 s for a dispatch and 71 s for a push.
-Where the run of `platform-static` cannot be read, its figure counts: 2 s measured for a dispatch and the merge queue, an estimate of 5 s for a push.
+Where the run of `platform-static` cannot be read, its figure counts: 2 s for a dispatch, measured, and for the merge queue, which is off and so unmeasured, the same figure of a dispatch; an estimate of 5 s for a push.
 It warns when that total passes 540 s; the warning never fails or cancels a job.
 The light jobs that install the platform's Python packages keep that environment in a cache, and `platform tests` also keeps mypy's results ([ADR-2775](docs/platform/adr/2775-caches-of-the-light-checks-and-the-budget-of-the-event.md)).
 A run reads only caches its own ref wrote and, on a branch other than `develop`, `staging` and `main`, those of `develop`; it saves only on a push or a dispatch, under its own ref and after every check passed, so no cache a pull request's branch wrote reaches `develop`, `staging` or `main`.
@@ -815,6 +850,18 @@ Neither file requires a base update (strict is false), and neither enables a mer
 A ruleset that requires checks has no bypass actor, so no account merges a head without them.
 `develop` gets no such rule: by the correction of [ADR-1921](docs/platform/adr/1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md) no ruleset or branch rule of `develop` requires a status check or a merge queue, and nobody applies one, so a person's merge by hand into `develop` is never blocked on a check.
 `tests/platform/test_develop_merge_gate.py` fails when a file under `docs/platform/runbooks/ci-rules/` that targets `develop` requires either.
+
+## Changes of the session harness
+
+A pull request that changes the rule core (`images/harness/RULES.md`), a reference topic, a role brief or the way organization skills reach a session names the eval report of its head in its text, inside `<details>` ([ADR-2946](docs/platform/adr/2946-an-eval-set-measures-the-session-harness.md)).
+It names the pass rate with its interval, the difference to the baseline, the number of runs and the commit measured.
+The set, what it measures and how to run it: [evals/harness/README.md](evals/harness/README.md).
+
+- While a test run has no model access or `evals/harness/baseline/develop.json` does not exist, no report can be made or compared: the text then says `Eval report: not possible yet` with that reason, and nothing waits for it.
+- The report belongs to the head when nothing it measures changed after the measured commit; a merge of the base that leaves these files as they are needs no new run.
+- A report whose difference is **worse** is explained in the text or the change is corrected; **no difference shown** is no proof that there is none and is written as such.
+- The run is ordered by a session, never by a push, and it is no light check and no heavy test run of `docs/platform/test-results.csv`.
+- When a pull request with a changed harness is merged, its report becomes the baseline of `develop` with the same pull request.
 
 ## Local CI report (A38)
 
@@ -947,12 +994,18 @@ A retry reuses the existing draft.
 
 This section is the single binding rule for the title and text of every pull request of this repository.
 The platform reads the lines below from this file on the base branch and refuses a title or text that breaks them: on `github.create_pull_request` and `github.update_pull_request`, on `github.merge` and on auto-merge, also for a text edited on GitHub ([ADR-702](docs/platform/adr/702-pull-request-text-sections.md), refusal codes `comment_rules=<codes>`).
-Review 1 and Review 2 count a text that breaks it as a defect ([docs/a38.md](docs/a38.md)).
+Review 1 and Review 2 count a text that breaks it as a defect ([docs/a38.md](docs/a38.md)), except a missing `EN:` or `DE:` block, which is no review finding ("Required summary" below).
 
 Title: the first eight characters of the session id, then ` - `, then the title.
 
 Visible summary: at most four sentences of English, then at most four sentences of German, labeled `EN:` / `DE:` on their own lines.
-`EN:` comes first, `DE:` is optional; each label stands alone on its own line, once, also for a single sentence.
+Required summary: both `EN:` and `DE:`, in every pull request, also a Markdown-only one and a draft.
+The form is `**EN:** <what the change does, in plain sentences>`, a blank line and `**DE:** <the same in German>`, above the sections.
+`EN:` comes first; each label starts its line, once, in bold or plain, with its text behind it or on the next line.
+A runner or hub from before this rule reads only a plain label alone on its line, a form every version accepts.
+The `DE:` block says the same as the `EN:` block in natural German with correct umlauts, not word for word.
+A new or changed text without the `DE:` block is refused (`summary_missing`), and a pull request without it does not leave draft (`ready_rule=summary_missing`).
+A missing block alone, also of a text without any label, holds no merge and is no review finding: the task that owns the pull request adds it on the spot, and the platform tells that task once.
 
 Page line: while the switch `pull_page_link` (`src/agent_hub/features.json`) is on, the first line of the text may be the address of the pull request's page on the platform alone (`https://<host>/github/<owner>/<repo>/pull/<number>`).
 That line stands before the summary and counts for no limit; the summary and the sections are judged on the rest of the text ([ADR-702](docs/platform/adr/702-pull-request-text-sections.md), amendment of 2026-12-23).

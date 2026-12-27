@@ -82,10 +82,12 @@
    without counting as an attempt, for at most `QUOTA_HOLD_S` together. Non-retryable failures end at
    once; an executor that raises anything else is `upstream_error` (`github.app.NotInstalled`: `repo_not_accessible`
    with the sentence of `ops.not_installed`, not retried). An operation found `executing` when the pipeline
-   starts (the daemon stopped during the executor) ends `failed` `timeout`, `retryable:true`: it is never executed
-   twice. A type of `INTERRUPTED_ACTIONS` (its request may have changed an outside service, ADR-524 section 6) or of
-   `INTERRUPTED_TEXTS` (`mail.send` and `mail.draft`, ADR-904 stage S2a; `telegram.send`, stage S2b) ends `timeout`
-   without a retry and says to check that service first. A planned restart avoids that with a drain
+   starts (the daemon stopped during the executor) is taken up again when its type is one of `drain.RESUMABLE`
+   (`_resume`: a test run and a subagent's start or instruction outlive the daemon, so an update of the runner, a
+   restart by itself and a crash throw none of them away); every other one ends `failed` `timeout`, `retryable:true`:
+   it is never executed twice. A type of `INTERRUPTED_ACTIONS` (its request may have changed an outside service,
+   ADR-524 section 6) or of `INTERRUPTED_TEXTS` (`mail.send` and `mail.draft`, ADR-904 stage S2a; `telegram.send`, stage
+   S2b) ends `timeout` without a retry and says to check that service first. A planned restart avoids that with a drain
    (`drain.py`): while its marker holds, no executor starts - checked in the transaction that would set `executing` -,
    an accepted operation stays `accepted` until the release ends the drain (`drain_held` in the log, once per
    operation).
@@ -100,7 +102,8 @@
    ends `failed` `size_exceeded`. A result with `existing:true` (an open pull request found by the executor) is
    answered `status:"duplicate"` without `duplicate_of`.
 6. **Duplicates** (`_duplicate`): the original's outcome from its local row or its verified `operation.result` event
-   (`results.original_outcome`, an inbox pull per poll while the original is not local), counted only when the
+   (`results.original_outcome`; while the original is not local each poll asks for its result by name,
+   `results.fetch_named`, so it waits for no other event of the inbox), counted only when the
    original carries this operation's dedupe tag (any other original the hub names stays unanswered), polled every second
    within the MCP wait (20 s from the request): `duplicate` with `duplicate_of` and the original's result; an original
    that failed gives `failed` with its error; nothing final in time gives `pending` with `duplicate_of`.
@@ -210,7 +213,8 @@ def _handed(op: Operation) -> bool:
 
 
 def _interrupted(op_type: str) -> OperationFailed:
-    """The failure of an operation found `executing` after the daemon stopped (module docstring, step 4)."""
+    """The failure of an operation found `executing` after the daemon stopped whose type is not taken up again
+    (`drain.RESUMABLE`; module docstring, step 4)."""
     action = INTERRUPTED_ACTIONS.get(op_type)
     if action is not None:
         return OperationFailed("timeout", message=INTERRUPTED.format(action=action))
@@ -369,13 +373,6 @@ HOLD_LATE = "late"
 HOLD_FULL = "full"
 ERROR_KEYS = frozenset({"code", "message", "pointers", "retryable"})
 
-Refresh = Callable[[], Awaitable[object]]
-
-
-async def _no_refresh() -> None:
-    return None
-
-
 PRECHECK_FAILED = "A pre-check of the operation failed"
 
 
@@ -437,7 +434,6 @@ class Pipeline:
         executors: Mapping[str, Executor],
         prechecks: Mapping[str, Precheck] | None = None,
         notify: Notify | None = None,
-        refresh: Refresh = _no_refresh,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         random: Callable[[], float] = _random.random,
     ) -> None:
@@ -456,7 +452,6 @@ class Pipeline:
         self._reported: dict[str, float] = {}
         """Session ID -> the GitHub quota wait last reported to the hub (`_report_wait`)."""
         self.notify = notify
-        self.refresh = refresh
         self.sleep = sleep
         self.registrar = register.Registrar(client, clock=env.clock, sleep=sleep, random=random, log=env.log)
         self.trigger = asyncio.Event()
@@ -585,6 +580,8 @@ class Pipeline:
             op = await self._expire(op, "timeout")
         elif op.state == "accepted":
             op = await self._execute(op)
+        elif op.state == "executing" and op.type in drain.RESUMABLE:
+            op = await self._resume(op)
         elif op.state == "executing":
             op = await self._finish(op, failure=_interrupted(op.type))
         if op.state == "duplicate" and op.answer is None:
@@ -1304,25 +1301,47 @@ class Pipeline:
         result, failure = await self._attempts(op, session, executor)
         return await self._finish(op, result=result, failure=failure)
 
+    async def _resume(self, op: Operation) -> Operation:
+        """Take up an operation of `drain.RESUMABLE` the daemon stopped in (module docstring, step 4): its executor runs
+        again with `resumed`, on the attempt it was in, so a restart costs no attempt by itself and an operation that
+        every restart interrupts again still ends with its attempts. It is `executing` at the hub already."""
+        executor = self.executors.get(op.type)
+        session = await self._session(op)
+        if executor is None or session is None:
+            return await self._finish(op, failure=OperationFailed("unknown_type" if session else "not_found"))
+        self.line(f"resumed operation_id={op.id} type={op.type} attempt={op.attempt}")
+        result, failure = await self._attempts(op, session, executor, resumed=True)
+        return await self._finish(op, result=result, failure=failure)
+
     async def _attempts(
-        self, op: Operation, session: LocalSession, executor: Executor
+        self, op: Operation, session: LocalSession, executor: Executor, *, resumed: bool = False
     ) -> tuple[dict[str, Any] | None, OperationFailed | None]:
         checked = op.checked or {}
         params = checked.get("params", op.params)
         data = checked.get("data", {})
-        attempt = 0
+        attempt = max(op.attempt - 1, 0) if resumed else 0
         quota_waited = 0.0
         while True:
             attempt += 1
             async with self.env.transaction() as conn:
                 await records.update(conn, op.id, attempt=attempt)
-            ctx = OperationContext(self.env.context, op, session, params, data, attempt, self.env)
+            last = attempt > len(RETRY_DELAYS)
+            ctx = OperationContext(
+                self.env.context, op, session, params, data, attempt, self.env, resumed=resumed, last=last
+            )
             note = quota.Note()
             tokens = quota.NOTE.set(note), quota.CALLER.set((op.type, op.session_id))
             try:
                 result: object = await executor(ctx)
             except OperationFailed as failed:
-                failure = failed
+                # a copy: the traceback of `failed` holds this frame and those of the refused call with both its bodies
+                failure = OperationFailed(
+                    failed.code,
+                    retryable=failed.retryable,
+                    retry_after=failed.retry_after,
+                    message=failed.message,
+                    cause=failed.cause,
+                )
             except github_app.NotInstalled as missing:  # the company account's App does not reach the repository
                 message = ops.not_installed(self.env.context, missing).message
                 return None, OperationFailed("repo_not_accessible", message=message)
@@ -1353,7 +1372,7 @@ class Pipeline:
                 await self._inform_wait(op, tell=False)
                 continue
             retry_after = failure.retry_after or 0.0
-            if attempt > len(RETRY_DELAYS) or retry_after > RETRY_AFTER_MAX_S:
+            if last or retry_after > RETRY_AFTER_MAX_S:
                 return None, OperationFailed(failure.code, retryable=True, message=failure.message)
             self.line(f"retry operation_id={op.id} attempt={attempt} code={failure.code}")
             await self.sleep(max(RETRY_DELAYS[attempt - 1], retry_after))
@@ -1472,21 +1491,16 @@ class Pipeline:
         assert op.duplicate_of is not None
         deadline = self.env.clock() + max(0.0, MCP_WAIT_S - self.elapsed(op))
         local = await self._original_is_local(op.duplicate_of)
-        if not local:
-            # a device that began the workgroup's scope at its present position keeps no older result (ADR-538
-            # section 6a): the original's result is fetched as named; nothing for a scope pulled from its start
-            await results.fetch_named(self.env.context, self.env.db, op.wg_id, {op.duplicate_of: None})
         while True:
+            if not local:
+                # by its name, wherever it lies: below the position the device began the workgroup's scope at (ADR-538
+                # section 6a) or above what the pull has reached; nothing once the device keeps it
+                await results.fetch_named(self.env.context, self.env.db, op.wg_id, {op.duplicate_of: None})
             async with store_session(self.env.db) as conn:
                 outcome = await self._original(conn, op)
             remaining = deadline - self.env.clock()
             if outcome is not None or remaining <= 0:
                 break
-            if not local:
-                try:
-                    await self.refresh()
-                except Exception as exc:
-                    self.line(f"refresh_failed operation_id={op.id} error={type(exc).__name__}")
             await self.sleep(min(DUPLICATE_POLL_S, remaining))
         answer = self.duplicate_answer(op, outcome)
         key = await records.task_key(op.task_id)
@@ -1642,7 +1656,6 @@ def pipeline_for(context: Any) -> Pipeline | None:
     found = existing(context)
     if found is not None:
         return found
-    from agent_runner.inbox.pull import inbox_for  # noqa: PLC0415 - the inbox imports the consumers of this area
     from agent_runner.sessions.service import service_for  # noqa: PLC0415 - the service imports the extension points
     from agent_runner.sync.runtime import runtime  # noqa: PLC0415
 
@@ -1651,11 +1664,6 @@ def pipeline_for(context: Any) -> Pipeline | None:
     if service is None or sync is None:
         return None
     package = context.host.package
-    inbox = inbox_for(context)
-
-    async def refresh() -> object:
-        return None if inbox is None else await inbox.pull_all()
-
     built = Pipeline(
         service.env,
         client=sync.client,
@@ -1663,7 +1671,6 @@ def pipeline_for(context: Any) -> Pipeline | None:
         executors=registry.executors(package),
         prechecks=prechecks(package),
         notify=finished_notifier(package),
-        refresh=refresh,
         sleep=context.host.sleep,
     )
     return install(context, built)

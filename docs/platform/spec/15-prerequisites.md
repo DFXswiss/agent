@@ -761,7 +761,7 @@ packages that add them.
 - Code: `namespace_invalid`
   - Where: reader of a deploy mailbox (`agent_hub.deploy.approval`, the agent tool's `deploy pending` and `deploy sign`, ADR-849 §3.4, §7)
   - Class: `third_party`
-  - Why it is needed: a signature was made in another SSHSIG namespace than `dfx-deploy-prd`; the gate would not take it, so it must not count as an approval (ADR-849 T3)
+  - Why it is needed: a signature was made in another SSHSIG namespace than `dfx-deploy-prd`; the gate would not take it, so it must not count as an approval (ADR-849 T6)
   - Handling: the step the platform starts (E-05): the signature is not counted and is listed with its reason; nothing else changes
   - Started by: agent tool
 - Code: `no_changes`
@@ -1030,10 +1030,10 @@ packages that add them.
   - Handling: the step the platform starts (E-05): the client corrects the request (it is built by the platform's own clients; a person never sees it as a precondition)
   - Started by: client
 - Code: `request_unknown`
-  - Where: `agent-platform deploy sign` (reader checks of `agent_hub.deploy.approval`, ADR-849 §7)
+  - Where: reader of a deploy mailbox (`agent_hub.deploy.approval.state_of`, ADR-849 §7), read by the agent tool's `deploy sign`
   - Class: `input`
-  - Why it is needed: no target the person reads holds a proposal with this request ID; there is no checked text to sign
-  - Handling: the step the platform starts (E-05): nothing is signed; the person takes the request ID from `agent-platform deploy pending` or from the approval page
+  - Why it is needed: the mailbox holds no proposal with this request ID; there is no checked text to sign
+  - Handling: the step the platform starts (E-05): `deploy sign` looks in the next target, and when no target the person reads holds the request it answers `not_found` with the reason `request` and signs nothing; the person takes the request ID from `agent-platform deploy pending` or from the approval page
   - Started by: person who holds the key
 - Code: `revision_tag_bound`
   - Where: step of a central image build (`POST /v1/device/central-builds/steps`, reason of `error`, or of `failed` for a check of the built image)
@@ -1051,7 +1051,7 @@ packages that add them.
   - Where: operation
   - Class: `rights`
   - Why it is needed: the rights model of the concept (§8: reading and writing per workgroup; a subagent asks its main agent); for `web.request` and for `mail.find` on a mailbox with the provider's own sign-in (ADR-904 S1b, S2c) also an address that is not on the public internet (`third_party`: the executing device never reaches its own network, the hub or a metadata service)
-  - Handling: the step the platform starts (E-05): the agent does the work that needs none of it first, then asks a person with the right (`human.question`, reason `missing_access`); for an address the owner corrects the item or signs the mailbox in again with the provider's public addresses
+  - Handling: the step the platform starts (E-05): the agent does the work that needs none of it first, then records an open step for a person with the right (`person.request`, reason `missing_access`); for an address the owner corrects the item or signs the mailbox in again with the provider's public addresses
   - Started by: agent
 - Code: `rotation_required`
   - Where: request
@@ -1272,7 +1272,7 @@ packages that add them.
 - Code: `skills_unavailable`
   - Where: session failure
   - Class: `option`
-  - Why it is needed: the organization's skill source could not be resolved, read or validated, or the workgroup's VM runs a guest without the change `ADR-433-skills` (ADR-433 §5); a session never starts without the skills
+  - Why it is needed: the organization's skill source could not be resolved, read or validated, or the workgroup's VM runs a guest without the change `ADR-433-skills` (ADR-433 §5); a session never starts without the skills; a guest without the change `ADR-433-on-demand` is `guest_outdated` as well when the set exceeds the limits of the text it pastes
   - Handling: the step the platform starts (E-05): an admin fixes the source in Organization → "Organization skills" (`/o/:org/skills`, `org skills set`), the task owner connects GitHub when the error is `github_not_connected`, the operator lets the workgroup VM follow the newest golden (ADR-093) when it is `guest_outdated`, then "Try again"; the admins are notified (`skills.failed`)
   - Started by: admin, user
 - Code: `vm_set_aside`
@@ -1373,13 +1373,13 @@ packages that add them.
   - Where: operation (GitHub)
   - Class: `third_party`
   - Why it is needed: merging the base would replace uncommitted or unpushed work of the session in the workspace directory (KOR-48, ADR-084 §4)
-  - Handling: the step the platform starts (E-05): the agent commits and pushes first and calls again, or calls with `discard: true` only after the person agreed to drop the changes, asked with `human.approval` and the reason `reserved_approval` (ADR-084, ADR-2194)
+  - Handling: the step the platform starts (E-05): the agent commits and pushes first and calls again, or calls with `discard: true` only after the person of an open step with the reason `reserved_approval` approved it in writing on the step's whiteboard, in an entry that was never edited (ADR-084, ADR-2911)
   - Started by: agent
 - Code: `question_needs_reason`
-  - Where: operation (`human.question`, `human.approval`, `person.request` of a main session; the runner's pre-check of the rules area)
+  - Where: operation (`human.question`, `human.approval`, `person.request` of a main session; the hub's check H4a and the runner's pre-check of the rules area)
   - Class: `rights`
-  - Why it is needed: a person is asked only for what a person alone can do, one of the closed list of the hub's question rule - `sign_in`, `missing_access`, `reserved_approval`, `order_conflict` (ADR-2194, the switch `work_through`, contracts/changes/QUESTION-RULE.md)
-  - Handling: the step the platform starts (E-05): the session evaluates how the repository and the platform already solve it, decides by the principle "consistent with what exists, and professional", records the decision with its reason and goes on, or asks again with the reason that applies
+  - Why it is needed: a session asks no question (ADR-2911, contracts/changes/OPEN-STEPS.md), and an open step of a person is only what a person alone can do, one of the closed list of the hub's question rule - `sign_in`, `missing_access`, `reserved_approval`, `order_conflict`, `security` (ADR-2194, the switch `work_through`)
+  - Handling: the step the platform starts (E-05): the session evaluates how the repository and the platform already solve it, decides by the principle "consistent with what exists, and professional", records the decision with its reason and goes on, or records an open step with the reason that applies
   - Started by: agent
 - Code: `host_offline`
   - Where: operation (`host.exec`, `host.file`, `host.applescript`, `host.browser.*`; hub)

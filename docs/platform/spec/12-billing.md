@@ -158,8 +158,8 @@ has no account).
   From `billing.api` 4 (ADR-1106, contracts/changes/MAC-BOOKING-RUNTIME.md) the hub takes `names_booking` and `booking_id` on an item of a dedicated Mac.
   The runner marks every Mac item it meters under `billing.api` 4 (`names_booking`) and names the booking of a Mac it holds for a workgroup; the hub covers a marked item by a booking's minimum period only for the booking it names, and an unmarked item by workgroup and device as before (`agent_hub.billing.mac.booking_of`).
   An item of another kind with either field, and a `booking_id` without `names_booking`, is refused (`request_invalid`).
-  A booking a member cancelled while it waited for its box (`void` with `ended_by`) is charged nothing as long as no box reached its holder.
-  A box the runner had already handed to the holder before the cancel reached it is an actual allocation, kept for its minimum period (E-86), and its items, which name the `void` booking, match no booking and are charged at the Mac hour like every Mac of no booking (`agent_hub.billing.mac`).
+  A booking a member cancelled while it waited for its box (`void` with `ended_by`) is charged nothing as long as the device assigned no box to the booking.
+  A box the device had already assigned to the holder before the cancel reached it is an actual allocation, metered from its assignment and kept for its minimum period (E-86), also before its account is prepared; its items, which name the `void` booking, match no booking and are charged at the Mac hour like every Mac of no booking (`agent_hub.billing.mac`).
 - The runner sends the new `usage` fields only to a hub whose device state has `billing.api` (older hubs refuse
   unknown fields).
   The hub reads `access_origin` only from platform devices; `operator` and `platform` are charged with the factor of
@@ -216,6 +216,16 @@ When an org's `exhausted` changes the hub sends `reconcile {}` to the devices as
   `platform`; per VM size the hourly price, without `default`.
   Under a list of the package form `hourly` is empty, `per_package_hour` is the price per package (1 core, 2 GiB RAM, 15 GiB disk) and hour, `mac_packages` the package hours one hour of a dedicated Mac costs and `mac_usd_per_hour` that hour's price, computed by the hub.
   The clients show it and compute no price themselves.
+- `GET /v1/orgs/{org}/billing?limit=` (1-200): the same answer with at most `limit` rows of every list, for a page that shows a few of each (`contracts/changes/LISTS-BILLING.md`).
+  The newest `credits`, the newest `days` (newest first), the `workgroups` and `people` with the largest amounts, and the first `price_list.customer.tokens`; `price_list` has no `body`.
+  It adds `totals: {credits, days, workgroups, people, token_prices}`, the rows of each whole list (counted up to 10001: 10001 means more than 10000).
+  It also adds `series: {days, tokens_micro_usd, runtime_micro_usd}`, the amounts of every day of the 30 with consumption, oldest first, for the chart of the days.
+  The balance and every other figure stay those of the organization.
+- `GET /v1/orgs/{org}/billing?part=&before=&limit=`: one page of one list, `part` being `credits`, `days`, `workgroups`, `people` or `token_prices` -> `{currency, part, <part>: [...], next_before, total}` (`limit` 1-200, default 50; `before` the `next_before` of the previous page, null at the end).
+  The order is that of the answer with `limit`; `token_prices` holds the rows of `price_list.customer.tokens`, and its pages stay in the price list of the first page.
+  A `before` that names a price list that was never in force is refused like one of an unknown price list: one whose `valid_from` is still to come, and one that a higher version with the same `valid_from` replaced (section 2).
+  A workgroup or person whose amount changes between two pages may move: above the cursor it is missing until the list is read again, below the cursor it comes a second time.
+  Another `part`, a `before` without `part` and a malformed value answer `400 request_invalid`.
 - Every consumption row of these answers (a day, a workgroup, a task, a session, a person) names `total_micro_usd`,
   its token plus its runtime charges, computed by the hub.
 - `GET /v1/workgroups/{wg_id}/charges` (browser, `wg:read`; read log `read.workgroup.charges`): `{tasks: [{task_id,
@@ -273,9 +283,10 @@ sessions on own access there are never touched.
   section `/settings#billing`, which leads there) (USD only) (org): balance, exhausted notice ("Paid resources are paused until DFX
   adds credit.
   Own devices with own model access keep working."), the customer prices of the price list in force as
-  the hub serves them (`price_list.customer`: per Mtok after factor, per VM hour), history of credits (the newest 100,
-  with a note when older entries exist), consumption per day, per workgroup and per person with the hub's total of
+  the hub serves them (`price_list.customer`: per Mtok after factor, per VM hour), history of credits (newest first,
+  on its list page the newest 100 with a note when older entries exist), consumption per day, per workgroup and per person with the hub's total of
   each row (the one place of the consumption per person; "Who used how much" links here, ADR-642).
+  Each of these lists, the prices included, shows its first ten rows, and "Show all {n}" leads to its list page ([06-web.md section 12.3c](06-web.md#123c-calm-pages), C3).
   No top-up control.
   For an admin also the market prices of the USD equivalent (ADR-477 §7, `GET /v1/orgs/{org}/market-prices`): every
   price with its source (provider, product, region, a link to the provider's price list), the day it was read, its
@@ -283,10 +294,11 @@ sessions on own access there are never touched.
   The
   prices are read again with every read of the balance - on "Reload" and while the section is open (owner rule
   2026-12-10: the balance changes with every booking) -; a failed read is an alert, never the list of an earlier read.
-- Task view: the tab "Costs", the one place of the task's charges: per session (tokens, runtime) and total (the
-  sessions are a windowed list `task.charges`, ADR-086 section 1, newest first, read page by page with "Load more"),
+- Task view: the tab "Costs", the one place of the task's charges: per session (tokens, runtime, newest first) and total,
   per person; the tab "Details" shows the total as the link to it, the tab "Consumption" no charges (ADR-642); a
   provider-key share without a session is visible in the organization's consumption only.
+  The tab shows the first ten rows of each list, and "Show all {n}" leads to the list page (06-web.md section 12.3c, C3).
+  On the list page the sessions are the windowed list `task.charges` (ADR-086 section 1), read page by page while scrolling.
 - Section "Model access" (user, on the page "Model access" of the category "AI subscriptions", ADR-642): "Use DFX access when my own subscription is used up" (default off) and
   "… when the organization's subscriptions are used up" (default on), ADR-081 §1; the card `quota_choice` asks per
   task.

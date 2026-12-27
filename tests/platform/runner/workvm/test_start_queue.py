@@ -69,7 +69,7 @@ async def vm_of(vms: WorkVms, task_id: str) -> WorkVm:
 
 
 def states(world: World) -> list[tuple[str, str | None]]:
-    return [(body["state"], body["reason"]) for _i, kind, body in world.events if kind == "workvm.state"]
+    return world.vm_states()
 
 
 def waits(world: World) -> int:
@@ -502,7 +502,9 @@ def test_the_queued_ram_counts_the_waiting_work_vms_but_not_the_holds() -> None:
 
 
 def test_the_slot_accounts_follow_the_ram_with_the_overcommit() -> None:
-    """512 GiB: 61 accounts before (the RAM without the overcommit), 123 now - what the admission admits."""
-    assert accounts.slot_count(524288, None) == 123
-    assert accounts.slot_count(262144, None) == 61
+    """An account per work VM of one core the admission could admit, the size every work VM has (ADR-2054): a device of
+    32 GiB has 25, where the count in VMs of four cores gave 6 and held work VMs back its RAM and CPU had room for."""
+    assert accounts.slot_count(32768, None) == 25
+    assert accounts.slot_count(262144, None) == 228
+    assert accounts.slot_count(524288, None) == accounts.MAX_SLOTS
     assert accounts.slot_count(4 * 1024 * 1024, None) == accounts.MAX_SLOTS == 250

@@ -36,6 +36,17 @@
     },
     {
       "method": "POST",
+      "path": "/v1/hub-link",
+      "name": "hub-link",
+      "section": "7.1",
+      "path_params": {},
+      "request_kind": "body",
+      "request": "guest/hub-link.request.json",
+      "response_kind": "json",
+      "response": "guest/hub-link.response.json"
+    },
+    {
+      "method": "POST",
       "path": "/v1/sessions",
       "name": "sessions-create",
       "section": "7.1",

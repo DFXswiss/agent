@@ -428,19 +428,31 @@ class OrgDraft:
     ) -> AppendResult:
         """Submit the pending entries through the append service (any entry type)."""
         with self.world.hub.pool.connection() as connection, connection.transaction():
-            result = append_batch(
-                connection,
-                org_id=uuid.UUID(self.id),
-                appender=by.appender,
-                expected_seq=self.submitted,
-                entries=self.pending(),
-                wraps=list(wraps),
-                events=list(events),
-                now=now or self.world.hub.clock(),
-                root_key=self.world.hub.config.platform_root_key,
-            )
+            result = self.append_on(connection, by, wraps, events, now=now)
         self.submitted = len(self.entries)
         return result
+
+    def append_on(
+        self,
+        connection: psycopg.Connection[Any],
+        by: Actor,
+        wraps: Sequence[Json] = (),
+        events: Sequence[Json] = (),
+        *,
+        now: datetime | None = None,
+    ) -> AppendResult:
+        """`append` inside the caller's transaction; the entries stay pending."""
+        return append_batch(
+            connection,
+            org_id=uuid.UUID(self.id),
+            appender=by.appender,
+            expected_seq=self.submitted,
+            entries=self.pending(),
+            wraps=list(wraps),
+            events=list(events),
+            now=now or self.world.hub.clock(),
+            root_key=self.world.hub.config.platform_root_key,
+        )
 
 
 class World:

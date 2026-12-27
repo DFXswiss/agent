@@ -18,6 +18,7 @@ import { ModeChips } from '../../src/ui/modes/ModeChips';
 import { TaskModes } from '../../src/ui/screens/task/TaskModes';
 import { taskRow, taskWorld, type TaskWorld } from '../core/tasks/world';
 import { mount, TASK } from './chat-world';
+import { explained } from './explained';
 
 const ADA = '0190f000-0000-7000-8000-0000000000c1';
 const ORIGIN = '0190f000-0000-7000-8000-0000000000c2';
@@ -408,6 +409,24 @@ describe('the working modes of a task', () => {
     expect(screen.queryByTestId('task.modes.error')).toBeNull();
   });
 
+  it.each([
+    ['en', 'About “Switch on a working mode”', ['A38: About A38', 'Merge lane: About Merge lane']],
+    ['de', 'Erklärung zu „Arbeitsweise einschalten“', ['A38: Über A38', 'Merge-Spur: Über Merge-Spur']],
+  ] as const)('says behind the one (i) of the choice what each offered mode does (%s)', async (locale, name, said) => {
+    await page([mode('test')], { locale });
+    const select = await screen.findByTestId('task.modes.select');
+    expect(screen.getByTestId('task.modes.info')).toHaveAccessibleName(name);
+    // a tooltip of an option reaches neither touch nor keyboard
+    for (const option of within(select).getAllByRole('option')) expect(option).not.toHaveAttribute('title');
+    fireEvent.click(screen.getByTestId('task.modes.info'));
+    const text = screen.getByTestId('task.modes.info.text');
+    expect([...text.querySelectorAll('p')].map((each) => each.textContent)).toEqual(said);
+    fireEvent.click(screen.getByTestId('task.modes.info.close'));
+    // a mode that is chosen changes nothing of it
+    fireEvent.change(select, { target: { value: 'a38' } });
+    expect(explained('task.modes.info')).toBe(said.join(''));
+  });
+
   it('switches on a mode together with the modes it needs', async () => {
     const { t } = await page([mode('test')]);
     const order: string[] = [];
@@ -496,6 +515,15 @@ describe('the working modes of a task', () => {
     expect(screen.queryByTestId('task.modes.error.both')).toBeNull();
     fireEvent.change(select, { target: { value: '' } });
     expect(screen.queryByTestId('task.modes.error')).toBeNull();
+    // a running review of a release takes no mode, and says so
+    t.client.on(`PUT /v1/tasks/${TASK}/modes/a38`, () => {
+      throw new HubError('conflict', 409, { reason: 'release_review_running' });
+    });
+    fireEvent.change(select, { target: { value: 'a38' } });
+    fireEvent.click(screen.getByTestId('task.modes.on'));
+    expect(await screen.findByTestId('task.modes.error')).toHaveTextContent(
+      /^This task is a review of a release that is still running\./,
+    );
   });
 });
 

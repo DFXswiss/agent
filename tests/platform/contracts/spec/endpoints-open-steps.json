@@ -1,0 +1,19 @@
+{
+  "description": "Endpoint of a person's open steps across every organization (03-api.md section 4.6, ADR-2911).",
+  "rights": [
+    "user"
+  ],
+  "auth": [
+    "browser"
+  ],
+  "endpoints": [
+    {
+      "method": "GET",
+      "path": "/v1/me/open-steps",
+      "rights": [
+        "user"
+      ],
+      "section": "4.6"
+    }
+  ]
+}

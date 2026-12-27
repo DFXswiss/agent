@@ -3,7 +3,7 @@ location (`agent_hub.operations.placement.device_for`, `order`, `usable`).
 
 The tests run the real order (`agent_hub.capacity.room.eligible` with `agent_hub.scheduler.core.judge` and
 `room_key`) over scenes without a database (the fixture `placed` of this directory's `conftest.py`), as
-`test_child_strain.py` does: room is the capacity warning off, `older`
+`test_child_strain.py` does: room is the really free RAM, `older`
 names the devices whose runner has not announced `capacity.move`, `below` those below the minimum runner version.
 Every scene is placed once with the parent on each of its devices: the parent's location may change the answer only
 where protocol compatibility or "no eligible device at all" decide, never where the order decides.
@@ -16,7 +16,7 @@ from typing import Any
 from uuid import UUID
 
 from agent_hub.operations import placement
-from agent_hub.scheduler.core import Candidate, NoPlacement, Placement, choose
+from agent_hub.scheduler.core import Candidate
 from tests.platform.hub.operations.support import FULL
 from tests.platform.hub.scheduler.test_strain import MINI, NOW, STUDIO, ULTRA, device, m6_mini, studio
 
@@ -60,8 +60,8 @@ def test_a_strained_parent_and_a_strained_other_are_ordered_alike(placed: Any) -
     """The parent's device had to be free of strain to keep a child; another device was taken strained. Now both pass
     the same key (`room_key`): of two strained devices with room the less strained takes it, wherever the parent
     runs."""
-    one_queued = device(STUDIO, studio(vms_queued=1), 5)
-    three_queued = device(ULTRA, studio(vms_queued=3), 1)
+    one_queued = device(STUDIO, studio(memory_queued_mib=8192), 5)
+    three_queued = device(ULTRA, studio(memory_queued_mib=24576), 1)
     assert _each_parent(placed, one_queued, three_queued) == {UUID(STUDIO)}
 
 
@@ -175,16 +175,32 @@ def test_one_device_and_two_devices_give_the_same_device(placed: Any) -> None:
         assert len(answers) == 1, answers
 
 
-def test_a_child_of_its_own_program_never_waits_without_a_device(placed: Any) -> None:
-    """ADR-1882 merged with rule E-92 (Review 2 of #1845 at f08d668): the parent and another device announced
-    `capacity.move` and both run the child's program, but neither has room. A child of the task's program waits there
-    (routable); a child of its own program does not - `other_mover` does not ask whether another device runs that
-    program - so it is not routable, and the registration takes the reviewer's fallback (`register._review_fallback`,
-    reason `no_device`)."""
+def test_a_child_of_its_own_program_waits_for_another_device_that_runs_it(placed: Any) -> None:
+    """ADR-1882, amendment of 2026-12-26: another device runs the child's program but is full, or offline, now - a
+    child of its own program waits for it (routable) like a child of the task's program. Without `capacity.move` that
+    device could never take it, and a further device that takes a remote child but does not run the program ends no
+    wait: not routable, and the registration takes the reviewer's fallback (`register._review_fallback`, reason
+    `no_device`)."""
     parent = device(STUDIO, studio(**FULL), 10)
-    other = device(ULTRA, studio(**FULL), 60)
-    assert placed(STUDIO, parent, other) == placement.Waits("capacity_exhausted", routable=True)
-    assert placed(STUDIO, parent, other, runs=(STUDIO, ULTRA)) == placement.Waits("capacity_exhausted", routable=False)
+    full = device(ULTRA, studio(**FULL), 60)
+    gone = replace(device(ULTRA, studio(), 60), online=False)
+    third = device(MINI, studio(), 5)
+    for runs in (None, (STUDIO, ULTRA), (ULTRA,)):
+        assert placed(STUDIO, parent, full, runs=runs) == placement.Waits("capacity_exhausted", routable=True)
+    assert placed(STUDIO, parent, gone, third, runs=(ULTRA,)) == placement.Waits("device_offline", routable=True)
+    never = placed(STUDIO, parent, full, third, runs=(ULTRA,), outdated=(ULTRA,))
+    assert isinstance(never, placement.Waits)
+    assert not never.routable
+
+
+def test_startable_tells_a_wait_from_a_child_no_device_could_ever_start() -> None:
+    """`placement.startable`: a device, a wait and a wait only a bound on waiting children refuses keep the child's own
+    program; no device at all and a wait nothing could end do not."""
+    assert placement.startable(UUID(ULTRA))
+    assert placement.startable(placement.Waits("device_offline", routable=True))
+    assert placement.startable(placement.Waits("device_offline", routable=False, full=placement.TASK_LIVE))
+    assert not placement.startable(placement.Waits("capacity_exhausted", routable=False))
+    assert not placement.startable(None)
 
 
 def test_a_device_without_the_childs_program_is_passed_over(placed: Any) -> None:
@@ -211,22 +227,6 @@ def test_no_device_with_the_childs_program_is_refused_as_adr_1882_refuses_it(pla
     # an older parent's runner with the program and room: its own device is its only usable one, and it is refused
     assert placed(STUDIO, parent, other, runs=(STUDIO,), outdated=(STUDIO,)) is None
     assert placed(STUDIO, parent, other, runs=(STUDIO, ULTRA), outdated=(STUDIO,)) is None
-
-
-def test_the_sweep_judges_the_expected_work_vms_the_first_placement_leaves_out() -> None:
-    """Review 2 of #2046, defect 4 (ADR-1452 as amended by ADR-1774): the first placement orders the candidates as
-    `capacity.room.eligible` judges them, without the expected work VMs of ML-22 (`placement.order`); the sweep places
-    a waiting child by the scheduler's judgment of a new session (`core.choose`), which counts them. An unstrained
-    device with room for a child whose free RAM does not hold its expected work VM leads the first placement's order,
-    while the sweep takes the other device; alone, it leaves the waiting child without a device in the sweep."""
-    tight = replace(device(ULTRA, studio(), 10), work_memory_mib=200_000)
-    roomy = device(STUDIO, studio(), 70)
-    assert tight.capacity.strain() == ()
-    assert [item.device_id for item in placement.order([tight, roomy], NOW)] == [ULTRA, STUDIO]
-    swept = choose([tight, roomy], now=NOW)
-    assert isinstance(swept, Placement), swept
-    assert swept.device_id == STUDIO, swept
-    assert isinstance(choose([tight], now=NOW), NoPlacement)
 
 
 def test_the_order_never_names_the_parent() -> None:

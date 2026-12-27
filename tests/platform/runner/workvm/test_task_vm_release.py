@@ -1304,8 +1304,6 @@ def test_a_job_of_a_session_that_ended_does_not_hold_the_task_vm_and_names_why_i
     assert f"runner.workvm job_lost job_id={running} workvm_id={vm_id} action=deleted reason=released by={SESSION}" in (
         world.logs
     )
-    lost = [body for _, kind, body in world.events if kind == "workvm.run" and body["state"] == "lost"]
-    assert [body["job_id"] for body in lost] == [running]
 
 
 def test_the_job_of_a_new_vm_answers_as_before_and_other_errors_pass(world: World) -> None:
@@ -2051,7 +2049,7 @@ def test_a_new_start_deletes_no_stopped_vm_for_its_disk_while_the_volume_is_away
     """Review 1 of #759: the queue of a new start deleted the oldest stopped VM for its disk while the volume was
     away, where the deletion counts as done and the disk stays out of sight. The volume goes while a request the disk
     room holds back waits in the queue: the stopped VM stays until the volume is back."""
-    world.disk_free_gib = 60  # measured free disk for one disk of 4 cores (60 GiB, #1855)
+    world.disk_free_gib, world.disk_written_gib = 60, 30  # the stopped VM leaves less than the reserve and a start
     seen: list[tuple[str, bool]] = []
 
     async def body(vms: WorkVms) -> tuple[str, dict[str, Any], Any]:

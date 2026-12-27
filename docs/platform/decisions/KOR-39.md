@@ -127,6 +127,7 @@ Concept: [Idee 32](../KONZEPT.md#k-idee-32),
   Superseded by ADR-796: the start page shows the first ten entries of a list and "Show all {n}"; the full list is
   the sub-page `/o/:org/situation` in the shared windowed list (`WindowedList`: the same window of 50, moved by 25),
   whose "Load more" reads the hub's next page on request (06-web.md section 4.0).
+  Amended 2026-12-26 by [ADR-1516](../adr/1516-open-pull-request-overview-from-an-organization-setting.md) section 12: that page is read while scrolling, and neither "Load more" nor "Show later entries" and "Show earlier entries" exist.
 - **Entry** = `TaskItem` with `children`: the row is then not one link; the attention line (reason, main agent state
   once its session is in the store, time in the group, helpers for "Running") follows, then the actions, "Open task"
   and the tree toggle.
@@ -164,6 +165,9 @@ Concept: [Idee 32](../KONZEPT.md#k-idee-32),
   the API paced below the session rate limit) runs on desktop and, inside the file, with the Pixel 7 profile.
 
 ## Runner, guest, agent tool
+
+Changed by [ADR-2911](../adr/2911-sessions-ask-nothing-open-steps-for-a-person.md) (2026-12-26): no session asks a question.
+Hub and runner refuse `human.question` and `human.approval` of a main session, rule 1a is gone, and the guest denies `AskUserQuestion` by rule 2 without requesting an operation.
 
 - **A subagent's question is denied by the hub, the runner only guards.**
   The runner cannot produce the state

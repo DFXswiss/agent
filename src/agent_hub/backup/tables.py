@@ -209,6 +209,10 @@ RULES: tuple[TableRule, ...] = (
     # the person's step confirmations of the org's users' agents (ADR-1750 gap G1): bound to one request and expired
     # within minutes, so a restored row admits nothing
     TableRule("step_confirmation", USER_ROWS),
+    # who runs the user's passes, who leads what, and the watched tasks: IDs, names of sessions and times only
+    TableRule("orchestrator_claim", USER_ROWS),
+    TableRule("orchestrator_lead", USER_ROWS),
+    TableRule("orchestrator_watch", USER_ROWS),
     # the nonces of the org's devices, of its users' agents and browser sessions and of its sessions' orchestrator
     # pairings, and those of the hub's own keys (the owner the insert stored, 20261210092541_removed_archives), live and
     # those the replay window moved out (rule E-66)
@@ -255,7 +259,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("event", ORG_ROWS, append_only=True),
     # how far the audit job summarised the events of `BATCHED_KINDS` of the org's scopes (ADR-063 section 4)
     TableRule("event_audit_cover", "scope_id = %(org)s OR scope_id = ANY(%(wgs)s)"),
-    # what the terminal cleanup removed per scope (HOT-37, ADR-111 section 2): the restore checks the gaps with it
+    # what the cleanups (HOT-37, ADR-111 section 2) and the 14-day retention (ADR-3022) removed per scope: the restore
+    # checks the gaps with it
     TableRule("event_pruned", "scope_id = %(org)s OR scope_id = ANY(%(wgs)s)"),
     # the placeholders of the events the class event-contents-2026-12 removed (owner's decision of 2026-12-15)
     TableRule("event_removed", "scope_id = %(org)s OR scope_id = ANY(%(wgs)s)", append_only=True),
@@ -356,6 +361,7 @@ RULES: tuple[TableRule, ...] = (
     TableRule("core_review", ORG_ROWS),
     TableRule("core_pull_facts", ORG_ROWS),  # ADR-1316 P5: the facts of auto-merge the hub built
     TableRule("core_pull_decision", ORG_ROWS),  # E-93, ADR-1869 part 1: the stored decision of a pull request
+    TableRule("core_head_light", ORG_ROWS),  # PR-2915: the CI entry posted on a head of a pull request
     TableRule("core_pull_change", ORG_ROWS, append_only=True),
     TableRule("core_pull_task", ORG_ROWS, append_only=True),
     # the core pull requests a member ignores in their own reads (ADR-1035 amendment 1), after the pull requests
@@ -451,6 +457,11 @@ RULES: tuple[TableRule, ...] = (
     # the attempts of the org's placed test runs (ADR-1776, migration 20261219103000_run_placement): metadata only (IDs,
     # devices, size, states, times), never deleted; after work_start, session, task and device (foreign keys)
     TableRule("run_placement", SESSION_ROWS),
+    # the model access those runs asked for, the key of each run's VM and its grant of the central model relay
+    # (ADR-2970, migration 20261226141210_run_relay): appended, never changed (E-66); each after the one it names
+    TableRule("run_relay_ask", SESSION_ROWS, append_only=True),
+    TableRule("run_relay_key", SESSION_ROWS, append_only=True),
+    TableRule("run_relay_grant", SESSION_ROWS, append_only=True),
     # the CI checks of the org's sessions the hub placed on a device with room (ML-20, migration
     # 20261222190103_ci_placement): kept after they ended (KONZEPT E-66); after session and device (foreign keys)
     TableRule("ci_placement", SESSION_ROWS),
@@ -467,6 +478,7 @@ RULES: tuple[TableRule, ...] = (
     TableRule("measuring_run", ORG_ROWS),
     TableRule("measuring_job", ORG_ROWS),
     TableRule("measuring_row", ORG_ROWS),
+    TableRule("measuring_setting", ORG_ROWS),
     # the review comments the org's workgroups' operations post or posted, one live claim per pull request, head, kind
     # and result (defects and, for Review 2, blocks_merge and model; ADR-1145, migrations
     # 20261214181503_review_claims and 20261219191839_review_claim_model); a released claim stays
@@ -515,6 +527,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("release_approval_again", "wg_id = ANY(%(wgs)s)", append_only=True),
     # the canary task of a release request (ADR-1821 section 13, 20261224114757_release_canary)
     TableRule("release_canary", "wg_id = ANY(%(wgs)s)"),
+    # the reviews of a release a person started, after their records (20261226105959_release_review_run)
+    TableRule("release_review_run", "wg_id = ANY(%(wgs)s)"),
     # the update of a runner device in a rollout (ADR-1821 section 14, 20261225105448_release_update)
     TableRule("release_update", "wg_id = ANY(%(wgs)s)"),
     # the merge constraints the hub keeps of each workgroup (ADR-1316 D-7)
@@ -535,6 +549,9 @@ RULES: tuple[TableRule, ...] = (
     TableRule("org_task_handling", "org_id = %(org)s"),
     # the org's list of repositories of the open pull request overview (ADR-1516 section 1)
     TableRule("core_pull_overview", "org_id = %(org)s"),
+    # every unique name the org ever had, before the current one, which refers to its row (ADR-2813)
+    TableRule("org_unique_name", ORG_ROWS, append_only=True),
+    TableRule("org_current_name", ORG_ROWS),
     # the history of the open pull requests of that list, append-only (`agent_hub.pulls.history`)
     TableRule("core_pull_open_snapshot", "org_id = %(org)s", append_only=True),
     TableRule("core_pull_open_person", "org_id = %(org)s", append_only=True),
@@ -631,6 +648,13 @@ RULES: tuple[TableRule, ...] = (
     TableRule("subscription_sample", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),
     # its steps per owner (migration 20261224091001_subscription_step)
     TableRule("subscription_step", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),
+    # the samples among them whose steps the job subscriptions.fill_gaps has still to write (migration
+    # 20261226092037_subscription_step_gap): a restored hub completes them
+    TableRule(
+        "subscription_step_gap",
+        "(credential_id, bucket) IN (SELECT s.credential_id, s.bucket FROM hub.subscription_sample s"
+        " WHERE s.owner_id = ANY(%(users)s) OR s.owner_id = %(org)s)",
+    ),
     # the figures of its newest sample per owner (migration 20261224221700_subscription_newest)
     TableRule("subscription_newest", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),
     # the tokens per person on each subscription of the org's users and of the org's own (ADR-103, ADR-1892)
@@ -655,6 +679,7 @@ RULES: tuple[TableRule, ...] = (
     TableRule("operator_quota", DEVICE_ROWS),
     TableRule("operator_sample", DEVICE_ROWS),  # the course of the token files' readings (ADR-091 section 3c)
     TableRule("operator_step", DEVICE_ROWS),  # its steps (migration 20261224091001_subscription_step)
+    TableRule("operator_step_gap", DEVICE_ROWS),  # the gaps of its steps (20261226092037_subscription_step_gap)
     TableRule("operator_newest", DEVICE_ROWS),  # its newest figures (migration 20261224221700_subscription_newest)
     TableRule("dfx_issuer", DEVICE_ROWS),
     TableRule("dfx_key", ORG_ROWS),
@@ -833,10 +858,42 @@ EXCLUDED: Mapping[str, str] = {
         "the sums of subscription_usage per UTC hour (migration 20261225031248_subscription_usage_hour), derived: the"
         " trigger of subscription_usage fills them again from the restored rows"
     ),
+    "fleet_answer": (
+        "the newest answer of the platform overview the hub built (migration 20261226085904_fleet_answer), derived:"
+        " the restored hub builds it again for its first reader"
+    ),
     "subscription_usage_hour_fill": (
         "the hub-wide mark of the back-fill of subscription_usage_hour (migration"
         " 20261225031248_subscription_usage_hour): no org's data; the job's first pass writes its row (no row: the"
         " back-fill has not started), so a restore starts without one and the restored hub fills again"
+    ),
+    "token_usage_person_day": (
+        "the sums of token_usage per organization, person and day (migration 20261226115432_usage_day), derived: the"
+        " job subscriptions.sum_usage_days sums the restored rows again, and until then a request reads these rows"
+    ),
+    "token_usage_access_day": (
+        "the sums of token_usage per organization, access kind and day (migration 20261226115432_usage_day), derived as"
+        " token_usage_person_day"
+    ),
+    "subscription_usage_org_day": (
+        "the sums of subscription_usage per subscription, organization and day (migration 20261226115432_usage_day),"
+        " derived as token_usage_person_day"
+    ),
+    "subscription_usage_person_day": (
+        "the sums of subscription_usage per person, subscription, organization and day (migration"
+        " 20261226115432_usage_day), derived as token_usage_person_day"
+    ),
+    "token_usage_late": (
+        "the late rows of token_usage not in its day sums yet (migration 20261226115432_usage_day), derived: a restored"
+        " hub has no summed hour, so it has no late row either"
+    ),
+    "subscription_usage_late": (
+        "the late rows of subscription_usage not in its day sums yet (migration 20261226115432_usage_day), derived as"
+        " token_usage_late"
+    ),
+    "usage_day_fill": (
+        "the hub-wide marks of the hours in the day sums (migration 20261226115432_usage_day): no org's data; the job's"
+        " first pass writes them (no row: no hour is summed), so a restored hub sums again"
     ),
     "github_delivery_count": (
         "hub-wide counters of received and refused GitHub deliveries per day, and of stored ones whose hand-off"
@@ -930,9 +987,9 @@ EXCLUDED: Mapping[str, str] = {
     ),
     "org_member_span_fill": (
         "the hub-wide cursor of the one-time fill of the membership spans (migration 20261215074814_org_member_span),"
-        " with the IDs of other orgs it could not fill yet: no org's data; the job's first pass writes its row (no row:"
-        " the fill has not started), so a restore starts without one and the hub's first start fills again, which"
-        " writes the span rows the restore holds already"
+        " with the IDs of other orgs it could not fill yet: no org's data; on a hub without an org the migration"
+        " 20261227003000_org_member_span_fill_seed seeds its finished row (`EXCLUDED_SEEDED`), so a restore target"
+        " holds it and the hub fills nothing: the restore checks the span rows it wrote against the log"
     ),
     "org_access_totals": (
         "the totals of an organization's accounts and access the job orgs.access_totals counts (migration"
@@ -1026,9 +1083,40 @@ EXCLUDED: Mapping[str, str] = {
         "the folded number of open sessions per workgroup and VM (migration 20261222182519_session_active_order),"
         " derived from hub.session: a restore inserts the sessions, and the triggers count them again"
     ),
+    "audit_count": (
+        "the number of audit rows per workgroup, organization, ten minutes and day, action and result (migration"
+        " 20261226113000_audit_counts), derived from hub.audit: the job audit.counts of a restored hub counts its"
+        " restored audit from the start, and until then the reads take the rows from the audit itself"
+    ),
+    "audit_prefix_count": (
+        "the number of audit rows per workgroup, organization, prefix of an action, ten minutes and day (migration"
+        " 20261226113000_audit_counts), derived from hub.audit and counted again with audit_count"
+    ),
+    "audit_count_cursor": (
+        "the hub-wide cursor of the audit's counts (migration 20261226113000_audit_counts): no org's data; the"
+        " migration seeds its row (`EXCLUDED_SEEDED`), so a restore target holds it at 0 and the hub counts again"
+    ),
+    "session_figure": (
+        "the usage, charges, runtime and operations of each session in one row (migration"
+        " 20261226123000_session_figures), derived from hub.session, hub.usage_counter, hub.charge and hub.operation:"
+        " a restore inserts their rows, and the triggers sum them again"
+    ),
+    "session_figure_delta": (
+        "the changes of the sessions' figures not folded yet (migration 20261226123000_session_figures), derived from"
+        " the same tables: a restore inserts their rows, and the triggers write them again"
+    ),
     "session_open_delta": (
         "the open sessions' changes not folded yet (migration 20261222182519_session_active_order), derived from"
         " hub.session: a restore inserts the sessions, and the triggers count them again as delta rows"
+    ),
+    "operation_count": (
+        "the folded number of operations per workgroup, hour and day, type, state and error code (migration"
+        " 20261226160742_operation_counts), derived from hub.operation: a restore inserts the operations, and the"
+        " triggers count them again"
+    ),
+    "operation_count_delta": (
+        "the operations' changes not folded yet (migration 20261226160742_operation_counts), derived from"
+        " hub.operation: a restore inserts the operations, and the triggers count them again as delta rows"
     ),
     "prompt_route_start": (
         "the starts of the prompt routing (migration 20261215234412_prompt_route_start), derived from the sessions,"
@@ -1044,13 +1132,16 @@ EXCLUDED_APPEND_ONLY: frozenset[str] = frozenset(
 """The tables of `EXCLUDED` the writer may only append to (no UPDATE or DELETE grant, E-66): like an append-only rule's
 table they cannot change, so `rebuild` neither locks nor digests them."""
 
-EXCLUDED_SEEDED: frozenset[str] = frozenset({"github_delivery_relay", "gh_position", "subscription_step_fill"})
+EXCLUDED_SEEDED: frozenset[str] = frozenset(
+    {"audit_count_cursor", "github_delivery_relay", "gh_position", "org_member_span_fill", "subscription_step_fill"}
+)
 """The tables of `EXCLUDED` a migration seeds (`20261221213000_github_delivery_raw`: the relay's position at 0;
 `20261222201947_github_mirror`: the positions of the mirror's projector and comparison;
-`20261224093006_subscription_step_fill`: the backfill's cursor at its start): a
-restore target holds that row from its migration, so the restore's emptiness check passes them over, and the row stays
-as seeded - no export carries `github_delivery_raw` either, so a restored hub's relay starts at 0 against an empty
-table, and a restored hub's backfill runs again."""
+`20261224093006_subscription_step_fill`: the backfill's cursor at its start; `20261226113000_audit_counts`: the cursor
+of the audit's counts at 0; `20261227003000_org_member_span_fill_seed`: the finished cursor of the fill of the
+membership spans): a restore target holds that row from its migration, so the restore's emptiness check passes them
+over, and the row stays as seeded - no export carries `github_delivery_raw` either, so a restored hub's relay starts at
+0 against an empty table, and a restored hub's backfill of the step tables runs again."""
 
 RULE_BY_TABLE: Mapping[str, TableRule] = {rule.table: rule for rule in RULES}
 

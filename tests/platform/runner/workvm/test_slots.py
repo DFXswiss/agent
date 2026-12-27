@@ -90,7 +90,7 @@ def waits(world: World) -> int:
 
 
 def states(world: World) -> list[tuple[str, str | None]]:
-    return [(body["state"], body["reason"]) for _i, kind, body in world.events if kind == "workvm.state"]
+    return world.vm_states()
 
 
 def add_session(world: World, session_id: str, task_id: str, state: str) -> None:
@@ -279,7 +279,7 @@ def test_a_stopped_vm_starts_again_with_its_state_on_a_new_request(world: World)
     assert [operation for operation, _ in world.calls if operation in ("stop", "start")] == ["start", "stop", "start"]
     assert found["first"]["synced"]["files"] == 1
     assert found["second"]["synced"]["files"] == 0  # what the VM had is still there: nothing to send again
-    assert [state for state, _reason in states(world)] == ["starting", "created", "stopped", "created"]
+    assert [state for state, _reason in states(world)] == ["created", "stopped", "created"]
 
 
 def test_a_stopped_vm_takes_its_slot_back_from_a_ready_pool_entry(world: World) -> None:
@@ -717,7 +717,7 @@ def test_a_short_disk_quota_does_not_loop_on_a_stopped_vm_that_lima_keeps(world:
         await vms.request(of(TASK_E), {"cpus": 4})  # the stopped VM's slot, the last one free
         assert (await vm_of(vms, TASK_E)).slot == stopped.slot
         await vms.release(of(TASK_C), {})  # a slot is free again; the disk of 2 running VMs and the stopped one is not
-        world.disk_free_gib = 120  # measured free disk (#1855)
+        world.disk_free_gib, world.disk_written_gib = 120, 30  # what is left is less than the reserve and a start
         world.fail.add("delete")
         with pytest.raises(OperationFailed) as waited:
             await vms.request(of(TASK_D), {"cpus": 4})
@@ -764,9 +764,9 @@ def test_a_stopped_vm_that_started_meanwhile_is_not_marked(one_slot: World) -> N
     ]
 
 
-def test_a_stopped_vm_of_an_owned_scope_goes_without_a_state_event(one_slot: World) -> None:
-    """A VM of an owned scope (a test run, a browser, a login, a CI job) sends no `workvm.state`, also when it is
-    deleted while another VM holds its slot."""
+def test_a_stopped_vm_of_an_owned_scope_goes_while_another_vm_holds_its_slot(one_slot: World) -> None:
+    """A VM of an owned scope (a test run, a browser, a login, a CI job) is deleted like a work VM while another VM
+    holds its slot."""
 
     async def body(vms: WorkVms) -> bool:
         vm = await parked(vms)
@@ -779,7 +779,6 @@ def test_a_stopped_vm_of_an_owned_scope_goes_without_a_state_event(one_slot: Wor
         return await vms.delete(owned, reason="failed")
 
     assert one_slot.run(body) is True
-    assert ("deleted", "failed") not in states(one_slot)
     assert any("reason=failed slot_held=true" in line for line in one_slot.logs)
 
 
@@ -798,12 +797,12 @@ def test_a_stopped_vm_whose_slot_is_free_is_marked_deleting_as_before(one_slot: 
 
 
 def test_a_short_disk_quota_deletes_the_oldest_stopped_vm_visibly(world: World) -> None:
-    world.disk_free_gib = 120  # measured free disk (#1855)
+    world.disk_free_gib, world.disk_written_gib = 120, 45  # two disks leave less than the reserve and a start
 
     async def body(vms: WorkVms) -> dict[str, Any]:
         await vms.request(of(TASK), {"cpus": 4})
         await vms.request(of(TASK_B), {"cpus": 4})
-        await vms.stop(await vm_of(vms, TASK), reason="idle")  # its slot is free, its 60 GiB are not
+        await vms.stop(await vm_of(vms, TASK), reason="idle")  # its slot is free, its disk is not
         return await vms.request(of(TASK_C), {"cpus": 4})
 
     assert world.run(body)["created"] is True
@@ -862,7 +861,6 @@ def test_the_slot_pass_resolves_assignments_without_a_vm(world: World) -> None:
     assert (by_id[interrupted]["state"], by_id[interrupted]["delete_reason"]) == ("deleted", "failed")
     assert by_id[outside]["state"] == "stopped"  # its disk stays; it starts again when needed
     assert by_id[fine]["state"] == "running"
-    assert ("stopped", "failed") in states(world)
     assert sum("slot_released" in line for line in world.logs) == 3
     assert any("cause=instance_missing" in line for line in world.logs)
     assert any("cause=start_interrupted" in line for line in world.logs)
@@ -916,7 +914,7 @@ def test_the_slot_pass_deletes_a_run_vm_that_no_longer_runs(world: World) -> Non
 
     assert len(world.run(body)) == 1
     assert [(row["state"], row["delete_reason"]) for row in rows(world)] == [("deleted", "failed")]
-    assert states(world) == []  # a run VM writes no work VM event
+    assert states(world) == []  # a run VM is no work VM
 
 
 def test_the_slot_pass_releases_vms_whose_sessions_all_ended(world: World) -> None:
@@ -1032,8 +1030,9 @@ def test_the_slot_accounts_follow_the_ram() -> None:
     from agent_runner.workvm import accounts  # noqa: PLC0415
 
     reserve = 32768
-    # what the admission admits: the RAM above the reserve with the bounded overcommit (ADR-364), twice 16
-    assert accounts.slot_count(reserve + 16 * 8400 + 100, reserve) == 32
+    # what the admission admits: work VMs of one core (2048 MiB and their host share of 208) in the RAM above the
+    # reserve with the bounded overcommit (ADR-364), twice 16
+    assert accounts.slot_count(reserve + 16 * 2256, reserve) == 32
     assert accounts.slot_count(reserve + 1000 * 8192, reserve) == accounts.MAX_SLOTS
     assert accounts.slot_count(16384, reserve) == 1  # a small machine still has one
 

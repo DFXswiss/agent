@@ -35,7 +35,7 @@ frames and signals in that order. `refresh` is `refresh_all` of one task.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, cast
@@ -43,6 +43,7 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub.attention import pulls
 from agent_hub.attention.derive import (
     BLOCKING_CODES,
     CLOSED,
@@ -67,6 +68,7 @@ from agent_hub.attention.derive import (
 )
 from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.billing import credit
+from agent_hub.operations.types import PERSON_REQUEST
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.rows import as_json
 
@@ -174,7 +176,8 @@ _INPUTS = (
     " WHERE o.org_id = t.org_id AND o.unassigned_seq IS NULL)),"
     # the person a `todo` task waits for when it is not its owner (ADR-351)
     " CASE WHEN t.status = 'todo' AND t.assignee_id <> t.owner_id THEN t.assignee_id END,"
-    # a pull request the task opened (a link of a session) that is neither merged nor closed (HOT-53, rule 6)
+    # a pull request the task opened (a link of a session) that is neither merged nor closed (HOT-53, rule 6): what it
+    # lacks is read by `agent_hub.attention.pulls` only for an idle task that has one
     f" {_LINK_OPEN},"
     " s.github_wait_until, s.retry_until,"
     # rule 3a: the newest input of a person (`person_input`), the record's cut-off and the question it shows now
@@ -185,7 +188,11 @@ _INPUTS = (
     " FROM hub.task_supervision v WHERE v.task_id = t.id AND v.event <> 'delivered'"
     " ORDER BY v.at DESC, v.id DESC LIMIT 1), false),"
     # rule 2a b: the main session's current access order still waits (by the primary key of `hub.session_access`)
-    " EXISTS (SELECT 1 FROM hub.session_access q WHERE q.session_id = m.id AND q.wait IS NOT NULL)"
+    " EXISTS (SELECT 1 FROM hub.session_access q WHERE q.session_id = m.id AND q.wait IS NOT NULL),"
+    # rule 6 (ADR-2911): the person an open step waits for - a task a `person.request` captured (by the primary key of
+    # `hub.operation`); one nobody is assigned to any more waits for its owner
+    " (SELECT COALESCE(t.assignee_id, t.owner_id) FROM hub.operation r WHERE r.id = t.request_operation_id"
+    f" AND r.type = '{PERSON_REQUEST}')"
     " FROM hub.task t LEFT JOIN hub.task_attention a ON a.task_id = t.id"
     " LEFT JOIN LATERAL (SELECT id, state, state_reason, wait_until, dfx_choice FROM hub.session"
     " WHERE task_id = t.id AND depth = 0"
@@ -319,12 +326,14 @@ def read_inputs_all(
     now: datetime,
     *,
     rows: Sequence[tuple[Any, ...]] | None = None,
+    pull_known: Mapping[UUID, str] | None = None,
 ) -> dict[UUID, Read]:
     """The inputs of the derivation of known tasks (at least one, each with its task row), by task: each query once
     for all of them (ADR-1191). The queries that follow the first one need only its rows: they go out together and
     are read after the last one is sent, so in a pipeline (`agent_hub.tasks.completion.report`) they cost one wait
-    instead of up to four. `rows`: the answer of the first query (`_inputs_query`) for these tasks that the caller read
-    already (`refresh_all`, sent with the lock of the records)."""
+    instead of up to five. `rows`: the answer of the first query (`_inputs_query`) for these tasks that the caller read
+    already (`refresh_all`, sent with the lock of the records). `pull_known`: what a read of every link of a task just
+    found its pull requests lack (`agent_hub.attention.pulls.lacks_sent`, `known`)."""
     ordered = list(task_ids)
     found_rows = connection.execute(*_inputs_query(ordered, now)).fetchall() if rows is None else rows
     rows_by_task = {cast(UUID, row[0]): tuple(row[1:]) for row in found_rows}
@@ -360,12 +369,19 @@ def read_inputs_all(
     untold_sent = _conflicts_untold(
         connection, [task_id for task_id in ordered if rows_by_task[task_id][0] == "idle"], now
     )
+    pulls_sent = pulls.lacks_sent(
+        connection,
+        [task_id for task_id in ordered if rows_by_task[task_id][0] == "idle" and rows_by_task[task_id][19]],
+        now,
+        known=pull_known,
+    )
     # every statement is sent: their answers are read in the order they went out
     for row in [] if turns_sent is None else turns_sent.fetchall():
         last_turns[turns[int(row[0]) - 1]].append(Operation(*row[1:]))
     held = held_sent()
     asked = {ordered[int(row[0]) - 1]: Operation(*row[1:]) for row in asked_sent.fetchall()}
     untold = untold_sent()
+    lacks = pulls_sent()
     # the credit of the organizations that need it, read once for all of them (`credit.exhausted_orgs`)
     asking = {
         task_id: str(rows_by_task[task_id][9])
@@ -381,6 +397,7 @@ def read_inputs_all(
             last_turn=tuple(last_turns[task_id]),
             asked=asked.get(task_id),
             untold=task_id in untold,
+            pull=lacks.get(task_id),
             held=rows_by_task[task_id][3] in held,
         )
         for task_id in ordered
@@ -428,13 +445,14 @@ def _read(
     last_turn: tuple[Operation, ...],
     asked: Operation | None,
     untold: bool,
+    pull: str | None,
     held: bool,
 ) -> Read:
     """The `Read` of one task from its `_INPUTS` row and what `read_inputs_all` found for it."""
     state, reason, state_at, main_id, main_state, main_reason, wait_until, dfx_choice, consent = row[:9]
-    _turn, _prompt, main_working, subagent_working, total, active, running, device, assigned_to, pulls_open = row[10:20]
+    _turn, _prompt, main_working, subagent_working, total, active, running, device, assigned_to = row[10:19]
     github_wait, retry_until = row[20:22]
-    pulls_unfinished, order_waits = row[25:27]
+    pulls_unfinished, order_waits, step_of = row[25:28]
     inputs = Inputs(
         task_state=state,
         task_reason=reason,
@@ -454,11 +472,12 @@ def _read(
         credit_exhausted=credit_exhausted,
         main_held=held,
         assigned_to=assigned_to,
+        step_of=step_of,
         # a time that passed is no wait: a runner restarted during a reported wait never sends its end (review of
         # HOT-52 stage 3b), and the operation is checked again at that time anyway
         github_wait_until=github_wait if github_wait is not None and github_wait > now else None,
         retry_until=retry_until,  # the query keeps only a time that has not passed
-        pulls_open=bool(pulls_open),
+        pull=pull,
         conflict_untold=state == "idle" and untold,
         pulls_unfinished=bool(pulls_unfinished),
     )
@@ -587,10 +606,17 @@ def announce(connection: Connection, task_id: UUID | str, now: datetime, effects
         effects.org_frame(found[0], FRAME, row_json(connection, task_id) or {}, wg_id=found[1])
 
 
-def refresh(connection: Connection, task_id: UUID | str, now: datetime, effects: Effects) -> bool:
+def refresh(
+    connection: Connection,
+    task_id: UUID | str,
+    now: datetime,
+    effects: Effects,
+    *,
+    pull_known: Mapping[UUID, str] | None = None,
+) -> bool:
     """Derive and store the record of a task in the caller's transaction (module docstring); whether it changed
     (`refresh_all` of the one task)."""
-    return bool(refresh_all(connection, [task_id], now, effects))
+    return bool(refresh_all(connection, [task_id], now, effects, pull_known=pull_known))
 
 
 _WRITE_ALL = (
@@ -613,12 +639,13 @@ def refresh_all(
     effects: Effects,
     *,
     closed: bool = False,
+    pull_known: Mapping[UUID, str] | None = None,
 ) -> set[UUID]:
     """Derive and store the records of tasks in the caller's transaction (module docstring), each step once for all of
     them (ADR-1191): the rows locked in the order of their task IDs, the inputs read, the changed records written and
     read back together; the frames and signals in the order of the task IDs. The tasks whose record changed.
     `closed`: the caller closed the tasks in this transaction (`agent_hub.tasks.completion`), so their inputs are read
-    as `read_closed_all` reads them."""
+    as `read_closed_all` reads them. `pull_known`: as `read_inputs_all` takes it."""
     ids = sorted(set(_ids(task_ids)))
     # the inputs of the derivation - of a closed task `_CLOSED_INPUTS` - are read with the lock of the records, in the
     # same wait
@@ -629,7 +656,7 @@ def refresh_all(
     if closed:
         reads = read_closed_all(connection, list(locked), now, rows=inputs)
     else:
-        reads = read_inputs_all(connection, list(locked), now, rows=inputs)
+        reads = read_inputs_all(connection, list(locked), now, rows=inputs, pull_known=pull_known)
     changed: dict[UUID, tuple[Stored, Stored, bool, Read]] = {}
     for task_id, (current, new) in locked.items():
         read = reads[task_id]  # known: the attention row was inserted from the task row

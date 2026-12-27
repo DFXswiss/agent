@@ -3,7 +3,7 @@
 Status: Accepted (2026-11-26)
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): the login VM runs on the central executor's host instead of a runner device (one VM per login, isolated from the executor's keys, its `xvfb` and `x11vnc` as described here), and `vnc.open {kind: "login"}` is routed to the central executor;
 the tunnel through the hub, the owner-only rule and the end-to-end encryption stay (§2, §4, P2).
-Browser VMs of sessions keep their screen on the runner device; with the last steps of P7 the tunnel key of `vnc.open {kind: "session"}` is sealed to the browser VM guest's boot key and the runner splices ciphertext, and the screen of kind `mac` stays readable by the runner as part of the residual of the dedicated Macs (§4a).
+Browser VMs of sessions keep their screen on the runner device; with the last steps of P7 the tunnel key of `vnc.open {kind: "session"}` is sealed to the browser VM guest's boot key and the runner splices ciphertext, and the screen of kind `mac` stays readable by the runner as part of the residual of the dedicated Macs (ADR-538 §4a).
 
 - [KONZEPT](../KONZEPT.md): [E-39](../KONZEPT.md#e-39), [E-04](../KONZEPT.md#e-04), [E-25](../KONZEPT.md#e-25), [E-33](../KONZEPT.md#e-33)
 - Deviates from DESIGN.md: no
@@ -96,6 +96,35 @@ Browser VMs of sessions keep their screen on the runner device; with the last st
     ran out (`timeout`), a record did not open (`broken`), the hub was unreachable (`unreachable`).
     The final response `{step: "done", reason}` names it.
 
+### 3a. The button in the web (amendment of 2026-12-26)
+- The owner (2026-12-26): "ich hätte es gern sauber als vnc verbindung nativ auf diesem macos und ich will einen button auf agent.dfx.swiss mit dem ich im zweifel den vnc über einen button starten kann".
+- **Why the tool alone was not enough**: since [ADR-082](082-agent-own-identity.md) every new pairing gives the agent tool an identity of its own, and section 1 gives an agent no screen.
+  So `agent-platform vnc` refused every tool paired since then, while its guide still named it as the way.
+- **The button** "Bildschirm übernehmen" ("Take over the screen") stands in the Browser tab and on the chat card of an open platform browser; a question of a session with the reason `sign_in` links to that tab.
+  It is shown only to the task owner, only while the browser is open.
+- **Who asks**: the person's own web session, signed in as always, sends `vnc.open {kind: "session", id, browser_id}` itself, so the checks of section 1 at the device and the hub stay as they are; no new passkey is made.
+  `browser_id` is the browser the person sees; when another one took its place before the device answers, the answer is `no_screen`, never the other screen.
+  The page opens the device's answer and shows the one-time password beside the button, ready to copy.
+- **The pass**: the page then asks the hub for a pass, `POST /v1/vnc/{request}/passes`: 32 random bytes that only the user's own identity gets, for its own active `vnc.open`, valid for 60 s and for one use.
+  The hub keeps only its hash, in its memory next to the pairing; a restart of the hub voids it.
+- **The helper** is the one of [ADR-544](544-window-ssh-tmux-attach.md), not a second one: the page follows `dfx-agent://screen?request=…&pass=…&key=…`, the applet of `agent-platform window install` hands it to `agent-platform window url`.
+  The tool then opens the client end of section 3, `GET /v1/vnc/{request}`, at the hub it is paired with, with the pass in the header `Agent-Screen-Pass` and never in a URL of the hub.
+  It signs with its own key, which the hub takes there only for the same user and only with the unused pass; the key alone gives no screen, and the pass alone opens nothing for another user.
+  So the button adds no channel to the open calls of rule [E-87](../KONZEPT.md#e-87).
+  The hub spends the pass and joins the helper as the client end.
+  The tool then opens Screen Sharing on its loopback port as in section 4.
+- **The password is never in the link** and never reaches the tool in the clear: the tool hands the device's own VNC challenge to Screen Sharing and the person's answer back to the device, whose server alone decides.
+  A wrong password ends the attempt; the button starts it again.
+- **An agent on the same Mac** cannot use this by itself: the device refuses its `vnc.open` and the hub refuses its key a pass; a pass it saw in a link is spent by the first use and dead after 60 s; and link and key open nothing without the password, which stands only on the person's page.
+  Limit, as in section 1: a program that controls the person's own account on the Mac (its screen, its signed-in browser, its clipboard with the copied password) can do what the person can do there.
+- **Missing helper**: when no program takes the link, the page says so and names the one step, `agent-platform window install`.
+  A tool older than this amendment refuses the link; the connection then ends `unpaired`, and the page says to update the tool.
+- **The end** is shown with its reason and a button that starts again.
+- **The command**: `agent-platform vnc --session|--task` of a tool with an identity of its own opens the page with the button in the person's browser; `--login` and `--mac` stay refused for it.
+  A login on the central executor offers no screen (section 2); its picture with clicks stays the way there.
+- **Not built**: the same take-over inside the web page, for computers without the helper.
+  It needs an RFB client in the page (framebuffer decoding, pointer, keyboard layouts and clipboard) or a reviewed dependency such as noVNC, and a browser end of the hub's WebSocket, which today only a signed client or the helper with its pass opens; the encrypted tunnel would stay as it is.
+
 ### 4. The process waits, the platform says so, the owner's control session opens it
 - A login whose root says `vnc: true` (a client that takes screens over; sent only to a device that announced the
   feature `vnc`) answers `{step: "needs_human", vnc_available}` when its check for humans starts – the event "a process
@@ -125,6 +154,15 @@ Browser VMs of sessions keep their screen on the runner device; with the last st
   `subscriptions add|login --vnc` puts
   `vnc: true` into the login and, when `needs_human` arrives with `vnc_available`, opens the connection on its own and
   then follows the login again: the owner's control session opens VNC by itself when a human is needed.
+
+### 4a. The browser waits for the person (amendment of 2026-12-26)
+- The owner's order of 2026-12-26: while a person is in control, the browser must not close as idle, and the session must not act in it at the same time.
+- From the moment the device offers the screen of a session's platform browser until the connection ended (`Browsers.person`, `Offer.hold`):
+  - the idle pass leaves the browser open, and its idle time starts again at the end;
+  - an action of the session that already runs ends first, then every action answers `ok: false` with a sentence that a person has the screen, and the record keeps the attempt, a typed text masked because no one looked at its field;
+  - `browser.close` of the session, and its `browser.open` with a `url`, fail with the same sentence.
+- The end of the session, of its task or of the organization's credit still closes the browser; the person then sees `ended`.
+- The hold ends by itself with the connection: after 120 s without a viewer or without input, and after 15 minutes at the latest (section 3).
 
 ### 5. Audit (metadata only)
 - `device_request.*` as for every device request (kind `vnc.open`).
@@ -162,7 +200,7 @@ Browser VMs of sessions keep their screen on the runner device; with the last st
   on the screen (it is the person's work, not the session's).
 
 ## Alternatives considered
-- A link to a web VNC page (noVNC): the client said "kein link".
+- A link to a web VNC page (noVNC): the client said "kein link" (the state of 2026-12-26: section 3a, "Not built").
 - Opening a port of the device or the VM to the internet: no new open port; the signed WebSocket at the hub is the
   existing way between client and device.
 - Relaying through device-request responses: at most 100 responses per request and polling – far too slow for a

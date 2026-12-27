@@ -932,6 +932,10 @@ def test_the_todos_of_a_task_and_of_a_pull_request_by_page(writer: psycopg.Conne
     assert ([todo.position for todo in page.rows], page.next) == (list(range(1, 51)), 50)
     rest = store.todos_of_task(writer, scene.org, scene.task, after=page.next)
     assert ([todo.position for todo in rest.rows], rest.next) == ([51, 52], None)
+    # a smaller page, and the total over all pages: the highest position (#2825), none for a task without a to-do
+    few = store.todos_of_task(writer, scene.org, scene.task, after=2, limit=10)
+    assert ([todo.position for todo in few.rows], few.next) == (list(range(3, 13)), 12)
+    assert (store.todos_total(writer, scene.task), store.todos_total(writer, uuid7())) == (52, 0)
     # the page reads the run of each to-do's review record with it (#2413); a to-do without a record has none
     assert {todo.run for todo in page.rows} == {None}
     assert [(todo.record, todo.run) for todo in rest.rows] == [(stored.record.id, 2)] * 2
@@ -1021,6 +1025,7 @@ def test_a_read_of_another_organization_walks_no_range(writer: psycopg.Connectio
     assert counting.statements == [
         store.REPO_ORG,
         store.RECORDS_OF_PULL,
+        store.TOTAL,
         store.REPO_ORG,
         store.HEAD_RECORDS,
         store.REPO_ORG,
@@ -1073,6 +1078,9 @@ def test_every_statement_reads_by_key_or_one_index_range(
         store.record(explaining, scene.org, stored.record.id)
         page = store.records_of_pull(explaining, scene.org, scene.repo, NUMBER)
         store.records_of_pull(explaining, scene.org, scene.repo, NUMBER, before=(page.rows[0].at, page.rows[0].id))
+        cursor = (page.rows[0].at, page.rows[0].id)
+        store.records_of_pull(explaining, scene.org, scene.repo, NUMBER, head=HEAD)
+        store.records_of_pull(explaining, scene.org, scene.repo, NUMBER, before=cursor, head=HEAD)
         store.head_records(explaining, scene.org, scene.repo, NUMBER, HEAD)
         store.findings(explaining, scene.org, stored.record.id)
         store.todos_of_task(explaining, scene.org, scene.task, after=1)
@@ -1101,6 +1109,10 @@ def test_every_statement_reads_by_key_or_one_index_range(
         store.RECORD,
         store.RECORDS_OF_PULL,
         store.RECORDS_OF_PULL_BEFORE,
+        store.RECORDS_OF_EARLIER,
+        store.RECORDS_OF_EARLIER_BEFORE,
+        store.TOTAL,
+        store.TOTAL_EARLIER,
         store.HEAD_RECORDS,
         store.FINDINGS,
         store.TODOS_OF_TASK,
@@ -1116,6 +1128,10 @@ def test_every_statement_reads_by_key_or_one_index_range(
         store.PULL_COUNTS: "core_pull_repo_id_number_key",
         store.RECORDS_OF_PULL: "pull_record_by_pull",
         store.RECORDS_OF_PULL_BEFORE: "pull_record_by_pull",
+        store.RECORDS_OF_EARLIER: "pull_record_by_pull",
+        store.RECORDS_OF_EARLIER_BEFORE: "pull_record_by_pull",
+        store.TOTAL: "pull_record_by_pull",
+        store.TOTAL_EARLIER: "pull_record_head",
         store.HEAD_RECORDS: "pull_record_head",
         store.FINDINGS: "pull_finding_pkey",
         store.TODOS_OF_TASK: "task_todo_item_position",

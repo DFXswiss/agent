@@ -19,9 +19,8 @@ A row whose `ignored_until` lies ahead, by at most 30 days, holds nothing back, 
 (`scripts/response_times.py`, `ignored`). The first line has the count of these rows, and the report names each one with
 its result and its end. A time further ahead or one that cannot be read does not pass.
 
-The limit holds at the moment of judging: a run is too old once it is `max_age_hours` old.
-`valid_until` is the time at which the oldest run of a green verdict gets too old or the first ignored row counts
-again. Whoever uses a green verdict later compares that time with the clock.
+The limit holds at the moment of judging: a run is too old once it is `max_age_hours` old. A green verdict names no time
+until which it holds, so whoever needs one later runs the check again.
 
 Output: the first line is a message of at most 140 characters, for a commit status; then a summary in Markdown. `--json`
 writes the verdict for programs. The file of an earlier run is deleted first, when it is a regular file or a link to
@@ -101,7 +100,6 @@ class Verdict(NamedTuple):
     """The number of runs of the definition."""
     to_run: list[str]
     """The runs that need a run, in the order of the definition."""
-    valid_until: datetime | None
     skipped: dict[str, str]
     max_age_hours: int
     ignored: dict[str, tuple[str, datetime]]
@@ -139,7 +137,6 @@ def judge(rows: Mapping[str, Any], definition: Any, inventory: Any, now: datetim
     names = [run.name for run in definition.runs]
     max_age = timedelta(hours=definition.max_age_hours)
     to_run: list[str] = []
-    ends: list[datetime] = []
     ignored: dict[str, tuple[str, datetime]] = {}
     for name in names:
         reason = reason_of(rows[name], now, max_age) if name in rows else "no_row"
@@ -148,12 +145,9 @@ def judge(rows: Mapping[str, Any], definition: Any, inventory: Any, now: datetim
             problems[wrong].add(name)
         if until:
             ignored[name] = (REASONS[reason][0] if reason else "passed", until)
-            ends.append(until)
         elif reason:
             problems[reason].add(name)
             to_run.append(name)
-        elif last := time_of(rows[name].last_run):
-            ends.append(last + max_age)
     problems["no_run"].update(rows.keys() - names)
     tests = {test.name for test in inventory.tests}
     claims = {test: definition.run_of(test) for test in tests}
@@ -167,7 +161,6 @@ def judge(rows: Mapping[str, Any], definition: Any, inventory: Any, now: datetim
         problems=found,
         runs=len(names),
         to_run=to_run,
-        valid_until=None if found else min(ends),
         skipped=dict(definition.skipped),
         max_age_hours=definition.max_age_hours,
         ignored=ignored,
@@ -179,10 +172,7 @@ def message(verdict: Verdict) -> str:
     ignored = f"{len(verdict.ignored)} ignored"
     if verdict.passed:
         count = f"{verdict.runs - len(verdict.ignored)} of" if verdict.ignored else "All"
-        return (
-            f"{count} {verdict.runs} heavy test runs passed within {verdict.max_age_hours} h, {ignored}; "
-            f"valid until {verdict.valid_until:{TIME}}"
-        )
+        return f"{count} {verdict.runs} heavy test runs passed within {verdict.max_age_hours} h, {ignored}"
     counts = [f"{len(names)} {REASONS[reason][0]}" for reason, names in verdict.problems.items()]
     text = f"Heavy test runs: {ignored}, " + ", ".join(counts)
     if len(text) > MESSAGE:
@@ -203,8 +193,6 @@ def summary(verdict: Verdict, definition: Any, inventory: Any) -> str:
         "",
         f"Judged at {verdict.now:{TIME}}: every run needs a pass younger than {verdict.max_age_hours} hours.",
     ]
-    if verdict.valid_until:
-        lines.append(f"The verdict is valid until {verdict.valid_until:{TIME}}.")
     for reason, names in verdict.problems.items():
         words, remedy = REASONS[reason]
         lines += ["", f"## {len(names)} {words}", "", f"What to do: {remedy}.", ""]
@@ -231,7 +219,6 @@ def document(verdict: Verdict) -> dict[str, Any]:
         "verdict": "passed" if verdict.passed else "failed",
         "message": message(verdict),
         "now": f"{verdict.now:{TIME}}",
-        "valid_until": f"{verdict.valid_until:{TIME}}" if verdict.valid_until else None,
         "runs": verdict.runs,
         "reasons": {
             reason: {
@@ -363,7 +350,7 @@ def not_judged(why: str, target: Path | None) -> int:
     print(line)
     if target:
         try:
-            write(target, {"schema": SCHEMA, "verdict": "error", "message": line, "valid_until": None})
+            write(target, {"schema": SCHEMA, "verdict": "error", "message": line})
         except OSError as error:
             print(f"{target} not written: {error}", file=sys.stderr)
     return 2

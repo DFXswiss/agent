@@ -9,8 +9,8 @@
 //   the default setting (`inherit`) that the hub has not in effect and gives no state shows nothing. The browser
 //   computes no state (KONZEPT E-58).
 // - for a person with write access to the workgroup, "Auto-merge settings" (closed until asked for, ADR-796 C6): on,
-//   off or by default (the hub merges it once finished, if it is in a class of ADR-1276), the optional extra conditions (GitHub approvals, named
-//   checks, a quiet time after the last push; decision D1) and the sentence that the platform never merges into staging or main nor a protected path.
+//   off or by default, and the optional extra conditions (GitHub approvals, named checks, a quiet time after the last
+//   push; decision D1). When the platform merges and what a person merges stands behind the i symbol beside the label.
 //   Saving sends `PUT .../auto-merge` (`core/pulls/autoMerge.ts`) and shows the hub's answer.
 import { useId, useState } from 'react';
 import {
@@ -26,6 +26,7 @@ import {
 import type { PullLink } from '../../core/pulls/state';
 import { sendErrorCode } from '../../core/tasks/send';
 import { Disclosure } from '../calm/Disclosure';
+import { Info, InfoRow } from '../calm/Info';
 import { StateLabel } from '../calm/StateLabel';
 import type { Tone } from '../calm/tone';
 import { useI18n } from '../i18n';
@@ -163,10 +164,17 @@ function Settings({ link }: { readonly link: PullLink }) {
     ) : null;
   return (
     <div className="flex flex-col gap-2 text-sm" data-testid="pulls.auto-merge.form">
-      <p className="text-gray-700">{t('pulls.auto-merge.intro')}</p>
-      <label htmlFor={ids.setting} className="font-medium">
-        {t('pulls.auto-merge.setting.label')}
-      </label>
+      <InfoRow
+        info={
+          <Info topic={t('pulls.auto-merge.setting.label')} testId="pulls.auto-merge.info">
+            {t('pulls.auto-merge.intro')}
+          </Info>
+        }
+      >
+        <label htmlFor={ids.setting} className="font-medium">
+          {t('pulls.auto-merge.setting.label')}
+        </label>
+      </InfoRow>
       <select
         id={ids.setting}
         className={FIELD}

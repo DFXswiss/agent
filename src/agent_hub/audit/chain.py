@@ -377,27 +377,6 @@ def append_audits(connection: psycopg.Connection[Any], rows: Sequence[AuditRow])
     return found[len(early) :]
 
 
-def touch(connection: psycopg.Connection[Any], rows: Sequence[AuditRow]) -> list[str]:
-    """Read, without the audit lock, the places in the index of the hash (`audit_hash_key`) where an append of `rows`
-    would write if no other row came first, and answer the hashes it would give them. A row's hash follows from the
-    chain's head, so its leaf of that index - a random one, rarely in the shared buffers of a large audit - is known
-    only then: an append under the lock read 4 or 5 such leaves from the disk for 5 rows, 66 to 168 ms (inventory
-    M-PR2190). A writer that knows its rows before it takes the lock (the job `workflows.moves`) reads the leaves here
-    first; when another row came first meanwhile, the append reads its own leaves as before. Decides nothing and writes
-    nothing."""
-    if not rows:
-        return []
-    head = connection.execute("SELECT seq, hash FROM hub.audit ORDER BY seq DESC LIMIT 1").fetchone()
-    seq, prev_hash = (0, None) if head is None else (int(head[0]), str(head[1]))
-    hashes: list[str] = []
-    for row in rows:
-        seq += 1
-        prev_hash = _prepared_hash(seq, _prepared(row), prev_hash)
-        hashes.append(prev_hash)
-    connection.execute("SELECT 1 FROM hub.audit WHERE hash = ANY(%s::text[])", (hashes,)).fetchall()
-    return hashes
-
-
 def prepare(row: AuditRow) -> AuditRow:
     """`row` as `append_audits` stores it, checked: the acting agent of this context filled in where it names none and
     `at` in milliseconds. For a row stored now and appended later, in another context
@@ -437,6 +416,23 @@ def try_audit_lock(connection: psycopg.Connection[Any]) -> None:
     taken = connection.execute(TRY_AUDIT_LOCK, (AUDIT_LOCK,)).fetchone()
     if not cast(tuple[bool], taken)[0]:
         raise AuditHeld
+
+
+BRIEF_WAIT_MS = 80
+"""The longest wait of `brief_audit_lock`, below the 100 ms every statement keeps (ADR-1191)."""
+
+
+def brief_audit_lock(connection: psycopg.Connection[Any]) -> None:
+    """Take the global audit lock (`AUDIT_LOCK`) for the transaction, waiting in its queue for at most `BRIEF_WAIT_MS`,
+    else raise `AuditHeld` (the caller rolls back). For a step that must get its turn while the lock is busy, where a
+    try finds it held nearly every time. Only as the first lock of a transaction, before any row (the one lock order,
+    `agent_hub.sessions.taskstate`): then the wait closes no circle and holds up nobody. The bound stays for the later
+    locks of the transaction, which end as `psycopg.errors.LockNotAvailable`."""
+    connection.execute("SELECT pg_catalog.set_config('lock_timeout', %s, true)", (f"{BRIEF_WAIT_MS}ms",))
+    try:
+        connection.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))
+    except psycopg.errors.LockNotAvailable as held:
+        raise AuditHeld from held
 
 
 _LOCK_WAITING = "SELECT pg_catalog.current_setting('transaction_isolation'), pg_catalog.pg_advisory_xact_lock(%s)"
