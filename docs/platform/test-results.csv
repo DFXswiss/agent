@@ -27,7 +27,7 @@ hub/analysis and attachments,2026-12-27T02:56:33Z,249.514,2,pass,
 
 hub/attention,2026-12-27T03:14:20Z,121.228,2,pass,
 
-hub/audit,2026-12-27T02:59:53Z,177.888,2,pass,
+hub/audit,2026-12-27T04:41:51Z,175.726,4,pass,
 
 hub/auth,2026-12-26T22:29:36Z,212.075,4,pass,
 
@@ -87,7 +87,7 @@ hub/contexts: pull request watch,2026-12-26T23:40:46Z,332.157,2,pass,
 
 hub/coordinator,2026-12-27T03:51:12Z,394.594,2,pass,
 
-hub/core,2026-12-27T02:54:58Z,316.189,4,fail,
+hub/core,2026-12-27T04:52:50Z,357.925,4,fail,
 
 hub/credentials,2026-12-26T20:46:55Z,84.486,4,pass,
 
@@ -173,7 +173,7 @@ hub/operations: register and dispatch,2026-12-27T00:38:49Z,596.943,4,fail,2027-0
 
 hub/orchestration,2026-12-26T17:19:13Z,73.306,2,pass,
 
-hub/organizations,2026-12-27T00:30:42Z,162.845,2,fail,2027-01-10T00:00:00Z
+hub/organizations,2026-12-27T04:56:22Z,354.099,4,fail,2027-01-10T00:00:00Z
 
 hub/outbox,2026-12-26T20:41:16Z,163.663,2,pass,
 
@@ -215,7 +215,7 @@ hub/stream,2026-12-26T18:12:29Z,165.177,4,fail,2027-01-10T00:00:00Z
 
 hub/stream: terminal,2026-12-25T03:53:59Z,15.366,4,pass,
 
-hub/subscriptions,2026-12-27T00:37:22Z,563.458,4,fail,2027-01-20T00:00:00Z
+hub/subscriptions,2026-12-27T05:00:21Z,356.895,4,fail,2027-01-20T00:00:00Z
 
 hub/supervision,2026-12-26T16:49:43Z,160.712,2,pass,
 

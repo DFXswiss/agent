@@ -2105,8 +2105,9 @@ def test_no_value_path_id_or_secret_reaches_a_line_or_a_figure(
     slow_statements: statement_budget.SlowStatements,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """What the requests and the statement below write, lines and figures alike. The figures begin after the hub's start,
-    as the captured lines do: a job of the start names the table `hub.token_usage` in its statements (ADR-2880)."""
+    """What the requests and the statement below write, lines and figures alike. The figures begin after the start of
+    the hub, as the captured lines do: a job of the start names the table `hub.token_usage` in its statements
+    (ADR-2880)."""
     figures = timing.Timings()
     monkeypatch.setattr(timing, "TIMINGS", figures)
     timed.anon.get(f"/v1/test/timing/item/{PATH_ID}", headers={"Authorization": f"Bearer {SECRET}"})
