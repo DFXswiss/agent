@@ -6,12 +6,11 @@
 # DFXswiss/agent#1560): its description says how many of the items passed and which are open or failed, and its link
 # opens the judging run, whose job summary lists every item - each light check, the heavy results, each
 # record - with its state, its detail and its deciding run, job log or comment, and every job that did not pass with a
-# link to its log. docs/platform/runbooks/ci-rules/main.json names the status `release gate` from the source GitHub
-# Actions (owner's choice "c" of 2026-12-16), since the `pull_request` run of this workflow always ends green unless it
-# breaks. Nobody applies that file as it stands: it has no bypass for the owner, and GitHub never holds the owner's
-# merge by hand (ADR-1921, amendment of 2026-12-27). So only the hub's merges wait for the status (ADR-2559 point 15),
-# and what is said below of main's ruleset holds only where one requires it. No check, status, job or workflow name of
-# it contains the name of the standard.
+# link to its log. The ruleset of main in docs/platform/runbooks/ci-rules/main.json requires the status `release gate`
+# from the source GitHub Actions; once an administrator applied it, that status holds the merge (owner's choice "c" of
+# 2026-12-16), since the required `pull_request` run of this workflow always ends green unless it breaks. Until then
+# only the hub's merges wait for it, and GitHub lets a person merge past a red gate (ADR-2559 point 15). No check,
+# status, job or workflow name of it contains the name of the standard.
 #
 # An item status (`release gate / release review`, `release gate / Cloudflare security review`) is created on no head,
 # and no ruleset requires one. A head that already carries one (posted by an older gate file) keeps it updated under
