@@ -68,10 +68,11 @@ from agent_hub.http.headers import json_response_messages
 from agent_hub.http.readlog import query_key, read_row
 from agent_hub.http.routing import (
     API_PREFIX,
+    MATCH_KEY,
     REQUEST_BODY_BYTES,
+    RouteIndex,
     RouteMatch,
     RouteSpec,
-    match_route,
     off_parameters,
 )
 from agent_hub.http.writelog import WRITE_METHODS, error_code, guard_row, settle
@@ -309,6 +310,7 @@ class HubPipeline:
     def __init__(self, app: ASGIApp, hub: FastAPI) -> None:
         self.app = app
         self.hub = hub
+        self.routes = RouteIndex(hub.router.routes)
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] == "http":
@@ -404,7 +406,7 @@ class HubPipeline:
     async def _http(self, scope: Scope, receive: Receive, send: Send) -> None:
         context: HubContext = self.hub.state.hub
         resolve_source(context, scope)
-        match = match_route(self.hub.router.routes, scope)
+        match = scope[MATCH_KEY] = self.routes.match(scope)
         spec = match.spec or UNROUTED
         timing.route_found(route_path(match.route), route_kind(spec))
         if match.route is not None:
@@ -580,14 +582,15 @@ class HubPipeline:
                 at=context.clock(),
             )
             query = query_key(scope.get("query_string", b""), spec.read_cursor)
-            await asyncio.to_thread(context.read_log.admit, row, query)
+            if not context.read_log.repeated(row, query):
+                await asyncio.to_thread(context.read_log.admit, row, query)
         except Exception as exc:
             raise ReadNotRecorded from exc
 
     async def _websocket(self, scope: Scope, receive: Receive, send: Send) -> None:
         context: HubContext = self.hub.state.hub
         resolve_source(context, scope)
-        match = match_route(self.hub.router.routes, scope)
+        match = scope[MATCH_KEY] = self.routes.match(scope)
         spec = match.spec
         timing.route_found(route_path(match.route), "websocket")
         connect = await receive()

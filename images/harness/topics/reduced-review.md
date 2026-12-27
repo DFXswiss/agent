@@ -1,4 +1,4 @@
-<!-- when: before reviewing a head that only merged its base -->
+<!-- when: how to review a head that only merged its base since its last clean review -->
 A reduced review reads only what a merge of the base resolved; whatever is not proved to be such a merge gets the full
 review.
 <!-- switch: records_decide -->

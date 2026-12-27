@@ -857,8 +857,8 @@ SWITCHED = {
         "the Review 1 record of a head stored without a merge blocker takes the place of its Review 1 comment in this"
         " section",
         "the label `ci` starts nothing: never set it to start a check.",
-        "A record counts only for exactly its head: in case (a) every later head needs its own two before Ready and"
-        " merge.",
+        "in case (a) every later head gets its own Review 1 and Review 2 records before Ready and the merge; when"
+        " it only merged the base, read the topic `reduced-review`.",
         "When a later head only merged the pull request's own base branch since the last head with a clean record of a"
         " run, that run, Review 1 and Review 2 alike, reads the conflict resolution only",
         "This holds in every repository whose reviews are records, never for a release pull request, while a person"

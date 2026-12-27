@@ -1,6 +1,6 @@
 {
   "id": "flaky-token-clock-test",
-  "title": "A flaky test of an expired token gets a clock of its own",
+  "title": "Repair one flaky test in example-org/token-copy",
   "role": "subagent",
   "kind": "test_only",
   "source": {

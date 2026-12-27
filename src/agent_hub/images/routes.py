@@ -17,7 +17,7 @@ carries an image: it passes between the build device, the executor and the fetch
 channel (ADR-538 section 4b point 3), never through the hub, and the hub keeps no image content.
 
 **Timing (ADR-1191).** Each request is one short transaction in a worker thread: a handful of index probes with fixed
-bounds (`store.DEVICE_BUILDS`, `store.KEPT`, `store.RETIRED_LISTED`, `store.LIST_LIMIT`, `store.EXECUTORS_MAX`); the
+bounds (`store.LISTED_BUILDS`, `store.KEPT`, `store.RETIRED_LISTED`, `store.LIST_LIMIT`, `store.EXECUTORS_MAX`); the
 executors that keep images come from the job's record (`hub.vm_image_executor`), so no request verifies a certificate
 or reads the platform log (`store.serving`). A report locks only its own build's row; a `stored` report takes its
 kind's and its digest's publication locks only when they are free and is answered `503 unavailable` with
