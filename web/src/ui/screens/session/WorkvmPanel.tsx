@@ -10,6 +10,7 @@ import { formatRuntime, selectWorkvmRequests, START_TARGET_MS, workvmPanel } fro
 import type { WorkvmRow } from '../../../core/consumption/consumption';
 import { formatBytes, formatCores, formatDuration } from '../../../core/monitoring/units';
 import { ensureOperations } from '../../../core/operations/load';
+import { Info, InfoRow } from '../../calm/Info';
 import { TimeLabel } from '../../calm/TimeLabel';
 import { Digits, Ring, useSeconds } from '../../countdown/parts';
 import { TICK_MS, useNow } from '../../countdown/useNow';
@@ -83,17 +84,25 @@ export function WorkvmPanel({
       data-testid="workvm.panel"
       data-phase={phase}
     >
-      <h2
-        id="workvm-panel-title"
-        className="flex flex-wrap items-center gap-x-4 gap-y-2 text-lg font-bold tracking-tight text-gray-900"
+      <InfoRow
+        info={
+          <Info topic={t('workvm.panel.title')} testId="workvm.panel.info">
+            {t('workvm.panel.release')}
+          </Info>
+        }
       >
-        {t('workvm.panel.title')}
-        {phase !== 'measured' && (
-          <span className="text-sm font-normal tracking-normal text-gray-600" data-testid="workvm.panel.state">
-            {t(`workvm.panel.phase.${phase}`)}
-          </span>
-        )}
-      </h2>
+        <h2
+          id="workvm-panel-title"
+          className="flex flex-wrap items-center gap-x-4 gap-y-2 text-lg font-bold tracking-tight text-gray-900"
+        >
+          {t('workvm.panel.title')}
+          {phase !== 'measured' && (
+            <span className="text-sm font-normal tracking-normal text-gray-600" data-testid="workvm.panel.state">
+              {t(`workvm.panel.phase.${phase}`)}
+            </span>
+          )}
+        </h2>
+      </InfoRow>
       {phase === 'starting' && (
         <div className="flex flex-wrap items-center gap-4" data-testid="workvm.panel.countdown" aria-live="polite">
           <Ring progress={panel.remainingMs / START_TARGET_MS}>
@@ -107,9 +116,6 @@ export function WorkvmPanel({
         </div>
       )}
       {panel.vm !== null && <Facts vm={panel.vm} />}
-      <p className="text-xs text-gray-500" data-testid="workvm.panel.note">
-        {t(phase === 'none' ? 'workvm.panel.none' : 'workvm.panel.release')}
-      </p>
     </section>
   );
 }

@@ -17,6 +17,7 @@ import type { TaskRow } from '../../../../core/store/slices/tasks';
 import type { GlancePull } from '../../../../core/tasks/glance';
 import { loadTask, sendErrorCode } from '../../../../core/tasks/send';
 import { FullListPage, type SortDef } from '../../../calm/FullListPage';
+import { Info } from '../../../calm/Info';
 import { useStore } from '../../../hooks/useStore';
 import { useI18n } from '../../../i18n';
 import type { RowProps } from '../../../lists/WindowedList';
@@ -67,6 +68,13 @@ function PullsPage({ row, attention }: { readonly row: TaskRow; readonly attenti
       sorts={sorts}
       ready={glance !== null}
       testId="glance.pulls.page"
+      info={
+        pulls.some((pull) => pull.stages.length > 0) && (
+          <Info topic={t('glance.pulls.all.title')} testId="glance.pulls.page.info">
+            {t('glance.pulls.all.note')}
+          </Info>
+        )
+      }
       intro={
         glance !== null && (
           <>
@@ -74,9 +82,6 @@ function PullsPage({ row, attention }: { readonly row: TaskRow; readonly attenti
               <p className="text-sm text-gray-600" data-testid="glance.pulls.cut">
                 {t('glance.pulls.cut', { shown: pulls.length, total: glance.pulls_total })}
               </p>
-            )}
-            {pulls.some((pull) => pull.stages.length > 0) && (
-              <p className="text-xs text-gray-600">{t('glance.stage.note')}</p>
             )}
             {read.status === 'ready' && read.failed !== null && (
               <p className="text-sm text-red-800" role="alert" data-testid="glance.failed" data-code={read.failed}>
