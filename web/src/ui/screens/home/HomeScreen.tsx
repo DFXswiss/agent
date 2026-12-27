@@ -284,7 +284,7 @@ export function HomeScreen() {
 function SituationScope({ org, show }: { readonly org: string; readonly show: Tile }) {
   const { t, locale } = useI18n();
   const across = useAcross();
-  const { line, here } = tileScope(t, locale, show, org, across, true);
+  const { line, here } = tileScope(t, locale, show, org, across);
   const text = line ?? (here === null ? null : t('mainagent.situation.here', { count: formatNumber(here, locale) }));
   const requests = show === 'decision' ? (across?.subscription_requests ?? 0) : 0;
   return (
@@ -387,7 +387,6 @@ function SituationPage({ org }: { readonly org: string }) {
             org={org}
             show={show}
             onShow={choose}
-            by="situation"
             onBy={(by) => {
               if (by === 'person') navigate(`/o/${encodeURIComponent(org)}/people`);
             }}

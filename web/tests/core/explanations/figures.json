@@ -29,7 +29,6 @@
     "attention.overview.empty.person": "empty",
     "attention.overview.empty.pull": "empty",
     "attention.overview.empty.todo": "empty",
-    "attention.overview.list.scope": "state",
     "attention.question.reason.missing_access": "state",
     "attention.question.reason.order_conflict": "state",
     "attention.question.reason.reserved_approval": "state",

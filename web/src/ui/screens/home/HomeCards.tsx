@@ -143,7 +143,7 @@ function TaskCard({
           {title}
         </h2>
         {count !== null && (
-          <span className="font-mono text-xs text-gray-500" data-testid={`${testId}.count`} data-count={total ?? ''}>
+          <span className="font-mono text-xs text-gray-500" data-testid={`${testId}.count`} data-count={total}>
             {count}
           </span>
         )}
