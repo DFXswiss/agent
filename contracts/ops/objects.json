@@ -2144,6 +2144,9 @@
             "$ref": "#/$defs/test_run_id"
           },
           "description": "ADR-2488: earlier runs of the same task whose result files the run finds in /workspace/.test-runs/<run_id>/<path>; /workspace/.test-runs/runs.json names every one of them, also one whose files are not there (present false), and every missing file"
+        },
+        "model": {
+          "$ref": "../common.json#/$defs/run_model"
         }
       },
       "required": [
@@ -8180,6 +8183,9 @@
             "$ref": "#/$defs/test_run_id"
           },
           "description": "ADR-2488: earlier runs of the same task whose result files the run finds in /workspace/.test-runs/<run_id>/<path>; /workspace/.test-runs/runs.json names every one of them, also one whose files are not there (present false), and every missing file"
+        },
+        "model": {
+          "$ref": "../common.json#/$defs/run_model"
         },
         "command": {
           "$ref": "#/$defs/stored_command"

@@ -492,28 +492,43 @@ There is no feature switch.
   While another release run holds the device's lock, the update waits for it, tries 20 times a minute apart and then ends as `busy`.
   A service that is not ready says so only once that held for three minutes, and takes it back as soon as it can read its files.
 - **What changed meanwhile counts.**
-  Right before the update the service reads the order, the time and its own configuration again: when the hub gave the order up, or a release command changed the keys or noted another release, nothing starts and the next run checks anew.
+  Right before the update, after it wrote the start down, the service reads the order, the time and its own configuration again: when the hub gave the order up, or a release command changed the keys or noted another release, nothing starts and the next run checks anew; an approval that ran out until then ends the order.
   An update that waited for another release run goes through every check again before each further try, so an approval that ran out, a key taken off the list or a newer release ends it there.
+  When that other run started to install another release, also an older one, the update ends as `busy`, so it never undoes a person's way back.
   The runner takes the order away before it reports a failure, and the service looks at the order once more after it wrote `started`: the hub never calls an order failed that the device still starts.
 - **What it runs.**
-  Exactly one command: `runner_update.py` of the proven commit with `all --commit <commit> --exact`: the runner ends on this commit, also when the release changes nothing it loads.
+  Exactly one command: `runner_update.py` of the proven commit with `all --commit <commit> --exact --began <seconds> --floor <sha>`: the runner ends on this commit, also when the release changes nothing it loads.
+  `--began` is the service's own clock when the update began, and `--floor` is the release a release command had noted when the order was checked; both come from root's own files and clock, never from the order.
+  The script compares `--floor` under the device's lock and ends as `busy` when a person started another release meanwhile.
+  The approval's time is asked once more when only the start of the process is left.
   No field of the order becomes an argument, a path or an address, except that commit after its proof.
   That script is the existing update: it waits for the operations, keeps the running VMs and their sessions, and goes back to the previous release by itself when the new one does not come up.
 - **What runs as root.**
   Only files root fetched itself.
   The work VM part of the host (`workvm install`) runs from the service's own clone of the proven commit, in a directory of root's, with the service's Python and without the packages of the release's environment, which belongs to the runner account (`workvm_source` when it cannot be read).
   Every update installs that part, because only the runner account's plan could say that nothing changed.
+  It installs it between the stop of the old runner and the start of the new one, and its way back installs the previous release's part again before that runner starts: a runner beside the boundary of another release would end the work VMs that run.
+  Which release that is says root's own note `installation` beside the service's configuration, never the link `current`, which belongs to the runner account.
+  The note names the approved release whose installation the device has, and the commit `current` named then; without it, or when `current` moved since, no switch begins (`way_back_unapproved`).
+  Its source is loaded before the switch, so the way back needs nothing from GitHub; without it no switch begins either (`workvm_source`).
   A changed number of slots ends no running VM.
-  With fewer slots, or one the boundary blocks, the update refuses with `workvm_slots_busy` before its switch while a VM runs, asks again after the drain, and the part itself refuses the same way when a VM still runs in a slot that would go.
+  With fewer slots, or one the boundary blocks, the update refuses with `workvm_slots_busy` before its switch while a VM runs, asks again after the drain and once the old runner stopped, and the part itself refuses the same way when a VM still runs in a slot that would go.
   When the runner already runs the release it is not restarted and would not know the boundary of another number of slots, so the update refuses that with `workvm_slots_changed`, whether a VM runs or not.
   Every slot the installed wrapper names and every account the boundary blocks must answer with its UID, because a lookup that fails looks like a missing account; else the update refuses with `workvm_slots_busy` and `unknown`.
-  More slots than are installed it never adds, because the runner it just started counts only the installed ones; an operator adds them with `workvm install`.
+  More slots than are installed it never adds; an operator adds them with `workvm install`.
   The version of Claude Code and the checksum of the service's own script come from the same clone.
   The release command, which an operator runs, takes it from the release's directory as before, and runs it before the new runner starts, because it may change the number of slots.
+  It never ends a work VM for that either: it asks before the switch, after the drain and once the old runner stopped, whether one runs in a slot the new release or the way back would take away, and changes nothing then (`workvm_slots_busy`).
+  With fewer slots than installed none may run in any slot, because a runner that starts after a failed installation counts the fewer ones and would end them all.
+  When one started right before the stop, no runner starts while that VM runs (exit 3), and a person decides.
+  The same holds, for the release command and for an update of the device itself, when the installation of the way back failed: the boundary may still be the new release's, also with the same number of slots.
+  The update service then starts no runner either, because the switch counts as unfinished.
+  The installation counts in the time the drain holds, and a new runner that would have less than two minutes for its health check is never started (`switch_out_of_time`), so no held operation runs twice.
 - **A device proves that it starts work VMs.**
   A runner that is connected may still refuse every work VM: on 2026-12-26 a release changed the slots after it had started the runners, and no device started one.
-  So every update, by the device itself or by the release command, ends with a proof of the running runner on a device with work VMs: its network boundary holds, a real work VM starts and answers, and the boundary holds beside it (`agent-runner workvm prove`).
+  So every update, by the device itself or by the release command, ends with a proof of the running runner on a device with work VMs: its network boundary holds, a new work VM is cloned, starts and answers, the boundary holds beside it, and the VM is gone afterwards (`agent-runner workvm prove`).
   Without it the update fails with `workvm_proof_<cause>` and the rollout stops at that device, before the canary task and before any other device.
+  The proof stays owed on the device until its runner gave it, so no later run passes the device by.
   The new release stays on the device: a restart or a repair of the boundary is the remedy, and the previous release would meet the same boundary.
 - **The result.**
   The service writes `started`, then `done` or `failed`, bound to the digest of the order and, once it started, to the request; the runner posts it to `POST /v1/device/release-update/report`.
@@ -528,6 +543,7 @@ There is no feature switch.
   A report after one of these limits ends the update by the limit, also when the command did not ask since.
   A run that was cut off ends as `interrupted` and is never resumed; while its update still goes on without the service, which the lock shows, it is not called ended.
   The service ends an update that still runs after two hours with every process it started (`update_timeout`), so it takes the next order.
+  All limits count from the first start of the update, with the time it waited for another release run and the time the Mac slept.
   An update that did not reach its switch within an hour begins none (`switch_too_late`), and every command of a switch and its way back ends within a minute, the drain within six, so the switch itself starts the old runner again when one hangs.
   A launchd that does not answer counts neither as a stopped nor as a running runner: the store is not touched, and before the switch the start of the old runner is tried.
   Should that end, or an update that broke off (exit 3) or that a signal ended, still meet a stopped runner, the service starts it, except while a switch is unfinished (`.switch-pending`): the store may then be half moved, and a person looks first.
