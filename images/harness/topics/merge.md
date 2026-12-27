@@ -20,7 +20,7 @@ it, and why.
   Request `github.merge` only when the task's instructions ask for the merge.
 - Where the organization's setting lets Review 2 follow the merge (entry of `github.merge`), Review 1 and green checks
   alone decide Ready and, where reviews are records, the merge; a blocking defect of any review at the head holds both.
-  Push all before Review 1; run Review 2 all the same and repair what it finds after the merge in a new pull request.
+  Push all but heavy rows before Review 1; run Review 2 all the same and repair after the merge in a new pull request.
 - No auto-merge class is needed; one the text declares (`Auto-merge class: …`) is information and must be true.
 <!-- switch end -->
 <!-- switch: !hub_self_merge -->
