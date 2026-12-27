@@ -1,3 +1,3 @@
 | Method | Path | Auth | Kind | State |
 |---|---|---|---|---|
-| GET | `/v1/orgs/{org}/milestones/{milestone}/prs` | browser | plain | not measured |
+| GET | `/v1/orgs/{org}/milestones/{milestone}/prs` | browser | plain | partly measured [P-PR2835](../P-PR2835.md) |

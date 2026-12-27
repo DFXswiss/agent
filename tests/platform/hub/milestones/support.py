@@ -5,10 +5,11 @@ pull requests and read rows."""
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 import httpx
+import psycopg
 
 from agent_hub.crypto.encoding import format_time
 from tests.platform.hub.conftest import contracts_registry
@@ -129,6 +130,24 @@ class Board:
 
     def cancel(self, actor: Actor, milestone: str) -> httpx.Response:
         return actor.browser.post(f"{self.base()}/{milestone}/cancel", json={})
+
+    def ended_before(self, owner: psycopg.Connection[Any], count: int) -> None:
+        """`count` cancelled milestones without a scope, by turns of the organization and of the workgroup, whose last
+        change is older than every other one's; written through the owner's connection."""
+        owner.execute(
+            "INSERT INTO hub.milestone (id, org_id, wg_id, responsible_id, target_day, target_zone, due_at,"
+            " cancelled_at, cancelled_by, created_at, created_by, updated_at, updated_by)"
+            " SELECT gen_random_uuid(), %(org)s, CASE WHEN n %% 2 = 0 THEN %(wg)s::uuid END, %(user)s, '2026-12-01',"
+            " 'UTC', '2026-12-02', %(at)s, %(user)s, %(at)s, %(user)s, %(at)s - n * interval '1 minute', %(user)s"
+            " FROM generate_series(1, %(count)s::integer) AS n",
+            {
+                "org": self.org,
+                "wg": self.wg,
+                "user": self.scene.admin.id,
+                "at": self.now() - timedelta(days=1),
+                "count": count,
+            },
+        )
 
     def add_pr(self, actor: Actor, milestone: str, link: Link, **options: Any) -> httpx.Response:
         return actor.browser.post(f"{self.base()}/{milestone}/prs", json=link.body(), **options)

@@ -67,9 +67,6 @@ ITEMS_MAX = 50
 OPEN_MAX = 500
 PAGE_DEFAULT = 20
 PAGE_MAX = 50
-ENDED_TOTAL_MAX = 1000
-"""How many reached and cancelled milestones the counts name: `ENDED_TOTAL_MAX` + 1 says "more than
-`ENDED_TOTAL_MAX`", so the count reads a bounded number of rows (ADR-1191); the open ones are bounded by `OPEN_MAX`."""
 OPEN, ENDED = "open", "ended"
 STATUSES = (rule.OPEN, rule.AT_RISK, rule.OVERDUE)
 """The states now of a milestone that is neither reached nor cancelled: the filter `status` of the open list."""
@@ -714,8 +711,8 @@ def list_milestones(connection: Connection, user: UUID, org_id: UUID, query: Que
     the newest profile of each listed one. `counts`, all within the filters (`wg`, `task`, the workgroups the user
     reads) and independent of `state`, `status`, `limit` and `cursor`: `open`, `at_risk`, `overdue` - the milestones
     neither reached nor cancelled by their state now, each the length of the list with that `status` -, `live` (all of
-    those), `ended` (reached or cancelled, up to `ENDED_TOTAL_MAX` + 1) and `all`; the numbers a page shows in "Show
-    all {n}", so no client counts. The open ones are read once, at most `OPEN_MAX`: their states make the counts, the
+    those), `ended` (reached or cancelled, every one) and `all`; the numbers a page shows in "Show all {n}", so no
+    client counts. The open ones are read once, at most `OPEN_MAX`: their states make the counts, the
     filter `status` and the page (`counted`: from counted rows, not from the pull requests themselves). The ended ones
     of a page, at most `PAGE_MAX`, are counted the same way, a marked pull request from its link rows
     (`ended_counts`)."""
@@ -730,11 +727,7 @@ def list_milestones(connection: Connection, user: UUID, org_id: UUID, query: Que
     states = counted(connection, open_rows, now, kept_counts(connection, [row.id for row in open_rows]))
     counts = {name: sum(1 for found in states.values() if found.state == name) for name in STATUSES}
     counts["live"] = len(open_rows)
-    counts["ended"] = _count(
-        connection,
-        f"SELECT count(*) FROM (SELECT 1 FROM hub.milestone m WHERE {where} AND {_ENDED} LIMIT %s) AS ended",
-        (*params, ENDED_TOTAL_MAX + 1),
-    )
+    counts["ended"] = _count(connection, f"SELECT count(*) FROM hub.milestone m WHERE {where} AND {_ENDED}", (*params,))
     counts["all"] = counts["live"] + counts["ended"]
     if query.state == OPEN:
         found_rows = [

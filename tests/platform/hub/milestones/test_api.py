@@ -241,13 +241,15 @@ def test_the_list_by_the_state_now(board: Board) -> None:
         assert response.json()["detail"]["pointers"] == ["/status"]
 
 
-def test_the_ended_milestones_are_counted_up_to_their_bound(board: Board, monkeypatch: pytest.MonkeyPatch) -> None:
-    for _ in range(3):
-        assert board.cancel(board.scene.admin, board.created()).status_code == 200
+def test_every_ended_milestone_is_counted(board: Board, owner: psycopg.Connection[Any]) -> None:
+    """A client shows `ended` and `all` as exact numbers, so neither stops at a bound."""
+    board.ended_before(owner, 1_500)
     board.created()
-    monkeypatch.setattr(service, "ENDED_TOTAL_MAX", 1)
-    counts = board.listed(board.scene.admin, state="ended").json()["counts"]
-    assert (counts["live"], counts["ended"], counts["all"]) == (1, 2, 3)  # 2: more than 1
+    for state in ("open", "ended"):
+        counts = board.listed(board.scene.admin, state=state).json()["counts"]
+        assert (counts["live"], counts["ended"], counts["all"]) == (1, 1_500, 1_501)
+    in_wg = board.listed(board.scene.admin, wg=board.wg).json()["counts"]
+    assert (in_wg["live"], in_wg["ended"], in_wg["all"]) == (0, 750, 750)
 
 
 def test_the_list_by_task(board: Board) -> None:

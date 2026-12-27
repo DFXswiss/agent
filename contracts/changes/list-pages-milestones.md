@@ -5,7 +5,7 @@ Without the new parameters each read answers as before.
 
 - `api/milestones.request.json`: optional `status` (`open`, `at_risk`, `overdue`): only the open milestones in that state now, whose number is `counts.<status>`; not with `state=ended`.
   It combines with `wg`, `task`, `limit` and `cursor`; a search over the sealed titles and the order by title stay in the client.
-- `api/milestones.response.json`: `counts.ended` is counted up to 1001, which means more than 1000.
+- `api/milestones.response.json`: descriptions only; every count stays exact, `counts.ended` too.
 - `api/milestone.request.json`: optional `limit` (1-50).
 - `api/milestone.response.json`: optional `totals` and `missing_items`, only in the answer to `limit`.
   Each part and each list of `missing` then holds its first `limit` rows.

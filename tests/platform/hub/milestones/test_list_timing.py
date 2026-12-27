@@ -1,8 +1,9 @@
 """The milestone list at its upper limit (timing, ADR-1191): every call of `GET /v1/orgs/{org}/milestones` answers
 within 100 ms in the hub's process, on a real PostgreSQL, for an organization with `OPEN_MAX` open milestones of
-`PRS_MAX` pull requests, 50 checklist items and 100 tasks each, and `ENDED` ended ones of the same size. All of them are
-in one workgroup and the open ones stand in the three states in turn (`DAYS`), so the filters by state and by workgroup
-narrow the full volume and not an empty list; `preview` is the call of a page's ten rows with both filters.
+`PRS_MAX` pull requests, 50 checklist items and 100 tasks each, `ENDED` ended ones of the same size and `OLDER` ended
+ones without a scope, which every call counts as well. Those with a scope are in one workgroup and the open ones stand
+in the three states in turn (`DAYS`), so the filters by state and by workgroup narrow the full volume and not an empty
+list; `preview` is the call of a page's ten rows with both filters.
 
 The milestones are created and cancelled through the routes, so each has its sealed profile, its audit rows and its
 transition; their pull requests (each with its own link row and watch), items and tasks are inserted through the
@@ -27,7 +28,7 @@ from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.milestones.support import SEALED, Board
 from tests.platform.hub.quiet import quiet
 
-ENDED, ITEMS, TASKS = 50, 50, 100
+ENDED, OLDER, ITEMS, TASKS = 50, 1_500, 50, 100
 DAYS = {"open": "2027-06-01", "at_risk": "2026-11-22", "overdue": "2026-11-01"}
 """A target day per state at the hub clock (2026-11-21T12:00) for a milestone with something live."""
 MILESTONES = "(SELECT id, row_number() OVER (ORDER BY id) - 1 AS n FROM hub.milestone WHERE org_id = %(org)s) AS m"
@@ -101,6 +102,7 @@ def seed(board: Board, owner: psycopg.Connection[Any]) -> None:
     }
     for statement in VOLUME.split(";"):
         owner.execute(statement, {name: value for name, value in values.items() if f"%({name})s" in statement})
+    board.ended_before(owner, OLDER)
 
 
 @pytest.mark.timing
@@ -137,8 +139,8 @@ def test_the_list_at_its_upper_limit_answers_every_call_within_100_ms(
 
     first = call(QUERIES["first page"])
     each = {state: len(range(place, service.OPEN_MAX, len(DAYS))) for place, state in enumerate(DAYS)}
-    live = service.OPEN_MAX
-    assert first["counts"] == {**each, "live": live, "ended": ENDED, "all": live + ENDED}
+    live, ended = service.OPEN_MAX, ENDED + OLDER
+    assert first["counts"] == {**each, "live": live, "ended": ended, "all": live + ended}
     preview = call(QUERIES["preview"])
     assert [item["state"] for item in preview["items"]] == ["at_risk"] * 10
     assert preview["counts"] == first["counts"]  # the filtered list's total is `counts.at_risk`
