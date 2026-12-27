@@ -118,7 +118,10 @@ class GitHub:
         if rest.startswith("git/commits/"):
             commit = rest.removeprefix("git/commits/")
             verification = {"verified": commit not in self.unverified}
-            return found({"tree": {"sha": self._tree(self.commits[commit].files)}, "verification": verification})
+            held = self.commits[commit]
+            parents = [{"sha": sha} for sha in held.parents]
+            tree = {"sha": self._tree(held.files)}
+            return found({"tree": tree, "parents": parents, "message": held.message, "verification": verification})
         if rest.startswith("contents/"):
             place = rest.removeprefix("contents/") + "/"
             below: dict[str, dict[str, str]] = {}

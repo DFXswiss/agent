@@ -20,6 +20,7 @@ Amended by [ADR-1452](1452-all-work-symmetric-across-eligible-runners.md) (2026-
 §11 names the occupancy (`occupied=`) and the decision's round (`round=`).
 Where §4, §7 and §11 below say otherwise, ADR-1452 applies.
 Amended by [ADR-2928](2928-a-device-takes-work-by-what-its-disk-really-holds.md) (2026-12-26): section 5, a device has room when its really free CPU, RAM and disk hold the VM, and no slot decides.
+Amended by [ADR-3028](3028-a-new-session-joins-a-running-session-vm-of-its-program.md) (2026-12-26): a device where the session joins a running session VM of its workgroup and program comes before every device that would need a new VM.
 
 - [KONZEPT](../KONZEPT.md): [E-71](../KONZEPT.md#e-71), [E-58](../KONZEPT.md#e-58), [E-62](../KONZEPT.md#e-62), [E-66](../KONZEPT.md#e-66), [E-61](../KONZEPT.md#e-61), [§3](../KONZEPT.md#k-3)
 - Deviates from DESIGN.md: no
@@ -225,10 +226,8 @@ Removed from the order, each with everything that only served it:
 - Key of ADR-626 / ADR-471 / ADR-075: most free slots, most free VM memory
   - Code: both sort keys
 
-A workgroup's running VM on one device is therefore no reason to prefer that device: when another eligible device has
-a lower score the session goes there, and a new VM starts there if the workgroup has none.
-That is the rule taken
-literally.
+A workgroup's running VM is no key of this order.
+It decides before the order: while a running session VM of the session's workgroup and program can take the session, only the devices with such a VM are compared ([ADR-3028](3028-a-new-session-joins-a-running-session-vm-of-its-program.md)).
 
 The decision still follows from its inputs alone: the candidates, their stored scores and the hub's clock for the
 freshness.

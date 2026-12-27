@@ -214,6 +214,21 @@ def drives_open(task: str, *, changed: bool = False) -> str:
     )
 
 
+_OPEN_PULL = (
+    "SELECT EXISTS (SELECT 1 FROM hub.core_pull_task ct JOIN hub.core_pull p ON p.repo_id = ct.repo_id"
+    " AND p.number = ct.number JOIN hub.core_repo r ON r.id = p.repo_id"
+    f" WHERE ct.task_id = %s AND {_TASK_LINK} AND p.state = 'open')"
+)
+
+
+def has_open_pull(connection: Connection, task_id: UUID) -> bool:
+    """Whether the task has an open pull request of its own that the hub keeps (a link of `_TASK_LINK`), so no session
+    switches the mode off (ADR-1417 addendum "A session leaves the mode on"). Unlike `drives_open` it also counts one
+    the task handed back, one another task drives and one without a change yet: the order names every open one."""
+    row = connection.execute(_OPEN_PULL, (task_id,)).fetchone()
+    return row is not None and bool(row[0])
+
+
 def normal_turns(task: str) -> str:
     """The SQL condition that the hub gives the task `task` in the mode the turn rules of a task without the mode
     (`turns.of`, the addenda "The hand-back" and "An early stop no job continues"): the machine drives no open pull

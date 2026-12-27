@@ -96,28 +96,27 @@ export function useRowInfo(rows: readonly TaskRow[]): ReadonlyMap<string, RowInf
   return useStore(select, app.store);
 }
 
+const keyIds = (key: string): readonly string[] => (key === '' ? [] : key.split(','));
+
 /**
- * A selector of the directories of the organizations in `key` (IDs joined by commas, at least one): the same map
+ * A selector of the directories of the organizations in `key` (IDs joined by commas): the same map
  * while every organization's directory is the same object (a stable snapshot for `useStore`). Create it once per key.
  */
 export function selectDirectories(key: string): (state: StoreState) => ReadonlyMap<string, Directory> {
   let last: ReadonlyMap<string, Directory> | null = null;
   return (state) => {
-    const next = new Map(key.split(',').map((org) => [org, selectDirectory(org)(state)]));
+    const next = new Map(keyIds(key).map((org) => [org, selectDirectory(org)(state)]));
     if (last === null || [...next].some(([org, found]) => last!.get(org) !== found)) last = next;
     return last;
   };
 }
 
-/**
- * The names of several organizations (at least one; the task dashboard lists all of them, ADR-108); pulls their profiles
- * once.
- */
+/** The names of several organizations (the task dashboard lists all of them, ADR-108); pulls their profiles once. */
 export function useDirectories(orgs: readonly string[]): ReadonlyMap<string, Directory> {
   const { app } = useAppEnv();
   const key = orgs.join(',');
   useEffect(() => {
-    for (const org of key.split(',')) pullOnce(app.tasks, org, org, { kinds: PROFILE_KINDS }).catch(() => 0);
+    for (const org of keyIds(key)) pullOnce(app.tasks, org, org, { kinds: PROFILE_KINDS }).catch(() => 0);
   }, [app, key]);
   const select = useMemo(() => selectDirectories(key), [key]);
   return useStore(select, app.store);

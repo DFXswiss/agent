@@ -113,6 +113,16 @@ def test_the_same_files_in_a_commit_github_did_not_verify_get_a_commit_of_the_ru
     assert write(github, A).commit == second
 
 
+def test_the_same_files_in_a_verified_commit_of_somebody_else_get_a_commit_of_the_run() -> None:
+    github = GitHub(FILES)
+    write(github, A)
+    files, develop = github.branch().files, github.refs["develop"]
+    for parents, message in (((develop,), "not of the hub"), ((), "Enter the results.")):
+        github.refs[BRANCH] = other = github._commit(files, parents, message)
+        assert write(github, A).commit != other
+        assert github.branch().parents == (other, develop)
+
+
 @pytest.mark.parametrize("step", ["POST git/trees", "POST git/commits", "POST git/refs", "POST pulls"])
 def test_a_pass_that_broke_off_is_taken_up_without_a_second_commit_or_pull_request(step: str) -> None:
     github = GitHub(FILES)

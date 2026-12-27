@@ -504,7 +504,11 @@ class FakeDevice:
         self.calls.append(argv)
         if argv[1:] == ["-I", "-c", ru.UPDATE_PYTHON_CHECK]:  # root starts the service's Python
             assert self.may_start(argv[0], self.home, self.admin)
-            return ru.Done(0 if os.path.isfile(argv[0]) and not self.python_lacks else 1)
+            if self.python_lacks:
+                return ru.Done(
+                    1, "", "Traceback (most recent call last):\nModuleNotFoundError: No module named 'ssl'\n"
+                )
+            return ru.Done(0 if os.path.isfile(argv[0]) else 1)
         if argv[:2] == ["sudo", "-u"] and argv[2] != "runner":  # the administrator: Claude Code on the host
             assert argv[2:5] == [self.admin, "-H", "--"]
             assert argv[5:7] == ["/usr/bin/env", "PATH=/usr/bin"]  # into the daemon's PATH
@@ -5277,6 +5281,7 @@ def test_root_puts_and_starts_no_python_where_the_runner_account_can_write(mac: 
     owners.runners.add(str(mac.service))
     assert main(mac, "all", "--commit", NEW) == 4
     assert "reason=update_python exit=4" in line(mac, "release.red ")
+    assert mac.lines[-2] == "release.host update_python_output not_trusted"
     assert PYTHON_URL not in mac.fetched
     assert list(mac.service.iterdir()) == []
     owners.runners.discard(str(mac.service))
@@ -5287,6 +5292,7 @@ def test_root_puts_and_starts_no_python_where_the_runner_account_can_write(mac: 
     assert "host=do" in line(mac, "release.plan ")
     assert main(mac, "images", "--commit", NEW) == 4
     assert "reason=update_python exit=4" in line(mac, "release.red ")
+    assert "release.host update_python_output not_trusted" in mac.lines
 
 
 def test_the_python_of_the_service_is_whole_and_writable_by_root_alone(mac: FakeDevice) -> None:
@@ -5425,7 +5431,8 @@ def test_a_python_of_the_same_build_is_replaced_only_once_the_service_is_stopped
 
     mac.launch_service = launched  # type: ignore[method-assign]
     assert main(mac, "images", "--commit", NEW) == 0
-    assert seen[0] == "changed"
+    assert seen == ["changed"]
+    assert mac.service_calls == ["bootout", "bootstrap"]  # stopped once: a second stop could end red after the change
     assert program.read_text(encoding="utf-8") == "Python 3.12.16\n"
     assert mac.service_loaded
 
@@ -5435,6 +5442,7 @@ def test_a_new_python_that_does_not_work_leaves_the_service_as_it_is(mac: FakeDe
     mac.python_lacks = True
     assert main(mac, "images", "--commit", NEW) == 4
     assert "reason=update_python exit=4" in line(mac, "release.red ")
+    assert mac.lines[-2] == "release.host update_python_output ModuleNotFoundError: No module named 'ssl'"
     assert (mac.service_loaded, mac.service_calls) == (True, [])
     assert program.read_text(encoding="utf-8") == "changed"
 
