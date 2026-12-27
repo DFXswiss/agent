@@ -6,6 +6,7 @@ Ready from its own facts at the registration of `github.update_pull_request` and
 writer marks the pull request ready; the runner's Ready rule (`ready_rule.check`, `need_of`, `hold_of`, `own_accounts`, the permit)
 is gone, and the GitHub client refuses every Ready write of a runner.
 Extends [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md) (its review rule now also decides Ready) and the executor of `github.update_pull_request` (HOT-30); it weakens no rule of them.
+Amended on 2026-12-26 by [ADR-2930](2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md): for Ready, a review record the hub carried over to a head that only takes the base branch in counts as a review of exactly that head.
 
 - [KONZEPT](../KONZEPT.md): [E-80](../KONZEPT.md#e-80)
 - Deviates from DESIGN.md: no
@@ -126,6 +127,7 @@ Why it passed:
 ## Amendment (2026-12-24): Review 2 follows the merge
 
 - While the hub's switch `hub_self_merge` is on, Review 2 of a pull request into `develop` of DFXswiss/agent follows the merge ([ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md), amendment of 2026-12-24; `agent_hub.automerge.selfmerge.REVIEW2_AFTER`).
-- For such a pull request the rule of this decision asks for a valid Review 1 of exactly the current head alone (`agent_hub.operations.readying.refusal_of`, `Assessment.review2_after`); Review 2 of that head still runs, and its findings go into a follow-up pull request.
+- For such a pull request the rule of this decision asks for a valid Review 1 of exactly the current head alone (`agent_hub.operations.readying.refusal_of`, `Assessment.review2_after`); Review 2 of that head still runs, and what it finds after the merge goes into a follow-up pull request.
+  Since 2026-12-27 a Review 2 that already recorded a merge blocker at the head refuses Ready there too (`review2_defects`; ADR-1153, amendment of 2026-12-27).
 - The session rules say so only while the switch is on (`images/harness/RULES.md`, the block of `hub_self_merge`); every other pull request keeps both reviews as above.
 - Since 2026-12-26 the hub takes only an admin's draft out of draft by its own decision ([ADR-695](695-auto-merge-per-task-and-pull-request.md), addendum of 2026-12-26); a Ready a session asks for is decided by this rule for everybody, as before.

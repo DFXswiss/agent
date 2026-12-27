@@ -643,8 +643,11 @@ agent-platform task overview --overview stalled    # idle tasks whose agent anno
 **Reaching another person** (a question, an agreement, a hand-over): capture a task for that person; the platform
 tells them at once (notification, "Waiting for me" on "Tasks") and they answer on the task's whiteboard or
 complete the task.
-Read the answer here; never use GitHub comments to reach a person – GitHub carries only review
-findings and decisions about the content of a pull request.
+Read the answer here; never use GitHub comments to reach a person.
+What a session found about a pull request is a note on that pull request's page of the platform (the operation
+`pull.note`, [ADR-2925](../../docs/platform/adr/2925-notes-about-a-pull-request-stay-on-the-platform.md)), not a comment
+on GitHub; `agent-platform api GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/notes` reads the clear facts of the notes,
+and `task prompt` tells the pull request's task what your user's own agent found.
 
 ```sh
 agent-platform task capture --wg <wg_id> --title "Which release window suits you?" --assignee <user_id> --description -
@@ -1226,7 +1229,9 @@ the task's agent exactly as the web shows it - the hub derives it (`agent_state`
 `question` for a person, `merge` when all its open pull requests are finished and wait for a person's merge, `pull` when
 one of them lacks something else, waiting for the `assigned` person, `starting`, `failed`, `paused`, `closed`, `none`
 started; null while the hub has sent no attention record; for `pull` the field `agent_reason` names what is missing for the
-pull request furthest from its merge: `pull_draft`, `pull_conflict`, `pull_checks_red`, `pull_review_defects`,
+pull request furthest from its merge: `pull_late_` and the cause (the hub did not start its review or light checks in
+time, an error of the hub: `silent`, `change_unread`, `merge_unknown`, `carry_pending`, `light_missing`,
+`review2_unread`), `pull_draft`, `pull_conflict`, `pull_checks_red`, `pull_review_defects`,
 `pull_review_missing`, `pull_checks_missing`, `pull_checks_running`, `pull_person`, `pull_held`, `pull_undecided`,
 `pull_unread`, or `pull_hub_merge` when the hub merges it by itself) -, the record's next step (`next_action`:
 `answer`, `approve`, `connect`, `assign`, `model`, `continue`, `consent`, `retry`, `urgency`, or null), the step of a

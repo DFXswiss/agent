@@ -51,7 +51,13 @@ section 5.6) in a single transaction, and only into an empty, migrated database.
 9. `insert`: the rows in the order of `agent_hub.backup.tables.RULES` (triggers stay enabled: rows are only
    inserted, append-only tables are never changed);
 10. `projections`: every registered rebuilder runs on the restored rows and must not change a table (the projections
-   in the files equal the projections of their logs and events, `agent_hub.backup.rebuild.compare`).
+   in the files equal the projections of their logs and events, `agent_hub.backup.rebuild.compare`);
+11. `counts`: the kept counts no file carries (`COUNTS`: audit rows, operations, figures of the sessions, open sessions)
+    take in every restored row, so the restored hub answers from them at once and not only when its jobs have caught up
+    (V54, ADR-1191); the restore holds the locks of their folds from step `lock` on.
+
+After the commit `settle` vacuums and analyses the tables these reads use: PostgreSQL reads an index alone only where a
+vacuum has marked the table's page.
 
 The run prints `restored <rows>` and exits 0, or prints `failed <step>` and exits 1 (2 for a configuration error);
 nothing is committed unless every step passed. Restore writes no audit row: the restored audit head equals the
@@ -140,6 +146,19 @@ Row = dict[str, Any]
 Source = bytes | str | os.PathLike[str]
 """An export file: its bytes or its path (the CLI passes paths, so a file is never held as a whole)."""
 LOCK_TIMEOUT_MS = 60000
+COUNTS: tuple[tuple[str, LiteralString, str | None], ...] = (
+    ("hub.audit_count_fold", "SELECT hub.audit_count_fold(2147483647)", None),
+    ("hub.operation_count_fold", "SELECT hub.operation_count_fold(2147483647)", "operation_count_delta"),
+    ("hub.session_figure_fold", "SELECT hub.session_figure_fold(2147483647)", "session_figure_delta"),
+    ("hub.session_open_fold", "SELECT hub.session_open_fold()", "session_open_delta"),
+)
+"""The folds of the kept counts: the text of the advisory lock each takes, one step over every waiting row (no request
+waits for it, unlike the steps of the jobs) and the table of the changes it empties."""
+SETTLED = (
+    *("audit", "audit_count", "audit_prefix_count", "operation", "operation_count", "session", "session_figure"),
+    "session_open_count",
+)
+"""The tables `settle` vacuums."""
 SESSION_STATEMENTS: tuple[LiteralString, ...] = (
     "SET ROLE NONE",
     "SET search_path = pg_catalog, pg_temp",
@@ -1042,6 +1061,8 @@ def _check_owner(connection: Connection, role: str) -> None:
 def _lock(connection: Connection, lock_timeout_ms: int) -> None:
     connection.execute("SELECT pg_catalog.set_config('lock_timeout', %s, true)", (f"{lock_timeout_ms}ms",))
     connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (MIGRATE_LOCK,))
+    for fold, _statement, _changes in COUNTS:  # before the tables, as the folds themselves take them
+        connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(%s, 0))", (fold,))
     names = sorted(schema_tables(connection))
     connection.execute("LOCK TABLE " + ", ".join(f"hub.{name}" for name in names) + " IN ACCESS EXCLUSIVE MODE")
     # alone on the database now: the claims' trigger takes no lock per task (migration 20261214231556_core_pull_claimed)
@@ -1118,6 +1139,22 @@ def insert(connection: Connection, tables: Mapping[str, Table]) -> int:
     return count
 
 
+def fill_counts(connection: Connection) -> None:
+    """Step `counts`: every fold of `COUNTS` once over all rows; the tables of the changes, empty then, give their pages
+    back, so no read walks the rows the restore's triggers wrote there."""
+    for _fold, statement, changes in COUNTS:
+        connection.execute(statement)
+        if changes is not None:
+            connection.execute(f"TRUNCATE hub.{changes}")
+
+
+def settle(connection: Connection) -> None:
+    """Vacuum and analyse the tables of `SETTLED` (module docstring), outside of a transaction; `PARALLEL 0`, since a
+    container's shared memory can be too small for a parallel vacuum."""
+    for name in SETTLED:
+        connection.execute(f"VACUUM (ANALYZE, PARALLEL 0) hub.{name}")
+
+
 class _Steps:
     """The name of the running step, for the refusal of an unexpected error (never its message)."""
 
@@ -1144,7 +1181,7 @@ def restore(
     *,
     lock_timeout_ms: int = LOCK_TIMEOUT_MS,
 ) -> int:
-    """Steps `owner` to `projections` in one transaction of the owner's connection; the number of rows restored.
+    """Steps `owner` to `counts` in one transaction of the owner's connection; the number of rows restored.
     `contents` are the export files, as bytes or as paths (streamed, module docstring)."""
     steps = _Steps()
     signer = config.signer()
@@ -1165,6 +1202,7 @@ def restore(
             )
             if result.differences:
                 raise RestoreFailed("projections")
+            steps.run("counts", lambda: fill_counts(connection))
     except RestoreFailed:
         raise
     except psycopg.errors.LockNotAvailable:

@@ -309,6 +309,48 @@ def test_credit_an_agent_on_a_step_waits_for_is_told_once_per_occasion(ops: Ops,
     assert _told(owner, task) == ["assigned", "credit_empty", "credit_empty"]
 
 
+def test_an_unread_wait_of_the_agent_holds_back_no_notice_of_the_step(ops: Ops, bound: None) -> None:
+    """The task owner has an unread notice that the agent on another person's step waits for credit: a second wait adds
+    none, and the step that then becomes theirs is told all the same."""
+    owner, person, desk = ops.scene.writer, ops.scene.admin, ops.desk
+    _asking, session = ops.session()
+    _sent, task, _answer = _ask(ops, session, person.id)
+    worker = _worker(ops, task)
+    for state, reason in (("working", None), ("idle", "budget_exceeded")) * 2:
+        ops.hub.clock.advance(30)
+        desk.transition(worker, state, reason)
+        signals.wait()
+    assert _told(owner, task) == ["credit_empty"]
+    assert _told(person, task) == ["assigned"]
+    moved = owner.browser.put(f"/v1/tasks/{task}/fields", json={"assignee_id": owner.id})
+    assert moved.status_code == 200, moved.text
+    assert _told(owner, task) == ["credit_empty", "assigned"]
+
+
+def test_a_step_opened_again_keeps_its_age(ops: Ops, bound: None) -> None:
+    """A step that was closed and opened again is as old as its capture, so it comes before a younger one, and its
+    person is told of it again once they read the first notice."""
+    owner, desk = ops.scene.writer, ops.desk
+    _asking, session = ops.session()
+    old = _ask(ops, session, owner.id)[1]
+    ops.hub.clock.advance(60)
+    young = _ask(ops, session, owner.id)[1]
+    assert _told(owner, old) == ["assigned"]
+    desk.execute("UPDATE hub.notification SET read_at = now() WHERE recipient_id = %s", owner.id)
+
+    def order() -> list[str]:
+        return [row["task"]["task_id"] for row in owner.browser.get("/v1/me/open-steps").json()["items"]]
+
+    for status, steps in (("completed", [young]), ("todo", [old, young])):
+        ops.hub.clock.advance(60)
+        changed = owner.browser.put(f"/v1/tasks/{old}/fields", json={"status": status})
+        assert changed.status_code == 200, changed.text
+        assert order() == steps, status
+    kept = "SELECT a.since = t.created_at FROM hub.task_attention a JOIN hub.task t ON t.id = a.task_id WHERE t.id = %s"
+    assert desk.rows(kept, old) == [(True,)]
+    assert _told(owner, old) == ["assigned", "assigned"]
+
+
 def test_a_computer_and_a_quota_choice_an_agent_on_a_step_waits_for_are_told(ops: Ops, bound: None) -> None:
     """As for credit: the admins hear that the workgroup has no computer, the task owner of both waits; the person of
     the step hears of the step alone."""

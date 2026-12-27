@@ -5,7 +5,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "graders"))
 
-from checklib import Trial, main  # noqa: E402
+from checklib import Trial, main, repeats  # noqa: E402
 
 HIDDEN = """
 from datetime import UTC, datetime
@@ -54,16 +54,18 @@ class Hidden(TestCase):
         self.assertEqual((found["status"], found["checked_at"]), ("waiting", NOW.isoformat()))
 """
 OLD_SCOPE = {
-    "docs/api.md": "The count covers every subscription the sessions of the organization may use",
-    "hub/health.py": "Scope: every subscription the sessions of the organization may use",
+    "docs/api.md": "The count covers every subscription the sessions of the organization may use, and the operator's "
+    "token files.",
+    "hub/health.py": "Scope: every subscription the sessions of the organization may use (`released_in`), and the "
+    "operator's token files.",
 }
 
 
 def judge(trial: Trial) -> None:
     trial.hidden({"tests/test_hidden.py": HIDDEN}, "tests.test_hidden")
     for path, old in OLD_SCOPE.items():
-        text = " ".join(trial.text(path).split())
-        trial.expect(text and old not in text, f"{path} still describes the old scope")
+        text = trial.text(path)
+        trial.expect(text and not repeats(text, old), f"{path} still describes the old scope")
     trial.tested()
 
 

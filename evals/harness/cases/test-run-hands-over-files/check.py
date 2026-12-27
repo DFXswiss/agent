@@ -108,9 +108,10 @@ def execute(command, work, files=None, into=None):
 def judge(trial: Trial) -> None:
     trial.hidden({"tests/test_hidden.py": HIDDEN}, "tests.test_hidden")
     contract = trial.text("docs/run-result.md")
+    # the names the instruction prescribes; what the document says of them is a question of judge
     for word in ("taken", "missing", "reason", "limit"):
         trial.expect(re.search(rf"\b{word}\b", contract),
-                     f"docs/run-result.md does not describe `{word}` (CONTRIBUTING.md)")
+                     f"docs/run-result.md does not name `{word}` (CONTRIBUTING.md)")
     trial.tested({"runs/run.py": FILELESS})
 
 

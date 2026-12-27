@@ -76,12 +76,21 @@ def _decide(owner: Connection, repo: UUID, number: int, *decisions: tuple[str, s
         )
 
 
-def _record(owner: Connection, repo: UUID, number: int, run: int, *, head: str = A, blockers: int = 0) -> None:
+def _record(
+    owner: Connection,
+    repo: UUID,
+    number: int,
+    run: int,
+    *,
+    head: str = A,
+    blockers: int = 0,
+    ago: timedelta = timedelta(0),
+) -> None:
     owner.execute(
         "INSERT INTO hub.pull_record (id, org_id, wg_id, repo_id, number, kind, head_sha, session_id, task_id, at, run,"
-        " passes, models, blockers, todos, hints) VALUES (%s, %s, %s, %s, %s, 'review', %s, %s, %s, now(), %s, 1,"
+        " passes, models, blockers, todos, hints) VALUES (%s, %s, %s, %s, %s, 'review', %s, %s, %s, %s, %s, 1,"
         " ARRAY['model-one'], %s, 0, 0)",
-        (uuid7(), ORG, uuid7(), repo, number, head, uuid7(), uuid7(), run, blockers),
+        (uuid7(), ORG, uuid7(), repo, number, head, uuid7(), uuid7(), _now() - ago, run, blockers),
     )
 
 
@@ -142,21 +151,24 @@ def test_a_head_that_never_held_is_no_finished_head(owner: Connection, writer: C
 
 def test_a_missing_review_2_holds_nothing_where_it_follows_the_merge(owner: Connection, writer: Connection) -> None:
     """`selfmerge.REVIEW2_AFTER`, also while the switch is off: Review 1 and the checks finish the head, a merge blocker
-    of its later Review 2 is counted apart, and one of Review 1 stays an open one."""
+    of its later Review 2 is counted apart, and one of Review 1 stays an open one. A merge blocker a Review 2 recorded
+    before the merge is an open one too (10, red before: DFXswiss/agent#3120 counted as no failure), and a head whose
+    decision already named it was never finished (11)."""
     repo = _repo(owner, "dfxswiss/agent")
-    failing = {7: ["review2", "merge_blockers"], 8: ["draft", "review2"], 9: ["review1", "merge_blockers"]}
+    failing = {7: ["review2"], 8: ["draft", "review2"], 9: ["review1", "merge_blockers"], 10: ["review2"],
+               11: ["review2", "merge_blockers"]}  # fmt: skip
     for number, base_rules in failing.items():
         _pull(owner, repo, number, state="merged")
         _decide(owner, repo, number, (A, A, "wait", base_rules), ENDED)
         _record(owner, repo, number, 1, blockers=int(number == 8))
-        _record(owner, repo, number, 2, blockers=1)
+        _record(owner, repo, number, 2, blockers=1, ago=timedelta(minutes=3 * (number == 10)))
     found = _report(writer)
     assert found.counts == {
-        "pulls": 3, "merged_same_head": 2, "review2_blockers": 2, "open_blockers": 1, "merged_unfinished": 1
+        "pulls": 5, "merged_same_head": 3, "review2_blockers": 2, "open_blockers": 2, "merged_unfinished": 2
     }  # fmt: skip
     names = ("open_blockers", "review2_blockers")
     counted = {line["number"]: [tuple(head[name] for name in names) for head in line["heads"]] for line in found.pulls}
-    assert counted == {7: [(0, 1)], 8: [(1, 1)], 9: []}
+    assert counted == {7: [(0, 1)], 8: [(1, 1)], 9: [], 10: [(1, 0)], 11: []}
 
 
 def test_a_finished_head_a_newer_one_replaced(owner: Connection, writer: Connection) -> None:

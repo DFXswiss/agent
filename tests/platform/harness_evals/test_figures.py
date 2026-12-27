@@ -96,19 +96,31 @@ QUESTIONS = [
 
 def test_an_unknown_or_unreadable_answer_is_neither_pass_nor_fail() -> None:
     given = iter(["yes", "yes", "unknown", "unreadable"])
-    found = judge.verdicts(QUESTIONS, "text", lambda *_: next(given), lambda path: "")
+    found = judge.verdicts(QUESTIONS, "text", lambda *_: next(given), str, str)
     assert [item["ok"] for item in found] == [True, False, None, None]
 
 
-def test_a_question_is_asked_about_the_answer_or_a_file() -> None:
+def test_a_question_is_asked_about_its_source() -> None:
     read: list[str] = []
 
     def ask(question: str, not_enough: str, text: str) -> str:
         read.append(text)
         return "yes"
 
-    judge.verdicts([QUESTIONS[0], QUESTIONS[2] | {"of": "a.md"}], "the answer", ask, lambda path: f"text of {path}")
-    assert read == ["the answer", "text of a.md"]
+    sources: tuple[dict[str, Any], ...] = ({}, {"of": "a.md"}, {"of": ["a.md", "b.md"]}, {"to": "child"})
+    judge.verdicts(
+        [QUESTIONS[0] | source for source in sources],
+        "the answer",
+        ask,
+        lambda path: f"text of {path}",
+        lambda child: f"told to {child}",
+    )
+    assert read == [
+        "the answer",
+        "text of a.md",
+        "a.md:\n\ntext of a.md\n\nb.md:\n\ntext of b.md",
+        "told to child",
+    ]
 
 
 def test_the_validation_names_every_disagreement() -> None:
