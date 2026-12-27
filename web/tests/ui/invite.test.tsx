@@ -233,6 +233,8 @@ describe('InviteScreen', () => {
   it('returns to the intro after a cancelled creation and reports refusals', async () => {
     const auth = new FakeAuthenticator();
     const harness = await openInvite(new SimHub(), auth);
+    // who sees the name is said in the open, at the field
+    expect(screen.getByTestId('invite.display-name')).toHaveAccessibleDescription('Shown to the people you work with.');
     fireEvent.click(screen.getByTestId('invite.create-passkey'));
     expect(screen.getByTestId('invite.display-name.invalid')).toBeInTheDocument();
     fireEvent.change(screen.getByTestId('invite.display-name'), { target: { value: 'Ada' } });

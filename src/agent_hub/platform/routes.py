@@ -12,8 +12,8 @@
   /v1/platform/invites/{id}/revoke` (browser, `platform:inviter`): platform invitations (`agent_hub.platform.invites`);
 - `GET /v1/platform/fleet` (browser, `platform:admin`): every device and VM of the platform with operational data
   only (`agent_hub.platform.fleet`), and the hub's own starts (`hub_starts`, `agent_hub.health.restarts`): the answer
-  the hub built outside the request and stored, read with the right in one statement (`agent_hub.platform.fleet_store`,
-  `get_fleet`);
+  the hub built outside the request and stored - once at its start and, while platform admins read, kept current -,
+  read with the right in one statement (`agent_hub.platform.fleet_store`, `get_fleet`);
 - `PUT /v1/platform/devices/{device}/pause` (browser, `platform:operator`): close a device for new sessions or open it
   again (`agent_hub.platform.pause`); after an opening that changed the device the signal `device.pause`, which
   re-runs the scheduler for its workgroups' waiting sessions (`agent_hub.scheduler.signals`);
@@ -337,11 +337,14 @@ def _finished(shared: bytes, pulls: bytes, now: datetime, built_at: datetime, ou
 async def get_fleet(context: Context, principal: CurrentPrincipal, request: Request) -> Response:
     """Every caller's right is checked on its own, in the statement that reads the stored answer
     (`fleet_store.read`): the hub builds the answer outside the request and stores it with the time it was built for
-    (ADR-1191 sections 4 and 7), and every reader gets what the database holds at once, never waiting for a build. A
-    platform admin's read asks the app's builder for the next build (`fleet_store.Builds.ask`); without a reader nothing
-    is built. While no answer was ever stored, the reader gets `503 unavailable` with `Retry-After: 1` and its read has
-    asked for the first build. The answer names the time it was built for (`built_at`) and is `outdated` - logged once
-    per stored answer - when that is more than `fleet_store.OUTDATED_SECONDS` before the request. What a platform
+    (ADR-1191 sections 4 and 7), and every reader gets what the database holds at once, never waiting for a build. The
+    hub builds once when it starts serving, and a platform admin's read asks the app's builder for the next build and
+    keeps the answer current for `fleet_store.KEEP_SECONDS` (`fleet_store.Builds.ask`): a reader who polls every 15 s
+    gets an answer at most `fleet_store.REFRESH_SECONDS` and one build old; without a reader nothing is built. While no
+    answer was ever stored, the reader gets `503 unavailable` with `Retry-After: 1` and its read has asked for the first
+    build. The answer names the time it was built for (`built_at`) and is `outdated` - logged once per stored answer -
+    when that is more than `fleet_store.OUTDATED_SECONDS` before the request: the first read after a pause in reading
+    gets the answer stored last so, and asks for a build at once. What a platform
     operator changes through the hub - the pause, the class and the retirement of a device - is read with the answer
     and laid over it (`fleet.marked`): whoever changed it never sees the value from before. The head, repository and
     pull request of a CI check go only to a reader who is an active member of the check's org (`fleet.ci_pulls_json`,

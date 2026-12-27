@@ -323,7 +323,7 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 - names: agent_runner.sessions.service:SessionService._interrupted, agent_runner.sessions.service:SessionService.store_lost, agent_runner.sessions.service:INTERRUPTED, agent_runner.sessions.service:NO_LOCAL, agent_runner.subagents.controller:Subagents.reconcile, agent_runner.subagents.controller:Subagents._orphan, agent_runner.subagents.controller:Subagents._interrupted,
   agent_runner.subagents.controller:FRESH_S, agent_runner.subagents.controller:ORPHAN_REASON
 - kind: fallback, threshold, local-state
-- decides: that a start interrupted by a daemon restart fails `device_shutdown` (it is never taken up again), that a session the hub lists but the store does not know is reported `failed` or `stopped`, that an unstarted child fails `agent_start_failed`, and that a child the hub does not list yet is not stopped for 60 s.
+- decides: that a start interrupted by a daemon restart fails `device_shutdown` (only a child whose request is still executing is taken up again, ADR-3021), that a session the hub lists but the store does not know is reported `failed` or `stopped`, that an unstarted child fails `agent_start_failed`, and that a child the hub does not list yet is not stopped for 60 s.
 - inputs: local session rows and start tasks, the desired state, the device wall clock.
 - hub knows today: the outcome; it then starts a successor by its own rules.
 - two devices differ: the outcome of a restart depends on the device release; the 60 s rule guesses at a stale desired state by the device clock.
@@ -753,7 +753,7 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 - where: `src/agent_runner/operations/pipeline.py` `_interrupted` (179), `process` (491)
 - names: agent_runner.operations.pipeline:_interrupted, agent_runner.operations.pipeline:INTERRUPTED_ACTIONS, agent_runner.operations.pipeline:INTERRUPTED
 - kind: fallback, policy-check
-- decides: that such an operation ends `failed` / `timeout` and is never run twice, retryable for most types and not retryable for the types of a fixed list (the Pages deploy and rollback types).
+- decides: that such an operation ends `failed` / `timeout` and is never run twice, but for `test.run`, `subagent.request` and `subagent.instruct`, which are taken up again (ADR-3021); retryable for most types and not retryable for the types of a fixed list (the Pages deploy and rollback types).
 - inputs: the local row's state, a list in the installed code.
 - hub knows today: the outcome.
 - two devices differ: a new type with an outside effect is "retryable" on a device whose list does not name it yet, so the agent repeats a deployment.
