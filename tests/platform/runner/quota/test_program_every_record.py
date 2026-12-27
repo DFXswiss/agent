@@ -52,6 +52,7 @@ def run(dsn: str, body: Body) -> None:
     async def main() -> None:
         async with kit_env(dsn) as env:
             await env.add_ck(owner=ORG_A)
+            await env.add_ck()
             hub = SubscriptionHub(env.hub, state_api=program_quota.RECORDS_API).install()
             usage = Usage()
             found = program_quota.ProgramQuotaPoller(
@@ -65,31 +66,34 @@ def run(dsn: str, body: Body) -> None:
 
 
 def add(hub: SubscriptionHub, label: str, **changes: Any) -> str:
-    return hub.add(login(token=f"access-{label}"), owner=ORG_A, kind=KIND, **changes)
+    return hub.add(login(token=f"access-{label}"), **{"owner": ORG_A, "kind": KIND, **changes})
 
 
-async def synced(env: Env) -> None:
-    assert await subscriptions.sync_owner(env.context, ORG_A, KIND)
+async def synced(env: Env, owner: str = ORG_A) -> None:
+    assert await subscriptions.sync_owner(env.context, owner, KIND)
 
 
-def test_every_record_is_measured_by_its_id(store_dsn: str) -> None:
+@pytest.mark.parametrize("owner", [ORG_A, ALICE])
+def test_every_record_is_measured_by_its_id(store_dsn: str, owner: str) -> None:
+    state = desired(owner, api=program_quota.RECORDS_API)
+
     async def body(env: Env, hub: SubscriptionHub, usage: Usage, found: program_quota.ProgramQuotaPoller) -> None:
-        first, second, third = add(hub, "a", primary=True), add(hub, "b"), add(hub, "c")
-        await synced(env)
-        await found.tick(STATE, NOW)
+        first, second, third = (add(hub, name, owner=owner, primary=name == "a") for name in "abc")
+        await synced(env, owner)
+        await found.tick(state, NOW)
         items = {item["subscription_id"]: item for item in await quota_items(env)}
         assert set(items) == {first, second, third}
         for record_id, item in items.items():
             assert item == {
-                "owner_id": ORG_A,
+                "owner_id": owner,
                 "family": "openai",
                 "subscription_id": record_id,
                 "windows": program_windows(USAGE),
                 "fetched_at": time_text(NOW),
             }
-        await found.tick(STATE, NOW + POLL_S - 1)
+        await found.tick(state, NOW + POLL_S - 1)
         assert len(usage.asked) == 3
-        await found.tick(STATE, NOW + POLL_S)
+        await found.tick(state, NOW + POLL_S)
         assert sorted(usage.asked) == sorted(2 * ["access-a", "access-b", "access-c"])
 
     run(store_dsn, body)

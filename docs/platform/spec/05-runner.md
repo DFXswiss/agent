@@ -3933,7 +3933,9 @@ Otherwise the runner provisions the direct form:
   A person's records are listed towards a hub with `subscriptions.api >= 11`.
   **The sealed use, for both programs** (`model.operator`): a record serves a session only for an organization its use names or its pool reaches; without a `use` a person's record serves nobody else and an organization's that organization, and an empty use serves nobody.
   A runner that does this for the second program announces `model.program_personal`, and only then the hub lists such releases to it (`kind` of `subscriptions.shared`).
-  Towards a hub with `subscriptions.api >= 9` the device lists the organization's records on its change notice, and the elected device renews each further one with `PUT /v1/device/subscriptions/{id}` (its pending renewal in `runner.program_renewal`, one row per record) and reports per record ID what it needs (`quota.need` with `unavailable`, no quota reading; §10.6a).
+  Towards a hub with `subscriptions.api >= 9` (for a person's records `>= 11`) the device lists the owner's records on its change notice.
+  The elected device renews each further one with `PUT /v1/device/subscriptions/{id}`, its pending renewal in `runner.program_renewal`, one row per record.
+  It reports per record ID what each needs (`quota.need` with `unavailable`, no quota reading; §10.6a).
   The hub keeps one change notice for all of them, which the list and the read of the primary record both clear.
   So the device reads the list first and the primary record only once the list was read; a list that failed, or a hub whose level the device does not know yet, leaves the notice to the next reconcile (`program_records.reread`).
   The list clears the notice before the listed records and the primary one are read.

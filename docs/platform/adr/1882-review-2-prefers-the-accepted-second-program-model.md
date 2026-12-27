@@ -949,6 +949,8 @@ The order supersedes every older sentence that states a difference; this section
    A person holds up to 200 records of each program (`records.MAX_SUBSCRIPTIONS`), and an organization too.
    The limit counts the primary record for both kinds; an organization that holds 200 further ones beside the primary one keeps them and creates no more.
    A new record written by its ID is never primary, and a removed one is not created again by a login (`records.removed`, for a person by the history row of its deletion).
+   This holds for both programs: until this change a login of the first program that was open at the removal stored the record again.
+   The elected device renews, seals again and reports the need of every further record of a person as of an organization (`agent_runner.quota.program_renewal`), towards a hub of `subscriptions.api` 11.
 2. **One release rule.**
    `shared.released_in` reads the records of both programs in one statement from the mirror `hub.subscription_use`; every caller names the kinds it asks for (`kinds`), and every release names its kind.
    So a session is never offered a record of the other provider, and a caller that forgets the question does not run.
@@ -979,7 +981,7 @@ The order supersedes every older sentence that states a difference; this section
 
 - Which record a session is given: the walk of the decision, the picker, the defaults and the reach ask the rule for the first program and read an organization's records of the second one by their owner and its mirror.
   They have to ask `released_in` with `kinds=("openai_subscription",)` for a session of the second program and order a person's released record only to a device with `model.program_personal`.
-- The login commands and the mailbox, the needs of a person's further records, and one list with one shape for both programs.
+- The login commands and the mailbox, the check of a stored login (`credential.check`), and one list with one shape for both programs.
 
 ## What remains before the preferred model applies
 

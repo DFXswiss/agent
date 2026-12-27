@@ -58,7 +58,8 @@ to another executor; `expected_version` keeps a stale write out), and a platform
 it to the central executor instead (`agent_hub.central.renewals`); a device of an
 organization keeps this way (the recorded exception of ADR-538 section 6 until D-538-1); the new version is under the
 current epoch (checked by `put_identity`). Anything else is `403 forbidden`, as is a write of a device that is not
-eligible for the owner's `CK`. A device read needs the same eligibility (`404 not_found` otherwise, also for a
+eligible for the owner's `CK` and, for both programs, a login that would create a removed record again
+(`records.removed`). A device read needs the same eligibility (`404 not_found` otherwise, also for a
 malformed or missing `owner_id`); only the list clears the device's change notice of the owner and the `kind` it asked
 for (`claude_subscription` without one) up to the time it read (it shows every record of the owner of that kind).
 
@@ -814,14 +815,17 @@ async def put_device_subscription(
             raise HubError("forbidden")
         if not writes_for(connection, device, owner_id, root) or not admitted(connection, found):
             raise HubError("forbidden")
-        # a further subscription of the second program is created - an organization's only while its switch is on - once
-        # per login, and never again after it was removed, also by a login that was open at the removal: judged under
-        # the owner's lock, which the removal holds as well
-        create = not program or (
-            (not org or _creates_program(context))
-            and body.request_id is not None
-            and bound_record(connection, UUID(body.request_id)) is None
-            and not (found is None and records.removed(connection, owner, record_id))
+        # a login never brings a removed record of either program back, also one that was open at the removal: judged
+        # under the owner's lock, which the removal holds as well; a further subscription of the second program is
+        # created once per login, an organization's only while its switch is on
+        brought_back = found is None and records.removed(connection, owner, record_id)
+        create = not brought_back and (
+            not program
+            or (
+                (not org or _creates_program(context))
+                and body.request_id is not None
+                and bound_record(connection, UUID(body.request_id)) is None
+            )
         )
         author = records.Author(id=device, kind="device", sig_public=records.device_key(connection, device))
         change = records.put_identity(

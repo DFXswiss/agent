@@ -308,6 +308,27 @@ def test_a_device_writes_while_answering_the_owners_login(desk: Desk, kind: str)
 
 
 @both_programs
+def test_a_login_never_brings_back_a_removed_record(desk: Desk, kind: str) -> None:
+    """The owner removes a further record while a login of it is open: the device's write of that login stores nothing,
+    whatever version it names, and a login of an ID nobody used still creates its record."""
+    writer, device = desk.scene.writer, desk.scene.device
+    record_id = _created(desk, writer, kind)["header"]["id"]
+    request_id = _login(desk, writer, device, kind, record_id)
+    client = desk.client(device)
+    assert writer.browser.delete(f"/v1/subscriptions/{record_id}").status_code == 200
+    for version in (1, 2):
+        late = _record(desk, writer, kind=kind, record_id=record_id, version=version, author=device)
+        refused = _device_put(client, writer, late, version - 1, request_id)
+        assert (refused.status_code, refused.json()) == (403, {"error": "forbidden"})
+    assert _held(client, writer, kind) == []
+    other = str(uuid7())
+    fresh = _record(desk, writer, kind=kind, record_id=other, author=device)
+    stored = _device_put(client, writer, fresh, 0, _login(desk, writer, device, kind, other))
+    assert stored.status_code == 200, stored.text
+    assert [item["id"] for item in _held(client, writer, kind)] == [other]
+
+
+@both_programs
 def test_a_device_reseals_a_record_under_an_older_epoch_only(desk: Desk, kind: str) -> None:
     writer, device = desk.scene.writer, desk.scene.device
     client = desk.client(device)
