@@ -484,6 +484,8 @@ def test_a_ticket_closed_meanwhile_is_left_to_its_next_poll(scene: Moves) -> Non
             vm_class=vm_class,
             placed=False,
         )
+        # the rollback of the judgement's savepoint took the bound of the lock waits back: `left` sets it again
+        assert db.execute("SELECT current_setting('lock_timeout')").fetchone() == (f"{occupancy.TRY_WAIT_MS}ms",)
     assert answer == LEFT
     assert found.post().json() == {"state": "closed"}
 
@@ -867,6 +869,95 @@ def test_a_placed_start_whose_ticket_another_transaction_holds_answers_its_place
     assert answer() == {"state": "closed"}
 
 
+@contextmanager
+def row_held(scene: Moves, found: Start) -> Iterator[None]:
+    """A report or a judgement holds the row of the ticket until the block ends; the placement lock is free."""
+    with scene.desk.hub.pool.connection() as writer, writer.transaction():
+        writer.execute("SELECT 1 FROM hub.work_start WHERE session_id = %s FOR UPDATE", (found.session,))
+        yield
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_poll_of_an_ended_session_never_gets_what_its_held_ticket_still_has(scene: Moves, kind: str) -> None:
+    """A live grant, attempt or placement whose session ended: the unlocked read still finds it, but the poll only
+    waits, the worker's own try meets the held row, and the worker ends the ticket once the row is free."""
+    found = start(scene, kind)
+    assert found.post().json()["state"] == GRANTED[kind]
+    scene.desk.execute("UPDATE hub.session SET state = 'stopped' WHERE id = %s", found.session)
+    context, device = scene.desk.hub.app.state.hub, uuid.UUID(scene.short.id)
+    with row_held(scene, found):
+        with scene.desk.hub.pool.connection() as db, pytest.raises(starts.Held), db.transaction():
+            occupancy.lock_alone(db)
+            later.judge(db, device, found.request(), scene.now(), context=context, effects=Effects())
+        assert found.post().json() == left(kind)
+        assert found.row("closed_at") == (None,)
+    later.wait()
+    assert found.row("target, closed_at") == (None, scene.now())
+    table, reason = ("run_placement", "operation_ended") if kind == "run" else ("work_placement", "released")
+    ended = [] if kind == "work" else [("cancelled", reason)]
+    assert scene.desk.rows(f"SELECT state, reason FROM hub.{table}") == ended
+
+
+def test_a_session_that_left_the_caller_during_its_poll_gets_no_unlocked_answer(scene: Moves) -> None:
+    """`starts._owner` found the session on the caller, the next unlocked read does not any more."""
+    found = start(scene, "work")
+    [(task,)] = scene.desk.rows("SELECT task_id FROM hub.session WHERE id = %s", found.session)
+    with scene.desk.hub.pool.connection() as db, pytest.raises(starts.Ended):
+        starts._lock_owner(db, uuid.UUID(scene.room.id), found.request(), task, locked=False)
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_held_ticket_answers_no_request_of_another_size(scene: Moves, kind: str) -> None:
+    """The error of the judged path, never the grant or placement of the ticket; its own request gets that one."""
+    found = start(scene, kind)
+    granted = found.post().json()
+    assert granted["state"] == GRANTED[kind]
+    with row_held(scene, found):
+        assert found.post(cpus=2).status_code == OTHER_SIZE[kind]
+        assert found.post().json() == granted
+
+
+def test_a_held_run_ticket_answers_no_other_operation(scene: Moves) -> None:
+    """Neither its live attempt nor, once it is closed, how it ended."""
+    found = start(scene, "run")
+    assert found.post().json()["state"] == "placed"
+    found.operation = operation(scene, found.session)
+    with row_held(scene, found):
+        answer = found.post()
+        assert (answer.status_code, answer.json()["error"]) == (409, "id_conflict")
+    scene.desk.execute("UPDATE hub.work_start SET closed_at = %s", scene.now())
+    with row_held(scene, found):
+        assert found.post().status_code == 409
+
+
+def test_a_held_ticket_of_a_ci_check_answers_no_request_of_another_size(scene: Moves) -> None:
+    """Its cores and, as on the judged path, the RAM they have in the caller's class now."""
+    found = start(scene, "work")
+    client = scene.fleet.client(scene.short)
+
+    def ask(cpus: int) -> Any:
+        return client.post(PATH, json=sized(found.session, 1, cpus, kind="ci"))
+
+    assert ask(1).json() == {"state": "grant"}
+    with row_held(scene, found):
+        assert ask(2).status_code == 400
+        assert ask(1).json() == {"state": "grant"}
+    scene.desk.execute("UPDATE hub.work_start SET memory_mib = memory_mib + 1")
+    with row_held(scene, found):
+        assert ask(1).status_code == 400
+
+
+def test_a_held_ticket_with_the_ram_of_another_class_waits(scene: Moves) -> None:
+    """The hub placed it in its target's class: that RAM is no error of the caller (`starts._foreign`)."""
+    found = start(scene, "work")
+    assert found.post().json() == {"state": "grant"}
+    scene.desk.execute("UPDATE hub.work_start SET memory_mib = memory_mib + 1")
+    with row_held(scene, found):
+        assert found.post().json() == LEFT | USUAL
+        assert found.post(cpus=2).status_code == 400
+    later.wait()
+
+
 def test_a_held_ticket_of_a_size_only_a_placement_had_waits(scene: Moves, monkeypatch: pytest.MonkeyPatch) -> None:
     """`starts._unoffered_placed` settles it once its row is free."""
     found = start(scene, "placed")
@@ -1065,6 +1156,29 @@ def test_a_close_goes_before_a_judgement_that_met_the_held_lock(monkeypatch: pyt
     ask("1")
     later._drained()
     assert tried == [("0", "poll"), ("1", "close")] * 2
+    assert not later._waiting
+
+
+def test_a_close_that_met_a_held_row_wins_over_a_poll_that_came_during_its_try(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The worker has the `close` in hand, so the poll finds nothing pending and queues itself; the `close` takes its
+    place when it is put back, without an end by time, and the poll is not tried."""
+    ask = asks_of_an_idle_worker(monkeypatch)
+    tried: list[tuple[str, str, bool]] = []
+
+    def judged(entry: later.Entry) -> str | None:
+        tried.append((entry.req.ticket[0], entry.req.action, entry.until == math.inf))
+        if len(tried) > 1:
+            return None
+        ask("0")
+        return "row"
+
+    monkeypatch.setattr(later, "_judged", judged)
+    ask("0", "close")
+    ask("1")
+    later._drained()
+    assert tried == [("0", "close", True), ("1", "poll", False), ("0", "close", True)]
     assert not later._waiting
 
 

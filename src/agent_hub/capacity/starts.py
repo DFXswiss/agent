@@ -895,6 +895,12 @@ class Held(Exception):
     (`agent_hub.capacity.later`)."""
 
 
+class Ended(Held):
+    """`Held` of a request without the placement lock whose session or task is over (`over`), or whose session is the
+    caller's no more, while its ticket's row is held: the unlocked read of the ticket is no answer then, since it may
+    name a grant or a placement. The request answers that its ticket waits and the worker ends it (`dispatch`)."""
+
+
 EXISTS_SQL = "SELECT 1 FROM hub.work_start WHERE session_id=%s AND ticket=%s AND caller=%s AND kind=%s"
 
 
@@ -905,6 +911,19 @@ def ticket(db: room.Connection, sql: str, key: tuple[Any, ...]) -> tuple[Any, ..
     if row is None and db.execute(EXISTS_SQL, key).fetchone() is not None:
         raise Held
     return row
+
+
+def same(
+    req: Request, *, cpus: int, memory: int | None = None, operation: UUID | None = None, need: int | None = None
+) -> None:
+    """Refuse a request that names another start than its ticket, with the errors of the judged path, before a ticket
+    read without its row's lock answers it: `id_conflict` for a run of another operation or other cores,
+    `request_invalid` for other cores and, for the kind `ci`, another RAM. The RAM of a ticket of the kind `work` may be
+    that of another class because the hub placed it (`_foreign`), so it refuses nothing."""
+    if req.kind == "run" and (cpus != req.cpus or operation is None or str(operation) != str(req.operation_id)):
+        raise HubError("id_conflict")
+    if cpus != req.cpus or (req.kind == "ci" and memory != need):
+        raise HubError("request_invalid")
 
 
 TICKET_LOCK = 2805_0001
@@ -1046,6 +1065,16 @@ def _close(
     return {"state": "closed"}
 
 
+def close_ended(
+    db: room.Connection, key: tuple[Any, ...], now: datetime, *, operation: UUID | None = None
+) -> dict[str, Any]:
+    """`_close` of a poll without the placement lock whose session or task is over; `Ended` for its `Held`."""
+    try:
+        return _close(db, key, now, operation=operation)
+    except Held as met:
+        raise Ended from met
+
+
 def close_or_leave(
     db: room.Connection, req: Request, key: tuple[Any, ...], now: datetime, *, leave: bool = True
 ) -> dict[str, Any]:
@@ -1105,7 +1134,8 @@ def _lock_owner(
     db: room.Connection, device: UUID, req: Request, task_id: UUID, *, locked: bool = True
 ) -> tuple[TaskRow, Any]:
     """The task, then the session, each `SKIP LOCKED` under the placement lock (module docstring, "Lock order"): `Held`
-    while another writer holds either, so no start waits for a row. With `locked` False only read (`_unjudged`)."""
+    while another writer holds either, so no start waits for a row. With `locked` False only read (`_unjudged`), and
+    `Ended` for a session that is the caller's no more."""
     sql = (
         "SELECT id, org_id, wg_id, owner_id, state, state_reason FROM hub.task WHERE id=%s"
         " FOR NO KEY UPDATE SKIP LOCKED"
@@ -1124,7 +1154,8 @@ def _lock_owner(
         (req.session_id, task.id, device, req.kind == "ci"),
     ).fetchone()
     if session is None:
-        raise Held  # `_owner` found it under the same conditions: another writer holds it or changes it right now
+        # `_owner` found it under the same conditions: another writer holds it or changed it right now
+        raise Held if locked else Ended
     return task, session
 
 
@@ -1134,7 +1165,7 @@ PEEK_SQL = (
     f" {marks.OPEN_SQL}, w.seq, w.memory_mib, (w.target IS NOT NULL AND w.target <> w.caller)"
     f" OR EXISTS (SELECT 1 FROM hub.work_placement p WHERE p.work_start = w.seq AND p.state {_LIVE_PLACEMENT}),"
     " w.closed_at IS NOT NULL AND EXISTS (SELECT 1 FROM hub.work_placement p WHERE p.work_start = w.seq"
-    " AND p.started_at IS NOT NULL), w.yield_pool"
+    " AND p.started_at IS NOT NULL), w.yield_pool, w.cpus"
     " FROM hub.work_start w JOIN hub.session s ON s.id = w.session_id"
     " WHERE w.session_id=%s AND w.ticket=%s AND w.caller=%s AND w.kind=%s"
 )
@@ -1205,7 +1236,8 @@ def _unjudged(  # noqa: PLR0911 - a new, closed, placed, due and held ticket ans
     """The answer to a poll that grants nothing and judges nothing, without the placement lock (module docstring,
     "Without the placement lock"), or None when the ticket is to be judged: a new ticket, a refusal, or a ticket
     without a live grant whose retry time has passed. Only the ticket's row is taken, `SKIP LOCKED`; while another
-    transaction holds it the unlocked read answers. The branches are those of `dispatch` after the lock, so the answer
+    transaction holds it the unlocked read answers, once the request names the ticket's size (`same`); `Ended` when the
+    session is over then. The branches are those of `dispatch` after the lock, so the answer
     is the one the judged path would give - except for a closed ticket, which answers `closed` before the size and
     session checks (it is final either way). A ticket of kind `run` has its own form (`_unjudged_run`, ADR-1776): its
     size, grant and attempt follow its target."""
@@ -1215,7 +1247,7 @@ def _unjudged(  # noqa: PLR0911 - a new, closed, placed, due and held ticket ans
     peek = db.execute(PEEK_SQL, (now, now, *key)).fetchone()
     if peek is None:
         return None  # a new ticket is judged at once
-    closed, live, due, held, seq, memory, placed, started, yielding = peek
+    closed, live, due, held, seq, memory, placed, started, yielding, cpus = peek
     if closed is not None:
         # a closed ticket never opens again; one whose VM started on a placement answers it, its live placement settled
         # under the ticket's row first (`work.closed_poll`: a running VM on a silent target ends `lost`)
@@ -1239,7 +1271,10 @@ def _unjudged(  # noqa: PLR0911 - a new, closed, placed, due and held ticket ans
             return _unjudged_locked(db, device, req, now, task_id=task_id, vm_class=vm_class, key=key)
     except _Judge:
         return None
+    except Ended:
+        raise
     except Held:
+        same(req, cpus=cpus, memory=memory, need=_need(req, vm_class))
         # the ticket is judged or refused right now: its state before that is a true answer, and its next poll renews it
         if live and not held:
             return {"state": GRANT_YIELD if yielding else "grant"}
@@ -1261,7 +1296,7 @@ def _unjudged_locked(
     _task, session = _lock_owner(db, device, req, task_id, locked=False)
     _task_id, state, task_state, _depth, _moved, held = session
     if task_state == "closed" or (req.kind == "work" and not _live(db, device, req, task_id, state)):
-        return _close(db, key, now)
+        return close_ended(db, key, now)
     if vm_class is None or vm_class not in CLASSES or req.cpus not in CLASSES[vm_class].cpus:
         raise HubError("request_invalid")
     need = memory_mib(req.cpus, vm_class)
@@ -1297,11 +1332,12 @@ def _unjudged_locked(
 
 RUN_PEEK = (
     "SELECT w.closed_at IS NOT NULL, w.retry_at > %s, EXISTS (SELECT 1 FROM hub.run_placement p"
-    " WHERE p.work_start = w.seq AND p.state IN ('placed','accepted','running')), w.seq, w.reason"
+    " WHERE p.work_start = w.seq AND p.state IN ('placed','accepted','running')), w.seq, w.reason, w.cpus,"
+    " w.operation_id"
     " FROM hub.work_start w WHERE w.session_id=%s AND w.ticket=%s AND w.caller=%s AND w.kind=%s"
 )
 """The unlocked read of a run ticket (`_unjudged_run`): closed, before its retry time, with a live attempt (the
-primary key and the unique index `run_placement_live`)."""
+primary key and the unique index `run_placement_live`), and what binds the ticket (`same`)."""
 
 
 def _unjudged_run(  # noqa: PLR0911 - a new, due, ended, answered and held ticket answer apart
@@ -1314,14 +1350,15 @@ def _unjudged_run(  # noqa: PLR0911 - a new, due, ended, answered and held ticke
     that lock. A new ticket, and an open one without a live attempt whose retry time has passed, go to the judged path
     (`_dispatch_run` under the lock); one that became due after the unlocked read is handed over the same way, after the
     savepoint is rolled back, so the request takes the placement lock while it holds no row. While another transaction
-    holds the ticket's row (a report, a judgement) its attempt is answered as an unlocked read finds it."""
+    holds the ticket's row (a report, a judgement) its attempt is answered as an unlocked read finds it, only to a
+    request of the ticket's own operation and cores (`same`); `Ended` when the session is over then."""
     if req.action != "poll":
         return None
     key = (req.session_id, req.ticket, device, req.kind)
     peek = db.execute(RUN_PEEK, (now, *key)).fetchone()
     if peek is None:
         return None  # a new ticket is judged at once
-    closed, early, live, seq, reason = peek
+    closed, early, live, seq, reason, cpus, operation = peek
     if not (closed or early or live):
         return None  # due without a live attempt by the unlocked read: judged at once
     try:
@@ -1329,14 +1366,36 @@ def _unjudged_run(  # noqa: PLR0911 - a new, due, ended, answered and held ticke
             task, session = _lock_owner(db, device, req, task_id, locked=False)
             _task_id, state, task_state, _depth, _moved, _held = session
             if state in runplace.SESSION_ENDED or task_state == "closed":
-                return _close(db, key, now, operation=req.operation_id)
+                return close_ended(db, key, now, operation=req.operation_id)
             return _dispatch_run(db, device, req, now, online, task=task, key=key, judge=False)
     except _Judge:
         return None
+    except Ended:
+        raise
     except Held:
+        same(req, cpus=cpus, operation=operation)
         attempt = runplace.live(db, seq, locked=False)
         found = runplace.ended_outcome(db, seq, now) if attempt is None else runplace.answer(attempt)
         return found or ({"state": "closed"} if closed else {"state": "unplaced", "reason": reason or PENDING})
+
+
+def _answered(
+    db: room.Connection,
+    device: UUID,
+    req: Request,
+    now: datetime,
+    online: int,
+    *,
+    task_id: UUID,
+    vm_class: str | None,
+    placed: bool,
+) -> dict[str, Any] | None:
+    """The answer of a poll that needs no judgement, by the path of its start; None when it is to be judged."""
+    if placed:
+        return work.unjudged(db, device, req, now, task_id=task_id)
+    if req.kind == "run":
+        return _unjudged_run(db, device, req, now, online, task_id=task_id)
+    return _unjudged(db, device, req, now, task_id=task_id, vm_class=vm_class)
 
 
 def dispatch(
@@ -1377,12 +1436,12 @@ def dispatch(
         # caller's own open ticket of the size, one from before the switch, ends as a close
         closed = close_or_leave(db, req, key, now, leave=leave)
         return closed if later.POLL_AFTER in closed else work_cap.start_refused(req.cpus, cap)
-    if placed:
-        unjudged = work.unjudged(db, device, req, now, task_id=task_id)
-    elif req.kind == "run":
-        unjudged = _unjudged_run(db, device, req, now, online, task_id=task_id)
-    else:
-        unjudged = _unjudged(db, device, req, now, task_id=task_id, vm_class=vm_class)
+    try:
+        unjudged = _answered(db, device, req, now, online, task_id=task_id, vm_class=vm_class, placed=placed)
+    except Ended:
+        if not leave:
+            raise
+        unjudged = later.waits(req)  # the worker ends the ticket, as `close_or_leave` leaves it
     if unjudged is not None:
         return unjudged
     try:

@@ -56,11 +56,12 @@ again names the reason of the ticket's last judgement.
 
 A `close` that met its ticket's row held (a judgement, a report) or its ticket not committed yet comes here as well
 (`starts.close_or_leave`), so the runner waits for nothing and the placement the holder has just made does not outlive
-the ticket. It takes the place of the ticket's pending poll or refusal, and no later poll takes its place: nobody wants
-that start any more. It needs no placement lock (`_closed`), so it goes before every judgement, also before one that met
-the held lock; one that met the held row again goes to the end. It has no end by time (`Entry.until`): it is tried until
-the row is free. The runner reads no answer to its `close`, so it needs to ask for nothing; should this process stop
-before the row is free, the lease of the ticket or of its placement ends them, as when no `close` came at all.
+the ticket. It takes the place of the ticket's pending poll or refusal, and no later poll takes its place, also not one
+that came while the worker tried the `close` (`_drained`): nobody wants that start any more. It needs no placement lock
+(`_closed`), so it goes before every judgement, also before one that met the held lock; one that met the held row again
+goes to the end. It has no end by time (`Entry.until`): it is tried until the row is free. The runner reads no answer to
+its `close`, so it needs to ask for nothing; should this process stop before the row is free, the lease of the ticket or
+of its placement ends them, as when no `close` came at all.
 
 Every wait keeps its end (`starts.BACKSTOP`): a ticket past it whose polls meet a held lock all the time is ended by
 `left` itself once the worker had `GRACE` to judge it.
@@ -113,7 +114,12 @@ CLOSE = "close"
 """The action of a request that gives its start up."""
 HELD_BACK = "held_back"
 """The field of the answer `waiting` of a judgement that names why the start waits (`agent_hub.capacity.held`)."""
-SESSION_SQL = "SELECT s.state, t.state FROM hub.session s JOIN hub.task t ON t.id = s.task_id WHERE s.id = %s"
+SESSION_SQL = (
+    "SELECT s.state, t.state, pg_catalog.set_config('lock_timeout', %s, true)"
+    " FROM hub.session s JOIN hub.task t ON t.id = s.task_id WHERE s.id = %s"
+)
+"""The first read of `_left`. It also bounds every lock wait of the rest of the request again (`occupancy.TRY_WAIT_MS`):
+the rollback of the judgement's savepoint took that bound back."""
 TICKET_SQL = (
     "SELECT w.seq, w.cpus, w.memory_mib, w.operation_id, w.closed_at IS NOT NULL, w.created_at, w.retry_at, w.reason,"
     " EXISTS (SELECT 1 FROM hub.work_placement p WHERE p.work_start = w.seq"
@@ -121,8 +127,12 @@ TICKET_SQL = (
     " FROM hub.work_start w WHERE w.session_id = %s AND w.ticket = %s AND w.caller = %s AND w.kind = %s"
     " FOR UPDATE OF w SKIP LOCKED"
 )
-AGE_SQL = "SELECT created_at, retry_at FROM hub.work_start WHERE session_id=%s AND ticket=%s AND caller=%s AND kind=%s"
-"""The figures of `_poll_ms` for a ticket whose row another transaction holds, read without a lock."""
+AGE_SQL = (
+    "SELECT cpus, memory_mib, operation_id, created_at, retry_at FROM hub.work_start"
+    " WHERE session_id=%s AND ticket=%s AND caller=%s AND kind=%s"
+)
+"""What binds a ticket whose row another transaction holds (`starts.same`) and the figures of `_poll_ms`, read without a
+lock."""
 KEEP_SQL = "UPDATE hub.work_start SET expires_at = GREATEST(expires_at, %s) WHERE seq = %s AND target IS NULL"
 """The poll renews its ticket's time, as every poll does; never that of a grant or a lapsed one, which only a judgement
 settles."""
@@ -161,9 +171,28 @@ def left(
 ) -> dict[str, Any]:
     """The answer to a request that is to be judged while another transaction holds the placement lock or a row of the
     start (module docstring), with the checks of the judged path that need no lock. `placed`: a start of the kind
-    `work` the hub places on any device (`agent_hub.workplace.store`)."""
+    `work` the hub places on any device (`agent_hub.workplace.store`). A lock it does not get in the bound of
+    `SESSION_SQL` is a wait as well: its savepoint is rolled back and the worker writes the ticket."""
+    try:
+        with db.transaction():
+            return _left(db, device, req, now, task_id=task_id, vm_class=vm_class, placed=placed)
+    except psycopg.errors.LockNotAvailable:
+        return waits(req)
+
+
+def _left(
+    db: room.Connection,
+    device: UUID,
+    req: starts.Request,
+    now: datetime,
+    *,
+    task_id: UUID,
+    vm_class: str | None,
+    placed: bool,
+) -> dict[str, Any]:
+    """`left` inside its savepoint."""
     key = (req.session_id, req.ticket, device, req.kind)
-    state = db.execute(SESSION_SQL, (req.session_id,)).fetchone()
+    state = db.execute(SESSION_SQL, (f"{occupancy.TRY_WAIT_MS}ms", req.session_id)).fetchone()
     if state is None or starts.over(db, device, req, task_id=task_id, state=state[0], task_state=state[1]):
         return starts.close_or_leave(db, req, key, now)
     if req.kind == "run":
@@ -190,17 +219,28 @@ def left(
     row = db.execute(TICKET_SQL, key).fetchone()
     if row is None and req.action == "refuse" and not placed:
         # a refusal opens no ticket (a placed start takes it as a poll)
-        age = db.execute(AGE_SQL, key).fetchone()
-        return {"state": "closed"} if age is None else waits(req, None, poll_ms=_poll_ms(now, *age))
+        return _unlocked(db, req, key, now, need) or {"state": "closed"}
     if row is None:
         reason = starts.TURN if req.kind == "run" else None  # an open run ticket without a reason is a placed one
         seq = starts.opened(db, req, key, need=need, disk_need=disk_need, now=now, reason=reason)
         # another request opened the ticket meanwhile: its row is checked like every ticket that is there
         row = None if seq is not None else db.execute(TICKET_SQL, key).fetchone()
     if row is None:  # opened here, or held or not committed yet by the other request: the worker judges it
-        age = db.execute(AGE_SQL, key).fetchone()
-        return waits(req, None, poll_ms=FIRST_POLL_MS if age is None else _poll_ms(now, *age))
+        return _unlocked(db, req, key, now, need) or waits(req)
     return _left_open(db, device, req, now, row=row, need=need, disk_need=disk_need, placed=placed)
+
+
+def _unlocked(
+    db: room.Connection, req: starts.Request, key: tuple[Any, ...], now: datetime, need: int
+) -> dict[str, Any] | None:
+    """The answer `waits` for a ticket whose row another transaction holds, once `req` names that ticket's start
+    (`starts.same`); None for a ticket no committed row shows."""
+    found = db.execute(AGE_SQL, key).fetchone()
+    if found is None:
+        return None
+    cpus, memory, operation, created, retry = found
+    starts.same(req, cpus=cpus, memory=memory, operation=operation, need=need)
+    return waits(req, poll_ms=_poll_ms(now, created, retry))
 
 
 def _left_open(  # noqa: PLR0911 - placed, refused, ended and waiting tickets answer apart
@@ -219,10 +259,7 @@ def _left_open(  # noqa: PLR0911 - placed, refused, ended and waiting tickets an
     lease = now + starts.LEASE
     # only a refusal of the device's own grant ends one; a placed start is refused by its target alone
     refusal = req.action == "refuse" and req.kind != "run" and not placed
-    if req.kind == "run" and (cpus != req.cpus or operation != req.operation_id):
-        raise HubError("id_conflict")
-    if cpus != req.cpus or (req.kind == "ci" and memory != need):
-        raise HubError("request_invalid")
+    starts.same(req, cpus=cpus, memory=memory, operation=operation, need=need)
     if placed and live_placement:
         found = work.live(db, seq)
         live_placement = found is not None and work.settle(db, found, now) is not None
@@ -401,7 +438,10 @@ def _drained() -> None:
                     _waiting.pop(key, None)
             continue
         with _lock:
-            _pending.setdefault(key, entry)  # a request of the ticket that came meanwhile stands there already
+            # a request of the ticket that came meanwhile stands there already; it gives way to a `close` alone, since
+            # nobody wants that start any more
+            if entry.req.action == CLOSE or key not in _pending:
+                _pending[key] = entry
             if met == "lock":
                 _pending.move_to_end(key, last=False)
                 # a `close` needs no lock: none waits behind the entry that does
