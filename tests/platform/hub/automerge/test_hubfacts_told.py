@@ -602,16 +602,16 @@ def test_the_job_builds_with_the_readers_guard_and_repositories(
     at = scene.context.clock().timestamp()
     stand_in, real = reader_app.guard, RateGuard()
     reader_app.guard = real
-    real.observe(499, at + 60.0, now=at, limit=1000)
-    real.observe(990, at + 90.0, now=at, limit=1000)  # neither the fresh other budget of `core` lifts it
-    real.observe(980, at + 3000.0, "graphql", now=at, limit=1000)  # nor the later window of GraphQL
+    real.observe(4990, at + 60.0, now=at, limit=10000)
+    real.observe(9900, at + 90.0, now=at, limit=10000)  # neither the fresh other budget of `core` lifts it
+    real.observe(9800, at + 3000.0, "graphql", now=at, limit=10000)  # nor the later window of GraphQL
     scene.builds = [built()]
     assert ready_job.run(scene.context) == 0
     assert not real.left_below(ready_job.RESERVE, at + 61.0)  # the reading's window is over
     reader_app.guard = real = RateGuard()
-    real.observe(500, at + 120.0, now=at, limit=1000)  # the reserve is left
+    real.observe(5000, at + 120.0, now=at, limit=10000)  # the reserve is left
     assert ready_job.run(scene.context) == 1
-    real.observe(499, at + 3000.0, "graphql", now=at, limit=1000)  # now GraphQL is below the reserve, `core` is not
+    real.observe(4990, at + 3000.0, "graphql", now=at, limit=10000)  # now GraphQL is below the reserve, `core` is not
     scene.builds = [built()]
     assert ready_job.run(scene.context) == 0
     _row(scene, support.NUMBER, **FINISHED)
