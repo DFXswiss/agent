@@ -14,6 +14,8 @@ export const COVERS = [
   'route:/o/:org/t/:task/queue',
   'list:task.queue',
   'route:/o/:org/t/:task/operations',
+  'route:/o/:org/t/:task/operations/:operation/result',
+  'list:operation.result',
   'route:/o/:org/t/:task/sessions',
   'tab:history',
   'route:/o/:org/t/:task/history',
@@ -95,6 +97,18 @@ test('route:/o/:org/t/:task/operations', async ({ volume }, info) => {
     ready: (page) => page.getByTestId('task.operations.page.rows').getByTestId('operations.item').first(),
     primary: (page) => page.getByTestId('task.operations.page.back'),
     also: ['list:task.operations'],
+  });
+});
+
+// the 100 issues one operation answered with (§5.4): the list page behind "Show all" of the ten of its card
+test('route:/o/:org/t/:task/operations/:operation/result', async ({ volume }, info) => {
+  const { big_task: task, listed_operation: operation } = volume.data;
+  await openView(volume, info, {
+    id: 'route:/o/:org/t/:task/operations/:operation/result',
+    path: orgPath(volume.data, `/t/${task}/operations/${operation}/result`),
+    ready: (page) => page.getByTestId('task.result.page.rows').getByTestId('operation.entry').first(),
+    primary: (page) => page.getByTestId('task.result.page.back'),
+    also: ['list:operation.result'],
   });
 });
 

@@ -225,6 +225,9 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 - Route: `/o/:org/t/:task/operations`
   - Screen: the full list of the operations of the task (§5.4, ADR-796)
   - Right: task:read
+- Route: `/o/:org/t/:task/operations/:operation/result`
+  - Screen: the full list of the issues, pull requests or comments one operation answered with (§5.4, ADR-796)
+  - Right: task:read
 - Route: `/o/:org/t/:task/sessions`
   - Screen: the full list of the sessions of the task (§5.3, ADR-796)
   - Right: task:read
@@ -3412,6 +3415,10 @@ View type of the UI health report: `starts`.
 word), When (the relative time) and the row menu, whose "Details" opens the dialog with the operation's card (subject,
 facts, errors, who did it), its transitions (with the log time), decrypted params and result, with
 the same readable views of issue and pull request lists and of a read issue as the chat card (§5.2).
+A card shows the first ten issues, pull requests or comments of a result and the first ten labels of an entry.
+With more, "Show all" leads to the list page of that result, `/o/:org/t/:task/operations/:operation/result` (`ResultScreen.tsx`), with a search and the windowed list `operation.result`.
+The link names no number: the result is sealed, so the hub cannot count its entries.
+"All labels" opens the entry on GitHub.
 The tab reads and shows the ten newest (`limit=10`), and "Show all {n}" with the hub's `total` leads to the list page of the task's operations `/o/:org/t/:task/operations` (`OperationsScreen.tsx`, §12.3c C3).
 Above 10 000 operations the hub counts no further, and the link names no number.
 The list page has the same columns, a search over the operation and its state, and the windowed list `task.operations`; it reads pages of 100 while scrolling.

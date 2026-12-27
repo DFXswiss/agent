@@ -5,6 +5,8 @@ export const LIST_IDS = [
   'session.chat',
   'chat.files',
   'task.operations',
+  // what one operation of a task answered with: its issues, pull requests or comments
+  'operation.result',
   'task.sessions',
   'task.audit',
   'whiteboard.entries',

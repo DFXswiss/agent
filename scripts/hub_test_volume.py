@@ -256,6 +256,8 @@ EXPIRES = timedelta(days=20)
 BIG = 64 * 1024
 """The contract's largest text of a message, tool input or result, whiteboard entry (64 KiB)."""
 REPOSITORIES = 2_000
+#: Issues of the operation that answered with a list: the largest page of `github.list_issues`.
+ISSUES = 100
 """Repositories of the largest operation result (about 160 KB of JSON: close to the 256 KiB ciphertext bound)."""
 VALUE_MODELS = (
     ("claude-opus-5-5", 15),
@@ -669,6 +671,7 @@ class Seeder:
             "big_session": big["session"],
             "big_child": big["child"],
             "big_operation": big["operation"],
+            "listed_operation": big["listed"],
             "small_task": tasks[1],
             "small_session": small["session"],
             "deep_session": tree,
@@ -1036,7 +1039,7 @@ class Seeder:
             )
             device_events.extend(self.round_events(org, device, task, kinds))
             marks.append(len(device_events))
-        largest = ""
+        largest = listed = ""
         if big_items:
             line = "x" * BIG
             markdown = ("A long paragraph of **Markdown** text. " * 1700)[:BIG]
@@ -1061,8 +1064,38 @@ class Seeder:
                     ("session.file", {"path": "repo/big.txt", "op": "write", "sha256": "2" * 64, "size": BIG}),
                 )
             )
+            # one operation that answered with a full page of issues: the list page of its result
+            listed = str(uuid7())
+            operations.append((listed, per_kind))
+            issues = [
+                {
+                    "number": n,
+                    "title": f"Issue {n} of the volume repository",
+                    "state": "open",
+                    "author": f"author-{n % 7}",
+                    "labels": [f"label-{n % 5}"],
+                    "comments": n % 9,
+                    "created_at": format_time(now()),
+                    "updated_at": format_time(now()),
+                    "url": f"https://github.com/volume-org/repository-00000/issues/{n}",
+                }
+                for n in range(ISSUES, 0, -1)
+            ]
+            asked = {"repo": "volume-org/repository-00000", "per_page": ISSUES}
+            for kind, body in (
+                ("operation.params", {"operation_id": listed, "type": "github.list_issues", "params": asked}),
+                (
+                    "operation.result",
+                    {
+                        "operation_id": listed,
+                        "status": "succeeded",
+                        "result": {"issues": issues, "page": 1, "per_page": ISSUES, "next_page": 2},
+                    },
+                ),
+            ):
+                device_events.append(org.seal(device, kind, body, task=task, session=session, ref=listed))
             largest = str(uuid7())
-            operations.append((largest, per_kind))
+            operations.append((largest, per_kind + 1))
             repositories = [
                 {"repo": f"volume-org/repository-{n:05d}", "default_branch": "main", "private": False, "allowed": True}
                 for n in range(REPOSITORIES)
@@ -1083,12 +1116,17 @@ class Seeder:
             end = len(device_events) if start + step >= len(prompts) else marks[start + step - 1]
             self.store(device, device_events[marks[start - 1] if start else 0 : end])
             self.store(founder, prompts[start : start + step])
-        self.operation_rows(org, task, session, operations)
+        self.operation_rows(org, task, session, operations, {listed: "github.list_issues"})
         if big_items:
             self.charges(org, task, [session, child], per_kind)
         # a later main session (a restart of the task): its countdown item comes last in the timeline
         self.session(org, task)
-        return {"session": session, "child": child, "operation": largest or operations[-1][0]}
+        return {
+            "session": session,
+            "child": child,
+            "operation": largest or operations[-1][0],
+            "listed": listed or operations[-1][0],
+        }
 
     @staticmethod
     def round_events(org: Org, device: Actor, task: str, kinds: Sequence[tuple[str, object, str, str]]) -> list[Json]:
@@ -1129,8 +1167,11 @@ class Seeder:
             return False
         return True
 
-    def operation_rows(self, org: Org, task: str, session: str, operations: Sequence[tuple[str, int]]) -> None:
-        """The operation rows (content-free) of the stored `operation.params`/`operation.result` events."""
+    def operation_rows(
+        self, org: Org, task: str, session: str, operations: Sequence[tuple[str, int]], types: dict[str, str]
+    ) -> None:
+        """The operation rows (content-free) of the stored `operation.params`/`operation.result` events; `types` names
+        the type of an operation that is no `github.list_repositories`."""
         assert self.device is not None
         params: dict[str, str] = {}
         results: dict[str, str] = {}
@@ -1151,7 +1192,7 @@ class Seeder:
                 session,
                 self.device.id,
                 self.device.id,
-                "github.list_repositories",
+                types.get(op, "github.list_repositories"),
                 params.get(op),
                 results.get(op),
                 at - timedelta(seconds=len(operations) - index),

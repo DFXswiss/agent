@@ -87,12 +87,16 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/composer/Composer.tsx': { count: 1, reason: 'chips of the composer (fixed suggestions)' },
   'src/ui/composer/ModeChoice.tsx': {
     count: 2,
-    reason: 'the working modes of the catalogue and the modes one needs (at most 64, ADR-098)',
+    reason: 'the working modes of the catalogue (a closed list of the code, contracts/modes) and the modes one needs',
   },
-  'src/ui/modes/ModeChips.tsx': { count: 1, reason: 'the working modes that are on for a task (at most 64, ADR-098)' },
+  'src/ui/modes/ModeChips.tsx': {
+    count: 1,
+    reason: 'the working modes that are on for a task (of the closed catalogue of the code, contracts/modes)',
+  },
   'src/ui/screens/task/TaskModes.tsx': {
     count: 2,
-    reason: 'the working modes of a task and those of the catalogue it can switch on (at most 64, ADR-098)',
+    reason:
+      'the working modes of a task and those it can switch on (the closed catalogue of the code, contracts/modes)',
   },
   'src/ui/composer/Attachments.tsx': { count: 1, reason: 'files attached to one prompt (at most 10, ADR-109)' },
   'src/ui/composer/OrderTodos.tsx': {
@@ -383,10 +387,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   },
   'src/ui/settings/sections/language/index.tsx': { count: 1, reason: 'the supported locales (closed list)' },
   'src/ui/chat-items/operation/Card.tsx': {
-    count: 4,
+    count: 2,
     reason:
-      'facts of one operation; one GitHub page of issues or pull requests and one page of comments (per_page at most ' +
-      '100) and the labels of one entry (at most 100, runner github/issues.py)',
+      'the facts of one operation (a handful) and the first ten labels of one entry (OVERVIEW_LIMIT, the rest at ' +
+      'GitHub); its issues, pull requests and comments are OverviewLists, whole on their list page operation.result',
   },
   'src/ui/claude-items/file-group.tsx': {
     count: 1,
@@ -395,8 +399,9 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/claude-items/parts/Operation.tsx': {
     count: 3,
     reason:
-      'the Claude Code form of the operation card (ADR-105 addendum): the labels of one entry (at most 100), one ' +
-      'GitHub page of issues or pull requests (per_page at most 100) and the facts of one operation',
+      'the Claude Code form of the operation card (ADR-105 addendum): the first ten labels of one entry, the first ' +
+      'ten issues or pull requests of a result (OVERVIEW_LIMIT, whole on their list page operation.result) and the ' +
+      'facts of one operation (a handful)',
   },
   'src/ui/claude-items/parts/File.tsx': {
     count: 2,

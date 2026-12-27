@@ -217,6 +217,54 @@ describe('platform operations in the form of a tool call', () => {
     expect(screen.getAllByTestId('chat.operation.invalid')).toHaveLength(3);
   });
 
+  it('draws ten entries and comments and leads to the list page of the result', async () => {
+    const t = await tab();
+    const eleven = Array.from({ length: 11 }, (_, n) => n);
+    act(() => {
+      putOperations(t.store, [
+        opRow(t, { operation_id: 'op-1', type: 'github.list_issues', state: 'succeeded' }),
+        opRow(t, { operation_id: 'op-2', type: 'github.get_issue', state: 'succeeded' }),
+      ]);
+      putEvents(t.store, t.wg, [
+        ...both(
+          t,
+          'op-1',
+          'github.list_issues',
+          { repo: 'dfx/agent' },
+          {
+            issues: eleven.map((n) => ({
+              number: 20 - n,
+              title: `Issue ${n}`,
+              state: 'open',
+              author: 'octo',
+              labels: n === 0 ? eleven.map((m) => `label-${m}`) : [],
+              url: `https://github.com/dfx/agent/issues/${20 - n}`,
+            })),
+            next_page: null,
+            truncated: false,
+          },
+        ),
+        ...both(
+          t,
+          'op-2',
+          'github.get_issue',
+          { repo: 'dfx/agent', number: 4 },
+          { number: 4, title: 'T', body: '', comments: eleven.map((n) => ({ id: n + 1, body: `Comment ${n}` })) },
+        ),
+      ]);
+    });
+    const cards = await screen.findAllByTestId('operation.card');
+    const by = (id: string) => within(cards.find((card) => card.dataset.operation === id)!);
+    expect(by('op-1').getAllByTestId('operation.entry')).toHaveLength(10);
+    expect(by('op-1').getAllByTestId('operation.entry.label')).toHaveLength(10);
+    expect(by('op-1').getByRole('link', { name: 'All labels of #20' })).toBeVisible();
+    const list = by('op-1').getByTestId('operation.listing.show-all');
+    expect(list.getAttribute('href')).toMatch(/\/operations\/op-1\/result$/);
+    expect(by('op-2').getByTestId('operation.issue.comments')).not.toHaveTextContent('Comment 10');
+    const comments = by('op-2').getByTestId('operation.issue.show-all');
+    expect(comments.getAttribute('href')).toMatch(/\/operations\/op-2\/result$/);
+  });
+
   it('draws listed issues and pull requests, a read issue and an unverifiable result as lines', async () => {
     const t = await tab();
     const issue = (number: number, title: string, extra: Record<string, unknown> = {}) => ({

@@ -4,7 +4,8 @@
 // feature: the router leaves it out while the hub has work management off. The full to-do list of a task,
 // `/o/:org/t/:task/todos` (pull-request-records.md, calm pages C4), is a route of the feature `task_todos`. The full
 // list of its links, `/o/:org/t/:task/links` (ADR-455 section 4, calm pages C4), and those of its waiting instructions,
-// `/o/:org/t/:task/queue` (ADR-083 section 3), its operations, `/o/:org/t/:task/operations`, its sessions,
+// `/o/:org/t/:task/queue` (ADR-083 section 3), its operations, `/o/:org/t/:task/operations`, what one of them answered with,
+// `/o/:org/t/:task/operations/:operation/result`, its sessions,
 // `/o/:org/t/:task/sessions`, its costs per session and per person, `/o/:org/t/:task/charges` and
 // `/o/:org/t/:task/charges/people`, its history, `/o/:org/t/:task/history`, and its whiteboard,
 // `/o/:org/t/:task/whiteboard`, with the versions of an entry, `/o/:org/t/:task/whiteboard/:entry/history`, belong to
@@ -23,6 +24,7 @@ const SessionsScreen = lazyScreen(() => import('./SessionsScreen'), 'SessionsScr
 const ChargesScreen = lazyScreen(() => import('./ChargesScreen'), 'ChargesScreen');
 const ChargesPeopleScreen = lazyScreen(() => import('./ChargesScreen'), 'ChargesPeopleScreen');
 const BrowserRecordScreen = lazyScreen(() => import('./BrowserRecordScreen'), 'BrowserRecordScreen');
+const ResultScreen = lazyScreen(() => import('./ResultScreen'), 'ResultScreen');
 const FilesScreen = lazyScreen(() => import('./FilesScreen'), 'FilesScreen');
 const HistoryScreen = lazyScreen(() => import('./HistoryScreen'), 'HistoryScreen');
 const BoardScreen = lazyScreen(() => import('./BoardScreen'), 'BoardScreen');
@@ -39,6 +41,7 @@ export const routes: RouteObject[] = [
   { path: '/o/:org/t/:task/links', element: <LinksScreen /> },
   { path: '/o/:org/t/:task/queue', element: <QueueScreen /> },
   { path: '/o/:org/t/:task/operations', element: <OperationsScreen /> },
+  { path: '/o/:org/t/:task/operations/:operation/result', element: <ResultScreen /> },
   { path: '/o/:org/t/:task/sessions', element: <SessionsScreen /> },
   { path: '/o/:org/t/:task/charges', element: <ChargesScreen /> },
   { path: '/o/:org/t/:task/charges/people', element: <ChargesPeopleScreen /> },

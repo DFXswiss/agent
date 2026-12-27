@@ -381,6 +381,56 @@ describe('issue and pull request operations', () => {
     expect(within(by('op-3')).getByTestId('operation.listing.empty')).toHaveTextContent('No issues.');
   });
 
+  it('shows ten entries, labels and comments and leads to the list page of the result', async () => {
+    const { t } = await page();
+    const labels = Array.from({ length: 11 }, (_, n) => `label-${n}`);
+    act(() => {
+      putOperations(t.store, [
+        row(t, { operation_id: 'op-1', type: 'github.list_issues', state: 'succeeded' }),
+        row(t, { operation_id: 'op-2', type: 'github.get_issue', state: 'succeeded' }),
+      ]);
+      putEvents(t.store, t.wg, [
+        ...op(
+          t,
+          'op-1',
+          'github.list_issues',
+          { repo: 'dfx/agent' },
+          {
+            issues: Array.from({ length: 11 }, (_, n) => issue(20 - n, `Issue ${n}`, n === 0 ? { labels } : {})),
+            next_page: null,
+            truncated: false,
+          },
+        ),
+        ...op(
+          t,
+          'op-2',
+          'github.get_issue',
+          { repo: 'dfx/agent', number: 4 },
+          {
+            ...issue(4, 'Login fails'),
+            body: null,
+            pull_request: false,
+            comments_total: 11,
+            comments: Array.from({ length: 11 }, (_, n) => ({ id: n + 1, author: 'alice', body: `Comment ${n}` })),
+            comments_next_page: null,
+            truncated: false,
+          },
+        ),
+      ]);
+    });
+    const cards = await screen.findAllByTestId('operation.card');
+    const by = (id: string) => within(cards.find((card) => card.getAttribute('data-operation') === id)!);
+    expect(by('op-1').getAllByTestId('operation.entry')).toHaveLength(10);
+    expect(by('op-1').getAllByTestId('operation.entry.label')).toHaveLength(10);
+    const more = by('op-1').getByRole('link', { name: 'All labels of #20' });
+    expect(more).toHaveAttribute('href', 'https://github.com/dfx/agent/issues/20');
+    const list = by('op-1').getByTestId('operation.listing.show-all');
+    expect(list.getAttribute('href')).toMatch(/\/operations\/op-1\/result$/);
+    expect(by('op-2').getAllByTestId('operation.issue.comment')).toHaveLength(10);
+    const comments = by('op-2').getByTestId('operation.issue.show-all');
+    expect(comments.getAttribute('href')).toMatch(/\/operations\/op-2\/result$/);
+  });
+
   it('shows a read issue with its text and comments, a created and an updated issue and the connection', async () => {
     const { t } = await page();
     act(() => {

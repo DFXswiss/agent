@@ -39,6 +39,8 @@ const OUTSIDE: Readonly<Record<string, string>> = {
     'the full list of the waiting instructions of a task, below its task page: "Show all {n}" of the queue of its chat',
   '/o/:org/t/:task/operations':
     'the full list of the operations of a task, below its task page: "Show all {n}" of its tab "Operations"',
+  '/o/:org/t/:task/operations/:operation/result':
+    'the full list of what an operation of a task answered with: "Show all" of its card in the chat',
   '/o/:org/t/:task/sessions':
     'the full list of the sessions of a task, below its task page: "Show all {n}" of its tab "Sessions"',
   '/o/:org/t/:task/sessions/:session/record':
@@ -923,6 +925,11 @@ const SUB_PAGES: Readonly<
   '/o/:org/t/:task/people': {
     landing: '/o/:org/t/:task',
     module: 'src/ui/screens/task/PeopleScreen.tsx',
+  },
+  // what an operation answered with: its card shows the first ten
+  '/o/:org/t/:task/operations/:operation/result': {
+    landing: '/o/:org/t/:task',
+    module: 'src/ui/screens/task/ResultScreen.tsx',
   },
   // a run of file changes: its row in the chat shows the newest ten
   '/o/:org/t/:task/sessions/:session/files': {
