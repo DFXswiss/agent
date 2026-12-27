@@ -18,10 +18,11 @@ An event begins its pass at once (`agent_hub.jobs.wake`); its interval is only t
   endpoint family, ADR-1914) or of GraphQL (`RateGuard.left_below`) - it builds only the pull requests with a live merge
   request, or with the clean reviews their base needs, no failed check and no conflict (`hubfacts._AWAITED`), and
   nothing once the guard pauses: these budgets are the ones the sessions' operations spend as well. One whose checks
-  still run is among them: the hub's row does not say whether a check that runs is one the merge needs. On 2026-12-26 from 23:00 to 23:17 UTC the job alone sent 4,681
-  counted requests of the 7,850 of the hour, and the quota had been spent before the end of every hour since the job's
-  release at 19:28 UTC. Until 2026-12-27 it built nothing at all below the reserve and left these to the reader, which
-  did not renew them in time: finished pull requests waited without fresh facts (DFXswiss/packages#423).
+  still run is among them: the hub's row does not say whether a check that runs is one the merge needs.
+  On 2026-12-26 from 23:00 to 23:17 UTC the job alone sent 4,681 counted requests of the 7,850 of the
+  hour, and the quota had been spent before the end of every hour since the job's release at 19:28 UTC. Until
+  2026-12-27 it built nothing at all below the reserve and left these to the reader, which did not renew them in time:
+  finished pull requests waited without fresh facts (DFXswiss/packages#423).
 """
 
 from __future__ import annotations

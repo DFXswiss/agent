@@ -536,7 +536,7 @@ Amended on 2026-12-26 (#3054): also the files of its pull are no longer read aga
 | H-111, H-112 | One per request a user's agent stored, ≤ 20 per pass of 5 s |
 | H-113 | ≤ 12 per finished measuring run: one per repository and night, and those started by hand |
 | H-114 | ≤ 1 per measuring VM and repository it needs |
-| H-115 | About 12 per hour and repository that hides its settings, no bound: builds that miss the kept answer at once each ask, a failed read is not kept, and a delivery of `standing.EVENTS` or a restart drops the answer |
+| H-115 | About 12 per hour and repository that hides its settings, no bound (note 24) |
 
 Notes to the formulas:
 
@@ -550,6 +550,9 @@ Notes to the formulas:
     Now the listing of `.github` at the same ref decides whether that path is asked; while the listing is unchanged and its entry is kept (`ETAGS_MAX` 4096 addresses, least recently used out first, keyed by path and parameters), it answers `304`.
     The listing's counted `200`s are one per (repository, base) after each change under `.github`, after each new token whose `ETag` GitHub does not match, and after the entry was pushed out of the cache.
     A repository without `.github` keeps one counted `404` per `build_due` call and again after `MEMO_S` (the listing's); a listing that fails, is no list, has 1,000 entries or has an entry that is no object or whose `name` is no string asks the path as before.
+
+24. H-115 is one request per `standing.STANDS_S` 300 s in a steady hour.
+    More are sent when builds that find no kept answer ask at once, after a failed read, which is not kept, after a delivery of `standing.EVENTS` and after a restart.
 
 ### Figures in the repository
 

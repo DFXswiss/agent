@@ -2247,13 +2247,6 @@ class _Handler(DoubleHandler):
             refusal = graphql_error(None, kind, "Could not resolve to a Repository.")
             return 200, {"data": {"rateLimit": rate, "repository": None}, **refusal}, []
         repo = reading.the_repo
-        if query.startswith("query MergeSettings("):
-            allowed = {
-                "mergeCommitAllowed": repo.merge_settings.get("allow_merge_commit", True),
-                "squashMergeAllowed": repo.merge_settings.get("allow_squash_merge", True),
-                "rebaseMergeAllowed": repo.merge_settings.get("allow_rebase_merge", True),
-            }
-            return 200, {"data": {"rateLimit": rate, "repository": allowed}}, []
         if query.startswith("query Pull("):
             number = variables.get("number")
             pull = repo.pulls.get(number) if isinstance(number, int) and not isinstance(number, bool) else None
@@ -2266,8 +2259,16 @@ class _Handler(DoubleHandler):
         if query.startswith("query Lists("):
             blobs = {key: self._hub_blob(repo, sha) for key, sha in variables.items() if key.startswith("list")}
             trees = {key: self._hub_tree(repo, sha) for key, sha in variables.items() if key.startswith("entries")}
-            return 200, {"data": {"rateLimit": rate, "repository": blobs | trees}}, []
-        return 200, {"data": {"rateLimit": rate, "repository": self._hub_reconcile(repo, variables)}}, []
+            found: dict[str, Any] = blobs | trees
+        elif query.startswith("query MergeSettings("):
+            found = {
+                "mergeCommitAllowed": repo.merge_settings.get("allow_merge_commit", True),
+                "squashMergeAllowed": repo.merge_settings.get("allow_squash_merge", True),
+                "rebaseMergeAllowed": repo.merge_settings.get("allow_rebase_merge", True),
+            }
+        else:
+            found = self._hub_reconcile(repo, variables)
+        return 200, {"data": {"rateLimit": rate, "repository": found}}, []
 
     def _hub_tree(self, repo: Repo, sha: object) -> dict[str, Any] | None:
         """A folder of ``query Lists`` with its files, empty for an ID of a file; null for one the repository does not
