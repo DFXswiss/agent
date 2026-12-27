@@ -43,10 +43,11 @@ The guest of a work VM speaks to the hub itself instead of being asked by its de
 
 **Session VMs** (ML-06, second part, migration `20261226120245_guest_link_session`): the same link, enrollment, report
 and end exist for a session VM (`vm_kind` `session`, ID `vm-<8 hex>`), whose guest's control process holds the key.
-The hub links a session VM only for the device its own `hub.vm` row places it on (`_SESSION_VM`, `not_found`
-otherwise), because from the next slices on a link speaks for the sessions the hub places on that VM; the bound of
-`LINKS_MAX` links in `RECENT` and the answer of `states` hold per kind, and `states` answers the kind the device asks
-for (`work` unless it asks for `session`), so a device of today never reads a session VM's link.
+The hub links a session VM only for the device its own `hub.vm` row places it on (`_SESSION_VM`, `not_found` with
+`Retry-After: UNPLACED_AFTER_S` otherwise, for that VM alone), because from the next slices on a link speaks for the
+sessions the hub places on that VM; the bound of `LINKS_MAX` links in `RECENT` and the answer of `states` hold per
+kind, and `states` answers the kind the device asks for (`work` unless it asks for `session`), so a device of today
+never reads a session VM's link.
 
 Each request is one short transaction of at most four statements, each a lock taken with `try` or one bounded probe of
 an index (the primary key, `guest_link_enroll`, `guest_link_made`, `guest_link_seen`, `guest_link_vm_enrolled` or
@@ -102,6 +103,11 @@ OWN_ASK_MAX_S = 600
 in seconds; after it the device asks the VM itself again (13-work-vm.md section 7). The hub names it in every answer of
 `states` (`own_ask_max_s`, E-76: the hub decides, the device applies it), so a guest that reports while its VM hangs, or
 a copied key, keeps a hung VM out of the alarm for at most this plus the alarm's delay."""
+UNPLACED_AFTER_S = REPORT_S
+"""When a device may ask again for the link of a session VM the hub does not place on it yet, in seconds: the
+`Retry-After` of that `404` (Review 2 of #2885). The VM's `hub.vm` row comes through the device's outbox within seconds
+of its start, so one report period later the hub knows it; the device holds that VM's codes alone for it (E-76: the hub
+decides when and for which VM, the device applies it)."""
 CODE_BYTES = 32
 ENROLL_CONTEXT = "agent-guest-enroll/v1"
 HEALTH_CONTEXT = "agent-guest-health/v1"
@@ -203,7 +209,7 @@ def issue(connection: Connection, device: UUID, body: LinkRequest, *, clock: Clo
     "Session VMs"); the count and the insert under the device's issuance lock, never waited for (`_LOCK`), at the hub's
     time read under it."""
     if body.vm_kind == "session" and connection.execute(_SESSION_VM, (body.vm_id, device)).fetchone() is None:
-        raise HubError("not_found")
+        raise HubError("not_found", headers={"Retry-After": str(UNPLACED_AFTER_S)})
     locked = connection.execute(_LOCK, (device,)).fetchone()
     if locked is None or not locked[0]:
         raise HubError("rate_limited", headers={"Retry-After": "1"})
@@ -258,10 +264,10 @@ def _lock_vm(connection: Connection, device: UUID, vm_id: str) -> None:
 
 
 def end(connection: Connection, device: UUID, vm_id: str, *, clock: Clock) -> dict[str, Any]:
-    """The device deleted the work VM `vm_id`: every live link of it ends (`deleted`), so a key copied out of the VM
-    reports no more (D-2020-9: the key ends with the VM); the rows stay. Answers how many ended (0 for a VM without a
-    live link, also on a repeat). It changes the VM's rows under the VM's link lock (`_lock_vm`), at the hub's time
-    read under it."""
+    """The device deleted the work VM or session VM `vm_id`: every live link of it ends (`deleted`), so a key copied out
+    of the VM reports no more (D-2020-9: the key ends with the VM); the rows stay. Answers how many ended (0 for a VM
+    without a live link, also on a repeat). It changes the VM's rows under the VM's link lock (`_lock_vm`), at the
+    hub's time read under it."""
     _lock_vm(connection, device, vm_id)
     now = clock()  # under the lock, as `enroll` reads it
     rows = connection.execute(_END, {"now": now, "device": device, "vm": vm_id}).fetchall()

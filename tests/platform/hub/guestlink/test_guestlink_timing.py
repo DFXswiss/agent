@@ -162,6 +162,13 @@ class Run:
         found["POST guest-links (session VM)"] = self.measure(
             lambda: _ok(bench.other_client.post(LINKS, json={"vm_kind": "session", "vm_id": placed[-1]})), place
         )
+        unplaced = iter(f"vm-d{index:07x}" for index in range(10**6))  # no `hub.vm` row: the refusal with its delay
+
+        def refused() -> None:
+            answer = bench.other_client.post(LINKS, json={"vm_kind": "session", "vm_id": next(unplaced)})
+            assert (answer.status_code, answer.headers["Retry-After"]) == (404, str(store.UNPLACED_AFTER_S))
+
+        found["POST guest-links (session VM not placed)"] = self.measure(refused)
         found["GET links (session VMs)"] = self.measure(lambda: _ok(bench.other_client.get(LINKS + "?kind=session")))
         fresh: list[Guest] = []
 

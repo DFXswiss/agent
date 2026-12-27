@@ -524,6 +524,8 @@ def test_no_route_exists_while_the_switch_is_off(bench: Bench) -> None:
 def test_a_session_vm_is_linked_only_for_the_device_the_hub_places_it_on(bench: Bench) -> None:
     unknown = bench.client.post(LINKS, json={"vm_kind": "session", "vm_id": SESSION_VM})
     assert (unknown.status_code, unknown.json()["error"]) == (404, "not_found")
+    # the hub decides when the device asks again, for this VM alone (E-76, Review 2 of #2885)
+    assert unknown.headers["Retry-After"] == str(store.UNPLACED_AFTER_S) == "30"
     bench.place(SESSION_VM, device=bench.other)
     elsewhere = bench.client.post(LINKS, json={"vm_kind": "session", "vm_id": SESSION_VM})
     assert (elsewhere.status_code, elsewhere.json()["error"]) == (404, "not_found")

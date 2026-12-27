@@ -3,7 +3,7 @@ doubles/github and mail,2026-12-26T10:56:06Z,46.383,1,pass,
 
 doubles/model and login,2026-12-24T20:42:49Z,70.953,1,pass,
 
-guest/basics,2026-12-26T21:20:38Z,72.445,2,pass,
+guest/basics,2026-12-27T00:52:08Z,109.890,4,fail,2027-01-10T00:00:00Z
 
 guest/gateway and capture,2026-12-26T18:32:34Z,60.019,4,pass,
 
@@ -115,7 +115,7 @@ hub/github,2026-12-26T13:32:56Z,201.892,4,fail,2027-01-10T00:00:00Z
 
 hub/github mirror,2026-12-26T19:07:23Z,256.141,4,pass,
 
-hub/guest link and host bridge,2026-12-26T16:53:22Z,159.722,4,pass,
+hub/guest link and host bridge,2026-12-27T00:49:53Z,150.188,4,pass,
 
 hub/launcher and mac booking,2026-12-26T10:46:07Z,112.732,2,pass,
 
@@ -363,7 +363,7 @@ runner/telegram,2026-12-26T22:15:51Z,125.701,2,pass,
 
 runner/terminal and vnc,2026-12-26T13:14:29Z,6.236,2,pass,
 
-runner/vm,2026-12-26T22:18:11Z,64.056,4,pass,
+runner/vm,2026-12-27T00:48:54Z,76.999,4,pass,
 
 runner/vm: golden image,2026-12-26T10:38:01Z,162.296,4,pass,
 
@@ -421,7 +421,7 @@ web core/costs and subscriptions,2026-12-26T14:33:59Z,4.406,2,pass,
 
 web core/crypto and log,2026-12-26T18:47:33Z,24.127,4,pass,
 
-web core/monitoring and release,2026-12-26T20:43:31Z,1.631,4,pass,
+web core/monitoring and release,2026-12-27T00:53:43Z,2.789,4,pass,
 
 web core/net and store,2026-12-26T15:22:46Z,1.287,4,pass,
 

@@ -8,22 +8,29 @@ than the hub's `own_ask_max_s`, the VM counts as answered without a call. Every 
 the hub names no `live` link of is asked at every pass. The health of a VM never depends on the hub answering.
 
 Only while the hub's device state names `guest_links` true (the existing switch `guest_hub_link`, `named`); else no
-guest link route is called and nothing changes. The hub decides the states, the bound and every retry (E-76):
+guest link route is called and nothing changes. The hub decides the states, the bound and every retry (E-76); the
+device applies what the hub's answers name and decides nothing of its own:
 
 - one read of the device's session VM links per pass (`GET /v1/device/guest-links?kind=session`, bounded by
-  `READ_S`); a read that fails, does not answer in time or has another form than its contract spares no VM and asks
-  for no code in that pass (`runner.vm guest_states_unread`), a `404` of it (the hub's switch off) asks no code in that
-  pass; a read without an `own_ask_max_s` the device can apply spares no VM and is logged once per change as
+  `READ_S`); a read that fails, does not answer in time or has another form than its contract (also a field the
+  contract does not name, or a `report_s` other than its constant) spares no VM and asks for no code in that pass
+  (`runner.vm guest_states_unread`), a `404` of it (the hub's switch off) asks no code in that pass; a read without an
+  `own_ask_max_s` the device can apply spares no VM and asks for no code, and is logged once per change as
   `decision_missing` (`vm.guest_own_ask`, as `workvm.manager.WorkVms._own_ask_report`);
 - a code only for a running VM whose guest has the change `GUEST-HUB-LINK` (its golden record, `GUEST_HUB_LINK`), that
-  the hub names no enrolled link of and that holds no code within the lifetime the hub named (`code_until`); one code at
-  a time (`_lock`), as the hub makes a device's links one after the other; a refusal that names a delay holds every new
-  code until it passed (`link_after`). Without a named delay the hub's last bound `own_ask_max_s` holds (`_hold_s`):
-  a `404` after a read of this pass answered is the hub not knowing this VM yet (`hub.vm` comes through the device's
-  outbox), so it holds new codes of this VM alone; a `400` is a hub without the session kind (an older release), so
-  it holds every new code of the device;
+  the hub names no enrolled link of and that holds no code within the lifetime the hub named (`code_until`). The codes
+  are asked in work of their own (`want`, `_work`), never awaited by the health pass: one VM at a time, as the hub makes
+  a device's links one after the other, each VM queued once, at most `LINKS_MAX`, a deleted VM's dropped (`end`); the
+  round stops at the first refusal or failure, and the rest is queued again by the next pass (as the work VM part's
+  link phase, `workvm.manager.WorkVms._link_phase`);
+- a refusal of a code holds only what the hub names in it: its `Retry-After` holds this VM's codes for a `404` (the hub
+  does not place the VM on the device yet, `store.UNPLACED_AFTER_S`) and every new code of the device for any other
+  refusal (`429`, `link_after`). A refusal that names no delay (a hub of the previous release answers `400`, a route
+  that is off `404`) is no decision of the hub: it is logged as `decision_missing`, and the VM gets no further code
+  while it runs (`no_code`) - it is asked by the device itself as before, the safe fallback of the contract;
 - the end of the links of a deleted session VM (`POST /v1/device/guest-links/end`), in a task of its own, sent again
-  only after a delay the hub named and only while `guest_links` is still named.
+  only after a delay the hub named and only while `guest_links` is still named; an end before the device state is
+  known (the startup reconciliation) waits for it (`ends_waiting`, `flush_ends`), so no deletion path leaves a link.
 
 A guest's key ends with its VM: the hub ends the link on the end above, on a new link of the VM or by its own age bound;
 the hub checks the VM row (`hub.vm`) only when it issues a link (`agent_hub.guestlink.store.issue`).
@@ -58,9 +65,12 @@ READ_S = 3.0
 LINK_S = 3.0
 """The bound of one ask of the hub for a code and of handing it to the guest, each."""
 LINKS_MAX = 128
-"""The entries of `links` the contract allows in one answer (its `maxItems`)."""
+"""The entries of `links` the contract allows in one answer (its `maxItems`), and the VMs queued for a code at most."""
 OWN_ASK_FORM = range(1, 3601)
 """The values the contract allows for `own_ask_max_s` (its `minimum` and `maximum`)."""
+REPORT_FORM = 30
+"""The value the contract allows for `report_s` (its `const`)."""
+ANSWER_FIELDS = frozenset({"links", "report_s", "own_ask_max_s"})
 STATES = frozenset({"live", "pending", "silent"})
 ENTRY_FIELDS = frozenset({"vm_id", "link", "state", "enrolled"})
 GRANT_FIELDS = frozenset({"link", "code", "expires_at", "hub"})
@@ -72,6 +82,8 @@ HUB_LENGTH = 256
 Request = Callable[[str, str, Mapping[str, Any] | None], Awaitable[Mapping[str, Any]]]
 Log = Callable[[str, dict[str, str | int]], None]
 """The device's fact lines (`VmEnv.log`)."""
+Opener = Callable[[], Awaitable[GuestClient]]
+"""A new control client of one VM (`VmEnv.client`), opened by the work that hands its code."""
 
 
 def named(desired: Mapping[str, Any] | None) -> bool:
@@ -122,10 +134,14 @@ def _entry_valid(item: object) -> bool:
 
 
 def states_of(answer: Mapping[str, Any]) -> States:
-    """The states of an answer of `GET /v1/device/guest-links?kind=session`; `HubTransportError` for another form
-    (also two entries of one VM), so the pass spares no VM on it."""
+    """The states of an answer of `GET /v1/device/guest-links?kind=session`; `HubTransportError` for another form - a
+    field the contract does not name, a `report_s` other than its constant, an entry outside its form, two entries of
+    one VM -, so the pass spares no VM and asks for no code on it (Review 2 of #2885 at fff51d75)."""
     links = answer.get("links")
     if not isinstance(links, list) or len(links) > LINKS_MAX or not all(_entry_valid(item) for item in links):
+        raise HubTransportError("guest_links_invalid")
+    report = answer.get("report_s")
+    if set(answer) - ANSWER_FIELDS or type(report) is not int or report != REPORT_FORM:
         raise HubTransportError("guest_links_invalid")
     found = {str(item["vm_id"]): Entry(str(item["state"]), item["enrolled"] is True) for item in links}
     if len(found) != len(links):
@@ -187,24 +203,35 @@ class SessionLinks:
     answered: dict[str, datetime] = field(default_factory=dict)
     """The time of the device's own last healthy answer of each running VM (`heard`)."""
     code_until: dict[str, datetime] = field(default_factory=dict)
-    """The end of the lifetime of the code last handed to each VM: no further code before it."""
+    """The end of the lifetime of the code last handed to each VM, or of the hub's delay for it: no code before it."""
     link_after: datetime | None = None
+    """The end of the delay a refusal of the hub named for every new code of the device."""
     without_change: set[str] = field(default_factory=set)
     """Running VMs whose guest lacks `GUEST_HUB_LINK`: handed no code while they run."""
+    no_code: set[str] = field(default_factory=set)
+    """Running VMs whose code the hub refused without naming a delay (`decision_missing`): asked by the device itself
+    as before, and handed no code while they run."""
     ends: set[asyncio.Task[None]] = field(default_factory=set)
+    ends_waiting: set[str] = field(default_factory=set)
+    """VMs deleted before the device state was known: their ends are sent once it names `guest_links` (`flush_ends`)."""
+    queue: dict[str, Opener] = field(default_factory=dict)
+    """The VMs whose code the work of the codes asks next, in their order (`want`)."""
+    worker: asyncio.Task[None] | None = None
+    current: str | None = None
+    """The VM whose code the work asks now."""
     own_ask_seen: str | None = None
     """How the last read named `own_ask_max_s` (`named`, `missing`, `unreadable`): each change is logged once."""
-    _lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     _no_route: bool = False
-    _bound: int | None = None
-    """The hub's last `own_ask_max_s` the device could apply: the hold of a refused code without a named delay."""
 
     async def read(self, running: set[str]) -> States | None:
         """The hub's states for this pass, None while `guest_links` is not named or the read failed (logged)."""
         for gone in set(self.answered) - running:
             del self.answered[gone]
+        for gone in set(self.queue) - running:
+            del self.queue[gone]
         self.code_until = {vm_id: until for vm_id, until in self.code_until.items() if vm_id in running}
         self.without_change &= running
+        self.no_code &= running
         self._no_route = False
         if not named(self.desired()) or not running:
             return None
@@ -225,8 +252,6 @@ class SessionLinks:
         """Each change of how the hub's read names `own_ask_max_s` is logged once; a missing or unreadable figure as
         `cause=decision_missing`: no state spares a VM its own ask then, and the device says so (ADR-820 §4 and §5, as
         `workvm.manager.WorkVms._own_ask_report`)."""
-        if states.own_ask_max_s is not None:
-            self._bound = states.own_ask_max_s
         state = states.own_ask_fault or "named"
         if state == self.own_ask_seen:
             return
@@ -235,11 +260,6 @@ class SessionLinks:
             self.log("vm.guest_own_ask", {"state": state})
         else:
             self.log("vm.guest_own_ask", {"state": state, "cause": "decision_missing"})
-
-    def _hold_s(self) -> int:
-        """The hold of a refused code without a named delay: the hub's last bound, else the longest the contract
-        allows for it (`OWN_ASK_FORM`)."""
-        return self._bound if self._bound is not None else OWN_ASK_FORM[-1]
 
     def spares(self, vm_id: str, states: States | None) -> bool:
         """The hub's `live` stands for the VM's answer: its link is live and the device's own last answer is younger
@@ -260,9 +280,11 @@ class SessionLinks:
         self.answered.pop(vm_id, None)
 
     def wants_code(self, vm_id: str, states: States | None) -> bool:
-        """The VM needs a code now: the read of this pass names no enrolled link of it, no code of it is within its
-        lifetime and no delay of the hub holds new codes."""
-        if states is None or self._no_route or vm_id in self.without_change:
+        """The VM needs a code now: the read of this pass is whole (it names the hub's bound) and names no enrolled
+        link of it, no code of it is within its lifetime and no delay of the hub holds new codes."""
+        if states is None or states.own_ask_fault is not None or self._no_route:
+            return False
+        if vm_id in self.without_change or vm_id in self.no_code:
             return False
         entry = states.links.get(vm_id)
         if entry is not None and entry.enrolled:
@@ -274,59 +296,123 @@ class SessionLinks:
             return False
         return self.link_after is None or now >= self.link_after
 
-    async def link(self, vm_id: str, client: GuestClient) -> None:
+    def want(self, vm_id: str, opener: Opener) -> None:
+        """Queue the VM's code for the work of the codes (module docstring): never awaited, each VM queued once, at most
+        `LINKS_MAX`."""
+        if vm_id == self.current or vm_id in self.queue or len(self.queue) >= LINKS_MAX:
+            return
+        self.queue[vm_id] = opener
+        self._kick()
+
+    def _kick(self) -> None:
+        """Start the work of the codes while VMs wait for it and none runs (also after a deleted VM's was cancelled)."""
+        if self.queue and (self.worker is None or self.worker.done()):
+            self.worker = asyncio.create_task(self._work())
+            self.worker.add_done_callback(lambda _task: self._kick())
+
+    async def _work(self) -> None:
+        """The queued VMs' codes, one after the other; the first refusal or failure ends the round."""
+        while self.queue:
+            vm_id = next(iter(self.queue))
+            opener = self.queue.pop(vm_id)
+            self.current = vm_id
+            try:
+                going = await self._one(vm_id, opener)
+            finally:
+                self.current = None
+            if not going:
+                self.queue.clear()  # the rest is queued again by the next pass
+
+    async def _one(self, vm_id: str, opener: Opener) -> bool:
+        """The code of one queued VM over a control client of its own (the probe's client has closed)."""
+        try:
+            async with await opener() as client:
+                return await self.link(vm_id, client)
+        except Exception as error:  # its client could not be opened: the next pass queues it again
+            self.log("vm.guest_link_unhanded", {"vm_id": vm_id, "cause": _cause(error)})
+            return True
+
+    async def link(self, vm_id: str, client: GuestClient) -> bool:
         """Ask the hub for the VM's code and hand it to its guest; every failure is logged and changes nothing of the
-        VM's health. The code binds the VM until its end before it is handed, whatever the hand-over gives."""
+        VM's health. The code binds the VM until its end before it is handed, whatever the hand-over gives. Whether the
+        round of codes goes on: not after a refusal or failure of the hub."""
         try:
             holds = await self.holds_change(vm_id)
         except Exception as error:  # the golden record could not be read: no code in this pass
             self.log("vm.guest_link_unread", {"vm_id": vm_id, "cause": _cause(error)})
-            return
+            return True
         if not holds:
             self.without_change.add(vm_id)  # a running VM keeps its golden: its record is not read again
-            return
-        async with self._lock:
-            if self._no_route or (self.link_after is not None and self.now() < self.link_after):
-                return
-            code = await self._code(vm_id)
-            if code is None:
-                return
-            self.code_until[vm_id] = code.expires_at
+            return True
+        if self._no_route or vm_id in self.no_code or (self.link_after is not None and self.now() < self.link_after):
+            return False
+        code = await self._code(vm_id)
+        if code is None:
+            return False
+        self.code_until[vm_id] = code.expires_at
         try:
             await client.hub_link(code.code, code.hub, code.expires_text, timeout=LINK_S)
         except GuestError as error:
             self.log("vm.guest_link_unhanded", {"vm_id": vm_id, "cause": f"code={error.code}"})
-            return
+            return True
         self.log("vm.guest_link", {"vm_id": vm_id})
+        return True
 
     async def _code(self, vm_id: str) -> Code | None:
-        """The hub's code of the VM, None for a refusal or failure (logged). A named delay holds every new code; a
-        `404` (the hub knows no such VM of the device yet) holds this VM's codes and a `400` (a hub without the session
-        kind) every new code, each for the hub's last bound (module docstring)."""
+        """The hub's code of the VM, None for a refusal or failure (logged). A refusal holds only what the hub names in
+        it (module docstring): its delay for this VM after a `404`, for every new code of the device after any other;
+        without a delay it is no decision of the hub (`decision_missing`), and the VM is asked itself as before."""
         try:
             async with asyncio.timeout(LINK_S):
                 return code_of(await self.request("POST", ROUTE, {"vm_kind": "session", "vm_id": vm_id}))
         except HubRefusal as error:
             delay = _delay(error)
-            held = delay if delay is not None else self._hold_s()
-            until = self.now() + timedelta(seconds=held)
+            if delay is None:
+                self.no_code.add(vm_id)
+                fields: dict[str, str | int] = {"vm_id": vm_id, "refusal": _cause(error), "cause": "decision_missing"}
+                self.log("vm.guest_link_unread", fields)
+                return None
+            until = self.now() + timedelta(seconds=delay)
             if error.status == 404:
                 self.code_until[vm_id] = until
-            elif error.status == 400 or delay is not None:
-                self.link_after = until
             else:
-                held = 0
-            self.log("vm.guest_link_unread", {"vm_id": vm_id, "cause": _cause(error), "held_s": held})
+                self.link_after = until
+            self.log("vm.guest_link_unread", {"vm_id": vm_id, "cause": _cause(error), "held_s": delay})
         except Exception as error:  # without a code the VM is asked as before
             self.log("vm.guest_link_unread", {"vm_id": vm_id, "cause": _cause(error)})
         return None
 
     def end(self, vm_id: str) -> None:
-        """The VM was deleted: the hub ends its links, in a task of its own, while `guest_links` is named."""
+        """The VM was deleted: its queued code is dropped (and cancelled while it is asked), and the hub ends its links,
+        in a task of its own, while `guest_links` is named; before the device state is known the end waits for it."""
         self.answered.pop(vm_id, None)
         self.code_until.pop(vm_id, None)
-        if not named(self.desired()):
+        self.without_change.discard(vm_id)
+        self.no_code.discard(vm_id)
+        self.queue.pop(vm_id, None)
+        if self.current == vm_id and self.worker is not None:
+            self.worker.cancel()  # its done callback starts the work again for the rest of the queue
+        desired = self.desired()
+        if desired is None:
+            self.ends_waiting.add(vm_id)
             return
+        if named(desired):
+            self._start_end(vm_id)
+
+    def flush_ends(self) -> None:
+        """The ends of the VMs deleted before the device state was known (`ends_waiting`), once it is: sent while it
+        names `guest_links`, else dropped (the routes are off; the hub's age bound ends such links)."""
+        if not self.ends_waiting:
+            return
+        desired = self.desired()
+        if desired is None:
+            return
+        waiting, self.ends_waiting = self.ends_waiting, set()
+        if named(desired):
+            for vm_id in sorted(waiting):
+                self._start_end(vm_id)
+
+    def _start_end(self, vm_id: str) -> None:
         task = asyncio.create_task(self._send_end(vm_id))
         self.ends.add(task)
         task.add_done_callback(self.ends.discard)

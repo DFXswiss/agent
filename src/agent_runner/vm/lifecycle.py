@@ -161,7 +161,8 @@ Further rules:
 - `report()`: the heartbeat's `capacity` with the counters and settings of ADR-075 section 2 (the features go with
   the live channel's `Agent-Features` header, `agent_runner.sync.ws`).
 - `reconcile()` (start of task `vm-pool`, before any other VM work): `limactl list --json` against `runner.vm`.
-  Rows whose instance is gone become `deleted`; `assigning` rows of a crashed process and pool VMs that do not run
+  Rows whose instance is gone become `deleted` like every deletion (`VmEnv.mark_missing`: token file and journal
+  cursor removed, the VM's guest links end, ML-06); `assigning` rows of a crashed process and pool VMs that do not run
   are deleted; states follow the instance (`running` <-> `stopped`); unknown `<prefix>arp-<8 hex>` instances are
   deleted (one that Lima cannot delete is logged, `vm.unknown_delete_failed`, and does not stop the
   reconciliation); token files without a live row are removed.
@@ -179,6 +180,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import functools
 import re
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from contextlib import asynccontextmanager
@@ -189,7 +191,6 @@ from typing import NoReturn
 from agent_runner import registry, vm_size
 from agent_runner.admission import SESSION, Demand, central_start, requesting
 from agent_runner.errors import RunnerError
-from agent_runner.guestlink import cursor
 from agent_runner.guestlink.client import GuestClient, Health
 from agent_runner.guestlink.errors import GuestError
 from agent_runner.vm import diskfit, guest_stand, records
@@ -2194,10 +2195,14 @@ class VmManager:
         With the session VMs' own links (`VmEnv.guest_links`, ML-06 second part) the hub's states are read once beside
         the probes: a VM that answered an own probe before waits for that read and is not probed while the hub reads
         its link `live` within the hub's bound (`SessionLinks.spares`); every other VM is probed at once. A VM that
-        answered and that the hub names no enrolled link of is handed a code in the same probe (`SessionLinks.link`). A
-        read that fails spares no VM; a cancelled pass cancels the read."""
+        answered and that the hub names no enrolled link of is queued for a code (`SessionLinks.want`), which work of
+        its own asks and hands over: the pass never waits for the hub's codes (Review 2 of #2885 at fff51d75). A read
+        that fails spares no VM; a cancelled pass cancels the read. The ends of VMs deleted before the device state was
+        known are sent first (`SessionLinks.flush_ends`)."""
         rows = await records.live(self.env.db, "running")
         links = self.env.guest_links
+        if links is not None:
+            links.flush_ends()
         read = None if links is None else asyncio.ensure_future(links.read({row.id for row in rows}))
         try:
             healthy = await asyncio.gather(*(self._probe(row, read) for row in rows))
@@ -2228,7 +2233,7 @@ class VmManager:
                 if ok and links is not None and read is not None:
                     links.heard(row.id)
                     if links.wants_code(row.id, await read):
-                        await links.link(row.id, client)
+                        links.want(row.id, functools.partial(self.env.client, row))  # never awaited here
         except (GuestError, RunnerError):
             ok = False
         if not ok and links is not None:
@@ -2285,9 +2290,7 @@ class VmManager:
         for row in rows:
             instance = instances.get(row.lima_name)
             if instance is None:
-                await env.set_state(row, "deleted")
-                env.tokens.remove(row.id)
-                await cursor.delete_cursor(env.db, row.id)
+                await env.mark_missing(row)  # as every deletion: token file, cursor and its guest links end
                 counts["missing"] += 1
             elif row.state == "assigning" or (row.state == "pool" and not instance.running):
                 await env.delete(row)

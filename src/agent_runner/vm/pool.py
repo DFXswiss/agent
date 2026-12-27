@@ -639,6 +639,12 @@ class VmEnv:
         await self.destroy(row.lima_name)
         return await self._forget(row, claimed)
 
+    async def mark_missing(self, row: VmRow) -> VmRow:
+        """The row of a VM whose instance is gone already (the startup reconciliation, `VmManager.reconcile`): marked
+        `deleted` and forgotten as every deletion is (`_forget`), so its token file and journal cursor go and its guest
+        links end (Review 2 of #2885: an instance moved away outside the runner reports no more)."""
+        return await self._forget(row, await self.set_state(row, "deleted"))
+
     async def _forget(self, row: VmRow, deleted: VmRow) -> VmRow:
         self.tokens.remove(row.id)
         self.tokens_read.pop(row.id, None)
