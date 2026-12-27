@@ -577,6 +577,8 @@ Size limits from `04-crypto.md` E8.
   - Partial indexes of that migration: `operation_task_asked` on `operation` (`task_id`,`created_at` DESC,`id` DESC) WHERE `state` = `succeeded` AND `type` IN (`human.approval`,`human.question`), and `session_transition_typed` on `session_transition` (`session_id`,`received_at`) WHERE `state` = `working` AND `reason` = `typed_prompt`.
   - Partial indexes of hub migration `20261222232441_attention_inputs_open` (ADR-1191, built concurrently): `pr_link_task_open` on `pr_link` (`task_id`,`created_at`) WHERE `session_id` IS NOT NULL AND `outcome` IS NULL, and `operation_task_running` on `operation` (`task_id`,`created_at` DESC,`id` DESC) WHERE `state` IN (`accepted`,`executing`).
     The refresh asks for one row of each in that order, so neither lookup scans the table however few tasks hold most rows.
+  - Index `task_attention_org_reason` (`org_id`,`category`,`reason`,`task_id`) INCLUDE (`wg_id`) (ADR-1191, #3288, built concurrently, hub migration `20261227150300_task_attention_org_reason`): what the filters of `GET /v1/orgs/{org}/tasks` read of an organization's records.
+    The extended statistics `task_attention_category_reason` (`category`,`reason`; hub migration `20261227150400_task_list_statistics`) name the category a reason belongs to.
   - Partial index `task_attention_step` (`ref_id`,`since`,`task_id`) WHERE `reason` = `assigned` (ADR-2911, hub migration `20261226140000_open_steps`): the open steps of a person across organizations, read by `GET /v1/me/open-steps`.
     The migration also removes the records of open requests derived otherwise before, which `attention.backfill` derives again.
   - Column `need` text NULL (ADR-2911 decision 5, hub migration `20261227063500_open_steps_need_and_age`): on the record of an open step what the agent on it waits for (`credit_empty`, `device_missing`, `quota_choice`), null otherwise; not served, only the notices read it.
@@ -1162,7 +1164,8 @@ closed tasks of a workgroup by their close, for the start tree; the partial inde
 (`scheduling`,`starting`,`working`) (#2996, built concurrently, hub migration
 `20261227035048_task_working`): the tasks that work or are about to, for the passes of the hosted orchestrators; the index `task_org_activity`
 (`org_id`,`last_activity_at` DESC,`id` DESC) INCLUDE (`wg_id`) (ADR-1191, #2831, built concurrently, hub migration
-`20261227014220_task_org_activity`): the tasks of an organization in the order of its list; `audit.on_behalf_of` uuid NULL
+`20261227014220_task_org_activity`): the tasks of an organization in the order of its list, with the extended statistics `task_org_wg`
+(`org_id`,`wg_id`; #3288, hub migration `20261227150400_task_list_statistics`); `audit.on_behalf_of` uuid NULL
 and the actor kinds `main_agent`, `subagent`.
 
 #### 2.4.5 Attachments of prompts (ATT-01, ADR-109)
