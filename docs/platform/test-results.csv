@@ -49,7 +49,7 @@ hub/backup: restore,2026-12-26T14:45:19Z,782.718,2,pass,
 
 hub/backup: split and memory,2026-12-26T10:23:28Z,275.665,4,pass,
 
-hub/basics,2026-12-26T18:24:46Z,256.010,2,pass,
+hub/basics,2026-12-26T19:40:22Z,246.214,2,pass,
 
 hub/billing and costs,2026-12-26T16:24:58Z,244.523,2,fail,2027-01-09T00:00:00Z
 
@@ -121,7 +121,7 @@ hub/launcher and mac booking,2026-12-26T10:46:07Z,112.732,2,pass,
 
 hub/logs,2026-12-26T20:57:01Z,198.239,2,pass,
 
-hub/main agents and me,2026-12-25T04:29:32Z,77.656,4,pass,
+hub/main agents and me,2026-12-26T20:06:23Z,80.296,2,pass,
 
 hub/measuring runs,2026-12-26T19:24:00Z,96.969,4,fail,2027-01-10T00:00:00Z
 
@@ -179,7 +179,7 @@ hub/placement,2026-12-26T22:12:52Z,149.244,4,fail,2027-01-10T00:00:00Z
 
 hub/platform,2026-12-26T21:18:22Z,114.093,4,pass,
 
-hub/profiles and reports,2026-12-26T16:55:05Z,141.345,2,pass,
+hub/profiles and reports,2026-12-26T20:20:24Z,169.956,2,pass,
 
 hub/pull request flow,2026-12-26T22:34:10Z,130.488,2,pass,
 
@@ -203,7 +203,7 @@ hub/sessions,2026-12-26T19:35:46Z,87.333,2,fail,2027-01-09T00:00:00Z
 
 hub/sessions: device state and recovery,2026-12-26T20:36:02Z,167.158,4,pass,
 
-hub/sessions: routing,2026-12-24T13:34:17Z,376.495,4,pass,
+hub/sessions: routing,2026-12-26T19:35:27Z,201.767,2,pass,
 
 hub/sprints,2026-12-26T11:59:55Z,128.254,4,pass,
 
