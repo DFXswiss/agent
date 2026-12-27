@@ -202,7 +202,7 @@ def test_the_guard_looks_at_the_boundary_while_another_pass_hangs(monkeypatch: p
         setattr(workvms, hangs, hang)
         monkeypatch.setattr(tasks, "workvms_for", lambda context: workvms)
         context = SimpleNamespace(stopping=stopping)
-        running = [asyncio.create_task(spec.run(context)) for spec in tasks.TASKS[:2]]
+        running = [asyncio.create_task(run(context)) for run in (tasks.run_workvm, tasks.run_workvm_guard)]
         async with asyncio.timeout(5):
             while workvms.calls.count("guard_pass") < 3:
                 await asyncio.sleep(0.01)

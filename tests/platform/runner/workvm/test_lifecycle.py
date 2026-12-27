@@ -764,9 +764,9 @@ def test_the_guard_leaves_a_vm_alone_that_started_again_since_it_began(
             await again()
             await guard_ends(*args)
 
-        async def late_rest(named: Any) -> None:
+        async def late_rest(named: Any, *, read: bool) -> None:
             await again()
-            await guard_rest(named)
+            await guard_rest(named, read=read)
 
         async def failing(*_args: Any) -> Any:
             raise psycopg.OperationalError
@@ -1322,7 +1322,7 @@ def test_the_guard_does_not_ask_a_vm_it_ended_for_its_jobs(world: World) -> None
 
     async def body(vms: WorkVms) -> None:
         await vms.obtain(session(), scope="run", cpus=4)
-        vms._settle_runs = settled  # type: ignore[method-assign]
+        vms._settle_runs = settled  # type: ignore[method-assign,assignment]
         world.boundary = False
         assert len(await vms.guard_pass()) == 1
 
@@ -1375,7 +1375,7 @@ def test_a_new_vm_refused_by_the_boundary_names_it(world: World, why: str) -> No
             raise WorkVmError("workvm_not_ready")
 
         vms._boot = after  # type: ignore[method-assign]
-        vms._remove = slow  # type: ignore[method-assign,assignment]
+        vms._remove = slow  # type: ignore[method-assign]
         if why == "not ready":
             vms._wait_ready = lost  # type: ignore[method-assign,assignment]
         with pytest.raises(OperationFailed) as refused:

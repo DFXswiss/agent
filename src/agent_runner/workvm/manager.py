@@ -5187,7 +5187,7 @@ class WorkVms:
                     read = True
         finally:
             named = {*(vm.lima_name for vm in live), *(entry.lima_name for entry in taken)}
-            endings = {
+            endings: dict[str, Coroutine[Any, Any, Any]] = {
                 "ends": self._guard_ends(live, taken, stopped, removed),
                 "rest": self._guard_rest(named, read=read),
             }
