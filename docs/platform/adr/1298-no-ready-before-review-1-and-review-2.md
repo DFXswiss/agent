@@ -6,6 +6,7 @@ Ready from its own facts at the registration of `github.update_pull_request` and
 writer marks the pull request ready; the runner's Ready rule (`ready_rule.check`, `need_of`, `hold_of`, `own_accounts`, the permit)
 is gone, and the GitHub client refuses every Ready write of a runner.
 Extends [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md) (its review rule now also decides Ready) and the executor of `github.update_pull_request` (HOT-30); it weakens no rule of them.
+Amended on 2026-12-26 by [ADR-2930](2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md): for Ready, a review record the hub carried over to a head that only takes the base branch in counts as a review of exactly that head.
 
 - [KONZEPT](../KONZEPT.md): [E-80](../KONZEPT.md#e-80)
 - Deviates from DESIGN.md: no

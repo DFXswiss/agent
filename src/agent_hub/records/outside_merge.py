@@ -152,14 +152,6 @@ def _profile(config: object, read: Mapping[str, Any]) -> Profile | None:
     return stand_in(str(read.get("default_branch") or ""))
 
 
-_BLOCKERS_1: LiteralString = (
-    "(SELECT r.blockers FROM hub.pull_record r WHERE r.pull_id = p.id AND r.head_sha = p.head_sha"
-    " AND r.kind = 'review' AND r.run = 1)"
-)
-_BLOCKERS_2: LiteralString = (
-    "(SELECT r.blockers FROM hub.pull_record r WHERE r.pull_id = p.id AND r.head_sha = p.head_sha"
-    " AND r.kind = 'review' AND r.run = 2)"
-)
 LIVE: LiteralString = (
     "COALESCE((SELECT q.state FROM hub.merge_request q WHERE q.org_id = p.org_id AND q.repo = p.repo"
     " AND q.number = p.number AND q.head_sha = p.head_sha ORDER BY q.created_at DESC, q.id DESC LIMIT 1), '')"
@@ -179,12 +171,12 @@ BUILD_DUE: LiteralString = (
     " 'held:asked')"
     " OR (COALESCE(p.merge_failure, '') = 'held:earlier_open' AND " + holds.OUTSIDE + ")"
     " OR (COALESCE(p.merge_failure, '') = 'held:not_admin' AND NOT " + admins.OUTSIDE + ")))))"
-    " AND " + _BLOCKERS_1 + " = 0 AND " + _BLOCKERS_2 + " = 0"
+    " AND " + outside.BLOCKERS_1 + " = 0 AND " + outside.BLOCKERS_2 + " = 0"
     " ORDER BY p.merge_built_at NULLS FIRST, p.id LIMIT %(limit)s"
 )
 """The rows of one organization due for a build (module docstring, step 1), a row never built first, then the oldest
 build: one range of `pull_record_pull_merge_due` (made anew on `merge_built_at` by migration
-`20261224160514_pull_record_pull_merge_built`), each record one probe of `pull_record_outside_review`. A build of the
+`20261224160514_pull_record_pull_merge_built`), each record by its unique index (`outside.BLOCKERS_1`). A build of the
 row's head that is held for good (`HELD_FOR_GOOD`: a release base, a merge only a person gives, a pair of branches off
 the profile's path or a head asked before), or whose head is asked and not held while its request lives (`LIVE`), is not
 rebuilt for its age, only once the row changed (the review findings of #2558 and #2665). One held for an earlier pull
@@ -208,9 +200,9 @@ KEEP: LiteralString = (
 ROW: LiteralString = (
     "SELECT p.state, p.head_sha, p.merge_head, p.merge_base, p.merge_facts, p.merge_failure, p.merge_built_at,"
     " p.updated_at, p.id, p.number, p.facts, "
-    + _BLOCKERS_1
+    + outside.BLOCKERS_1
     + ", "
-    + _BLOCKERS_2
+    + outside.BLOCKERS_2
     + ", "
     + holds.OUTSIDE
     + ", "
@@ -219,7 +211,7 @@ ROW: LiteralString = (
     " WHERE p.org_id = %s AND p.repo = %s AND p.number = %s"
 )
 """The row of a pull request (`pull_record_pull_key`) with its build, the hub's read and the merge blockers of its
-Review 1 and Review 2 record of its head (each one probe of `pull_record_outside_review`; null without a record), and
+Review 1 and Review 2 that decide for its head (`outside.BLOCKERS_1`; null without a record), and
 whether an earlier pull request its text names is open (`holds.OUTSIDE`) and whether it comes from an admin
 (`admins.OUTSIDE`)."""
 CANDIDATES: LiteralString = (

@@ -53,7 +53,7 @@ EMPTY_SECTIONS: dict[str, Any] = {
         # registration of a local CI report, `notice_record` in a registration of `github.update_issue` and
         # `github.update_pull_request`, and the visual review records `visual_record` and `visual_comment` (13); the
         # auto-merge class a review confirms in `review_record` (14)
-        "api": 14,
+        "api": 15,
         "subagent_max_depth": 5,
         "subagent_max_running": 0,  # no number running at once (ADR-075 addendum 2)
         "subagent_max_total": 0,
@@ -177,7 +177,7 @@ def test_the_limits_section_carries_the_subagent_settings(fleet: Fleet) -> None:
     finally:
         app_state.hub = original
     assert answer["limits"] == {
-        "api": 14,
+        "api": 15,
         "subagent_max_depth": 0,
         "subagent_max_running": 0,
         "subagent_max_total": 100,
@@ -356,6 +356,7 @@ def test_unassigned_platform_device(fleet: Fleet) -> None:
         "work_cap_scopes": work_cap.work_cap_scopes(fleet.hub.config.features),
         "report_vm_purpose": True,
         "report_vm_assignment": True,
+        "report_job_disk": True,
         "run_vm_lifetime": run_lifetime.policy(fleet.hub.config.features),
         "test_run_files": run_files.policy(fleet.hub.config.features),
         # ADR-1882: the hub's Review 2 model of each base with a preferred one, whatever the acceptance says

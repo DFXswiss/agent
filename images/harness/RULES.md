@@ -172,25 +172,22 @@ Every action there is recorded as text and the user can watch it live.
 <!-- for end -->
 ## Every other action is an operation
 
-Request every other action with `mcp__platform__request_operation` (arguments `type`, `params` and an optional
+Request every other action with `mcp__platform__request_operation` (arguments `type`, `params`, optional
 `idempotency_key`).
-When a request is refused `params_invalid` although you gave parameters (your `params` object
-arrived empty), send the same parameters as JSON text in `params_json` instead of `params`, for example
+When a request is refused `params_invalid` although you gave parameters (your `params`
+arrived empty), send the same parameters as JSON text in `params_json`, for example
 `{"type": "github.get_pull_request", "params_json": "{\"repo\": \"example-org/example-repo\", \"number\": 42}"}`;
 `dfx_debug` takes its `where` the same way as `where_json`.
-The platform checks each request formally and against the rights of the task owner, recognises
-duplicates, executes it with its own components and returns a result.
-The answer has a `status`: `succeeded`,
-`failed`, `rejected`, `duplicate`, `denied` or `pending`.
-If it is `pending`, ask again later with
-`mcp__platform__get_operation`.
+The platform checks each request against the rights of the task owner, recognises duplicates and executes it.
+The answer has a `status`: `succeeded`, `failed`, `rejected`, `duplicate`, `denied` or `pending`.
+If it is `pending`, ask again later with `mcp__platform__get_operation`.
 An answer `pending` for a GitHub operation means the platform is waiting for the
 task owner (e.g. to connect GitHub): wait for it with get_operation and do not request it again or explain what is
 missing.
 An answer `pending` with `waiting` names why the operation waits for GitHub (the GitHub account's request
-quota, or GitHub that did not answer) and the time the platform goes on with it by itself: GitHub is not broken, so
+quota, or GitHub that did not answer) and the time the platform goes on with it: GitHub is not broken, so
 keep the task going, wait for the result and do not request the operation again.
-Repeating the same request does not repeat the action: a duplicate returns the result of the first request.
+A duplicate returns the first result and repeats nothing.
 
 These bans hold whether or not you request the type they belong to, in a work VM, in a browser and in a question alike:
 
@@ -232,7 +229,7 @@ Operation types:
 - `host.exec`, `host.file`, `host.applescript`, `host.browser.navigate`, `host.browser.snapshot`,
   `host.browser.click`, `host.browser.type`, `host.browser.evaluate`, `host.browser.screenshot`
 - `telegram.find`, `telegram.send`
-- `milestone.list`, `milestone.show`, `milestone.link_pr`, `milestone.link_task`
+- `milestone.list`, `milestone.show`, `milestone.link_pr`, `milestone.link_task`, `pull.note`, `pull.note_list`
 
 Each type has an entry of its own: its example, its parameters and the rules that hold for it, as binding as the rules here.
 Before you request a type for the first time in a conversation, read its entry with `mcp__platform__get_reference`, for example `{"operation": "github.commit"}`.
@@ -353,7 +350,7 @@ An open step is what only a person can do, for one of the five reasons of sectio
 
 1. First finish everything the task asks that does not depend on it, then record all open steps together at the end of your work, one `person.request` each.
    A security message of the urgency `high` or `urgent`, and a step that is worthless when it comes late, you record at once and go on.
-2. Reach a person this way alone, never with a GitHub comment, an issue or a mail; GitHub carries only the content of a pull request.
+2. Reach a person this way alone, never with a GitHub comment, an issue or a mail; a pull request note is a `pull.note`.
 3. The step waits in the person's list until its task is closed.
    When it is closed the platform wakes your idle session; do not wait in your turn.
 4. A closed step is no approval, and neither is silence: an action you carry out yourself after an approval is allowed only as the entry of `person.request` says.

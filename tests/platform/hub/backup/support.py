@@ -569,6 +569,12 @@ class Estate:
                 " VALUES (%s, %s, 'test-results', 'hub/tasks', %s, 'a line', 'pass', %s)",
                 (org, measuring_run, measuring_job, now),
             ),
+            # a note about a pull request of that repository (ADR-2925)
+            (
+                "INSERT INTO hub.pull_note (id, org_id, wg_id, repo_id, number, class, head_sha, session_id, task_id,"
+                " at) VALUES (%s, %s, %s, %s, 7, 'hint', repeat('a', 40), %s, %s, %s)",
+                (new_id(), org, wg, core_repo, self.session, self.task, now),
+            ),
             (
                 "INSERT INTO hub.measuring_setting (org_id, task_id, free_percent, set_by, set_at)"
                 " VALUES (%s, %s, 30, %s, %s)",
@@ -627,6 +633,13 @@ class Estate:
                 " at, run, passes, models, blockers, todos, hints) VALUES (%s, %s, %s, %s, 7, 'review', %s, %s, %s, %s,"
                 " 2, 1, '{model-x,model-y}', 0, 1, 0)",
                 (pull_record, org, wg, core_repo, "b" * 40, self.session, self.task, now),
+            ),
+            (
+                # the comparison that let that review lapse at a later head (ADR-2930)
+                "INSERT INTO hub.pull_record_comparison (org_id, repo_id, number, head_sha, run, reviewed_head,"
+                " record_id, reason, old_base, new_base, at)"
+                " VALUES (%s, %s, 7, %s, 2, %s, %s, 'own_change', %s, %s, %s)",
+                (org, core_repo, "e" * 40, "b" * 40, pull_record, "c" * 40, "d" * 40, now),
             ),
             (
                 "INSERT INTO hub.task_todo_item (id, org_id, wg_id, task_id, position, origin, record_id,"
