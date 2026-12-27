@@ -1037,7 +1037,7 @@ async def leave(first: Target, other: str) -> str:
         root = resultfiles.directory(first.scratch)
         root.mkdir(parents=True, exist_ok=True)
         (root / f"{OLD}.{task}.parts").write_bytes(b"x")
-        return placement
+        return str(placement)
     begun = await keep.get(runkeep.PLACED, task, placement)
     assert begun is not None
     assert await keep.put(runkeep.PLACED, task, OLD, begun if other == "old result" else {})
@@ -1049,7 +1049,7 @@ async def leave(first: Target, other: str) -> str:
                 " outcome, kept_at, keep_until) VALUES (%s, %s, %s, %s, %s, %s, 'passed', %s, %s)",
                 (OLD, OP, SESSION, DEVICE_A, bytes(48), "A" * 86, ended, ended),
             )
-    return placement
+    return str(placement)
 
 
 @pytest.mark.parametrize("other", ["old result", "lost record", "left files"])
