@@ -106,11 +106,11 @@ def test_a_child_leaves_a_parent_device_whose_work_would_wait(placed: Any) -> No
 
 
 def test_a_child_of_the_finding_goes_to_the_least_strained_device(placed: Any) -> None:
-    """The Mac mini M6 of 2026-12-15 has no room; of the other two, the one with a free slot and one queued VM comes
-    before the one without a free slot, whatever the scores."""
-    full = studio(free=0, vms_queued=3, memory_queued_mib=8192)
+    """The Mac mini M6 of 2026-12-15 has no room; of the other two, the one with one queued VM comes before the
+    one with three, whatever the scores."""
+    queued = studio(vms_queued=3, memory_queued_mib=8192)
     chosen = placed(
-        MINI, device(MINI, m6_mini(), 5, vm=True), device(STUDIO, full, 10, vm=True), device(ULTRA, m5_ultra(), 60)
+        MINI, device(MINI, m6_mini(), 5, vm=True), device(STUDIO, queued, 10, vm=True), device(ULTRA, m5_ultra(), 60)
     )
     assert chosen == UUID(ULTRA)
 

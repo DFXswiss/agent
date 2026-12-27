@@ -28,7 +28,8 @@ def test_choose_skips_unpaid_devices() -> None:
     assert choose([unpaid, paid], now=now).device_id == "b"  # type: ignore[union-attr]
     assert choose([unpaid], now=now) == NoPlacement("credit_exhausted")
     # an offline unpaid device does not make the reason credit
-    full = Candidate("c", online=True, capacity=Capacity(), load=load)
+    no_ram = Capacity(vm_memory_budget_mib=8192, optional={"memory_free_mib": 0})
+    full = Candidate("c", online=True, capacity=no_ram, load=load, session_memory_mib=8192)
     offline = Candidate("d", online=False, capacity=FREE, unpaid=True, load=load)
     assert choose([full, offline], now=now) == NoPlacement("capacity_exhausted")
 

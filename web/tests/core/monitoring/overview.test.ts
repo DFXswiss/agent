@@ -19,7 +19,7 @@ import {
   withSessionVm,
 } from '../../../src/core/monitoring/overview';
 import { HubError } from '../../../src/core/net/signedFetch';
-import { CAPACITY, DEV, DEV2, iso, overviewBody, S1, S2, sample, SUMMARY, T0, TASK, usage, WG, WG2 } from './fixtures';
+import { DEV, DEV2, iso, overviewBody, S1, S2, sample, SUMMARY, T0, TASK, usage, WG, WG2 } from './fixtures';
 
 describe('overview shapes', () => {
   it('parses the hub overview and marks items without a sample stale', () => {

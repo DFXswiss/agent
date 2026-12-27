@@ -30,6 +30,7 @@ import pytest
 
 from agent_hub.http import timing
 from agent_hub.placement import density
+from agent_hub.scheduler import diskroom, occupancy
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.orgs.support import World
@@ -179,13 +180,19 @@ def test_the_hubs_order_of_session_vms_and_the_device_state_stay_within_100_ms_a
         assert response.status_code == 200, response.text
     order = response.json()["session_vm_order"][desk.wg]
     assert len(order["order"]) + len(order["withheld"]) == OWN_VMS
-    assert any("hub.work_start" in shape for shape in _route_statements()), "the device's room was not read"
     # this scene's runs and runs over 100 ms of each statement (the hub keeps its figures per process; the slowest is
     # the process's, so the bound is judged on the runs over 100 ms of this scene)
     statements = {
         shape: (count - before.get(shape, (0, 0, 0.0))[0], over - before.get(shape, (0, 0, 0.0))[1], largest)
         for shape, (count, over, largest) in _route_statements().items()
     }
+    # every request of the scene read the device's room (`density.room`), so its statements are measured as well; they
+    # are found by their digest, as the timing keeps only the start of a statement's text
+    room = [density.LOAD, diskroom.RESERVED_SQL]
+    if occupancy.counting_images():
+        room.append(diskroom.IMAGE_RESERVED_SQL)
+    ran = {shape.split(" ", 1)[0]: count for shape, (count, _, _) in statements.items()}
+    assert min(ran.get(timing.shape_of(text).digest, 0) for text in room) > TRIES, "the device's room was not read"
     lines = [
         f"{scene}: {listed} sessions listed for the measured device",
         f"{scene} density statement: slowest {max(seconds) * 1000:.1f} ms, cold {seconds[0] * 1000:.1f} ms,"

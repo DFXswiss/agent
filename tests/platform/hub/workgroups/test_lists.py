@@ -374,7 +374,7 @@ def test_candidates_page_in_enrolment_order_and_are_capped(
 ) -> None:
     draft = world.private_org()
     desk = Desk.build(world)
-    devices = [platform_ready(fleet, desk, 4, used=used)[0].id for used in (3000, 1000, 2000)]
+    devices = [platform_ready(fleet, desk, used=used)[0].id for used in (3000, 1000, 2000)]
     founder = draft.founder.browser
     url = f"/v1/workgroups/{draft.default_wg}/device-candidates"
     ranked = [item["device_id"] for item in founder.get(url).json()["candidates"]]

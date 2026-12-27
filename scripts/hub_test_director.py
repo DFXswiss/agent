@@ -359,7 +359,7 @@ class Director:
             "agent_version": "0.1.0",
             "os": "darwin",
             "arch": "arm64",
-            # the signed form names the three figures alone (contracts/changes/VM-HELD_VMS.md)
+            # the signed form names the three figures alone (contracts/changes/VM-SLOTS.md)
             "capacity": {key: self.capacity(HELD_VMS, pool_ready)[key] for key in CAPACITY_KEYS},
         }
         signed = enroll_text.sign_enrollment(body, identity.sig, found.signing)

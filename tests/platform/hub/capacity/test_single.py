@@ -1,6 +1,6 @@
 """U-HUB-capacity (single): one more VM of a size on a device by its own CPU, RAM and disk (ADR-2928), never by a number
 of VMs: full by one of the three it takes none, with room for the size it takes it, and a VM
- placed since the measurement holds its three resources beside the new one."""
+placed since the measurement holds its three resources beside the new one."""
 
 from __future__ import annotations
 
@@ -48,9 +48,7 @@ def test_a_device_with_room_for_the_size_takes_it() -> None:
     ],
     ids=["cpu", "memory", "memory-queued", "disk-container", "disk-work-volume"],
 )
-def test_a_device_full_by_one_resource_takes_nothing(
-    figures: dict[str, int], used: int, expected: str
-) -> None:
+def test_a_device_full_by_one_resource_takes_nothing(figures: dict[str, int], used: int, expected: str) -> None:
     assert short(device(figures, used=used), "M6", 1) == expected
 
 

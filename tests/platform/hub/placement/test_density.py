@@ -6,7 +6,6 @@ The numbers of the cases are those of the evidence of ADR-1872 (4-core VMs of 8 
 
 from __future__ import annotations
 
-import json
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -193,7 +192,7 @@ ROOM = {
     "disk_container_size_mib": 1000000,
 }
 """A device with RAM, CPU and disk for one more VM of 4 cores and 8 GiB."""
-NO_RAM = {"memory_free_mib": 4096, "memory_measured_free_mib": 4096}
+NO_RAM: dict[str, Any] = {"memory_free_mib": 4096, "memory_measured_free_mib": 4096}
 
 
 def device(cpu_use_pct: int | None = 20, reserved: Reserved = NONE, **figures: int) -> Candidate:
@@ -235,18 +234,10 @@ def test_a_device_without_any_report_can_start_no_vm() -> None:
 
 
 def report(desk: Desk, cpu_use_pct: int = 20, **figures: int) -> None:
-    """The stored capacity `ROOM` of the desk's device with `figures`, and its load measured now."""
-    now, device_id = desk.hub.clock(), desk.scene.device.id
-    desk.execute("UPDATE hub.device SET capacity = %s::jsonb WHERE id = %s", json.dumps(ROOM | figures), device_id)
-    desk.execute(
-        "INSERT INTO hub.device_load (device_id, measured_at, cpu_use_pct, memory_use_pct, score)"
-        " VALUES (%s, %s, %s, 10, %s) ON CONFLICT (device_id, measured_at) DO UPDATE"
-        " SET cpu_use_pct = EXCLUDED.cpu_use_pct, score = EXCLUDED.score",
-        device_id, now, cpu_use_pct, cpu_use_pct,
-    )  # fmt: skip
-    desk.execute(
-        "UPDATE hub.device SET load_score = %s, load_measured_at = %s WHERE id = %s", cpu_use_pct, now, device_id
-    )
+    """The stored capacity `ROOM` of the desk's device with `figures`, and its load measured now, both as the hub stores
+    them (the history of the measurements is append-only for its role)."""
+    desk.set_capacity(desk.scene.device, ROOM | figures)
+    desk.measure(desk.scene.device, cpu_use_pct, 10)
 
 
 def add_vm(desk: Desk, vm_id: str, *, cpus: int = 4, memory: int = 8192, state_: str = "running") -> None:
