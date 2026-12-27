@@ -1,20 +1,24 @@
-// The Claude subscriptions of the user with "Add a subscription" (KOR-69, ADR-090; rules E-30, E-31), the page
+// The subscriptions of the user of both providers with "Add a subscription" (KOR-69, ADR-090; rules E-30, E-31), the page
 // "Manage subscriptions" as a calm page (ADR-796): "Add a subscription" and "Add several subscriptions" first
 // (KOR-73, ADR-100: `AddSeveral` when the device runs logins side by side; each finished login reads the list again
 // while the batch stays open), then the figures – how many subscriptions the list holds and how many of them carry
 // each status (rule E-58: numbers of rows, no rule of the page's own) – and the ten subscriptions that need
 // attention first (a login, then the ones not verified), one row each (`SubscriptionCard`). "Show all {n}" leads to
-// the full list `/subscriptions/manage/all` (`SubscriptionManagerAll`: search, order, filters by use and state). The
-// list is the one of `loadSubscriptions`, read again after every change and, after a login, until the new subscription
-// is listed (`useAdded`); the rows stay while it is read, so an open dialog and its outcome stay visible.
+// the full list `/subscriptions/manage/all` (`SubscriptionManagerAll`: search, order, filters by provider, use and
+// state). The list is the one of `loadOwnManaged`, read again after every change and, after a login, until the new
+// subscription is listed (`useAdded`); the rows stay while it is read, so an open dialog and its outcome stay visible.
+// Each row is shown as soon as it is read; until the list is whole, and when a part of it could not be read, the page
+// states no number of it.
 // ADR-1882 as amended on 2026-12-25: an active admin of an organization manages its subscriptions of both agent
 // programs below the own ones (`OrgManager`), with the same rows; their full list is the same sub-page with the
 // organization in its address (`?org=`). The page keeps the height of a calm page with both lists: beside that section
 // they show at most `ROWS_TOGETHER` rows together, the own ones first.
 import { useCallback, useMemo, useState } from 'react';
-import { loadSubscriptions, PROGRAMS, type Subscription } from '../../core/credentials/subscriptions';
+import { PROGRAMS } from '../../core/credentials/subscriptions';
 import { formatNumber } from '../../core/i18n';
 import { attention, MANAGE_STATUSES, manageCounts, USE_KINDS, kindOfUse } from '../../core/subscriptions/manage-view';
+import { programOf } from '../../core/subscriptions/orgmanage';
+import { loadOwnManaged, type OwnManaged, type Reading, unreadCode } from '../../core/subscriptions/ownmanage';
 import { byTitle, providerName } from '../../core/subscriptions/subscriptions';
 import type { FilterDef } from '../calm/FilterBar';
 import { FullListPage, type SortDef } from '../calm/FullListPage';
@@ -46,11 +50,11 @@ import { STATUS_TONE } from './SubscriptionCard';
 import { OrgName } from './UseEditor';
 import '../../core/i18n/lazy/subscription-login';
 
-/** The user's own subscriptions. */
-function useManaged(): { readonly state: Loaded<readonly Subscription[]>; readonly reload: () => void } {
+/** The user's own subscriptions, each as soon as it is read. */
+function useManaged(): { readonly state: Loaded<OwnManaged>; readonly reload: () => void } {
   const { app } = useAppEnv();
-  const load = useCallback(() => loadSubscriptions(app.tasks), [app]);
-  return useLoaded<readonly Subscription[]>(load);
+  const load = useCallback((reading: Reading<OwnManaged>) => loadOwnManaged(app.tasks, reading), [app]);
+  return useLoaded<OwnManaged>(load);
 }
 
 /** The full list of an organization's subscriptions: the page of the own ones with the organization in its address. */
@@ -65,8 +69,9 @@ export function SubscriptionManager() {
   const { state, reload } = useManaged();
   const [adding, setAdding] = useState<'none' | 'one' | 'several'>('none');
   const parallel = useParallel();
-  const items = foundOf(state);
-  const { waiting, expect } = useAdded(state, items, reload);
+  const own = foundOf(state);
+  const items = own?.items;
+  const { waiting, expect } = useAdded(state, items ?? null, reload);
   const added = useCallback(
     (ids: readonly string[]) => {
       setAdding('none');
@@ -86,10 +91,12 @@ export function SubscriptionManager() {
     [items, reload, moved],
   );
   const limit = useAdminOrgs().length > 0 ? ROWS_TOGETHER : OVERVIEW_LIMIT;
+  const whole = own?.whole === true;
   // what the own list leaves; none while it is not known yet, so no row goes away again
-  const left = state.kind === 'loading' && items === null ? 0 : Math.max(0, limit - rows.length);
+  const left = state.kind === 'loading' && !whole ? 0 : Math.max(0, limit - rows.length);
   const counts = manageCounts(items ?? []);
-  const count = (value: number) => formatNumber(value, locale);
+  // no number of a list some of which is not read
+  const count = (value: number) => (whole ? formatNumber(value, locale) : '–');
   const figures: Figure[] = [
     { id: 'all', label: t('subscription-login.figure.all'), value: count(counts.all) },
     // rule E-58: one figure per status, each the number of rows that carry exactly that status, in the words of the
@@ -98,7 +105,7 @@ export function SubscriptionManager() {
       id: status,
       label: t(`subscription-login.state.${status}`),
       value: count(counts.status[status]),
-      ...(counts.status[status] > 0 && { tone: STATUS_TONE[status] }),
+      ...(whole && counts.status[status] > 0 && { tone: STATUS_TONE[status] }),
     })),
   ];
   return (
@@ -123,14 +130,15 @@ export function SubscriptionManager() {
         </div>
       )}
       <AddedNote waiting={waiting} testId="submanage" />
-      <LoadState state={state} reload={reload} />
-      {state.kind === 'ready' && state.found.length === 0 && waiting.length === 0 && (
+      <LoadState state={state} reload={reload} part={own} />
+      {state.kind === 'ready' && whole && rows.length === 0 && waiting.length === 0 && (
         <p data-testid="submanage.empty">{t('subscription-login.empty')}</p>
       )}
       {rows.length > 0 && (
         <Overview
           figures={figures}
-          total={rows.length}
+          total={whole ? rows.length : null}
+          more={rows.length > limit}
           limit={limit}
           allTo="/subscriptions/manage/all"
           testId="submanage.overview"
@@ -151,13 +159,24 @@ export function SubscriptionManager() {
   );
 }
 
+/** The provider filter, the same for the own subscriptions and an organization's. */
+const providerFilter = (label: string): FilterDef => ({
+  key: 'program',
+  label,
+  options: PROGRAMS.map((value) => ({ value, label: providerName(value) })),
+});
+
+const matchesProvider = (entry: Managed, values: Readonly<Record<string, string>>): boolean =>
+  values.program === '' || programOf(entry.item) === values.program;
+
 const matchesManaged = (entry: Managed, values: Readonly<Record<string, string>>): boolean =>
+  matchesProvider(entry, values) &&
   (values.use === '' || kindOfUse(entry.item) === values.use) &&
   (values.state === '' || entry.item.status === values.state);
 
 /** The full list of "Manage subscriptions" (`/subscriptions/manage/all`): every subscription as the row of the
  *  landing page, the ones that need attention first, with search (name, address, note, mailbox), order and the
- *  filters use and state; with `?org=` those of that organization (`OrgAll`). */
+ *  filters provider, use and state; with `?org=` those of that organization (`OrgAll`). */
 export function SubscriptionManagerAll() {
   const [org] = useQueryParam('org');
   return org === '' ? <OwnAll /> : <OrgAll key={org} org={org} />;
@@ -166,7 +185,12 @@ export function SubscriptionManagerAll() {
 function OwnAll() {
   const { t, locale } = useI18n();
   const { state, reload } = useManaged();
-  const items = foundOf(state);
+  const own = foundOf(state);
+  const items = own?.items;
+  // a list some of which is not read shows its rows, but neither their number nor "no subscription"
+  const whole = own?.whole === true;
+  // a row that could not be read stands in the list with its number; the way to try again stands above it
+  const unread = own !== null && unreadCode(own) !== null;
   const rows = useMemo(
     () => (items ?? []).map((item): Managed => ({ item, onChanged: reload, onMoved: reload })),
     [items, reload],
@@ -187,6 +211,7 @@ function OwnAll() {
   );
   const filters = useMemo<readonly FilterDef[]>(
     () => [
+      providerFilter(t('subscription-login.org.program')),
       {
         key: 'use',
         label: t('subscription-login.use.open'),
@@ -215,10 +240,12 @@ function OwnAll() {
       sorts={sorts}
       filters={filters}
       matches={matchesManaged}
-      ready={items !== null}
+      {...((!whole || unread) && rows.length > 0 && { intro: <LoadState state={state} reload={reload} part={own} /> })}
+      hasMore={!whole}
+      ready={whole || rows.length > 0}
       empty={
-        items === null ? (
-          <LoadState state={state} reload={reload} />
+        !whole ? (
+          <LoadState state={state} reload={reload} part={own} />
         ) : (
           <p data-testid="submanage.empty">{t('subscription-login.empty')}</p>
         )
@@ -229,8 +256,7 @@ function OwnAll() {
 }
 
 const matchesOrg = (entry: Managed, values: Readonly<Record<string, string>>): boolean =>
-  (values.program === '' || entry.item.owned?.program === values.program) &&
-  (values.state === '' || entry.item.status === values.state);
+  matchesProvider(entry, values) && (values.state === '' || entry.item.status === values.state);
 
 /** The full list of an organization's subscriptions of both programs, for its active admin. */
 function OrgAll({ org }: { readonly org: string }) {
@@ -275,11 +301,7 @@ function OrgAllList({ org }: { readonly org: string }) {
   );
   const filters = useMemo<readonly FilterDef[]>(
     () => [
-      {
-        key: 'program',
-        label: t('subscription-login.org.program'),
-        options: PROGRAMS.map((value) => ({ value, label: providerName(value) })),
-      },
+      providerFilter(t('subscription-login.org.program')),
       {
         key: 'state',
         label: t('subscription-login.filter.state'),

@@ -47,6 +47,8 @@ export interface Row {
 export class SubHub {
   readonly rows = new Map<string, Row>();
   readonly puts: { id: string; body: Record<string, unknown> }[] = [];
+  /** The records whose read the hub refuses. */
+  readonly failGet = new Map<string, HubError>();
   failPut: HubError[] = [];
   failDelete: HubError | null = null;
 
@@ -131,6 +133,8 @@ export class SubHub {
       return {};
     }
     if (method === 'GET') {
+      const refused = this.failGet.get(id);
+      if (refused !== undefined) throw refused;
       if (row === undefined) throw new HubError('not_found', 404);
       return { owner_id: row.owner ?? this.t.me.id, primary: row.primary, record: row.record };
     }

@@ -82,7 +82,9 @@ describe('the list of the organization', () => {
     const { t } = await page();
     await screen.findByTestId('orgmanage.list');
     expect(rows('orgmanage.list')).toEqual([P2, P1, P3, A]);
-    expect(rows('submanage.list')).toEqual([SEAT]);
+    // the own ones of both providers, too: the ChatGPT login of the own sessions and a further Claude one
+    await waitFor(() => expect(rows('submanage.list')).toEqual([MINE, SEAT]));
+    expect(within(await card(MINE)).getByTestId('subcard.title')).toHaveTextContent(/^mine@example\.com$/);
     expect(screen.getByRole('list', { name: /^The organization's subscriptions that need/ })).toBeVisible();
     // the only organization is shown at once, without a choice
     expect(screen.queryByTestId('orgmanage.pick')).toBeNull();
@@ -110,7 +112,14 @@ describe('the list of the organization', () => {
       'Remove',
     ]);
     expect(await entries(SEAT)).toContain('Move to an organization');
-    expect(within(await card(SEAT)).queryByTestId('subcard.program')).toBeNull();
+    // every row of both lists names its provider
+    for (const [id, provider] of [
+      [SEAT, 'Claude'],
+      [MINE, 'ChatGPT'],
+      [A, 'Claude'],
+      [P1, 'ChatGPT'],
+    ] as const)
+      expect(within(await card(id)).getByTestId('subcard.program')).toHaveTextContent(provider);
     expect(screen.queryByTestId('orgmanage.rotation')).toBeNull();
     expect(t.client.of(`GET /v1/orgs/${t.org}/subscriptions`)).toHaveLength(1);
   });
@@ -244,7 +253,7 @@ describe('the room both lists share on the landing page', () => {
     const section = await screen.findByTestId('orgmanage.overview');
     await waitFor(() => expect(section.querySelectorAll('[data-calm-item]')).toHaveLength(orgRows));
     if (orgRows === 0) expect(screen.queryByTestId('orgmanage.list')).toBeNull();
-    expect(screen.queryByTestId('submanage.overview.show-all') !== null).toBe(moreOwn);
+    await waitFor(() => expect(screen.queryByTestId('submanage.overview.show-all') !== null).toBe(moreOwn));
     const all = screen.queryByTestId('orgmanage.overview.show-all');
     expect(all?.getAttribute('href') ?? null).toBe(moreOrg ? `/subscriptions/manage/all?org=${t.org}` : null);
     if (all !== null) expect(all).toHaveTextContent(`Show all ${org}`);
@@ -267,7 +276,7 @@ describe('the full list of the organization', () => {
     }
   };
 
-  it('is reached by "Show all" and has search, order and the filters program and state', async () => {
+  it('is reached by "Show all" and has search, order and the filters provider and state', async () => {
     const { t, router } = await page({}, '/subscriptions/manage', many);
     fireEvent.click(await screen.findByTestId('orgmanage.overview.show-all'));
     await screen.findByTestId('orgmanage.all.rows');
@@ -279,14 +288,14 @@ describe('the full list of the organization', () => {
       'data-list',
       'subscriptions.manage.org',
     );
-    fireEvent.change(screen.getByLabelText('Program'), { target: { value: 'openai' } });
+    fireEvent.change(screen.getByLabelText('Provider'), { target: { value: 'openai' } });
     expect(new Set(rows('orgmanage.all.rows'))).toEqual(new Set([P1, P2, P3]));
     fireEvent.change(screen.getByLabelText('State'), { target: { value: 'login_needed' } });
     expect(rows('orgmanage.all.rows')).toEqual([P2]);
     fireEvent.change(screen.getByLabelText('State'), { target: { value: '' } });
     fireEvent.change(screen.getByTestId('orgmanage.all.sort'), { target: { value: 'name' } });
     expect(rows('orgmanage.all.rows').at(-1)).toBe(P2);
-    fireEvent.change(screen.getByLabelText('Program'), { target: { value: 'claude' } });
+    fireEvent.change(screen.getByLabelText('Provider'), { target: { value: 'claude' } });
     expect(rows('orgmanage.all.rows')).toHaveLength(9);
   });
 
@@ -632,11 +641,11 @@ describe('moving a subscription', () => {
     fireEvent.click(seat.getByTestId('submove.yes'));
     await waitFor(() => expect(owner(SEAT)).toBe('org'));
     await waitFor(() => expect(rows('orgmanage.list')).toContain(SEAT));
-    await waitFor(() => expect(screen.getByTestId('submanage.empty')).toBeVisible());
+    await waitFor(() => expect(rows('submanage.list')).toEqual([MINE]));
     const back = await act(SEAT, 'move');
     expect(back.getByTestId('submove.text')).toHaveTextContent('moves back to you');
     fireEvent.click(back.getByTestId('submove.yes'));
-    await waitFor(() => expect(rows('submanage.list')).toEqual([SEAT]));
+    await waitFor(() => expect(rows('submanage.list')).toEqual([MINE, SEAT]));
     await waitFor(() => expect(rows('orgmanage.list')).not.toContain(SEAT));
     expect(owner(SEAT)).toBe('me');
   });

@@ -15,6 +15,7 @@ import { useI18n } from '../../../i18n';
 import { useAppEnv } from '../../../shell/context';
 import { failureCode, useRefusal } from '../../../subscriptions/refusal';
 import { BUTTON, DevicePicker, PRIMARY } from './DevicePicker';
+import { loginLabel, type LoginState } from './loginState';
 import { useRequestView } from './useRequestView';
 import '../../../../core/i18n/lazy/credentials';
 
@@ -106,12 +107,30 @@ export function ProgramLoginRequest({
   );
 }
 
-/** "Sign in on a device" for the second program's subscription: the device picker, then the request. */
-export function ProgramLogin({ stored, onDone }: { readonly stored: boolean; readonly onDone: () => void }) {
+/** The login of the ChatGPT subscription, its control named as the other provider's (`loginLabel`): the device picker,
+ *  then the request. `asked` (a link that asks for the login, `RENEW_OPENAI`) opens the picker at once; a login that is
+ *  running stays. Either way the request is answered (`onAsked`: its holder clears it), so it opens nothing a second
+ *  time, also after this control was away. */
+export function ProgramLogin({
+  login,
+  onDone,
+  asked,
+  onAsked,
+}: {
+  readonly login: LoginState;
+  readonly onDone: () => void;
+  readonly asked: boolean;
+  /** A stable function. */
+  readonly onAsked: () => void;
+}) {
   const { app } = useAppEnv();
   const { t } = useI18n();
   const reason = useRefusal();
   const [phase, setPhase] = useState<Phase | null>(null);
+  if (asked && phase === null) setPhase({ kind: 'pick' });
+  useEffect(() => {
+    if (asked) onAsked();
+  }, [asked, onAsked]);
   const start = async (device: string) => {
     setPhase({ kind: 'starting' });
     try {
@@ -123,8 +142,14 @@ export function ProgramLogin({ stored, onDone }: { readonly stored: boolean; rea
   const retry = () => setPhase({ kind: 'pick' });
   if (phase === null)
     return (
-      <button type="button" className={PRIMARY} onClick={retry} data-testid={`${TEST_ID}.connect`}>
-        {stored ? t('credentials.program-login.reconnect') : t('credentials.program-login.connect')}
+      <button
+        type="button"
+        className={PRIMARY}
+        onClick={retry}
+        data-testid={`${TEST_ID}.connect`}
+        data-renew={login.ended}
+      >
+        {t(loginLabel(login))}
       </button>
     );
   return (

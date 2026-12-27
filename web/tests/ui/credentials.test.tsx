@@ -378,22 +378,114 @@ describe('credentials list', () => {
     }
   });
 
-  it('opens the login at once from a link that asks for it (`?renew=1`), takes the mark once and keeps the anchor', async () => {
-    const t = await world();
-    await seed(t, 'claude_subscription', { ...LOGIN_TOKEN, expires_at: '2000-01-01T00:00:00.000Z' });
-    const { router } = mount(
-      t,
-      [{ path: '/settings', element: <CredentialsSection /> }],
-      '/settings?renew=1&x=2#settings-credentials',
-    );
-    expect(await screen.findByTestId('claude.flow')).toBeVisible();
-    await waitFor(() => expect(router.state.location.search).toBe('?x=2'));
-    expect(router.state.location.hash).toBe('#settings-credentials');
-    // the mark is gone: closing the login keeps it closed
-    fireEvent.click(screen.getByTestId('claude.close'));
-    expect(screen.queryByTestId('claude.flow')).toBeNull();
-    expect(screen.getByTestId('claude.connect')).toHaveTextContent('Log in again');
+  it.each([
+    { renew: '1', opened: 'claude', other: 'openai-login.start' },
+    { renew: 'openai', opened: 'openai-login', other: 'claude.flow' },
+  ])(
+    'opens the login at once from a link that asks for it (`?renew=$renew`), takes the mark once and keeps the anchor',
+    async ({ renew, opened, other }) => {
+      const t = await programWorld();
+      const flow = opened === 'claude' ? 'claude.flow' : 'openai-login.start';
+      await seed(t, 'claude_subscription', { ...LOGIN_TOKEN, expires_at: '2000-01-01T00:00:00.000Z' });
+      await seed(t, 'openai_subscription', { ...PROGRAM_LOGIN, expires_at: '2000-01-01T00:00:00.000Z' });
+      const { router } = mount(
+        t,
+        [{ path: '/settings', element: <CredentialsSection /> }],
+        `/settings?renew=${renew}&x=2#settings-credentials`,
+      );
+      expect(await screen.findByTestId(flow)).toBeVisible();
+      // only the login the link names
+      expect(screen.queryByTestId(other)).toBeNull();
+      await waitFor(() => expect(router.state.location.search).toBe('?x=2'));
+      expect(router.state.location.hash).toBe('#settings-credentials');
+      // the mark is gone: closing the login keeps it closed
+      fireEvent.click(screen.getByTestId(`${opened}.close`));
+      expect(screen.queryByTestId(flow)).toBeNull();
+      await waitFor(() => expect(screen.getByTestId(`${opened}.connect`)).toHaveTextContent(/^Log in again$/));
+    },
+  );
+
+  it.each([
+    { state: 'none', expires: undefined, label: 'Connect subscription', renew: 'false' },
+    { state: 'a valid one', expires: '2999-01-01T00:00:00.000Z', label: 'Connect again', renew: 'false' },
+    { state: 'one that has ended', expires: '2000-01-01T00:00:00.000Z', label: 'Log in again', renew: 'true' },
+  ])('names the login of both providers alike: $state', async ({ expires, label, renew }) => {
+    const t = await programWorld();
+    if (expires !== undefined) {
+      await seed(t, 'claude_subscription', { ...LOGIN_TOKEN, expires_at: expires });
+      await seed(t, 'openai_subscription', { ...PROGRAM_LOGIN, expires_at: expires });
+    }
+    credentialsPage(t);
+    for (const control of ['claude.connect', 'openai-login.connect']) {
+      expect((await screen.findByTestId(control)).textContent).toBe(label);
+      expect(screen.getByTestId(control)).toHaveAttribute('data-renew', renew);
+    }
   });
+
+  it.each([
+    { renew: '1', flow: 'claude.flow', opened: 'claude' },
+    { renew: 'openai', flow: 'openai-login', opened: 'openai-login' },
+  ])(
+    'answers a link that asks for a login once, also over failed loads (`?renew=$renew`)',
+    async ({ renew, flow, opened }) => {
+      const t = await programWorld();
+      let fail = true;
+      // a save reads the list first, so only the load after it fails
+      t.client.on('PUT /v1/me/credentials/openai_subscription', (body) => {
+        fail = true;
+        return t.hub.put('openai_subscription', body as never);
+      });
+      t.client.on('GET /v1/me/credentials', () => {
+        if (fail) throw new HubError('unavailable', 503);
+        return t.hub.list();
+      });
+      mount(t, [{ path: '/settings', element: <CredentialsSection /> }], `/settings?renew=${renew}`);
+      const retry = async () => {
+        expect(await screen.findByTestId('credentials.load-failed')).toBeVisible();
+        fail = false;
+        fireEvent.click(screen.getByTestId('credentials.reload'));
+        await screen.findByTestId('credentials.section');
+      };
+      // the section could not show the login yet: the request waits for it
+      await retry();
+      expect(await screen.findByTestId(flow)).toBeVisible();
+      fireEvent.click(screen.getByTestId(`${opened}.close`));
+      expect(screen.queryByTestId(flow)).toBeNull();
+      // a later load of the section fails (after a save) and is tried again: the closed login stays closed
+      fireEvent.change(screen.getByTestId('openai-subscription.input'), { target: { value: PROGRAM_LOGIN.token } });
+      fireEvent.click(screen.getByTestId('openai-subscription.save'));
+      await retry();
+      expect(screen.getByTestId(`${opened}.connect`)).toBeVisible();
+      expect(screen.queryByTestId(flow)).toBeNull();
+    },
+  );
+
+  it.each([
+    { renew: '1', opened: 'claude', kind: 'claude.login' },
+    { renew: 'openai', opened: 'openai-login', kind: 'program.login' },
+  ])(
+    'keeps a login that is running when a link asks for it again (`?renew=$renew`)',
+    async ({ renew, opened, kind }) => {
+      const t = await programWorld();
+      const d = device(t);
+      const { router } = mount(
+        t,
+        [{ path: '/settings', element: <CredentialsSection /> }],
+        `/settings?renew=${renew}#settings-credentials`,
+      );
+      fireEvent.click(await screen.findByTestId(`${opened}.start`));
+      expect(await screen.findByTestId(`${opened}.waiting`)).toBeVisible();
+      await waitFor(() => expect(router.state.location.search).toBe(''));
+      await act(async () => router.navigate(`/settings?renew=${renew}#settings-credentials`));
+      await waitFor(() => expect(router.state.location.search).toBe(''));
+      expect(screen.getByTestId(`${opened}.waiting`)).toBeVisible();
+      expect(d.sent.map((request) => request.kind)).toEqual([kind]);
+      // the second link was answered by the running login: closing it opens no picker
+      fireEvent.click(screen.getByTestId(`${opened}.close`));
+      expect(screen.getByTestId(`${opened}.connect`)).toBeVisible();
+      expect(screen.queryByTestId(`${opened}.start`)).toBeNull();
+    },
+  );
 
   it('shows a valid login token with its expiry', async () => {
     const t = await world();
@@ -758,7 +850,8 @@ const PROGRAM_LOGIN = {
   token: 'test-program-login-not-real-0004',
   refresh_token: 'test-program-refresh-not-real-0005',
   account_id: 'acc-1',
-  expires_at: '2026-12-31T12:00:00.000Z',
+  // never reached: an ended login has another label
+  expires_at: '2999-01-01T00:00:00.000Z',
   kind: 'oauth_login',
 };
 
@@ -785,7 +878,7 @@ describe('the second agent program’s login on a device', () => {
     const d = device(t);
     credentialsPage(t);
     const connect = await screen.findByTestId('openai-login.connect');
-    expect(connect).toHaveTextContent('Sign in on a device');
+    expect(connect).toHaveTextContent(/^Connect subscription$/);
     fireEvent.click(connect);
     fireEvent.click(await screen.findByTestId('openai-login.start'));
     expect(await screen.findByTestId('openai-login.waiting')).toBeVisible();
@@ -815,7 +908,7 @@ describe('the second agent program’s login on a device', () => {
     expect(document.body.innerHTML).not.toContain(PROGRAM_LOGIN.refresh_token);
     fireEvent.click(screen.getByTestId('openai-login.close'));
     expect(screen.queryByTestId('openai-login')).toBeNull();
-    expect(screen.getByTestId('openai-login.connect')).toHaveTextContent('Sign in again on a device');
+    expect(screen.getByTestId('openai-login.connect')).toHaveTextContent(/^Connect again$/);
   });
 
   it('shows an address without a code, the failures of the device, of the start and of the hub, and tries again', async () => {

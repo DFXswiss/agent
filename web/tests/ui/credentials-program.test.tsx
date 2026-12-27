@@ -192,17 +192,25 @@ describe('the second agent program’s subscription login', () => {
     expect(screen.getByTestId('credentials.item.openai_subscription.delete')).toBeVisible();
     expect(screen.queryByTestId('credentials.item.openai_subscription.expiry')).toBeNull();
     expect(item.querySelector('[role="alert"]')).toBeNull();
+    // named like every subscription: by its provider, with the account, or that its address is unknown
+    expect(item).toHaveTextContent('ChatGPT subscription');
+    expect(item).toHaveTextContent('Account: e-mail unknown');
     noSecrets();
   });
 
   it('marks an expired login and deletes it like every record', async () => {
     const t = await programWorld();
-    await seed(t, 'openai_subscription', { token: TOKEN, expires_at: '2020-01-01T00:00:00.000Z' });
+    await seed(t, 'openai_subscription', {
+      token: TOKEN,
+      expires_at: '2020-01-01T00:00:00.000Z',
+      email: 'own@example.com',
+    });
     t.client.on('GET /v1/me/devices', () => ({ devices: [] }));
     setConfig(t.store, { models: {}, defaults: {}, features: { multi_agent: false } } as unknown as PlatformConfig);
     mount(t, [{ path: '/settings', element: <CredentialsSection /> }], '/settings');
     const expiry = await screen.findByTestId('credentials.item.openai_subscription.expiry');
     expect(expiry).toHaveAttribute('data-expired', 'true');
+    expect(screen.getByTestId('credentials.item.openai_subscription')).toHaveTextContent('own@example.com');
     fireEvent.click(screen.getByTestId('credentials.item.openai_subscription.delete'));
     fireEvent.click(await screen.findByTestId('credentials.delete.confirm'));
     await screen.findByTestId('credentials.empty');
