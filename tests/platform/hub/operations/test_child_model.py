@@ -240,6 +240,7 @@ def test_a_child_of_a_parent_on_a_device_that_runs_the_model_stays_there(ops: Op
     operation, _answer = ops.decide(parent, SUBAGENT)
     assert _children(ops, operation) == [(ops.device.id,)]
     _room(ops, ops.device, children=0.5)
+    ops.unawaited()
     operation, _answer = ops.decide(parent, SUBAGENT)
     assert _children(ops, operation) == [(None,)]
 
@@ -304,5 +305,6 @@ def test_a_child_of_a_parent_on_a_device_that_runs_the_model_stays_there_switch_
     _announce(ops, ops.device)
     _choose_model(ops, task)
     _room(ops, ops.device, children=0.5)
+    ops.unawaited()
     operation, _answer = ops.decide(parent, SUBAGENT)
     assert _children(ops, operation) == [(ops.device.id,)]

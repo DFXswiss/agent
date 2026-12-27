@@ -2091,6 +2091,10 @@
   "src/agent_runner/vm/golden.py": {
    "MAX_SUFFIX": "size"
   },
+  "src/agent_runner/vm/golden_chroot.py": {
+   "MAX_IMAGE_BYTES": "size",
+   "max_bytes": "size"
+  },
   "src/agent_runner/vm/golden_switch.py": {
    "MAX_HOLDS": "answer",
    "MAX_HOLDS_SHOWN": "answer",
@@ -2714,6 +2718,9 @@
    "LIVE_MAX": "open",
    "LOGS_TOTAL_MAX": "page",
    "LOG_MAX": "time"
+  },
+  "src/agent_hub/workplace/routes.py": {
+   "HELD_MAX": "answer"
   },
   "src/agent_hub/glance/read.py": {
    "LIMIT": "answer"
@@ -5714,6 +5721,9 @@
   "contracts/api/device-vault-item-use.response.json": {
    "/properties/valid_seconds/maximum": "time",
    "/properties/retry_after_seconds/anyOf/0/maximum": "time"
+  },
+  "contracts/api/device-work-placements-cancel.request.json": {
+   "/oneOf/1/properties/held/maxItems": "answer"
   },
   "contracts/api/device-loki-claim.request.json": {
    "/properties/position/maximum": "integer"
