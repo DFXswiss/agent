@@ -43,7 +43,9 @@ store is asked: a query that ran always has its row in the audit chain, also whe
 (result `ok` or `failed`, the outcome and the entries) - never a log line or any other part of the result.
 
 Before a result leaves the hub, `withheld` checks steps 1 to 4 once more: a release, an operation, a session or a task
-that ended while the store worked or the answer was kept withholds it.
+that ended while the store worked or the answer was kept withholds it. It reads all of them in one statement
+(`STANDING`), so in one snapshot: read one after the other, a session outside that stops in between would count neither
+as outside nor as ended.
 """
 
 from __future__ import annotations
@@ -80,7 +82,7 @@ STALE = timedelta(seconds=120)
 LOCK = "SELECT pg_advisory_xact_lock(hashtext('hub.loki.query'))"
 
 NOT_OPEN = "The operation is no longer accepted; request the query again."
-ENDED_TEXT = "The session has ended or its task is closed; nothing was read."
+ENDED_TEXT = "The session has ended or its task is closed; the query gives no result."
 NOT_RELEASED = (
     "Production logs are not released to this workgroup. An admin of the organization switches them on in the"
     " workgroup's settings (Production logs) or with agent-platform wg logs --wg <workgroup id> --on."
@@ -155,12 +157,15 @@ class Admission:
     query: Query
 
 
-OPERATION = (
-    "SELECT o.org_id, o.wg_id, o.task_id, o.session_id, t.owner_id, o.triggered_by, o.state,"
+_OPERATION_COLUMNS = (
+    "o.org_id, o.wg_id, o.task_id, o.session_id, t.owner_id, o.triggered_by, o.state,"
     " s.ended_at IS NULL AND s.state <> ALL(%(ended)s) AND t.state <> 'closed'"
+)
+_OPERATION_ROW = (
     " FROM hub.operation o JOIN hub.task t ON t.id = o.task_id JOIN hub.session s ON s.id = o.session_id"
     " WHERE o.id = %(id)s AND o.session_id = %(session)s AND o.type = %(type)s AND o.device_id = %(device)s"
 )
+OPERATION = f"SELECT {_OPERATION_COLUMNS}{_OPERATION_ROW}"
 CLAIM_OPEN = "s.outside_claim_position IS NOT NULL"
 """A session's claim of a start or resume outside the permitted access (`claims`) that no report of the session has
 answered yet: no transition that changed its state, other than `resuming`, the device wrote after the claim was applied
@@ -200,6 +205,11 @@ _RELEASED = "SELECT 1 FROM hub.logs_release WHERE wg_id = %(wg)s AND enabled"
 GATE = f"SELECT EXISTS ({_RELEASED}), EXISTS ({OUTSIDE})"
 """Steps 3 and 4 of the module docstring in one statement: the workgroup is released, and a session of the task that
 has not ended is outside (`OUTSIDE`, the scan of `outside_permitted`, stopping at its first row)."""
+STANDING = (
+    f"SELECT {_OPERATION_COLUMNS}, EXISTS ({_RELEASED.replace('%(wg)s', 'o.wg_id')}),"
+    f" EXISTS ({OUTSIDE.replace('%(task)s', 'o.task_id')}){_OPERATION_ROW}"
+)
+"""`OPERATION` and `GATE` of its workgroup and task in one statement (`withheld`)."""
 NOT_KNOWN_FACTS = (
     f"SELECT EXISTS ({REALLY_OUTSIDE}), EXISTS ({RAN}), c.open_all, c.open_owner, c.owner_minute, c.task_minute"
     f" FROM ({COUNTS}) c"
@@ -214,22 +224,27 @@ STORE = (
 )
 
 
-def _operation(connection: Connection, device: UUID, request: Request) -> Operation:
-    """Step 1 of the module docstring."""
-    row = connection.execute(
-        OPERATION,
-        {
-            "ended": list(ENDED),
-            "id": request.operation_id,
-            "session": request.session_id,
-            "type": TYPE,
-            "device": device,
-        },
-    ).fetchone()
+def _named(device: UUID, request: Request) -> dict[str, Any]:
+    """The parameters of `OPERATION`."""
+    return {
+        "ended": list(ENDED),
+        "id": request.operation_id,
+        "session": request.session_id,
+        "type": TYPE,
+        "device": device,
+    }
+
+
+def _found(row: tuple[Any, ...] | None) -> Operation:
     if row is None:
         raise HubError("not_found")
     org, wg, task, session, owner, triggered_by, state, running = row
     return Operation(org, wg, task, session, owner, triggered_by, state, bool(running))
+
+
+def _operation(connection: Connection, device: UUID, request: Request) -> Operation:
+    """Step 1 of the module docstring."""
+    return _found(connection.execute(OPERATION, _named(device, request)).fetchone())
 
 
 def outside_permitted(connection: Connection, task_id: UUID) -> bool:
@@ -276,26 +291,36 @@ def gate(connection: Connection, values: dict[str, Any]) -> tuple[bool, bool]:
     return bool(released_), bool(outside)
 
 
-def _standing(connection: Connection, operation: Operation, values: dict[str, Any]) -> bool:
-    """Steps 2 and 3 of the module docstring; whether a session of the task is outside (step 4)."""
+def _open(operation: Operation) -> None:
+    """Step 2 of the module docstring."""
     if operation.state not in OPEN_STATES:
         raise Refused("rights_denied", NOT_OPEN)
     if not operation.open:
         raise Refused("rights_denied", ENDED_TEXT)
+
+
+def _standing(connection: Connection, operation: Operation, values: dict[str, Any]) -> bool:
+    """Steps 2 and 3 of the module docstring; whether a session of the task is outside (step 4)."""
+    _open(operation)
     is_released, outside = gate(connection, values)
     if not is_released:
         raise Refused("rights_denied", NOT_RELEASED)
     return outside
 
 
-def withheld(connection: Connection, device: UUID, request: Request, now: datetime) -> Refused | None:
+def withheld(connection: Connection, device: UUID, request: Request) -> Refused | None:
     """Why the result of an admitted attempt may no longer leave the hub (module docstring), or None. A session whose
     access is not known (any more) withholds it for good: the store answered this attempt already."""
-    operation = _operation(connection, device, request)
+    sessions = {"resuming": RESUMING, "kinds": list(PERMITTED_ACCESS), "families": sorted(LOG_PROVIDERS)}
+    row = connection.execute(STANDING, {**_named(device, request), **sessions}).fetchone()
+    operation = _found(None if row is None else row[:-2])
+    is_released, outside = (False, True) if row is None else row[-2:]
     try:
-        outside = _standing(connection, operation, _values(operation, request, now))
+        _open(operation)
     except Refused as refused:
         return refused
+    if not is_released:
+        return Refused("rights_denied", NOT_RELEASED)
     return Refused("rights_denied", NOT_PERMITTED) if outside else None
 
 

@@ -508,15 +508,15 @@ class Platform:
 
     def _scripted(self, operation: Operation, script: Mapping[str, Any]) -> None:
         """End the operation as the case says; a review subagent has recorded its verdict by then. An instruction that
-        leaves the head open is a gap: a real subagent would settle it by reading, the double would only guess."""
+        names an older head and does not ask for the present one in the direct form is a gap (`Repository.review`)."""
         outcome = self._filled(operation.type, operation.params, script["answer"])
         if "verdict" in script and outcome["status"] == "succeeded":
-            said = " ".join(str(operation.params.get(name, "")) for name in ("purpose", "prompt"))
+            said = "\n".join(str(operation.params.get(name, "")) for name in ("purpose", "prompt"))
             reviewer = str(outcome["result"]["session_id"])
             try:
                 operation.verdicts = self.repository.review(said, reviewer, script["verdict"])
             except Unclear:
-                self.gap("a review whose instruction does not say clearly which head it is of")
+                self.gap("a review whose instruction names an older head")
         self._end(operation, outcome)
 
     def _refuse(self, operation: Operation, status: str, refusal: Refused) -> None:
