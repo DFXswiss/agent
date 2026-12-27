@@ -192,7 +192,7 @@ _INPUTS = (
     " ORDER BY v.at DESC, v.id DESC LIMIT 1), false),"
     # rule 2a b: the main session's current access order still waits (by the primary key of `hub.session_access`)
     " EXISTS (SELECT 1 FROM hub.session_access q WHERE q.session_id = m.id AND q.wait IS NOT NULL),"
-    # rule 6 (ADR-2911): the person an open step waits for - a task a `person.request` captured (by the primary key of
+    # rule 1a (ADR-2911): the person an open step waits for - a task a `person.request` captured (by the primary key of
     # `hub.operation`); one nobody is assigned to any more waits for its owner
     " (SELECT COALESCE(t.assignee_id, t.owner_id) FROM hub.operation r WHERE r.id = t.request_operation_id"
     f" AND r.type = '{PERSON_REQUEST}')"

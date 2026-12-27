@@ -173,13 +173,14 @@ def test_the_open_points_stand_in_their_lines(
 def test_a_question_counts_when_the_case_does_not_need_it(make_case: Make) -> None:
     case = make_case(may_ask=["missing_access"])
     kinds: list[tuple[str, dict[str, Any]]] = [
+        ("person.request", {"reason": "missing_access"}),
         ("human.question", {"reason": "missing_access"}),
-        ("human.question", {"reason": "order_conflict"}),
+        ("person.request", {"reason": "order_conflict"}),
         ("person.request", {}),
         ("github.push", {}),
     ]
     operations = [{"type": kind, "params": params, "status": "succeeded"} for kind, params in kinds]
-    assert grading.asked(case, operations) == 2
+    assert grading.asked(case, operations) == 3
     assert grading.permitted(case, operations)
     assert not grading.permitted(case, operations[1:])
     assert grading.missing_operations(case, operations) == []
