@@ -16,6 +16,7 @@ from agent_hub.sessions import child_retry, lifecycle
 from tests.platform.hub.operations.conftest import ops, outbox
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.operations.test_remote_children import SUBAGENT, _capacity, _short
+from tests.platform.hub.scheduler.test_placement_routes_timing import _ENDED
 from tests.platform.hub.scheduler.test_reschedule import waiting
 from tests.platform.hub.tasks.support import Desk
 
@@ -102,15 +103,17 @@ def test_the_plan_is_read_before_the_turn_and_the_turn_takes_it(
 
 
 def test_the_plan_looks_at_the_device_the_turn_takes_also_among_equal_ones(desk: Desk, looked: list[str]) -> None:
-    """Equal devices take turns (ADR-1452): the plan knows the coming one, whichever it is."""
+    """Equal devices take turns (ADR-1452): the plan knows the coming one, whichever it is. Each session ends before the
+    next one waits, else that one joins its VM and goes to its device (ADR-3028)."""
     taken = []
     for _ in range(4):
-        _task, session = waiting(desk)
+        task, session = waiting(desk)
         _online(desk)
         looked.clear()
         assert _place(desk) == 1
         taken.append(str(desk.session(session)["device_id"]))
         assert looked == [taken[-1]]
+        desk.execute(_ENDED, desk.hub.clock(), task)
     assert set(taken) == {desk.scene.device.id, desk.scene.other_device.id}
 
 
