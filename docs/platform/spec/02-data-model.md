@@ -29,6 +29,8 @@ the names in code; renaming requires an ADR.
    Decided by the owner on 2026-12-15 ([ADR-111](../adr/111-bounded-hub-storage.md) addendum 2026-12-15 on event contents, migration `20261215135002_event_contents_cleanup`), run only by `storage-cleanup --apply --class event-contents-2026-12`:
    a row of kind `session.tool`, `operation.result`, `workvm.run` or `session.file` stored before 2026-12-14 with more than 8192 sealed bytes, through `hub.prune_event_contents`, which writes its placeholder into `event_removed` in the same statement.
    With the owner's decisions there are three such exceptions for `hub.event` (terminal, browser pictures, event contents), each only through its own owner's function and each accounted for in `event_pruned`.
+   A fourth is a retention ([ADR-3022](../adr/3022-what-the-hub-stops-keeping.md), migration `20261226200100_bounded_retention`): `session.hook` and `platform.read` go 14 days after the hub stored them through `hub.prune_expired_events`, once the audit counted them, accounted for in `event_pruned` as well.
+   The archive `context_chunk_removed` has one too: a chunk goes 72 hours after its removal through `hub.prune_context_archive`.
    The row trigger of `audit` runs its own guard `hub.refuse_audit_change()` (ADR-063 §6, migration `20261215135608_audit_anchor`): the legacy read rows of §2.9 may go until the audit has its anchor.
    Every other UPDATE, DELETE or TRUNCATE of an [AO] row is
    refused.
@@ -179,7 +181,8 @@ The community tables (`community_*`, migration 0014) are specified in `14-commun
     Stored entries that do not verify already stop `agent-hub rebuild-projections` and a restore, which verify every log; a damaged head in the `org` row alone is rewritten by the rebuild, after which the next pass fills the org
 - Table: `org_member_span_fill`
   - Columns: `id` smallint PK (= 1), `after_org` uuid NULL, `done` boolean default false, `pending` uuid[] default empty
-  - Notes: the cursor of the one-time fill of `org_member_span`: the last org done, `done` once every org is, `pending` the orgs whose log did not verify when the fill reached them (dropped once filled); written by the job's first pass (no row: the fill has not started); hub-wide state that names other orgs, so not exported (a restored hub fills again at its start)
+  - Notes: the cursor of the one-time fill of `org_member_span`: the last org done, `done` once every org is, `pending` the orgs whose log did not verify when the fill reached them (dropped once filled); written by the job's first pass (no row: the fill has not started); hub-wide state that names other orgs, so not exported
+    On a hub without an org the migration `20261227003000_org_member_span_fill_seed` writes the row as `done`, so the job writes nothing there; a restored hub keeps that row
 - Table: `org_access_totals`
   - Columns: `org_id` PK, `requested_at`, `counted_at` NULL, `accounts`, `admins`, `passkeys`, `removed_passkeys`, `agents`, `inactive_agents`, `sessions`, `org_devices`, `platform_devices` (integers, default 0), `run_at` NULL, `run_after` NULL, `run_counts` jsonb NULL (an array of 7 sums)
   - Notes: the totals of an organization's accounts and access that `GET /v1/orgs/{org}/access` answers (ADR-1811, `agent_hub.orgs.access_totals`, migration `20261219165512_org_access_totals`).
@@ -233,18 +236,19 @@ The community tables (`community_*`, migration 0014) are specified in `14-commun
   - Notes: `UPDATE … SET seq = seq + 1 RETURNING seq` inside the insert transaction ⇒ gapless per scope
 - Table: `event` [AO]
   - Columns: (`scope_id`,`scope_seq`) PK; `id` UNIQUE; `scope`, `org_id`, `wg_id` NULL, `task_id` NULL, `session_id` NULL, `author_id`, `author_kind` (`user`,`device`,`agent`: an own-identity agent, ADR-082), `kind`, `ref` text, `epoch`, `ts` (header), `lh` int, `header_text` text (canonical), `ct` bytea, `sig` bytea(64), `size` int, `origin_device_id` NULL, `origin_seq` bigint NULL, `received_at`
-  - Notes: indexes: (`task_id`,`scope_seq`), (`session_id`,`kind`,`scope_seq`), (`session_id`,`scope_seq`) WHERE `session_id` IS NOT NULL (newest-first pages of a session, KOR-35), (`kind`,`ref`), (`received_at`), (`scope_id`,`epoch`,`scope_seq`) (the first event of a held epoch for the device pull, migration 0063_device_pull_epochs);
+  - Notes: indexes: (`task_id`,`scope_seq`), (`session_id`,`kind`,`scope_seq`), (`kind`,`ref`), (`received_at`), (`scope_id`,`epoch`,`scope_seq`) (the first event of a held epoch for the device pull, migration 0063_device_pull_epochs);
     the exceptions to [AO] (principle 2):
     - `session.terminal` rows go through `hub.prune_terminal`
     - `browser.action` rows go through `hub.prune_browser`
     - the event contents of before 2026-12-14 that the owner's decision of 2026-12-15 names go through `hub.prune_event_contents`
+    - `session.hook` and `platform.read` rows go through `hub.prune_expired_events` after 14 days ([ADR-3022](../adr/3022-what-the-hub-stops-keeping.md)); their partial index `event_expiry` is (`received_at`,`scope_id`,`scope_seq`)
 
     Two further indexes: (`task_id`,`scope_seq` DESC) WHERE `kind` = 'task.meta' (a task's newest `task.meta`, migration `20261211110549_task_meta_newest`) and (`task_id`,`scope_id`,`scope_seq`) WHERE `kind` = 'task.meta' (a task's first `task.meta` in its workgroup: the responsible person of the cost monitoring and the AI value overview, migration `20261214162345_event_task_meta_scope`).
     Two for the pages of events of named kinds, in page order from the index alone (ADR-1191, migration `20261224191918_event_kind_order`, built concurrently): (`scope_id`,`kind`,`scope_seq`) INCLUDE (`epoch`) and (`task_id`,`scope_id`,`kind`,`scope_seq`) INCLUDE (`epoch`).
     One for the topics of an organization by their ID (ADR-1191, #2893, migration `20261226201844_event_topics`, built concurrently): (`scope_id`,`ref`) WHERE `kind` = `topic.profile`.
 - Table: `event_pruned` **(new, HOT-37, ADR-111 §2)**
   - Columns: `scope_id` PK, `events` bigint, `seq_xor` bigint, `bytes` bigint, `updated_at`
-  - Notes: what the event cleanups removed per scope (count, XOR of the `scope_seq`, sealed bytes), written only by `hub.prune_terminal`, `hub.prune_browser` and `hub.prune_event_contents`;
+  - Notes: what the event cleanups removed per scope (count, XOR of the `scope_seq`, sealed bytes), written only by `hub.prune_terminal`, `hub.prune_browser`, `hub.prune_event_contents` and `hub.prune_expired_events`;
     writer `SELECT, INSERT, UPDATE` (no DELETE: the counts only grow); exported; the restore accepts exactly the gaps it accounts for (hub migration 0051)
 - Table: `event_removed` [AO] **(new, owner decision of 2026-12-15, ADR-111 addendum 2026-12-15 on event contents)**
   - Columns: (`scope_id`,`scope_seq`) PK; `id`, `org_id`, `wg_id` NULL, `task_id` NULL, `session_id` NULL, `author_id`, `kind`, `ts`, `size` int, `received_at`, `reason` (`cleanup-2026-12`), `removed_at`
@@ -479,8 +483,9 @@ Size limits from `04-crypto.md` E8.
   - History trigger `launcher_report_history`: a report that changes `version`, `instances`, `images` or `evidence` keeps their old values in `row_history`, selected by the device; it fires only for such a change, so the regular report calls no trigger function.
   - Export: the rows go with the device (`DEVICE_ROWS`).
   - Notes: written only by `POST /v1/device/launcher/report` (`agent_hub.launcher.reports`); a report without an evidence snapshot leaves the stored one (D-2020-17).
-- Table: `guest_link` (ML-06, first part, hub migrations `20261223113814_guest_link` and `20261223194408_guest_link_vm_indexes`, `contracts/changes/ML-06.md`)
-  - Columns: `id` uuid PK (the link), `device_id` FK `device` (the platform device that started the VM), `vm_kind` CHECK in (`work`), `vm_id` text CHECK `wvm-<8 hex>`, `created_at`, `seen_at` (the newest of the creation, the enrollment and the last report).
+- Table: `guest_link` (ML-06, first and second part, hub migrations `20261223113814_guest_link`, `20261223194408_guest_link_vm_indexes` and `20261226120245_guest_link_session`, `contracts/changes/ML-06.md`)
+  - Columns: `id` uuid PK (the link), `device_id` FK `device` (the platform device that started the VM), `vm_kind` CHECK in (`work`, `session`), `vm_id` text CHECK `wvm-<8 hex>` or `vm-<8 hex>` (a work VM's or a session VM's ID; that it fits the kind is checked by the hub's request model), `created_at`, `seen_at` (the newest of the creation, the enrollment and the last report).
+  - A session VM's link is made only for the device whose `hub.vm` row holds that VM; the bound of 128 links in 10 minutes holds per kind.
   - Columns `enroll_hash` bytea of 32 bytes (the SHA-256 of the single-use enrollment code, never the code) and `enroll_expires_at` (after `created_at`; the code signs in only before it).
   - Columns `public_key` bytea of 32 bytes NULL and `enrolled_at` NULL, both or neither: the guest's own Ed25519 key, created in the VM ([ADR-2020](../adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) D-2020-9), and when it signed in.
   - Columns `seq` bigint >= 0 DEFAULT 0 (the newest report's number), `heard_at`, `uptime_s`, `jobs_running` (0 to 50) and `helper_ok` NULL, all set by the first report (and `seq` 0 exactly before it).
@@ -2768,6 +2773,7 @@ may only read and insert; 08-monitoring.md section 4.1).
     `main_agent`/`subagent`: ADR-095 §4), `action` text, `result` CHECK in (`ok`,`denied`,`rejected`,`duplicate`,`failed`), `org_id`, `wg_id`, `task_id`, `session_id`, `device_id`, `target_kind`, `target_id`, `detail` jsonb, `event_id` NULL, `prev_hash` text, `hash` text, `agent_id` NULL (KOR-24: the agent whose request wrote the row;
     part of the hashed row only when set), `on_behalf_of` NULL (KOR-52: the person a `main_agent`/`subagent` actor acted for; part of the hashed row only when set)
   - Notes: `hash = sha256_hex("agent-audit-v1\n" ‖ seq ‖ "\n" ‖ canonical(row without hash fields) ‖ "\n" ‖ (prev_hash or "-"))`
+    `hash` has no unique constraint and no index since [ADR-3022](../adr/3022-what-the-hub-stops-keeping.md): the hashed text holds `seq`, the primary key, and no read looks a row up by its hash.
     The partial index `audit_session_action` (`session_id`, `action`, `at`) holds the rows of the actions `session.prompt_refused`, `session.control`, `task.moved` and `task.queue_wait`.
     The prompt routing and the checks around it read these rows by session through it (`agent_hub.sessions.prompts`, `.failover`, `.retry`, `agent_hub.capacity.marks`), never a session's other audit rows.
     The partial index `audit_link_outcome` (`task_id`, `target_id`) holds the rows `pr.outcome` (`agent_hub.tasks.completion`).
@@ -2777,6 +2783,26 @@ may only read and insert; 08-monitoring.md section 4.1).
     The partial index `audit_org_target_newest` (`org_id`, `target_id`, `(- seq)`) WHERE both are set and `seq > 0` serves the list's filter `target` (ADR-1660 amendment of 2026-12-18), which reads at most a window of the target's newest rows per request in the order `(- seq)` that only this index and the next return (`agent_hub.audit.query.target_window_statement`).
     The partial index `audit_org_target_action_newest` (`org_id`, `target_id`, `action`, `(- seq)`) WHERE both are set and `action IS NOT NULL` narrows that window to one action without dotted children; migration `20261218203702_audit_target_action` builds both concurrently and drops `audit_org_target` of migration `20261218190123_audit_target`.
     `seq` is gapless as written; after `agent-hub audit prune-reads --apply` (ADR-063 §6) the rows up to the anchor of `audit_anchor` have gaps where the legacy read rows went, and from the anchor on `seq` is gapless again.
+    The partial index `audit_wg_action` (`wg_id`, `action`, `seq` DESC) WHERE `wg_id` is set, which also carries `at` and `org_id`, holds the rows of a workgroup by action (V54, built concurrently, migration `20261226113001_audit_wg_action`).
+    The partial indexes `audit_task` (`task_id`, `seq` DESC) and `audit_session` (`session_id`, `seq` DESC) also carry `action`, `result`, `at`, `wg_id`, `org_id` and the other scope's ID (V54, migration `20261226174500_audit_scope_indexes`), so the counts of a task or session read no row of the table.
+    A vacuum runs every 10000 inserted rows (migration `20261214231626_insert_vacuum_routing_tables`), because only a vacuumed page is read from an index alone.
+- Table: `audit_count` (V54, #2865, hub migration `20261226113000_audit_counts`)
+  - Columns: (`wg_id`,`org_id`,`minutes`,`start`,`action`,`result`) PK, `minutes` smallint CHECK in (10,1440), `start` (the ten minutes or the UTC day), `rows` bigint, `first_seq` and `last_seq` bigint: how many audit rows of the workgroup lie there and between which `seq`.
+    The PK carries `rows`, `first_seq` and `last_seq`, so a period is read from it alone; a vacuum runs every 10000 changed or inserted rows.
+  - Rows no list shows (the spread row of a move) and rows without a workgroup or an organization are not counted.
+    An audit row may name a workgroup of another organization, so a reader names both, as the lists do.
+  - Written only by `hub.audit_count_fold(rows)` (owner's rights, an advisory lock), which the job `audit.counts` calls every 10 s in steps of at most 500 rows, and by `hub.prune_audit_reads`, which takes the rows it removes out of the counts.
+    A step commits without waiting for the disk (`synchronous_commit` off for its transaction only): a crash forgets it as a whole, and it is done again.
+  - Writer gets `SELECT` only; derived from `audit`, so no export carries it (`agent_hub.backup.tables.EXCLUDED`) and a restored hub counts again.
+  - Notes: `GET /v1/device/workgroups/{wg}/audit` counts a period from it, and a page of an action or a group learns from it which actions occur in the ten minutes and days that hold the page (`agent_hub.audit.counts`).
+- Table: `audit_prefix_count` (V54, #2865, hub migration `20261226113000_audit_counts`)
+  - Columns: (`wg_id`,`org_id`,`prefix`,`minutes`,`start`) PK, which carries `rows`, `first_seq` and `last_seq` bigint: the numbers of `audit_count` for each filter a page can have.
+    `prefix` is '' for every row or an action or its beginning up to a dot, with the dot: `read.` counts the action `read` and its group.
+  - Written with `audit_count` by the same two functions, in the same transaction; vacuum, grants, export and restore as there.
+  - Notes: a page reads the rows of its one prefix first and learns from which `seq` to which it has to read, however many actions the workgroup has.
+- Table: `audit_count_cursor` (V54, #2865, hub migration `20261226113000_audit_counts`)
+  - Columns: `id` smallint PK (= 1), `seq` bigint: the last audit row counted; a reader takes the rows after it from `audit` itself.
+  - One row, seeded by the migration, class `cursor` (§2.10); writer gets `SELECT` only; not exported, a restored hub starts at 0.
 - Table: `audit_checkpoint` [AO]
   - Columns: (`hub_key_id`,`seq`) PK, `hash`, `published_at`, `signature`
   - Notes: hourly, text `agent-audit-head-v1\n<key>\n<seq>\n<hash>\n<time>` signed with the hub key (format of `record/checkpoint.py`)
@@ -2845,6 +2871,7 @@ counts and a closed code only), context checkpoints (ADR-072: `session.context_s
 the object size the chunk declared, ADR-111 addendum "a refused checkpoint stores nothing") written by the hub for a commit and for a chunk refused for a quota, `session.context_restored {object_id,workspace,stale}` and `session.context_fallback {reason}` sent by the runner), `platform.<entry type>`, `read.<resource>` (every authenticated read endpoint and
 every session platform read reported by a runner).
 Since 2026-12-15 `event.append_batch` also counts the device's records `workvm.run`, `workvm.state`, `operation.params` and `operation.result` (ADR-063 section 4, addendum of 2026-12-15).
+Since [ADR-3022](../adr/3022-what-the-hub-stops-keeping.md) no `workvm.run` or `workvm.state` is stored, so it counts none of them.
 `detail` schemas per action list only metadata fields.
 
 ### 2.10 Kept history (E-66)
@@ -3000,6 +3027,7 @@ has the column `received_through` too, and `outbox_receipt` and `request_nonce` 
 `20261215011719_empty_six_archives` emptied the six archives once (DFXswiss/agent#1256, the owner's decision of
 2026-12-15; on production on 2026-12-15, before this narrowing); the rows archived since stay until a cleanup class
 removes them.
+Since [ADR-3022](../adr/3022-what-the-hub-stops-keeping.md) the rows of `context_chunk_removed` go after 72 hours (job `storage.context_archive`, `hub.prune_context_archive`, the only way through its append-only guard).
 The index
 `<table>_removed_export` is the export key (`org_id` of the objects, `object_id` of the chunks, `device_id` of
 receipts, samples and rollups).
@@ -3037,6 +3065,7 @@ turns a delete of the previous hub code into nothing; `ui_health_slot` has the s
   - Tables: `browser_watch` (audit `read.stream.browser`), `schema_version`, `dedupe_slot` (the operation keeps `dedupe_epoch`, `dedupe_tag` and `operation_transition`), `task_attention`, `metric_rollup_2h`, `device_capacity_step`,
     `runner_usage_entity`, `runner_usage_last`, `runner_usage_2h`, `runner_usage_day` (recomputed from `metric_rollup`, whose rows `metric_rollup_removed` keeps, and from `metric_rollup_2h`)
   - Tables (ADR-103 section 6): `subscription_usage_hour` (the sums of `subscription_usage`, kept by its trigger and the job `subscriptions.fill_usage_hours`)
+  - Tables (V54): `audit_count` and `audit_prefix_count` (counted by the job `audit.counts` from `audit`)
   - Tables (ADR-2880): `token_usage_person_day`, `token_usage_access_day`, `subscription_usage_org_day`, `subscription_usage_person_day` (the sums of `token_usage` and `subscription_usage` per day), `token_usage_late`, `subscription_usage_late` (differences on their way into them; the job `subscriptions.sum_usage_days` moves both)
   - Tables (V54): `session_figure`, `session_figure_delta` (summed by triggers and the job `analysis.session_figures` from `session`, `usage_counter`, `charge` and `operation`)
   - Tables (ADR-1811): `org_access_totals` (counted again by the job `orgs.access_totals` from `org_member`, `passkey`, `agent` and `browser_session`)
@@ -3064,6 +3093,7 @@ turns a delete of the previous hub code into nothing; `ui_health_slot` has the s
     `github_delivery_relay` (the relay's position in `github_delivery_raw`, only moved forward; `20261221213000_github_delivery_raw`),
     `gh_hook_health` (how far a webhook's list of deliveries was compared, replaced by each pass of the ledger job; the gaps stay in `gh_delivery_gap`, `20261222182000_github_delivery_ledger`),
     `gh_position` (the positions of the mirror's projector and comparison, ADR-2032 S3a; `20261222201947_github_mirror`)
+  - Tables (V54): `audit_count_cursor` (how far the job `audit.counts` counted the audit, `20261226113000_audit_counts`)
   - Tables (ADR-1191): `audit_verify` (how far the job `audit.verify` verified the audit chain, `20261215151724_audit_verify`)
   - Tables (ADR-2880): `usage_day_fill` (which hours of the token use are in the day rows, `20261226115432_usage_day`)
   - Tables (ADR-906 §7): `report_cursor` (how far the job `reports.project` read the audit chain, `20261219174310_reports`)
@@ -3111,6 +3141,7 @@ of an expired agent handover (a secret), the restore (it writes only into an emp
 seeded rows) and the one-time data changes of the past migrations 0022, 0054, 0065, 0076, 0089, 0092 and `0102_github_delivery_sealed` (it drops plaintext columns `04-crypto.md` §7 does not allow the hub).
 Outside the tables as well, by the owner's decision of 2026-12-15: the event contents of before 2026-12-14
 (`hub.prune_event_contents`, each with a placeholder in `event_removed`).
+And by [ADR-3022](../adr/3022-what-the-hub-stops-keeping.md): `session.hook` and `platform.read` events after 14 days (`hub.prune_expired_events`) and the archived context chunks after 72 hours (`hub.prune_context_archive`).
 
 **Export** (`agent_hub.backup.tables`): every keep table is in the backup; `request_nonce` and
 `request_nonce_removed` by the owner of their key (`NONCE_ROWS`); `ceremony` for the org's users (without a user:

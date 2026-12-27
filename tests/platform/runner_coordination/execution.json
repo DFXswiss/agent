@@ -338,6 +338,9 @@
     "agent_runner.vaultuse.item": {
       "/v1/device/vault/items/{id}/use": "credential"
     },
+    "agent_runner.vm.guest_hub": {
+      "/v1/device/guest-links": "execution:VM"
+    },
     "agent_runner.vnc.requests": {
       "/v1/device/vnc/{request}": "execution:session"
     },

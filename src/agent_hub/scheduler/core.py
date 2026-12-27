@@ -73,10 +73,12 @@ that fails one point is no candidate, whatever its score:
    eligible, so a workgroup with one device is never stopped by it. Judged with and without `strain`.
 9. **no delayed runner while another device delivers** (`agent_hub.scheduler.delivery`): a device on which at least
    `delivery.DELAYED_THRESHOLD` prompts wait longer than `delivery.SLOW_SECONDS` for their delivery
-   (`Candidate.prompts_waiting`, measured by the hub, never reported) is no candidate while at least one device that
-   passed the points above has fewer; when every such device is delayed, all stay eligible, so a workgroup with one
-   device is never stopped by it. Judged with and without `strain` (`passed_over`). The load score does not show it:
-   the runner is one process, so the machine can be free while the runner is at its limit.
+   (`Candidate.prompts_waiting`, measured by the hub, never reported) is no candidate of a new session (`choose`) while
+   at least one device that passed the points above has fewer; when every such device is delayed, all stay eligible, so
+   a workgroup with one device is never stopped by it. The load score does not show it: the runner is one process, so
+   the machine can be free while the runner is at its limit. The targets of ADR-631 (a move, a child), a placed test
+   run and a placed work VM are tested for their room only after the order, so there such a device comes after every
+   other one instead (`order`): it still takes the work when no other device has the room for it.
 
 **An attempt after a start failure goes elsewhere** (`choose(avoid=...)`, `agent_hub.scheduler.health.avoided`): the
 device the failed start was on is left out of the devices the whole judgment (points 1-9 over all candidates) found
@@ -765,20 +767,9 @@ def _absent(item: Candidate) -> str | None:
     return None if item.runs_model else "outdated"
 
 
-def passed_over(items: Iterable[Candidate]) -> dict[str, str]:
-    """The devices of `items`, which passed every point before, that take no new work while another one of them can,
-    each with its reason (module docstring): first those with repeated start failures (point 8, `failing(<n>)`), then
-    among the rest those on which prompts wait too long (point 9, `delayed(<n>)`). A point that every device still
-    left fails leaves out none of them, so one device always remains."""
-    rest = list(items)
-    found: dict[str, str] = {}
-    for word, threshold in (("failing", FAILING_THRESHOLD), ("delayed", DELAYED_THRESHOLD)):
-        counts = {row.device_id: row.start_failures if word == "failing" else row.prompts_waiting for row in rest}
-        over = {device: f"{word}({count})" for device, count in counts.items() if count >= threshold}
-        if len(over) < len(rest):
-            found.update(over)
-            rest = [item for item in rest if item.device_id not in over]
-    return found
+def delayed(item: Candidate) -> bool:
+    """Too many prompts wait for their delivery on the device (module docstring, point 9)."""
+    return item.prompts_waiting >= DELAYED_THRESHOLD
 
 
 def judge(candidates: Iterable[Candidate], now: datetime, *, strain: bool = False) -> Judged:
@@ -792,8 +783,8 @@ def judge(candidates: Iterable[Candidate], now: datetime, *, strain: bool = Fals
     since its last report), and with `strain` (a new session, `choose`) `strained(<strains>)` (its work would wait while
     another device that passed the points before has room for it, point 7 of the module docstring, ADR-910; the strains
     joined by `+`). Without `strain` (the targets of ADR-631, `agent_hub.capacity.room.eligible`) that point is left
-    out: their own room test decides. Then `failing(<n>)` and `delayed(<n>)` (points 8 and 9, `passed_over`, with and
-    without `strain`). The eligible ones are in the order of the decision (`order`, ADR-1452)."""
+    out: their own room test decides. Then `failing(<n>)` (point 8, with and without `strain`). The eligible ones are in
+    the order of the decision (`order`, ADR-1452), a delayed device last; `choose` leaves it out (point 9)."""
     eligible: list[tuple[int, Candidate, Fit]] = []
     others: list[tuple[Candidate, str]] = []
     for item in candidates:
@@ -821,10 +812,13 @@ def judge(candidates: Iterable[Candidate], now: datetime, *, strain: bool = Fals
             if strains[item.device_id]
         )
         eligible = [row for row in eligible if not strains[row[1].device_id]]
-    # a device with repeated start failures or a delayed runner only while every other one is no better (points 8, 9)
-    left = passed_over(row[1] for row in eligible)
-    others.extend((item, left[item.device_id]) for _score, item, _fit in eligible if item.device_id in left)
-    eligible = [row for row in eligible if row[1].device_id not in left]
+    # a device with repeated start failures only while every device that passed the points before fails (point 8)
+    failing = {row[1].device_id for row in eligible if row[1].start_failures >= FAILING_THRESHOLD}
+    if failing and len(failing) < len(eligible):
+        others.extend(
+            (item, f"failing({item.start_failures})") for _score, item, _fit in eligible if item.device_id in failing
+        )
+        eligible = [row for row in eligible if row[1].device_id not in failing]
     weights = occupancy.weights({row[1].device_id: row[1].cores for row in eligible})
     return Judged(tuple(order(eligible, weights, strain=strain)), tuple(others), weights)
 
@@ -832,9 +826,11 @@ def judge(candidates: Iterable[Candidate], now: datetime, *, strain: bool = Fals
 def order(
     eligible: Iterable[tuple[int, Candidate, Fit]], weights: Mapping[str, int], *, strain: bool
 ) -> list[tuple[int, Candidate, Fit]]:
-    """The whole order of the eligible devices (ADR-1452 amending ADR-819 section 4; ADR-1284): with `strain`, the
-    least strained device first (`room_key`; equal for every device that is not strained), then the smallest
-    occupancy once it takes the work (`occupancy.after`), then the lowest stored score - or the highest free figure
+    """The whole order of the eligible devices (ADR-1452 amending ADR-819 section 4; ADR-1284): every device whose
+    runner is not delayed before one whose runner is (`delayed`, point 9; every caller that orders the devices again
+    keeps this first), then, with `strain`, the least strained device (`room_key`; equal for every device that is not
+    strained), then the smallest occupancy once it takes
+    the work (`occupancy.after`), then the lowest stored score - or the highest free figure
     (`free_key`, ML-22) -, then the turn of the decision's round (`occupancy.turn` with `occupancy.round_of`: the hub's
     counter the candidates carry, `Candidate.turn` from `occupancy.next_turn`; for candidates of no database decision
     the sum of their units), so equal devices take turns."""
@@ -846,6 +842,7 @@ def order(
     def key(row: tuple[int, Candidate, Fit]) -> tuple[Any, ...]:
         value, item, fit = row
         return (
+            delayed(item),
             room_key(item, fit) if strain else NOT_STRAINED,
             occupancy.after(item.occupancy, weights.get(item.device_id, 1)),
             free_key(item, value, by_free=by_free),
@@ -956,6 +953,22 @@ def _reason_among(items: list[Candidate], now: datetime) -> str:
     return CAPACITY_EXHAUSTED
 
 
+def _delivering(judged: Judged) -> Judged:
+    """`judged` for a new session (point 9): without the delayed devices, each named `delayed(<n>)`, while another
+    eligible one is not delayed. The others are weighed and ordered among themselves (`order`), so a device left out
+    decides neither their weights nor whose turn it is."""
+    late = [item for _score, item, _fit in judged.eligible if delayed(item)]
+    if not late or len(late) == len(judged.eligible):
+        return judged
+    kept = [row for row in judged.eligible if not delayed(row[1])]
+    weights = occupancy.weights({row[1].device_id: row[1].cores for row in kept})
+    return Judged(
+        tuple(order(kept, weights, strain=True)),
+        (*judged.not_eligible, *((item, f"delayed({item.prompts_waiting})") for item in late)),
+        weights,
+    )
+
+
 def choose(
     candidates: Iterable[Candidate], *, now: datetime, preferred: str | None = None, avoid: str | None = None
 ) -> Decision:
@@ -974,7 +987,7 @@ def choose(
         # without its chosen VM the chosen device is judged like every other one
         items = [replace(item, pinned_vm=None) if item.device_id == preferred else item for item in items]
     elif any(item.device_id == preferred for item in items):
-        judged = judge(items, now, strain=True)
+        judged = _delivering(judge(items, now, strain=True))
         for row in judged.eligible:
             if row[1].device_id == preferred:
                 # the chosen device first, every other candidate as judged
@@ -988,7 +1001,7 @@ def choose(
         left = f"preferred={preferred}:{reason}"
         # without its chosen VM the chosen device is judged like every other one
         items = [replace(item, pinned_vm=None) if item.device_id == preferred else item for item in items]
-    judged = judge(items, now, strain=True)
+    judged = _delivering(judge(items, now, strain=True))
     if not judged.eligible:
         detail = _not_eligible(judged)
         return NoPlacement(_reason(items, now), detail=f"{left} {detail}" if left else detail)

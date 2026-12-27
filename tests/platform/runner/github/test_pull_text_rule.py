@@ -89,9 +89,27 @@ def test_a_text_without_the_german_block_is_refused_but_holds_no_merge(markdown_
         (missing,) = judged(body + rest)
         assert (missing.code, missing.holds) == ("summary_labels", False), body
         assert "**EN:** <summary>" in missing.text
-    # a label without its text is refused as before
-    for body in ("EN:\n\nDE:\nEins.\n\n", "EN:\nOne.\n\nDE:\n\n"):
-        assert [item.holds for item in judged(body + rest)] == [True], body
+    # so do a label without its text and a text without any summary: the block is missing as well
+    for body in ("EN:\n\nDE:\nEins.\n\n", "EN:\nOne.\n\nDE:\n\n", ""):
+        assert [(item.code, item.holds) for item in judged(body + rest)] == [("summary_missing", False)], body
+    # an empty text holds the merge as before, and names the missing block beside it
+    assert [item.holds for item in judged("")] == [True, False]
+    # a text that reports review results is held for that, and names a missing or empty block beside it
+    reports = "EN:\nReview 1: no defects.\n\n"
+    for body, named in ((reports, 1), (reports + "DE:\n\n", 1), (reports + "DE:\nEins.\n\n", 0)):
+        expected = [("review_unmarked", True), *[("summary_missing", False)] * named]
+        assert [(item.code, item.holds) for item in judged(body + rest)] == expected, body
+    # so does a text whose labels are misplaced
+    for body, named in (
+        ("Early.\n\nEN:\nOne.\n\n", 1),
+        ("Early.\n\nEN:\nOne.\n\nDE:\n\n", 1),
+        ("DE:\n\nEN:\n\n", 2),
+        ("Early.\n\nEN:\nOne.\n\nDE:\nEins.\n\n", 0),
+    ):
+        expected = [("summary_labels", True), *[("summary_missing", False)] * named]
+        assert [(item.code, item.holds) for item in judged(body + rest)] == expected, body
+    (_, missing) = judged("Review 1: no defects.\n\nEN:\nOne.\n\nDE:\n\n" + rest)
+    assert (missing.code, missing.holds) == ("summary_missing", False)
 
 
 @pytest.mark.parametrize(
@@ -102,6 +120,7 @@ def test_a_text_without_the_german_block_is_refused_but_holds_no_merge(markdown_
         "## Summary\n\nOne. Two. Three. Four. Five.\n\n## Test plan\n\nSix.\n",
         "One.\n\n## Production impact\n\nNone.\n\n## Release Checklist\n\n- [ ] Check.\n",
         "EN:\nOne.\n",
+        "EN:\nReview 1: no defects.\n\nDE:\nEins.\n",
     ],
 )
 def test_a_repository_that_requires_only_the_summary_holds_no_merge_for_a_text(body: str) -> None:
@@ -253,8 +272,8 @@ def test_a_repository_without_the_lines_requires_neither() -> None:
 
 
 def test_a_pull_request_text_without_anything_is_refused() -> None:
-    assert codes(TITLE, "") == ["summary_missing"]
-    assert codes("Hub", "  ") == ["title_prefix", "summary_missing"]
+    assert codes(TITLE, "") == ["summary_missing", "summary_missing"]  # the empty text and its missing block
+    assert codes("Hub", "  ") == ["title_prefix", "summary_missing", "summary_missing"]
 
 
 def test_the_merge_message_names_the_codes_and_the_fix() -> None:

@@ -449,11 +449,11 @@ GET /v1/device/github-mirror/{owner}/{name}/pulls/{number},7.0,2026-12-26T22:13:
 
 GET /v1/device/github-mirror/{owner}/{name}/pulls/{number}/reviews,8.4,2026-12-26T22:13:56.786Z,
 
-GET /v1/device/guest-links,2.9,2026-12-26T10:15:24.575Z,
+GET /v1/device/guest-links,6.2,2026-12-27T00:48:28.170Z,
 
-POST /v1/device/guest-links,1.8,2026-12-26T09:30:38.726Z,
+POST /v1/device/guest-links,3.8,2026-12-27T00:48:26.067Z,
 
-POST /v1/device/guest-links/end,3.3,2026-12-26T10:15:24.959Z,
+POST /v1/device/guest-links/end,5.6,2026-12-27T00:48:32.850Z,
 
 POST /v1/device/host/request,2.5,2026-12-26T11:10:36.939Z,
 
@@ -503,7 +503,7 @@ POST /v1/device/operations,10.5,2026-12-26T18:02:03.485Z,
 
 POST /v1/device/orchestrator-pairings,5.1,2026-12-26T11:05:25.061Z,
 
-POST /v1/device/outbox,53.2,2026-12-26T10:29:12.360Z,
+POST /v1/device/outbox,184.7,2026-12-27T00:14:14.418Z,2027-01-10T00:00:00Z
 
 GET /v1/device/personal-rules/{owner},2.4,2026-12-26T09:25:35.423Z,
 
@@ -527,7 +527,7 @@ GET /v1/device/pr-watch,4.8,2026-12-25T01:24:54.475Z,
 
 POST /v1/device/pr-watch,482.6,2026-12-24T08:58:08.170Z,2027-01-24T00:00:00Z
 
-GET /v1/device/pull,4.0,2026-12-25T07:38:54.786Z,
+GET /v1/device/pull,11.2,2026-12-26T22:26:21.891Z,
 
 POST /v1/device/relay-grants,3.8,2026-12-26T09:25:01.136Z,
 
@@ -601,7 +601,7 @@ POST /v1/device/work-placements/report,2.7,2026-12-26T09:25:00.329Z,
 
 POST /v1/device/work-start,54.1,2026-12-26T12:14:51.870Z,
 
-GET /v1/device/workgroups/{wg}/audit,135.1,2026-12-24T08:57:27.408Z,2027-01-24T00:00:00Z
+GET /v1/device/workgroups/{wg}/audit,12.6,2026-12-27T03:16:00.887Z,
 
 GET /v1/device/workgroups/{wg}/metrics,5.7,2026-12-26T10:17:00.011Z,
 
@@ -647,9 +647,9 @@ PUT /v1/github-identities/{id}/workgroups,2.5,2026-12-26T09:27:00.924Z,
 
 POST /v1/github/webhooks,3.8,2026-12-26T22:22:09.774Z,
 
-POST /v1/guest/enroll,2.2,2026-12-26T09:30:38.724Z,
+POST /v1/guest/enroll,3.1,2026-12-27T00:48:29.967Z,
 
-POST /v1/guest/health,1.8,2026-12-26T09:30:38.729Z,
+POST /v1/guest/health,2.9,2026-12-27T00:48:30.982Z,
 
 GET /v1/health,1.4,2026-12-26T10:58:02.281Z,
 
@@ -779,7 +779,7 @@ GET /v1/me/vault-confirmations,1.9,2026-12-26T11:00:33.617Z,
 
 GET /v1/modes,1.8,2026-12-26T09:29:17.129Z,
 
-GET /v1/monitoring/capacity,3.5,2026-12-26T11:00:34.230Z,
+GET /v1/monitoring/capacity,7.4,2026-12-26T22:32:21.755Z,
 
 GET /v1/monitoring/job,3.2,2026-12-26T11:00:34.784Z,
 
