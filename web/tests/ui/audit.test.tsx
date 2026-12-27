@@ -16,6 +16,7 @@ import { HubError } from '../../src/core/net/signedFetch';
 import { orgWorld, type OrgWorld } from '../core/org/world';
 import { idOf } from '../core/log/world';
 import { auditRow, iso, T0 } from '../core/monitoring/fixtures';
+import { choose } from './lists/choose';
 import { mount, names } from './org-world';
 import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
 import { taskRow } from '../core/tasks/world';
@@ -219,7 +220,7 @@ describe('audit view', () => {
     expect(field('task')).toHaveAttribute('aria-invalid', 'true');
     fireEvent.submit(screen.getByTestId('audit.filters'));
     expect(router.state.location.search).toBe(`?from=${encodeURIComponent(iso(T0 + 6500))}`);
-    fireEvent.change(field('action'), { target: { value: 'operation' } });
+    choose(field('action'), 'operation');
     fireEvent.change(field('task'), { target: { value: TASK } });
     fireEvent.change(field('session'), { target: { value: SESSION } });
     fireEvent.change(field('actor'), { target: { value: w.others.ada.id } });
@@ -247,14 +248,14 @@ describe('audit view', () => {
     expect((field('action') as HTMLInputElement).value).toBe('log');
     expect((field('task') as HTMLInputElement).value).toBe('');
     // applying empty fields filters by nothing
-    fireEvent.change(field('action'), { target: { value: '' } });
+    choose(field('action'), 'All');
     expect(router.state.location.search).toBe('');
     await act(async () => {
       await router.navigate(`/o/${w.org}/audit?action=log`);
     });
     fireEvent.click(field('reset'));
     expect(router.state.location.search).toBe('');
-    expect((field('action') as HTMLInputElement).value).toBe('');
+    expect(field('action')).toHaveAttribute('data-value', '');
   });
 
   it('pages, and shows the load, error and empty states', async () => {

@@ -1193,7 +1193,8 @@ describe('merge grants', () => {
     const { unmount } = renderGrants(t, others(25));
     expect(await screen.findAllByTestId('merge.grants.person.choice')).toHaveLength(10);
     expect(screen.getByTestId('merge.grants.person.more')).toHaveTextContent('Showing 10 of 25');
-    expect(screen.queryByTestId('merge.grants.person.chosen')).toBeNull();
+    // the first person is chosen from the start, and named
+    expect(screen.getByTestId('merge.grants.person.chosen')).toHaveTextContent(others(25)[0]!);
     fireEvent.click(screen.getAllByTestId('merge.grants.person.choice')[3]!);
     const search = screen.getByTestId('merge.grants.person.search');
     expect(search).toHaveAccessibleName('Search persons');

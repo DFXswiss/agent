@@ -682,6 +682,26 @@ describe('workgroup screen', () => {
     expect(screen.getByTestId('workgroups.create.members.more')).toBeInTheDocument();
   });
 
+  it('searches the device choices of the create dialog likewise, and names the chosen one', async () => {
+    const { w } = await wgWorld();
+    const { dev1 } = w.others;
+    const log = w.world.log!;
+    let principals = log.state.principals;
+    for (let i = 0; i < PICKER_LIMIT; i += 1) {
+      const id = `0190f000-0000-7000-8000-0000000004${String(i).padStart(2, '0')}`;
+      principals = withEntry(principals, id, { ...log.state.principals.get(dev1.id)!, id });
+    }
+    const crowded = log.state.with({ principals });
+    setLog(w.store, w.org, new VerifiedLog(log.entries, [...log.states.slice(0, -1), crowded]));
+    mount(w, at, `/o/${w.org}/workgroups`);
+    fireEvent.click(screen.getByTestId('workgroups.create.open'));
+    expect(screen.queryByTestId('workgroups.create.devices.chosen')).toBeNull();
+    fireEvent.click(screen.getAllByTestId(/^workgroups\.create\.device\./)[0]!);
+    fireEvent.change(screen.getByTestId('workgroups.create.devices.search'), { target: { value: 'no such name' } });
+    expect(screen.getByTestId('workgroups.create.devices.none')).toBeInTheDocument();
+    expect(screen.getByTestId('workgroups.create.devices.chosen')).toHaveTextContent(/^Chosen \(1\): Device/);
+  });
+
   it('offers no member or device lists when there are none, and a rename keeps the known name', async () => {
     const w = await orgWorld({ noPlatform: true });
     w.client.on(`GET /v1/scopes/${w.org}/events`, () => ({ events: [], next_after: null, head: 0 }));

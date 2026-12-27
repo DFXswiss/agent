@@ -34,12 +34,12 @@ const add = (n: number) => {
 };
 
 describe('the dialog "Labels"', () => {
-  it('searches a long choice by name, an unknown label by its ID, and says when no label is left to add', async () => {
+  it('searches a long choice by name, an unknown label by its words, and says when no label is left to add', async () => {
     const own = Array.from({ length: 19 }, (_, index) => id(index + 1));
     await dialog(21, [UNKNOWN, ...own]);
-    // the task's twenty labels stand without a search; the unknown one is named in words, never by its ID
-    expect(shown('current')).toHaveLength(20);
-    expect(screen.queryByTestId('task.labels.picker.current.search')).toBeNull();
+    // ten of the task's twenty labels and the search; the unknown one is named in words, never by its ID
+    expect(shown('current')).toHaveLength(10);
+    expect(screen.getByTestId('task.labels.picker.current.more')).toHaveTextContent('10 of 20');
     const unknown = screen.getAllByTestId('task.labels.current')[0]!;
     expect(unknown).toHaveAttribute('data-label', UNKNOWN);
     expect(unknown).toHaveTextContent(/^LabelRemove$/);
@@ -48,7 +48,7 @@ describe('the dialog "Labels"', () => {
     const search = screen.getByTestId('task.labels.picker.current.search');
     fireEvent.change(search, { target: { value: 'team 13' } });
     expect(shown('current')).toEqual([id(13)]);
-    fireEvent.change(search, { target: { value: '0000e8' } });
+    fireEvent.change(search, { target: { value: 'label' } });
     expect(shown('current')).toEqual([UNKNOWN]);
     expect(screen.queryByTestId('task.labels.picker.none')).toBeNull();
     add(21);

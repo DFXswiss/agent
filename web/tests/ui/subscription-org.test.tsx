@@ -12,6 +12,7 @@ import { setConfig } from '../../src/core/store/slices/config';
 import { setProfile } from '../../src/core/store/slices/me';
 import { setLog } from '../../src/core/store/slices/orgs';
 import { programTarget } from '../../src/ui/subscriptions/AddOrgSubscription';
+import { OrgChecks } from '../../src/ui/subscriptions/OrgChecks';
 import { OrgPicker } from '../../src/ui/subscriptions/OrgPicker';
 import { SubscriptionCard } from '../../src/ui/subscriptions/SubscriptionCard';
 import { SubscriptionManager, SubscriptionManagerAll } from '../../src/ui/subscriptions/SubscriptionManager';
@@ -29,6 +30,7 @@ import {
   SEAT,
 } from '../core/credentials/manage-hub';
 import { A, B, body } from '../core/credentials/sub-hub';
+import { putVerified } from '../core/records/fixtures';
 import { mount } from './chat-world';
 import { device } from './device-requests';
 
@@ -199,6 +201,26 @@ describe('the choice among many organizations', () => {
     fireEvent.change(within(picker).getByTestId('pick.list.search'), { target: { value: '' } });
     fireEvent.click(within(picker).getAllByRole('radio')[0]!);
     expect(orgs).toContain(choose.mock.calls[0]![0]);
+  });
+
+  it('names the chosen one while the search hides it', async () => {
+    const w = await manageWorld();
+    const orgs = Array.from({ length: 11 }, (_, index) => `0190f000-0000-7000-8000-0000000007${10 + index}`);
+    const pick = <OrgPicker orgs={orgs} value={orgs[0]!} onChange={vi.fn()} legend="Which" testId="pick" />;
+    mount(w.t, [{ path: '/', element: pick }], '/');
+    fireEvent.change(await screen.findByTestId('pick.list.search'), { target: { value: 'no such organization' } });
+    expect(screen.getByTestId('pick.list.chosen')).toHaveTextContent('Chosen (1): Organization');
+  });
+
+  it('offers check boxes with the name of each, in words while a name is not known', async () => {
+    const w = await manageWorld();
+    putVerified(w.t, 'org.profile', { author: w.t.me.id }, { name: 'Acme' }, w.t.org);
+    const toggle = vi.fn();
+    const checks = <OrgChecks id="use" orgs={[w.t.org, SECOND_ORG]} chosen={[SECOND_ORG]} onToggle={toggle} />;
+    mount(w.t, [{ path: '/', element: checks }], '/');
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Acme' }));
+    expect(toggle).toHaveBeenCalledExactlyOnceWith(w.t.org);
+    expect(screen.getByRole('checkbox', { name: 'Organization' })).toBeChecked();
   });
 });
 

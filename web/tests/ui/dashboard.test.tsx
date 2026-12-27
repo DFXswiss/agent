@@ -434,7 +434,7 @@ describe('task dashboard', () => {
     // "No agent started": the captured tasks that were never started (the hub's situation filter)
     fireEvent.click(screen.getByTestId('dashboard.count.overview.todo'));
     await waitFor(() => expect(titles()).toEqual(['Write docs', 'Fix payments']));
-    expect(screen.getByTestId('tickets.filter.overview')).toHaveValue('todo');
+    expect(screen.getByTestId('tickets.filter.overview')).toHaveAttribute('data-value', 'todo');
     expect(countCalls(t).some((call) => call.target.endsWith('counts?situation=todo'))).toBe(true);
     // a row that changes its state loads the list by situation again (the row does not carry its situation)
     const loads = () => t.client.calls.filter((call) => call.target.includes('situation=todo&')).length;
