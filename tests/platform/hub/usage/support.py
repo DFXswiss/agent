@@ -16,6 +16,7 @@ from typing import Any
 import httpx
 
 from agent_hub.crypto.encoding import format_time
+from agent_hub.subscriptions import checks
 from tests.platform.hub.events.support import Json
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.orgs.support import Actor, new_id
@@ -23,6 +24,24 @@ from tests.platform.hub.outbox.support import Outbox, item, usage_body
 
 BUDGET = "2.5"
 SUBAGENT = "subagent.request"
+
+
+def tile(actor: Actor) -> Json:
+    """`GET /v1/me/attention/summary` with every signature check made. The request makes none itself: an answer that
+    names missing ones (`unchecked`, a record a test stored past the hub's write path) is read again once the hub's
+    thread made them, and that answer names none."""
+
+    def read() -> Json:
+        response = actor.browser.get("/v1/me/attention/summary")
+        assert response.status_code == 200, response.text
+        return dict(response.json())
+
+    found = read()
+    if "unchecked" in found:
+        checks.wait()
+        found = read()
+    assert "unchecked" not in found, found
+    return found
 
 
 def window(name: str, used: float, resets: str | None = None) -> Json:

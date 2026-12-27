@@ -26,7 +26,7 @@ from agent_hub.subscriptions import verdict
 from tests.platform.hub.agents.own import own_agent
 from tests.platform.hub.credentials.support import Desk, Json
 from tests.platform.hub.orgs.support import Actor, OrgDraft, PlatformLog, insert_platform_entries
-from tests.platform.hub.usage.support import window
+from tests.platform.hub.usage.support import tile, window
 
 KIND = "claude_subscription"
 HUB = Path(__file__).resolve().parents[4] / "src" / "agent_hub"
@@ -65,10 +65,16 @@ def _without_check(root: Path = HUB) -> list[str]:
     return sorted(found)
 
 
-def test_nobody_but_the_organizations_list_asks_with_check_off() -> None:
-    """The third answer `unchecked` reaches the list alone (`agent_hub.subscriptions.verdict`, module docstring), so no
-    decision ever meets it: a second caller with `check` off fails here."""
-    assert _without_check() == ["subscriptions/summary.py:org_asking"]
+def test_nobody_but_the_list_the_tile_and_the_hours_asks_with_check_off() -> None:
+    """The third answer `unchecked` reaches three answers alone (`agent_hub.subscriptions.verdict`, module docstring):
+    the organization's list and the tile "Needs a decision" (`_org_records` with and without the rows read already, and
+    `owner_requests` for the caller's records of each provider) and the use per hour. So no decision on a session's
+    access ever meets it: another caller with `check` off fails here."""
+    assert _without_check() == [
+        "subscriptions/routes.py:work",
+        *["subscriptions/summary.py:_org_records"] * 2,
+        *["subscriptions/summary.py:owner_requests"] * 2,
+    ]
 
 
 def test_the_scan_finds_every_caller_with_check_off(tmp_path: Path) -> None:
@@ -526,9 +532,7 @@ def test_the_hub_counts_the_subscriptions_that_ask_their_owner_to_act(desk: Desk
     writer = desk.scene.writer
 
     def requests() -> int:
-        response = writer.browser.get("/v1/me/attention/summary")
-        assert response.status_code == 200, response.text
-        return int(response.json()["subscription_requests"])
+        return int(tile(writer)["subscription_requests"])
 
     assert requests() == 0
     login = _store(desk, writer, _sealed(desk, writer))

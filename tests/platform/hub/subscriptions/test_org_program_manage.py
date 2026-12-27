@@ -50,7 +50,7 @@ from tests.platform.hub.subscriptions.test_org_program_subscription import (
 )
 from tests.platform.hub.subscriptions.test_org_program_subscription import _login as _primary_login
 from tests.platform.hub.subscriptions.test_org_program_subscription import _start as _starting
-from tests.platform.hub.usage.support import window
+from tests.platform.hub.usage.support import tile, window
 
 KIND = "openai_subscription"
 Json = dict[str, Any]
@@ -390,14 +390,14 @@ def _need(studio: Studio, record_id: str, blocker: str | None) -> None:
 def _waits(studio: Studio, admin: Any, *, programs: bool = True) -> tuple[list[str], int, int]:
     """What waits for an admin: the list (`owner_requests`), the tile and the health check of the organization."""
     found = _list(studio, admin)["owner_requests"]
-    tile = admin.browser.get("/v1/me/attention/summary").json()["subscription_requests"]
+    counted = tile(admin)["subscription_requests"]
     with studio.hub.pool.connection() as connection:
         platform = platform_state(connection, studio.hub.config.platform_root_key)
         now = studio.hub.clock()
         state = health_subscriptions.compute(connection, UUID(studio.org), now, platform, programs=programs)
     assert state is not None
     assert found["count"] == len(found["subscriptions"])
-    return sorted(found["subscriptions"]), tile, state.body()["waiting"]
+    return sorted(found["subscriptions"]), counted, state.body()["waiting"]
 
 
 def test_a_record_that_waits_for_a_login_is_listed_to_every_admin(desk: Any) -> None:
@@ -447,7 +447,7 @@ def _asked(studio: Studio, query: str = "") -> tuple[list[str], list[str]]:
 def test_the_list_checks_no_signature_in_its_request(desk: Any, monkeypatch: pytest.MonkeyPatch, query: str) -> None:
     """ADR-1882, "Built: a limit per program" point 7: without a kept check the list names the records of both programs
     as not checked yet and none as waiting; the background thread alone makes the checks, and the next read names the
-    ones that verify as waiting and the forged one nowhere. The tile beside it still checks itself, as before."""
+    ones that verify as waiting and the forged one nowhere. The tile beside it does the same with their number."""
     studio = _studio(desk)
     primary, further, forged = _primary(studio), _created(studio), _created(studio)
     mine = first_program._created(studio)
@@ -465,9 +465,13 @@ def test_the_list_checks_no_signature_in_its_request(desk: Any, monkeypatch: pyt
     assert len(threads) == len(held)
     with verdict._SIGNED_LOCK:
         verdict._SIGNED.clear()
-    tile = studio.scene.admin.browser.get("/v1/me/attention/summary").json()
-    assert tile["subscription_requests"] == len(waiting)
-    assert not any(name.startswith("subscriptions-check") for name in threads[len(held) :])
+    counted = studio.scene.admin.browser.get("/v1/me/attention/summary").json()
+    names = ("subscription_requests", "org_subscription_requests", "unchecked")
+    assert [counted[name] for name in names] == [0, 0, len(held)]
+    checks.wait()
+    counted = studio.scene.admin.browser.get("/v1/me/attention/summary").json()
+    assert [counted.get(name) for name in names] == [len(waiting), len(waiting), None]
+    assert all(name.startswith("subscriptions-check") for name in threads), threads
     assert len(threads) == 2 * len(held)
 
 
@@ -616,8 +620,8 @@ def test_the_checks_come_in_small_pages_with_a_pause_and_one_hand_over_per_organ
 
 
 def test_the_contract_takes_every_record_that_can_wait() -> None:
-    """`owner_requests`, `unchecked` and the one list can name every subscription an organization holds: the further ones
-    of both programs up to their limit and the primary one of the second program."""
+    """`owner_requests`, `unchecked` and the one list can name every subscription an organization holds: the further
+    ones of both programs up to their limit and the primary one of the second program."""
     contract = Path(__file__).resolve().parents[4] / "contracts" / "api" / "org-subscriptions.response.json"
     named = json.loads(contract.read_text(encoding="utf-8"))["properties"]
     most = 2 * records.MAX_SUBSCRIPTIONS + 1

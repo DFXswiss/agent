@@ -19,7 +19,7 @@ from agent_hub.orgs import rights
 from agent_hub.subscriptions import history, stepcourse, store, usage
 from tests.platform.hub.models.test_subscription_summary import _record as sealed_record
 from tests.platform.hub.orgs.support import Actor, PlatformLog, insert_platform_entries, new_id
-from tests.platform.hub.usage.support import Meter, window
+from tests.platform.hub.usage.support import Meter, tile, window
 from tests.platform.hub.usage.test_subscription_usage import COUNTS, _prompts, _push, _reading, _record, _use
 
 TOKENS = sum(COUNTS.values())
@@ -473,9 +473,7 @@ def test_a_refused_shared_subscription_is_named_apart_in_the_preview(meter: Mete
         listed = actor.browser.get("/v1/me/subscriptions")
         assert listed.status_code == 200, listed.text
         needs = {item["id"]: item["need"] for item in listed.json()["subscriptions"]}
-        attention = actor.browser.get("/v1/me/attention/summary")
-        assert attention.status_code == 200, attention.text
-        assert attention.json()["subscription_requests"] == requests
+        assert tile(actor)["subscription_requests"] == requests
         if actor is writer:
             assert refused not in needs
             assert all("need" not in item for item in listed.json()["shared"])
@@ -567,11 +565,9 @@ def _asking(actor: Actor) -> tuple[dict[str, Any], list[str], int]:
     attention summary (the tile "Needs a decision")."""
     summary = actor.browser.get("/v1/me/subscriptions/summary")
     assert summary.status_code == 200, summary.text
-    attention = actor.browser.get("/v1/me/attention/summary")
-    assert attention.status_code == 200, attention.text
     answer = summary.json()
     rows = [row["key"] for row in answer["general"]["subscriptions"]]
-    return answer["owner_requests"], rows, int(attention.json()["subscription_requests"])
+    return answer["owner_requests"], rows, int(tile(actor)["subscription_requests"])
 
 
 def test_the_hub_names_every_subscription_that_asks_its_owner_and_counts_exactly_them(meter: Meter) -> None:
