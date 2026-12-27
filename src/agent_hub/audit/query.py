@@ -480,10 +480,7 @@ def task_edge_statement(org: UUID, task: UUID) -> tuple[str, list[Any]]:
 UNSEEN_ROWS = 10_000
 """The rows of the audit no VACUUM may have seen yet: the `autovacuum_vacuum_insert_threshold` of `hub.audit` (migration
 `20261226113000_audit_counts`)."""
-TASK_TAIL = (
-    "SELECT count(*) FROM hub.audit WHERE task_id = %s AND org_id = %s"
-    " AND seq > %s::bigint"
-)
+TASK_TAIL = "SELECT count(*) FROM hub.audit WHERE task_id = %s AND org_id = %s AND seq > %s::bigint"
 """Run before `task_edge_statement`, its answer unused: it reads the rows of the task among the newest `UNSEEN_ROWS`
 ahead. The index names a row no VACUUM has seen, but whether it counts stands in the table alone, so the edge would read
 these rows one after the other: up to 102 ms right after a restart of the database, at most 59 ms behind this
