@@ -1214,7 +1214,8 @@ class Seeder:
         with self.pool.connection() as connection, connection.transaction(), connection.cursor() as cursor:
             cursor.executemany(
                 "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
-                " created_at, is_primary) VALUES (%s, %s, 'claude_subscription', 1, 1, '{}', %s, %s, %s, %s, false)",
+                " created_at, is_primary, address_epoch, address)"
+                " VALUES (%s, %s, 'claude_subscription', 1, 1, '{}', %s, %s, %s, %s, false, 1, repeat('A', 496))",
                 [
                     (record, owner, secrets.token_bytes(32), secrets.token_bytes(64), at, at)
                     for record, owner in records
@@ -1224,6 +1225,12 @@ class Seeder:
                 "INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at)"
                 " VALUES (%s, %s, false, %s, %s)",
                 [(record, owner, Jsonb([org.id]), at) for record, owner in records],
+            )
+            cursor.executemany(
+                "INSERT INTO hub.subscription_address"
+                " (record_id, org_id, epoch, sealed, reason, author_id, written_at, record_version)"
+                " VALUES (%s, %s, 1, repeat('A', 496), 'written', %s, %s, 1)",
+                [(record, org.id, owner, at) for record, owner in records],
             )
         return [record for record, _owner in records]
 
@@ -1334,7 +1341,8 @@ class Seeder:
         with self.pool.connection() as connection, connection.transaction(), connection.cursor() as cursor:
             cursor.executemany(
                 "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
-                " created_at, is_primary) VALUES (%s, %s, 'claude_subscription', 1, 1, '{}', %s, %s, %s, %s, %s)",
+                " created_at, is_primary, address_epoch, address)"
+                " VALUES (%s, %s, 'claude_subscription', 1, 1, '{}', %s, %s, %s, %s, %s, 1, repeat('A', 496))",
                 [
                     (record, owner, secrets.token_bytes(32), secrets.token_bytes(64), created, created, index == 0)
                     for index, (record, owner) in enumerate(zip(records, owners, strict=True))

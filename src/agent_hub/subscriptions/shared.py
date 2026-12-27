@@ -95,7 +95,7 @@ from agent_hub.device import runner_version
 from agent_hub.device.features import ADMIN_PRIVATE, PROGRAM_RECORDS
 from agent_hub.log.platform import PlatformState
 from agent_hub.orgs.logs import member_orgs
-from agent_hub.subscriptions import outcomes
+from agent_hub.subscriptions import addresses, outcomes
 
 LOG = logging.getLogger("agent_hub.subscriptions")
 RELAY_RUNNER = "model.relay"
@@ -313,8 +313,11 @@ def usable_by(
         ]
     # a subscription is listed and counted only once its measurement has an outcome (ADR-1892 section 6d)
     waiting = outcomes.pending(connection, [item.id for item in found])
-    if waiting:
-        found = [item for item in found if item.id not in waiting]
+    found = [item for item in found if item.id not in waiting]
+    # and only with its address stored for one of the organizations the caller sees it through (section 6e)
+    wanted = [addresses.Wanted(item.id, item.workspace()) for item in found]
+    shown = addresses.shown(connection, wanted) if wanted else set()
+    found = [item for item in found if str(item.id) in shown]
     if len(found) > SHARED_ANSWER:
         LOG.warning("subscriptions_shared_over_answer user=%s count=%d bound=%d", user, len(found), SHARED_ANSWER)
     return found

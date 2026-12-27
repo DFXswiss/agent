@@ -6310,6 +6310,26 @@
       "additionalProperties": false,
       "description": "ADR-703: a subscription of another owner the caller's sessions may use (its use names an organization the caller and its owner are both active members of, or the operator's pool for a granted organization): via - the pool and the organizations its use names that the caller and the owner are both active members of; its newest reading and the hub's states (null without a reading); mine - the caller's own use per running window; tasks - the caller's tasks (with their organization) whose workgroup the caller reads, with their sessions on it in the running week, the newest use first (tasks_truncated when the bound cut them); address - its e-mail address sealed for the members of one of the caller's organizations through which the caller sees it, or why there is none (ADR-1892 section 6c; absent from an older hub). The owner only as owner_id of an organization share (ADR-754); no name, no plain address, no device, no other person's use. mine and tasks (with tasks_truncated) are in every row unless the request asked for shared=brief, which leaves all three out (SUB-SHARED-BRIEF)."
     },
+    "owner_subscription_address": {
+      "type": "object",
+      "description": "ADR-1892 section 6e, 04-crypto.md section 4.4d: a subscription's e-mail address sealed under the owner's credential key (CK of a person, OCK of an organization) of epoch, which the owner's clients and the devices that hold that key open; the hub stores no subscription record without it",
+      "properties": {
+        "epoch": {
+          "$ref": "../common.json#/$defs/epoch"
+        },
+        "sealed": {
+          "type": "string",
+          "minLength": 496,
+          "maxLength": 496,
+          "pattern": "^[A-Za-z0-9_-]+$"
+        }
+      },
+      "required": [
+        "epoch",
+        "sealed"
+      ],
+      "additionalProperties": false
+    },
     "sealed_subscription_address": {
       "type": "object",
       "description": "ADR-1892 section 6c, 04-crypto.md section 4.4d: a subscription's e-mail address sealed for the members of org_id under the epoch of its scope key; a reader opens it with that key, the organization, the epoch and the record's ID",
@@ -6336,7 +6356,7 @@
     },
     "written_subscription_address": {
       "type": "object",
-      "description": "ADR-1892 section 6c, an item of PUT /v1/subscriptions/{id}/addresses: the address of the opened record version sealed for the members of org_id under the current epoch of its scope key, or sealed null when that version names no address (the stored one ends with a cleared row of the reason absent)",
+      "description": "ADR-1892 section 6c, an item of PUT /v1/subscriptions/{id}/addresses: the address of the opened record version sealed for the members of org_id under the current epoch of its scope key",
       "properties": {
         "org_id": {
           "$ref": "../common.json#/$defs/uuid"
@@ -6345,17 +6365,10 @@
           "$ref": "../common.json#/$defs/epoch"
         },
         "sealed": {
-          "anyOf": [
-            {
-              "type": "string",
-              "minLength": 496,
-              "maxLength": 496,
-              "pattern": "^[A-Za-z0-9_-]+$"
-            },
-            {
-              "type": "null"
-            }
-          ]
+          "type": "string",
+          "minLength": 496,
+          "maxLength": 496,
+          "pattern": "^[A-Za-z0-9_-]+$"
         }
       },
       "required": [
@@ -6366,55 +6379,21 @@
       "additionalProperties": false
     },
     "subscription_address": {
-      "description": "ADR-1892 section 6c: the address of a row a member sees - sealed for one of the reader's organizations, or null and missing names why: admins (an organization's record no admin stored an address of yet), owner (a person's record its owner stored none of yet in the row's organization), admins_login and owner_login (a login cleared it and the measuring device has not sealed the new one yet), outside (a record of a person who is no member of the reader's organization, without a stored address), absent (the writer's verified record names no address); exactly one of sealed and missing is set",
-      "oneOf": [
-        {
-          "type": "object",
-          "description": "a stored address sealed for one of the reader's organizations",
-          "properties": {
-            "sealed": {
-              "$ref": "#/$defs/sealed_subscription_address"
-            },
-            "missing": {
-              "type": "null"
-            }
-          },
-          "required": [
-            "sealed",
-            "missing"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "type": "object",
-          "description": "no address, and why",
-          "properties": {
-            "sealed": {
-              "type": "null"
-            },
-            "missing": {
-              "type": "string",
-              "enum": [
-                "admins",
-                "owner",
-                "admins_login",
-                "owner_login",
-                "outside",
-                "absent"
-              ]
-            }
-          },
-          "required": [
-            "sealed",
-            "missing"
-          ],
-          "additionalProperties": false
+      "type": "object",
+      "description": "ADR-1892 sections 6c and 6e: the address of a row a member sees, sealed for one of the reader's organizations; a subscription of another owner without a stored address is in no answer",
+      "properties": {
+        "sealed": {
+          "$ref": "#/$defs/sealed_subscription_address"
         }
-      ]
+      },
+      "required": [
+        "sealed"
+      ],
+      "additionalProperties": false
     },
     "own_subscription_address": {
       "type": "object",
-      "description": "ADR-1892 section 6c: a record the caller writes the addresses of (its own records in GET /v1/me/subscriptions, the organization's in GET /v1/orgs/{org}/subscriptions?records=sealed) - its kind, the version the hub observed when it read the row (for information only: the records of the same answer are read in another statement and may be older, so a writer's PUT /v1/subscriptions/{id}/addresses names the version in the signed header of the record it opened and that record's sig, never this one), its current addresses sealed per organization, which the writer's client opens and compares with the record, and the organizations whose address is missing, cleared or sealed under an older epoch (due)",
+      "description": "ADR-1892 section 6c: a record the caller writes the addresses of (its own records in GET /v1/me/subscriptions, the organization's in GET /v1/orgs/{org}/subscriptions?records=sealed) - its kind, the version the hub observed when it read the row (for information only: the records of the same answer are read in another statement and may be older, so a writer's PUT /v1/subscriptions/{id}/addresses names the version in the signed header of the record it opened and that record's sig, never this one), its current addresses sealed per organization, which the writer's client opens and compares with the record, the organizations that hold none yet or one sealed under an older epoch (due), and the owner's own address (address, ADR-1892 section 6e; owner_due)",
       "properties": {
         "id": {
           "$ref": "../common.json#/$defs/uuid"
@@ -6445,6 +6424,21 @@
           "items": {
             "$ref": "../common.json#/$defs/uuid"
           }
+        },
+        "address": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/owner_subscription_address"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the owner's own address of the record; null only for a record from before ADR-1892 section 6e that has none yet"
+        },
+        "owner_due": {
+          "type": "boolean",
+          "description": "a writer has to seal address: the record has none, or it is sealed under an older epoch of the owner's credential key than the record"
         }
       },
       "required": [
@@ -6452,7 +6446,9 @@
         "kind",
         "version",
         "sealed",
-        "due"
+        "due",
+        "address",
+        "owner_due"
       ],
       "additionalProperties": false
     },
@@ -6503,7 +6499,8 @@
             "token_refused",
             "renewal_failed",
             "unreadable",
-            "provider_refused"
+            "provider_refused",
+            "address_unknown"
           ]
         },
         "blocker": {

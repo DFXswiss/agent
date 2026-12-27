@@ -538,14 +538,18 @@ def _subscription_row(sub: Subscription) -> dict[str, Any]:
 def _addressed(
     connection: Connection, org: UUID, rows: Sequence[dict[str, Any]], holders: Sequence[UUID | None]
 ) -> list[dict[str, Any]]:
-    """The rows with the `address` of each subscription sealed for the organization's members, or why there is none
-    (`addresses.annotate`, ADR-1892 section 6c; three statements for every row at once): the admin's own list does not
-    hold every subscription that served the organization. A row whose record is gone (`holders` None) has none."""
-    held = [(row, holder) for row, holder in zip(rows, holders, strict=True) if holder is not None]
-    wanted = [addresses.Wanted(row["subscription_id"], holder, (str(org),)) for row, holder in held]
-    for (row, _holder), address in zip(held, addresses.annotate(connection, wanted), strict=True):
-        row["address"] = address
-    return list(rows)
+    """The rows with the `address` of each subscription sealed for the organization's members (`addresses.annotate`,
+    ADR-1892 section 6e; one statement for every row at once): the admin's own list does not hold every subscription
+    that served the organization. A subscription whose address is not stored there is not listed, while its cost stays
+    in the sums; a row whose record is gone (`holders` None) has no address."""
+    wanted = [addresses.Wanted(row["subscription_id"], (str(org),)) for row in rows]
+    found = []
+    for row, holder, address in zip(rows, holders, addresses.annotate(connection, wanted), strict=True):
+        if holder is None:
+            found.append(row)
+        elif address is not None:
+            found.append({**row, "address": address})
+    return found
 
 
 def _subscription_rows(connection: Connection, org: UUID, found: Sequence[Subscription]) -> list[dict[str, Any]]:

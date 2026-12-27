@@ -16,6 +16,18 @@
     },
     "request_id": {
       "$ref": "../common.json#/$defs/uuid"
+    },
+    "address": {
+      "$ref": "objects.json#/$defs/owner_subscription_address",
+      "description": "ADR-1892 section 6e: always with request_id (without it 400 request_invalid, pointer /address, detail.reason address_required): the account's address sealed under the owner's credential key of the record's epoch; without request_id optional, the stored one stays"
+    },
+    "addresses": {
+      "type": "array",
+      "maxItems": 50,
+      "items": {
+        "$ref": "objects.json#/$defs/sealed_subscription_address"
+      },
+      "description": "ADR-1892 section 6e: the same address sealed for the organizations the device acts in, stored with the record; with request_id the owning organization always (else 400 request_invalid, pointer /addresses, detail.reason address_required); each organization once; one that is no target of the writer is left out"
     }
   },
   "required": [

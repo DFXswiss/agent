@@ -63,10 +63,13 @@ account (`accounts.same`, read before the write; a measured naming alone never i
 used-up marks of the own subscription, as a device's renewal of a stored login does; every other new version of an own
 subscription ends them in the transaction of its write (`agent_hub.models.occasions.new_version`, ADR-818 section 6
 amendment 2026-12-17).
-The owner's newly stored version of a subscription kind (`agent_hub.subscriptions.addresses.KINDS`) ends the stored
-addresses of the record in the transaction of its write (`addresses.clear_for_login`, ADR-1892 section 6c): of a
-`claude_subscription` when it is no login of the same account (`accounts.same`), of an `openai_subscription`, which
-names no account, always; a repeat of the stored bytes keeps them.
+**The account's address (ADR-1892 section 6e, `agent_hub.credentials.given`).** A subscription is stored only with the
+e-mail address of its account: an upload of the user's own record and a login on a device bring `address`, sealed under
+the owner's credential key, and `addresses`, sealed for the members of organizations; without `address` (and, for an
+organization's record, its own entry of `addresses`) the write is `400 request_invalid` with the reason
+`address_required`. They are stored in the transaction of the record (`agent_hub.subscriptions.addresses.with_record`);
+an upload of another account - or of one it does not name - and every login end the former ones first. A renewal keeps
+them.
 
 A `telegram_bot` write names the bot's plaintext ID (`bot_id`; required for this kind, `400 request_invalid` with
 pointer `/bot_id` for every other kind or when missing), mirrored in `hub.telegram_bot_use` in the record's
@@ -134,6 +137,8 @@ from agent_hub.agents.scope import session_paired
 from agent_hub.agents.store import agent_author_key
 from agent_hub.credentials import notices, orgkas, personal_rules, records, renewal
 from agent_hub.credentials.eligibility import holds, is_eligible, is_org, writes_for
+from agent_hub.credentials.given import KINDS as ADDRESSED
+from agent_hub.credentials.given import Addresses, OwnerAddressBody, given
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
 from agent_hub.features import ORG_KAS, ORG_SUBSCRIPTIONS
@@ -144,6 +149,7 @@ from agent_hub.modes.choice import session_agent
 from agent_hub.notifications.rules import Notification, publish_rows_async
 from agent_hub.orgs import rights
 from agent_hub.orgs.append import AGENT_APPENDER
+from agent_hub.orgs.logs import member_orgs, platform_state
 from agent_hub.orgs.routes import parse_id, user_id
 from agent_hub.requests.store import authorizes_write, bind_record, login_record
 from agent_hub.scheduler import settings as scheduler_settings
@@ -182,6 +188,9 @@ class PutBody(RecordBody):
 
     account_ref: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")] | None = None
     bot_id: BotId | None = None
+    address: OwnerAddressBody | None = None
+    """The account's address of a subscription, always (ADR-1892 section 6e); refused for every other kind."""
+    addresses: Addresses | None = None
 
 
 class DevicePutBody(RecordBody):
@@ -192,6 +201,9 @@ class DevicePutBody(RecordBody):
     request_id: Annotated[str, Field(pattern=UUID7)] | None = None
     renewal: Literal[True] | None = None
     bot_id: BotId | None = None
+    address: OwnerAddressBody | None = None
+    """The account's address of a subscription, always with a login (ADR-1892 section 6e)."""
+    addresses: Addresses | None = None
 
 
 RENEWABLE = frozenset({"openai_subscription"})
@@ -348,17 +360,23 @@ async def put_credential(context: Context, principal: CurrentPrincipal, kind: st
             now=now,
             root_key=context.config.platform_root_key,
             bot_id=body.bot_id,
+            given=given(body.address, body.addresses, needed=True),
         )
         if subscription and change.stored:
             # a repeat of the stored bytes writes no version and names no account again: a measurement of another
             # account since the write keeps its naming
             accounts.uploaded(connection, user, body.account_ref, now)
-        if change.stored and found_kind in addresses.KINDS and not same:
-            # ADR-1892 section 6c: an upload of another account - or of one it does not name - replaces the account
-            # of the primary record, so its stored addresses end with the write, as with a login on a device (Limit 1);
-            # the owner's client writes the new ones. The second program's record names no account (`account_ref`),
-            # so every new version of it ends them
-            addresses.clear_for_login(connection, UUID(str(body.record["header"]["id"])), now)
+        if change.stored and found_kind in ADDRESSED:
+            # ADR-1892 section 6e: the upload brings the account's address for the owner's organizations. One of
+            # another account - or of one it does not name, as the second program's (`account_ref`) - ends the stored
+            # ones first
+            addresses.with_record(
+                connection,
+                addresses.Record(UUID(str(body.record["header"]["id"])), change.version, user, now),
+                given(None, body.addresses).addresses,
+                allowed=lambda: [str(org.id) for org in member_orgs(connection, user)],
+                replace=not same,
+            )
         # E-05 (ADR-079): tasks that failed for want of model access continue by themselves
         model_retry.after_credential(connection, user, found_kind, now, effects)
         account = _account_change(connection, user, found_kind, now)
@@ -386,10 +404,10 @@ async def delete_credential(context: Context, principal: CurrentPrincipal, kind:
         change = records.delete_record(
             connection, owner=owner, kind=found_kind, now=now, root_key=context.config.platform_root_key
         )
-        if found_kind in addresses.KINDS and change.record is not None:
+        if found_kind in ADDRESSED and change.record is not None:
             # ADR-1892 section 6c: the addresses of the record the deletion removed end with it, after the deletion
             # holds its row, so a publication that held the record first is seen and ended
-            addresses.clear_for_login(connection, change.record, now)
+            addresses.clear(connection, change.record, now)
         account = _account_change(connection, user, found_kind, now)
         # ADR-818 section 6: sessions on the removed access get the hub's next order (ADR-081 section 4 point 9),
         # right after the answer (`agent_hub.models.pending`)
@@ -558,6 +576,7 @@ async def put_device_credential(
             root_key=context.config.platform_root_key,
             bot_id=body.bot_id,
             owner_kind=owner_kind,
+            given=given(body.address, body.addresses, needed=body.request_id is not None),
         )
         # a login's request writes one record, the one its first stored write named (`bind_record`): a repeat that
         # names another one - the former owner's slot read empty after the record moved - is refused, and the
@@ -567,11 +586,24 @@ async def put_device_credential(
             connection, UUID(body.request_id), str(body.record["header"]["id"])
         ):
             raise HubError("request_invalid", detail={"pointers": ["/record/header/id"]})
-        if body.request_id is not None and kind in addresses.KINDS and change.stored:
-            # Limit 1 of ADR-1892 section 6c: a login may name another account and the device holds no member key, so
-            # the stored addresses of the record end with its write; a renewal is the same account and keeps them, and
-            # an idempotent repeat of the login stores no version and keeps an address written since
-            addresses.clear_for_login(connection, UUID(str(body.record["header"]["id"])), written)
+        if kind in ADDRESSED and change.stored:
+            # ADR-1892 section 6e: a login may name another account, so it ends the stored addresses and brings its
+            # own; a renewal is the same account and keeps them, and an idempotent repeat stores no version
+            login, org = body.request_id is not None, owner_kind == records.ORG
+            addresses.with_record(
+                connection,
+                addresses.Record(UUID(str(body.record["header"]["id"])), change.version, device, written),
+                given(None, body.addresses).addresses,
+                allowed=lambda: addresses.reached(
+                    connection,
+                    owner_id,
+                    device,
+                    org=org,
+                    platform=platform_state(connection, context.config.platform_root_key),
+                ),
+                replace=login,
+                required=(owner_id,) if login and org else (),
+            )
         if owner_kind == records.USER:
             # a subscription login on a device (ADR-011) stores the credential here: the same continuation (ADR-079)
             model_retry.after_credential(connection, owner_id, kind, written, effects)

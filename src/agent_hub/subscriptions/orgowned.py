@@ -46,9 +46,12 @@ import psycopg
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.audit.recorder import unchanged
 from agent_hub.credentials import notices, orgkas, records
+from agent_hub.credentials.given import NONE, Given
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 from agent_hub.orgs import rights
+from agent_hub.orgs.logs import member_orgs
+from agent_hub.subscriptions import addresses
 from agent_hub.wraps.rules import cred_epoch, org_cred_readers, store_wraps
 
 Connection = psycopg.Connection[Any]
@@ -604,11 +607,14 @@ def put_item(
     now: datetime,
     root_key: bytes,
     create_further: bool = False,
+    given: Given = NONE,
 ) -> records.Change:
     """Store one record of a job under its new owner (module docstring): only the job's starter while it is an active
     admin; the record must be sealed for the new owner under its current epoch, signed by the caller, with the same ID
     and the next version. A done item answers its stored version again (an idempotent retry). What a login of the second
-    program becomes is judged here again, by what the new owner holds now (`create_further`, `start_transfer`)."""
+    program becomes is judged here again, by what the new owner holds now (`create_further`, `start_transfer`).
+    `given`: the account's address sealed for the new owner and, for an organization, for its members (ADR-1892 section
+    6e); the former owner's addresses end with the move."""
     rights.require(connection, user, rights.ORG_ADMIN, org_id=org)
     _lock_owners(connection, user, org)  # the owners first, then the job, the item and the record
     job = _job(connection, org, transfer_id, lock=True)
@@ -647,9 +653,10 @@ def put_item(
     header = found.header
     if header["id"] != str(record_id) or header["version"] != expected_version + 1:
         raise HubError("request_invalid", detail={"pointers": ["/record/header"]})
+    address = given.checked(kind, header["epoch"], new=True)
     connection.execute(
         "UPDATE hub.credential SET owner_id = %s, owner_kind = %s, version = %s, epoch = %s, header_text = %s,"
-        " ct = %s, sig = %s, updated_at = %s, is_primary = %s WHERE id = %s",
+        " ct = %s, sig = %s, updated_at = %s, is_primary = %s, address_epoch = %s, address = %s WHERE id = %s",
         (
             target,
             target_kind,
@@ -660,8 +667,18 @@ def put_item(
             found.sig,
             now,
             not further,
+            *address,
             record_id,
         ),
+    )
+    to_org = target_kind == records.ORG
+    addresses.with_record(
+        connection,
+        addresses.Record(record_id, int(header["version"]), user, now),
+        given.addresses,
+        allowed=lambda: [str(target)] if to_org else [str(item.id) for item in member_orgs(connection, user)],
+        replace=True,
+        required=(target,) if to_org else (),
     )
     _move_mirrors(connection, record_id, target)
     _mark_done(connection, transfer_id, record_id, now)

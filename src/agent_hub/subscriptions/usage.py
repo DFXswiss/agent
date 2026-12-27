@@ -88,7 +88,7 @@ may be placed on is shown (ADR-788 section 2 l; the page windows the list).
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping, Sequence, Set
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
@@ -189,10 +189,12 @@ looked up, not all of them."""
 BY_SESSION_MAX = 500
 """The sessions of one person in one entry, the latest use first (`by_session_truncated` when more were cut)."""
 FOREIGN = (
-    "SELECT DISTINCT u.credential_id, u.owner_id, c.is_primary AND c.kind = 'claude_subscription', c.kind"
+    "SELECT u.credential_id, u.owner_id, c.is_primary AND c.kind = 'claude_subscription', c.kind"
+    ", array_agg(DISTINCT u.org_id::text)"
     " FROM hub.subscription_usage u"
     " JOIN hub.credential c ON c.id = u.credential_id"
-    " WHERE u.user_id = %s AND u.owner_id <> %s AND u.slot >= %s AND u.slot < %s ORDER BY u.owner_id, u.credential_id"
+    " WHERE u.user_id = %s AND u.owner_id <> %s AND u.slot >= %s AND u.slot < %s"
+    " GROUP BY u.credential_id, u.owner_id, c.is_primary, c.kind ORDER BY u.owner_id, u.credential_id"
 )
 MAX_ANSWER = MAX_SUBSCRIPTIONS + SHARED_ANSWER + 1000
 """The most subscriptions one answer holds by its contract: every own record (`MAX_SUBSCRIPTIONS`), the workspace's
@@ -263,13 +265,15 @@ def narrowed(session: str | None, task: str | None, subscription: str | None = N
 class Wanted:
     """One subscription of the answer: its record, its owner and the provider family of its record; `workspace` the
     caller's workspace organizations of a subscription of another owner in the caller's workspace (ADR-896), None for
-    an own one and for one outside it."""
+    an own one and for one outside it; `address` the sealed address of a subscription of another owner (ADR-1892
+    section 6e), None for an own one, whose record names it."""
 
     record: UUID
     owner: UUID
     primary: bool
     provider: str
     workspace: list[str] | None = None
+    address: Mapping[str, Any] | None = None
 
 
 @dataclass
@@ -460,9 +464,29 @@ def subscription_usage(
                 "measured": span.measured,
                 "total": total,
                 "people": people,
+                **({} if item.address is None else {"address": item.address}),
             }
         )
     return found
+
+
+def _addressed(
+    connection: Connection, caller: UUID, wanted: Sequence[Wanted], served: Mapping[UUID, Sequence[str]]
+) -> list[Wanted]:
+    """`wanted` with the sealed address of every subscription of another owner: stored for one of the caller's workspace
+    organizations of the row, else for one of the organizations whose sessions of the caller it served (`served`); one
+    without is not listed (ADR-1892 section 6e). One statement."""
+    others = [
+        addresses.Wanted(item.record, item.workspace or served.get(item.record, ()))
+        for item in wanted
+        if item.owner != caller
+    ]
+    found = dict(zip((item.record for item in others), addresses.annotate(connection, others), strict=True))
+    return [
+        replace(item, address=found.get(item.record))
+        for item in wanted
+        if item.owner == caller or found.get(item.record) is not None
+    ]
 
 
 def answer(
@@ -500,12 +524,17 @@ def answer(
     foreign = connection.execute(FOREIGN, (caller, caller, slot_of(earliest), latest)).fetchall()
     wanted += [
         Wanted(record, owner, primary, provider_of(kind))
-        for record, owner, primary, kind in foreign
+        for record, owner, primary, kind, _orgs in foreign
         if record not in listed
     ]
     # in no list before its measurement has an outcome (ADR-1892 section 6d); the listed ones were read by that rule
     waiting = outcomes.pending(connection, [item.record for item in wanted if item.record not in listed])
-    wanted = [item for item in wanted if item.record not in waiting]
+    wanted = _addressed(
+        connection,
+        caller,
+        [item for item in wanted if item.record not in waiting],
+        {record: sorted(orgs) for record, _owner, _primary, _kind, orgs in foreign},
+    )
     if narrow.subscription is not None:
         wanted = [item for item in wanted if item.record == narrow.subscription]
     if fixed is not None:
@@ -741,13 +770,13 @@ def shared_rows(
     held = limits.states(connection, [str(shared.id) for shared in usable], now)
     readings = readings_of(connection, [shared.id for shared in usable])
     failed = outcomes.failures(connection, [shared.id for shared in usable])
-    # the address sealed for one of the caller's organizations through which the caller sees the row, or why there is
-    # none (ADR-1892 section 6c): three statements for every row
-    sealed = addresses.annotate(
-        connection, [addresses.Wanted(shared.id, shared.owner, shared.workspace()) for shared in usable]
-    )
+    # the address sealed for one of the caller's organizations through which the caller sees the row; a login that ended
+    # it since `usable_by` read it takes the row out as well (ADR-1892 section 6e)
+    sealed = addresses.annotate(connection, [addresses.Wanted(shared.id, shared.workspace()) for shared in usable])
     found: list[dict[str, Any]] = []
     for shared, address in zip(usable, sealed, strict=True):
+        if address is None:
+            continue
         reading = readings.get(shared.id)
         limit = held.get(str(shared.id))
         windows = None if reading is None else reading["windows"]

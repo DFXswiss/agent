@@ -599,7 +599,7 @@ class QuotaNeed(Strict):
     """What the subscription needs before it can be measured again (05-runner.md section 10.6a): the cause and what
     stops the platform (null: the platform logs it in again by itself)."""
 
-    cause: Literal["token_expiring", "token_expired", "token_refused", "renewal_failed"]
+    cause: Literal["token_expiring", "token_expired", "token_refused", "renewal_failed", "address_unknown"]
     blocker: Literal["mailbox_missing", "human_check", "login_failed", "manual"] | None
 
 

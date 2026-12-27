@@ -18,13 +18,17 @@ These requests take `address` (`owner_subscription_address`) and `addresses` (at
 
 `address` is required for a new record, for a login (`request_id`), for an upload of the user's own record and for a transfer; `epoch` is the epoch of the record in the same request.
 `addresses` must name the owning organization of an organization's new, logged in or moved record and every organization that `use` newly names.
+Any other organization of the writer may be named; one that is no target of the writer is left out, and one under an older epoch is stored and due.
+A login, a transfer, an upload of another account and a `PUT /v1/subscriptions/{id}` with `address` name the account anew, so the stored addresses of organizations they leave out end.
 A missing one is `400 request_invalid` with the pointer `/address` or `/addresses` and `detail.reason` `address_required`; nothing is stored.
 Both are refused for every other kind of credential (`params_invalid`).
 A write without a request (a renewal, a re-seal) may name `address` and `addresses`; without them the stored ones stay.
 
 ## Reads
 
-- `own_subscription_address` gains `address` (`owner_subscription_address`, null only for a record from before that has none) and `owner_due` (true for that record).
+- `own_subscription_address` gains `address` (`owner_subscription_address`, null only for a record from before that has none) and `owner_due` (true for that record, and while the address is sealed under an older epoch than the record).
+- Each entry of `GET /v1/me/subscriptions/usage` for a subscription of another owner carries `address`.
+- The overview of an organization's subscription value lists no subscription whose address the organization does not hold; its cost stays in the sums.
 - `GET /v1/device/subscription-addresses` carries both; `PUT /v1/device/subscriptions/{id}/addresses` and `PUT /v1/subscriptions/{id}/addresses` take the optional `address`, and `addresses` may be empty with it.
 - `need.cause` gains `address_unknown`: a record from before whose account the provider names no address for; its owner logs it in again.
 
@@ -32,4 +36,7 @@ A write without a request (a renewal, a re-seal) may name `address` and `address
 
 - The hub announces the change with `subscriptions.addresses: true` in the device state.
 - A device announces the feature `subscriptions.addresses`; the hub offers a login (`subscription_login`, `subscription_parallel`, `subscription_screen`, `program_login`) only to a device that did, so no login ends in a refused write.
+- Until a device runs the new runner it is offered no login, and a login ordered on it is `409 peer_outdated`.
+- A page of before that is still open does not know the new form of `address` and is loaded again.
+- The previous hub code runs on the new schema, except that it cannot create a subscription record.
 - An older web client or agent tool that creates a subscription gets the refusal above; its user updates it.

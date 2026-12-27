@@ -66,10 +66,12 @@ def served(connection: Connection, sessions: Mapping[UUID, Of]) -> dict[UUID, di
     docstring)."""
     found: dict[UUID, list[dict[str, Any]]] = {session: [] for session in sessions}
     rows = connection.execute(SERVED, (list(sessions),)).fetchall()
-    # the address of each record sealed for the session's organization, or why there is none (ADR-1892 section 6c):
-    # three statements for every entry
-    wanted = [addresses.Wanted(row[1], row[2], () if row[4] is None else (str(row[4]),)) for row in rows]
+    # the address of each record sealed for the session's organization, one statement for every entry; a record whose
+    # address is not stored there is not named (ADR-1892 section 6e), its tokens stay in the figures of the session
+    wanted = [addresses.Wanted(row[1], () if row[4] is None else (str(row[4]),)) for row in rows]
     for row, address in zip(rows, addresses.annotate(connection, wanted), strict=True):
+        if address is None:
+            continue
         session, record, owner, primary, _org, first, last = row[:7]
         found[session].append(
             {

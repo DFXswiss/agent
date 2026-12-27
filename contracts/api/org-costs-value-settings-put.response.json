@@ -103,7 +103,7 @@
           },
           "address": {
             "$ref": "objects.json#/$defs/subscription_address",
-            "description": "ADR-1892 section 6c: the record's address sealed for the members of the organization, or why there is none; absent from an older hub, and for a record that no longer exists"
+            "description": "ADR-1892 section 6c: the record's address sealed for the members of the organization; absent from an older hub, and for a record that no longer exists"
           }
         },
         "required": [

@@ -651,7 +651,7 @@
     },
     "quota_need": {
       "type": "object",
-      "description": "SUB-NEED (05-runner.md section 10.6a): what the subscription needs before it can be measured again, only towards a hub with subscriptions.api >= 4; absent: nothing (the hub clears a stored need). cause: why it is or soon will be not measurable; blocker: what stops the platform, null while the platform logs it in again by itself",
+      "description": "SUB-NEED (05-runner.md section 10.6a): what the subscription needs before it can be measured again, only towards a hub with subscriptions.api >= 4; absent: nothing (the hub clears a stored need). cause: why it is or soon will be not measurable; blocker: what stops the platform, null while the platform logs it in again by itself; address_unknown (ADR-1892 section 6e): neither the record nor the provider names the account's address of a record from before, so its owner logs it in again - only towards a hub with subscriptions.addresses",
       "properties": {
         "cause": {
           "type": "string",
@@ -659,7 +659,8 @@
             "token_expiring",
             "token_expired",
             "token_refused",
-            "renewal_failed"
+            "renewal_failed",
+            "address_unknown"
           ]
         },
         "blocker": {

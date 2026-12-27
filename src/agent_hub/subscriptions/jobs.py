@@ -32,10 +32,12 @@ key can use any more (`agent_hub.subscriptions.orgowned.prune_uploads`). `subscr
 (`agent_hub.subscriptions.steps.check_newest`): a hub of an older release that ran once more on this database, a
 rollback, stored samples without them, and deleted samples without their rows.
 `subscriptions.outcomes` gives every subscription whose measurement no device reported in time the failure `no_device`
-(`agent_hub.subscriptions.outcomes`, ADR-1892 section 6d), so none stays out of the lists."""
+(`agent_hub.subscriptions.outcomes`, ADR-1892 section 6d), so none stays out of the lists.
+`subscriptions.addresses` logs every subscription from before that still has no address (section 6e)."""
 
 from __future__ import annotations
 
+import logging
 import time
 from collections.abc import Callable
 from typing import Any
@@ -47,9 +49,18 @@ from agent_hub.jobs.runner import OFFSET_WINDOW_MIN_SECONDS
 from agent_hub.subscriptions import orgowned, outcomes, steps, usagedays, usagehours, verdict
 from agent_hub.subscriptions.history import SAMPLE_SECONDS, prune
 
+LOG = logging.getLogger("agent_hub")
 OUTCOME_SECONDS = 15.0
 """The time between two passes of `subscriptions.outcomes`: how much longer than `outcomes.WAIT` a subscription no
 device measures stays out of the lists at most."""
+ADDRESS_SECONDS = 3600.0
+"""The time between two passes of `subscriptions.addresses`."""
+ADDRESS_START_SECONDS = 600.0
+"""The first pass after a start of the hub: the measuring devices had their first rounds since."""
+UNADDRESSED_NAMED = 500
+"""The most records one pass names (`UNADDRESSED`)."""
+UNADDRESSED = "SELECT id, kind FROM hub.credential WHERE address_legacy ORDER BY id LIMIT %s"
+"""The records from before without an address, by the partial index `credential_address_legacy`."""
 OUTCOME_START_SECONDS = 120.0
 """The first pass after a start of the hub: the devices connect again and measure what has no outcome before the hub
 names `no_device` for a record that waited over the restart."""
@@ -305,7 +316,20 @@ def expire_outcomes(context: Any) -> int:
             return ended
 
 
+def name_unaddressed(context: Any) -> int:
+    """Log the subscriptions from before that still have no address of their owner (ADR-1892 section 6e), by record ID
+    and program, never an address: the measuring device stores it with its first round, and what stays here waits for a
+    new login. The number of records."""
+    with transaction(context.pool) as connection:
+        found = connection.execute(UNADDRESSED, (UNADDRESSED_NAMED,)).fetchall()
+    for record, kind in found:
+        LOG.warning("subscription_without_address record=%s kind=%s", record, kind)
+    LOG.info("subscriptions_without_address count=%d", len(found))
+    return len(found)
+
+
 JOBS = (
+    Job("subscriptions.addresses", ADDRESS_SECONDS, name_unaddressed, initial_delay_seconds=ADDRESS_START_SECONDS),
     Job("subscriptions.outcomes", OUTCOME_SECONDS, expire_outcomes, initial_delay_seconds=OUTCOME_START_SECONDS),
     Job("subscriptions.prune_history", float(SAMPLE_SECONDS), prune_history, initial_delay_seconds=60.0),
     Job("subscriptions.prune_steps", float(SAMPLE_SECONDS), StepSweep(), initial_delay_seconds=90.0),

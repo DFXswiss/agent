@@ -245,6 +245,10 @@ setting), announced only together with `subscriptions` (the login takes the firs
 program's twin of `subscriptions` without `login.cli_missing`. The hub offers the purpose `program_login` only to
 such a device (`agent_hub.requests.purposes`) and stores a `program.login` only for it (`409 peer_outdated` otherwise,
 `agent_hub.requests.store`): every login on another device would end at once."""
+SUBSCRIPTION_ADDRESSES = "subscriptions.addresses"
+"""The runner stores a subscription login together with the sealed address of its account (ADR-1892 section 6e). The hub
+refuses such a write without it, so it offers a login only to a device that announced this
+(`agent_hub.requests.purposes.can`)."""
 RELEASE_REVIEW = "github.release_review"
 """The runner carries out `github.release_review` (ADR-1821 section 7): it checks a release approval itself and submits
 the approving person's GitHub review of exactly the released commit through that person's own connected account, as a

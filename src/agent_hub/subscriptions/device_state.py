@@ -1,5 +1,5 @@
 """The section `subscriptions` of `GET /v1/device/state` (03-api.md section 6.1, ADR-090; ADR-027 section 4
-`<area>/device_state.py:SECTION`): `{api: 10, shared, duplicates, outcomes}`. `api` tells the runner that this hub
+`<area>/device_state.py:SECTION`): `{api: 10, shared, duplicates, outcomes, addresses}`. `api` tells the runner that this hub
 accepts `quota.subscription_id` and the subscription endpoints of section 6.1 (1), `usage.subscription_id` (2, ADR-103),
 `quota.account_ref` (3, HOT-39) and `quota.need` (4, 05-runner.md section 10.6a), so a runner sends them only to such a
 hub, that every row of `shared` carries `orgs` (5, ADR-788), and that this hub decides the model access of every session
@@ -94,6 +94,7 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
         "shared": shared_for(request.connection, request.device_id, orgs, platform, jit_off=True),
         "duplicates": duplicates,
         "outcomes": True,
+        "addresses": True,
     }
     if request.config.features.enabled(ADMIN_PRIVATE_ACCESSES):
         # named only while the switch is on: while it is off the section is the former one (ADR-1907)
