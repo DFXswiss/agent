@@ -176,43 +176,47 @@ async function readPage(request: SignedRequest, limit: number, query: Record<str
   return approvalKeysOf(await request('GET', target), limit);
 }
 
+/** The person's keys in the hub's order, read one page after the other until `limit` of them are found or the list
+ *  ends. The hub counts a passkey that cannot approve among the rows of a page, so a page may hold fewer keys than asked for
+ *  although more follow. A list that names a key or a cursor twice is malformed. */
+async function collect(request: SignedRequest, limit: number, query: Record<string, string>): Promise<ApprovalKeys> {
+  const keys: ApprovalKey[] = [];
+  const passed = new Set<string>();
+  let signInUnusable = 0;
+  let after: Record<string, string> = {};
+  for (;;) {
+    const page = await readPage(request, Math.min(KEYS_PAGE, limit - keys.length), { ...query, ...after });
+    keys.push(...page.keys);
+    // the hub's total leaves out the unusable passkeys of its own page only
+    const total = page.total - signInUnusable;
+    signInUnusable += page.signInUnusable;
+    const next = page.nextAfter;
+    if (next === null || keys.length >= limit) {
+      if (new Set(keys.map((key) => key.credentialId)).size !== keys.length) fail('header_invalid');
+      return { rpId: page.rpId, keys, signInUnusable, total: next === null ? keys.length : total };
+    }
+    if (passed.has(next)) fail('header_invalid');
+    passed.add(next);
+    after = { after: next };
+  }
+}
+
 /** The first `limit` keys (ten), before them the key `first` (b64u credential ID) while it is an active key of the
- *  person; the hub ignores any other. A page of nothing but passkeys that cannot approve is read past, so "no key can
- *  approve" is said only at the end of the list. */
+ *  person; the hub ignores any other. */
 export async function loadApprovalKeys(
   request: SignedRequest,
   first: string | null = null,
   limit = KEYS_PREVIEW,
 ): Promise<ApprovalKeys> {
-  const named: Record<string, string> = first === null ? {} : { first };
-  let page = await readPage(request, limit, named);
-  let signInUnusable = page.signInUnusable;
-  while (page.keys.length === 0 && page.nextAfter !== null) {
-    page = await readPage(request, limit, { ...named, after: page.nextAfter });
-    signInUnusable += page.signInUnusable;
-  }
+  const found = await collect(request, limit, first === null ? {} : { first });
   // the hub answers two lists: a chosen dedicated key stands before the sign-in passkeys as well
-  const front = page.keys.filter((key) => key.credentialId === first);
-  const keys = [...front, ...page.keys.filter((key) => key.credentialId !== first)];
-  return { rpId: page.rpId, keys, signInUnusable, total: page.total };
+  const front = found.keys.filter((key) => key.credentialId === first);
+  return { ...found, keys: [...front, ...found.keys.filter((key) => key.credentialId !== first)] };
 }
 
-/** Every key of the person, read page by page to the end; a list that names a key or a cursor twice is malformed. */
-export async function loadEveryKey(request: SignedRequest): Promise<ApprovalKeys> {
-  let page = await readPage(request, KEYS_PAGE, {});
-  let { signInUnusable } = page;
-  const keys = [...page.keys];
-  const passed = new Set<string>();
-  while (page.nextAfter !== null) {
-    if (passed.has(page.nextAfter)) fail('header_invalid');
-    passed.add(page.nextAfter);
-    page = await readPage(request, KEYS_PAGE, { after: page.nextAfter });
-    signInUnusable += page.signInUnusable;
-    keys.push(...page.keys);
-  }
-  if (new Set(keys.map((key) => key.credentialId)).size !== keys.length) fail('header_invalid');
-  return { rpId: page.rpId, keys, signInUnusable, total: keys.length };
-}
+/** Every key of the person, for the full list. */
+export const loadEveryKey = (request: SignedRequest): Promise<ApprovalKeys> =>
+  collect(request, Number.POSITIVE_INFINITY, {});
 
 function descriptor(value: unknown): PublicKeyCredentialDescriptor {
   if (!isPlainObject(value)) fail('header_invalid');

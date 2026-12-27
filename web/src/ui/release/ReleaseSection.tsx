@@ -769,7 +769,8 @@ function Ready({
   const byPassed = (list: readonly ApprovalKey[]) =>
     [...list].sort((a, b) => passed.indexOf(a.credentialId) - passed.indexOf(b.credentialId));
   const fresh = keys.filter((key) => !passed.includes(key.credentialId));
-  const again = renews && lock === null ? (againKey(fresh, approval!) ?? byPassed(keys)[0] ?? null) : null;
+  const again =
+    renews && lock === null ? (againKey(fresh, approval!, chosen?.credentialId) ?? byPassed(keys)[0] ?? null) : null;
   // the key to approve with: one not passed over yet, else the one passed over longest ago (an operator may have
   // allowlisted a refused one since)
   const usable = byPassed(unusedKeys(keys, approval));

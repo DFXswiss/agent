@@ -622,6 +622,10 @@ describe('one approval', () => {
     expect(againKey([first, second], approvalOf(answered(shown, [second.fingerprint])))).toBe(second);
     expect(againKey([first, second], approvalOf(answered(shown, [])))).toBe(first);
     expect(againKey([], approvalOf(answered(shown, [])))).toBeNull();
+    // the key the person chose goes before both; a chosen one that is not offered any more changes nothing
+    const counting = approvalOf(answered(shown, [second.fingerprint]));
+    expect(againKey([first, second], counting, first.credentialId)).toBe(first);
+    expect(againKey([second], counting, first.credentialId)).toBe(second);
   });
 
   it('posts the same entry again first after the hub found it undelivered, then the same approval', async () => {

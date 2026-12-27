@@ -9,7 +9,7 @@
   "keys.none.unusable": "Keiner deiner Anmelde-Passkeys kann freigeben, denn eine Freigabe braucht einen Passkey vom Typ ES256.",
   "keys.create": "Separaten Freigabeschlüssel erstellen",
   "keys.further.explain": "Ein separater Freigabeschlüssel ist ein Passkey nur für Freigaben, zum Beispiel auf einem anderen Gerät.",
-  "keys.further.done": "Dein separater Freigabeschlüssel ist registriert. Ein Operator trägt ihn auf dem Ziel in die Allowlist ein, bevor er freigeben kann.",
+  "keys.further.done": "Dein separater Freigabeschlüssel ist registriert. Er gibt frei, sobald ein Operator ihn auf dem Ziel in die Allowlist eingetragen hat.",
   "keys.other": "Stattdessen einen Sicherheitsschlüssel oder ein anderes Gerät verwenden",
   "keys.ready.sign-in": "Du gibst mit dem Passkey frei, mit dem du dich anmeldest, sobald ein Operator ihn auf dem Ziel in die Allowlist eingetragen hat.",
   "keys.ready.dedicated": "Du gibst mit deinem separaten Freigabeschlüssel frei, sobald ein Operator ihn auf dem Ziel in die Allowlist eingetragen hat.",

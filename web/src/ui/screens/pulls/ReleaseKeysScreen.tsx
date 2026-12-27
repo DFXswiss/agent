@@ -1,7 +1,8 @@
 // Every key the person can approve a production release with (calm pages C4, ADR-1821 section 2):
 // `/o/:org/w/:wg/pulls/release-keys`, the page "Show all {n}" of the operator details leads to from the card "Production
 // release" and from the release pull request, which show the first ten. In the shared sub-page shell (`FullListPage`): the
-// way back to the workgroup's pull requests, what an operator does with the lines, a search over number and fingerprint,
+// way back to the workgroup's pull requests, what an operator does with the lines behind the (i) of the heading (C15), a
+// search over number and fingerprint (which the hub does not store, so the page reads every key, 06-web.md section 12.4),
 // and every key of `GET /v1/me/approval-passkeys`, read page by page, in the shared windowed list (list `release.keys`),
 // whose further rows come while scrolling: the sign-in passkeys first, with the number, kind, fingerprint and
 // allowed-signers line the details show. The quiet button of a row chooses its key for the person's approvals
@@ -14,6 +15,7 @@ import { isPlainObject } from '../../../core/encoding/json';
 import { loadEveryKey } from '../../../core/release/approvalKeys';
 import { chooseApprovalKey } from '../../../core/store/slices/approvalKey';
 import { FullListPage, type SortDef } from '../../calm/FullListPage';
+import { Info } from '../../calm/Info';
 import { ReadState } from '../../calm/ReadState';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
@@ -116,7 +118,11 @@ function AllKeys({ scope }: { readonly scope: PullsScope }) {
           ? { to: from ?? landing, label: t('pulls.all.back') }
           : { to: from, label: t('release.keys.all.back') }
       }
-      intro={<p className="m-0 text-sm text-gray-700">{t('release.keys.allowlist')}</p>}
+      info={
+        <Info topic={t('release.keys.all.title')} testId="release.keys.all.info">
+          {t('release.keys.allowlist')}
+        </Info>
+      }
       searchLabel={t('release.keys.all.search')}
       searchPlaceholder={t('release.keys.all.search')}
       sorts={sorts}

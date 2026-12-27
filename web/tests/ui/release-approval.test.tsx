@@ -298,12 +298,12 @@ describe('the release action', () => {
   });
 
   /** A release both keys ordered whose merge request ended refused; `end` changes the hub's record of it. */
-  async function refusedMerge(reason: string) {
+  async function refusedMerge(reason: string, approved = 2) {
     const made = await setup();
     await made.propose();
     const requestId = await requestIdOf(releaseText());
     const prints: { fingerprint: string; person_id: string }[] = [];
-    for (const key of made.keys)
+    for (const key of made.keys.slice(0, approved))
       prints.push({ fingerprint: await fingerprint(skKeyBlob(b64uDecode(key.point), RP)), person_id: made.t.me.id });
     const end = (state: string, why: string | null, github: unknown = null) => ({
       ...answer(requestId, prints, 'ordered', {
@@ -424,6 +424,13 @@ describe('the release action', () => {
       await waitFor(() => expect(again()).toHaveAttribute('data-credential', made.keys[next]!.id));
       await waitFor(() => expect(again()).toBeEnabled());
     }
+  });
+
+  it('offers the key the person chose to approve again, before the one that approved already', async () => {
+    const made = await refusedMerge('review_no_access', 1);
+    expect(again()).toHaveAttribute('data-credential', made.keys[0]!.id);
+    act(() => chooseApprovalKey(made.t.store, { credentialId: made.keys[1]!.id, n: 2 }));
+    await waitFor(() => expect(again()).toHaveAttribute('data-credential', made.keys[1]!.id));
   });
 
   it('offers nothing again for another refusal, a closed pull request or an expired request', async () => {
@@ -774,7 +781,7 @@ describe('the release action', () => {
     await waitFor(() => expect(reads()).toBeGreaterThanOrEqual(before + 2));
     await waitFor(() => expect(screen.getByTestId('release.keys')).toHaveAttribute('data-step', 'done'));
     expect(flow()).toHaveAttribute('data-view', 'ready');
-    expect(screen.getByTestId('release.keys.notice')).toHaveTextContent('An operator allowlists it on the target');
+    expect(screen.getByTestId('release.keys.notice')).toHaveTextContent('an operator has allowlisted it on the target');
   });
 
   it('says every refusal of an approval in words', async () => {

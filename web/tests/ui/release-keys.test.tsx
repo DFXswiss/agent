@@ -107,8 +107,13 @@ describe('the keys', () => {
     expect(screen.queryAllByTestId('release.keys.list.item')).toHaveLength(0);
     fireEvent.click(screen.getByTestId('release.keys.details.toggle'));
     expect(details).toHaveAttribute('data-open', 'true');
-    expect(details).toHaveTextContent('An operator adds each line to the target');
-    expect(details).toHaveTextContent('When you remove a passkey, its line must also be removed from the allowlist');
+    // what the operator does with a line stands behind the (i), not on the page (C15)
+    expect(details).not.toHaveTextContent('An operator adds each line to the target');
+    fireEvent.click(screen.getByTestId('release.keys.details.info'));
+    const explained = screen.getByRole('dialog');
+    expect(explained).toHaveTextContent('An operator adds each line to the target');
+    expect(explained).toHaveTextContent('When you remove a passkey, its line must also be removed from the allowlist');
+    fireEvent.keyDown(explained, { key: 'Escape' });
     // the shared list of the calm building blocks, one row per key with its number, kind, fingerprint and line
     const rows = screen.getAllByTestId('release.keys.list.item');
     expect(rows.map((row) => row.getAttribute('data-credential'))).toEqual(
@@ -429,7 +434,10 @@ describe('the page of every key', () => {
     open(t);
     expect(await screen.findByTestId('release.keys.all.title')).toHaveTextContent('Your approval keys');
     await waitFor(() => expect(screen.getByTestId('release.keys.all.count')).toHaveAttribute('data-count', '40'));
-    expect(screen.getByTestId('release.keys.all.intro')).toHaveTextContent('An operator adds each line to the target');
+    expect(screen.queryByText(/An operator adds each line to the target/)).toBeNull();
+    fireEvent.click(screen.getByTestId('release.keys.all.info'));
+    expect(screen.getByRole('dialog')).toHaveTextContent('An operator adds each line to the target');
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
     // the first window of the shared list, in the hub's order
     expect(screen.getAllByTestId('release.keys.line')).toHaveLength(rows().length);
     expect(screen.getByText('Key 1: sign-in passkey')).toBeInTheDocument();

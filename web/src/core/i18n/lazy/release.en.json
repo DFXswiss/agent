@@ -9,7 +9,7 @@
   "keys.none.unusable": "None of your sign-in passkeys can approve, because an approval needs a passkey of the type ES256.",
   "keys.create": "Create a separate approval key",
   "keys.further.explain": "A separate approval key is a passkey only for approvals, for example on another device.",
-  "keys.further.done": "Your separate approval key is registered. An operator allowlists it on the target before it can approve.",
+  "keys.further.done": "Your separate approval key is registered. It approves as soon as an operator has allowlisted it on the target.",
   "keys.other": "Use a security key or another device instead",
   "keys.ready.sign-in": "You approve with the passkey you sign in with, once an operator has allowlisted it on the target.",
   "keys.ready.dedicated": "You approve with your separate approval key, once an operator has allowlisted it on the target.",

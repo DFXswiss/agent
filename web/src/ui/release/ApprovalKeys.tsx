@@ -13,10 +13,10 @@
 // - The hub excludes the person's existing dedicated keys from every new one. Only when an authenticator refuses the
 //   new key for that reason does the page say to choose another passkey provider or security key.
 // - The kind, the public fingerprint and the allowed-signers line of every key are for an operator, under "Details for
-//   an operator", closed by default. An operator adds each line to the target's own allowlist by hand, and removes the
-//   line of a removed passkey by hand as well. The page reads and shows the first ten keys (06-web.md section
-//   12.3c, C3), the sign-in passkeys first and before them the key the person chose in the full list; with more, "Show
-//   all {n}" leads to the full list page the caller names (`allTo`, C4).
+//   an operator", closed by default. What the operator does with a line - adds it to the target's own allowlist by
+//   hand, and removes that of a removed passkey by hand as well - stands behind the (i) beside it (C15). The page reads
+//   and shows the first ten keys (06-web.md section 12.3c, C3), the sign-in passkeys first and before them the key the
+//   person chose in the full list; with more, "Show all {n}" leads to the full list page the caller names (`allTo`, C4).
 //
 // Nothing here signs or approves anything.
 import { useCallback, useEffect, useState } from 'react';
@@ -105,9 +105,16 @@ function OperatorDetails({
   const { t } = useI18n();
   const { pathname, search } = useLocation();
   return (
-    <Disclosure summary={t('release.keys.details')} testId="release.keys.details">
+    <Disclosure
+      summary={t('release.keys.details')}
+      testId="release.keys.details"
+      aside={
+        <Info topic={t('release.keys.details')} testId="release.keys.details.info">
+          {t('release.keys.allowlist')}
+        </Info>
+      }
+    >
       <div className="flex min-w-0 flex-col gap-2 text-sm text-gray-700">
-        <p>{t('release.keys.allowlist')}</p>
         <Overview
           total={found.total}
           allTo={allTo}
@@ -129,7 +136,8 @@ function OperatorDetails({
 }
 
 /** `allTo` is the page of every key ("Show all {n}"), `onKeys` gets the keys after every read (for the action that signs
- *  with them; a stable callback, since a new one reads again), `onAdded` is called after a key was registered in addition to a usable one. */
+ *  with them; a stable callback, since a new one reads again), `onAdded` is called after a key was registered in
+ *  addition to a usable one. */
 export function ApprovalKeys({
   allTo,
   onKeys,

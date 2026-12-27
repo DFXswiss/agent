@@ -379,10 +379,17 @@ export const renewable = (request: ApprovalRequest | null): boolean => {
   return merge !== null && merge.state === 'refused' && merge.reason !== null && RENEWABLE.includes(merge.reason);
 };
 
-/** The key that approves again: one that counts for the request already, so its count stays, else one that does not. */
-export const againKey = (keys: readonly ApprovalKey[], request: ApprovalRequest): ApprovalKey | null => {
+/** The key that approves again: the one the person chose (`chosen`, its credential ID) while it is among `keys`, else one
+ *  that counts for the request already, so its count stays, else one that does not. */
+export const againKey = (
+  keys: readonly ApprovalKey[],
+  request: ApprovalRequest,
+  chosen: string | null = null,
+): ApprovalKey | null => {
   const unused = unusedKeys(keys, request);
-  return keys.find((key) => !unused.includes(key)) ?? unused[0] ?? null;
+  return (
+    keys.find((key) => key.credentialId === chosen) ?? keys.find((key) => !unused.includes(key)) ?? unused[0] ?? null
+  );
 };
 
 /** Sends a kept approval: the sealed entry to the device's mailbox (`POST .../signatures`, skipped once stored), then

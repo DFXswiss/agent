@@ -144,7 +144,7 @@ nonce 9f1c2a7e5b3d4c6a8e0f1a2b3c4d5e6f
 - The platform never bypasses a ruleset, never submits a review of its own, never uses the account of an operator or of an App for a review and never changes a live rule or the number of required approvals.
 
 **Amendment of 2026-12-24, the owner's decision:** the approval GitHub requires for `main` is part of the one release button.
-The act of the person who approves the release with their approval passkey also gives that person's GitHub approval of exactly the released commit; it replaces for this one review the rule that the platform submits none.
+The act of the person who approves the release with their passkey also gives that person's GitHub approval of exactly the released commit; it replaces for this one review the rule that the platform submits none.
 The decision covers the approval as part of the button, in that person's own name through their connected account, only after their verified passkey approval and only for that commit.
 Only the central executor of [ADR-538](538-a-runner-is-only-hardware.md) submits the review (rule E-62); no runner device does, neither of the platform nor of an organization.
 
