@@ -937,7 +937,7 @@ ASKED, OTHER_STATE = "a" * 64, "b" * 64
     ],
 )
 def test_the_answer_says_on_which_state_its_own_run_ran(
-    world: World, own: int,snapshot: dict[str, Any] | None, anew: bool
+    world: World, own: int, snapshot: dict[str, Any] | None, anew: bool
 ) -> None:
     """Red before: only the record of the kept workspace spoke, so a result on another state said nothing once that
     record was gone or had never been written."""
@@ -951,7 +951,7 @@ def test_the_answer_says_on_which_state_its_own_run_ran(
                     "INSERT INTO runner.test_run (run_id, operation_id, session_id, task_id, org_id, wg_id, kind,"
                     " command, cwd, cpus, timeout_seconds, digest, state, started_at) VALUES (%s, %s, %s, %s, %s, %s,"
                     " 'unit', 'pytest', '/workspace', 4, 60, %s, 'error', %s)",
-                    (f"tr-{number:012}", OP,SESSION, TASK, WG, WG, digest, START + timedelta(seconds=number)),
+                    (f"tr-{number:012}", OP, SESSION, TASK, WG, WG, digest, START + timedelta(seconds=number)),
                 )
         if snapshot is not None:
             await runs.keep.put(runkeep.SNAPSHOT, TASK, OP, snapshot)
