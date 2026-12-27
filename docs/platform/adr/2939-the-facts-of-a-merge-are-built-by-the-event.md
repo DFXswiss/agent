@@ -83,7 +83,18 @@ In the same 24 minutes it sent 1,016 counted comparisons and 1,214 counted reads
    - the delivery ledger compared every webhook with GitHub's own list, and none of the events that carry these facts is missing;
    - the reader read the repository without an error at most 120 seconds ago, and its row and the mirror's name the same state, draft, head, base and checks;
    - comments, reviews, draft events, the workflow runs of the head and the checks of the merge commit: the mirror holds the delivery that opened the pull request, and no delivery of the repository with such a fact was lost since.
-     A lost delivery is an open gap of the ledger, a gap closed without its delivery (`settled`, `expired`, `import`), or anything GitHub sent before the ledger's first walk or during a pause of more than three days (`gh_hook_health.unlisted_until`);
+     A lost delivery is an open gap of the ledger, a gap closed without its delivery (`settled`, `expired`, `import`), or anything GitHub sent before the ledger's first walk or during a pause of more than three days (`gh_hook_health.unlisted_until`).
+     Two refusals of the webhook route are no such loss, as the next two points say;
+   - a delivery refused for its owner (`403`, `owner`) counts for the repository its gap names, and for no other.
+     A listed repository of a further installation ([ADR-2842](2842-the-hub-acts-through-further-installations-of-its-app.md)) and a transferred one are refused too, so a gap that names the repository always counts.
+     A gap from before the ledger kept the repository names none.
+     It is no loss when every hook the webhook route held at its time was an `owner` hook of the repository's owner, because the route then refuses only other owners.
+     While the hub held no such hook, or also one of another owner or of an App, it counts for every repository (`mirrored._doubtful`).
+     Before this rule the refused deliveries of the App's other installations left every pull request opened before 2026-12-27 12:35 UTC without a proof;
+   - a push refused for its size (`413`, `size`) counts only until a reconciliation of the reader that began at least 65 seconds after it is complete.
+     No fact of this list comes from a push: a new head of a pull request has a delivery of its own.
+     The reconciliation reads the listed branches at GitHub, and a tip the newest delivered push does not name is not proven (point 4).
+     Every other event refused for its size counts for good;
    - the same facts: the ledger also compared every webhook at least 65 seconds beyond the newest change of the pull request.
      The reader reads none of them, so nothing else shows that one was lost, and a build right after a change asks GitHub for them;
    - the workflow runs of the head and the checks of the merge commit: the ledger also looked that far beyond the newest check, status or workflow run of the commit.

@@ -41,6 +41,8 @@ INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, 
 """
 """The requests of a repository that ended, and its listed branches (`standing.tips`)."""
 CLOSED, REFUSED, CHECKS, FACTS = 100_000, 50_000, 300, 20_000
+UNNAMED = 20_000
+"""Refusals for the owner without a repository: production holds 3 505 from before the ledger kept it (2026-12-27)."""
 CHECKED = "d" * 40
 LEDGER = f"""
 INSERT INTO hub.gh_delivery_gap (hook, delivery_id, event, http_status, reason, delivered_at, listed_at, repository_id,
@@ -50,6 +52,11 @@ INSERT INTO hub.gh_delivery_gap (hook, delivery_id, event, http_status, reason, 
   closed_at, closed_by) SELECT '{HOOK}', 'refused-' || k || '-' || n, CASE k WHEN 1 THEN 'pull_request_review'
   ELSE 'deployment' END, 403, 'owner', now(), now(), CASE k WHEN 1 THEN 4711 WHEN 2 THEN %(github)s END, now(),
   'settled' FROM generate_series(1, 3) k, generate_series(1, {REFUSED}) n;
+INSERT INTO hub.github_hook (id, owner, secret, created_at, created_by) SELECT gen_random_uuid(), '{OWNER}',
+  decode(repeat('ab', 32), 'hex'), now() - '10 years'::interval, gen_random_uuid();
+INSERT INTO hub.gh_delivery_gap (hook, delivery_id, event, http_status, reason, delivered_at, listed_at, closed_at,
+  closed_by) SELECT '{HOOK}', 'unnamed-' || n, (ARRAY['check_run', 'workflow_run', 'push', 'status'])[1 + n %% 4], 403,
+  'owner', now(), now(), now(), 'settled' FROM generate_series(1, {UNNAMED}) n;
 INSERT INTO hub.gh_delivery_gap (hook, delivery_id, event, http_status, reason, delivered_at, listed_at)
   SELECT '{HOOK}', 'open-' || n, 'deployment', 500, 'failed', now(), now()
   FROM generate_series(1, {ledger.MAX_MISSING}) n;
@@ -65,8 +72,9 @@ INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, fa
   WHERE r.id = %(repo)s
 """
 """The ledger's gaps: stored ones, refused ones of another repository, of events of no fact in this one and without a
-repository, and as many open ones as are looked through (`mirrored.gapless`); the checks of a commit among many, and
-the kept facts of many pull requests (`unchanged.renew`)."""
+repository, those of another owner without a repository, which every build passes over, and as many open ones as are
+looked through (`mirrored.gapless`); the checks of a commit among many, and the kept facts of many pull requests
+(`unchanged.renew`)."""
 
 
 @pytest.mark.timing
@@ -93,7 +101,15 @@ def test_each_statement_of_a_build_from_the_mirror_stays_below_100_ms(
         ).fetchall()
         for statement in LEDGER.split(";\n"):
             admin.execute(statement.encode(), {"repo": str(scene.stored.repo), "github": github})
-    more = ("merge_request", "core_branch", "gh_delivery_gap", "gh_hook_health", "core_check", "core_pull_facts")
+    more = (
+        "github_hook",
+        "merge_request",
+        "core_branch",
+        "gh_delivery_gap",
+        "gh_hook_health",
+        "core_check",
+        "core_pull_facts",
+    )
     quiet(migrated_db, *(f"hub.{table}" for table in (*TABLES, *more)))
     figures_now = timing.Timings()
     monkeypatch.setattr(timing, "TIMINGS", figures_now)
