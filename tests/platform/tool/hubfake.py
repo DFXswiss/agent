@@ -728,7 +728,6 @@ class HubFake:
             "approval_passkeys": dedicated,
             "sign_in_passkeys": signs_in,
             "sign_in_unusable": self.sign_in_unusable,
-            "total": len(dedicated) + len(signs_in),
             "next_after": None,
         }
 

@@ -24,8 +24,10 @@ the one definition for every repository: no list, file or switch names one.
      second one is on the base branch (`own_commit`, `other_branch`; at most `MAX_STEPS`, `too_many`). A merge of the
      platform's conflict operation is such a commit, a rebase or a forced push is not;
   2. the own change of both heads - GitHub's comparison with the base branch, the diff against the merge base - is the
-     same (`agent_hub.pulls.own_change`): by its patches, their places, modes and contents (`patch`), or with a list
-     that holds both sides (`lists`). Another difference, a conflict resolved in a code file included, is `own_change`;
+     same (`agent_hub.pulls.own_change`): by its patches, their places, modes and contents, and where both sides changed
+     a file near each other because it is their automatic merge (`patch`), or with a CSV file that holds both
+     sides, also after a conflict in it (`lists`). Another difference, a conflict resolved in any other file included,
+     is `own_change`;
      a comparison GitHub may have cut (`MAX_FILES` files, a next page) proves nothing (`too_large`);
   3. the pull request never changed its base branch, and that branch was never rewritten under its name (a forced
      push, a deletion), by GitHub's own history of it (`retargeted`), read last: a review given while it went into a
@@ -396,6 +398,13 @@ async def _walk(reads: Reads) -> str | None:
     return None if commit == reads.item.reviewed else TOO_MANY
 
 
+async def _automatic(reads: Reads, name: str, places: tuple[str, str, str, str]) -> bool:
+    """Whether a file at the new head is the automatic merge of both sides (`own_change.automatic`), judged off the
+    loop."""
+    texts = [await reads.text(name, place) for place in places]
+    return await asyncio.to_thread(own_change.automatic, *texts)
+
+
 async def judge(app: GitHubApp, item: Due) -> Judged:
     """The comparison of one head (module docstring, "Judged"); a failed read is raised."""
     try:
@@ -411,13 +420,16 @@ async def judge(app: GitHubApp, item: Due) -> Judged:
         found = own_change.difference(before.files, after.files, shared)
         same = not found.changed
         for name in found.lists if same else ():
-            old_base, reviewed, new_base, head = [await reads.text(name, place) for place in places]
-            same = same and own_change.rows_kept(old_base, reviewed, new_base, head)
+            texts = [await reads.text(name, place) for place in places]
+            same = same and await asyncio.to_thread(own_change.rows_kept, *texts)
         for file in found.moved if same else ():
             # both patches have the same lines, so one stands for both
             old_base, new_base = [await reads.text(file.base_name, base) for base in (before.base, after.base)]
             # off the loop: a large file takes longer than a request may wait
-            same = same and await asyncio.to_thread(own_change.placed, file, old_base, new_base)
+            if same and not await asyncio.to_thread(own_change.placed, file, old_base, new_base):
+                same = file.previous is None and await _automatic(reads, file.name, places)
+        for name in found.merged if same else ():
+            same = same and await _automatic(reads, name, places)
         if not same:
             return Judged(None, OWN_CHANGE, before.base, after.base)
         if await reads.retargeted():

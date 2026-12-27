@@ -75,6 +75,7 @@ Amends [ADR-1193](1193-reduced-review-of-merge-only-and-markdown-only-heads.md),
 ## Relation to ADR-2930
 
 The decision of pull request 2930 carries both records over to a head whose own change is proved unchanged, or whose only conflict lies in the two result lists; such a head needs no review.
+Since 2026-12-27 that holds for a conflict in any CSV file, not only in the two lists (ADR-2930, points 18 to 24).
 This decision is for the head where that proof fails because a conflict was resolved.
 Neither needs the other's code: without the carry-over such a head gets the reduced review, and without this decision the full one.
 Both walk the line of the head and accept only merges of the base; that decision compares the own change of both heads with the present base, which is the same at both heads after a change of the base, so the proof of point 3 stands here on its own.

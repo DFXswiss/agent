@@ -785,7 +785,7 @@
 - where: `src/agent_runner/vnc/requests.py` `vnc_open` (212), `session_offer` (108); `src/agent_runner/mac/screen.py` `mac_offer` (90); `src/agent_runner/vnc/screens.py` `Screens.find` (49)
 - names: `agent_runner.vnc.requests:vnc_open`, `agent_runner.vnc.requests:session_offer`, `agent_runner.mac.screen:mac_offer`, `agent_runner.vnc.screens:Screens.find`
 - kind: policy-check
-- decides: that only the owner's own identity (never an agent) and only the owner of the session's task gets a screen.
+- decides: that only the owner of the session's task, or an active agent of that owner (ADR-106 section 3b), gets a screen.
 - inputs: the request's verified requester and user, the local session row's owner.
 - hub knows today: it decides the same thing for the agent's end of the tunnel (`agent_hub/vnc/routes.py`).
 - two devices differ: nothing harmful; the device can only refuse more.

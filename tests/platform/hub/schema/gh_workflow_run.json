@@ -26,7 +26,10 @@
   "primary_key": ["id", "attempt", "owner"],
   "indexes": [
     "(repository_id, head_sha, owner, id, attempt)",
-    "(repository_id, check_suite_id, owner, id, attempt)"
+    "(repository_id, check_suite_id, owner, id, attempt)",
+    "(repository_id, owner, created_at, id, attempt)",
+    "(repository_id, owner, head_repository_id, head_branch, created_at, id, attempt)",
+    "(repository_id, owner, as_of) WHERE (status <> 'completed'::text)"
   ],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
   "notes": {
@@ -44,7 +47,8 @@
     ],
     "indexes": [
       "a commit's runs of one owner newest first, and the workflow run of a check run's suite of the same owner",
-      "(ghmirror/ci.py WORKFLOW_RUNS and RUNS; ADR-2032 S3b)"
+      "(ghmirror/ci.py WORKFLOW_RUNS and RUNS; ADR-2032 S3b); a repository's newest runs, those of one branch and those",
+      "that have not ended (workflowruns/store.py and slots.py, migration 20261226100903_github_mirror_run_branch)"
     ],
     "writer": ["a fact is replaced by its newer one; the rows are deleted only by the projector's rebuild of the class projection, which", "replays them from github_delivery_raw (ghmirror/rebuild.py; ADR-2032 S4, migration", "20261223164829_github_mirror_checks)"]
   }

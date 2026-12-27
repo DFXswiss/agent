@@ -23,7 +23,7 @@ NOT_INSTRUCTED = (
     " point, that a person switches it on in the task page."
 )
 """The refusal `mode_not_instructed` (ADR-098 section 3): the session works on and names the point instead of asking
-(ADR-2194, images/harness/RULES.md, "Working modes" point 2)."""
+(ADR-2194, images/harness/topics/working-modes.md)."""
 
 
 async def mode_check(request: PrecheckRequest) -> PrecheckResult:

@@ -8,7 +8,7 @@
 // - A merged row is shown only when no unloaded row of another list can come before it: the cut-off is the newest
 //   "last loaded row" among the lists that have a further page. Rows below it wait for those pages, so paging never
 //   shows a row in the wrong place and never skips one.
-// - "Load more" loads the next page of the list that holds the cut-off (the binding list) until at least one page more
+// - Reading on loads the next page of the list that holds the cut-off (the binding list) until at least one page more
 //   of merged rows is shown or no list has a further page.
 // - The title search runs in the browser over the merged rows, because titles are encrypted; so do the GitHub
 //   organisation and repository of a captured task (sealed in its `task.meta`, ADR-107 section 2). Status, urgency,

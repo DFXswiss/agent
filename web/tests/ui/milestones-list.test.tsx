@@ -8,6 +8,7 @@ import { HubError } from '../../src/core/net/signedFetch';
 import { listAnswer, M1, M2, milestoneRow, TASK } from '../core/milestones/fixtures';
 import type { TaskWorld } from '../core/tasks/world';
 import { expectNotAvailable, HIDDEN_FAILURES, listPath, milestoneWorld, open, retryLoadError } from './milestones-kit';
+import { readOn } from './reach';
 
 /** The target of the newest read of the list. */
 const lastList = (t: TaskWorld): string =>
@@ -211,10 +212,10 @@ describe('every milestone', () => {
     });
     open(t, `/o/${t.org}/milestones/all`);
     await waitFor(() => expect(screen.getAllByTestId('milestones.row')).toHaveLength(1));
-    fireEvent.click(screen.getByTestId('milestones.all.rows.load-more'));
+    readOn('milestones.all.rows');
     await waitFor(() => expect(screen.getAllByTestId('milestones.row')).toHaveLength(2));
     expect(lastList(t)).toContain('cursor=c1');
-    fireEvent.click(screen.getByTestId('milestones.all.rows.load-more'));
+    readOn('milestones.all.rows');
     expect(await screen.findByTestId('milestones.all.more-error')).toHaveAttribute('data-code', 'unavailable');
     expect(screen.getAllByTestId('milestones.row')).toHaveLength(2);
   });

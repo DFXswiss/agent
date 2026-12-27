@@ -140,7 +140,7 @@ def test_the_stored_kas_login_is_read_and_written_with_the_record_rules(monkeypa
     assert invalid.value.fields["reason"] == "response_invalid"
     calls: list[str] = []
 
-    def put_once(_account: Any, kind: str, *_rest: Any) -> dict[str, Any]:
+    def put_once(_account: Any, kind: str, *_rest: Any, **_named: Any) -> dict[str, Any]:
         calls.append(kind)
         if len(calls) == 1:
             raise PlatformError("hub_refused", hub_error="version_conflict")

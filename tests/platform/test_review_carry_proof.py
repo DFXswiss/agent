@@ -134,15 +134,33 @@ def test_a_markdown_conflict_that_keeps_both_sides_voids_it(clone: Clone) -> Non
     assert (code, found["reason"], found["files"]) == (1, "own_change", [SPEC])
 
 
+def test_a_conflict_in_any_csv_file_keeps_the_review_when_a_side_gives_each_row(clone: Clone) -> None:
+    """A file no list of the platform names: both sides changed the same row, so Git leaves a conflict."""
+    name, head = "docs/values.csv", "name,value\n"
+    clone.git("switch", "-q", "--detach", "pull~1")
+    fork = clone.commit({name: head + "a,1\nb,1\n"})
+    clone.reviewed = clone.commit({name: head + "a,2\nb,1\n", "code.py": OWN})
+    clone.git("switch", "-q", "--detach", fork)
+    clone.git("switch", "-qC", "develop")
+    clone.commit({name: head + "a,3\nb,4\n"})
+    for row, valid in (("a,2", True), ("a,3", True), ("a,5", False)):
+        found = clone.judge(clone.merge({name: f"{head}{row}\nb,4\n"}))[1]
+        assert (row, found["valid"]) == (row, valid)
+    assert clone.judge(clone.merge({name: head + "a,2\nb,4\n", "code.py": OWN + "by hand\n"}))[1]["files"] == [
+        "code.py"
+    ]
+
+
 def test_a_change_with_two_places_voids_it(clone: Clone) -> None:
-    """Develop added a copy of the lines around the change: the same patch fits at both places."""
+    """Develop added a copy of the lines around the change: the same patch fits at both places, and only the automatic
+    merge, which leaves the change where it was reviewed, keeps the review."""
     copy = "".join(CODE.splitlines(keepends=True)[1:9])
     clone.git("switch", "-q", "develop")
     clone.commit({"code.py": "top\n" + CODE + copy})
     wrong = "top\n" + CODE + copy.replace("line 5\n", "line 5 own\n")
-    for text in ("top\n" + OWN + copy, wrong):
-        code, found = clone.judge(clone.merge(MERGED | {"code.py": text}))
-        assert (code, found["reason"], found["files"]) == (1, "own_change", ["code.py"])
+    assert clone.judge(clone.merge(MERGED | {"code.py": "top\n" + OWN + copy}))[1]["valid"] is True
+    code, found = clone.judge(clone.merge(MERGED | {"code.py": wrong}))
+    assert (code, found["reason"], found["files"]) == (1, "own_change", ["code.py"])
 
 
 @pytest.mark.parametrize("left_over", [True, False], ids=["left over", "new"])
