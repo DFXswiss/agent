@@ -155,6 +155,44 @@ def test_a_job_that_writes_the_head_waits_for_the_turn_on_it(ops: Ops) -> None:
     assert len(job["covers"]) == 2
 
 
+def test_a_job_that_writes_the_head_waits_for_a_turn_on_several_jobs(ops: Ops) -> None:
+    """The turn began with a review job of each of the two pull requests, so the hub cannot tell which one it is on: a
+    conflict of either is handed once it ended (`Facts.mixed`)."""
+    now = _now(ops)
+    task, session = _two_pulls(ops, now)
+    _sweep(ops, now)
+    [job] = _jobs(ops)
+    _post(ops, job["id"], session, covers=job["covers"])
+    _ended(ops, session, "working", _now(ops) + timedelta(seconds=1))
+    _head(ops, OLDER, mergeable="conflict")
+    _sweep(ops, now + MINUTE)
+    order = _states(ops, task)[OLDER]["order"]
+    assert (order["kind"], order["parked"]) == ("conflict", True)
+    assert _jobs(ops) == []
+    _ended(ops, session, "idle", _now(ops) + timedelta(seconds=2))
+    _sweep(ops, now + 2 * MINUTE)
+    [again] = _jobs(ops)
+    assert again["covers"] == [order["id"]]
+
+
+def test_a_job_after_a_prompt_whose_turn_has_not_begun_says_that_the_first_goes_on(ops: Ops) -> None:
+    now = _now(ops)
+    task, session = _two_pulls(ops, now)
+    _head(ops, NEWEST, changed_files=0)  # it adds nothing to its base yet, so it gets no job
+    _sweep(ops, now)
+    [first] = _jobs(ops)
+    assert texts.MID_TURN not in first["text"]
+    _post(ops, first["id"], session)
+    _head(ops, NEWEST, changed_files=1)
+    _sweep(ops, now + MINUTE)
+    [second] = _jobs(ops)  # the hub still sees the session idle
+    assert second["covers"] == [_states(ops, task)[NEWEST]["order"]["id"]]
+    assert second["text"].endswith(texts.MID_TURN)
+    _turn(ops, session)
+    [after] = _jobs(ops)
+    assert not after["text"].endswith(texts.MID_TURN)
+
+
 @pytest.mark.parametrize("before", [True, False])
 def test_a_job_handed_into_a_turn_leaves_the_turn_on_its_pull_request(ops: Ops, before: bool) -> None:
     """`Order.mid`: a turn that ran since before the job was ordered goes on with its own work; one that began with the

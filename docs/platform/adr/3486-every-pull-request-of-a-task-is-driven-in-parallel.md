@@ -45,8 +45,10 @@ All of it holds while the hub leads (`Facts.leads`); without that every decision
    A second prompt would end the turn of the first, so the jobs of one session are one prompt (`texts.prompt`), named by its oldest job.
    A session in a turn gets them as every other instruction: the guest tells it that one waits.
    A job that writes the head waits while the session's own turn is on that pull request (`Order.parked`), since two would write one branch; a review does not.
+   It also waits while that turn began with several jobs, one of them of this pull request, since the hub cannot tell which one the turn is on (`Facts.mixed`).
 6. **The main session hands over, subagents work.**
    With several open pull requests the main session requests the review subagents itself and gives every other job to a subagent of its pull request.
+   One that already works on that pull request gets it, so two never write one branch.
    So its turn is short, and no pull request waits for another one's fix.
    The rule stands in the prompt (`texts.PARALLEL`) and in the topic `mode-coordinator`.
 7. **One test run of the task at a time stays**, over all its subagents, as the rules for test VMs ask.
@@ -59,9 +61,11 @@ All of it holds while the hub leads (`Facts.leads`); without that every decision
 - A review may start on a head its author pushes over an hour later; the machine then starts the head's steps again as for every new head.
 - The audit and the merge conditions keep the values `quick_checks` and `quick_running` for older rows.
 - No runner and no guest changes: a runner reports `covers` as it was listed, and after a repeated hand-over the prompt's `id` alone, so a job that came later is listed again.
+  A runner that restarts between the hand-over of a prompt and its report therefore has its further jobs handed a second time; that is rare and costs one repeated job.
 
 ## Rejected
 
 - A main session per pull request: a task has one main session, and its rights, chat and budget hang on it.
 - One prompt per job: the second ends the turn of the first early, which is why the jobs were given one after another.
+  Only a job that becomes due after a prompt went out is a further prompt, and it says that the work before it goes on.
 - A shorter bound instead of the author's facts: it would review half-written heads and still make finished ones wait.

@@ -204,7 +204,8 @@ PARALLEL = (
     "This task has several open pull requests, and the hub drives all of them at the same time: no job waits for the"
     " job of another pull request. Hand over every job of this prompt in this turn. A review job: request its review"
     " subagent yourself, as the job says. Every other job: give it whole and unchanged to a subagent of its pull"
-    " request, which does it and pushes. At most one test run of this task runs at a time, over all its subagents:"
+    " request, which does it and pushes; while one already works on that pull request, to that one, so that two never"
+    " write one branch. At most one test run of this task runs at a time, over all its subagents:"
     " who finds one running does everything else first. A review never waits for a test run."
 )
 """What a prompt adds while the task has several open pull requests (`prompt`, ADR-3486): the main session only hands

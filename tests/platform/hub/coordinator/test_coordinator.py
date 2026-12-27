@@ -1356,13 +1356,13 @@ def test_the_audit_comes_after_every_wake_and_a_closed_older_pull_request_is_dec
     ops.desk.execute("UPDATE hub.core_pull SET state = 'closed' WHERE repo_id = %s", second)  # the newest closes
     events.clear()
     _sweep(ops, now + openpulls.GUARD_AFTER + timedelta(seconds=1))
-    # the newest one's `closed` and the older one's first job with its start: both read first, the start next, every
-    # row after it
-    assert events == ["read", "read", "start", "audit closed", "audit review_1", "audit review_1"]
+    # the newest one's `closed` and the start for the older one's job, which no session took: both read first, the start
+    # next, every row after it
+    assert events == ["read", "read", "start", "audit closed", "audit review_1"]
     assert _state(ops, task).step == "closed"
     hub = [row[3] for row in audit_rows(ops.desk, "task.mode_driver") if row[0] == "hub"]
     review1 = {"mode": "coordinator", "step": "review_1", "job": "review_1", "head": HEAD, "number": NUMBER}
-    assert hub[-3:] == [{"mode": "coordinator", "step": "closed"}, review1, {**review1, "reason": "session_ended"}]
+    assert hub[-2:] == [{"mode": "coordinator", "step": "closed"}, {**review1, "reason": "session_ended"}]
     # the older one closes: decided `closed` with its number, its state kept; a later pass reads it no more
     ops.desk.execute("UPDATE hub.core_pull SET state = 'closed' WHERE repo_id = %s", repo)
     _sweep(ops, now + openpulls.GUARD_AFTER + timedelta(minutes=1))
@@ -1605,10 +1605,10 @@ def _review_of(ops: Ops, repo: str, number: int, result: str, *, at: datetime) -
     )
 
 
-def test_a_resumed_session_holds_the_next_job_until_its_working(ops: Ops) -> None:
+def test_a_resumed_session_takes_every_job_in_one_prompt_and_gets_none_again(ops: Ops) -> None:
     """Review 1 of #2055 at 942f8fe: a `suspended` session the device resumes for a delivered job reports `resuming` and
-    `idle` before its `working`; the task's next job of another pull request waits until the hub received that
-    `working`, and until the turn ended, so it never reaches the session while the first job's turn starts."""
+    `idle` before its `working`. The jobs of both pull requests of the task reach it in one prompt (ADR-3486), and no
+    pass orders or lists one again, neither before the hub received that `working` nor once the turn ended."""
     now = _now(ops)
     task, session = _on(ops)
     _pull(ops, task)  # the older pull request NUMBER
@@ -1616,20 +1616,24 @@ def test_a_resumed_session_holds_the_next_job_until_its_working(ops: Ops) -> Non
     _session(ops, session, "suspended")
     _sweep(ops, now)
     [job] = _jobs(ops)
-    _post(ops, job["id"], session)
+    assert len(job["covers"]) == 2
+    _post(ops, job["id"], session, covers=job["covers"])
+
+    def orders() -> list[UUID]:
+        driver = _driver(ops, task)
+        states = (driver, driver[store.OTHERS][store.key_of(REPO, NUMBER)])
+        return [cast(machine.Order, machine.State.of(state).order).id for state in states]
+
+    given = orders()
     after = _now(ops) + timedelta(seconds=1)
     _ended(ops, session, "resuming", after)
     _ended(ops, session, "idle", after + timedelta(seconds=1))  # the resumed agent ready, its turn not begun
     _sweep(ops, now + timedelta(minutes=1))
-    assert store.OTHERS not in _driver(ops, task)  # the older one still waits
-    assert _jobs(ops) == []
+    assert (orders(), _jobs(ops)) == (given, [])
     _ended(ops, session, "working", after + timedelta(seconds=2))
     _ended(ops, session, "idle", after + timedelta(seconds=3))  # the turn ended
     _sweep(ops, now + timedelta(minutes=2))
-    older = machine.State.of(_driver(ops, task)[store.OTHERS][store.key_of(REPO, NUMBER)])
-    assert older.order is not None
-    [second] = _jobs(ops)
-    assert second["id"] == str(older.order.id)
+    assert (orders(), _jobs(ops)) == (given, [])
 
 
 def _turn(ops: Ops, session: str) -> None:

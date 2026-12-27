@@ -1,14 +1,16 @@
-"""U-HUB-coordinator (timing, ADR-1191, ADR-1417 section 5): `GET /v1/device/notices` and every path of
-`POST /v1/device/notices/{id}` of the kind `coordinator` answer each call within 100 ms in the hub's process, on a real
+"""U-HUB-coordinator (timing, ADR-1191, ADR-1417 section 5): `GET /v1/device/notices` and every path of `POST
+/v1/device/notices/{id}` of the kind `coordinator` answer each call within 100 ms in the hub's process, on a real
 PostgreSQL, with 100 coordinator jobs listed (the list's maximum) beside the volume of the monitor notices' timing test
 (`tests/platform/hub/monitorops/test_notices_timing.py`: 100 listed monitor notices, 220,000 delivered ones, 202,000
 ended main sessions and 2,000 hosted orchestrators of other users), measured by the same timer around the hub app's
 whole ASGI stack. Each task also keeps an older open pull request with an undelivered job of its own under the driver
 state's `others` (ADR-1417 addendum "Every open pull request"), so the listing reads 200 jobs, two in each prompt, and
-the outcome finds a job there too. `delivered` is measured from an undelivered job each time: the reset sets it
-undelivered again outside the timer. The reason of `start` is measured per statement and per decision of the sweep
-(its own test), and so are the statements and the decision of a task with several open pull requests (the addendum's
-own test) and the closing record a pass writes, the enrolment of `hub_leads_pulls` and what a hub that leads reads (their own tests)."""
+the outcome finds a job there too. Both are measured for sessions whose turn ended and, as a hub that leads lists their
+jobs too (ADR-3486), for sessions whose turn runs. `delivered` is measured from an undelivered job each time: the reset
+sets it undelivered again outside the timer. The reason of `start` is measured per statement and per decision of the
+sweep (its own test), and so are the statements and the decision of a task with several open pull requests (the
+addendum's own test) and the closing record a pass writes, the enrolment of `hub_leads_pulls` and what a hub that leads
+reads (their own tests)."""
 
 from __future__ import annotations
 
@@ -36,6 +38,7 @@ from tests.platform.hub.coordinator.test_coordinator import (
     HEAD,
     NUMBER,
     REPO,
+    _ended,
     _now,
     _on,
     _pull,
@@ -105,12 +108,17 @@ def _others(ops: Ops) -> None:
 
 
 @pytest.mark.timing
+@pytest.mark.parametrize("turn", ["idle", "working"])
 def test_the_coordinator_jobs_stay_below_100_ms(
-    ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+    ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch, turn: str
 ) -> None:
     _seed(ops, owner, monkeypatch)
     _jobs(ops)
     _others(ops)
+    if turn == "working":
+        led = "SELECT s.id::text FROM hub.session s JOIN hub.task_mode tm ON tm.task_id = s.task_id"
+        for (session,) in ops.desk.rows(f"{led} WHERE tm.mode = 'coordinator' AND s.depth = 0"):
+            _ended(ops, session, turn, _now(ops))
     owner.execute("ANALYZE hub.task_mode")
     # the seed's checkpoints and autovacuum before the first timed call (`tests/platform/hub/quiet.py`, CONTRIBUTING):
     # without it the x86_64 release runners measured `delivered (repeated)` at about 109 ms (staging a97edc83, run

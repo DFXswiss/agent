@@ -12,6 +12,7 @@
   - A review job: request its review subagent yourself, as the job says.
   - Every other job, while the task has several open pull requests: give it whole and unchanged to a subagent of its
     pull request, which does it and pushes.
+    While one already works on that pull request, give it to that one: two never write one branch.
     With one open pull request do it yourself.
   - Then go on with the work the prompt interrupted.
 - A finished head gets its Review 1 at once: end your turn after the last push, or go on with another pull request.

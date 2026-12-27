@@ -653,6 +653,9 @@ class Facts:
     writing: bool = False
     """A subagent that wrote this pull request runs (`store.work_on`), read only while the hub leads: the first Review 1
     of the head waits for it (`_authored`)."""
+    mixed: bool = False
+    """The main session's turn runs on several jobs given together, one of them of this pull request
+    (`store.Touches.among`), read only while the hub leads: a job that writes the head waits for its end (`_parked`)."""
     testing: bool = False
     """A test run or a wait for the checks that started after the newest push to this pull request has not ended
     (`store.work_on`), read only while the hub leads: its author finished the head."""
@@ -1195,9 +1198,10 @@ def decide(facts: Facts | None, state: State, now: datetime, make_id: MakeId, wh
     if state.wait_reason in _ANEW or (state.wait_reason == TURN_OPEN and facts.turn_ended):
         state = _waiting(state, NO_WHY)  # this decision names it again while it still holds
     own_turn = not facts.turn_ended
+    may_write = own_turn or facts.mixed
     if own_turn and _finished_in_turn(facts, state, now):
         facts = replace(facts, turn_ended=True)
-    decided = _parked(_decide(facts, state, now, make_id, why), own_turn)
+    decided = _parked(_decide(facts, state, now, make_id, why), may_write)
     order = decided.order
     if order is not None and (earlier is None or earlier.id != order.id):
         given = decided.conflict_given or order.kind == CONFLICT
@@ -1216,13 +1220,14 @@ def _finished_in_turn(facts: Facts, state: State, now: datetime) -> bool:
     return state.step in (OBSERVE, QUICK) and (facts.testing or now - cast(datetime, state.since) > AUTHOR_WAIT)
 
 
-def _parked(state: State, own_turn: bool) -> State:
+def _parked(state: State, may_write: bool) -> State:
     """The state with whether its undelivered job waits for the end of the session's turn (`Order.parked`): while that
-    turn is on this pull request (`own_turn`), every job but a review, since two would write the head at once."""
+    turn is or may be on this pull request (`may_write`: `Facts.turn_ended`, `Facts.mixed`), every job but a review,
+    since two would write the head at once."""
     order = state.order
     if order is None or order.delivered_at is not None:
         return state
-    parked = own_turn and order.kind not in (REVIEW_1, REVIEW_2)
+    parked = may_write and order.kind not in (REVIEW_1, REVIEW_2)
     return state if order.parked == parked else replace(state, order=replace(order, parked=parked))
 
 

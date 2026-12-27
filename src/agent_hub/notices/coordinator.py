@@ -4,7 +4,8 @@
   turn (`idle`, `suspended`), its jobs that are not delivered (`driver_state.order` and the driver state's `others`,
   written by `agent_hub.coordinator.store.step`), with the hub's text (`agent_hub.coordinator.texts.text`). While the
   hub leads, a session whose turn runs (`working`) gets them too (ADR-3486): the guest tells it that an instruction
-  waits, and its turn ends. Not a job that waits for that turn (`machine.Order.parked`).
+  waits, and its turn ends. Not a job that waits for that turn (`machine.Order.parked`). A session that took a job
+  whose turn has not begun yet (`_begins`) is told as one in a turn to go on with it (`texts.MID_TURN`).
   All jobs of one session are one prompt (`texts.prompt`): `covers` names them, `id` is the oldest, and `prompt_id` is
   derived from it and the session (`agent_hub.autofix.delivery.prompt_id`), so a repeated hand-over to the same session
   is the same prompt and the guest takes it once. The device reports a prompt the session took before for its `id`
@@ -29,7 +30,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from datetime import datetime
 from typing import Any
 from uuid import UUID
@@ -58,8 +59,13 @@ _UNDELIVERED = (
 )
 """A state with a job whose `delivered_at` is not set (`null` only for an order object that names it so) and that the
 session may get now (`_due`)."""
+_BEGAN = (
+    "(SELECT max(tr.received_at) FROM hub.session_transition tr WHERE tr.session_id = s.id AND tr.state = 'working')"
+)
+"""When the hub received the session's newest `working`, through the index `session_transition_working`."""
 _LISTED = (
-    f"SELECT s.state, tm.driver_state, s.id FROM hub.task_mode tm JOIN hub.task t ON t.id = tm.task_id {_NEWEST}"
+    f"SELECT s.state, tm.driver_state, s.id, {_BEGAN}"
+    f" FROM hub.task_mode tm JOIN hub.task t ON t.id = tm.task_id {_NEWEST}"
     " WHERE tm.mode = %s AND tm.state = 'on' AND t.state <> 'closed' AND s.device_id = %s AND s.state = ANY(%s)"
     f" AND ({_UNDELIVERED.format(state='tm.driver_state')} OR EXISTS (SELECT 1 FROM"
     f" jsonb_each(coalesce(tm.driver_state -> '{store.OTHERS}', '{{}}'::jsonb)) o"
@@ -105,7 +111,7 @@ def listed(
     rows = connection.execute(_LISTED, (store.MODE, device, turns, max(limit, 0))).fetchall()
     waiting = set() if continued is None else earlystop.pending(connection, [row[2] for row in rows], continued)
     found: list[tuple[datetime, dict[str, Any]]] = []
-    for turn, value, session in rows:
+    for turn, value, session, began in rows:
         mid = turn == store.WORKING
         states = () if session in waiting else _states(value)
         jobs = [
@@ -116,7 +122,8 @@ def listed(
         jobs.sort(key=lambda job: job[0].at)
         # a finished pull request still counts: its base may move or a check turn red while another job runs
         parallel = sum(state.step not in (CLOSED, HANDED_BACK) for state in states) > 1 or len(jobs) > 1
-        for orders, text in _prompts(jobs, parallel=parallel, mid=mid):
+        busy = mid or _begins(states, session, began)
+        for orders, text in _prompts(jobs, parallel=parallel, mid=busy):
             item = {
                 "id": str(orders[0].id),
                 "kind": KIND,
@@ -137,6 +144,15 @@ def _due(state: State, *, mid: bool, records: bool) -> Order | None:
     if order is None or order.delivered_at is not None or order.kind == QUICK or (records and outdated(order)):
         return None
     return None if mid and (order.parked or not order.leads) else order
+
+
+def _begins(states: Iterable[State], session: UUID, began: datetime | None) -> bool:
+    """Whether the session took a job of the task whose turn the hub has not seen begin (as `store._running`)."""
+    orders = [state.order for state in states if state.order is not None and state.order.session_id == session]
+    return any(
+        order.delivered_at is not None and (began is None or order.delivered_at >= store.in_ms(began))
+        for order in orders
+    )
 
 
 def _prompts(jobs: list[tuple[Order, str]], *, parallel: bool, mid: bool) -> Iterator[tuple[list[Order], str]]:

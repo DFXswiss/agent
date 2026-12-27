@@ -645,6 +645,15 @@ class Touches:
         newest = _last(self._all, at if subagent is None else subagent.at)
         return newest.pull if newest is not None and newest.job else None
 
+    def among(self, session: UUID, pull: str) -> bool:
+        """Whether `session` works on one of several jobs the hub cannot tell apart (`_last`), one of them of `pull`."""
+        own = self._own.get(session, [])
+        newest = _last(own, None)
+        if newest is None or newest.pull is not None:
+            return False
+        since = newest.at - DELIVERY_BOUND
+        return any(touch.job and touch.pull == pull and touch.at >= since for touch in own)
+
     def reviews(self, session: UUID) -> bool:
         """Whether the subagent `session` is a review: its profile is `review`, or it wrote no head and was created
         when the task's newest turn was a review job that names no profile (`Touch.plain`)."""
@@ -968,10 +977,11 @@ def _facts_of(
     # a session that is gone ends no turn any more: the machine orders the head's next job, which `wake` starts a
     # session for (the addendum of 2026-12-21); one the early-stop check may still continue has not ended it yet
     turn_ended = (session in TURN_ENDED and not continuing(connection, newest, switches, now)) or ended
-    work = None
+    work, mixed = None, False
     if leads(switches):
         working = working_of(connection, task_id, now) if working is None else working
         work = work_on(working, key_of(repo, number), newest)
+        mixed = not turn_ended and working.touches.among(cast(Any, newest)[0], key_of(repo, number))
         # a turn on another pull request, or one the hub ties to none, holds this one no longer (ADR-3486)
         turn_ended = turn_ended or working.touches.on(cast(Any, newest)[0], None) != key_of(repo, number)
         busy_since, quiet_since = work.busy_since, work.quiet_since  # the other pull requests' work left out
@@ -1000,6 +1010,7 @@ def _facts_of(
         helper_quiet_since=quiet_since,
         helping=work is not None and work.helping,
         writing=work is not None and work.writing,
+        mixed=mixed,
         testing=work is not None and work.testing,
         reviewing_since=None if work is None else work.reviewing_since,
         operating=operating(connection, task_id) if work is None else work.operating,
@@ -1400,9 +1411,10 @@ def _held_backs(
     handed: dict[str, Any], open_keys: set[str | None], running: Callable[[machine.State], bool]
 ) -> list[Decision]:
     """The kept hand-backs whose pull request dropped out of `involved` (its link has an outcome, or the hub keeps it
-    closed) while their delivered job's turn may still run (`_delivered`, `_running`): kept as they are and holding the
-    task's next job (`_one_job`), as a kept pull request of the machine that is no longer open (`step`'s `busy`). Every
-    other one drops out: an undelivered job of a pull request that is closed or merged is never handed."""
+    closed) while their delivered job's turn may still run (`_delivered`, `_running`): kept as they are and holding
+    another hand-back of the task (`_one_job`), as a kept pull request of the machine that is no longer open (`step`'s
+    `busy`). Every other one drops out: an undelivered job of a pull request that is closed or merged is never
+    handed."""
     found: list[Decision] = []
     for key, value in handed.items():
         state = machine.State.of(value)
@@ -1561,7 +1573,7 @@ def step(
     decisions += hand_backs(connection, task_id, handed, now, main)
     open_keys = {item.key for item in decisions}
     # a kept pull request that is no longer open: its own decision `closed`, audited with its number, and kept - but
-    # while its delivered job's turn may still run it stays as it was and holds the task's next job (`_one_job`'s rule)
+    # while its delivered job's turn may still run it stays as it was and holds a hand-back (`_one_job`'s rule)
     running = partial(_running, connection, now=now)
     left = {key: machine.State.of(value) for key, value in kept.items() if key not in open_keys}
     # only a delivered job whose turn may still run holds: an undelivered one of a closed pull request is never handed
@@ -1892,11 +1904,11 @@ def delivered(
     *,
     device: UUID,
 ) -> bool:
-    """The jobs `order_ids` of the task reached the session in one prompt: the `delivered_at` of each is set once, in one
-    write, and audited by the device (`task.mode_driver` with the step of its pull request, and its `number` for a pull
-    request besides the task's newest); whether one changed (False: the mode is off, none is a job of the task's newest
-    or of another open pull request of it any more - the addendum "Every open pull request" -, or all were delivered
-    before). `Order.mid` keeps whether the prompt went into a turn that ran since before the job was ordered."""
+    """The jobs `order_ids` of the task reached the session in one prompt: the `delivered_at` of each is set once, in
+    one write, and audited by the device (`task.mode_driver` with the step of its pull request, and its `number` for a
+    pull request besides the task's newest); whether one changed (False: the mode is off, none is a job of the task's
+    newest or of another open pull request of it any more - the addendum "Every open pull request" -, or all were
+    delivered before). `Order.mid` keeps whether the prompt went into a turn that ran before the job was ordered."""
     row = connection.execute(ROW.replace(" SKIP LOCKED", ""), (task_id, MODE)).fetchone()
     if row is None:
         return False
