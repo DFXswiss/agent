@@ -118,7 +118,7 @@ def test_an_admin_sets_a_rule_every_member_reads_it_and_a_change_is_audited_and_
     }
     for actor in (checkpoints.scene.reader, checkpoints.scene.writer, checkpoints.scene.admin):
         assert error(actor.browser.get(path_of(checkpoints))) == (200, answer)
-    values = {"repository": AGENT, "base": "develop"}
+    values: dict[str, object] = {"repository": AGENT, "base": "develop"}
     values |= {"before_repair_ignores": False, "repair_ignores": False}
     first = {**values, "before_merge_after": "both", "before_pulls": "all", "merge_after": "review1", "pulls": "all"}
     assert audited(checkpoints) == [(admin, first)]

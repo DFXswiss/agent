@@ -144,8 +144,7 @@ function FirstRules({ org, value }: { readonly org: string; readonly value: Merg
   );
 }
 
-const GRID =
-  'md:grid-cols-[minmax(0,3fr)_minmax(0,2fr)_minmax(0,3fr)_minmax(0,2fr)_minmax(0,2fr)_minmax(0,2fr)]';
+const GRID = 'md:grid-cols-[minmax(0,3fr)_minmax(0,2fr)_minmax(0,3fr)_minmax(0,2fr)_minmax(0,2fr)_minmax(0,2fr)]';
 
 /** The column names of the full list, from `md`. */
 function RuleHead() {

@@ -4,6 +4,7 @@ the scripts enter the rows."""
 
 from __future__ import annotations
 
+import functools
 import importlib.util
 import io
 import json
@@ -424,7 +425,7 @@ def test_two_branches_that_name_a_long_overrun_again_merge(tmp_path: Path, order
     made.commit()
     (old,) = {name for name, content in entries.held(made.file).items() if LONG_OVER in content}
     for name, minutes in (("one", 10), ("two", 20)):
-        again = lambda m=minutes: results.ignore(made.file, "a", UNTIL, at(m + 1), LONG_OVER)  # noqa: E731
+        again = functools.partial(results.ignore, made.file, "a", UNTIL, at(minutes + 1), LONG_OVER)
         made.branch(name, lambda m=minutes: made.renew("a", m, bad=True), again)
         assert old in entries.held(made.file)
     assert made.merged(*order)["a"] == ran(20, "fail", UNTIL)
