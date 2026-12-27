@@ -503,7 +503,7 @@ POST /v1/device/operations,10.5,2026-12-26T18:02:03.485Z,
 
 POST /v1/device/orchestrator-pairings,5.1,2026-12-26T11:05:25.061Z,
 
-POST /v1/device/outbox,53.2,2026-12-26T10:29:12.360Z,
+POST /v1/device/outbox,184.7,2026-12-27T00:14:14.418Z,2027-01-10T00:00:00Z
 
 GET /v1/device/personal-rules/{owner},2.4,2026-12-26T09:25:35.423Z,
 
@@ -527,7 +527,7 @@ GET /v1/device/pr-watch,4.8,2026-12-25T01:24:54.475Z,
 
 POST /v1/device/pr-watch,482.6,2026-12-24T08:58:08.170Z,2027-01-24T00:00:00Z
 
-GET /v1/device/pull,4.0,2026-12-25T07:38:54.786Z,
+GET /v1/device/pull,11.2,2026-12-26T22:26:21.891Z,
 
 POST /v1/device/relay-grants,3.8,2026-12-26T09:25:01.136Z,
 
@@ -725,6 +725,8 @@ DELETE /v1/me/model-credentials/{kind},4.4,2026-12-26T10:59:08.635Z,
 
 PUT /v1/me/model-credentials/{kind},3.0,2026-12-26T09:29:13.062Z,
 
+GET /v1/me/open-steps,5.9,2026-12-27T00:09:39.477Z,
+
 GET /v1/me/orchestration,5.4,2026-12-26T14:05:19.780Z,
 
 POST /v1/me/orchestration/claim,4.4,2026-12-26T14:05:32.492Z,
@@ -815,7 +817,7 @@ GET /v1/orgs/{org}/audit,2.4,2026-12-26T09:30:19.488Z,
 
 GET /v1/orgs/{org}/audit/verify,2.6,2026-12-26T10:17:35.533Z,
 
-GET /v1/orgs/{org}/billing,2.2,2026-12-26T11:01:33.472Z,
+GET /v1/orgs/{org}/billing,4.2,2026-12-27T01:17:13.755Z,
 
 GET /v1/orgs/{org}/boards/{board},3.1,2026-12-26T11:11:33.255Z,
 
@@ -901,11 +903,11 @@ POST /v1/orgs/{org}/log,10.4,2026-12-26T17:04:39.591Z,
 
 GET /v1/orgs/{org}/main-agents,3.6,2026-12-26T09:30:16.387Z,
 
-GET /v1/orgs/{org}/market-prices,3.0,2026-12-26T10:17:41.700Z,
+GET /v1/orgs/{org}/market-prices,3.9,2026-12-27T01:18:33.385Z,
 
-GET /v1/orgs/{org}/measuring-runs,5.9,2026-12-26T19:20:22.316Z,
+GET /v1/orgs/{org}/measuring-runs,5.0,2026-12-27T02:38:57.849Z,
 
-POST /v1/orgs/{org}/measuring-runs,9.9,2026-12-27T00:29:18.507Z,
+POST /v1/orgs/{org}/measuring-runs,8.9,2026-12-27T02:39:07.463Z,
 
 POST /v1/orgs/{org}/measuring-runs/{id}/stop,9.7,2026-12-26T19:20:40.799Z,
 
@@ -1349,7 +1351,9 @@ PUT /v1/vault/items/{id}/vm,3.1,2026-12-26T09:30:27.704Z,
 
 PUT /v1/vault/items/{id}/vm/sessions/{session},3.4,2026-12-26T10:21:04.621Z,
 
-GET /v1/vnc/{request},1.0,2026-12-26T10:15:40.798Z,
+GET /v1/vnc/{request},3.2,2026-12-27T01:34:53.401Z,
+
+POST /v1/vnc/{request}/passes,5.4,2026-12-26T12:37:43.542Z,
 
 GET /v1/whiteboards,2.5,2026-12-26T19:23:18.484Z,
 

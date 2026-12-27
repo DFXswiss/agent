@@ -89,9 +89,9 @@ CRYPTO_FALLBACK = {"log_fork": "header_invalid"}
 INVITE_TYPES = frozenset({"invite", "invite_revoke"})
 AUDIT_ROWS = 50
 """Audit rows of a batch per append at most (`persist_range`), so that each statement stays short (ADR-1191) whatever
-the number of entries (a request has at most 1,000). Each row writes to a random page of the index of the hash
-(`agent_hub.audit.chain.touch`), which a large audit rarely has in memory: 200 rows read more than 100 pages from the
-disk and took up to 123.9 ms (inventory V-PR2943)."""
+the number of entries (a request has at most 1,000). Measured while the audit had an index of its hashes (until
+ADR-3022), where each row wrote to a random page: 200 rows read more than 100 pages from the disk and took up to 123.9
+ms (inventory V-PR2943)."""
 
 
 def browser_refuses(body: object) -> bool:

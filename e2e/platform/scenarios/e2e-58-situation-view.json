@@ -1,6 +1,6 @@
 {
   "name": "e2e-58-situation-view",
-  "description": "E2E-58 (KOR-39, ADR-064): the agent asks a person with human.question and ends its turn, the answer from the situation view continues the same session; the agent asks for an approval with human.approval and continues after \"Approved.\"; a main agent hands work to a subagent that keeps working after the main agent ended its turn. Canary texts for the plaintext scan.",
+  "description": "E2E-58 (KOR-39, ADR-064, ADR-2911): the agent tries to ask a person with human.question and is refused, records what only the person can do as an open step with person.request for the task owner and ends its turn; the platform wakes it once the person closed the step; a main agent hands work to a subagent that keeps working after the main agent ended its turn. Canary texts for the plaintext scan.",
   "steps": [
     {
       "id": "ask",
@@ -11,16 +11,13 @@
       "reply": {
         "content": [
           {
-            "type": "text",
-            "text": "Only a person can decide this."
-          },
-          {
             "type": "tool_use",
             "name": "mcp__platform__request_operation",
             "input": {
               "type": "human.question",
               "params": {
-                "question": "Which colour shall the logo have? kz58-question-r3t8w1"
+                "question": "Which colour shall the logo have? kz58-question-r3t8w1",
+                "reason": "reserved_approval"
               }
             }
           }
@@ -28,38 +25,34 @@
       }
     },
     {
-      "id": "asked",
+      "id": "refused",
       "expect": {
-        "tool_result_contains": "\"status\":\"succeeded\""
+        "tool_result_contains": "a session asks no question"
       },
       "reply": {
         "content": [
           {
             "type": "text",
-            "text": "I asked the person and wait for the answer."
-          }
-        ]
-      }
-    },
-    {
-      "id": "answered",
-      "expect": {
-        "user_text_contains": "kz58-answer-b5n2m7"
-      },
-      "reply": {
-        "content": [
+            "text": "I decide the colour myself; only the publication needs the person."
+          },
           {
-            "type": "text",
-            "text": "Thanks, the logo will be kz58-done-p6q3z9."
+            "type": "tool_use",
+            "name": "mcp__platform__get_context",
+            "input": {}
           }
         ]
       }
     },
     {
-      "id": "approve",
+      "id": "step",
       "expect": {
-        "user_text_contains": "E2E58-APPROVE",
-        "has_tool_result": false
+        "tool_result_contains": "\"api_version\":1"
+      },
+      "capture": {
+        "owner": {
+          "regex": "\"owner\":\\{\"id\":\"([0-9a-f-]{36})\"",
+          "source": "messages"
+        }
       },
       "reply": {
         "content": [
@@ -67,9 +60,13 @@
             "type": "tool_use",
             "name": "mcp__platform__request_operation",
             "input": {
-              "type": "human.approval",
+              "type": "person.request",
               "params": {
-                "question": "May I publish the report? kz58-approval-t2k8"
+                "person": "${owner}",
+                "title": "Publish the logo kz58-title-t2k8",
+                "text": "Publish the logo: only you may release it. kz58-step-c4v9",
+                "urgency": "high",
+                "reason": "reserved_approval"
               }
             }
           }
@@ -77,7 +74,7 @@
       }
     },
     {
-      "id": "approval-asked",
+      "id": "recorded",
       "expect": {
         "tool_result_contains": "\"status\":\"succeeded\""
       },
@@ -85,21 +82,21 @@
         "content": [
           {
             "type": "text",
-            "text": "I wait for the approval."
+            "text": "Everything else is done; one step is open for the person."
           }
         ]
       }
     },
     {
-      "id": "approved",
+      "id": "closed",
       "expect": {
-        "user_text_contains": "Approved."
+        "user_text_contains": "you recorded for a person was closed"
       },
       "reply": {
         "content": [
           {
             "type": "text",
-            "text": "Published kz58-published-w9."
+            "text": "Thanks, the logo is out: kz58-done-p6q3z9."
           }
         ]
       }
