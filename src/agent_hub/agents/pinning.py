@@ -48,6 +48,7 @@ import psycopg
 from agent_hub.agents import combinations, defaults
 from agent_hub.agents.combinations import Combination
 from agent_hub.config import ModelCatalog
+from agent_hub.db import kept
 from agent_hub.errors import HubError
 from agent_hub.features import MULTI_AGENT, Switches
 
@@ -163,8 +164,11 @@ def store(connection: Connection, task_id: UUID, combination: Combination, now: 
 
 
 def of_task(connection: Connection, task_id: UUID | str) -> Combination | None:
-    """The combination a task is pinned to, None for a task that is not pinned (module docstring)."""
-    row = connection.execute(PINNED, (task_id,)).fetchone()
+    """The combination a task is pinned to, None for a task that is not pinned (module docstring); read once in the
+    registration of a `subagent.request` (`kept.once_registered`)."""
+    row = kept.once_registered(
+        connection, (PINNED, str(task_id)), lambda: connection.execute(PINNED, (task_id,)).fetchone()
+    )
     return None if row is None else combinations.find(row[0], row[1], row[2])
 
 

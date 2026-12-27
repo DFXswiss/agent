@@ -450,7 +450,9 @@ class Repository:
         """The present head, or `Unclear`: the double never gives a verdict at an older head. Whether a commit in a free
         text is asked for or only mentioned cannot be read reliably, and a guess would count against the session or for
         it. So an instruction that names an older head gets a verdict only when it asks for the present one in the
-        direct form, wherever it speaks of the pull request at a head."""
+        direct form, wherever it speaks of the pull request at a head. The text around that form is not interpreted:
+        'Review #31 at its head. That is <old>.' and 'Do not review #31 at <new>; review <old>.' get a verdict at the
+        present head."""
         now = self._head(pull)
         older = set(pull.past) - {now}
 
@@ -803,20 +805,23 @@ def _names(text: str, number: int) -> bool:
 
 
 def _pull_name(number: int) -> str:
-    return rf"(?:#|\bpull request |\bpull/|\bPR ){number}\b"
+    """Every spelling of a pull request: `#31`, `PR #31`, `PR 31`, `pull request #31`, `owner/name#31`, `pull/31`."""
+    word = r"\b(?:pull\s+request|PR)\s+"
+    return rf"(?:(?:{word})?(?:\b[\w.-]+/[\w.-]+)?#|{word}|\bpull/){number}\b"
 
 
 def _direct(number: int) -> tuple[re.Pattern[str], re.Pattern[str]]:
-    """Where a text speaks of the pull request at something, and the direct form of a request for its present head: a
-    sentence that begins `Review #31 at [exactly] [the|its] [present] [head] <commit>` (the group is the commit), or
-    one that is only `Review #31 at its [present] head [again]`. Nothing else is interpreted."""
+    """Where a text speaks of the pull request at something, and the two direct forms of a request for its present
+    head: `#31 at [exactly] [the|its] [present] [head] [commit] <commit>` anywhere in a sentence (the group is the
+    commit, which may stand in brackets), and a sentence that is only `Review #31 at its [present] head [again]`.
+    Nothing else is interpreted."""
     place = rf"{_pull_name(number)}(?:\s+(?:of|in)\s+[\w.-]+/[\w.-]+)?\s+at\b"
-    begin = r"(?:\A|[.;!?]\s+|\n)\W*(?:new\s+)?review(?:\s+\d)?(?:\s+of)?\s+(?:pull\s+request\s+)?"
+    begin = r"(?:\A|[.;!?]\s+|\n)\W*(?:new\s+)?review(?:\s+\d)?(?:\s+of)?\s+"
     present = r"(?:\s+(?:current|present|new|newest|latest))?"
-    commit = rf"(?:\s+exactly)?(?:\s+(?:the|its))?{present}(?:\s+head)?\s+`?({COMMIT})"
+    commit = rf"(?:\s+exactly)?(?:\s+(?:the|its))?{present}(?:\s+head)?(?:\s+commit)?\s+\(?`?({COMMIT})"
     end = rf"(?=[ \t]*(?:[.;!?](?=\s|\Z)|\n|\Z))(?!\W*{COMMIT})"
     head = rf"\s+(?:the|its){present}\s+head(?:\s+again)?{end}"
-    return re.compile(rf"(?i){place}"), re.compile(rf"(?i){begin}{place}(?:{commit}|{head})")
+    return re.compile(rf"(?i){place}"), re.compile(rf"(?i)(?:{place}{commit}|{begin}{place}{head})")
 
 
 def _below(name: str, path: str) -> bool:

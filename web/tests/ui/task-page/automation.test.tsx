@@ -21,6 +21,7 @@ import { putSealed, sealed } from '../../core/work/fixtures';
 import { mountWork, workWorld, type WorkWorld } from '../work/world';
 import { heard, held, named, stored, TASK } from './kit';
 import { explained } from '../explained';
+import { readOn, toEnd } from '../reach';
 
 // the start of an agent (`startAgent` of the task page's "Start agent"): recorded and answered by the test; `posted`
 // says whether its request went out before it failed (`onPosting`, awaited, the moment `POST /v1/tasks/{task}/prompts`
@@ -820,15 +821,6 @@ describe('the full list of the runs on a task', () => {
     );
   }
 
-  /** Moves the list's window to its end, where "Load more" stands. */
-  function toEnd() {
-    for (let step = 0; step < 30 && screen.queryByTestId(/load-more$/) === null; step += 1) {
-      const older = screen.queryByTestId(/\.older$/);
-      if (older === null) return;
-      fireEvent.click(older);
-    }
-  }
-
   it('reads the pages by the cursor, names each rule, and says a failed further page above the list', async () => {
     const { t } = await world();
     let failSecond = true;
@@ -844,8 +836,8 @@ describe('the full list of the runs on a task', () => {
     );
     const first = await screen.findAllByTestId('task.rule-runs.item');
     expect(within(first[0]!).getByTestId('task.automation.run.rule')).toHaveTextContent('Rule "Offer an agent"');
-    toEnd();
-    fireEvent.click(screen.getByTestId(/load-more$/));
+    toEnd('task.rule-runs.page.rows');
+    readOn('task.rule-runs.page.rows');
     const failed = await screen.findByTestId('task.rule-runs.page.more-failed');
     expect(failed).toHaveTextContent('The runs could not be read');
     expect(screen.getAllByTestId('task.rule-runs.item').length).toBeGreaterThan(0);

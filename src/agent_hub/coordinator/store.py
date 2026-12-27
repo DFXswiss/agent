@@ -47,7 +47,8 @@
   task.
 - The triage of ADR-1467 (`checks_of`, `triage_of`): while the switch `coordinator_check_triage` is on
   (`src/agent_hub/features.json`), the checks of the head leave out the failures of an older head on it, and the runs
-  the hub may re-run once reach the machine (`Facts.rerun`); off, the facts are read as before.
+  the hub may re-run once reach the machine (`Facts.rerun`), with whether the hub's writer re-runs them itself or did
+  (`_hub_reruns`); off, the facts are read as before.
 - The light checks on push of ADR-1478 (`light_of`): while the switch `coordinator_light_on_push` is on, the light
   workflows of the repository and the head branch reach the machine (`Facts.light`, `Facts.branch`).
 - The hand-back (ADR-1417 addendum "The hand-back", `hand_backs`): once the task's newest main session ended its turn
@@ -97,8 +98,9 @@ from agent_hub.features import (
     Switches,
 )
 from agent_hub.modes import store as modes
-from agent_hub.pulls import review_source
+from agent_hub.pulls import review_carry, review_source
 from agent_hub.records import hub_records, kinds
+from agent_hub.records.lists import DECIDING
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, TaskRow, audit, lock_task
 from agent_hub.supervision.rules import DELIVERY_BOUND, READ_BOUND
@@ -244,7 +246,9 @@ _PULLS = (
     " AND w.owner = g.owner AND w.workflow_file IS NOT NULL))))),"
     " ARRAY(SELECT DISTINCT w.workflow_file FROM hub.gh_workflow_run w WHERE w.repository_id = r.github_id"
     " AND w.head_sha = p.head_sha AND w.owner = split_part(r.full_name, '/', 1)"
-    " AND w.workflow_file IS NOT NULL AND w.conclusion IS DISTINCT FROM 'skipped')"
+    " AND w.workflow_file IS NOT NULL AND w.conclusion IS DISTINCT FROM 'skipped'),"
+    # whose writer re-runs a red head (`_hub_reruns`)
+    " p.org_id"
     " FROM hub.core_pull_task ct"
     " JOIN hub.core_pull p ON p.repo_id = ct.repo_id AND p.number = ct.number JOIN hub.core_repo r ON r.id = p.repo_id"
     " LEFT JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
@@ -315,12 +319,14 @@ def triage_of(found: dict[str, Any] | None, triage: bool) -> tuple[machine.Runs,
 _REVIEWS = {
     records: "SELECT run, result, comment_id, at, model, model_read FROM hub.core_review v WHERE repo_id = %s"
     f" AND number = %s AND head_sha = %s AND {review_source.row(records)}"
-    " ORDER BY run, at DESC, comment_id DESC, id DESC"
+    + (f" AND (SELECT {DECIDING} FROM hub.pull_record x WHERE x.id = v.record_id)" if records else "")
+    + " ORDER BY run, at DESC, comment_id DESC, id DESC"
     for records in (False, True)
 }
 """The review rows of the head, the newest of each run first (`reviews_of`, `review2_unread`), by the switch
 `records_decide` (`review_source.row`): of the review records while on, of the A38 review comments while off; the rows
-of the other source stay as history and count for nothing."""
+of the other source stay as history and count for nothing. Of the records only the one that decides its run is read, a
+review of the head before one carried over to it (`records.lists.DECIDING`, each record by its primary key)."""
 
 
 def review2_fallback_of(connection: Connection, repo: str, base: str, repo_id: UUID, number: int) -> str | None:
@@ -891,6 +897,9 @@ def _facts_of(
         found_runs = frozenset(carry.candidates(connection, repo_id, number, head, author, records=records))
     # a private repository carries nothing (its suite needs a comment of the head); a later Review 1 is scoped there too
     carriable = found_runs if carry_on and not private else frozenset()
+    comparing: frozenset[int] = frozenset()
+    if records and state == "open" and pull[19] == "ok":  # ADR-2930, every open one
+        comparing = review_carry.pending(connection, repo_id, number, head) - reviews.keys()
     newest = newest_main(connection, task_id)
     session, device = (None, None) if newest is None else (newest[1], newest[2])
     busy_since, quiet_since = helpers_of(connection, task_id)
@@ -934,6 +943,7 @@ def _facts_of(
         **checking(connection, repo_id, head),
         fixer=merge == "conflict" and autofix.in_effect(connection, switches, pull_id),
         carriable=carriable,
+        comparing=comparing,
         carry_on=carry_on,
         # the light checks have a run on the head, whatever the freshness of the facts' other values (ADR-1468)
         light_ran=pull[13] == head and built is not None and built.get("light_missing") is False,
@@ -942,6 +952,7 @@ def _facts_of(
         overlap=basemerge.taken(kept) if prepared and kept is not None else None,
         overlap_pending=prepared and not usable,
         rerun=rerun,
+        **(_hub_reruns(connection, pull, kept, switches) if ci == "failure" and rerun else {}),
         stale=stale,
         light=light_workflows,
         branch=str(pull[22]),
@@ -973,6 +984,21 @@ def _facts_of(
     if found.leads and light_absent(repo, Delivered(*pull[28:31]), kept, built, None if first is None else first.at):
         found = replace(found, light_absent=True)
     return found, device
+
+
+def _hub_reruns(
+    connection: Connection, pull: Any, kept: dict[str, Any] | None, switches: Switches | None
+) -> dict[str, Any]:
+    """Whether the hub re-runs the red runs of a pull request (a row of `_PULLS`) itself, and when it did for the head
+    (`machine.Facts.hub_reruns`, `hub_reran`); `kept` its usable facts. The planner re-runs nothing of a fork
+    (`agent_hub.prflow.plan`), so such a pull request keeps the job `rerun`."""
+    from agent_hub.prflow import live  # noqa: PLC0415 - the flow reads the coordinator's light checks
+
+    own = kept is not None and kept.get("fork") is False
+    return {
+        "hub_reruns": own and live.reruns(switches, cast(UUID, pull[31])),
+        "hub_reran": live.reran_at(connection, pull[10], int(pull[2]), str(pull[4])),
+    }
 
 
 @dataclass(frozen=True)

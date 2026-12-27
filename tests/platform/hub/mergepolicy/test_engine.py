@@ -17,7 +17,7 @@ from uuid import UUID
 
 import pytest
 
-from agent_hub.automerge import review_columns
+from agent_hub.automerge import holds, review_columns
 from agent_hub.automerge.rules import policy as approval
 from agent_hub.crypto.encoding import format_time
 from agent_hub.evaluation import decide
@@ -358,7 +358,7 @@ def test_the_switched_statement_appends_the_review_columns_to_the_one_from_befor
     """Review 2 of #2296, defect 4: the executor's statement of the switch off is the one from before the switch."""
     columns, rest = engine._COLUMNS, engine._FROM.removeprefix(" FROM hub.")
     assert columns + " FROM hub." + rest == engine._ROW
-    assert "review" not in columns
+    assert "review" not in columns.replace(holds.FACTS, "")  # the setting of the merge names Review 2
     assert "open_blockers" not in engine._ROW + engine._ROW_RECORDED
     assert columns + ", " + review_columns.COLUMNS + " FROM hub." + rest == engine._ROW_RECORDED
     assert engine.row_statement(classes=False, records=False) == engine._ROW
@@ -366,7 +366,7 @@ def test_the_switched_statement_appends_the_review_columns_to_the_one_from_befor
     # #2383: the merge blockers are counted at the head the statement reads, never taken from `p.open_blockers`
     counted = (
         "(SELECT sum(b.blockers) FROM hub.pull_record b WHERE b.repo_id = p.repo_id AND b.number = p.number"
-        " AND b.head_sha = p.head_sha AND b.kind = 'review')"
+        " AND b.head_sha = p.head_sha AND b.kind IN ('review', 'carried_review'))"
     )
     assert counted == engine.HEAD_BLOCKERS
     assert engine.row_statement(classes=True, records=False) == columns + ", " + counted + " FROM hub." + rest

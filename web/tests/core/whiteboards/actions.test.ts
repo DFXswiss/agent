@@ -26,7 +26,7 @@ import {
 } from '../../../src/core/whiteboards/actions';
 import { boardKey, orgBoard, taskBoard, wgBoard } from '../../../src/core/whiteboards/location';
 import { projectBoard, TEXT_MAX } from '../../../src/core/whiteboards/project';
-import { keepWrite, setBoardLoading, setHistoryLoad } from '../../../src/core/store/slices/whiteboards';
+import { keepWrite, setBoardError, setBoardLoading, setHistoryLoad } from '../../../src/core/store/slices/whiteboards';
 import { boardEvent, boardWorld, entryId } from './world';
 
 const TASK = '0190f000-0000-7000-8000-00000000000c';
@@ -194,7 +194,7 @@ describe('loadBoard', () => {
     // nothing loaded yet
     await loadBoardPage(w.context, board);
     expect(w.client.calls).toEqual([]);
-    expect(boardPaging(w.context, board, null)).toMatchObject({ hasMore: false, loading: false });
+    expect(boardPaging(w.context, board, null)).toMatchObject({ hasMore: false, loading: false, failed: false });
     let answer: () => unknown = () => ({ entries: [row('a', w.org)], next_before: 'c1' });
     w.client.on('GET /v1/whiteboards', () => answer());
     await loadBoard(w.context, board);
@@ -202,7 +202,10 @@ describe('loadBoard', () => {
     setBoardLoading(w.store, key);
     await loadBoardPage(w.context, board);
     expect(w.client.of('GET /v1/whiteboards')).toHaveLength(1);
-    expect(boardPaging(w.context, board, w.store.getState().whiteboards.boards[key]!).loading).toBe(true);
+    const now = () => boardPaging(w.context, board, w.store.getState().whiteboards.boards[key]!);
+    expect(now()).toMatchObject({ loading: true, failed: false });
+    setBoardError(w.store, key, 'offline');
+    expect(now()).toMatchObject({ loading: false, failed: true });
     await loadBoard(w.context, board);
     // a reload while the page is on its way: the late page is dropped
     answer = async () => {
@@ -342,7 +345,11 @@ describe('loadHistory', () => {
           },
     );
     const history = () => w.store.getState().whiteboards.histories[a] ?? null;
-    expect(historyPaging(w.context, board, a, history())).toMatchObject({ hasMore: false, loading: false });
+    expect(historyPaging(w.context, board, a, history())).toMatchObject({
+      hasMore: false,
+      loading: false,
+      failed: false,
+    });
     await loadHistoryPage(w.context, board, a);
     expect(w.client.calls).toEqual([]);
     await loadHistory(w.context, board, a);
@@ -368,6 +375,7 @@ describe('loadHistory', () => {
     });
     await loadHistoryPage(w.context, board, a);
     expect(history()).toEqual({ status: 'error', code: 'rate_limited', next: 5 });
+    expect(historyPaging(w.context, board, a, history())).toMatchObject({ hasMore: true, failed: true });
   });
 
   it('asks a hub without paging once more without it and remembers that hub', async () => {

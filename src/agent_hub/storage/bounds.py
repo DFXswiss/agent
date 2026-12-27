@@ -607,6 +607,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "support_person": ("entity", "one per support person"),
         "support_release": ("entity", "one per support release of an org"),
         "support_access": ("entity", "one per support access of a workgroup"),
+        "support_access_due": (
+            "retention",
+            "the first accesses still to be told: the job support.tell_access removes a row with its last notification,"
+            " within seconds (ADR-096 section 5, 20261226171500_support_access_due)",
+        ),
         "scope_epoch": ("entity", "one per key epoch of a scope"),
         "key_wrap": ("entity", "one per wrapped key of a member and epoch"),
         "task": ("entity", "one per task"),
@@ -664,6 +669,10 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one per record of a core pull request at a head, at most one review record per run and head, one local CI"
             " record per session and run at a head and one release record per type, head and task, append-only",
         ),
+        "pull_record_comparison": (
+            "record",
+            "at most one per run of a review and head of a pull request that moved on after it, append-only (ADR-2930)",
+        ),
         "pull_finding": ("record", "at most 50 per record of a core pull request, append-only"),
         "task_todo_item": ("entity", "one per to-do of a task, never deleted (E-66); at most 200 open per task"),
         "pull_record_pull": (
@@ -672,6 +681,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "core_pull_ignore": ("entity", "one per core pull request a person ignores, an ended one kept (E-66)"),
         "core_pull_overview": ("entity", "at most one per org: its repositories of the open pull request overview"),
+        "core_merge_rule": ("entity", "at most 100 per org: when the hub merges, one per repository and base"),
         "core_pull_stage": ("entity", "one per merged core pull request and later branch of its flow (TASK-GLANCE)"),
         "core_pull_revert": ("record", "one per core pull request and the pull request that reverted it, append-only"),
         "release_todos_due": (
@@ -705,8 +715,9 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "milestone_pr_check": (
             "retention",
-            "one per new link and per row a trigger found held; the job milestones.evaluate removes them after 10"
-            " minutes (20261226105659_milestone_pr_state)",
+            "one per new link, per row a trigger found held and per write of a link in over 100 milestones; the job"
+            " milestones.evaluate removes them after 10 minutes, the last ones once it corrected their rows"
+            " (20261226105659_milestone_pr_state, 20261227075200_milestone_link_bound)",
         ),
         "milestone_task": (
             "entity",
@@ -863,6 +874,10 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "ci_start": (
             "entity",
             "one per start of heavy checks a member asked for, at most one open per pull request head",
+        ),
+        "workflow_run_request": (
+            "entity",
+            "one per start or re-run of a workflow a user asked for, at most one open heavy one per branch",
         ),
         "merge_operation": (
             "record",

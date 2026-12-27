@@ -2,7 +2,7 @@
 // section 7, `/deploy/:target/:request`) of the volume deploy target, whose one open request carries the signature
 // entries of `deploy_signatures` (`scripts/hub_test_volume.py`), each verified by the page over the request's text, seen
 // by a user with `approval_keys` active approval keys: two listed at rest (`KEYS_SHOWN`), eight more of the first ten in
-// place behind the disclosure with "Show all {n}" (C2 and C3), and every key on the sub-page `.../keys` (C4).
+// place behind the disclosure with "Show all" (C2 and C3), and every key on the sub-page `.../keys` (C4).
 import { test } from './fixtures.ts';
 import { openView } from './views.ts';
 

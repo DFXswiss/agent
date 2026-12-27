@@ -10,7 +10,9 @@ section 3): every session start carries the session's effective rights profile.
   before it does neither - the hub and the runner still refuse every type outside the profile).
 - one line of the harness context for every guest: the profile, its types and reach, and what the session does after a
   refusal instead of looking for another way - a subagent reports to the session that started it, a main session asks
-  the person last (`queries.rights.refused_next`, #2310). Without a profile nothing is added.
+  the person last (`queries.rights.refused_next`, #2310). A guest with the change HARNESS-CORE gets a short line with
+  the profile and its reach: its rules list the types and say what follows a refusal. Without a profile nothing is
+  added.
 - the amender runs for every start of the agent, also for a resume on the session's own VM (`on_resume`, ADR-320 §3):
   before, such a resume sent no profile and the guest forgot it - the hosted orchestrator, kept across every pause
   (ADR-320 section 4), then wrote files again after its first pause.
@@ -39,9 +41,11 @@ def knows_profiles(guest_version: str | None) -> bool:
     return guest_features.knows(guest_version, PROFILE_GUEST)
 
 
-def harness_line(profile: Profile, depth: int) -> str:
-    """The harness line of the profile; a right (`browser.input`, ADR-912) is named apart from the requestable types,
-    since no session requests it."""
+def harness_line(profile: Profile, depth: int, *, short: bool = False) -> str:
+    """The harness line of the profile, `short` for a guest with the change HARNESS-CORE; in the former one a right
+    (`browser.input`, ADR-912) is named apart from the requestable types, since no session requests it."""
+    if short:
+        return f"- Rights profile: {profile.name}; reads: {profile.reads}."
     # ADR-2194, #2310: a refusal of the profile is a missing right (reason `missing_access`); the work that needs none
     # of it comes first, then a subagent reports to the session that started it and a main session asks the person
     rights = sorted(item for item in profile.operations if item in RIGHTS)
@@ -65,11 +69,12 @@ async def amend(context: Any, session: LocalSession, request: dict[str, Any]) ->
             row = await cursor.fetchone()
             version = None if row is None else str(row[0])
         applied = await guest_features.current_guest(conn, session.vm_id, PROFILE_TOOLS)
+        short = await guest_features.current_guest(conn, session.vm_id, guest_features.HARNESS_CORE)
     if session.vm_id is None or knows_profiles(version):
         request["profile"] = profile.for_guest(applied=applied)
     harness = request["harness"]
     harness["context_markdown"] = (
-        str(harness["context_markdown"]).rstrip("\n") + "\n" + harness_line(profile, session.depth)
+        str(harness["context_markdown"]).rstrip("\n") + "\n" + harness_line(profile, session.depth, short=short)
     )
 
 

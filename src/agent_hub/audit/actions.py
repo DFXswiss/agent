@@ -101,6 +101,8 @@ AUDIT_ACTIONS = frozenset(
         "read.org.pull_record_findings",  # pull request records (`agent_hub.records.routes`)
         "org.pull_overview",  # ADR-1516
         "org.unique_name",  # ADR-2813
+        "read.org.merge_rules",  # when the hub merges, per repository and base (`agent_hub.automerge.mergerules`)
+        "org.merge_rule",  # ADR-1153, amendment of 2026-12-26
         "read.platform.github_hooks",
         "read.platform.github_budgets",
         "read.platform.github_mirror",  # ADR-2032 S1
@@ -167,6 +169,7 @@ AUDIT_ACTIONS = frozenset(
         "pr.auto_merge",
         "pr.merge_request",  # ADR-1660
         "pr.ci_start",  # pull-request-records.md "The comments end"
+        "pr.workflow_run",  # contracts/changes/WORKFLOW-RUNS.md
         "pr.release_approval",  # ADR-1821
         "pr.release_exception",  # ADR-1821 section 12
         "pr.release_review_run",  # a review of a release a person started (`agent_hub.release.review_runs`)
@@ -528,6 +531,7 @@ AUDIT_ACTIONS = frozenset(
         "read.org.main_agents",
         "read.org.session_starts",
         "read.org.people.agents",
+        "read.org.tasks",
         "read.org.tasks.counts",
         "read.org.tasks.counts.status",
         "read.org.audit",
@@ -609,6 +613,8 @@ AUDIT_ACTIONS = frozenset(
         "read.workgroup.merge_grants",  # ADR-1660
         "read.workgroup.merge_requests",  # ADR-1660
         "read.workgroup.ci_starts",  # pull-request-records.md "The comments end"
+        "read.org.workflow_runs",  # contracts/changes/WORKFLOW-RUNS.md
+        "read.org.workflow_run_request",  # contracts/changes/WORKFLOW-RUNS.md
         "read.workgroup.release_approvals",  # ADR-1821
         "read.workgroup.release_overview",  # ADR-1821 section 12
         "read.org.merge_freeze",  # ADR-1660

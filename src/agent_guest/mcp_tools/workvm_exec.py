@@ -34,7 +34,7 @@ TOOL = _forward.workvm_tool(
     "and 15 GiB disk (owner decision of 2026-12-22, ADR-2054); no larger work VM is offered. "
     "Name no size: cpus, when named, is 1, and any other value or a size name (standard, large, xlarge are gone) is "
     "refused at once with vm_size_invalid. A resource declaration (agent-resources) of a script above 1 core is "
-    "refused naming the rule; your session context names the rule in a line 'Work VM size'. The result's resources "
+    "refused naming the rule; the topic work-vm of get_reference names the rule. The result's resources "
     "says which size and why. A larger work VM from before the rule starts no new job (collect, then "
     "workvm.release). vault names "
     "items of the "

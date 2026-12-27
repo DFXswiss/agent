@@ -207,7 +207,7 @@ from psycopg.types.json import Jsonb
 
 from agent_hub.audit.chain import AUDIT_LOCK, AuditRow, append_audit, held_within, hold
 from agent_hub.audit.recorder import unchanged
-from agent_hub.automerge import admins, holds, hubfacts, orders, reads, review_columns, selfmerge
+from agent_hub.automerge import admins, holds, hubfacts, mergerules, orders, reads, review_columns, selfmerge
 from agent_hub.automerge.conditions import (
     HAND_OVER,
     NOT_ADMIN,
@@ -1637,8 +1637,9 @@ def _stopped(
 SETTLED: dict[Key, tuple[Any, ...]] = {}
 """The links of this process whose last decision was a wait of `HAND_OVER` (`_settle`), with what that decision rested
 on: the state row's `updated_at` and reason, the build time of the kept facts, the head, the person's merge order,
-whether the link is decided by its class, the two holds of `agent_hub.automerge.holds` and whether the pull request
-comes from an admin. Memory only, no statement (ADR-1191); a miss decides the link in full."""
+whether the link is decided by its class, the two holds of `agent_hub.automerge.holds`, whether the pull request comes
+from an admin and the setting of the merge (`agent_hub.automerge.mergerules`). Memory only, no statement (ADR-1191); a
+miss decides the link in full."""
 SETTLED_MAX = 20_000
 """The memory bound of the hub process for the remembered waits of `_settled` (`tests/platform/fixed_limits.json`:
 `rate`, the protection of one process): at the bound the memory is emptied, and its links are decided in full again at
@@ -1648,9 +1649,10 @@ their next report (a miss only costs the full decision, never a wrong one)."""
 def _mark(link: Link, found: hubfacts.Kept) -> tuple[Any, ...]:
     """What a wait of `HAND_OVER` rests on besides the state row (`SETTLED`)."""
     head = hubfacts.head_key(found.repo_id, found.number, found.head_sha)
-    # these change without a new build: a label, an earlier pull request that is merged, closed or reopened, a role
-    from_admin = found.facts.get(admins.FROM_ADMIN) is True
-    return (found.built_at, head, link.merge_order, link.by_class, from_admin, *holds.held(found.facts))
+    # these change without a new build: a label, an earlier pull request that is merged, closed or reopened, a role and
+    # the setting of the merge
+    from_admin, follows = found.facts.get(admins.FROM_ADMIN) is True, found.facts.get(mergerules.KEY)
+    return (found.built_at, head, link.merge_order, link.by_class, from_admin, *holds.held(found.facts), follows)
 
 
 def _settle(key: Key, state: State | None, stamp: datetime | None, link: Link, found: hubfacts.Kept | None) -> None:
@@ -1738,8 +1740,9 @@ def _decided(
 
 
 def _of_pull(link: Link, kept: hubfacts.Kept | None) -> Link:
-    """The link with what its pull request's repository and base add to the conditions (`selfmerge.review2_after`)."""
-    if kept is None or not selfmerge.review2_after(kept.repo, kept.base):
+    """The link with what the setting of its pull request's repository and base adds to the conditions
+    (`selfmerge.review2_after`)."""
+    if kept is None or not selfmerge.review2_after(kept.facts, kept.base):
         return link
     return replace(link, conditions=replace(link.conditions, review2_after=True))
 
@@ -1961,7 +1964,9 @@ def _ready_failed(
       auto-merge. The hub's own decision without a device (`hubdecide`) has nobody who tells the task: before the
       bound it wants the Ready again at once, but only while the facts still want it (`conditions.ready_wanted`;
       otherwise the mark stays and a later pass looks again), and its audited `READIED` names the code of the attempt
-      before; the last failure it leaves to a device's report;
+      before; the last failure it leaves to a device's report. A Ready whose write provably never left the hub
+      (`readying.never_left`) is no attempt: once its wait ended it is wanted again in the same way, also in a device's
+      report, whose task is told of the new attempt but of no failure, unless the facts no longer want it;
     - no hub Ready of the head at all while the reader's row still shows the open draft at that head and the hub can
       write it now (`orphaned`: an older hub's order to a device of WP-29b, which writes no Ready, or a Ready the hub
       had no writer for): wanted again in this decision only when the reporting device announced `ready.hub` or its
@@ -1995,11 +2000,13 @@ def _ready_failed(
     attempted = readying.attempts(connection, kept.repo_id, kept.number, state.head_sha, looks=looks)
     exhausted = attempted >= readying.MAX_ATTEMPTS
     code = READY_CODES.get(found, "upstream_error")
-    if device is None and not exhausted:
-        if facts is not None and ready_wanted(facts, conditions, now, state.reason):
+    if not exhausted and (device is None or readying.never_left(found)):
+        wanted = facts is not None and ready_wanted(facts, conditions, now, state.reason)
+        if wanted:
             decision.ready = state.head_key
             decision.events.append((READIED, None, state.reason, code))
-        return
+        if wanted or device is None:
+            return
     decision.state = replace(state, readied=None)
     reason = READY_STOPPED if exhausted else None
     decision.events.append((NOT_READY, None, reason, code))

@@ -5,7 +5,6 @@ This file lists each duty of the mission with the rights and tools it needs, wha
 
 - `op <type>` is an operation type of the built-in profile `orchestrator` (`agent_hub.profiles.model.ORCHESTRATOR_OPERATIONS`).
 - `tool <command>` is a command of the agent tool that runs in the hosted orchestrator's session, as it runs for the user's local agents.
-- A need under `Open` is not built yet; it names the pull request that builds it and moves to `Needs` once it is built.
 
 `tests/platform/hub/agents/test_orchestrator_mission.py` holds this file: a duty that lacks one of its needs fails, and so does a duty that is missing here.
 The mission text, the repository list and the standing instructions of a user are the user's own content and never stand in this repository.
@@ -36,8 +35,7 @@ The mission text, the repository list and the standing instructions of a user ar
 ### D4: Missing heavy suites on develop, staging and main
 
 - Duty: start a missing heavy suite where the user's standing instructions allow it, one heavy run at a time.
-- Needs: `op github.get_checks`
-- Open: `tool workflow-run start` ([#2810](https://github.com/DFXswiss/agent/pull/2810))
+- Needs: `op github.get_checks`, `tool workflow-run start`
 - Before: no start of a workflow on these branches; only the heavy checks of a pull request, with `pr ci-start`.
 - Closed by: an action the hub carries out from a reviewed list, for the user's local agents alike.
 
@@ -86,8 +84,7 @@ The mission text, the repository list and the standing instructions of a user ar
 ### D11: The label `ci`, the draft state and workflows a task cannot start
 
 - Duty: set the label `ci` on a draft only after Review 1 stands at the current head, and start or re-run a workflow that a task cannot start.
-- Needs: `op github.update_pull_request`, `op github.list_commits`
-- Open: `tool workflow-run start`, `tool workflow-run rerun` ([#2810](https://github.com/DFXswiss/agent/pull/2810))
+- Needs: `op github.update_pull_request`, `op github.list_commits`, `tool workflow-run start`, `tool workflow-run rerun`
 - Before: no write on a pull request.
 - Closed by: ADR-2807 for labels and draft state, the action of the hub for workflows.
 

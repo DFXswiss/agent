@@ -2,9 +2,10 @@
 within 100 ms in the hub's process, on a real PostgreSQL, at a volume above production's: 100,000 sign-in passkeys and
 100,000 approval passkeys of other users, 100,000 used ceremonies, and for the measured user 19 active approval
 passkeys (one below `PER_USER`) besides those the measured calls add. The list is also measured at its limit: with 160
-active sign-in passkeys of the measured user, each with a point of P-256 the hub checks: the largest page of 100 with
-the oldest key named by `first`, and the page after it, which reads both kinds (ADR-849 section 5 as amended on
-2026-12-26); they are removed again before the other routes.
+active sign-in passkeys of the measured user: the largest page of 100 with the oldest key named by `first`, and the page
+after it, which reads both kinds (ADR-849 section 5 as amended on 2026-12-26). Each of the two reads and checks its own
+rows only, so a page of 100 is the most work a request can ask for; the sign-in passkeys are removed again before the
+other routes.
 
 Measured: the four routes of the approval passkeys; `POST /v1/passkeys/register/finish` on each path of its changed
 `_insert_passkey` (a further passkey, a first registration through an invitation, the passkey of a recovery); and
@@ -18,11 +19,12 @@ the answer's last byte, so the signature and rights check, the worker thread, th
 and the encoding are inside; the test client's own work is not. The bound is the rule's own (ADR-1191 section 1): every
 one of the `CALLS` measured calls of each route, its maximum, stays below 100 ms. The 99th percentile and the median are
 printed only as an aid for reports. `WARM` calls of each route first, then a full collection of the garbage of the
-seeding (`gc.collect`), the same timer for every call.
+seeding (`gc.collect`), the same timer for every call. The figures leave those first calls out, the bound does not:
+every request since the timer is in place stays below it (`Timer.over`), also what a call needs beforehand.
 
 What a call needs beforehand - the fresh proof of a sign-in passkey (`POST /v1/me/recovery/begin` and its assertion),
 the begin of a registration and the authenticator's `create`, or an approval passkey to retire - is made before each
-call and outside the timer (`Bench.resets`); the timer then sees exactly the one measured request. The registrations
+call and outside its figure (`Bench.resets`); the figure then is of exactly the one measured request. The registrations
 lift `PER_USER`, so the quota read covers every approval passkey the measured user gained (up to 240, more than the 20
 production allows)."""
 
@@ -72,7 +74,7 @@ INSERT INTO hub.ceremony (id, kind, challenge, created_at, expires_at, used_at)
 SELECT gen_random_uuid(), 'login', decode(md5('c' || i) || md5('d' || i), 'hex'), %(now)s,
   %(now)s + interval '300 seconds', %(now)s FROM generate_series(1, %(others)s) AS i;
 INSERT INTO hub.approval_passkey (credential_id, user_id, public_key, sign_count, created_at)
-SELECT decode(md5('m' || i) || md5('n' || i), 'hex'), %(user)s, '\\x04'::bytea || decode(repeat('ef', 64), 'hex'), 0,
+SELECT decode(md5('m' || i) || md5('n' || i), 'hex'), %(user)s, %(point)s, 0,
   %(now)s FROM generate_series(1, %(active)s) AS i;
 ANALYZE hub.passkey, hub.approval_passkey, hub.ceremony
 """
@@ -94,6 +96,8 @@ class Timer:
     def __init__(self, app: Any) -> None:
         self.app = app
         self.seen: list[float] = []
+        self.asked: list[str] = []
+        """The method and path of every request of `seen`."""
 
     async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
         if scope["type"] != "http":
@@ -111,6 +115,17 @@ class Timer:
             await self.app(scope, receive, timed)
         finally:
             self.seen.append((ended or time.perf_counter()) - started)
+            self.asked.append(f"{scope['method']} {scope['path']}")
+
+    def over(self) -> list[str]:
+        """Every request since the timer is in place that took the bound or longer, with its place, its path and its
+        milliseconds: also the first ones, the `WARM` ones and those a call needs beforehand (ADR-1191 section 1: every
+        single request)."""
+        return [
+            f"request {place} {asked}: {seconds * 1000:.1f} ms"
+            for place, (asked, seconds) in enumerate(zip(self.asked, self.seen, strict=True), 1)
+            if seconds >= BOUND_SECONDS
+        ]
 
 
 @dataclass
@@ -122,8 +137,8 @@ class Bench:
     resets: dict[str, Callable[[], Any]] = field(default_factory=dict)
 
     def measure(self, name: str, calls: int = CALLS, warm: int = WARM) -> list[float]:
-        """The durations of `calls` calls of a route in seconds, after `warm` calls not counted and a full collection of
-        the garbage left before the loop (module docstring)."""
+        """The durations of `calls` calls of a route in seconds, after `warm` calls left out of them (`Timer.over` holds
+        them to the bound) and a full collection of the garbage left before the loop (module docstring)."""
         call, reset = self.routes[name], self.resets.get(name, lambda: None)
         for _ in range(warm):
             reset()
@@ -281,14 +296,16 @@ def prepare(
     monkeypatch.setattr(recovery, "PER_RECOVERY_ID", 10_000_000)  # the measured user's recoveries, 220 in a day
     account = browser.register(seed_invite(hub))
     client = browser.client(browser.login(account))
-    values = {"now": hub.clock(), "others": OTHERS, "active": ACTIVE, "user": account.user_id}
+    # the measured user's own keys are points of P-256: the list offers no other
+    point = point_of(ec.generate_private_key(ec.SECP256R1()))
+    values = {"now": hub.clock(), "others": OTHERS, "active": ACTIVE, "user": account.user_id, "point": point}
     for statement in VOLUME.split(";"):
         if statement.strip():
             owner.execute(statement, values if "%(" in statement else None)
     quiet(database, *SEEDED)
-    assert len(ok(client.get(BASE))["approval_passkeys"]) == ACTIVE
-    timer = Timer(hub.app.middleware_stack)
+    timer = Timer(hub.app.middleware_stack)  # before the first request at this volume
     monkeypatch.setattr(hub.app, "middleware_stack", timer)
+    assert len(ok(client.get(BASE))["approval_passkeys"]) == ACTIVE
     scene = Scene(browser, owner, account, client)
     bench = Bench(timer)
     bench.routes = {
@@ -337,7 +354,6 @@ def test_every_route_of_the_approval_passkeys_stays_below_100_ms(
     answer = ok(scene.client.get(page))
     assert (len(answer["sign_in_passkeys"]), answer["sign_in_unusable"]) == (approval_passkeys.PAGE_MAX, 0)
     assert answer["sign_in_passkeys"][0]["credential_id"] == oldest
-    assert answer["total"] == SIGN_IN + 1 + ACTIVE
     later = f"{page}&after={answer['next_after']}"
     rest = ok(scene.client.get(later))
     assert (len(rest["sign_in_passkeys"]), len(rest["approval_passkeys"])) == (SIGN_IN + 1 - 100, ACTIVE)
@@ -361,4 +377,4 @@ def test_every_route_of_the_approval_passkeys_stays_below_100_ms(
         for name, durations in measured.items()
     }
     assert not any(over.values()), {name: found for name, found in over.items() if found}
-    assert all(max(durations) < BOUND_SECONDS for durations in measured.values())
+    assert not bench.timer.over()  # also the first calls and what the measured ones needed beforehand

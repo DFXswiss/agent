@@ -1144,10 +1144,11 @@ def read_pass(
             hold_reads(connection, scope.org_id, work, app, now, mark=mark, causes=causes)
         return 0
     scope.refresh_installed()  # GitHub's word on the installation, outside every transaction (ADR-1778)
-    if (scope.answers, scope.failures) != STATE.kept:
+    counts = (scope.answers, scope.failures)  # read before the rest: an answer that arrives meanwhile is kept next pass
+    if counts != STATE.kept:
         with transaction(context.pool) as connection:
             keep_installed(connection, scope)
-        STATE.kept = (scope.answers, scope.failures)
+        STATE.kept = counts
     if not scope.known:  # before GitHub has answered once no repository is known to be out of reach: no answer yet
         with transaction(context.pool) as connection:
             unreadable(connection, scope.org_id, UNANSWERED, now, own=True, causes=causes)
