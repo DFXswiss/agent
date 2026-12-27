@@ -18,6 +18,10 @@
     "to": {
       "$ref": "../common.json#/$defs/time",
       "description": "only rows at or before this time, to the millisecond a row's at is shown with (inclusive)"
+    },
+    "credential": {
+      "$ref": "../common.json#/$defs/uuid",
+      "description": "only the versions of this one own credential record: the rows credential.put written for it, newest first; the ID of another person's record answers an empty page; not together with from or to (400 request_invalid, pointer /credential)"
     }
   },
   "additionalProperties": false

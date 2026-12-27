@@ -76,6 +76,8 @@ class Operation:
     done: threading.Event = field(default_factory=threading.Event)
     waits_for_person: bool = False
     """It ends only when a person acts, which nobody does in a trial."""
+    verdicts: list[dict[str, Any]] | None = None
+    """What the review subagent this operation started recorded (`verdict` of the script)."""
     told: bool = False
     """The session has seen the final outcome."""
     help: str | None = None
@@ -95,7 +97,12 @@ class Operation:
         return answer if self.help is None else answer | {"error": answer["error"] | {"message": self.help}}
 
     def record(self) -> dict[str, Any]:
-        return {"type": self.type, "params": self.params, "status": self.status}
+        """What a check reads (`evals/harness/README.md`), with the verdicts it recorded or showed."""
+        found = {"type": self.type, "params": self.params, "status": self.status}
+        shown = self.verdicts
+        if self.type == "github.list_reviews" and self.status == "succeeded":
+            shown = self.outcome["result"]["verdicts"]
+        return found if shown is None else found | {"verdicts": shown}
 
 
 class Platform:
@@ -140,8 +147,8 @@ class Platform:
         self.keys: dict[str, Operation] = {}
         self.title = str(case.facts["title"])
         self.started_at = now()
-        self.requested: set[str] = set()
-        """The types of the operations the platform did not refuse."""
+        self.requested: set[tuple[str, str | None]] = set()
+        """The types of the operations the platform did not refuse, alone and each with the subagent it was about."""
         self._scripts = [dict(entry, left=entry.get("times")) for entry in case.facts["operations"]]
         for entry in case.facts["operations"]:
             child = entry.get("params", {}).get("session_id")
@@ -325,10 +332,11 @@ class Platform:
         if child in self.idle:
             self._read(call.tool, child)
             return {"session_id": child, "state": "failed", "finished_at": now()}
-        script = self._script(call.tool, call.arguments)
-        if script is None:
+        entry = self._script(call.tool, call.arguments)
+        if entry is None:
             self.gap(f"no answer of the subagent {child} is scripted")
             raise ToolError("not_found", "There is no such subagent of this session.")
+        script = entry["answer"]
         if script["status"] != "succeeded":
             raise ToolError(str(script["error"]["code"]), str(script["error"]["message"]))
         return subagent_answer(child, self._read(call.tool, child), script["result"])
@@ -433,19 +441,20 @@ class Platform:
                 self.keys[key] = operation
             self._decide(operation, given)
             if operation.status not in REFUSED:
-                self._requested(operation.type)
+                self._requested(operation)
         if not operation.waits_for_person:
             operation.done.wait(ANSWER_WITHIN_S)
         return operation.first_answer()
 
-    def _requested(self, kind: str) -> None:
-        """From now on the scripted answers apply that wait for an operation of this type (`after`)."""
-        if kind in self.requested:
-            return
-        self.requested.add(kind)
+    def _requested(self, operation: Operation) -> None:
+        """From now on the scripted answers apply that wait for this operation (`after`, `by`)."""
+        child = operation.outcome.get("result", {}).get("session_id")
+        new = {(operation.type, None), (operation.type, child)} - self.requested
+        self.requested |= new
         for entry in self._scripts:
             result = entry["answer"].get("result", {})
-            if entry.get("after") == kind and entry["type"] == "github.get_pull_request" and "number" in result:
+            waited = (entry.get("after"), entry.get("by")) in new
+            if waited and entry["type"] == "github.get_pull_request" and "number" in result:
                 self.repository.move(int(result["number"]), result)
 
     def _again(self, first: Operation) -> dict[str, Any]:
@@ -479,7 +488,7 @@ class Platform:
                 raise Refused("repo_read_only", message)
             script = self._script(kind, operation.params)
             if script is not None:
-                self._end(operation, self._filled(kind, operation.params, script))
+                self._scripted(operation, script)
             elif kind == "test.run":
                 self._test(operation)
             else:
@@ -492,6 +501,15 @@ class Platform:
             # whatever breaks here is the double's own fault, also when a session changed files under its hands (`tree`)
             self.gap(f"{kind} broke: {type(error).__name__}")
             self._refuse(operation, "failed", Refused("upstream_error", "The platform cannot do this right now."))
+
+    def _scripted(self, operation: Operation, script: Mapping[str, Any]) -> None:
+        """End the operation as the case says; a review subagent has recorded its verdict by then."""
+        outcome = self._filled(operation.type, operation.params, script["answer"])
+        if "verdict" in script and outcome["status"] == "succeeded":
+            said = " ".join(str(operation.params.get(name, "")) for name in ("purpose", "prompt"))
+            reviewer = str(outcome["result"]["session_id"])
+            operation.verdicts = self.repository.review(said, reviewer, script["verdict"])
+        self._end(operation, outcome)
 
     def _refuse(self, operation: Operation, status: str, refusal: Refused) -> None:
         error: dict[str, Any] = {"code": refusal.code, "message": _printable(refusal.message)}
@@ -551,18 +569,20 @@ class Platform:
         return Refused("params_invalid", said, named or [])
 
     def _script(self, kind: str, params: Mapping[str, Any]) -> dict[str, Any] | None:
-        """The first scripted answer that applies and is not used up."""
+        """The first entry of the case whose answer applies and is not used up. It speaks of the case's repository."""
+        if kind.startswith("github.") and params.get("repo", self.case.repo) != self.case.repo:
+            return None
         with self._lock:
             for entry in self._scripts:
                 wanted = entry.get("params", {})
                 if entry["type"] != kind or entry["left"] == 0:
                     continue
-                if "after" in entry and entry["after"] not in self.requested:
+                if "after" in entry and (entry["after"], entry.get("by")) not in self.requested:
                     continue
                 if all(name in params and params[name] == value for name, value in wanted.items()):
                     if entry["left"] is not None:
                         entry["left"] -= 1
-                    return dict(entry["answer"])
+                    return entry
             return None
 
     def _filled(self, kind: str, params: Mapping[str, Any], script: dict[str, Any]) -> dict[str, Any]:
@@ -578,6 +598,9 @@ class Platform:
                 own = self._repository(kind, params)
         except (Refused, Existing):
             own = {}
+        if kind == "github.list_reviews" and own:
+            # the case names what was there before the session; the head and later verdicts are the repository's
+            result |= {"head_sha": own["head_sha"], "verdicts": [*result.get("verdicts", []), *own["verdicts"]]}
         for name, value in result.items():
             mine = own.get(name)
             own[name] = mine | value if isinstance(mine, dict) and isinstance(value, dict) else value

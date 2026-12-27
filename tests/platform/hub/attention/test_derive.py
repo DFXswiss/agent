@@ -374,6 +374,18 @@ def test_every_outcome_of_every_table_is_a_listed_reason_of_its_category() -> No
         ),
         (
             _inputs("idle", main_state="idle", main_reason="credit_exhausted", step_of=PERSON),
+            Attention("needs_decision", "assigned", "user", PERSON, need="credit_empty"),
+        ),
+        (
+            _inputs("scheduling", task_reason="no_device", main_state="requested", step_of=PERSON),
+            Attention("needs_decision", "assigned", "user", PERSON, need="device_missing"),
+        ),
+        (
+            _inputs("idle", main_state="suspended", main_wait_until=WAIT_UNTIL, main_dfx_choice=True, step_of=PERSON),
+            Attention("needs_decision", "assigned", "user", PERSON, need="quota_choice"),
+        ),
+        (
+            _inputs("idle", main_state="suspended", main_wait_until=WAIT_UNTIL, step_of=PERSON),
             Attention("needs_decision", "assigned", "user", PERSON),
         ),
         *(

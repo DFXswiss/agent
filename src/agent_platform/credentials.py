@@ -10,7 +10,9 @@ the user, the actor or another active agent of the user (ADR-432) - for the kind
 entitled to the user's `CK`, which writes the record's next version when it links a Telegram account (ADR-706 section
 3; ADR-082 section 9.14 admits no device here for any other kind) - and its signature verifies under that key; its
 body is opened with the `CK` epoch of its header. A `guard` may decide from the stored record not to write; a `409
-version_conflict` is retried once on a re-read record.
+version_conflict` is retried once on a re-read record, whichever record is stored then: also one created again after a
+deletion, when its version is another one. At the same version the hub names the other record instead, and only a caller
+whose guard judges the record tries again (`put_record`, `judges_record`).
 A stored version that a former agent of the user wrote (replaced or disconnected, `Account.former_agents`) is not
 written over: the write is refused (`author_not_writer`) - the rotation re-signs such a primary record (ADR-082 section
 9.5) - so no field the guard keeps is lost.
@@ -20,7 +22,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Mapping
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any
 
 from agent_platform.account import Account, unverified
@@ -44,9 +46,21 @@ KINDS = (
     BOT_KIND,
     "openai_api_key",
     "openai_subscription",
+    "orchestrator_mission",
+    "orchestrator_repositories",
+    "orchestrator_instructions",
+    "orchestrator_state",
 )
 RULES_MAX_CHARS = 20000
 """The `text` bound of `contracts/credentials/personal_rules.json` (ADR-344)."""
+MISSION_MAX_CHARS = 20000
+STATE_MAX_CHARS = 40000
+INSTRUCTION_MAX_CHARS = 4000
+MAX_REPOSITORIES = 200
+MAX_INSTRUCTIONS = 100
+"""The bounds of the mission of the user's orchestrators (`contracts/credentials/orchestrator_*.json`)."""
+REPOSITORY_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}")
+DAY_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 LOGIN_RE = re.compile(r"[A-Za-z0-9-]{1,39}")
 EMAIL_RE = re.compile(r"[!-?A-~]{1,64}@[A-Za-z0-9-]{1,63}(\.[A-Za-z0-9-]{1,63}){0,8}")
 PRINTABLE_RE = re.compile(r"[!-~]{1,4096}")
@@ -381,6 +395,52 @@ def _personal_rules(body: dict[str, Any]) -> bool:
     return set(body) == {"text"} and valid_rules(body["text"])
 
 
+def _words(value: object, limit: int) -> bool:
+    """1 to `limit` characters, at least one that is not a space, tab or line break, no NUL."""
+    return isinstance(value, str) and len(value) <= limit and value.strip("\t\n\r ") != "" and "\x00" not in value
+
+
+def _words_body(limit: int) -> Callable[[dict[str, Any]], bool]:
+    return lambda body: set(body) == {"text"} and _words(body["text"], limit)
+
+
+def _day(value: object) -> bool:
+    """A day the calendar has, as YYYY-MM-DD."""
+    if not isinstance(value, str) or DAY_RE.fullmatch(value) is None:
+        return False
+    try:
+        date.fromisoformat(value)
+    except ValueError:
+        return False
+    return True
+
+
+def _entries(body: dict[str, Any], field: str, limit: int) -> list[Any] | None:
+    """The list of a body with the one field `field`, None when it is no such list of at most `limit` entries."""
+    found = body.get(field) if set(body) == {field} else None
+    return found if isinstance(found, list) and len(found) <= limit else None
+
+
+def _repositories(body: dict[str, Any]) -> bool:
+    found = _entries(body, "repositories", MAX_REPOSITORIES)
+    return (
+        found is not None
+        and all(_text(item, REPOSITORY_RE) for item in found)
+        and len({item.lower() for item in found}) == len(found)
+    )
+
+
+def _instructions(body: dict[str, Any]) -> bool:
+    found = _entries(body, "instructions", MAX_INSTRUCTIONS)
+    return found is not None and all(
+        isinstance(item, dict)
+        and set(item) == {"text", "date"}
+        and _words(item["text"], INSTRUCTION_MAX_CHARS)
+        and _day(item["date"])
+        for item in found
+    )
+
+
 PROGRAM_SUBSCRIPTION_FIELDS = frozenset(
     {"token", "refresh_token", "account_id", "expires_at", "kind", "relogin", "name", "note", "email"}
 )
@@ -427,6 +487,10 @@ BODY_CHECKS: dict[str, Callable[[dict[str, Any]], bool]] = {
     "kas": valid_kas,
     "cloudflare_pages": valid_cloudflare_pages,
     BOT_KIND: valid_telegram_bot,
+    "orchestrator_mission": _words_body(MISSION_MAX_CHARS),
+    "orchestrator_repositories": _repositories,
+    "orchestrator_instructions": _instructions,
+    "orchestrator_state": _words_body(STATE_MAX_CHARS),
 }
 """The body check of each kind; every other kind is a subscription record."""
 
@@ -475,12 +539,32 @@ def _reader_key(account: Account, author: object, kind: str) -> bytes | None:
     return _device_key(account, author)
 
 
+def _names_kind(record: Mapping[str, Any], kind: str) -> bool:
+    """Whether the header of the record the hub answered names `kind`."""
+    header = record.get("header")
+    return isinstance(header, dict) and header.get("kind") == kind
+
+
+def closed_code(account: Account, kind: str, record: Mapping[str, Any], body: object) -> str:
+    """Why `read_record` gave no usable body of `kind`: `header_invalid` (the hub answered with a record of another
+    kind), `author_not_writer` (an author other than the user or this agent wrote it), `record_unreadable` (it does not
+    open), or `params_invalid` (its body is not one of the contract)."""
+    if not _names_kind(record, kind):
+        return "header_invalid"
+    if body is not None:
+        return "params_invalid"
+    author = record["header"].get("author")
+    return "record_unreadable" if author in (account.user_id, account.actor) else "author_not_writer"
+
+
 def read_record(account: Account, kind: str) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
     """`(stored record, its body)`: the body only when the user, this agent (the actor) or another active agent of the
     user authored it - for `telegram_bot` also a device entitled to the user's `CK`, the device that linked a Telegram
     account (`_reader_key`, ADR-706 section 3) - and a verified `CK` opens it - ADR-082 section 9.5; a record a former
     agent wrote is
-    opened again once the rotation of `CK` re-signed it (section 9.14), so nothing it wrote is kept or shown before."""
+    opened again once the rotation of `CK` re-signed it (section 9.14), so nothing it wrote is kept or shown before.
+    The signed header must name the user and `kind`: several kinds have the same body, so a hub could else answer with
+    the user's own record of another kind."""
     try:
         answer = account.call("GET", f"/v1/me/credentials/{kind}")
     except PlatformError as error:
@@ -497,19 +581,27 @@ def read_record(account: Account, kind: str) -> tuple[dict[str, Any] | None, dic
         if author is None:
             return record, None
         header = verify_credential(record, author)
+        if (header["owner"], header["kind"]) != (account.user_id, kind):
+            return record, None
         key = account.cred_keys()[int(str(header["epoch"]))]
         body = parse_json(open_credential(key, record, author))
     except (CryptoError, KeyError, ValueError):
         return record, None
-    if header["owner"] != account.user_id or not isinstance(body, dict):
-        return record, None
-    return record, body
+    return record, body if isinstance(body, dict) else None
 
 
 def _put(
-    account: Account, kind: str, body: dict[str, Any], guard: Guard | None, plain: Fields | None
+    account: Account,
+    kind: str,
+    body: dict[str, Any],
+    guard: Guard | None,
+    plain: Fields | None,
+    *,
+    new_id: str | None,
 ) -> dict[str, Any]:
     record, current = read_record(account, kind)
+    if record is not None and not _names_kind(record, kind):
+        raise unverified("header_invalid")
     found = record.get("header") if record is not None else None
     if current is None and isinstance(found, dict) and found.get("author") in account.former_agents():
         # a former agent of the user (replaced or disconnected) wrote the current version: the rotation re-signs it
@@ -521,7 +613,7 @@ def _put(
     extra = {} if plain is None else dict(plain())
     header = record.get("header") if record is not None else None
     version = int(header["version"]) if isinstance(header, dict) else 0
-    record_id = str(header["id"]) if isinstance(header, dict) else uuid7()
+    record_id = str(header["id"]) if isinstance(header, dict) else new_id or uuid7()
     epoch, key = account.cred_key()
     fields = new_header(
         id=record_id,
@@ -537,14 +629,34 @@ def _put(
     return {"stored": True, "version": answer.get("version")}
 
 
+def _another_record(error: PlatformError) -> bool:
+    """Whether the hub refused a write because another record of the same version is stored: the one the write was
+    based on was deleted and the document created again, which counts from 1 again."""
+    pointers = error.detail.get("pointers")
+    return error.fields.get("hub_error") == "request_invalid" and pointers == ["/record/header/id"]
+
+
 def put_record(
-    account: Account, kind: str, body: dict[str, Any], guard: Guard | None = None, plain: Fields | None = None
+    account: Account,
+    kind: str,
+    body: dict[str, Any],
+    guard: Guard | None = None,
+    plain: Fields | None = None,
+    *,
+    new_id: str | None = None,
+    judges_record: bool = False,
 ) -> dict[str, Any]:
     """Store a new version of the user's record of `kind` (with the further plaintext fields of `plain`, asked for
-    only when it is written); one retry after `409 version_conflict`."""
+    only when it is written; `new_id` the ID of the record when none is stored); one retry on a `409
+    version_conflict`, for which `guard` judges the record stored then. A record created after a deletion meanwhile
+    causes that conflict when its version is another one, so the retry writes over it unless `guard` stops it. At the
+    same version the hub names the other record (`_another_record`), and the write is refused without a retry, except
+    with `judges_record`: the caller's `guard` holds the ID of the stored record against its base or builds `body` from
+    that record's content (`agent_platform.mission`)."""
     try:
-        return _put(account, kind, body, guard, plain)
+        return _put(account, kind, body, guard, plain, new_id=new_id)
     except PlatformError as error:
-        if error.fields.get("hub_error") != "version_conflict":
+        conflict = error.fields.get("hub_error") == "version_conflict"
+        if not conflict and not (judges_record and _another_record(error)):
             raise
-    return _put(account, kind, body, guard, plain)
+    return _put(account, kind, body, guard, plain, new_id=new_id)
