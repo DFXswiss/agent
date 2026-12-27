@@ -50,6 +50,12 @@ export interface OwnManaged {
   readonly failed: string | null;
 }
 
+/** Why a listed subscription of `found` could not be read, null when every one was. A record whose author no log names
+ *  yet was read: reading it again does not bring the log. */
+export const unreadCode = (found: OwnManaged): string | null =>
+  found.items.find((item) => item.status === 'unchecked' && item.code !== null && item.code !== 'author_not_writer')
+    ?.code ?? null;
+
 /** What the summary names of the own login `id`, null when it names none. */
 async function accountOf(context: RequestsContext, id: string, live: () => boolean): Promise<Account | null> {
   const summary = await loadSummary(context, [], null, context.now(), 'general', undefined, live, false);

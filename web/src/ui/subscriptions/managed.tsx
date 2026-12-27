@@ -5,7 +5,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Subscription } from '../../core/credentials/subscriptions';
 import { requestErrorCode } from '../../core/requests/client';
-import type { OwnManaged, Reading } from '../../core/subscriptions/ownmanage';
+import { type OwnManaged, type Reading, unreadCode } from '../../core/subscriptions/ownmanage';
 import { useI18n } from '../i18n';
 import type { RowProps } from '../lists/WindowedList';
 import { BUTTON } from '../settings/sections/credentials/DevicePicker';
@@ -97,7 +97,9 @@ export function LoadState<T>({
 }) {
   const { t } = useI18n();
   const refusal = useRefusal();
-  const code = state.kind === 'error' ? state.code : (part?.failed ?? null);
+  // a row that could not be read counts once the read is over: until then its next answer may still come
+  const unread = state.kind === 'ready' && part !== null ? unreadCode(part) : null;
+  const code = state.kind === 'error' ? state.code : (part?.failed ?? unread);
   if (code !== null)
     return (
       <>

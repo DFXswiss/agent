@@ -671,7 +671,7 @@ const recordAnswer = (context: RequestsContext, item: Listed): Promise<unknown> 
 export const RECORD_READS = 6;
 
 /** `work` for every item, at most `limit` at once, the results in the order of `items`. */
-async function inTurn<T, R>(items: readonly T[], limit: number, work: (item: T) => Promise<R>): Promise<R[]> {
+export async function inTurn<T, R>(items: readonly T[], limit: number, work: (item: T) => Promise<R>): Promise<R[]> {
   const results: R[] = new Array<R>(items.length);
   let next = 0;
   const lane = async (): Promise<void> => {

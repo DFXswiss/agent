@@ -16,7 +16,7 @@ import { PROGRAMS } from '../../core/credentials/subscriptions';
 import { formatNumber } from '../../core/i18n';
 import { attention, MANAGE_STATUSES, manageCounts, USE_KINDS, kindOfUse } from '../../core/subscriptions/manage-view';
 import { programOf } from '../../core/subscriptions/orgmanage';
-import { loadOwnManaged, type OwnManaged, type Reading } from '../../core/subscriptions/ownmanage';
+import { loadOwnManaged, type OwnManaged, type Reading, unreadCode } from '../../core/subscriptions/ownmanage';
 import { providerName } from '../../core/subscriptions/subscriptions';
 import type { FilterDef } from '../calm/FilterBar';
 import { FullListPage, type SortDef } from '../calm/FullListPage';
@@ -180,6 +180,8 @@ function OwnAll() {
   const items = own?.items;
   // a list some of which is not read shows its rows, but neither their number nor "no subscription"
   const whole = own?.whole === true;
+  // a row that could not be read stands in the list with its number; the way to try again stands above it
+  const unread = own !== null && unreadCode(own) !== null;
   const rows = useMemo(
     () => (items ?? []).map((item): Managed => ({ item, onChanged: reload, onMoved: reload })),
     [items, reload],
@@ -228,7 +230,7 @@ function OwnAll() {
       sorts={sorts}
       filters={filters}
       matches={matchesManaged}
-      {...(!whole && rows.length > 0 && { intro: <LoadState state={state} reload={reload} part={own} /> })}
+      {...((!whole || unread) && rows.length > 0 && { intro: <LoadState state={state} reload={reload} part={own} /> })}
       hasMore={!whole}
       ready={whole || rows.length > 0}
       empty={

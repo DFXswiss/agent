@@ -356,11 +356,11 @@ describe('credentials list', () => {
   });
 
   it.each([
-    { renew: '1', opened: 'claude', other: 'openai-login.start', connect: 'Log in again' },
-    { renew: 'openai', opened: 'openai-login', other: 'claude.flow', connect: 'Connect again' },
+    { renew: '1', opened: 'claude', other: 'openai-login.start' },
+    { renew: 'openai', opened: 'openai-login', other: 'claude.flow' },
   ])(
     'opens the login at once from a link that asks for it (`?renew=$renew`), takes the mark once and keeps the anchor',
-    async ({ renew, opened, other, connect }) => {
+    async ({ renew, opened, other }) => {
       const t = await programWorld();
       const flow = opened === 'claude' ? 'claude.flow' : 'openai-login.start';
       await seed(t, 'claude_subscription', { ...LOGIN_TOKEN, expires_at: '2000-01-01T00:00:00.000Z' });
@@ -378,9 +378,26 @@ describe('credentials list', () => {
       // the mark is gone: closing the login keeps it closed
       fireEvent.click(screen.getByTestId(`${opened}.close`));
       expect(screen.queryByTestId(flow)).toBeNull();
-      await waitFor(() => expect(screen.getByTestId(`${opened}.connect`)).toHaveTextContent(connect));
+      await waitFor(() => expect(screen.getByTestId(`${opened}.connect`)).toHaveTextContent(/^Log in again$/));
     },
   );
+
+  it.each([
+    { state: 'none', expires: undefined, label: 'Connect subscription', renew: 'false' },
+    { state: 'a valid one', expires: '2999-01-01T00:00:00.000Z', label: 'Connect again', renew: 'false' },
+    { state: 'one that has ended', expires: '2000-01-01T00:00:00.000Z', label: 'Log in again', renew: 'true' },
+  ])('names the login of both providers alike: $state', async ({ expires, label, renew }) => {
+    const t = await programWorld();
+    if (expires !== undefined) {
+      await seed(t, 'claude_subscription', { ...LOGIN_TOKEN, expires_at: expires });
+      await seed(t, 'openai_subscription', { ...PROGRAM_LOGIN, expires_at: expires });
+    }
+    credentialsPage(t);
+    for (const control of ['claude.connect', 'openai-login.connect']) {
+      expect((await screen.findByTestId(control)).textContent).toBe(label);
+      expect(screen.getByTestId(control)).toHaveAttribute('data-renew', renew);
+    }
+  });
 
   it.each([
     { renew: '1', flow: 'claude.flow', opened: 'claude' },
@@ -389,10 +406,12 @@ describe('credentials list', () => {
     'answers a link that asks for a login once, also over failed loads (`?renew=$renew`)',
     async ({ renew, flow, opened }) => {
       const t = await programWorld();
-      t.client.on('PUT /v1/me/credentials/openai_subscription', (body) =>
-        t.hub.put('openai_subscription', body as never),
-      );
       let fail = true;
+      // a save reads the list first, so only the load after it fails
+      t.client.on('PUT /v1/me/credentials/openai_subscription', (body) => {
+        fail = true;
+        return t.hub.put('openai_subscription', body as never);
+      });
       t.client.on('GET /v1/me/credentials', () => {
         if (fail) throw new HubError('unavailable', 503);
         return t.hub.list();
@@ -410,7 +429,6 @@ describe('credentials list', () => {
       fireEvent.click(screen.getByTestId(`${opened}.close`));
       expect(screen.queryByTestId(flow)).toBeNull();
       // a later load of the section fails (after a save) and is tried again: the closed login stays closed
-      fail = true;
       fireEvent.change(screen.getByTestId('openai-subscription.input'), { target: { value: PROGRAM_LOGIN.token } });
       fireEvent.click(screen.getByTestId('openai-subscription.save'));
       await retry();
@@ -799,7 +817,8 @@ const PROGRAM_LOGIN = {
   token: 'test-program-login-not-real-0004',
   refresh_token: 'test-program-refresh-not-real-0005',
   account_id: 'acc-1',
-  expires_at: '2026-12-31T12:00:00.000Z',
+  // never reached: an ended login has another label
+  expires_at: '2999-01-01T00:00:00.000Z',
   kind: 'oauth_login',
 };
 

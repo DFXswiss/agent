@@ -1,7 +1,7 @@
 // U-WEB-credentials (KOR-69, ADR-090): Claude subscriptions in the browser – the list with each record verified and
 // opened (only label, note, address, status, use and the reading leave), the devices that can log one in, the login
 // request of a further subscription, the owner's changes sealed again with the mirror of the use, and removal.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { b64uDecode } from '../../../src/core/encoding/b64u';
 import { fromUtf8 } from '../../../src/core/encoding/bytes';
 import { openRequest } from '../../../src/core/crypto/request';
@@ -182,8 +182,10 @@ describe('loadSubscriptions', () => {
     const parts: string[][] = [];
     const names = (rows: readonly { id: string; name: string | null }[]) => rows.map((row) => row.name ?? row.id);
     const found = await loadSubscriptions(t.context, (rows) => parts.push(names(rows)));
-    // the hub lists C, B, A; the rows read so far stand in the order of the list
-    expect(parts).toEqual([['Third'], [B, 'Third'], [B, 'First', 'Third']]);
+    // one more row with each part, always in the order of the list
+    const order = [B, 'First', 'Third'];
+    expect(parts.map((part) => part.length)).toEqual([1, 2, 3]);
+    for (const part of parts) expect(part).toEqual(order.filter((name) => part.includes(name)));
     expect(found[0]).toMatchObject({
       id: B,
       status: 'unchecked',
@@ -200,10 +202,33 @@ describe('loadSubscriptions', () => {
     hub.rows.delete(A);
     parts.length = 0;
     await loadSubscriptions(t.context, (rows) => parts.push(names(rows)), found);
-    expect(parts).toEqual([
-      [B, 'Renamed'],
-      ['Second', 'Renamed'],
-    ]);
+    expect(parts).toHaveLength(2);
+    expect(parts[0]).toHaveLength(2);
+    expect(parts[1]).toEqual(['Second', 'Renamed']);
+  });
+
+  it('shows the other rows while the read of one record hangs', async () => {
+    const { t, hub } = await world();
+    await hub.add(A, body({ name: 'First' }), { reading: reading(40) });
+    await hub.add(B, body({ name: 'Second' }), { reading: reading(10) });
+    // the hub lists C first: its answer is held
+    await hub.add(C, body({ name: 'Third' }), { reading: reading(70) });
+    let release = () => undefined as void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const send = t.client.request;
+    t.client.request = (async (method: string, target: string, options?: never) => {
+      if (target.endsWith(C)) await held;
+      return send(method, target, options);
+    }) as typeof send;
+    let last: (string | null)[] = [];
+    const read = loadSubscriptions(t.context, (rows) => {
+      last = rows.map((row) => row.name);
+    });
+    await vi.waitFor(() => expect(last).toEqual(['Second', 'First']));
+    release();
+    expect((await read).map((row) => row.name)).toEqual(['Second', 'First', 'Third']);
   });
 
   it('needs the platform log only for a log with a platform device', () => {

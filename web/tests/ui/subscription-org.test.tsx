@@ -80,7 +80,7 @@ describe('the list of the organization', () => {
     await screen.findByTestId('orgmanage.list');
     expect(rows('orgmanage.list')).toEqual([P2, P1, P3, A]);
     // the own ones of both providers, too: the ChatGPT login of the own sessions and a further Claude one
-    expect(rows('submanage.list')).toEqual([MINE, SEAT]);
+    await waitFor(() => expect(rows('submanage.list')).toEqual([MINE, SEAT]));
     expect(within(await card(MINE)).getByTestId('subcard.title')).toHaveTextContent(/^mine@example\.com$/);
     expect(screen.getByRole('list', { name: /^The organization's subscriptions that need/ })).toBeVisible();
     // the only organization is shown at once, without a choice
@@ -211,7 +211,7 @@ describe('the room both lists share on the landing page', () => {
     const section = await screen.findByTestId('orgmanage.overview');
     await waitFor(() => expect(section.querySelectorAll('[data-calm-item]')).toHaveLength(orgRows));
     if (orgRows === 0) expect(screen.queryByTestId('orgmanage.list')).toBeNull();
-    expect(screen.queryByTestId('submanage.overview.show-all') !== null).toBe(moreOwn);
+    await waitFor(() => expect(screen.queryByTestId('submanage.overview.show-all') !== null).toBe(moreOwn));
     const all = screen.queryByTestId('orgmanage.overview.show-all');
     expect(all?.getAttribute('href') ?? null).toBe(moreOrg ? `/subscriptions/manage/all?org=${t.org}` : null);
     if (all !== null) expect(all).toHaveTextContent(`Show all ${org}`);

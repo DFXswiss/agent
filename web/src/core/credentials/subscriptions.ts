@@ -65,7 +65,7 @@ import {
 import { logsIncomplete } from '../store/slices/orgs';
 import type { TasksContext } from '../tasks/pull';
 import { meOrgs } from '../account/session';
-import { need as listedNeed } from '../subscriptions/subscriptions';
+import { inTurn, need as listedNeed, RECORD_READS } from '../subscriptions/subscriptions';
 import type { LoginMode } from './login';
 
 export const KIND = 'claude_subscription';
@@ -392,8 +392,8 @@ async function entryOf(
   };
 }
 
-/** Every own subscription (module comment), most room first. `onPart` gets the rows read so far after each record, with
- *  the ones of `shown` (an earlier read) for the listed records that are still to come; one that cannot be read is a row
+/** Every own subscription (module comment), most room first, the records read side by side (at most `RECORD_READS` at
+ *  once), so one that is slow holds back no other. `onPart` gets the rows read so far after each record, with the ones of `shown` (an earlier read) for the listed records that are still to come; one that cannot be read is a row
  *  of its own (`unchecked` with the code), only a list or keys that cannot be read fail the whole. */
 export async function loadSubscriptions(
   context: RequestsContext,
@@ -415,10 +415,10 @@ export async function loadSubscriptions(
       .map((meta) => known.get(meta.id) ?? null)
       .filter((item) => item !== null)
       .sort(byRoom);
-  for (const meta of listed) {
+  await inTurn(listed, RECORD_READS, async (meta) => {
     known.set(meta.id, await entryOf(context, meta, keys, incomplete));
     onPart(rows());
-  }
+  });
   return rows();
 }
 

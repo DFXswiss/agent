@@ -67,6 +67,9 @@ const cards = (list: string) =>
     row.querySelector<HTMLElement>('[data-testid^="subcard.0190"]')!.dataset.testid!.slice('subcard.'.length),
   );
 const figure = (name: string) => screen.getByTestId(`submanage.overview.figure.${name}`);
+/** Waits until every subscription is read: only then the page names a number of the list. */
+const counted = (count: number) =>
+  waitFor(() => expect(figure('all')).toHaveTextContent(new RegExp(`^(Subscriptions|Abos)${count}$`)));
 const address = (router: Awaited<ReturnType<typeof page>>['router']) =>
   `${router.state.location.pathname}${router.state.location.search}${router.state.location.hash}`;
 
@@ -74,6 +77,7 @@ describe('Manage subscriptions: the landing page', () => {
   it('opens with the figures and the ten subscriptions that need attention first', async () => {
     const { router } = await page('/subscriptions/manage');
     await screen.findByTestId('submanage.list');
+    await counted(12);
     // adding stays first and prominent
     const manager = screen.getByTestId('submanage.manager');
     expect(manager.querySelector('button')).toBe(screen.getByTestId('submanage.add'));
@@ -118,7 +122,7 @@ describe('Manage subscriptions: the landing page', () => {
     expect(all).toHaveTextContent('Show all 12');
     fireEvent.click(all);
     expect(address(router)).toBe('/subscriptions/manage/all');
-    expect(await screen.findByTestId('submanage.all.rows')).toHaveAttribute('data-total', '12');
+    await waitFor(() => expect(screen.getByTestId('submanage.all.rows')).toHaveAttribute('data-total', '12'));
   });
 
   it('shows the note and the mailbox of a subscription as a detail, and no "show all" for a short list', async () => {
@@ -139,6 +143,7 @@ describe('Manage subscriptions: the landing page', () => {
       );
     });
     const card = await screen.findByTestId(`subcard.${id(0)}`);
+    await counted(1);
     expect(card).toHaveTextContent('team@example.com');
     expect(card).not.toHaveTextContent('the review seat');
     fireEvent.click(within(card).getByTestId('subcard.details.toggle'));
@@ -168,6 +173,7 @@ describe('Manage subscriptions: the landing page', () => {
     const { SubscriptionLoginsSection } = await import('../../src/ui/settings/sections/subscription-logins');
     mount(t, [{ path: '/s', element: <SubscriptionLoginsSection /> }], '/s', 'de');
     const own = await screen.findByTestId(`subcard.${id(0)}`);
+    await counted(2);
     // the card's title is the subscription's address, the use of the own sessions its second line (ADR-1892 §6b)
     expect(within(own).getByTestId('subcard.title')).toHaveTextContent(/^team@example\.com$/);
     expect(within(own).getByTestId('subcard.detail')).toHaveTextContent(/^eigene Sessions$/);
@@ -232,7 +238,7 @@ describe.each([
   ])('is a counted row with its provider: $state', async ({ refused, state, link, to }) => {
     await page('/subscriptions/manage', ownSessions(provider, refused));
     const own = within(await screen.findByTestId(`subcard.${id(0)}`));
-    expect(figure('all')).toHaveTextContent(/^Subscriptions2$/);
+    await counted(2);
     expect(figure('login_needed')).toHaveTextContent(refused ? /1$/ : /0$/);
     expect(figure('logged_in')).toHaveTextContent(refused ? /1$/ : /2$/);
     expect(own.getByTestId('subcard.title')).toHaveTextContent(/^own@example\.com$/);
@@ -314,7 +320,8 @@ describe.each([
 describe('Manage subscriptions: the full list', () => {
   it('lists every subscription with search, order and filters in its address', async () => {
     const { router } = await page('/subscriptions/manage/all');
-    await waitFor(() => expect(screen.getByTestId('submanage.all.rows')).toHaveAttribute('data-total', '12'));
+    await waitFor(() => expect(screen.getByTestId('submanage.all.count')).toHaveTextContent(/^12 entries$/));
+    expect(screen.getByTestId('submanage.all.rows')).toHaveAttribute('data-total', '12');
     expect(screen.getByRole('main')).toHaveAttribute('data-calm-page', 'full-list');
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Manage all subscriptions');
     const back = screen.getByTestId('submanage.all.back');
@@ -400,17 +407,37 @@ describe('Manage subscriptions: the full list', () => {
     expect(screen.getByTestId('submanage.all.count')).toHaveTextContent(/^0 entries$/);
   });
 
-  it('keeps a record that cannot be read to its own row', async () => {
-    await page('/subscriptions/manage/all', async (hub) => {
+  it.each([
+    { path: '/subscriptions/manage', all: false },
+    { path: '/subscriptions/manage/all', all: true },
+  ])('keeps a record that cannot be read to its own row, with a way to try again ($path)', async ({ path, all }) => {
+    const { hub } = await page(path, async (hub) => {
       await hub.add(id(0), body({ name: 'Read' }));
       await hub.add(id(1), body({ name: 'Unread' }));
       hub.failGet.set(id(1), new HubError('unavailable', 503));
     });
-    await waitFor(() => expect(screen.getByTestId('submanage.all.count')).toHaveTextContent(/^2 entries$/));
+    // the row counts: only its record is missing
+    const two = () =>
+      all
+        ? expect(screen.getByTestId('submanage.all.count')).toHaveTextContent(/^2 entries$/)
+        : expect(figure('all')).toHaveTextContent(/^Subscriptions2$/);
+    await waitFor(two);
     const card = within(screen.getByTestId(`subcard.${id(1)}`));
     expect(card.getByTestId('subcard.state')).toHaveTextContent('Not checked yet');
     expect(card.queryByTestId('subcard.actions')).toBeNull();
     expect(within(screen.getByTestId(`subcard.${id(0)}`)).getByTestId('subcard.actions')).toBeVisible();
+    const failed = await screen.findByTestId('submanage.failed');
+    expect(failed).toHaveTextContent('Not all subscriptions could be loaded');
+    expect(failed).toHaveAttribute('data-code', 'unavailable');
+    hub.failGet.clear();
+    fireEvent.click(screen.getByTestId('submanage.retry'));
+    await waitFor(() =>
+      expect(within(screen.getByTestId(`subcard.${id(1)}`)).getByTestId('subcard.state')).toHaveTextContent(
+        /^Logged in$/,
+      ),
+    );
+    expect(screen.queryByTestId('submanage.failed')).toBeNull();
+    two();
   });
 
   it('opens through its lazy route', async () => {

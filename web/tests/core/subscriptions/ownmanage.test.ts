@@ -7,7 +7,7 @@ import { HubError } from '../../../src/core/net/signedFetch';
 import { setConfig } from '../../../src/core/store/slices/config';
 import { blockOrg } from '../../../src/core/store/slices/orgs';
 import { programOf } from '../../../src/core/subscriptions/orgmanage';
-import { loadOwnManaged, type OwnManaged } from '../../../src/core/subscriptions/ownmanage';
+import { loadOwnManaged, type OwnManaged, unreadCode } from '../../../src/core/subscriptions/ownmanage';
 import { A, B, body, reading, world } from '../credentials/sub-hub';
 import { seed } from '../credentials/world';
 import { actor, TS } from '../log/world';
@@ -252,10 +252,13 @@ describe('the state of the own ChatGPT login', () => {
 
   it('is "not checked yet", never "logged in", when the summary fails; its record still names it', async () => {
     const { t, load } = await own(LOGIN);
+    expect(unreadCode(await loadOwnManaged(t.context))).toBeNull();
     t.client.on(SUMMARY, unavailable);
     expect(await load()).toMatchObject([
       { status: 'unchecked', code: 'unavailable', name: null, email: 'own@example.com', reading: null },
     ]);
+    // the page offers to read it again
+    expect(unreadCode(await loadOwnManaged(t.context))).toBe('unavailable');
   });
 
   it('is "not verifiable" with the code of the record, named by its ID or its kind', async () => {
@@ -273,5 +276,7 @@ describe('the state of the own ChatGPT login', () => {
     expect(await load()).toMatchObject([{ status: 'unverifiable', code: 'author_not_writer' }]);
     blockOrg(t.store, t.org, { code: 'log_fork', stored: null, served: null, lh: null });
     expect(await load()).toMatchObject([{ status: 'unchecked', code: 'author_not_writer' }]);
+    // it was read: a second read does not bring the log
+    expect(unreadCode(await loadOwnManaged(t.context))).toBeNull();
   });
 });

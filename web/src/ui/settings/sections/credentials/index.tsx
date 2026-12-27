@@ -26,6 +26,7 @@ import { ApiKey } from './ApiKey';
 import { CredentialList } from './CredentialList';
 import { BUTTON, PRIMARY } from './DevicePicker';
 import { LoginFlow } from './LoginFlow';
+import { loginLabel, loginState } from './loginState';
 import { Mailbox } from './Mailbox';
 import { ModelAccess } from './ModelAccess';
 import { OrgKasLogins } from './OrgKas';
@@ -121,18 +122,8 @@ export function CredentialsSection() {
     );
   if (entries === null) return <p data-testid="credentials.loading">{t('credentials.loading')}</p>;
   const stored = (kind: string) => entries.some((entry) => entry.kind === kind && entry.status === 'verified');
-  // a stored subscription token that has ended: the one control of the login reads "Log in again", the list names why
-  const ended = entries.some(
-    (entry) =>
-      entry.summary?.kind === 'claude_subscription' &&
-      entry.summary.expiresAt !== null &&
-      Date.parse(entry.summary.expiresAt) <= now,
-  );
-  const connectLabel = ended
-    ? t('credentials.claude.renew')
-    : stored('claude_subscription')
-      ? t('credentials.claude.reconnect')
-      : t('credentials.claude.connect');
+  // the login of either provider: one that has ended reads "Log in again" on its one control (`loginLabel`)
+  const login = loginState(entries, 'claude_subscription', now);
   return (
     <div className="flex flex-col gap-6" data-testid="credentials.section">
       {refreshError !== null && (
@@ -169,9 +160,9 @@ export function CredentialsSection() {
               setLogging(true);
             }}
             data-testid="claude.connect"
-            data-renew={ended}
+            data-renew={login.ended}
           >
-            {connectLabel}
+            {t(loginLabel(login))}
           </button>
         )}
         {logging && <LoginFlow automatic={stored('mailbox')} onDone={done} onClose={() => setLogging(false)} />}
@@ -182,7 +173,12 @@ export function CredentialsSection() {
         // the first program's (the owner decision of 2026-12-14, ADR-1027)
         <>
           <ApiKey kind="openai_api_key" stored={stored('openai_api_key')} onSaved={load} />
-          <ProgramSubscription stored={stored('openai_subscription')} onSaved={load} asked={asked} onAsked={answered} />
+          <ProgramSubscription
+            {...loginState(entries, 'openai_subscription', now)}
+            onSaved={load}
+            asked={asked}
+            onAsked={answered}
+          />
         </>
       )}
       {multiAgent && <ModelAccess />}
