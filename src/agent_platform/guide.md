@@ -2733,6 +2733,11 @@ user opens it, approves and gives you the code, which you send with `claude logi
 A new subscription is only
 measured until your user switches it on with `subscriptions use` (organizations by ID; `--pool` for the shared
 pool of DFX); nobody else's session uses it otherwise.
+Every list shows a subscription with its address and its reading from the first moment on: the device reads it right
+after the login, and it appears in the lists with that reading, seconds after `add` or `login` ended.
+A measurement that failed shows `failure` instead of the figures, with its `cause`, the time `at` and a `text`.
+The device also stores the address, sealed for the members; `subscriptions addresses` is needed only for an
+organization whose own devices keep the platform out.
 `subscriptions list` also lists, under `shared`, the
 subscriptions of other owners your user's sessions may use, grouped by organization (`org_id`, `org`) with the
 operator's pool last; one another member shared with an organization names its owner (`owner_id`, `owner`: the
@@ -3039,7 +3044,7 @@ The answer has `totals` (`tokens`, `spread_tokens`, `tasks`, `people`), `api` an
 `tiers` lists per tier its subscriptions, active days, the monthly price in force at the end of the period and its cost; `unassigned` counts the subscriptions without a tier, left out of the cost.
 A subscription whose tier had no price at any time it was active is left out of the cost too (`tiers_without_price`); a price cleared within the period still counts for the days before.
 Then come `series`, `tasks`, `people` (each with the `name` of the member list), `models`, `limits` (the caps the lists were cut at) and `assumptions` (codes of what the figures assume or leave out).
-`subscriptions` (each counted subscription with its `label`, tier, cost, `owner_id` with the member's `owner_name`, null when the owner is no active member, and `pool`) is in the answer of an admin only.
+`subscriptions` (each counted subscription with its address as `title`, tier, cost, `owner_id` with the member's `owner_name`, null when the owner is no active member, and `pool`) is in the answer of an admin only.
 A subscription counts when the rule of the shared subscriptions releases it for the organization (a further record whose use names the organization while its owner is an active member of it, or one the operator's pool reaches the organization through), or when it served one of the organization's sessions in the period (`counted_by` `use`, `served` or `both`).
 A use that names the organization while its owner is no active member of it adds nothing: such a record counts only for a period in which it served one of the organization's sessions, and only then can an admin give it a tier.
 A subscription a member may only look at (not released for the organization, never serving one of its sessions) is not counted (`view_only_not_counted`).

@@ -100,7 +100,7 @@ from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from typing import Any
 
-from agent_platform import relay, subaddresses, subscriptions
+from agent_platform import relay, subaddresses, subscriptions, subsummary
 from agent_platform.account import Account, unverified
 from agent_platform.batch import make_wrap
 from agent_platform.commands import Context, Tree
@@ -539,6 +539,8 @@ def org_list(account: Account, args: Any, _context: Context) -> dict[str, Any]:
         if isinstance(item, dict)
     }
     keys = account.org_cred_keys(org)
+    stored = subaddresses.stored_entries(answer, "addresses")
+    opener = subaddresses.Opener(account)
     shown = []
     for row in rows:
         record_id = str(row.get("id"))
@@ -547,6 +549,7 @@ def org_list(account: Account, args: Any, _context: Context) -> dict[str, Any]:
             "version": row.get("version"),
             "state": row.get("state"),
             "need": row.get("need"),
+            "failure": subsummary.failure_of(row.get("failure")),
         }
         try:
             if record_id not in sealed:
@@ -562,6 +565,8 @@ def org_list(account: Account, args: Any, _context: Context) -> dict[str, Any]:
         # the one name of the row, as the page's list of the organization names it (`recordTitle` of the web); one
         # removed since the list was read is no longer there
         gone = entry.get("unverifiable") == "not_found"
+        if not gone:
+            subaddresses.fill(opener, entry, stored)
         entry.update(subaddresses.missing("gone", record_id) if gone else subaddresses.own_title(entry))
         shown.append(entry)
     # the organization's KAS login (ADR-418 as amended on 2026-12-23), listed among the same primary records as its
@@ -620,12 +625,15 @@ def _program_list(account: Account, org: str, answer: dict[str, Any], keys: dict
     readers = cred_readers([log.state], org, excluded(account, log))
     program = []
     accounts: list[tuple[str, Login]] = []
+    stored = subaddresses.stored_entries(answer, "addresses")
+    opener = subaddresses.Opener(account)
     for item in rows:
         record, header = item.get("record"), _header(item)
         # a record without an ID is named by the placeholder of an unknown one in its sentence
         record_id = str(header["id"]) if isinstance(header.get("id"), str) else "unknown"
         entry: dict[str, Any] = {"kind": item.get("kind"), "id": header.get("id"), "version": header.get("version")}
         entry.update({name: item[name] for name in ("primary", "state", "need") if name in item})
+        entry["failure"] = subsummary.failure_of(item.get("failure"))
         try:
             owned = (header.get("owner"), header.get("kind")) == (org, PROGRAM_KIND)
             if not owned or not isinstance(header.get("id"), str):
@@ -645,6 +653,8 @@ def _program_list(account: Account, org: str, answer: dict[str, Any], keys: dict
                 entry.update(same_account_as=same[0], **subaddresses.fallback_field(_decided_by(ours, same[1])))
             accounts.append((record_id, ours))
             entry["status"] = "logged_in" if isinstance(token, str) and token else "not_logged_in"
+            if email is None:
+                email = subaddresses.stored_address(opener, stored.get(record_id))
             entry.update(subaddresses.program_title((record_id, email, ours[2]), record_id))
         program.append(entry)
     return program

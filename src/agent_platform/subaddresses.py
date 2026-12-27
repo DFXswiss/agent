@@ -5,7 +5,8 @@ section 6c as amended; the web's twins are `web/src/core/subscriptions/addresses
 
 Every subscription is named by its e-mail address, never by its owner's member name and never by a placeholder:
 
-- an own record by the address its opened record names (`subscriptions list` opens it);
+- an own record by the address its opened record names (`subscriptions list` opens it), else by the one stored for it
+  (`stored_address`);
 - a login of the second program by the address its access token names (`token_address`), or, where it names none, the
   one its record keeps (`program_address`), read from the opened record, never from an address stored for the members;
 - a subscription of another owner - an organization's, a person's share, one of the operator's pool - by the address
@@ -28,12 +29,14 @@ caller's own records (`own_addresses` of `GET /v1/me/subscriptions`), opened wit
 of the organization's records (`addresses` and `records` of `GET /v1/orgs/{org}/subscriptions?records=sealed`), opened
 with the organization's credential key, for an admin. Each address is sealed with the member key of the organization's
 current epoch and written with `PUT /v1/subscriptions/{id}/addresses`, in requests of at most `MAX_WRITE` addresses:
-the one way existing records get their addresses once, beside the page.
+beside the page the way of an organization whose own devices keep the platform out; everywhere else the device that
+measures a subscription stores its address by itself (ADR-1892 section 6c).
 Each write names the version in the signed header of the record the command opened and that record's signature
 (`sig`; never the `version` of the entry beside it, which the hub reads in another statement); a version a login
 replaced meanwhile, or the same version of a record deleted and created again under the same ID, is refused
 (`409 version_conflict`) and named `stale`, so the next run reads the record again.
-A verified record whose body passes its contract and names no address ends its stored addresses (`sealed` null); a
+A verified record whose body passes its contract and names no address keeps the stored one that opens (the measuring
+device asked the provider for it) and ends one that does not (`sealed` null); a
 record that does not verify or open, or whose signed kind or body does not pass, is never written.
 A refused record is named in `skipped` with its reason and next step (`STEPS`) and never stops the others; so is an
 organization whose log cannot be read or verified (`no_log`), whose epoch is never guessed.
@@ -60,35 +63,31 @@ PROGRAM_KIND = "openai_subscription"
 HUB_MISSING = ("admins", "owner", "admins_login", "owner_login", "outside", "absent")
 """The reasons the hub names for a row without an address (`agent_hub.subscriptions.addresses.MISSING`)."""
 
+STORING = "the platform stores it with the next measurement"
 MISSING = {
     "admins": (
-        "Address not stored yet (subscription {id}) - an admin of the organization runs `" + COMMAND + " --org {org}`"
-        " or opens “My subscriptions”, which stores it for every member."
+        "Address not stored yet (subscription {id}) - " + STORING + "; an organization with devices of its own keeps"
+        " the platform out, there an admin runs `" + COMMAND + " --org {org}` or opens “My subscriptions”."
     ),
     "owner": (
-        "Address not stored yet (subscription {id}) - the person who owns the subscription runs `" + COMMAND + "` or"
-        " opens “My subscriptions”, which stores it for the members."
+        "Address not stored yet (subscription {id}) - " + STORING + "; an organization with devices of its own keeps"
+        " the platform out, there the subscription's owner runs `" + COMMAND + "` or opens “My subscriptions”."
     ),
     "admins_login": (
-        "Address cleared by a login with a new account (subscription {id}) - an admin of the organization runs `"
-        + COMMAND
-        + " --org {org}` or opens “My subscriptions”, which stores the new one for every member."
+        "New account logged in (subscription {id}) - " + STORING + "; an organization with devices of its own keeps the"
+        " platform out, there an admin runs `" + COMMAND + " --org {org}` or opens “My subscriptions”."
     ),
     "owner_login": (
-        "Address cleared by a login with a new account (subscription {id}) - the person who owns the subscription runs"
-        " `" + COMMAND + "` or opens “My subscriptions”, which stores the new one for the members."
+        "New account logged in (subscription {id}) - " + STORING + "; an organization with devices of its own keeps the"
+        " platform out, there the subscription's owner runs `" + COMMAND + "` or opens “My subscriptions”."
     ),
     "outside": (
-        "Address not stored (pool subscription {id}) - only the platform operator who owns this subscription can store"
-        " it, and that operator is no member of this organization; an admin of this organization asks the platform's"
-        " support, naming the subscription's ID, to add that operator as a member, whose next `"
-        + COMMAND
-        + "` or visit to “My subscriptions” stores it."
+        "Address not stored yet (pool subscription {id}) - " + STORING + "; an organization with devices of its own"
+        " keeps the platform out, there the platform operator who owns it must be a member and run `" + COMMAND + "`."
     ),
     "absent": (
-        "No address (subscription {id}) - its login names no e-mail address, for example a setup token; its owner logs"
-        " it in again with the account's login, then runs `" + COMMAND + "` or opens “My subscriptions”, which stores"
-        " the account's address."
+        "No address (subscription {id}) - neither its login nor the provider names one, for example for a setup token;"
+        " its owner logs it in again with the account's login."
     ),
     "unopened": (
         "Address cannot be opened (subscription {id}) - run the command again; if it stays, whoever stores it (an admin"
@@ -110,7 +109,8 @@ MISSING = {
     ),
     "gone": "Subscription {id} is no longer in your list - it was removed or is no longer shared with you.",
 }
-"""The sentence of each reason no address can be shown (the web's `subscriptions.address.missing.*`, English), with
+"""`STORING`: the measuring device stores the addresses itself (ADR-1892 section 6c).
+The sentence of each reason no address can be shown (the web's `subscriptions.address.missing.*`, English), with
 the tool's command beside the page's step."""
 
 
@@ -223,6 +223,35 @@ def named(opener: Opener, record_id: str, address: object, owner: str | None = N
     if email is False or not is_address(email):
         return missing("unopened", record_id, org=owner)
     return {"title": email, "email": email}
+
+
+def stored_entries(answer: dict[str, Any], name: str) -> dict[str, dict[str, Any]]:
+    """The address entries of an answer (`_entries`) by their record's ID."""
+    return {str(entry["id"]): entry for entry in _entries(answer, name)}
+
+
+def stored_address(opener: Opener, entry: dict[str, Any] | None) -> str | None:
+    """The address the hub stores sealed for a record of the reader (`entry` of `own_addresses` or `addresses`): the
+    first one that opens. It names a record that carries no address itself - a setup token, whose account's address the
+    measuring device asked the provider for (ADR-1892 section 6c) -; a login with a new account ends it at the hub."""
+    for sealed in [] if entry is None else entry["sealed"]:
+        parsed = hub_address({"sealed": sealed, "missing": None})
+        if parsed is None or parsed[0] is None:
+            continue
+        email = opener.open(str(entry["id"]) if entry else "", parsed[0])
+        if isinstance(email, str) and is_address(email):
+            return email
+    return None
+
+
+def fill(opener: Opener, entry: dict[str, Any], stored: dict[str, dict[str, Any]]) -> None:
+    """Gives an opened record without an address the one stored for it (`stored_address`); a record that does not verify
+    or open is never named by it."""
+    if "unverifiable" in entry or entry.get("status") == "unverifiable" or is_address(entry.get("email")):
+        return
+    email = stored_address(opener, stored.get(str(entry.get("id"))))
+    if email is not None:
+        entry["email"] = email
 
 
 def own_title(entry: dict[str, Any]) -> dict[str, Any]:
@@ -549,6 +578,8 @@ def store(account: Any, args: Any, _context: Any) -> dict[str, Any]:
                 skipped.append(_skip(record_id, "unreadable"))
             continue
         version, sig, email, _fallback = emails[record_id]
+        # a record that names no address keeps the one the measuring device stored for it
+        email = email or stored_address(opener, entry)
         orgs = _targets(opener, entry, email)
         if not orgs:
             continue

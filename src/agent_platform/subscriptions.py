@@ -19,7 +19,9 @@ measure only). The token is created on the device and never printed here.
   `unverifiable` with its code), `use`, `login` (the kind: `oauth_login`, `setup_token`, `login_token`),
   `expires_at` of the access token, `plan` (`type`, `tier`) when the login reported it, for the primary record its
   own sealed name as `record_name` when it has one (`name` stays `own sessions`), the last reading
-  (`week_percent`, `week_resets_at`, `window_percent`, `window_resets_at`, `measured_at`, `device_id`) and, for a
+  (`week_percent`, `week_resets_at`, `window_percent`, `window_resets_at`, `measured_at`, `device_id`; one whose
+  measurement failed: `measured_at` null and `failure` `{cause, at, text}` - the hub lists a subscription only with a
+  reading or its failure, ADR-1892 section 6d) and, for a
   further subscription that is not logged in or needs a login or a check, `next` with the command that logs it in.
   `summary`: the line of every category of the page "My subscriptions" as the hub computes it (number of
   subscriptions, "usable now: x of y", "net x% free", the next release; `agent_platform.subsummary`) - every figure of
@@ -32,11 +34,11 @@ measure only). The token is created on the device and never printed here.
   user's sessions may use (the operator's pool, an organization's share; the hub's `shared`, none from an older hub),
   grouped by the organization it is usable through (ADR-754, `shared_org`: the first organization its use names; the
   groups `{org_id, org, subscriptions}` ordered by organization ID with the organization's verified name, then the
-  operator's pool with `org_id` and `org` null), each subscription once and most room first - `label` (`shared-` and
-  the last eight characters of its ID), `owner_id` and `owner` (an organization share: its owner's ID and the member
-  name the organization's verified names give, `Account.names`; null while the organization names the owner nowhere
-  or its names cannot be read, which leaves the rest of the list as it is;
-  the pool: both null; never an address or the subscription's own name), `use` (`pool`, the user's organizations it
+  operator's pool with `org_id` and `org` null), each subscription once and most room first - `title` and `email` (its
+  address, opened with the organization's member key), `owner_id` and `owner` (an organization share: its owner's ID
+  and the member name the organization's verified names give, `Account.names`; null while the organization names the
+  owner nowhere or its names cannot be read, which leaves the rest of the list as it is;
+  the pool: both null; never the subscription's own name), `use` (`pool`, the user's organizations it
   is shared with), the
   last reading as above without the measuring device, `state`, `mine` (per running window, `five_hour` and `week`, the
   user's requests, tokens, sessions, `token_share` and `estimated_percent`) and `tasks` (the user's tasks with their
@@ -111,8 +113,8 @@ measure only). The token is created on the device and never printed here.
   `people_total` their figures together; with `--session` or `--task` they are built from the subscriptions and
   people the filter keeps (a person counts only the subscriptions the person is kept on).
 - `session_served` (ADR-103 section 5, for `session show` and `task usage`): the subscriptions that served a session,
-  each named as the user may read it (`OwnNames`: an own record as `list` names it; `foreign_label`: another owner's
-  further one by its `label`, without `owner_id`, ADR-703, another person's primary one by `owner_id`),
+  each named as the user may read it (`OwnNames`: an own record as `list` names it; `foreign`: another owner's
+  further one by its address, without `owner_id`, ADR-703, another person's primary one with `owner_id`),
   `now` the one in use now or `none` beside the session's `access`, and `unattributed_tokens`.
 
 Side by side, with an own mailbox and registration (KOR-73, ADR-100; rule E-33), only with a device that announced
@@ -435,11 +437,16 @@ def _shared_meta(item: object) -> dict[str, Any]:
     return item
 
 
-def listing(account: Account) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+def listing(
+    account: Account, stored: dict[str, dict[str, Any]] | None = None
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """`GET /v1/me/subscriptions`: the own records and `shared` - every subscription of other owners the user's sessions
     may use (ADR-703, ADR-788; none from an older hub, whose `shared_truncated` is not read); `response_invalid` when
-    malformed."""
+    malformed. `stored` receives the address entries of the own records by their ID (`own_addresses`), for a record
+    that names no address itself."""
     answer = account.call("GET", "/v1/me/subscriptions")
+    if stored is not None:
+        stored.update(subaddresses.stored_entries(answer, "own_addresses"))
     shared = answer.get("shared", [])
     if not isinstance(shared, list):
         raise unverified("response_invalid")
@@ -588,7 +595,8 @@ def _reading(meta: dict[str, Any]) -> dict[str, Any]:
     """The last reading as the overview of KOR-68 shows it: the weekly and the five-hour window."""
     reading = meta.get("reading")
     if not isinstance(reading, dict):
-        return {"measured_at": None}
+        # listed without a reading: its measurement failed, with the cause (ADR-1892 section 6d)
+        return {"measured_at": None, "failure": subsummary.failure_of(meta.get("failure"))}
     windows = {
         item.get("window"): item
         for item in reading.get("windows") or []
@@ -687,7 +695,6 @@ def _shared_entry(item: dict[str, Any], opener: subaddresses.Opener | None) -> d
     )
     return {
         "id": item["id"],
-        "label": subsummary.shared_label(item["id"]),
         **title,
         "owner_id": owner,
         "use": item["via"],
@@ -769,12 +776,15 @@ def overview(
     `subsummary` for `summary` and `history`, `OwnNames`, `kas_mailbox`); `addresses` receives the hub's `address` of
     each shared row (`_shared_groups`); `versions` the version of the verified header and the signature of every
     own record that opened with a body `contract_body` admits (`subaddresses.store` names both in each write)."""
-    found, shared = listing(account)
+    stored: dict[str, dict[str, Any]] = {}
+    found, shared = listing(account, stored)
     keys = account.cred_keys() if found else {}
+    opener = subaddresses.Opener(account)
     resigner = Resigner(account)  # reads the logs only for a record a former author wrote
     entries = [entry for meta in found if (entry := _entry(account, meta, keys, resigner, versions)) is not None]
     for entry in entries:
         # the one name of a subscription (owner order of 2026-12-23): its address, else why there is none
+        subaddresses.fill(opener, entry, stored)
         entry.update(subaddresses.own_title(entry))
     return {
         "subscriptions": sorted(entries, key=_most_room),
@@ -1626,15 +1636,14 @@ def _list(account: Account, _args: Any, _context: Context) -> dict[str, Any]:
 # --- who used how much (ADR-103) ---
 
 
-def foreign_label(shown: dict[str, Any]) -> dict[str, Any]:
+def foreign(shown: dict[str, Any]) -> dict[str, Any]:
     """`shown` of another owner's record (`subscription_id`, `owner_id`, `primary`): a further one - the user's sessions
-    may use it only as one of `shared`, also when `list` does not hold it (no longer shared) - is
-    named by its `label` as `list` names those, never by its owner (no `owner_id`, ADR-703); another person's primary
-    record keeps its `owner_id` (ADR-103 section 3)."""
+    may use it only as one of `shared`, also when `list` does not hold it (no longer shared) - never names its owner (no
+    `owner_id`, ADR-703; its `title` is its address); another person's primary record keeps its `owner_id` (ADR-103
+    section 3)."""
     if shown["primary"]:
         return shown
-    kept = {key: value for key, value in shown.items() if key != "owner_id"}
-    return {**kept, "label": subsummary.shared_label(shown["subscription_id"])}
+    return {key: value for key, value in shown.items() if key != "owner_id"}
 
 
 class OwnNames:
@@ -1691,7 +1700,7 @@ class OwnNames:
         its `title` (owner order of 2026-12-23: its address, else why there is none with its ID and repair,
         `agent_platform.subaddresses`): an own record's name as `list` shows it (one that does not verify with its
         `status` and `code`), the own login of the second program by its token's address, another owner's record by the
-        address the hub returns with the entry (else with its row of the list; `foreign_label`), never by its owner's
+        address the hub returns with the entry (else with its row of the list; `foreign`), never by its owner's
         name."""
         own = entry["owner_id"] == self.account.user_id
         found = self.get(entry["subscription_id"]) if own else {}
@@ -1713,12 +1722,12 @@ class OwnNames:
             return {**shown, **(self.own_program(record_id) or subaddresses.missing("gone", record_id))}
         if "address" not in entry:
             # an answer without the address of its rows (`subscriptions usage`): the row of the list names it
-            return {**foreign_label(shown), **self.title(str(entry["subscription_id"]))}
+            return {**foreign(shown), **self.title(str(entry["subscription_id"]))}
         owner = entry.get("owner_id")
         title = subaddresses.named(
             self.opener, str(entry["subscription_id"]), entry["address"], owner if isinstance(owner, str) else None
         )
-        return {**foreign_label(shown), **title}
+        return {**foreign(shown), **title}
 
 
 TITLE_DETAIL = "{title} ({detail})"
@@ -1818,7 +1827,7 @@ DECISION_TEXTS = {
         "Runs on {name} \N{EN DASH} {free}. Another subscription it may use had more free quota; the sessions started"
         " on that one since its reading were counted against it."
     ),
-    "decision.chosen.unread": "Runs on {name} \N{EN DASH} its quota has not been read yet.",
+    "decision.chosen.unread": "Runs on {name} \N{EN DASH} no figure of its quota.",
     "decision.chosen.waits.used_up": "The subscription it waits on, {name}, is used up.",
     "decision.chosen.waits.refuses_model": "The subscription it waits on, {name}, does not cover its model right now.",
     "decision.chosen.waits.other": "The subscription it waits on, {name}, cannot be used right now.",
@@ -1905,14 +1914,13 @@ def _decision_valid(found: dict[str, Any]) -> bool:
 
 
 def _candidate(item: dict[str, Any], names: OwnNames) -> dict[str, Any]:
-    """A subscription of a decision as the tool shows it, named as `list` names it: an own record by its `name`,
-    another owner's by its `label` (`shared-` and the last eight characters of its ID), a token file by its label and
-    one the hub sent without a name by none; its figure as `subscriptions summary` writes it (`net_free`, with
-    `net_free_percent` the hub's number). `address_fallback` stands beside the title when that is the stored address
-    of an undecodable token (`subaddresses.address_fallback`)."""
+    """A subscription of a decision as the tool shows it, named as `list` names it: every record by its
+    address (`title`), an own one also by its `name`, a token file by its `label` and one the hub sent without a name by
+    none; its figure as `subscriptions summary` writes it (`net_free`, with `net_free_percent` the hub's number).
+    `address_fallback` stands beside the title when that is the stored address of an undecodable token
+    (`subaddresses.address_fallback`)."""
     record, free = item.get("subscription_id"), item.get("free_percent")
     own = {} if record is None else names.get(record)
-    label = item.get("label") if record is None else subsummary.shared_label(record)
     # the one name of a subscription (owner order of 2026-12-23): its address, else why there is none
     naming: dict[str, Any] = {} if record is None else names.title(str(record))
     return {
@@ -1922,7 +1930,7 @@ def _candidate(item: dict[str, Any], names: OwnNames) -> dict[str, Any]:
         # an own record's address (null: none) and what the page shows for it (`email_text`): it or nothing
         "email": own.get("email") if email_text(own) is not None else None,
         "email_text": email_text(own),
-        "label": None if own else label,
+        "label": item.get("label") if record is None else None,
         "title": naming.get("title"),
         **subaddresses.fallback_field(naming.get("address_fallback")),
         "net_free": None if free is None else subsummary.percent(free),
@@ -1937,7 +1945,7 @@ def _said(key: str, **values: str) -> str:
 def access_text(found: dict[str, Any], chosen: dict[str, Any] | None) -> str:
     """The sentence of the ordered access, branch for branch as the session's page says it (`accessText` of
     `SessionAccess.tsx`). A session that waits does not run on the subscription its order names: the sentence says
-    why it waits on it (`WAITS_ON`). One without a reading says that its quota has not been read yet. When the
+    why it waits on it (`WAITS_ON`). One decided without a figure says so. When the
     starts in flight decided (`in_flight`, the hub's statement), the sentence says that another subscription had more
     free quota and why the chosen one ranked before it; else "the most" when the hub says so (`most_free`), else
     that the session keeps its subscription. Without a chosen subscription the sentence is the one of the access
@@ -2135,7 +2143,7 @@ def usage_overview(
         # every subscription by its address (owner order of 2026-12-23): an own one as `list`, one of another owner
         # by the address sealed for the members, never by its owner (`OwnNames.named`)
         title = subsummary.naming_of(names.named(entry))
-        found.append({**(row if entry["own"] else foreign_label(row)), **title})
+        found.append({**(row if entry["own"] else foreign(row)), **title})
     # per person across subscriptions, the most consumed first (the owner's decision of 2026-12-11), as the hub sends it
     overall = [
         {**person, "name": people_names.get(person["user_id"]), "you": person["user_id"] == account.user_id}

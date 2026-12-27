@@ -47,8 +47,7 @@ tool's.
 - A subscription of another owner the user's sessions may use (ADR-703; the hub's source `shared`) counts in "DFX
   Workspace" as on the page: it is named by its address as `subscriptions list` names it (the address the hub returns
   with its row, opened with the organization's member key, `agent_platform.subaddresses`), else by why there is none
-  with its ID, beside its label (`shared_label`: `shared-` and the last eight characters of its ID), never by its
-  owner, and marked `shared`; every one counts (the hub cuts none, ADR-788 section 2 l).
+  with its ID, never by its owner, and marked `shared`; every one counts (the hub cuts none, ADR-788 section 2 l).
 - `summary_lines(account, entries)`: the lines of `subscriptions summary` for `subscriptions list`: the line of every
   category and the line "Action needed".
 - ADR-1148: while the hub names it, `subscriptions summary` also gives `urgency_holds` - the thresholds of the urgency
@@ -232,10 +231,30 @@ def _variant(answer: dict[str, Any], fable: bool) -> dict[str, Any]:
     return found
 
 
-def shared_label(record_id: str) -> str:
-    """The label of another owner's subscription (ADR-703): `shared-` and the last eight characters of its record ID,
-    the random part of the UUIDv7 - no owner, no name, no address."""
-    return f"shared-{record_id[-8:]}"
+FAILURE_TEXTS = {
+    "rate_limited": "Measurement failed: the provider refuses further requests for now (429); the next round reads it.",
+    "unreachable": "Measurement failed: the provider did not answer; the next round reads it.",
+    "provider_error": "Measurement failed: the provider answered with an error; the next round reads it.",
+    "invalid_answer": "Measurement failed: the provider's answer could not be read.",
+    "no_windows": "Measurement failed: the provider named no quota for this subscription.",
+    "unopened": "Measurement failed: the measuring device cannot open this subscription.",
+    "no_login": "Measurement failed: the subscription holds no login; log it in.",
+    "no_device": "Measurement failed: no device reported a reading.",
+}
+"""Why a subscription has no reading, by the hub's cause (ADR-1892 section 6d; the page's `subscriptions.failure.*`)."""
+FAILURE_OTHER = "Measurement failed."
+
+
+def failure_of(found: object) -> dict[str, Any] | None:
+    """The hub's `failure` of a row as the tool shows it, `{cause, at, text}`; None for a row with a reading or from an
+    older hub, `response_invalid` when malformed."""
+    if found is None:
+        return None
+    cause = found.get("cause") if isinstance(found, dict) else None
+    at = found.get("at") if isinstance(found, dict) else None
+    if not isinstance(cause, str) or not (at is None or isinstance(at, str)):
+        raise unverified("response_invalid")
+    return {"cause": cause, "at": at, "text": FAILURE_TEXTS.get(cause, FAILURE_OTHER)}
 
 
 def _named(entries: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
@@ -347,6 +366,8 @@ def _account(item: dict[str, Any], entries: dict[str, dict[str, Any]]) -> dict[s
         # a subscription of another owner the user's sessions may use (`shared` of `subscriptions list`)
         "shared": item["source"] == SHARED,
         "measured_at": item["measured_at"],
+        # why it has no reading (ADR-1892 section 6d), null with one
+        "failure": failure_of(item.get("failure")),
         "windows": [
             {
                 "window": factor["window"],
@@ -470,7 +491,7 @@ def _asking_line(found: Json) -> str:
 
 def _held_text(item: dict[str, Any]) -> str:
     """One reason of the line: its count and text, then in brackets the action it needs and the names of the
-    subscriptions behind it, e.g. "3 refused by the provider (a new login: Zeta, seat-b, shared-0000b0b0)"; a reason the
+    subscriptions behind it, e.g. "3 refused by the provider (a new login: Zeta, seat-b)"; a reason the
     tool does not know as the hub names it."""
     text, action = HELD_TEXTS.get(item["reason"], (item["reason"], None))
     names = ", ".join(_line_name(part) for part in item.get("subscriptions", []))
