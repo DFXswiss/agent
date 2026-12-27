@@ -20,6 +20,7 @@ from agent_hub.central import runs
 from agent_hub.crypto import central as crypto
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device.features import record_features
+from agent_hub.runplace import store
 from tests.platform.hub.billing.support import price_list
 from tests.platform.hub.capacity.test_moves import Moves
 from tests.platform.hub.capacity.test_run_placement import CANCEL, REPORT, ROOMY, busy, operation, placed, run
@@ -312,6 +313,11 @@ def test_the_ask_is_bound_to_the_operation(scene: Moves) -> None:
     plain = operation(scene, session)
     assert ask(scene, session, plain, ticket=3, model=None).status_code == 200
     assert ask(scene, session, plain, ticket=3).status_code == 409
+    # and no second ticket of the same operation brings it either; one that repeats the first ask is a duplicate
+    assert ask(scene, session, plain, ticket=4).status_code == 409
+    assert ask(scene, session, plain, ticket=4, model=None).json()["duplicate"] is True
+    assert ask(scene, session, op, ticket=5).json()["duplicate"] is True
+    assert scene.desk.rows("SELECT operation_id::text FROM hub.run_relay_ask") == [(op,)]
 
 
 @pytest.mark.parametrize(
@@ -510,5 +516,40 @@ def test_the_list_of_runs_costs_one_statement_while_there_is_none(scene: Moves) 
 
     with scene.desk.hub.pool.connection() as connection:
         counting = Counting(connection)
-        assert runs.listed(counting, new_id()) == []  # type: ignore[arg-type]
+        assert runs.listed(counting, new_id(), scene.now()) == []  # type: ignore[arg-type]
     assert counting.count == 1
+
+
+def test_a_run_whose_lease_ran_out_is_listed_no_more_and_gets_no_grant(scene: Moves) -> None:
+    """Its target and its source went silent together, so nobody settles the attempt: its grant ends all the same. A
+    hub that was away itself judges no lease before it served a whole one."""
+    central = executor(scene)
+    _, answer = accepted(scene)
+    report(scene, answer, "alive", run_key=KEY)
+    past = int(store.ATTEMPT_LEASE.total_seconds()) + 1
+    scene.desk.hub.clock.advance(past)
+    scene.desk.online(central, ROOMY)
+    store.started()  # the hub comes back: the target had no chance to report yet
+    issued = grant(answer)
+    assert post(scene, central, issued)["stored"] == [issued["grant_id"]]
+    assert [entry["grant_id"] for entry in listed(scene, central)] == [issued["grant_id"]]
+    scene.desk.hub.clock.advance(past)
+    scene.desk.online(central, ROOMY)
+    assert listed(scene, central) == []
+    assert post(scene, central, issued)["refused"][0]["reason"] == "not_listed"
+    assert scene.desk.rows("SELECT state FROM hub.run_placement") == [("accepted",)]
+    # the target reports again before its source asked: the lease is renewed, and the run is listed with its grant
+    assert report(scene, answer, "alive").json()["state"] == "accepted"
+    assert [entry["grant_id"] for entry in listed(scene, central)] == [issued["grant_id"]]
+
+
+@pytest.mark.parametrize("sealed", ["A" * 97, "A" * 97 + "B"], ids=["length", "trailing-bits"])
+def test_a_grant_whose_ciphertext_is_no_canonical_base64url_is_refused(scene: Moves, sealed: str) -> None:
+    """The whole push is refused, the good grant before it as well, and nothing is stored."""
+    central = executor(scene)
+    _, answer = accepted(scene)
+    report(scene, answer, "alive", run_key=KEY)
+    items = [grant(answer), {**grant(answer), "sealed": sealed}]
+    response = scene.fleet.client(central).post(GRANTS, json={"items": items}, **UNCHECKED)
+    assert (response.status_code, response.json()["error"]) == (400, "request_invalid")
+    assert scene.desk.rows("SELECT 1 FROM hub.run_relay_grant") == []
