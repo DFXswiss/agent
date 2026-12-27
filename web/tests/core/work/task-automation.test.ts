@@ -179,6 +179,7 @@ describe('the answer of an offer', () => {
       { offer: offer({ offer_id: OTHER, state: 'taken' }) },
       { offer: offer({ task_id: OTHER, state: 'taken' }) },
       {},
+      null,
     ]) {
       await expect(answerOffer(recording(body).context, TASK, OFFER, 'taken')).rejects.toBeInstanceOf(HubError);
     }
@@ -236,6 +237,10 @@ describe('what makes the section read again, and an agent started after an offer
     expect(automationSignal(rows, TASK)).toBe('b');
     expect(automationSignal({ c: rows.c, d: rows.d }, TASK)).toBe('');
     expect(automationSignal({}, TASK)).toBe('');
+    // two of the same time: the one with the higher ID, whatever their order
+    const [e, f] = ['e', 'f'].map((id) => note(id, 'automation.notice', TASK, '2026-12-19T10:00:09.000Z'));
+    expect(automationSignal({ e: e!, f: f! }, TASK)).toBe('f');
+    expect(automationSignal({ f: f!, e: e! }, TASK)).toBe('f');
   });
 
   it('is a main session of the task created after the offer, as the hub names it', () => {

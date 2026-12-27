@@ -43,6 +43,7 @@ plaintext of confidential content to the hub.
   - Notes: output §10
 - Purpose: UI
   - Package: React 18, React Router 6 (data router)
+  - Notes: `react-router` and `@remix-run/router`, the parts `react-router-dom` consists of, are named as dependencies too: the router takes a history of our own (§2.4, ADR-2813)
 - Purpose: Styling
   - Package: Tailwind 3 (compiled, no runtime CSS-in-JS)
   - Notes: DFX Work theme in `tailwind.config.ts` (DFX colour scales under the Tailwind names `gray`/`blue`, Inter and Source Code Pro self-hosted under OFL in `src/assets/fonts/`)
@@ -467,6 +468,28 @@ Every way into the app that used to name `/` names `/app`: the sign-in without `
 invitation, the end of a recovery, leaving an organization, "Home" of the not-found and "not available" pages, the brand
 of the app's header while unlocked (anonymous: `/`) and the start URL of the installed app (§10.6).
 
+**Unique name of an organization** (ADR-2813).
+An organization may have a unique name; its addresses then read `/o/<name>/…` instead of `/o/<ID>/…`, on every page below `/o/:org`.
+
+- Inside the app every location, route parameter and request carries the ID; the browser's address and the `href` of every link carry the current name.
+- One place translates: the router's history (`ui/history.ts`, pure functions in `core/org/unique-name.ts`).
+  Its `location` and `listen` turn a current or former name into the ID, its `push`, `replace` and `createHref` turn the ID into the current name.
+  Only the segment after `/o/` is translated; `/support/:org/…` and every other address stay as they are.
+- The names come with `GET /v1/me` alone (`orgs[].unique_name`, `orgs[].former_names`).
+  There is no request that resolves a name, and the page view of a known name or of an ID of the user's own organizations asks for no more than before.
+- When the names become known or change, the address is replaced in place: the same history entry with its state, query and fragment, no navigation and no request.
+  The links of the page follow at once (`ui/shell/NamedLinks.tsx`).
+- A name that reaches the router untranslated (opened before the sign-in, `next=` of the sign-in, a push message) becomes the ID in the shell, before any screen mounts and before the organization becomes the active one.
+- Links with the ID and with a former name keep working for ever; without a name every address shows the ID as before.
+- An organization the user does not belong to is the not-found page in place of the screen, the same for an unknown name, a foreign name and a foreign ID.
+  For a foreign ID the client reads `GET /v1/me` once, because the organization may have been joined in another browser.
+- The stream frame `org` makes the browsers whose stream is of that organization read `GET /v1/me` again.
+  A tab that shows another organization hears nothing of it, so a push message can lead to a name its profile does not know yet.
+- For a name no organization of the profile has, the shell therefore reads `GET /v1/me` once more before it says "not found", and opens the page when the name is known then.
+  That is one read per navigation to such a name; the screen area shows its loading state meanwhile, and a read that fails ends in "not found".
+  The page the app starts with and the one the sign-in leads to come right after the first read of the profile and ask for nothing more.
+- Reads of `GET /v1/me` may overlap: an answer that arrives after the one of a later read is dropped (`AppSession.loadMe`), so an older name never replaces a newer one.
+
 ### 2.4a Landing page
 
 The public page at `/` ([E-42](../KONZEPT.md#e-42), interpretation [A23](../KONZEPT.md#a-23)).
@@ -810,6 +833,10 @@ It shows, in this order, and nothing else:
 4. the card "Model availability" (`home.availability`, `ModelAvailability.tsx`): the figure of net free of "DFX Workspace", the usable subscriptions, the next release, and the two charts of "My subscriptions" one below the other in the full width (`home.availability.charts`, ADR-1189 §11): "Net free over time" and "Token use per hour";
 5. the cards "Waiting for you" (`home.card.waiting`) and "My tasks" (`home.card.mine`, `HomeCards.tsx`), each a table of the first tasks with "Show all";
 6. one quiet line (`home.links`): the link "Situations" (`home.situations`) to the sub-page `/o/:org/situation`, and the line of the milestones (`home.milestones`) while one is open.
+
+Between 3 and 4 stand the reader's open steps (`home.steps.card`, `OpenSteps.tsx`, [ADR-2911](../adr/2911-sessions-ask-nothing-open-steps-for-a-person.md)) while there is one: what only they can do, across every organization, in the hub's order of `GET /v1/me/open-steps` (the most urgent and within it the longest waiting first).
+At most ten rows are shown, each with the title as the link to its task, the urgency, the organization and since when it waits, and only these ten are read; with more, "Show all {n}" names the hub's `total` and leads to `/o/:org/situation?show=steps` (`home.steps.page`), which brings the hub's next page while scrolling (section 12.4).
+The list is read again on a new `task.attention` notification, when the hub's number of tasks that wait for a person changes and after a reconnect; a failed read keeps the rows of the last good one.
 
 The page's opening summary is the five tiles of the organization card, five figures (C14).
 A tile is the switch of its list in the card (`home.org-card.result`): the hub's filter `work_state` of the state, for "Finished today" its filter `done_today`, the rows of the card table of the task list.
@@ -1463,7 +1490,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   While the feature `start_net_free` is on, `/o/:org` shows the page `home.netfree` (`NetFreeScreen.tsx`) instead of Home above: the same Home in the form of the DFX Work prototype, without the composer.
   The page shows, in this order, and nothing else:
   1. the head `home.head`: the heading "Home", "Capture task" (`home.capture`) and "New task with agent" (`home.new.toggle`), a link to `/o/:org?new=1`, both while the user may write a workgroup;
-  2. the organization card (`home.org-card`) with the five task states as tiles, as on Home;
+  2. the organization card (`home.org-card`) with the five task states as tiles, and below it the reader's open steps (`home.steps.card`) while there is one, as on Home;
   3. the card "Model availability" (`home.availability`), as on Home:
      - the figure of net free of "DFX Workspace" in the percentage of the locale, the usable subscriptions and the next release;
      - the two charts of "My subscriptions" one below the other in the full width (`home.availability.charts`, ADR-1189 §11): "Net free over time" and "Token use per hour";
@@ -3016,11 +3043,13 @@ The tab is the design's card "What this task has consumed" (the prototype's `pag
   - AI tokens (input, output, cache read, cache write; thinking) and requests.
   - The comparison value with its bases ("provider price", "list price", "subscription equivalent"); that it is not charged stands behind the i symbol of the card.
   - The runtime of the sessions, of the work VMs and of the dedicated Macs.
-    The last two come from their sealed `workvm.state` and `mac.state` events, which the tab pulls for the task (`core/consumption/runtime.ts`): "loading" until they are read, never 0, ticking while one runs.
+    The runtime of the work VMs is the one the hub measured (`workvm_measured_ms` of the task's consumption, [ADR-3022](../adr/3022-what-the-hub-stops-keeping.md)).
+    The one of the Macs comes from their sealed `mac.state` events, which the tab pulls for the task (`core/consumption/runtime.ts`): "loading" until they are read, never 0, ticking while one runs.
   - CPU (core time, mean and peak in cores) and memory (mean, peak, GiB-hours), each "not measured" when it never was.
     The measured CPU and memory are never shown in money (the equivalent prices the reservation).
-  - Test runs and work VM jobs (ADR-477 section 6, `core/consumption/machines.ts`, from the sealed `test.run`, `workvm.run` and `workvm.state` events the tab pulls with the others): their number by result (lost named "lost"), the summed waiting time for a VM apart from the summed run time (a running test run or job grows).
-  - "Reserved capacity" (`consumption.reserved`): a note without numbers that it is part of the USD equivalent, with "not measured" for the use inside test VMs and unmeasured work VMs; that a reservation is not use stands behind the i symbol of the card.
+  - Test runs (ADR-477 section 6, `core/consumption/machines.ts`, from the sealed `test.run` events the tab pulls with the others): their number by result (lost named "lost"), the summed waiting time for a VM apart from the summed run time (a running test run grows).
+    Work VM jobs are not listed since [ADR-3022](../adr/3022-what-the-hub-stops-keeping.md); those stored before are in the chat of their session.
+  - "Reserved capacity" (`consumption.reserved`): a note without numbers that it is part of the USD equivalent, with "not measured" for the use inside test VMs; that a reservation is not use stands behind the i symbol of the card.
     The USD equivalent is the one place of their vCPU-hours and GiB-hours, the hub's `vcpu` and `memory` quantities, never computed by the web.
     It reads "loading" or "could not be read" until the events are known, never 0.
   - The time of the last measurement, as the kit's relative time with the exact time on demand.
@@ -3033,13 +3062,13 @@ The tab is the design's card "What this task has consumed" (the prototype's `pag
   Each comes with its tokens and the four counts, requests, its share of the session's tokens, its first and last use and "(in use now)" for the current one.
   A session on an API key, the platform or not started reads "now on no subscription (<access>)"; the tokens no subscription holds are named; an older hub's answer reads "not reported by the hub".
   While the task row is not known yet, the sessions stand in a card of their own without the figures.
-- **Per work VM, test run and job** (`consumption.breakdown`, one order newest first: a work VM by its newest measurement, a test run and a job by its request, the key breaking a tie): measured runtime, CPU and memory per work VM; per test run and per job requested at (the log time), waiting, run time, result and reserved size.
-  A test run's size shows the cores and memory of the hub's `sizes` (the size's name alone when they do not name it; "dedicated Mac" only for a job of a Mac).
+- **Per work VM and test run** (`consumption.breakdown`, one order newest first: a work VM by its newest measurement, a test run by its request, the key breaking a tie): measured runtime, CPU and memory per work VM; per test run requested at (the log time), waiting, run time, result and reserved size.
+  A test run's size shows the cores and memory of the hub's `sizes` (the size's name alone when they do not name it).
   The tab shows the first ten rows, and "Show all {n}" leads to their list page (§12.3c C3), the windowed list `task.consumption`.
 - When the hub cut the list (1000 rows) a line says so; the figures cover all.
 
-The tab reads at most ten pages of the machine events (`consumption.machines-cut`): when older ones remain, a line says that the figures of the test runs, the jobs and the work VM and Mac runtime miss them.
-While it is open the tab shows its task and these events as a paged list (section 2.3), so live test runs and jobs reach it and the event store keeps them before everything else.
+The tab reads at most ten pages of the machine events (`consumption.machines-cut`): when older ones remain, a line says that the figures of the test runs and the Mac runtime miss them.
+While it is open the tab shows its task and these events as a paged list (section 2.3), so live test runs reach it and the event store keeps them before everything else.
 When the store drops some all the same, a line says so (`consumption.machines-evicted`, "Reload" reads them again).
 Each opening, "Reload" and a resync read anew.
 A count whose noun changes with the number names it first ("requests: 4", "test VMs: 1", "error: 2"), so any number reads right.
@@ -3349,6 +3378,7 @@ shows them once, in the run's card (ADR-642 §3).
 an item whose job kept a full log before offers "Open full log".
 The work VM panel of a session shows the state, size and runtime of its work VM; its runs and test
 runs are the items of the session's chat, their one place on the page (ADR-642).
+Since [ADR-3022](../adr/3022-what-the-hub-stops-keeping.md) a work VM writes no events: the panel shows the work VM the hub measured last for the session with its measured runtime, CPU and memory, or that none was measured, and says that commands in a work VM are not logged; the chat still shows the runs and states stored before.
 The log viewer reads
 the log's manifest and its chunks on demand (`GET /v1/tasks/{task}/logs/{object}` and `.../chunks/{index}`, 256 KiB of
 output each), checks that the manifest's `ref` and object are those of the event that named it, opens each chunk
@@ -3392,6 +3422,10 @@ The Browser tab of the session detail (§5.5) shows:
   dropped, a frame older than 30 s shows its age, the picture is scaled to the width (phones included)
   and labelled "Live" with its age; without a live frame no picture is shown (the record holds none: the hub stores
   no pictures, ADR-085 amendment of 2026-12-12); watch only – no input of any kind reaches the page;
+- the button **"Take over the screen"** (`src/ui/browser/TakeOver.tsx`, `src/core/browser/takeover.ts`, ADR-106 section 3a), also on the chat card of an open browser, for the task owner only and only while the browser is open:
+  it sends `vnc.open` for exactly the shown browser (`browser_id`) with the person's own session, shows the one-time password with a copy button, asks for a pass (`POST /v1/vnc/{request}/passes`) and follows `dfx-agent://screen?…`, which the helper of `agent-platform window install` opens in Screen Sharing (`src/ui/window-link.ts`, shared with "tmux starten").
+  When no program takes the link, it names that command; the end of the connection stays visible with its reason and "start again".
+  A question of a session with the reason `sign_in` on the start page links to this tab;
 - the **bandwidth choice** "Economical" (250 kbit/s), "Standard" (1000, default) and "Sharp" (3000), kept in the
   browser (local storage) and sent as `browser_kbps`;
 - the **action record**: the session's `browser.action` events, newest first
@@ -3787,7 +3821,8 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
   The section reads again every 30 seconds while the page is visible, on a reconnect and after a start; a failed read drops the older answer.
   The page says so where it knows that the pull request is a release, from an earlier answer or from the row of the records above (`staging` -> `main`); otherwise it shows nothing and tries again.
   While the hub does not know the commit of `main`, one sentence says that no review can start.
-  One sentence says that the release gate does not count these results yet and that a listed person still posts the two record comments.
+  One sentence says that the release gate of some repositories does not count these results yet and that a listed person still posts the two record comments there.
+  A gate that reads the commit statuses `release record / …` of the hub counts them (pull-request-records.md, "How a release gate learns the result").
   A message, an answer, a whiteboard entry or its edit, a new to-do or a working mode the hub refuses because the task is a running review (`409 conflict`, `release_review_running`) is said in a sentence of its own: in the chat, in the input of "Claude Code", at the next step of the situation view, in the editor of the whiteboard, in the form of the to-dos and at the working modes.
 - Test IDs of the release reviews: `release.reviews` (`.org` with `data-org`, `.list`, `.unread`, `.no_base`, `.gate`), `release.reviews.row` (`data-type`, `data-state`), `release.reviews.state`, `release.reviews.findings` (`data-count`), `release.reviews.at`, `release.reviews.head`,
   `release.reviews.task`, `release.reviews.report`, `release.reviews.start` (`data-step`), `release.reviews.failed` (`data-code`, `data-reason`).
@@ -3819,6 +3854,7 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
   They take the form `byScroll` of the shared list: no control brings rows, and a failed read of a further page keeps the rows and says so at their end with "Try again".
   A live frame reads as many rows again as are shown; one read is under way at a time, and a frame or a further page asked for meanwhile comes after or with it.
   A failed read keeps the rows and says so above them with "Read again"; on the overview the last page of the organization stays in the same way.
+  When the newest read of an organization failed, the overview shows its newest answer, also one that arrives after the failure; a page older than an answer that no longer knows the owner never comes back.
   Without a search and an order to choose they are an exception to C4 (ADR-2895 point 13).
   A repository in the address the hub does not know leaves the filters on the page with a sentence of its own.
   They name the repositories the hub holds no row of in any list asked for, and those with a list that is not up to date.
@@ -4051,6 +4087,14 @@ called "Default"/"Standard" gets the organization's name; for the founder only (
 "Privat <own name>", with its default workgroup while that still follows.
 The hub cannot read the names, so there is
 no migration on the hub.
+
+Admin: "Unique name" (`UniqueName.tsx`, ADR-2813) sets, changes or removes the name the organization's addresses carry (§2.4), with `PUT /v1/orgs/{org}/unique-name`.
+The dialog shows the name, the address it gives and the former names, which keep leading here; members without admin rights see no control, as for the rename.
+Its (i) says that the platform can read the unique name, unlike the display name, which stays encrypted, and names the form.
+The hub alone judges the form (`400 params_invalid`); a name of another organization (`name_taken`) and one name too many (`names_limit`) have a sentence of their own.
+Removing the name asks for a confirmation of its own.
+The dialog belongs to the organization it was opened for: it closes when the address moves to another one (the browser's Back) or the admin right goes away, and never saves for another one.
+After a change the client reads `GET /v1/me` again, so the address changes at once.
 
 Per workgroup, every VM its device reports outdated (`vms[].upgrade`, ADR-093 §3): "a new version is available",
 "moves as soon as its sessions are paused", "is switching" or one line per hold with its time, as the hub's
