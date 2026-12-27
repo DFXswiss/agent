@@ -3022,7 +3022,7 @@ The tab is the design's card "What this task has consumed" (the prototype's `pag
     The measured CPU and memory are never shown in money (the equivalent prices the reservation).
   - Test runs (ADR-477 section 6, `core/consumption/machines.ts`, from the sealed `test.run` events the tab pulls with the others): their number by result (lost named "lost"), the summed waiting time for a VM apart from the summed run time (a running test run grows).
     Work VM jobs are not listed since [ADR-3022](../adr/3022-what-the-hub-stops-keeping.md); those stored before are in the chat of their session.
-  - "Reserved capacity" (`consumption.reserved`): a note without numbers that it is part of the USD equivalent, with "not measured" for the use inside test VMs and unmeasured work VMs; that a reservation is not use stands behind the i symbol of the card.
+  - "Reserved capacity" (`consumption.reserved`): a note without numbers that it is part of the USD equivalent, with "not measured" for the use inside test VMs; that a reservation is not use stands behind the i symbol of the card.
     The USD equivalent is the one place of their vCPU-hours and GiB-hours, the hub's `vcpu` and `memory` quantities, never computed by the web.
     It reads "loading" or "could not be read" until the events are known, never 0.
   - The time of the last measurement, as the kit's relative time with the exact time on demand.
@@ -3035,13 +3035,13 @@ The tab is the design's card "What this task has consumed" (the prototype's `pag
   Each comes with its tokens and the four counts, requests, its share of the session's tokens, its first and last use and "(in use now)" for the current one.
   A session on an API key, the platform or not started reads "now on no subscription (<access>)"; the tokens no subscription holds are named; an older hub's answer reads "not reported by the hub".
   While the task row is not known yet, the sessions stand in a card of their own without the figures.
-- **Per work VM, test run and job** (`consumption.breakdown`, one order newest first: a work VM by its newest measurement, a test run and a job by its request, the key breaking a tie): measured runtime, CPU and memory per work VM; per test run and per job requested at (the log time), waiting, run time, result and reserved size.
-  A test run's size shows the cores and memory of the hub's `sizes` (the size's name alone when they do not name it; "dedicated Mac" only for a job of a Mac).
+- **Per work VM and test run** (`consumption.breakdown`, one order newest first: a work VM by its newest measurement, a test run by its request, the key breaking a tie): measured runtime, CPU and memory per work VM; per test run requested at (the log time), waiting, run time, result and reserved size.
+  A test run's size shows the cores and memory of the hub's `sizes` (the size's name alone when they do not name it).
   The tab shows the first ten rows, and "Show all {n}" leads to their list page (§12.3c C3), the windowed list `task.consumption`.
 - When the hub cut the list (1000 rows) a line says so; the figures cover all.
 
-The tab reads at most ten pages of the machine events (`consumption.machines-cut`): when older ones remain, a line says that the figures of the test runs, the jobs and the work VM and Mac runtime miss them.
-While it is open the tab shows its task and these events as a paged list (section 2.3), so live test runs and jobs reach it and the event store keeps them before everything else.
+The tab reads at most ten pages of the machine events (`consumption.machines-cut`): when older ones remain, a line says that the figures of the test runs and the Mac runtime miss them.
+While it is open the tab shows its task and these events as a paged list (section 2.3), so live test runs reach it and the event store keeps them before everything else.
 When the store drops some all the same, a line says so (`consumption.machines-evicted`, "Reload" reads them again).
 Each opening, "Reload" and a resync read anew.
 A count whose noun changes with the number names it first ("requests: 4", "test VMs: 1", "error: 2"), so any number reads right.
@@ -3822,6 +3822,7 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
   They take the form `byScroll` of the shared list: no control brings rows, and a failed read of a further page keeps the rows and says so at their end with "Try again".
   A live frame reads as many rows again as are shown; one read is under way at a time, and a frame or a further page asked for meanwhile comes after or with it.
   A failed read keeps the rows and says so above them with "Read again"; on the overview the last page of the organization stays in the same way.
+  When the newest read of an organization failed, the overview shows its newest answer, also one that arrives after the failure; a page older than an answer that no longer knows the owner never comes back.
   Without a search and an order to choose they are an exception to C4 (ADR-2895 point 13).
   A repository in the address the hub does not know leaves the filters on the page with a sentence of its own.
   They name the repositories the hub holds no row of in any list asked for, and those with a list that is not up to date.
