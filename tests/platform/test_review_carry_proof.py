@@ -146,8 +146,8 @@ def test_a_change_with_two_places_voids_it(clone: Clone) -> None:
 
 
 def test_the_place_left_over_of_two_equal_ones_voids_it(tmp_path: Path) -> None:
-    """The reviewed head changed the first of two equal places; develop changed that one, and the merge put the change at
-    the second one: the same patch at a place nobody reviewed."""
+    """The reviewed head changed the first of two equal places; develop changed that one, and the merge put the
+    change at the second one: the same patch at a place nobody reviewed."""
     block = "a\nb\nc\nold\nd\ne\nf\n"
     clone = Clone(tmp_path)
     clone.git("switch", "-q", "--detach", "pull~1")
