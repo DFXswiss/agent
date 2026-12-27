@@ -201,6 +201,18 @@ def test_a_start_recorded_again_with_the_review_records_is_one_case(name: str) -
     assert _judged(name, _history(name, _intent(name), marked, _started(12, A))) == [("agree", "matched")]
 
 
+@pytest.mark.parametrize("between", ["refused:unsent_throttled", "stale", "refused:again_github_502"])
+def test_a_start_sent_in_part_is_completed_by_the_next_one(between: str) -> None:
+    """The hub then starts only what has no run since the first of those attempts, whatever ended between them."""
+    sent = (_run(50, ONE, 0.5, 5, dispatched=True), _run(51, TWO, 20.5, 25, dispatched=True))
+    for records, expected in (("false", ("agree", "own_write")), ("true", ("unexplained", "partly_followed"))):
+        detail = {"cycle": "0", "records": records}
+        outcomes = ((AT, "refused:again_partly"), (_at(10), between), (_at(20), "done"))
+        intents = tuple(Intent("ci_dispatch", A, at, "live", detail, frozenset({outcome})) for at, outcome in outcomes)
+        found = _judged("ci_dispatch", _history("ci_dispatch", {"intents": intents, "runs": sent}))
+        assert found[-1] == expected, records
+
+
 @pytest.mark.parametrize("name", KINDS)
 def test_a_fact_of_another_head_is_no_agreement(name: str) -> None:
     found = _judged(name, _history(name, _intent(name), KINDS[name].fact(5, C)))

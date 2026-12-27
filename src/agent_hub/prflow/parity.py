@@ -31,7 +31,7 @@ when (`_views`).
 - `ci_dispatch`, `ci_recover`: a clean Review 1 and no light run, and still none after the first start; once per head
   and open cycle. A start dispatches every light workflow, so each needs a dispatched run of its own in the time of the
   intent. A start the hub repeats after an answer that may pass (`refused:again`) sends only the workflows that lack
-  one, so the runs since the first of those attempts count (`_since`).
+  one, so the runs since the first of those attempts count, but for a start marked `records` (`_since`).
 - `ci_rerun`: a red light check; once per head. It asks for a second attempt of every light run that was red at its
   first one, each by the ID of the run.
 - `ci_cancel`: the pull request left the head, or was closed at it, with a branch of its own; on every route, once per
@@ -673,14 +673,13 @@ def _began(run: Run) -> datetime:
 
 
 def _since(intents: Sequence[Intent], intent: Intent) -> datetime:
-    """Since when a run of a start can belong to `intent`: since the first of the attempts right before it whose answer
-    of GitHub may pass, which it repeats for the workflows that lack a run (`live`)."""
-    since = intent.at
-    for earlier in reversed([other for other in intents if other.at < intent.at]):
-        if _done(earlier) or not any(outcome.startswith("refused:again") for outcome in earlier.outcomes):
-            break
-        since = earlier.at
-    return since
+    """Since when a run of a start can belong to `intent`: since the first earlier attempt of the head and cycle GitHub
+    may have carried out in part, since the hub then starts only the workflows without a run since that one
+    (`live._restarted`). A start marked `records` always sends every workflow."""
+    if intent.detail.get("records") == "true":
+        return intent.at
+    parts = [i.at for i in intents if i.at < intent.at and any(o.startswith("refused:again") for o in i.outcomes)]
+    return min(parts, default=intent.at)
 
 
 def _starts(history: History, runs: Sequence[Run]) -> list[Case]:
