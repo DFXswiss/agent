@@ -566,8 +566,8 @@ _WRITTEN = (
 )
 """The pull requests the task's sessions wrote to, the newest first, through the index `core_pull_task_task`."""
 READING_ROLES = ("read", "reviewed")
-"""The links of a session to a pull request it read or gave a review of: they tell what a review works on
-(`Touches.on`), never what a session writes."""
+"""The links of a session to a pull request it read or gave a review of: they tell what a review without a job works on
+(`Touches.every`), never what a session writes."""
 
 
 @dataclass(frozen=True)
@@ -611,9 +611,9 @@ class Touches:
     """The touches of a task and its subagents, sorted once, so that each question is one search (`on`)."""
 
     def __init__(
-        self, touches: list[Touch], subagents: Mapping[UUID, Subagent], read: Mapping[UUID, str] | None = None
+        self, touches: list[Touch], subagents: Mapping[UUID, Subagent], read: Mapping[UUID, set[str]] | None = None
     ) -> None:
-        """`read` the pull request each session read or reviewed last (`READING_ROLES`)."""
+        """`read` the pull requests each session read or reviewed (`READING_ROLES`)."""
         self._read = read or {}
         self._all = sorted(touches, key=_at)
         self._own: dict[UUID | None, list[Touch]] = {}
@@ -623,20 +623,27 @@ class Touches:
 
     def on(self, session: UUID, at: datetime | None) -> str | None:
         """The pull request (`key_of`) `session` works on at `at` (None: now): the one it wrote or got a job of last
-        until then. A subagent that did neither: a review (`reviews`) works on the pull request it read or reviewed
-        last (ADR-3364), before that on the job that was the task's newest turn to a pull request when the subagent was
-        created, any other one on nothing the hub knows as a head (`ELSEWHERE`), since only a push makes it one. Else
-        the hub cannot tell (None)."""
+        until then. A subagent that did neither: a review (`reviews`) works on the job that was the task's newest turn
+        to a pull request when the subagent was created, any other one on nothing the hub knows as a head
+        (`ELSEWHERE`), since only a push makes it one. Else the hub cannot tell (None): `every` then asks what a review
+        read."""
         own = _last(self._own.get(session, []), at)
         if own is not None:
             return own.pull
         subagent = self._subagents.get(session)
         if subagent is not None and not self.reviews(session):
             return ELSEWHERE
-        if subagent is not None and session in self._read:
-            return self._read[session]
         newest = _last(self._all, at if subagent is None else subagent.at)
         return newest.pull if newest is not None and newest.job else None
+
+    def every(self, session: UUID, at: datetime | None) -> list[str | None]:
+        """The pull requests the work of `session` at `at` counts for: the one of `on`, or, for a review no job ties to
+        one, each it read or reviewed (ADR-3364). A device registers only the first read of each pull request, so the
+        newest read does not tell which one it reviews. [None]: the hub cannot tell."""
+        pull = self.on(session, at)
+        if pull is None and session in self._subagents:
+            return [*sorted(self._read.get(session, ()))] or [None]
+        return [pull]
 
     def reviews(self, session: UUID) -> bool:
         """Whether the subagent `session` is a review: its profile is `review`, or it wrote no head and was created
@@ -675,7 +682,8 @@ def _given(stored: dict[str, Any] | None) -> list[Touch]:
 @dataclass(frozen=True)
 class Item:
     """An operation (`ended` None: not ended) or a subagent (`subagent`; whether it is a review, `reviews`) of the
-    task, and the pull request it works on (None: the hub cannot tell)."""
+    task, and the pull request it works on (None: the hub cannot tell); one item for each of several
+    (`Touches.every`)."""
 
     pull: str | None
     ended: datetime | None = None
@@ -694,7 +702,7 @@ class Working:
 def working_of(connection: Connection, task_id: UUID, now: datetime) -> Working:
     """The operations and subagents of the task, each with its pull request, read only while the hub leads and once for
     the task's other open pull requests together (`others`). The parameters of an operation are sealed for the hub, so
-    a test run names no pull request: it belongs to the one its session worked on when it started (`Touches.on`). A
+    a test run names no pull request: it belongs to the one its session worked on when it started (`Touches.every`). A
     write of a head that runs may go to any pull request."""
     from agent_hub.openpulls import store as openpulls  # noqa: PLC0415 - as `newest_main`
 
@@ -711,19 +719,20 @@ def working_of(connection: Connection, task_id: UUID, now: datetime) -> Working:
         "SELECT driver_state FROM hub.task_mode WHERE task_id = %s AND mode = %s", (task_id, MODE)
     ).fetchone()
     found = [Touch(session, key_of(str(repo), int(number)), at) for session, repo, number, at in written]
-    read: dict[UUID, str] = {}
+    read: dict[UUID, set[str]] = {}
     if any(subagent.reviews for subagent in subagents.values()):
-        links = connection.execute(_WRITTEN, (task_id, list(READING_ROLES))).fetchall()
-        # the newest link comes first, so it is the last one written here
-        read = {session: key_of(str(repo), int(number)) for session, repo, number, _when in reversed(links)}
+        for session, repo, number, _when in connection.execute(_WRITTEN, (task_id, list(READING_ROLES))).fetchall():
+            read.setdefault(session, set()).add(key_of(str(repo), int(number)))
     touches = Touches(found + _given(None if driver is None else driver[0]), subagents, read)
     items = [
-        Item(touches.on(session, None), subagent=subagent, reviews=touches.reviews(session))
+        Item(pull, subagent=subagent, reviews=touches.reviews(session))
         for session, subagent in subagents.items()
+        for pull in touches.every(session, None)
     ]
     for session, at, ended, kind in operations:
         unknown = ended is None and kind in HEAD_WRITES
-        items.append(Item(None if unknown else touches.on(session, at), ended=ended))
+        pulls: list[str | None] = [None] if unknown else touches.every(session, at)
+        items += [Item(pull, ended=ended) for pull in pulls]
     return Working(items, touches)
 
 

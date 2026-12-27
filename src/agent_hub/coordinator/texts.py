@@ -191,7 +191,7 @@ def text(
     if order.kind == machine.HAND_BACK:
         return hand_back(order, repo, number, outside=outside, hub=hub)
     head = HEAD.format(kind=order.kind, repo=repo, number=number, head=_short(order.head), id=order.id)
-    again = (AGAIN,) if order.leads and order.reoffered else ()
+    again = (AGAIN,) if order.leads and (order.reoffered or order.rested) else ()
     return "\n".join((head, *again, *_steps(order, cast(str, repo), cast(int, number), classes), END))
 
 
@@ -199,7 +199,7 @@ AGAIN = (
     "This job came before and its result is still missing: look first at what is there already (the branch, your"
     " workspace, your subagents and operations), and go on from there."
 )
-"""The line of a job the hub offers again (`Order.reoffered`, ADR-3364)."""
+"""The line of a job the hub offers again (`Order.reoffered`, `Order.rested`, ADR-3364)."""
 
 
 HAND_BACK_REASON = {

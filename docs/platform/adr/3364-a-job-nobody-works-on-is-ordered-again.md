@@ -25,14 +25,17 @@ It amends [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.m
 1. **Nobody works on it** means: the session's turn ended, and no subagent, operation or check run of this pull request runs.
 2. A delivered job `conflict`, `fix_review`, `fix_checks` or `ask` whose head did not change is then ordered again as a new job.
    It comes 15 minutes after its delivery or after the last of that work ended, whichever is later, then after 30, 60 and from there on every 120 minutes.
-   It counts no round.
-3. A job `ask` is ordered again at the latest 6 hours after its delivery (`CHECKS_WAIT`), also while something still counts as work, so an operation that never ends holds it no longer.
+   It counts no round, and it does not count as an interrupted job, whose session is gone and which still comes again at once.
+   A conflict or fix job never becomes the job `ask` for a missing head while the hub leads.
+   Only the job of the current step comes again, not one from before auto-fix took the conflict.
+3. Such a job is ordered again at the latest 6 hours after its delivery (`CHECKS_WAIT`), also while something still counts as work, so an operation that never ends holds it no longer.
 4. When what the job `ask` came for is there by now - the checks ended, or the review run has a valid result - the head's steps go on without a new head.
 5. The job says that it came before.
    The job `ask` no longer tells the session to stop at the second time: it takes another way.
    An open step for a person is left for a right only a person has, and it ends no work of the hub.
-6. A review subagent counts for the pull request it read or reviewed last.
-   Only one that read none yet counts as before.
+6. A review subagent counts for the pull request of the job it was started for, whatever else it reads.
+   One without such a job counts for every pull request it read or reviewed: a device registers only a session's first read of each, so the newest read does not tell which one it reviews.
+   Only one that read none yet counts for every pull request of the task, as before.
 
 There is no feature switch of its own: the rule holds wherever the hub leads the pull requests.
 

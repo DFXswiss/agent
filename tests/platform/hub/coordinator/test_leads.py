@@ -175,7 +175,7 @@ def test_a_session_that_goes_idle_with_a_conflict_gets_the_job_again(ops: Ops) -
     _sweep(ops, now + timedelta(minutes=20))
     order = _state(ops, task).order
     assert order is not None
-    assert (order.kind, order.reoffered, order.delivered_at) == ("conflict", 1, None)
+    assert (order.kind, order.rested, order.delivered_at) == ("conflict", 1, None)
     [again] = _jobs(ops)
     assert again["id"] == str(order.id) != first["id"]
     ordered = [row[3] for row in audit_rows(ops.desk, "task.mode_driver") if row[3].get("job") == "conflict"]
@@ -287,23 +287,59 @@ def test_only_a_review_or_a_subagent_of_this_pull_request_holds_its_review(ops: 
     assert not store.work_on(found, store.key_of(REPO, NUMBER + 1)).helping
 
 
-def test_a_review_holds_only_the_pull_request_it_reads(ops: Ops) -> None:
+def test_a_review_without_a_job_holds_every_pull_request_it_read(ops: Ops) -> None:
     """ADR-3364: a review started on the session's own order wrote no head, so the hub could tie it to no pull request
-    and it held every one of the task. Red on the old state: `helping` for both."""
+    and it held every one of the task. It holds those it read, and so does its test run: the device registers only the
+    first read of each, so the newest one tells nothing."""
     now = _now(ops)
     task, session = _two_pulls(ops, now)
     reviewer = _helper(ops, session, now - timedelta(minutes=5))
+    ops.desk.execute(
+        "UPDATE hub.session h SET device_id = m.device_id FROM hub.session m WHERE m.id = %s AND h.id = %s",
+        *(session, reviewer),
+    )
+    _test_run(ops, reviewer, now)
     [(repo,)] = ops.desk.rows("SELECT repo_id::text FROM hub.core_pull WHERE number = %s", NUMBER)
     _wrote(ops, task, reviewer, repo, number=NUMBER, at=now - timedelta(minutes=4), role="read")
 
-    def helping() -> list[bool]:
+    def held() -> list[tuple[bool, bool]]:
         with transaction(ops.hub.pool) as connection:
             found = store.working_of(connection, UUID(task), now)
-        return [store.work_on(found, store.key_of(REPO, number)).helping for number in (NUMBER, NUMBER + 1)]
+        works = [store.work_on(found, store.key_of(REPO, number)) for number in (NUMBER, NUMBER + 1)]
+        return [(work.helping, work.operating) for work in works]
 
-    assert helping() == [True, False]
+    assert held() == [(True, True), (False, False)]
     _wrote(ops, task, reviewer, repo, number=NUMBER + 1, at=now - timedelta(minutes=3), role="reviewed")
-    assert helping() == [False, True]  # the newest one counts
+    assert held() == [(True, True), (True, True)]
+
+
+def test_a_review_of_a_job_stays_on_its_pull_request_whatever_it_reads(ops: Ops) -> None:
+    """The hub ordered a review and its subagent read its own pull request, then a companion. Tied to the newest read,
+    the reviewed one counted as having no work, and the same review was ordered beside the running one."""
+    now = _now(ops)
+    task, session = _two_pulls(ops, now)
+    ops.desk.execute("UPDATE hub.core_pull SET labels = ARRAY['waits-for:someone'] WHERE number = %s", NUMBER + 1)
+    for minute in (0, 1):  # the quick checks, then Review 1
+        _sweep(ops, now + timedelta(minutes=minute))
+        [job] = _jobs(ops)
+        _post(ops, job["id"], session)
+        _turn(ops, session)
+    [older] = _driver(ops, task)["others"].values()
+    given = older["order"]
+    assert (older["number"], given["kind"]) == (NUMBER, "review_1")
+    began = datetime.fromisoformat(given["delivered_at"])
+    reviewer = _helper(ops, session, began + timedelta(seconds=1))
+    [(repo,)] = ops.desk.rows("SELECT repo_id::text FROM hub.core_pull WHERE number = %s", NUMBER)
+    for second, number in ((2, NUMBER), (3, NUMBER + 1)):
+        _wrote(ops, task, reviewer, repo, number=number, at=began + timedelta(seconds=second), role="read")
+    later = max(now, began) + timedelta(minutes=30)
+    with transaction(ops.hub.pool) as connection:
+        found = store.working_of(connection, UUID(task), later)
+    works = [store.work_on(found, store.key_of(REPO, number)) for number in (NUMBER, NUMBER + 1)]
+    assert [work.helping for work in works] == [True, False]
+    _sweep(ops, later)
+    [older] = _driver(ops, task)["others"].values()
+    assert (older["order"]["id"], older["wait_reason"]) == (given["id"], "review_running")
 
 
 def test_a_helper_of_another_pull_request_delays_no_second_start_of_a_review(ops: Ops) -> None:
@@ -364,6 +400,12 @@ def test_work_belongs_to_the_pull_request_its_session_turned_to_last() -> None:
     asked = store.Touches([*touches, plain], subagents)
     assert (asked.on(fresh, None), asked.reviews(fresh)) == ("o/r#1", True)
     assert not asked.reviews(writer)
+    # what a review read counts only without a job, and then all of it; a main session's reads count for nothing
+    read = {reviewer: {"o/r#5", "o/r#4"}, main: {"o/r#4"}}
+    assert store.Touches([*touches, *jobs], subagents, read).every(reviewer, None) == ["o/r#1"]
+    without = store.Touches(touches, subagents, read)
+    assert without.every(reviewer, None) == ["o/r#4", "o/r#5"]
+    assert without.every(main, at(0)) == written.every(reviewer, None) == [None]
 
 
 def test_a_push_that_runs_names_no_pull_request(ops: Ops) -> None:
