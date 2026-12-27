@@ -413,6 +413,7 @@ def test_the_check_of_what_a_change_touches(repository: Repository, capfd: pytes
 
 def test_an_ignored_run_holds_no_change_back(repository: Repository, capfd: pytest.CaptureFixture[str]) -> None:
     until = "2027-01-10T00:00:00Z"
+    repository.rows[UNITS] = f"0,0,,,{until}"  # from before ADR-3374
     base = repository.commit()
     repository.write(PAGE, "it('adds', () => {});\\n\\n")
     for run, state in (("0,0,,", "not renewed"), ("2026-12-24T09:00:00Z,1.000,4,fail", "fail")):
@@ -433,6 +434,156 @@ def test_an_ignored_run_holds_no_change_back(repository: Repository, capfd: pyte
     repository.commit()
     assert call(repository, "check", "--base", base, now=NOW) == 1
     assert f"- {ONE}: ignored for over 30 days" in capfd.readouterr().out
+
+
+TASK = "01a2b852-4481-792b-b74a-ad21e12f5c24"
+UNNAMED = "without the ID of the task that repairs it or an overrun of 100 ms"
+OVER = "106.2 ms: SELECT 1, 'pulls'"
+FAR = "is not a time in the future, at most 3 days ahead"
+
+
+@pytest.mark.parametrize(
+    ("until", "task", "why"),
+    [
+        ("2026-12-27T12:00:00Z", TASK, ""),
+        ("2026-12-27T12:00:00Z", "", f"ignored until 2026-12-27T12:00:00Z {UNNAMED}"),
+        ("2026-12-27T12:00:01Z", TASK, f"2026-12-27T12:00:01Z {FAR}"),
+        ("2026-12-24T11:00:00Z", "", ""),  # its time has come
+    ],
+)
+def test_a_row_the_branch_ignores_names_its_task_and_lasts_3_days(
+    repository: Repository, capfd: pytest.CaptureFixture[str], until: str, task: str, why: str
+) -> None:
+    """In any row, whether the change touches it or not, and committed or not."""
+    repository.write(f"{RESULTS.removesuffix('.csv')}/README.md", "What these files are.\n")
+    base = repository.commit()
+    due.results.ignore(repository.root / RESULTS, UNITS, until, NOW, task)
+    for committed in (False, True):
+        if committed:
+            repository.commit()
+        capfd.readouterr()
+        assert call(repository, "check", "--base", base, now=NOW) == int(bool(why))
+        assert (f"- {UNITS}: {why}" in capfd.readouterr().out.splitlines()) == bool(why)
+
+
+@pytest.mark.parametrize(
+    ("until", "why", "result", "message"),
+    [
+        ("2027-01-23T12:00:00Z", OVER, "fail", ""),
+        ("2027-01-23T12:00:00Z", TASK, "fail", f"2027-01-23T12:00:00Z {FAR}"),
+        ("2026-12-26T00:00:00Z", "", "fail", f"ignored until 2026-12-26T00:00:00Z {UNNAMED}"),
+        ("2026-12-26T00:00:00Z", "99.9 ms: COMMIT", "fail", f"ignored until 2026-12-26T00:00:00Z {UNNAMED}"),
+        (
+            "2026-12-26T00:00:00Z",
+            OVER,
+            "pass",
+            "ignored until 2026-12-26T00:00:00Z for an overrun, but its last run is not red",
+        ),
+    ],
+)
+def test_only_an_overrun_of_a_red_run_needs_no_task(
+    repository: Repository, capfd: pytest.CaptureFixture[str], *, until: str, why: str, result: str, message: str
+) -> None:
+    repository.write(f"{RESULTS.removesuffix('.csv')}/README.md", "What these files are.\n")
+    repository.rows[UNITS] = f"2026-12-24T09:00:00Z,1.000,4,{result}"
+    base = repository.commit()
+    due.results.ignore(repository.root / RESULTS, UNITS, until, NOW, why)
+    repository.commit()
+    capfd.readouterr()
+    assert call(repository, "check", "--base", base, now=NOW) == int(bool(message))
+    assert (f"- {UNITS}: {message}" in capfd.readouterr().out.splitlines()) == bool(message)
+
+
+def test_a_time_of_the_base_stays_and_is_extended_only_with_a_task(
+    repository: Repository, capfd: pytest.CaptureFixture[str]
+) -> None:
+    file = repository.root / RESULTS
+    repository.write(f"{RESULTS.removesuffix('.csv')}/README.md", "What these files are.\n")
+    old, soon = "2027-01-10T00:00:00Z", "2026-12-25T00:00:00Z"
+    repository.rows |= {UNITS: f"0,0,,,{old}", ONE: f"0,0,,,{soon}"}
+    base = repository.commit()
+    repository.git("branch", "develop")
+    assert call(repository, "check", "--base", "develop", now=NOW) == 0
+    due.results.ignore(file, UNITS, soon, NOW)  # a shorter time is no new one
+    assert call(repository, "check", "--base", "develop", now=NOW) == 0
+    due.results.ignore(file, ONE, "2026-12-26T00:00:00Z", NOW)
+    capfd.readouterr()
+    assert call(repository, "check", "--base", "develop", now=NOW) == 1
+    assert f"- {ONE}: ignored until 2026-12-26T00:00:00Z {UNNAMED}" in capfd.readouterr().out
+    due.results.ignore(file, ONE, "2026-12-26T01:00:00Z", NOW, TASK)
+    assert call(repository, "check", "--base", "develop", now=NOW) == 0
+    repository.git("checkout", "--quiet", "--force", base)
+    repository.git("clean", "--quiet", "--force", "-d")
+    repository.rows[ONE] = "0,0,,,2026-12-26T00:00:00Z"  # a line of the CSV file can name no task
+    repository.save()
+    assert call(repository, "check", "--base", "develop", now=NOW) == 1
+
+
+@pytest.mark.parametrize(
+    ("until", "why", "message"),
+    [
+        ("2026-12-26T00:00:00Z", TASK, ""),
+        ("2026-12-26T00:00:00Z", "", f"ignored until 2026-12-26T00:00:00Z {UNNAMED}"),
+        ("2027-01-10T00:00:00Z", TASK, f"2027-01-10T00:00:00Z {FAR}"),
+        ("2027-01-23T12:00:00Z", "", f"2027-01-23T12:00:00Z {FAR}"),
+        ("2027-01-23T12:00:00Z", OVER, ""),
+    ],
+)
+def test_the_overrun_of_the_base_holds_no_newer_failure(
+    repository: Repository, capfd: pytest.CaptureFixture[str], until: str, why: str, message: str
+) -> None:
+    """Red on the old state: the later time of the base let every reason through, and none."""
+    file = repository.root / RESULTS
+    repository.write(f"{RESULTS.removesuffix('.csv')}/README.md", "What these files are.\n")
+    repository.rows[UNITS] = "2026-12-24T09:00:00Z,1.000,4,fail"
+    repository.save()
+    due.results.ignore(file, UNITS, "2027-01-23T12:00:00Z", NOW, OVER)
+    base = repository.commit()
+    assert call(repository, "check", "--base", base, now=NOW) == 0
+    rows = due.results.held(file)
+    rows[UNITS] = rows[UNITS]._replace(last_run="2026-12-24T11:00:00Z", ignored_until=until)
+    due.results.save(file, rows, NOW, {UNITS: why})
+    assert due.results.held(file)[UNITS] == rows[UNITS]
+    capfd.readouterr()
+    assert call(repository, "check", "--base", base, now=NOW) == int(bool(message))
+    assert (f"- {UNITS}: {message}" in capfd.readouterr().out.splitlines()) == bool(message)
+
+
+def test_a_task_named_for_a_far_overrun_lets_no_newer_failure_through(
+    repository: Repository, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A line the script refuses to write, by hand on the base: its time would hide every later failure."""
+    file, far = repository.root / RESULTS, "2027-01-23T12:00:00Z"
+    repository.write(f"{RESULTS.removesuffix('.csv')}/README.md", "What these files are.\n")
+    repository.rows[UNITS] = "2026-12-24T09:00:00Z,1.000,4,fail"
+    repository.save()
+    for why in (f"106.2 ms: SELECT {'x' * 120}", TASK):  # a long line stays beside the one after it
+        due.results.ignore(file, UNITS, far, NOW, why)
+    base = repository.commit()
+    assert call(repository, "check", "--base", base, now=NOW) == 0
+    rows = due.results.held(file)
+    rows[UNITS] = rows[UNITS]._replace(last_run="2026-12-24T11:00:00Z")
+    due.results.save(file, rows, NOW, {UNITS: TASK})
+    assert due.results.held(file)[UNITS] == rows[UNITS]
+    capfd.readouterr()
+    assert call(repository, "check", "--base", base, now=NOW) == 1
+    assert f"- {UNITS}: {far} {FAR}" in capfd.readouterr().out.splitlines()
+
+
+def test_a_time_a_merge_brings_from_develop_is_none_of_the_branch(
+    repository: Repository, capfd: pytest.CaptureFixture[str]
+) -> None:
+    repository.commit()
+    repository.git("branch", "topic")
+    repository.rows[UNITS] = "0,0,,,2027-01-10T00:00:00Z"
+    develop = repository.commit()
+    repository.git("checkout", "--quiet", "topic")
+    repository.write("NOTES.md", "")
+    repository.git("add", "--all")
+    repository.git("commit", "--quiet", "--message", "a change")
+    repository.git("merge", "--quiet", "--no-commit", develop)  # the branch left develop before the time
+    assert call(repository, "check", "--base", develop, now=NOW) == 0
+    assert UNNAMED not in capfd.readouterr().out
 
 
 def test_a_change_of_the_ignored_time_alone_is_no_run(
@@ -521,20 +672,21 @@ def test_a_newer_pass_of_develop_hides_no_failure_of_the_branch(
     assert f"- {UNITS}: fail ({PAGE})" in capfd.readouterr().out
 
 
+@pytest.mark.parametrize("ran", ["2026-12-24T10:00:00Z", "2026-12-24T10:00:00"], ids=["UTC", "without a time zone"])
 @pytest.mark.parametrize("moved", [False, True])
 def test_a_row_of_develop_is_no_run_of_the_branch_without_a_merge_either(
-    repository: Repository, capfd: pytest.CaptureFixture[str], moved: bool
+    repository: Repository, capfd: pytest.CaptureFixture[str], moved: bool, ran: str
 ) -> None:
     repository.commit()
     repository.git("branch", "topic")
-    repository.rows[UNITS] = "2026-12-24T10:00:00Z,1.000,4,pass"
+    repository.rows[UNITS] = f"{ran},1.000,4,pass"
     develop = repository.commit()
     if moved:
         repository.rows[UNITS] = "2026-12-24T12:00:00Z,1.000,4,pass"
         develop = repository.commit()
     repository.git("checkout", "--quiet", "topic")
     repository.write(PAGE, "it('adds', () => {});\n\n")
-    repository.rows[UNITS] = "2026-12-24T10:00:00Z,1.000,4,pass"
+    repository.rows[UNITS] = f"{ran},1.000,4,pass"
     assert call(repository, "check", "--base", develop) == 1  # not committed yet
     repository.commit()
     assert call(repository, "check", "--base", develop) == 1
@@ -597,7 +749,7 @@ def test_a_run_entered_in_a_folder_of_entries_is_one_of_the_branch(
     repository.git("checkout", "--quiet", "topic")
     repository.write(PAGE, "it('adds', () => {});\n\n")
     assert judged(develop) == (1, f"- {UNITS}: not renewed ({PAGE})")
-    due.results.ignore(repository.root / RESULTS, UNITS, "2026-12-25T00:00:00Z", NOW)  # that is no run
+    due.results.ignore(repository.root / RESULTS, UNITS, "2026-12-25T00:00:00Z", NOW, TASK)  # that is no run
     assert judged(develop)[1] == f"- {UNITS}: not renewed, ignored until 2026-12-25T00:00:00Z ({PAGE})"
     ran("2026-12-24T09:00:00Z", "fail")
     assert judged(develop) == (1, f"- {UNITS}: fail ({PAGE})")  # not committed yet
@@ -626,7 +778,9 @@ def test_a_run_entered_in_a_folder_of_entries_is_one_of_the_branch(
     repository.git("commit", "--quiet", "--all", "--message", "a change without a run")
     repository.git("merge", "--quiet", "--message", "take develop", develop)
     assert judged(develop) == (1, f"- {UNITS}: not renewed ({PAGE})")
-    due.results.ignore(repository.root / RESULTS, UNITS, "2026-12-25T00:00:00Z", NOW)  # repeats the run of develop
+    due.results.ignore(
+        repository.root / RESULTS, UNITS, "2026-12-25T00:00:00Z", NOW, TASK
+    )  # repeats the run of develop
     repository.commit()
     assert "not renewed, ignored until" in judged(develop)[1]
 
@@ -644,7 +798,7 @@ def test_a_file_that_is_not_named_as_an_entry_holds_the_branch_only_until_it_is_
     repository.commit()
     assert call(repository, "check", "--base", develop, now=NOW) == 2
     (repository.root / folder / "results.csv").unlink()
-    due.results.ignore(repository.root / RESULTS, UNITS, "2026-12-25T00:00:00Z", NOW)
+    due.results.ignore(repository.root / RESULTS, UNITS, "2026-12-25T00:00:00Z", NOW, TASK)
     repository.commit()
     capfd.readouterr()
     call(repository, "check", "--base", develop, now=NOW)
@@ -673,7 +827,7 @@ def test_a_failure_the_branch_ignored_stays_its_result_after_a_newer_pass_of_dev
     ran("2026-12-24T10:00:00Z", "fail")
     if commits == 2:
         repository.commit()
-    due.results.ignore(file, UNITS, "2026-12-25T00:00:00Z", NOW)
+    due.results.ignore(file, UNITS, "2026-12-25T00:00:00Z", NOW, TASK)
     if commits:
         repository.commit()
     repository.git("merge", "--quiet", "--message", "take develop", develop)

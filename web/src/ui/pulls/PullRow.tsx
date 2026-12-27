@@ -521,6 +521,8 @@ export function PullRow({
             ...destructive.map((item) => ({ ...item, danger: true })),
           ]}
           testId="pulls.actions"
+          // the last row of the page on a phone: below its button the bottom navigation would cover the menu's end
+          flipUp
         />
       </div>
       {detail && (

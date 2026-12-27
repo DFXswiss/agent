@@ -15,13 +15,8 @@ A text, a platform job or a check that still asks for one does not change that.
   test ID.
 - A repository may have a workflow for exactly these runs; start it only on a person's order.
   Enter the lines it prints like those of a run of your own.
-- Test the finished state of your change before Review 1, not every step between.
-- At most one heavy run at a time per pull request, whoever starts it: the next one starts when the last has ended.
-  A heavy run is every test that is no light check.
-  It takes at most one test VM or GitHub runner, also for several suites of one start, for the shards of one suite and
-  for a run without a pull request.
-  Not counted are the light checks and the measurement of a single endpoint or page.
-  Do not spread work over several pull requests, branches or tasks to get around this.
+- Test the finished state of your change, not every step between.
+- A heavy run waits for Review 1 and green light checks; one runs at a time per pull request (topic `run-order`).
 - These count as a whole suite, under any file name: a test directory that is no run of the list, `agent a38 run`,
   `agent a38 job`, the command of a job of the A38 manifest, and a CI script that runs one of them.
 - When a check demands the report of a whole suite and no waiver applies, do not run the suite: name the missing
@@ -43,7 +38,8 @@ A repository may keep one row per test run
 
 - It runs every test run it touches and measures every endpoint it touches, and renews their rows itself.
   It is not finished while one of these rows is not renewed or one of these runs is red.
-  Push the rows before Review 1, so that they make no new head after it.
+  Push the measured rows of endpoints before Review 1.
+  The rows of its heavy runs follow Review 1 and the light checks, together in one commit (topic `run-order`).
 - It touches an endpoint when it changes the handler, or code the handler calls directly.
 - It touches a test run when it changes one of its test files or code of the run's own topic; an import from another
   topic does not count.
@@ -58,11 +54,13 @@ A red run or a value over 100 ms for a reason outside your change does not hold 
 row you cannot renew for such a reason.
 
 1. Enter what the real run gave.
-2. Ignore the row with the script of its list: `--ignore "<name>" <time>`, a time in UTC at most 30 days ahead, for
-   example `2027-01-10T00:00:00Z`.
-3. Assign who repairs it with `task.capture`: a task or pull request that already works on it, else a new task.
+2. Assign who repairs it with `task.capture`: a task or pull request that already works on it, else a new task.
    When the operation is refused, name the missing task in your last answer.
-4. Name in the pull request the row, the time, the evidence that your change is not the cause, and who repairs it.
+3. Ignore the row with its list's script: `--ignore "<name>" <time>`, at most 30 days ahead (`2027-01-10T00:00:00Z`).
+   A new or longer time of a test run of DFXswiss/agent is `--ignore "<name>" <time> <task ID>`, at most 3 days ahead.
+   The task repairs the row, is open, and is yours only if `task.capture` assigned it this row; a check refuses others.
+   Red only for over 100 ms, no task: `--ignore "<name>" <time> "106.2 ms: <statement or call>"`, at most 30 days.
+4. Name in the pull request the row, the time, the evidence that your change is not the cause, and its task or overrun.
 5. Finish your pull request now; do not wait for the repair.
 
 An ignored row holds nothing back until its time, and no review counts it as a finding.
@@ -74,6 +72,7 @@ Ignoring a failure your own change causes is a defect that holds the merge.
 It needs every row of both lists renewed within the last 72 hours, without a margin, and every run green.
 Only an ignored row holds nothing back until its time.
 It starts nothing itself: rows no pull request renewed are run and measured one by one.
-A repository may judge both lists early, as a light check on every pull request and on `develop`.
+A repository may judge both lists early, on every pull request and on `develop`: the response times as a light check,
+the rows of the heavy runs on a pull request as a check of their own (topic `run-order`).
 There a red, old or missing row holds `develop` -> `staging`, your pull request one it lacks, enters red or sets back.
 <!-- for end -->

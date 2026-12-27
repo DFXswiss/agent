@@ -198,6 +198,12 @@ describe('the charts of the platform overview', () => {
       ['2', '0'],
       ['3', '2'],
     ]);
+    // the work stands in core hours, a step without a figure as a dash
+    fireEvent.click(within(charts[1]!).getByTestId('monitoring.chart.table-toggle'));
+    const hours = within(charts[1]!)
+      .getAllByTestId('monitoring.chart.table.row')
+      .map((row) => within(row).getAllByRole('cell').at(-1)!.textContent);
+    expect(hours).toEqual(['–', '–', '1.50 core hours']);
     // the range switch reads its range and keeps it in the address
     fireEvent.click(screen.getByTestId('platform-fleet.charts.range.7d'));
     await waitFor(() => expect(w.client.of(SERIES).at(-1)!.target).toBe('/v1/platform/fleet/series?range=7d'));
@@ -287,6 +293,18 @@ describe('the charts of one device', () => {
       [10, null],
       [60, 62],
       [30, null],
+    ]);
+    // the data table writes the shares in percent, newest step first
+    fireEvent.click(screen.getByTestId('monitoring.chart.table-toggle'));
+    const shares = screen.getAllByTestId('monitoring.chart.table.row').map((row) =>
+      within(row)
+        .getAllByRole('cell')
+        .slice(-4)
+        .map((cell) => cell.textContent),
+    );
+    expect(shares).toEqual([
+      ['–', '–', '62%', '–'],
+      ['60%', '10%', '60%', '30%'],
     ]);
     fireEvent.click(screen.getByTestId('platform-fleet.device.charts.range.30d'));
     await waitFor(() =>
@@ -559,5 +577,22 @@ describe("a device's runner below the minimum version", () => {
     expect(screen.getByTestId('platform-fleet.device.outdated')).toHaveTextContent(
       'Runs 4, below the minimum version 5',
     );
+  });
+
+  it('is told without a running version the hub does not know, and a current one with its two numbers', async () => {
+    const page = async (runner: Record<string, unknown>) => {
+      const w = await adminWorld(() => fleetBody([{ device_id: DEVICE, runner_version: runner }]));
+      mount(w, at, `/platform/fleet/${DEVICE}`);
+      const toggle = await screen.findByTestId('platform-fleet.device.values.toggle');
+      if (toggle.getAttribute('aria-expanded') === 'false') fireEvent.click(toggle);
+      return screen.getByTestId('platform-fleet.device.runner-version');
+    };
+    await page({ state: 'below_minimum_version', running: null, expected: 5 });
+    const outdated = screen.getByTestId('platform-fleet.device.outdated');
+    expect(outdated).toHaveTextContent(/^Runner version not known, minimum version 5$/);
+    expect(outdated).toHaveAttribute('data-running', '');
+    cleanup();
+    expect(await page({ state: 'ok', running: 6, expected: 5 })).toHaveTextContent('Runs 6, minimum version 5');
+    expect(screen.queryByTestId('platform-fleet.device.outdated')).toBeNull();
   });
 });

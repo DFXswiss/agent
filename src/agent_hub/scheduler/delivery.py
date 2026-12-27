@@ -22,9 +22,9 @@ not before its device connected, a hold of the session ended or its mark for a m
 Not counted: a `working` session (its next prompt waits for the end of the turn, on purpose), a `resuming` one (the
 runner took the prompt up, its VM starts), one that holds its prompts on purpose, in whatever state (credit, budget,
 model quota: `watchdog.HOLDS_SQL`; an access order that waits, also an urgency hold: `watchdog.ORDER_WAITS`), one
-suspended for model quota whose wait was lifted while its organization's credit is used up (`watchdog.QUOTA_PAUSED`, as
-the watchdog judges it: the reason outlives the wait), one held back for a move (`prompts.HELD_FOR_MOVE`) and an
-interrupted one.
+suspended for model quota whose wait was lifted while its organization's credit is used up (`_paused_sql`: the reason
+outlives the wait, and only a session that costs credit waits for it), one held back for a move
+(`prompts.HELD_FOR_MOVE`) and an interrupted one.
 
 **When.** The job `scheduler.delivery` measures every `INTERVAL_SECONDS` (`measure`) and keeps the result in the hub
 process (`STATE`, one process serves the hub; nothing is stored, like `agent_hub.health.restarts.STATE`), so a placement
@@ -75,10 +75,17 @@ ALARM_SECONDS = 240
 """How long a measurement counts for the alarm: four writes of the textfile, whose rule fires after two minutes."""
 OVERLAP_SECONDS = 5
 """How far `delivered` reads back behind the last measurement: a transition received before it may commit after it."""
-_PAID_SINCE = "CASE WHEN {paused} THEN (SELECT a.refilled_at FROM hub.credit_account a WHERE a.org_id = s.org_id) END"
+CHARGED_SQL = (
+    "(COALESCE(s.model_access, '') = 'platform'"
+    " OR EXISTS (SELECT 1 FROM hub.device d WHERE d.id = s.device_id AND d.kind = 'platform'))"
+)
+"""SQL over `hub.session s`: the session costs the credit of its organization, so used up credit holds it - every one
+on a platform device, and one with platform access on an organization's own (the runner's rule,
+`agent_runner.billing.pause.charged`)."""
+_PAID_SINCE = "CASE WHEN {paused} THEN (SELECT {refilled} FROM hub.credit_account a WHERE a.org_id = s.org_id) END"
 """SQL over `hub.session s`: when the used up credit of its organization was last filled up again, for a session
-suspended for model quota, which waits for that as well (`watchdog.QUOTA_PAUSED`). The account keeps that time from the
-moment of the change (`billing.credit`, `refilled_at`), whoever changed the balance; the history of the credits cannot
+suspended for model quota that waits for that as well (`_paused_sql`). The account keeps that time from the
+moment of the change (`billing.credit`, `refilled_sql`), whoever changed the balance; the history of the credits cannot
 tell it (Reviews 2 of #3290)."""
 _BEGAN = (
     "GREATEST(n.received_at, p.connected_at, s.wait_at, s.release_closed_at,"
@@ -89,24 +96,25 @@ _BEGAN = (
 prompt - the latest of its state, the connection of its device, the last change of its wait, its access order, the end
 of its mark for a move and the end of its used up credit. None of these times is a delay of the runner."""
 READY_SQL = (
-    f"SELECT s.device_id::text, s.id::text, s.depth, s.state, {_BEGAN},"
-    " CASE WHEN {paused} THEN s.org_id::text END FROM hub.device_presence p"
+    f"SELECT s.device_id::text, s.id::text, s.depth, s.state, {_BEGAN} FROM hub.device_presence p"
     " JOIN hub.session s ON s.device_id = p.device_id AND s.state NOT IN ('stopped', 'failed')"
     " CROSS JOIN LATERAL (SELECT t.received_at FROM hub.session_transition t WHERE t.session_id = s.id"
     " ORDER BY t.seq DESC LIMIT 1) n"
     " WHERE p.disconnected_at IS NULL AND p.last_heartbeat_at > %(after)s"
     " AND (s.state = 'prompt_delivering' OR (s.state IN ('idle', 'suspended') AND s.depth = 0))"
-    " AND NOT {holds} AND NOT {waits} AND NOT {moving} AND NOT {interrupted}"
+    " AND NOT {holds} AND NOT {waits} AND NOT {moving} AND NOT {interrupted} AND NOT ({paused} AND {unpaid})"
     f" AND {_BEGAN} < %(slow)s ORDER BY s.device_id, s.id"
 )
 """The sessions of the connected devices that could take a prompt now and have been able to for longer than
-`SLOW_SECONDS` (module docstring): device, session, depth, state, since when, and the organization of one
-suspended for model quota, whose credit `measure` still has to ask. Its cost follows the live sessions (the
+`SLOW_SECONDS` (module docstring): device, session, depth, state and since when. The credit and when it was filled
+up are read in this one statement, so a credit that comes meanwhile is either not there yet or bounds the wait
+(Review 2 of #3481). Its cost follows the live sessions (the
 partial index `session_device_open`, the primary key of `hub.session_transition`), never the history."""
 READY_SINCE_SQL = (
     "CASE WHEN k.state IN ('working', 'resuming') AND {counted}"
     " AND (s.state = 'prompt_delivering' OR (s.state IN ('idle', 'suspended') AND s.depth = 0))"
-    " AND NOT {holds} AND NOT {waits} AND NOT {moving} AND NOT {interrupted} THEN GREATEST("
+    " AND NOT {holds} AND NOT {waits} AND NOT {moving} AND NOT {interrupted}"
+    " AND NOT ({paused} AND {unpaid}) THEN GREATEST("
     "(SELECT y.received_at FROM hub.session_transition y WHERE y.session_id = s.id ORDER BY y.seq DESC LIMIT 1),"
     " s.wait_at, s.release_closed_at,"
     " (SELECT o.decided_at FROM hub.session_access o WHERE o.session_id = s.id),"
@@ -116,7 +124,9 @@ READY_SINCE_SQL = (
 """SQL over a step `k` (`state`, `reason`) and the row `s` of its session as it was before it: since when the session
 could have taken the prompt with which this step may begin (`hub.session_transition.ready_since`), NULL for a step that
 begins with none: another state, a turn no prompt began (`prompts.UNCOUNTED_TURNS`), a session that held its prompts
-until then. The hub stores it with the step (`agent_hub.sessions.transitions`), since the step or a later one overwrites
+until then, one suspended for model quota that costs credit also while that of its organization is used up at the
+step (a monitor run wakes it all the same).
+The hub stores it with the step (`agent_hub.sessions.transitions`), since the step or a later one overwrites
 what it is made of: a session that ends or is paused again takes the end of its last hold with it (Review 2 of
 #3212)."""
 TAKEN_SQL = (
@@ -134,9 +144,16 @@ session took a prompt says `_taken_up`. Its cost follows the steps of these seco
 history (the partial index `session_transition_ready`)."""
 
 
-@functools.cache
 def ready_since_sql() -> str:
     """`READY_SINCE_SQL` with its conditions, those of `READY_SQL`."""
+    from agent_hub.billing import credit  # noqa: PLC0415 - as in `measure`
+
+    return _ready_since_sql(credit.start_micro())
+
+
+@functools.cache
+def _ready_since_sql(start: int) -> str:
+    from agent_hub.billing import credit  # noqa: PLC0415 - as in `measure`
     from agent_hub.failover import watchdog  # noqa: PLC0415 - the failover area imports the scheduler
     from agent_hub.sessions import prompts  # noqa: PLC0415 - the sessions area imports the scheduler
 
@@ -146,8 +163,18 @@ def ready_since_sql() -> str:
         waits=watchdog.ORDER_WAITS,
         moving=prompts.HELD_FOR_MOVE,
         interrupted=INTERRUPTED_SQL,
-        paused=watchdog.QUOTA_PAUSED,
+        paused=_paused_sql(),
+        unpaid=credit.exhausted_sql("s.org_id", "k.received_at", start),
+        refilled=credit.refilled_sql(start),
     )
+
+
+def _paused_sql() -> str:
+    """SQL over `hub.session s`: suspended for model quota and held by used up credit as well, never NULL - a session
+    suspended for want of prompts has no reason (Review 1 of #3481)."""
+    from agent_hub.failover import watchdog  # noqa: PLC0415 - the failover area imports the scheduler
+
+    return f"(COALESCE({watchdog.QUOTA_PAUSED}, false) AND {CHARGED_SQL})"
 
 
 def _array(words: Sequence[str]) -> str:
@@ -246,30 +273,29 @@ def measure(connection: Connection, now: datetime, online_after: datetime) -> di
     from agent_hub.failover import watchdog  # noqa: PLC0415 - the failover area imports the scheduler
     from agent_hub.sessions import prompts  # noqa: PLC0415 - as above
 
+    start = credit.start_micro()
     query = READY_SQL.format(
         holds=watchdog.HOLDS_SQL.replace("%s", "%(holding)s"),
         waits=watchdog.ORDER_WAITS,
-        paused=watchdog.QUOTA_PAUSED,
+        paused=_paused_sql(),
+        unpaid=credit.exhausted_sql("s.org_id", "%(now)s", start),
+        refilled=credit.refilled_sql(start),
         moving=prompts.HELD_FOR_MOVE,
         interrupted=INTERRUPTED_SQL,
     )
     slow = now - timedelta(seconds=SLOW_SECONDS)
     rows = connection.execute(
-        query, {"after": online_after, "slow": slow, "holding": list(watchdog.HOLDING_REASONS)}
+        query, {"now": now, "after": online_after, "slow": slow, "holding": list(watchdog.HOLDING_REASONS)}
     ).fetchall()
     mains: dict[str, list[str]] = {}
-    for device, session, depth, _state, _since, _paused in rows:
+    for device, session, depth, _state, _since in rows:
         if depth == 0:
             mains.setdefault(device, []).append(session)
     pending = _pending(connection, mains)
-    paused = sorted({org for _device, session, _depth, _state, _since, org in rows if org and session in pending})
-    unpaid = credit.exhausted_orgs(connection, paused, now) if paused else {}
     begins: dict[str, list[datetime]] = {}
-    for device, session, depth, state, since, org in rows:
+    for device, session, depth, state, since in rows:
         waited = pending.get(session)
         if depth == 0 and (waited is None or watchdog.at_terminal(state, depth, waited)):
-            continue
-        if org and unpaid.get(org):
             continue
         began = watchdog.delivering_since(since, waited)
         if began < slow:

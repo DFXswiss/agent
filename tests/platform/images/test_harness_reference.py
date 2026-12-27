@@ -258,7 +258,7 @@ SHARED = frozenset({"cloudflare", "host-bridge", "mail-and-telegram", "productio
 """The topics several operation types share. An entry reaches every session, also one whose profile does not allow the
 type, and an organization's own profile may allow any one of the types a topic belongs to: so everyone reads them, and
 no entry points a session to a rule it cannot read."""
-EVERYONE = SHARED | {"ci", "reduced-review", "reviews", "reviews-by-comment"}
+EVERYONE = SHARED | {"ci", "reduced-review", "reviews", "reviews-by-comment", "run-order"}
 OPEN = frozenset({"open-steps"})
 MAIN = OPEN | frozenset({"finish", "merge", "working-modes", "mode-coordinator", "mode-monitor"})
 VM = frozenset({"browser", "mac", "tests", "vault", "work-vm"})

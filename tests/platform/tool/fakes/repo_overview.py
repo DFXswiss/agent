@@ -146,6 +146,8 @@ def _install_merge_rules(hub: HubFake, role: Callable[[Request, str], str | None
                 return 400, {"error": "params_invalid", "detail": {"pointers": [f"/{name}"]}}
         key = (rule["repo"], rule["base"])
         others = [item for item in repos(hub).rules if (item["repo"], item["base"]) != key]
+        stored = any(item["repair_ignores"] for item in repos(hub).rules if item not in others)
+        rule = {"repair_ignores": stored, **rule}
         repos(hub).rules = [*others, {**rule, "set_by": request.user, "set_at": "2026-12-26T12:00:00.000Z"}]
         return 200, answer()
 

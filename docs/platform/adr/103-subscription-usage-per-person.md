@@ -313,8 +313,8 @@ So the request accepts and returns, as the summary does ([ADR-2721](2721-read-th
 
 - **`order=new`** leaves an order and is answered at once with `order {id, state}` and without figures (`subscriptions`, `people` and `people_total` null).
   The client asks again with that ID and its other parameters unchanged until the answer holds the figures (SUB-USAGE-ORDER).
-- **The orders are those of the summary** (`agent_hub.subscriptions.orders`): one thread makes both kinds in the order of arrival, so a long span delays a summary ordered after it by its own time, and the other way round.
-  An order belongs to its user and to the read it was left for (`Scope`); named on the other route it is unknown.
+- **The orders are those of the summary** (`agent_hub.subscriptions.orders`): one thread makes them, and those of the token use per hour ([ADR-2880](2880-the-token-use-per-hour-is-read-from-day-rows.md), point 9), in the order of arrival, so a long span delays an order after it by its own time, and the other way round.
+  An order belongs to its user and to the read it was left for (`Scope`); named on another route it is unknown.
 - A span without `until` ends when the work of its order begins, so nothing between the request and its work is left out, but at most 92 days after `since`.
   It is checked against the clock when its order is left and not again for a request that asks for that order: a span of almost 92 days would otherwise be refused while its client waits for it.
 - An order answers the parameters it was left for; named with others it is unknown.

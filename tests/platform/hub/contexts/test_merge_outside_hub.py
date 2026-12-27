@@ -48,6 +48,7 @@ from agent_hub.merging.policy import FACTS_PENDING, OUTSIDE, Pinned
 from agent_hub.operations import limits
 from agent_hub.records import outside_merge, outside_read
 from tests.platform.feature_switches import without
+from tests.platform.hub import person_waits
 from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.contexts.test_core_pull_task import CoreOrg, core_org
 from tests.platform.hub.contexts.test_pr_involvement import done, involve
@@ -222,14 +223,16 @@ def test_a_head_the_conditions_hold_back_keeps_its_reason_and_asks_nothing(
     assert marks(ops) == [(None, f"held:{reason}")]
 
 
-def test_a_label_waits_for_holds_the_merge_until_the_read_names_it_no_more(ops: Ops) -> None:
-    """ADR-695, addendum of 2026-12-25; the end of the label changes the read, so the row is built again."""
-    ready(ops, seen={**READ, "waits_for": True})
+def test_the_wait_for_a_person_holds_the_merge_until_a_person_ended_it(ops: Ops) -> None:
+    """ADR-695, addendum of 2026-12-25: the wait is a row of the hub, and its end alone lets the hub ask."""
+    ready(ops)
+    person_waits.wait(ops.desk, table="pull_record_pull", number=NUMBER)
     assert merged(ops) == {"waits_for": 1}
     assert asked(ops) == []
     assert marks(ops) == [(None, "held:waits_for")]
-    assert "held:waits_for" in outside_merge.HELD_FOR_GOOD
-    read(ops, READ)
+    built(ops)
+    assert merged(ops) == {"waits_for": 1}  # a new build ends no wait
+    person_waits.end(ops.desk, table="pull_record_pull", number=NUMBER)
     built(ops)
     assert merged(ops) == {"asked": 1}
 
@@ -824,7 +827,6 @@ def test_master_is_a_release_base_of_the_hubs_merge_outside_the_core_list() -> N
         "held:release_base",
         "held:person",
         "held:stage",
-        "held:waits_for",
         "held:asked",
     }
 
