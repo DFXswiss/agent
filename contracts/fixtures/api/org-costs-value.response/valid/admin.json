@@ -61,6 +61,7 @@
   "subscriptions": [
     {
       "subscription_id": "01a26000-0000-7000-8000-00000000000a",
+      "provider": "claude",
       "tier": "max_20x",
       "created_at": "2026-11-01T08:00:00.000Z",
       "active_days": 7.0,
@@ -71,6 +72,7 @@
     },
     {
       "subscription_id": "01a26000-0000-7000-8000-00000000000b",
+      "provider": "openai",
       "tier": null,
       "created_at": "2026-10-01T08:00:00.000Z",
       "active_days": 7.0,

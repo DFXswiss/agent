@@ -59,7 +59,7 @@ Every round after the first is a later head.
 - `coordinator_records` (platform): the steps of the audit action `task.mode_driver` of the mode, and the hooks.
   A row with a `reason` (the hub's reason of `start`, ADR-1417 section 2) counts under `mode_driver_reasons` by its reason, not as a step.
   So do the rows `undelivered` and `session_ended` of a job (ADR-1417, addendum of 2026-12-21); the row of a new job that keeps the step counts as that step once more.
-  The reasons of a wait without a job count there as well (`checks_pending`, `checks_held`, `light_missing`, `auto_fix`, `conflict_list`, `rerun_pending`, `turn_open`, and auto-merge's read reasons in `checks`; ADR-1417, addendum "Every silent wait names its reason").
+  The reasons of a wait without a job count there as well (`checks_pending`, `checks_held`, `light_missing`, `fork_head`, `auto_fix`, `conflict_list`, `rerun_pending`, `turn_open`, and auto-merge's read reasons in `checks`; ADR-1417, addendum "Every silent wait names its reason").
   The reason `no_change_yet` of `observe` counts there as well (ADR-1417, addendum of 2026-12-22).
   The reason `merge_unknown`, a wait without a review job while GitHub's merge state of the head is not current, counts there as well (ADR-1417, addendum of 2026-12-23).
   So do `review_late` and `light_late`, a start the hub owes for more than 15 minutes (ADR-1417, addendum "A review needs no fresh read").
