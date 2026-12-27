@@ -327,6 +327,18 @@ The hub is operated as exactly one process
 - Endpoint: `POST /v1/me/recovery/begin`
   - Right: user
   - Request → Response: `{}` → `{ceremony_id,challenge,options}` (ceremony `recovery_rotate`, 300 s, one attempt; `options` as for login; KOR-01); its assertion authorises one recovery-code replacement, one `register/begin {add:true}`, one `POST /v1/me/approval-passkeys/register/begin` (section 4.1b) or one step confirmation (below)
+- Endpoint: `GET /v1/me/orchestration`
+  - Right: user, never the agent of an ordinary session (`403 mode_needs_instruction`)
+  - Request → Response: optional `repo` and `number` → `{caller,claim,leads,leads_cut,watched,watched_cut}`: which orchestrator of the user runs the passes, who leads which task or pull request until when, and the watched tasks; with `repo` and `number` only the lead that decides for this pull request (`contracts/changes/ORCHESTRATOR-CLAIM.md`, ADR-2807)
+- Endpoint: `POST /v1/me/orchestration/claim`
+  - Right: as above, a caller with a name (`Agent-Lead` of a local agent, or the hosted orchestrator)
+  - Request → Response: `{action,seconds,to}` → `{claim}`; `409 conflict` `claim_held` or `claim_not_held`
+- Endpoint: `POST /v1/me/orchestration/leads`
+  - Right: as above; the person may hand over or end a lead with `force`
+  - Request → Response: `{action,target,until,to,force}` → `{lead}`; `409 conflict` `led_by_other`, `lead_not_held` or `lead_name_missing`
+- Endpoint: `POST /v1/me/orchestration/watched`
+  - Right: as for the read
+  - Request → Response: `{action,task_id}` → `{task_id,watched,changed}`
 - Endpoint: `GET /v1/me/step-confirmations`
   - Right: user (feature `step_confirmation`, ADR-1750 gap G1)
   - Request → Response: → `{confirmations:[{confirmation_id,agent_id,method,route,target,created_at,expires_at,fields}],cut}`: the caller's open confirmations of steps of the person, newest first, at most 50, each with the decisive fields of its body (`fields`, with the defaults the handler fills in); the web client and every agent of the user read it

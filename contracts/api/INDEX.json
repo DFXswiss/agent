@@ -4071,6 +4071,74 @@
     },
     {
       "method": "GET",
+      "path": "/v1/me/orchestration",
+      "name": "me-orchestration",
+      "section": "4.1",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/me-orchestration.request.json",
+      "response": "api/me-orchestration.response.json",
+      "read_resource": "me.orchestration",
+      "streaming": false,
+      "owner": "ADR-2807"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/me/orchestration/claim",
+      "name": "me-orchestration-claim-post",
+      "section": "4.1",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/me-orchestration-claim-post.request.json",
+      "response": "api/me-orchestration-claim-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-2807"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/me/orchestration/leads",
+      "name": "me-orchestration-leads-post",
+      "section": "4.1",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/me-orchestration-leads-post.request.json",
+      "response": "api/me-orchestration-leads-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-2807"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/me/orchestration/watched",
+      "name": "me-orchestration-watched-post",
+      "section": "4.1",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/me-orchestration-watched-post.request.json",
+      "response": "api/me-orchestration-watched-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-2807"
+    },
+    {
+      "method": "GET",
       "path": "/v1/me/step-confirmations",
       "name": "me-step-confirmations",
       "section": "4.1",
