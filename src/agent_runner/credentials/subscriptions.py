@@ -1,7 +1,7 @@
 """Subscription records by ID on the device (KOR-69, ADR-090 sections 1 and 2; 03-api.md section 6.1
 `/v1/device/subscriptions`; 04-crypto.md section 4.4; 02-data-model.md section 4 `subscription_cache`).
 
-A subscription is one `claude_subscription` record of a user, named by its record ID, sealed in the user's `cred`
+A subscription is one record of a user or an organization, named by its record ID, sealed in the user's `cred`
 scope like every record of the user. The primary record is the one of the legacy cache (`cache.py`); the further ones
 are created by this device's logins (`store_login`) and by the owner's clients.
 
@@ -34,12 +34,12 @@ are created by this device's logins (`store_login`) and by the owner's clients.
   sealed again under it (same body, version + 1, without a request; ADR-090 section 1); a concurrent write leaves it
   for the next round.
 
-**The second agent program (`PROGRAM_KIND`, ADR-1882 as amended on 2026-12-24).** An organization's further
-`openai_subscription` records are kept here by record ID as well, by the same steps: every function takes the record
-`kind` (the first program's by default) and sees only rows of that kind, so no reader of one program ever meets a
-record of the other. What differs:
+**The second agent program (`PROGRAM_KIND`, ADR-1882 as amended on 2026-12-24 and 2026-12-27).** The further
+`openai_subscription` records of an organization and of a person are kept here by record ID as well, by the same steps:
+every function takes the record `kind` (the first program's by default) and sees only rows of that kind, so no reader of
+one program ever meets a record of the other. What differs:
 
-- The organization's **primary** record of the kind stays where it is, in `runner.credential_cache` under its owner
+- The owner's **primary** record of the kind stays where it is, in `runner.credential_cache` under its owner
   and kind (`cache.py`): it is never cached here (`fetch` answers it uncached, `sync_owner` skips it). A row whose
   record became the primary one goes without a purge: the record still exists.
 - A purged row calls the listeners of `cache.subscribe` with its record ID, so the gateways withdraw a deleted record
@@ -48,7 +48,7 @@ record of the other. What differs:
 - An empty list proves nothing by itself: while its feature `multi_agent` is off, the hub answers one for this kind
   whatever it holds. So before an empty list purges or proves anything, this device reads its state from the hub, which
   names whether the kind is served (`_served`); otherwise it counts as no list.
-- A new login keeps `name` and `note`, and `email` only while the account is the same one (`kept_fields`).
+- A new login keeps `name`, `note` and `use`, and `email` only while the account is the same one (`kept_fields`).
 
 One record is read and written at the hub one after the other on this device (`cache._fetch_lock`, by record ID).
 
@@ -86,7 +86,7 @@ NOT_HELD = ("forbidden", "not_found")
 """The codes of a refused write that may mean that the hub does not hold the record (`held_at_hub` decides)."""
 STORED = "stored"
 UNPROVEN = "unproven"
-KEPT = {KIND: ("name", "note", "use", "mailbox"), PROGRAM_KIND: ("name", "note")}
+KEPT = {KIND: ("name", "note", "use", "mailbox"), PROGRAM_KIND: ("name", "note", "use")}
 """Body fields a new login keeps from the record it replaces, by kind (`kept_fields`)."""
 
 

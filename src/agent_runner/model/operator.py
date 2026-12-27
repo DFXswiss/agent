@@ -41,11 +41,13 @@ runner log and the metrics.
   verified like every record of its owner (`credentials.subscriptions`) and used only for a session of an
   organization that both the hub releases it for - `orgs` of its row, the one rule of the hub's list and of the
   placement (ADR-788; a row without valid `orgs` releases nothing for a new session, `Pool.former`) - and its
-  **sealed** `use` allows - `orgs` names it, or `pool` and the owner holds the platform role `operator` while the
-  organization may use the operator's pool by the rule of
-  the token files (`allows`). The hub names an organization for the pool only while the verified platform log grants
+  **sealed** `use` allows - `orgs` names it (a record of the organization itself without a use: that organization), or
+  `pool` and the owner holds the platform role `operator` while the organization may use the operator's pool by the rule
+  of the token files (`allows`). The hub names an organization for the pool only while the verified platform log grants
   it, so an organization the environment list alone grants gets the token files only (ADR-788 section 2 c). A record
-  without a token, without a use or that does not open is no entry. A session bound to an entry that is no longer
+  without a token, with a use out of form or that does not open is no entry. The list names the second program's
+  records too, each with its `kind`: they never enter the pool (`_shared_rows`), and `model.ordered` checks their
+  release and sealed use by the same two rules. A session bound to an entry that is no longer
   released for its organization (`Pool.ended`: the hub's list no longer names the organization for this device - also
   when the device lost the owner's key eligibility, ADR-788 section 2 h -, or the sealed use no longer allows it)
   loses its access at once (`model.gateways`, ADR-788 section 4) - it never keeps the token of a subscription the
@@ -427,8 +429,8 @@ def sealed_allows(state: PlatformState | None, env_orgs: frozenset[str], use: Us
     """The sealed use of a further subscription allows the organization (ADR-090 section 3): it names it, or its `pool`
     is set, its owner holds the role `operator` in the verified platform log and the organization may use the pool
     (`pool_allows`). Which organizations the pool may serve at all is the hub's: its row names only organizations the
-    platform log grants (`Pool.lists`, ADR-788 section 2 c). The rule of `Pool.seals` and of the relay
-    (`sealed_use_allows`)."""
+    platform log grants (`Pool.lists`, ADR-788 section 2 c). The rule of `Pool.seals`, of the relay and of the second
+    program's records (`sealed_use_allows`)."""
     if org_id in use.orgs:
         return True
     if not use.pool or state is None or not state.has_role(use.owner, OPERATOR_ROLE):
@@ -437,10 +439,10 @@ def sealed_allows(state: PlatformState | None, env_orgs: frozenset[str], use: Us
 
 
 def sealed_use_allows(context: Any, owner: str, value: object, org_id: str) -> bool:
-    """The sealed use `value` of a further subscription of `owner` allows `org_id` on this device: `sealed_allows`
-    with the daemon's verified platform state (`platform_of`) and the environment's organizations of a configured pool
-    (none without one). A central executor has no `OPERATOR_SUBSCRIPTION_DIR` and needs none (ADR-538 section 3a). A
-    use out of form allows nothing."""
+    """The sealed use `value` of a subscription of `owner`, of either program, allows `org_id` on this device:
+    `sealed_allows` with the daemon's verified platform state (`platform_of`) and the environment's organizations of a
+    configured pool (none without one). A central executor has no `OPERATOR_SUBSCRIPTION_DIR` and needs none (ADR-538
+    section 3a). A use out of form allows nothing, and none at all what `_use` says."""
     use = _use(owner, 0, value)
     if use is None:
         return False
@@ -583,17 +585,24 @@ def _org_ids(value: object) -> frozenset[str] | None:
     return frozenset(value)
 
 
-def _shared_rows(desired: Mapping[str, Any] | None) -> list[Any] | None:
+def _shared_rows(desired: Mapping[str, Any] | None, kind: str = subscriptions.KIND) -> list[Any] | None:
+    """The rows of `subscriptions.shared` but those of the other program: a row names its `kind` towards a runner that
+    knows both, and one without it is the first program's."""
     section = None if desired is None else desired.get("subscriptions")
     rows = section.get("shared") if isinstance(section, Mapping) else None
-    return rows if isinstance(rows, list) else None
+    if not isinstance(rows, list):
+        return None
+    return [row for row in rows if not isinstance(row, Mapping) or row.get("kind", subscriptions.KIND) == kind]
 
 
-def listed_shared(desired: Mapping[str, Any] | None) -> list[tuple[str, str, frozenset[str] | None]] | None:
-    """`(record ID, owner, organizations)` of `subscriptions.shared` of the desired state, None when the desired state
-    has no such list. Malformed rows are left out (`Pool.partial`); a row without valid `orgs` (a hub before ADR-788)
-    has None for them: the runner never widens a release to organizations the hub did not name (`refresh_shared`)."""
-    rows = _shared_rows(desired)
+def listed_shared(
+    desired: Mapping[str, Any] | None, kind: str = subscriptions.KIND
+) -> list[tuple[str, str, frozenset[str] | None]] | None:
+    """`(record ID, owner, organizations)` of `subscriptions.shared` of the desired state for the program of `kind`,
+    None when the desired state has no such list. Malformed rows are left out (`Pool.partial`); a row without valid
+    `orgs` (a hub before ADR-788) has None for them: the runner never widens a release to organizations the hub did not
+    name (`refresh_shared`)."""
+    rows = _shared_rows(desired, kind)
     if rows is None:
         return None
     found: list[tuple[str, str, frozenset[str] | None]] = []
@@ -642,6 +651,11 @@ def ensure(context: Any, *, held: bool = False) -> Pool | None:
 
 
 def _use(owner: str, version: int, value: object) -> Use | None:
+    """The sealed use of a record. A body without one names its owner alone: an organization's subscription then serves
+    that organization, as the hub's default mirror says (ADR-1882, amendment of 2026-12-27), and a person's serves
+    nobody, since no organization has a person's ID; one out of form is None."""
+    if value is None:
+        return Use(owner=owner, pool=False, orgs=frozenset({owner}), version=version)
     if not isinstance(value, Mapping) or not isinstance(value.get("pool"), bool):
         return None
     orgs = _org_ids(value.get("orgs"))

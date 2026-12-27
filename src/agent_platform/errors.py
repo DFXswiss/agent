@@ -366,8 +366,8 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "out. `--name`, `--note`, `--device` and `--wait` do."
     ),
     ("invalid_argument", "first_program_only"): (
-        "Only a subscription of the first agent program has a use and an own mailbox; this one is of the second "
-        "program and serves its organization. `rename`, `note`, `login`, `logout` and `remove` take it by its ID."
+        "Only a subscription of the first agent program has an own mailbox; this one is of the second program. "
+        "`rename`, `note`, `use`, `login`, `logout` and `remove` take it by its ID."
     ),
     ("hub_refused", "claim_held"): (
         "Another orchestrator of your user (`holder`) runs the passes until `until`: run none now. Take them once the "

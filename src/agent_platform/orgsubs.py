@@ -40,8 +40,9 @@ subscriptions, the own mailbox included; the other `subscriptions` commands (`lo
   on with it, `--back --job <id>` moves it back to the caller.
 - `subscriptions transfer --org <org> --id <subscription> [--dry-run]` (ADR-1882 amendment of 2026-12-25): exactly this
   one of the caller's own subscriptions moves, of either program - a further one of the first program by the job above,
-  the own login of the second one as `--program` moves it. `--back --id <subscription>` moves one of the organization's
-  back that the caller moved there, whatever job or client moved it (`not_moved_by_you` for any other).
+  the own login or a further one of the second one as `--program` moves it. `--back --id <subscription>` moves one of
+  the organization's back that the caller moved there, whatever job or client moved it (`not_moved_by_you` for any
+  other).
 - `subscriptions transfer --org <org> --back --job <id>`: the rollback - the records the caller moved with that job go
   back under the caller's own `CK`, as a job of the direction `to_user`.
 - `subscriptions org-rotate --org <org>`: a new epoch of the organization's credential key, wrapped for every reader
@@ -155,7 +156,7 @@ def _sealed(
 # --- the subscription login of the second agent program (ADR-1882 amendment of 2026-12-23) ------------------------
 
 PROGRAM_KIND = subscriptions.PROGRAM_KIND
-"""The kind of the second agent program's subscription login: a person's one primary record of it moves to the
+"""The kind of the second agent program's subscription login: a person's primary or further record of it moves to the
 organization - its primary record, or a further one beside it - and back (`agent_hub.subscriptions.orgowned.
 PROGRAM_KINDS`)."""
 PROGRAM_PROVIDER = "openai"
@@ -403,9 +404,9 @@ def refuse_same_account(account: Account, org: str, record_id: str) -> dict[str,
 
 
 def _refused_login(body: dict[str, Any]) -> None:
-    """The logged-out form of a record whose new login was refused: only the owner's words stay, not the address, which
-    is the other record's."""
-    kept = {name: body[name] for name in subscriptions.LIMITS if name in body}
+    """The logged-out form of a record whose new login was refused: only the owner's words and the use stay, not the
+    address, which is the other record's."""
+    kept = {name: body[name] for name in subscriptions.KEPT if name in body}
     body.clear()
     body.update(kept, relogin="logged_out")
 
@@ -435,6 +436,14 @@ def _program_transfer(account: Account, org: str, *, dry_run: bool) -> dict[str,
         raise unverified(error.code) from None
     if found is None:
         raise PlatformError("invalid_argument", reason="program_missing")
+    return _program_move(account, org, found, dry_run=dry_run)
+
+
+def _program_move(
+    account: Account, org: str, found: tuple[str, int, dict[str, Any]], *, dry_run: bool
+) -> dict[str, Any]:
+    """`_program_transfer` of the opened own login `found` (record ID, version, body), the primary one or a further
+    one."""
     record_id, version, body = found
     try:
         entry = _program_entry(record_id, version, body, datetime.now(UTC).timestamp())
@@ -519,13 +528,24 @@ def _opened_program(account: Account, org: str, record_id: str, target: str | No
 
 
 def _open(account: Account, record_id: str, org: str | None) -> tuple[int, dict[str, Any]]:
-    """The version and body of a subscription the caller manages (its own, or with `org` the organization's)."""
+    """The version and body of a subscription of the first program the caller manages (its own, or with `org` the
+    organization's)."""
+    version, body, kind = _open_any(account, record_id, org)
+    if kind != KIND:
+        body.clear()
+        raise subscriptions.Unverifiable("header_invalid")
+    return version, body
+
+
+def _open_any(account: Account, record_id: str, org: str | None) -> tuple[int, dict[str, Any], str]:
+    """The version, body and kind of a subscription of either program the caller manages (`_open`)."""
     answer = subscriptions.fetch(account, record_id)
     if answer is None:
         raise subscriptions.Unverifiable("not_found")
     keys = account.cred_keys() if org is None else account.org_cred_keys(org)
-    header, body = subscriptions.open_own(account, record_id, answer, keys, org=org)
-    return int(str(header["version"])), body
+    kind = subscriptions.record_kind(answer)
+    header, body = subscriptions.open_own(account, record_id, answer, keys, org=org, kind=kind)
+    return int(str(header["version"])), body, kind
 
 
 def org_list(account: Account, args: Any, _context: Context) -> dict[str, Any]:
@@ -717,25 +737,27 @@ def _move(
     account: Account, org: str, job: str, record_id: str, target: str | None, *, program: bool = False
 ) -> dict[str, Any]:
     """Seal one record for its new owner (`target` None: the organization) and store it as the job's item. A record
-    of the second program's login (`program`) is opened where it lies now (`_opened_program`); when the hub refuses the
-    write with `version_conflict` - a renewal stored a newer version meanwhile - the newer version is opened and sealed
-    again once, so the moved record holds the newest tokens (`MOVE_MARGIN_S`)."""
+    of the second program (`program`: the own primary one or one of the organization's; a further own one is known by
+    its header) is opened where it lies now (`_opened_program`, `_open_any`); when the hub refuses the write with
+    `version_conflict` - a renewal stored a newer version meanwhile - the newer version is opened and sealed again once,
+    so the moved record holds the newest tokens (`MOVE_MARGIN_S`). The item names the use the record holds sealed
+    (`_item_use`)."""
     url = f"{_base(org)}/subscription-transfers/{segment(job)}/items/{segment(record_id)}"
-    kind = PROGRAM_KIND if program else KIND
     retried = False
     while True:
         try:
             if program:
                 version, body = _opened_program(account, org, record_id, target)
+                kind = PROGRAM_KIND
             else:
-                version, body = _open(account, record_id, org if target is not None else None)
+                version, body, kind = _open_any(account, record_id, org if target is not None else None)
         except subscriptions.Unverifiable as error:
             # the hub answers the item's state: `done` when an earlier write moved it (no failure is recorded then)
             answer = account.call("PUT", url, {"failed": error.code})
             if answer.get("state") == "done":
                 return {"id": record_id, "state": "done"}
             return {"id": record_id, "state": "failed", "reason": error.code}
-        due = _renewal_due(body, datetime.now(UTC).timestamp()) if program else None
+        due = _renewal_due(body, datetime.now(UTC).timestamp()) if kind == PROGRAM_KIND else None
         if due is not None:
             # a renewal may start while it moves: the item stays pending, and `--job <transfer_id>` moves it later
             # (the next step names that, `renewal_due_job`: a new forward job would be refused `duplicate`)
@@ -746,18 +768,39 @@ def _move(
             owner = org if target is None else target
             epoch, key = account.org_cred_key(org) if target is None else account.cred_key()
             record = _sealed(account, record_id, owner, version=version + 1, epoch=epoch, key=key, body=body, kind=kind)
+            used = _item_use(body, target)
         finally:
             body.pop("mailbox", {}).clear()
             body.clear()
         try:
-            answer = account.call("PUT", url, {"record": record, "expected_version": version})
+            answer = _put_item(account, url, {"record": record, "expected_version": version, **used})
         except PlatformError as error:
-            if program and not retried and error.fields.get("hub_error") == "version_conflict":
+            if kind == PROGRAM_KIND and not retried and error.fields.get("hub_error") == "version_conflict":
                 retried = True  # a renewal stored a newer version: open it and seal it again, once
                 continue
             subscriptions.explain(error)
             raise
         return {"id": record_id, "state": answer.get("state"), "version": answer.get("version")}
+
+
+def _item_use(body: dict[str, Any], target: str | None) -> dict[str, Any]:
+    """The mirror of the moved record's use: the one its body holds; for a record that comes back to a person without
+    one the empty use, since a person's record without a use serves nobody; none for an organization's record without
+    one, which serves that organization."""
+    if "use" in body:
+        return {"use": dict(body["use"])}
+    return {} if target is None else {"use": {"pool": False, "orgs": []}}
+
+
+def _put_item(account: Account, url: str, item: dict[str, Any]) -> dict[str, Any]:
+    """Store a moved record; a hub from before 2026-12-27 refuses the field `use`, which is then left out."""
+    try:
+        return account.call("PUT", url, item)
+    except PlatformError as error:
+        unknown = error.fields.get("hub_error") == "request_invalid" and error.detail.get("pointers") == ["/use"]
+        if "use" not in item or not unknown:
+            raise
+        return account.call("PUT", url, {name: value for name, value in item.items() if name != "use"})
 
 
 def _job(account: Account, org: str, job: str) -> dict[str, Any]:
@@ -820,18 +863,21 @@ def _by_id(account: Account, org: str, record_id: str, args: Any) -> dict[str, A
 
 
 def _transfer_one(account: Account, org: str, record_id: str, *, dry_run: bool) -> dict[str, Any]:
-    """`subscriptions transfer --id` of an own further subscription of the first program (module docstring). One that is
-    not the caller's is `not_found`, the primary one `primary`, one that does not open names its code; each before any
-    job."""
+    """`subscriptions transfer --id` of an own further subscription (module docstring); one of the second program moves
+    as `--program` moves the primary one (`_program_move`). One that is not the caller's is `not_found`, the primary one
+    `primary`, one that does not open names its code; each before any job."""
     answer = subscriptions.fetch(account, record_id)
     if answer is None or answer.get("owner_id") != account.user_id:
         raise PlatformError("not_found")
     if answer.get("primary") is True:
         raise PlatformError("invalid_argument", reason="primary")
+    kind = subscriptions.record_kind(answer)
     try:
-        _header_of, body = subscriptions.open_own(account, record_id, answer, account.cred_keys())
+        header, body = subscriptions.open_own(account, record_id, answer, account.cred_keys(), kind=kind)
     except subscriptions.Unverifiable as error:
         raise unverified(error.code) from None
+    if kind == PROGRAM_KIND:
+        return _program_move(account, org, (record_id, int(str(header["version"])), body), dry_run=dry_run)
     entry = {"id": record_id, "name": body.get("name"), "email": body.get("email")}
     body.pop("mailbox", {}).clear()
     body.clear()

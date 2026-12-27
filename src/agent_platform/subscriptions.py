@@ -73,7 +73,10 @@ measure only). The token is created on the device and never printed here.
   optional): the program's own login (`creds.run_program_login`), followed with `program login --request <id>`.
 - `login`, `rename`, `note`, `logout` and `remove` with the ID of an organization's second-program subscription do for
   it what they do for a first-program one, the primary one included; `logout` keeps its name, note and address and says
-  why there is no login (`relogin` `logged_out`). `use` and `mailbox` are the first program's (`first_program_only`).
+  why there is no login (`relogin` `logged_out`). `mailbox` is the first program's (`first_program_only`).
+- `rename`, `note`, `use`, `logout` and `remove` take a further subscription of either program, a person's and an
+  organization's alike (ADR-1882, amendment of 2026-12-27). An organization's subscription without a use serves its
+  organization; `use --measure` seals the empty use, which serves nobody.
 - `subscriptions login --id`: the same for an existing subscription (log in again; name, note and use stay).
 - `subscriptions rename --id --name`, `note --id (--note | --clear)`, `logout --id`: the record is opened in memory,
   changed (`logout` drops the access and the refresh token, so the device renews nothing) and sealed again under
@@ -170,7 +173,7 @@ from urllib.parse import urlencode
 from agent_platform import devicereq, subaddresses, subsummary, vnc, weblinks
 from agent_platform.account import Account, Names, unverified
 from agent_platform.commands import Context, Tree
-from agent_platform.credentials import valid_mailbox, valid_program_subscription
+from agent_platform.credentials import MAX_ORGS, valid_mailbox, valid_program_subscription, valid_use
 from agent_platform.devicereq import (
     Keys,
     check_wait,
@@ -218,11 +221,12 @@ TOKEN_RE = re.compile(r"^[!-~]{1,4096}$")
 EMAIL_RE = re.compile(r"^[!-?A-~]{1,64}@[A-Za-z0-9-]{1,63}(\.[A-Za-z0-9-]{1,63}){0,8}$")
 UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 LIMITS = {"name": 64, "note": 500}
+KEPT = (*LIMITS, "use")
+"""What a second-program record keeps when its login ends (`logout`)."""
 KINDS = ("setup_token", "login_token", "oauth_login")
 LABEL_RE = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
 SCOPE_RE = re.compile(r"^[a-z_:]{1,64}$")
 RELOGIN = "renewal_refused"
-MAX_ORGS = 50
 USAGE_PERIODS = ("five_hour", "week", "range")
 TIME_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z$")
 ESTIMATE_NOTE = (
@@ -264,18 +268,6 @@ class Unverifiable(Exception):
 def label(value: object, most: int) -> bool:
     """A name or note: 1..most characters, no control character."""
     return isinstance(value, str) and 0 < len(value) <= most and all(ord(char) >= 0x20 for char in value)
-
-
-def valid_use(value: object) -> bool:
-    if not isinstance(value, dict) or set(value) != {"pool", "orgs"} or not isinstance(value["pool"], bool):
-        return False
-    orgs = value["orgs"]
-    return (
-        isinstance(orgs, list)
-        and len(orgs) <= MAX_ORGS
-        and all(isinstance(org, str) and UUID_RE.fullmatch(org) for org in orgs)
-        and len(set(orgs)) == len(orgs)
-    )
 
 
 def _valid_login(body: dict[str, Any]) -> bool:
@@ -573,14 +565,14 @@ def open_own(
     return checked, body
 
 
-def record_kind(account: Account, answer: dict[str, Any]) -> str:
-    """The program a record of `GET /v1/subscriptions/{id}` is managed as: `PROGRAM_KIND` for an organization's
-    subscription of the second program, else `KIND` - from the header as the hub sent it, which `open_own` then checks
-    against the record's signature."""
+def record_kind(answer: dict[str, Any]) -> str:
+    """The program a record of `GET /v1/subscriptions/{id}` is of: `PROGRAM_KIND` for a subscription of the second
+    program, a person's or an organization's, else `KIND` - from the header as the hub sent it, which `open_own` then
+    checks against the record's signature."""
     record = answer.get("record")
     header = record.get("header") if isinstance(record, dict) else None
     named = header.get("kind") if isinstance(header, dict) else None
-    return PROGRAM_KIND if named == PROGRAM_KIND and answer.get("owner_id") != account.user_id else KIND
+    return PROGRAM_KIND if named == PROGRAM_KIND else KIND
 
 
 def explain(error: PlatformError) -> None:
@@ -958,8 +950,9 @@ def _seal_put(
 ) -> dict[str, Any]:
     """Seal `body` as the next version of the own further subscription under the newest `CK` - with `org` of the
     organization's subscription under the newest epoch of its key (ADR-1892) - and `PUT` it with the mirror of its
-    use (the first program's only: a second-program record has none); a new record of the organization names it
-    (`org_id`)."""
+    use: the one the body names, for a person's record without one the empty use; an organization's record without one
+    names none, and a new one then serves its organization (ADR-1882, amendment of 2026-12-27). A new record of the
+    organization names it (`org_id`)."""
     latest = max(keys)
     fields = new_header(
         id=record_id,
@@ -972,7 +965,7 @@ def _seal_put(
     )
     record = seal_credential(keys[latest], fields, body_json(body), account.signer.sig)
     put: dict[str, Any] = {"record": record, "expected_version": version}
-    if kind == KIND:
+    if org is None or "use" in body:
         put["use"] = body.get("use", {"pool": False, "orgs": []})
     if org is not None and version == 0:
         put["org_id"] = org
@@ -1261,7 +1254,7 @@ def login(account: Account, args: Any, context: Context) -> dict[str, Any]:
             return _run_login(account, args, context, record_id, entry, parallel=parallel, known=True)
     # a subscription of an organization the user is an active admin of (ADR-1892): every admin logs it in alike
     answer = fetch(account, record_id)
-    if answer is not None and record_kind(account, answer) == PROGRAM_KIND:
+    if answer is not None and record_kind(answer) == PROGRAM_KIND:
         return _login_program(account, args, context, record_id, answer)
     org = None if answer is None else owner_keys(account, answer)[0]
     if answer is None or org is None or answer.get("primary") is not False:
@@ -1490,16 +1483,18 @@ def change(
     `resigner` (only `resign_replaced`) a record of a replaced agent of the user opens as well. `owner` pins the owner
     the caller expects - an organization's ID, or None for the user's own - in every attempt: a record that changed
     owner meanwhile (a transfer) is `hub_refused` with `owner_changed` and nothing is written (`kas_mailbox`).
-    `program_edit` is the edit of an organization's second-program subscription, the primary one included (it is
-    managed by its ID like a further one); without it such a record is refused (`first_program_only`)."""
+    `program_edit` is the edit of a second-program subscription, an organization's primary one included (it is managed
+    by its ID like a further one); without it such a record is refused (`first_program_only`). A person's primary
+    record of either program is not changed here (`primary`)."""
     for _attempt in range(2):
         answer = fetch(account, record_id)
         if answer is None:
             raise PlatformError("not_found")
-        kind = record_kind(account, answer)
+        kind = record_kind(answer)
         if kind == PROGRAM_KIND and program_edit is None:
             raise PlatformError("invalid_argument", reason="first_program_only")
-        if kind == KIND and answer.get("primary") is not False:
+        own = answer.get("owner_id") == account.user_id
+        if (kind == KIND or own) and answer.get("primary") is not False:
             raise PlatformError("invalid_argument", reason="primary")
         # the pinned owner is compared before any key of the record's owner is read
         if owner is not PINNED_ANY and answer.get("owner_id") != (account.user_id if owner is None else owner):
@@ -1555,9 +1550,9 @@ def logout(account: Account, args: Any, _context: Context) -> dict[str, Any]:
     fallback: dict[str, str] = {}
 
     def program_edit(body: dict[str, Any]) -> None:
-        """Only the owner's words and the account's address stay, with why there is no token (`logged_out`); the answer
-        names why that address is the stored one (`subaddresses.address_fallback`)."""
-        kept = {name: body[name] for name in LIMITS if name in body}
+        """Only the owner's words, the use and the account's address stay, with why there is no token (`logged_out`);
+        the answer names why that address is the stored one (`subaddresses.address_fallback`)."""
+        kept = {name: body[name] for name in KEPT if name in body}
         email = subaddresses.program_address(body)
         fallback.clear()  # a second attempt opens a newer version
         fallback.update(subaddresses.fallback_field(subaddresses.address_fallback(body)))
@@ -1578,11 +1573,10 @@ def use(account: Account, args: Any, _context: Context) -> dict[str, Any]:
     wanted = {"pool": bool(args.pool), "orgs": orgs}
 
     def edit(body: dict[str, Any]) -> None:
-        body.pop("use", None)
-        if not args.measure:
-            body["use"] = dict(wanted)
+        # the empty use is sealed as well: an organization's record without any serves its organization
+        body["use"] = dict(wanted)
 
-    result = change(account, uuid_argument(args.id), edit)
+    result = change(account, uuid_argument(args.id), edit, program_edit=edit)
     return {**result, "use": wanted}
 
 
@@ -1638,7 +1632,7 @@ def remove(account: Account, args: Any, _context: Context) -> dict[str, Any]:
     # which program's site ends the login: the hub names the kind it removed (also of a record it does not show while
     # `multi_agent` is off); an older hub names none, so the record is asked before
     answer = fetch(account, record_id)
-    asked = None if answer is None else record_kind(account, answer)
+    asked = None if answer is None else record_kind(answer)
     kind = discard(account, record_id) or asked
     removed = {"subscription_id": record_id, "status": "removed"}
     # nobody knows the program of a record that was gone before: no page is named rather than the wrong one

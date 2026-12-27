@@ -1,0 +1,79 @@
+"""The provider's account behind a login of the second agent program (owner order of 2026-12-27, ADR-081 section 8,
+ADR-1882).
+
+The twin of `quota.account` for `openai_subscription`: the hub never sees a token, so whoever holds one names the
+account to the hub only as `account_ref`, and the hub compares it with records of the same program alone.
+
+- `ref_of(body)`: the reference of an opened record: the lower-case hex SHA-256 of `openai-account:`, the login's
+  account (`account_id`; for a pasted token the one the token names), `:` and the lower-case e-mail address of the
+  person who signed in. Both parts are needed: the members of a team share one account ID, and each member has a quota
+  of its own. None for a record that names no account or no address, which is then never compared. Nothing is asked of
+  the provider: both parts are in the record.
+- `address_of(body)`: that address: the one the access token names (`token_address`), else the `email` the record keeps
+  (a token that names none, a logged-out login).
+- `token_address(token)`: the address in the payload of the token, a JWT that is only read - the record holding it was
+  verified and opened before.
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+from collections.abc import Mapping
+from typing import Any
+
+from agent_runner.crypto.subaddress import is_address
+
+PREFIX = "openai-account:"
+AUTH_CLAIM = "https://api.openai.com/auth"
+"""The claim of the access token that names the account it is for (`chatgpt_account_id`)."""
+PROFILE_CLAIM = "https://api.openai.com/profile"
+"""The claim of the access token that names the account's profile (`PROFILE_CLAIM` of the web)."""
+TOKEN_PART_MAX = 16384
+
+
+def claims(token: object) -> dict[str, Any] | None:
+    """The claims in the payload of a JWT, only read; None for a token that is no JWT or whose payload cannot be
+    decoded."""
+    if not isinstance(token, str):
+        return None
+    parts = token.split(".")
+    if len(parts) != 3 or len(parts[1]) > TOKEN_PART_MAX:
+        return None
+    try:
+        payload = base64.urlsafe_b64decode(parts[1] + "=" * (-len(parts[1]) % 4))
+        found = json.loads(payload.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        return None
+    return found if isinstance(found, dict) else None
+
+
+def token_address(token: object) -> str | None:
+    """The address the access token names (`tokenAddress` of the web): its `PROFILE_CLAIM`.`email`, else a plain `email`
+    claim; None for a token that is no JWT or names no address in the form of the record."""
+    found = claims(token)
+    if found is None:
+        return None
+    profile = found.get(PROFILE_CLAIM)
+    email = profile.get("email") if isinstance(profile, dict) else None
+    if not is_address(email):
+        email = found.get("email")
+    return str(email) if is_address(email) else None
+
+
+def address_of(body: Mapping[str, object]) -> str | None:
+    """The address of an opened login (module docstring)."""
+    kept = body.get("email")
+    return token_address(body.get("token")) or (str(kept) if is_address(kept) else None)
+
+
+def ref_of(body: Mapping[str, object]) -> str | None:
+    """The account's reference of an opened login (module docstring), None without an account or an address."""
+    account, address = body.get("account_id"), address_of(body)
+    if account is None:  # a token pasted by its owner: the record names no account
+        auth = (claims(body.get("token")) or {}).get(AUTH_CLAIM)
+        account = auth.get("chatgpt_account_id") if isinstance(auth, dict) else None
+    if not isinstance(account, str) or not account or address is None:
+        return None
+    return hashlib.sha256(f"{PREFIX}{account}:{address.lower()}".encode()).hexdigest()
