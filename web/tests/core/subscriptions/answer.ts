@@ -314,10 +314,13 @@ function assertShape(variant: Json, at: number): void {
     // `account_free`: no figure without a reading, unless the hub names the subscription exhausted
     if (row.measured_at === null && row.state !== 'exhausted')
       expect(row.figure ?? null, `figure of ${String(row.key)} without a reading`).toBeNull();
-    // `subscription_failure`: a row has either a reading or the cause why it has none
-    expect((row.failure ?? null) === null, `failure of ${String(row.key)} exactly without a reading`).toBe(
-      row.measured_at !== null,
-    );
+    // `subscription_failure`: a row without a reading names the cause; beside a reading only a failure after it
+    const failure = (row.failure ?? null) as Json | null;
+    if (row.measured_at === null) expect(failure, `failure of ${String(row.key)} without a reading`).not.toBeNull();
+    else if (failure !== null && failure.at !== null)
+      expect(Date.parse(String(failure.at)), `failure of ${String(row.key)} after its reading`).toBeGreaterThan(
+        Date.parse(String(row.measured_at)),
+      );
     if (row.source !== 'operator' && row.verdict !== 'verified') {
       // `_records`, `shared_rows`: no state of one the hub does not verify, so no figure, and always "DFX Workspace"
       expect({ state: row.state, release: row.release, figure: row.figure }, `${String(row.key)} not verified`).toEqual(
@@ -419,7 +422,8 @@ function assertShape(variant: Json, at: number): void {
  * variant:
  * - the rows by source (`SOURCES`) and the token files by label (`subscription_rows`);
  * - no figure on a row without a reading unless it is exhausted (`account_free`);
- * - a failure with its cause on every row without a reading and on no other (`subscription_failure`);
+ * - a failure with its cause on every row without a reading, and beside a reading only one after it
+ *   (`subscription_failure`);
  * - a record or shared subscription the hub does not verify without state, release and figure, in "DFX Workspace"
  *   (`_records`, `shared_rows`), and a shared one always in "DFX Workspace";
  * - both orders of "Sorted by" name every row once, each with the rank its figure gives (`orders`, `_ranks`);

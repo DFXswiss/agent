@@ -151,7 +151,12 @@ describe('parsing', () => {
         'x',
         item(1, { id: 1 }),
         item(2, { primary: 'yes' }),
-        item(3, { primary: true, reading: measured([]), state: { usable: true, binding: null, release: null } }),
+        item(3, {
+          primary: true,
+          reading: measured([]),
+          state: { usable: true, binding: null, release: null },
+          failure: { cause: 'rate_limited', at: AT },
+        }),
         item(4, { updated_at: 'never', provider: 'openai', failure: { cause: 'unreachable', at: AT } }),
       ],
     });
@@ -165,7 +170,8 @@ describe('parsing', () => {
         reading: { fetchedAt: ms(AT), deviceId: DEVICE, unreadable: false, windows: [] },
         updatedAt: ms(AT),
         need: null,
-        failure: null,
+        // also beside its reading
+        failure: { cause: 'rate_limited', at: ms(AT) },
       },
       {
         id: id(4),

@@ -210,6 +210,20 @@ describe('the rows of the overview', () => {
     expect(older.map((entry) => entry.row.key)).toEqual(['new']);
   });
 
+  it('say beside a reading that a later measurement failed, and keep the state of the reading', () => {
+    const { found } = page();
+    const later = (key: string) => {
+      const entry = found.get(key)!;
+      return { ...entry, account: { ...entry.account, failure: { cause: 'unreachable', at: NOW } } };
+    };
+    for (const key of ['usable', 'unusable', 'view', 'checked', 'renewed', 'windows']) {
+      expect([key, measurementFailed(found.get(key)!), measurementFailed(later(key))]).toEqual([key, false, true]);
+      expect([key, rowState(later(key))]).toEqual([key, rowState(found.get(key)!)]);
+      expect(rowState(later(key))).not.toBe('failed');
+    }
+    expect(measurementFailed(later('broken'))).toBe(false);
+  });
+
   it('says "no data" for a reading without a window, not that it failed', () => {
     const { found } = page();
     const read = found.get('windows')!;

@@ -131,8 +131,8 @@ export function useTexts() {
     row.status === 'unverifiable' && row.code === null
       ? t('subscriptions.row.unverifiable')
       : t(`subscriptions.status.${row.status}`, { code: row.code ?? '' });
-  /** Why a subscription has no reading, as a sentence (the twin of `FAILURE_TEXTS` of the agent tool); without a cause
-   *  (an older hub) or with one this client does not know, that its measurement failed. */
+  /** Why the newest measurement of a subscription failed, as a sentence (the twin of `FAILURE_TEXTS` of the agent
+   *  tool); without a cause (an older hub) or with one this client does not know, that its measurement failed. */
   const failureText = (failure: Failure | null): string =>
     t(
       failure !== null && FAILURE_CAUSES.some((cause) => cause === failure.cause)

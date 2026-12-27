@@ -44,6 +44,7 @@
   "failure.unopened": "Measurement failed: the measuring device cannot open this subscription.",
   "failure.no_login": "Measurement failed: the subscription holds no login; log it in.",
   "failure.no_device": "Measurement failed: no device reported a reading.",
+  "failure.unnamed": "Measurement failed: the device named no cause.",
   "failure.other": "Measurement failed.",
   "all.search": "Search subscriptions",
   "sort.name": "alphabetical",

@@ -145,7 +145,7 @@ export interface Subscription {
   /** `null` for the primary record (own sessions) and for an unverifiable one. */
   readonly use: SubscriptionUse | null;
   readonly reading: SubscriptionReading | null;
-  /** Why it has no reading (`failureOf`). */
+  /** Why its newest measurement failed, also beside a reading (`failureOf`). */
   readonly failure: Failure | null;
   /** The address of the subscription's own mailbox (never its password), null without one. */
   readonly mailbox: string | null;
@@ -257,7 +257,7 @@ interface Meta {
   readonly reading: unknown;
   /** The hub's `need` of the record (`GET /v1/me/subscriptions`), absent from an older hub. */
   readonly need?: unknown;
-  /** Why the record has no reading, absent from an older hub. */
+  /** Why its newest measurement failed, also beside a reading; absent from an older hub. */
   readonly failure?: unknown;
 }
 

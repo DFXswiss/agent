@@ -237,8 +237,9 @@ export function need(value: unknown): Need | null {
   return { cause: value.cause, blocker, since };
 }
 
-/** Why a subscription has no reading (`subscription_failure` of the contracts): the hub names it exactly when there is
- *  none, so a row without a reading always shows it. */
+/** Why the newest measurement of a subscription failed (`subscription_failure` of the contracts): the hub names it for
+ *  every one without a reading, and beside a reading when the newest measurement after it failed. The page shows it in
+ *  both cases; beside a reading that one stays, with its age. */
 export interface Failure {
   /** One of `FAILURE_CAUSES`; one this client does not know is shown as a failed measurement without a cause. */
   readonly cause: string;
@@ -255,9 +256,11 @@ export const FAILURE_CAUSES = [
   'unopened',
   'no_login',
   'no_device',
+  'unnamed',
 ] as const;
 
-/** The hub's `failure`, null without one (there is a reading, or an older hub) or for a malformed one. */
+/** The hub's `failure`, null without one (the newest measurement gave the reading, or an older hub) or for a malformed
+ *  one. */
 export function failureOf(value: unknown): Failure | null {
   if (!isRecord(value) || typeof value.cause !== 'string') return null;
   return { cause: value.cause, at: time(value.at) };
@@ -273,7 +276,7 @@ export interface Listed {
   readonly updatedAt: number | null;
   /** The hub's `need`, null without one (nothing needed, an older hub). */
   readonly need: Need | null;
-  /** Why it has no reading (`failureOf`). */
+  /** Why its newest measurement failed, also beside a reading (`failureOf`). */
   readonly failure: Failure | null;
 }
 

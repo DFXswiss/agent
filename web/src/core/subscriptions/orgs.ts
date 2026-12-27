@@ -80,7 +80,7 @@ export interface OrgSubscriptionRow {
   /** The hub's need of the record, null when nothing. */
   readonly need: Need | null;
   readonly reading: Reading | null;
-  /** Why it has no reading (`failureOf`). */
+  /** Why its newest measurement failed, also beside a reading (`failureOf`). */
   readonly failure: Failure | null;
   /** The code of a record that does not open here, null when it opened. */
   readonly code: string | null;

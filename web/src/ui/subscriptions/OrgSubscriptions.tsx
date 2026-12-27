@@ -163,6 +163,7 @@ function Row({ row, now, open, onOpen, onChanged, issues, waits }: Entry) {
         )}
         {row.need !== null && <TimeLabel at={row.need.since} now={now} testId="orgsubs.row.since" />}
       </div>
+      {/* also beside a reading, when the newest measurement after it failed */}
       {row.code === null && row.failure !== null && (
         <p className="text-gray-700" data-testid="orgsubs.row.failure">
           {failureLine(row.failure, now)}

@@ -692,6 +692,57 @@ describe('a subscription that does not verify (ADR-082 section 9.14, the inciden
 });
 
 describe('the page', () => {
+  it('says beside a reading that a later measurement failed; the reading, its age and the count stay', async () => {
+    const t = await world();
+    for (const n of [1, 2, 3]) await serveRecord(t, n, { ...SUBSCRIPTION, name: `S${n}`, use: POOL });
+    const failure = { cause: 'unreachable', at: iso(NOW - 60_000) };
+    const windows = { factors: [factor('five_hour', 60, NOW + H, 40)] };
+    const found = answer(
+      NOW,
+      variant(NOW, [
+        sub(id(1), {
+          measured_at: iso(FRESH),
+          state: 'usable',
+          figure: figure(40, true, NOW + H),
+          ...windows,
+          failure,
+        }),
+        sub(id(2), { measured_at: iso(FRESH), ...windows, failure }),
+        sub(id(3), { failure: { cause: 'unnamed', at: null } }),
+      ]),
+    );
+    listWith(t, found, [1, 2, 3]);
+    summary(t, found);
+    mount(t, ALL, '/subscriptions/all');
+    toggle(await openedSection(), true);
+    const of = (n: number) => within(account(id(n)));
+    const LINE = /^Measurement failed: the provider did not answer; the next round reads it\. · checked /;
+    // the figure and the state of the reading, its age on the third level, and the failure beside them
+    expect(of(1).getByTestId('subscriptions.account.failure')).toHaveTextContent(LINE);
+    expect(of(1).getByTestId('subscriptions.account.state')).toHaveTextContent(/^usable$/);
+    expect(of(1).getByTestId('subscriptions.account.free')).toHaveTextContent('net 40% free');
+    const why = explain(of(1).getByTestId('subscriptions.account.why'));
+    expect(within(why).getByTestId('subscriptions.why.measured')).toHaveTextContent(/^Measured /);
+    expect(within(why).getByTestId('subscriptions.why.failure')).toHaveTextContent(LINE);
+    fireEvent.click(within(why).getByTestId('subscriptions.account.why.close'));
+    toggle(account(id(1)), true);
+    expect(of(1).getByTestId('subscriptions.account.age')).toHaveTextContent(/^measured /);
+    // a reading without a figure stays "no data"; only one without a reading is "measurement failed"
+    expect(of(2).getByTestId('subscriptions.account.none')).toHaveTextContent(/^no data$/);
+    expect(of(2).getByTestId('subscriptions.account.failure')).toHaveTextContent(LINE);
+    expect(of(3).getByTestId('subscriptions.account.none')).toHaveTextContent(/^measurement failed$/);
+    expect(of(3).getByTestId('subscriptions.account.failure')).toHaveTextContent(
+      /^Measurement failed: the device named no cause\.$/,
+    );
+    // the total counts the one with a figure; the one with a reading is not left out as failed
+    const total = explain(within(category('workspace')).getByTestId('subscriptions.section.why'));
+    expect(texts(total, 'subscriptions.why.item')).toHaveLength(1);
+    const left = texts(total, 'subscriptions.why.left');
+    expect(left).toHaveLength(2);
+    expect(left[0]).toMatch(/ – Measurement failed: the device named no cause\.$/);
+    expect(left[1]).toMatch(/ – no counted window or no state of the hub$/);
+  });
+
   it('says why a measurement failed, "no data", and shows what is left of one only to look at (ADR-642: from the card)', async () => {
     const t = await world();
     t.client.on(LIST, () => ({ subscriptions: [item(1), item(2), item(3)] }));

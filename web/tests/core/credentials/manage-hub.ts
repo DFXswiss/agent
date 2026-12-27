@@ -56,7 +56,7 @@ export async function manageWorld(options: { member?: boolean; on?: boolean; mul
   hub.rows.clear();
   const me = t.me.id;
   const needs = new Map<string, unknown>();
-  /** The failures of the records without a reading, by ID (none: an older hub). */
+  /** The failures of the newest measurements by record ID, without a reading or beside one (none: an older hub). */
   const failures = new Map<string, unknown>();
   /** The records no list names yet: their first measurement has no outcome (ADR-1892 section 6d). */
   const unlisted = new Set<string>();

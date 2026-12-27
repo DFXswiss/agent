@@ -423,13 +423,19 @@ describe('My subscriptions: the landing page', () => {
         measured_at: iso(FRESH),
         state: 'usable',
         figure: figure(100, true, NOW + 4 * H),
+        // the newest measurement after its reading failed
+        failure: { cause: 'unreachable', at: iso(NOW - 60_000) },
       }),
       // used up before any reading: exhausted at 0 % without a release, its part "failed" (`account_free`, `_part`)
       sub(id(2), { state: 'exhausted', figure: figure(0, false) }),
       sub(id(3), { measured_at: iso(FRESH), unreadable: true }),
       sub(id(4), { measured_at: iso(FRESH), unreadable: true }),
       // read, but without the hub's state: no figure, its part "no-figure"
-      sub(id(5), { measured_at: iso(FRESH), factors: [factor('five_hour', 10, NOW + H, 90)] }),
+      sub(id(5), {
+        measured_at: iso(FRESH),
+        factors: [factor('five_hour', 10, NOW + H, 90)],
+        failure: { cause: 'rate_limited', at: iso(NOW - 60_000) },
+      }),
       sub(id(6)),
       sub(id(7), { failure: { cause: 'later', at: null } }),
       sub(id(8), { verdict: 'unverifiable' }),
@@ -469,12 +475,18 @@ describe('My subscriptions: the landing page', () => {
     expect(state(6)).toHaveTextContent(/^measurement failed$/);
     expect(state(6)).toHaveAttribute('data-tone', 'warn');
     expect(state(7)).toHaveTextContent(/^measurement failed$/);
-    // each names its cause below its name, a cause this page does not know with the general sentence; one with a
-    // reading and one that does not verify say nothing of it
+    // each names its cause below its name, a cause this page does not know with the general sentence; also beside
+    // a reading, whose state stays; one with a reading alone and one that does not verify say nothing of it
     const failure = (n: number) => within(row(id(n))).queryByTestId('subscriptions.row.failure')?.textContent ?? null;
     expect(failure(6)).toBe('Measurement failed: no device reported a reading.');
     expect(failure(7)).toBe('Measurement failed.');
-    expect([failure(1), failure(5), failure(8)]).toEqual([null, null, null]);
+    expect(failure(1)).toMatch(
+      /^Measurement failed: the provider did not answer; the next round reads it\. · checked /,
+    );
+    expect(failure(5)).toMatch(
+      /^Measurement failed: the provider refuses further requests for now \(429\); .+ · checked /,
+    );
+    expect([failure(3), failure(8)]).toEqual([null, null]);
     expect(state(8)).toHaveTextContent(/^not verifiable$/);
     expect(state(8)).toHaveAttribute('data-tone', 'bad');
     expect(row(id(8))).toHaveTextContent(

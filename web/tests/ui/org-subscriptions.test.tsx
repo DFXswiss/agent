@@ -60,6 +60,25 @@ describe('the subscriptions of an organization on My subscriptions (ADR-1892)', 
     expect(within(row(C)).queryByTestId('orgsubs.row.failure')).toBeNull();
   });
 
+  it('says beside an earlier reading that the newest measurement failed', async () => {
+    const { t, answer } = await orgWorld();
+    const reading = { fetched_at: '2026-01-01T00:00:00.000Z', device_id: null, unreadable: false, windows: [] };
+    const subscriptions = (answer.subscriptions as { id: string }[]).map((item) =>
+      item.id === A
+        ? { ...item, reading, failure: { cause: 'provider_error', at: TS } }
+        : item.id === B
+          ? { ...item, reading }
+          : item,
+    );
+    t.client.on(list(t), () => ({ ...answer, subscriptions }));
+    mount(t, page(), '/subscriptions');
+    await screen.findAllByTestId('orgsubs.row');
+    expect(within(row(A)).getByTestId('orgsubs.row.failure')).toHaveTextContent(
+      /^Measurement failed: the provider answered with an error; the next round reads it\. · /,
+    );
+    expect(within(row(B)).queryByTestId('orgsubs.row.failure')).toBeNull();
+  });
+
   it('lists the waiting ones, logs one in and sends the click into its check to the device of the key', async () => {
     const { t } = await orgWorld();
     const d = device(t);

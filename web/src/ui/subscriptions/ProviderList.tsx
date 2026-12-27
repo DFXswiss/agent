@@ -15,7 +15,8 @@
 //    `view`, "measure only") shows what is left and when it resets in place of "usable"; it is never red. One that does
 //    not verify (`unverifiable`, ADR-082 section 9.14) is named "not verifiable" with its code and why – never a
 //    nameless usable subscription – and is in no total of the first level (counted apart as "n not verifiable"). One
-//    without a reading says that its measurement failed and why (`account.failure`).
+//    whose newest measurement failed says so and why (`account.failure`), also beside its reading, which stays with its
+//    age.
 //    The subscriptions of other owners the user's sessions may use (ADR-703, `source` `shared`) follow the own ones
 //    apart, under "Used by your tasks, owned by others", every one (never cut, ADR-788 section 2 l), grouped by the
 //    organization they are usable through and the operator's pool last (ADR-754, `sharedGroups`), each group a
@@ -351,7 +352,7 @@ function Account({
   const only = account.category === 'view';
   // one that does not verify is never usable either: it says so, with why (ADR-082 section 9.14)
   const notVerifiable = unverifiable(row);
-  // one without a reading says that its measurement failed and why (`account.failure`)
+  // one whose newest measurement failed says so and why (`account.failure`), also beside its reading
   const failed = measurementFailed(entry);
   // an older hub names no failure: then the status says more than that there is no reading
   const byStatus =
@@ -361,8 +362,9 @@ function Account({
     row.need === null &&
     row.status !== 'logged_in' &&
     row.status !== 'measured';
-  // what stands in place of bar and share
-  const none = figure !== null ? null : notVerifiable || byStatus ? 'status' : failed ? 'failed' : 'no-data';
+  // what stands in place of bar and share: with a reading never "measurement failed"
+  const none =
+    figure !== null ? null : notVerifiable || byStatus ? 'status' : failed && read === null ? 'failed' : 'no-data';
   const toggle = (
     <button {...button} className={TOGGLE} data-testid="subscriptions.account.toggle">
       <Triangle open={open} />

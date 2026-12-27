@@ -31,7 +31,8 @@ export function waiting(
  * record whose block is not confirmed, until a reading or an answered request shows its current version works, the
  * own subscription only once it has a reading –, or it has no figure and the platform renews its login), `view` (only
  * to look at: never "usable", it shows what is left), `no-data` or `failed` (no figure otherwise: with a reading, or
- * without one - then its measurement failed, and `account.failure` names why), else `usable` or `unusable` by the hub's
+ * without one - then its measurement failed; one with a reading is never `failed`, also while `account.failure` says
+ * that a later measurement failed), else `usable` or `unusable` by the hub's
  * figure.
  */
 export type RowState = 'unverifiable' | 'view' | 'needs' | 'no-data' | 'failed' | 'usable' | 'unusable';
@@ -48,11 +49,11 @@ export function rowState({ row, account }: Entry): RowState {
 }
 
 /** Whether a row says that and why its measurement failed (`account.failure`): one without a reading, also one that
- * asks for a login or counts 0 % beside it; never one that does not verify, of which the page shows nothing else. */
+ * asks for a login or counts 0 % beside it, and one whose newest measurement failed after its reading, beside that
+ * reading and its age; never one that does not verify, of which the page shows nothing else. It is a line of the row
+ * only: its state (`rowState`) and every count go by the reading. */
 export const measurementFailed = (entry: Entry): boolean =>
-  !unverifiable(entry.row) &&
-  entry.account.measuredAt === null &&
-  (entry.account.failure !== null || rowState(entry) === 'failed');
+  !unverifiable(entry.row) && (entry.account.failure !== null || rowState(entry) === 'failed');
 
 /** The login a row offers: `check` or `login` for one that asks its owner (a record or the second agent program's own
  *  login: a token file is replaced by the operator on the device), `login` for a further subscription that holds no

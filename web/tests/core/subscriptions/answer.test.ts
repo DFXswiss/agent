@@ -10,6 +10,7 @@ import {
   blockedRelease,
   figure,
   headline,
+  iso,
   hubLines,
   hubOrders,
   hubSections,
@@ -249,11 +250,11 @@ describe('assertHubAnswer', () => {
     check([account(ONE, { state: 'exhausted', figure: figure(0, false, null) })])();
   });
 
-  it('refuses a row with neither a reading nor a failure, and one with both', () => {
-    expect(check([account(ONE, { failure: null })])).toThrow(/exactly without a reading/);
-    expect(check([usable(ONE, 50, { failure: { cause: 'no_device', at: null } })])).toThrow(
-      /exactly without a reading/,
-    );
+  it('refuses a row with neither a reading nor a failure, and a failure before the reading beside it', () => {
+    expect(check([account(ONE, { failure: null })])).toThrow(/without a reading/);
+    const at = (ms: number) => ({ failure: { cause: 'unreachable', at: iso(ms) } });
+    expect(check([usable(ONE, 50, at(Date.parse(read) - 1000))])).toThrow(/after its reading/);
+    check([usable(ONE, 50, at(Date.parse(read) + 1000))])();
     check([account(ONE, { failure: { cause: 'unreachable', at: read } })])();
   });
 

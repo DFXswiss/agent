@@ -1,13 +1,13 @@
 // U-WEB-ui-subscriptions (ADR-1892 section 6d): a subscription that was just logged in is listed by the hub only once its
 // first measurement ended, seconds later. Until then "Manage subscriptions" says that the platform reads it now and reads
 // its list again by itself until the record is there; the check for a second login of one account waits for it, and an
-// awaited primary login counts as held, so a second one never replaces it. A listed record without a reading names the
-// cause on its card. Every address is invented.
+// awaited primary login counts as held, so a second one never replaces it. A listed record whose newest measurement
+// failed names the cause on its card, without a reading and beside one. Every address is invented.
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SubscriptionManager } from '../../src/ui/subscriptions/SubscriptionManager';
 import { manageDevices, manageWorld, P1, P2, programBody } from '../core/credentials/manage-hub';
-import { A, body, world } from '../core/credentials/sub-hub';
+import { A, B, body, reading, world } from '../core/credentials/sub-hub';
 import { TS } from '../core/log/world';
 import { sealedAddress } from './addresses-world';
 import { mount } from './chat-world';
@@ -116,7 +116,7 @@ describe("an organization's login of the second program", () => {
   });
 });
 
-describe('a listed subscription without a reading', () => {
+describe('a listed subscription whose newest measurement failed', () => {
   it('is titled by its stored address and names the cause on its card, in both languages', async () => {
     const w = await manageWorld();
     await w.put(A, { ...body({ name: 'Docs' }), email: null });
@@ -140,5 +140,24 @@ describe('a listed subscription without a reading', () => {
     cleanup();
     mount(w.t, PAGES, '/s', 'de');
     expect((await card(P1)).getByTestId('subcard.failure')).toHaveTextContent(/^Messung fehlgeschlagen\.$/);
+  });
+
+  it('names the cause also beside an earlier reading, and says when the device named none', async () => {
+    const w = await manageWorld();
+    await w.put(A, body({ name: 'Docs' }), { reading: reading(40) });
+    await w.put(B, body({ name: 'Team' }), { reading: reading(40) });
+    w.failures.set(A, { cause: 'unnamed', at: null });
+    manageDevices(w);
+    mount(w.t, PAGES, '/s');
+    const card = async (id: string) => within(await screen.findByTestId(`subcard.${id}`));
+    expect((await card(A)).getByTestId('subcard.failure')).toHaveTextContent(
+      /^Measurement failed: the device named no cause\.$/,
+    );
+    expect((await card(B)).queryByTestId('subcard.failure')).toBeNull();
+    cleanup();
+    mount(w.t, PAGES, '/s', 'de');
+    expect((await card(A)).getByTestId('subcard.failure')).toHaveTextContent(
+      /^Messung fehlgeschlagen: Das Gerät hat keine Ursache genannt\.$/,
+    );
   });
 });

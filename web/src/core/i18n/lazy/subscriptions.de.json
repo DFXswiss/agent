@@ -44,6 +44,7 @@
   "failure.unopened": "Messung fehlgeschlagen: Das messende Gerät kann dieses Abo nicht öffnen.",
   "failure.no_login": "Messung fehlgeschlagen: Das Abo enthält keine Anmeldung; melde es an.",
   "failure.no_device": "Messung fehlgeschlagen: Kein Gerät hat einen Messwert gemeldet.",
+  "failure.unnamed": "Messung fehlgeschlagen: Das Gerät hat keine Ursache genannt.",
   "failure.other": "Messung fehlgeschlagen.",
   "all.search": "Abos suchen",
   "sort.name": "alphabetisch",

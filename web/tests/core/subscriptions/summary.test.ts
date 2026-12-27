@@ -684,7 +684,7 @@ describe('the answer', () => {
     });
   });
 
-  it('reads why a subscription has no reading, and nothing of it beside one', () => {
+  it('reads why the newest measurement failed, without a reading and beside one', () => {
     const failure = (value: unknown, measured: string | null = null) =>
       parseAccount({ ...account(id(1)), measured_at: measured, failure: value })!.failure;
     expect(failure({ cause: 'rate_limited', at: iso(NOW) })).toEqual({ cause: 'rate_limited', at: NOW });
@@ -692,7 +692,11 @@ describe('the answer', () => {
     // a cause this client does not know is kept, the page says the general sentence; an older hub names none
     expect(failure({ cause: 'later', at: null })).toEqual({ cause: 'later', at: null });
     expect(failure(undefined)).toBeNull();
-    expect(failure({ cause: 'no_device', at: null }, iso(NOW))).toBeNull();
+    expect(failure({ cause: 'unnamed', at: null })).toEqual({ cause: 'unnamed', at: null });
+    // beside a reading: the newest measurement after it failed, and the reading stays
+    const both = { ...account(id(1)), measured_at: iso(NOW - 1000), failure: { cause: 'unreachable', at: iso(NOW) } };
+    expect(parseAccount(both)).toMatchObject({ measuredAt: NOW - 1000, failure: { cause: 'unreachable', at: NOW } });
+    expect(failure(null, iso(NOW))).toBeNull();
   });
 
   it('leaves a malformed factor or window out', () => {

@@ -67,7 +67,7 @@ function Named({ row, children }: { readonly row: SubscriptionRow; readonly chil
   );
 }
 
-/** The measurement behind a figure: its age and where it comes from. */
+/** The measurement behind a figure: its age and where it comes from, and why a newer one failed (`account.failure`). */
 function Measured({
   row,
   account,
@@ -77,15 +77,22 @@ function Measured({
   readonly account: Account;
   readonly now: number;
 }) {
-  const { t, age } = useTexts();
+  const { t, age, failureLine } = useTexts();
   if (account.measuredAt === null) return null;
   return (
-    <p className="text-gray-700" data-testid="subscriptions.why.measured">
-      {t('subscriptions.why.measured', {
-        age: age(account.measuredAt, now),
-        source: t(row.source === 'operator' ? 'subscriptions.by.file' : 'subscriptions.by.device'),
-      })}
-    </p>
+    <>
+      <p className="text-gray-700" data-testid="subscriptions.why.measured">
+        {t('subscriptions.why.measured', {
+          age: age(account.measuredAt, now),
+          source: t(row.source === 'operator' ? 'subscriptions.by.file' : 'subscriptions.by.device'),
+        })}
+      </p>
+      {account.failure !== null && (
+        <p className="text-gray-700" data-testid="subscriptions.why.failure">
+          {failureLine(account.failure, now)}
+        </p>
+      )}
+    </>
   );
 }
 
@@ -317,7 +324,8 @@ export function WhyTotal({
               left(reason).map((part) => (
                 <Item key={part.key} testId="subscriptions.why.left">
                   {/* never "not readable" (2026-12-01): one whose reading was refused says what it needs, one without a
-                      reading why its measurement failed */}
+                      reading why its measurement failed; one with a reading is left out by that reading, never as
+                      failed */}
                   <Named row={part.entry.row}>
                     {t(`subscriptions.why.left.${reason}`, {
                       name: title(part.entry.row),

@@ -141,7 +141,8 @@ export interface Account {
   /** Unix ms of the reading the figure is computed from, null without one. */
   readonly measuredAt: number | null;
   readonly unreadable: boolean;
-  /** Why there is no reading (`measuredAt` null); null with one, and from an older hub. */
+  /** Why the newest measurement failed: always without a reading (`measuredAt` null), beside one when it failed after
+   *  that reading - then the reading and every figure of it stay; else, and from an older hub, null. */
   readonly failure: Failure | null;
   /** The hub's state: `other` a token file that is neither usable nor used up. */
   readonly state: 'usable' | 'exhausted' | 'other' | null;
@@ -160,8 +161,9 @@ export interface Account {
   readonly byFile: boolean;
 }
 
-/** Why a subscription is not counted in the headline of its category: it does not verify, its measurement failed
- *  (`Account.failure`), its reading was refused, or its reading gives no figure. */
+/** Why a subscription is not counted in the headline of its category: it does not verify, it has no reading because its
+ *  measurement failed (`Account.failure`; never one with a reading), its reading was refused, or its reading gives no
+ *  figure. */
 export type LeftOut = 'unverifiable' | 'failed' | 'unreadable' | 'no-figure';
 export const LEFT_OUT: readonly LeftOut[] = ['unverifiable', 'failed', 'unreadable', 'no-figure'];
 /** What an older hub calls `failed`. */
@@ -537,7 +539,7 @@ export function parseAccount(value: unknown): Account | null {
     verdict: verdict as Verdict,
     measuredAt,
     unreadable: value.unreadable,
-    failure: measuredAt === null ? failureOf(value.failure) : null,
+    failure: failureOf(value.failure),
     state: value.state as Account['state'],
     release,
     figure: found,
