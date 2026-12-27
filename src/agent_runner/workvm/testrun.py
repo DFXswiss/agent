@@ -89,7 +89,7 @@ the same ticket (`_go_on_placed`). A run whose record is gone ends `restart` and
 operation's next attempt places it again, unless its command had started - that never runs twice (`source.STARTED`).
 
 The end of the output is kept as well while a run goes (`_checkpoint`), so a run whose VM did not outlive the restart
-still tells its last lines.
+still tells its last lines. That is written beside the polls, which never wait for it.
 
 **Model access** (`model`, ADR-2970): only a placed run gets it (else `params_invalid`, nothing ran). Its models and
 token limit go with the ticket to the hub, which refuses what the session's access does not cover, and are part of the
@@ -237,6 +237,11 @@ INTERRUPTED = (
 """The sentence of a heavy run refused because of an operation in `TestRuns.owed`."""
 CHECKPOINT_SECONDS = 30.0
 """How often a run whose output grows keeps the end of it on the disk (`TestRuns._checkpoint`)."""
+ANEW = (
+    "[platform] The workspace this run was requested on could not be kept on the device, so it ran on the session's"
+    " workspace as it was when the run started again."
+)
+"""The sentence of a run started again on another workspace than the one it was requested on (`TestRuns._workspace`)."""
 LOST_CHARS = 2048
 """Characters of a lost run's output the result of the run that replaced it always has room for (`_told`)."""
 
@@ -390,12 +395,16 @@ class Spool:
         """The bytes held in memory from output offset `begin` (at least `start`) on."""
         return bytes(self.tail[max(0, max(begin, self.start) - (self.end - len(self.tail))) :])
 
+    def view(self, size: int) -> tuple[list[tuple[Path, int]], bytes]:
+        """Where the last `size` bytes of the mirror are now (fewer when it holds fewer): the piece files to read
+        (`_read_pieces`) and the bytes held in memory after them."""
+        begin = self.end - size
+        return self._plan(begin), self._tail(begin)
+
     def last(self, size: int) -> bytes:
         """The last `size` bytes of the mirror (fewer when it holds fewer)."""
-        if self.end == self.start:
-            return b""
-        begin = self.end - size
-        return b"".join([*(_read_piece(piece, offset) for piece, offset in self._plan(begin)), self._tail(begin)])
+        pieces, rest = self.view(size)
+        return _read_pieces(pieces) + rest
 
 
 def _read_piece(piece: Path, offset: int) -> bytes:
@@ -405,11 +414,15 @@ def _read_piece(piece: Path, offset: int) -> bytes:
         return source.read()
 
 
+def _read_pieces(pieces: Sequence[tuple[Path, int]]) -> bytes:
+    return b"".join(_read_piece(piece, offset) for piece, offset in pieces)
+
+
 async def _tail_of(spool: Spool) -> str:
-    """The end of the mirrored output as a result's `tail`. Its pieces are files: never read on the event loop; an
-    output still wholly in memory needs no step in the pool."""
-    size = TAIL_CHARS * 4
-    return jobs.text(await bulkio.run(spool.last, size) if spool.stored else spool.last(size))[-TAIL_CHARS:]
+    """The end of the mirrored output, as it is now, as a result's `tail`. Its pieces are files: never read on the event
+    loop; an end that lies in memory needs no step in the pool."""
+    pieces, rest = spool.view(TAIL_CHARS * 4)
+    return jobs.text((await bulkio.run(_read_pieces, pieces) if pieces else b"") + rest)[-TAIL_CHARS:]
 
 
 # -- runs ------------------------------------------------------------------------------------------------------------
@@ -511,7 +524,9 @@ class TestRuns:
                     self.owed.pop(ctx.operation.id, None)
                 raise
         self.owed.pop(ctx.operation.id, None)
-        return _told(result, await self._kept(runkeep.LOST, ctx.session.task_id, ctx.operation.id))
+        lost = await self._kept(runkeep.LOST, ctx.session.task_id, ctx.operation.id)
+        snapshot = await self._kept(runkeep.SNAPSHOT, ctx.session.task_id, ctx.operation.id)
+        return _told(result, lost, anew=bool((snapshot or {}).get("anew")))
 
     @staticmethod
     def _goes_again(ctx: OperationContext, error: Exception) -> bool:
@@ -638,13 +653,14 @@ class TestRuns:
     async def _workspace(self, ctx: OperationContext, exported: Path) -> tuple[str, list[dict[str, Any]] | None]:
         """The workspace the operation asked to test, with the files of the earlier runs it names, its digest and the
         result's `files_from`: as it was at the operation's first attempt, so a run that is started again never tests
-        what the session changed since, nor other files of a run whose archive went meanwhile. A kept workspace whose
-        digest is not the one of its record (`runkeep.SNAPSHOT`) is not that state: the session's is exported anew. One
+        what the session changed since, nor other files of a run whose archive went meanwhile. A kept workspace that is
+        gone, or whose digest is not the one of its record (`runkeep.SNAPSHOT`), is not that state: the session's is
+        exported anew, and one that is not the requested state either is told in the result (`anew`, `ANEW`). A kept one
         without a record (of a runner before the record) lacks the files of the earlier runs."""
         session, operation_id = ctx.session, ctx.operation.id
+        record = await self._kept(runkeep.SNAPSHOT, session.task_id, operation_id)
         kept = self.keep is not None and await self.keep.take_workspace(session.task_id, operation_id, exported)
         if kept:
-            record = await self._kept(runkeep.SNAPSHOT, session.task_id, operation_id)
             try:
                 digest = await _digest_of(exported)
             except (OSError, RunnerError, CryptoError):
@@ -659,8 +675,14 @@ class TestRuns:
             await self.export(ctx.env, session, exported)
         given = await self._with_earlier(session, ctx.params.get("files_from"), exported)
         digest = await _digest_of(exported)
+        if record is not None:
+            anew = bool(record.get("anew")) or record.get("digest") != digest
+        else:  # without a record nothing says that a run started again gets the state of the lost one
+            anew = not kept and await self._kept(runkeep.LOST, session.task_id, operation_id) is not None
+        if anew:
+            self.store.log(f"runner.testrun snapshot_anew operation_id={operation_id}")
         if self.keep is not None:
-            snapshot = {"digest": digest, "given": given}
+            snapshot = {"digest": digest, "given": given, "anew": anew}
             if await self.keep.put(runkeep.SNAPSHOT, session.task_id, operation_id, snapshot):
                 await self.keep.keep_workspace(session.task_id, operation_id, exported)
         return digest, given
@@ -727,7 +749,7 @@ class TestRuns:
                 goes_on = True
                 self._survive(run, vm, run.begun, active.cancel)
                 self.store.log(f"runner.testrun left_running run_id={run.run_id} workvm_id={vm.id}")
-                await _to_end(self._checkpoint(run, outcome, stopping=True))
+                await _to_end(self._last_checkpoint(run, outcome))
             elif outcome.state is None:
                 outcome.end("error", reason=RESTART)
             raise
@@ -1375,9 +1397,8 @@ class TestRuns:
                     continue
                 _final(outcome, piece)
                 return
-            # only while the job goes on: the end of one that ended is noted at once, whatever a write takes; and to its
-            # end, so the one of a runner that stops never writes beside it
-            await _to_end(self._checkpoint(run, outcome))
+            if outcome.saving is None or outcome.saving.done():  # beside the polls, whatever the write takes
+                outcome.saving = asyncio.ensure_future(self._checkpoint(run, outcome))
             if await self._stopped(shell, job_id, active, outcome, self.clock() >= deadline):
                 return
             await self._pace(asked, piece)
@@ -1386,7 +1407,8 @@ class TestRuns:
         """Keep the end of the run's output (`runkeep.TAIL`): the mirror goes with this process and the VM may not
         outlive the restart, and the operation is told what the lost run printed last. Only of a run that goes on over
         a restart (`Run.begun`), when there is more output than kept, at most every `CHECKPOINT_SECONDS` - or at once
-        when this runner stops. Help, never a condition: a mirror that cannot be read is logged."""
+        when this runner stops. Help, never a condition: a mirror that cannot be read is logged. At most one per run at
+        a time (`Outcome.saving`): two would write the same file."""
         spool, saved, now = outcome.spool, outcome.saved, self.clock()
         if self.keep is None or run.begun is None or spool is None:
             return
@@ -1395,15 +1417,21 @@ class TestRuns:
         if not stopping and outcome.saved_at is not None and now - outcome.saved_at < CHECKPOINT_SECONDS:
             return
         outcome.saved_at = now
+        end, duration_ms = spool.end, outcome.duration_ms  # the mirror grows meanwhile
         try:
             tail = await _tail_of(spool)
         except (OSError, RunnerError, CryptoError) as error:
             self.store.log(f"runner.testrun checkpoint_failed run_id={run.run_id} error={type(error).__name__}")
             return
-        found = Saved(tail, spool.end, outcome.duration_ms)
+        found = Saved(tail, end, duration_ms)
         record = {"run_id": run.run_id, **dataclasses.asdict(found)}
         if await self.keep.put(runkeep.TAIL, run.identity.task_id, run.operation_id, record):
             outcome.saved = found
+
+    async def _last_checkpoint(self, run: Run, outcome: Outcome) -> None:
+        """The checkpoint of a runner that stops, after the one still being written."""
+        await _saving_ended(outcome)
+        await self._checkpoint(run, outcome, stopping=True)
 
     async def _saved(self, run: Run) -> Saved | None:
         """The kept end of the run's output (`_checkpoint`), None without one of this run."""
@@ -1593,6 +1621,7 @@ class TestRuns:
     ) -> None:
         """Take the tail, delete the VM, record the result (runs on every path, module docstring step 5)."""
         run.result = await self.conclude(vm, run, outcome, life)
+        await _saving_ended(outcome)  # it reads the run's scratch directory, which goes with the run
         await self._hand_over(run)
         state = str(run.result["state"])
         await self._end(run, state)
@@ -1674,8 +1703,8 @@ class TestRuns:
                 "SELECT id::text FROM runner.operation WHERE type = 'test.run' AND state IN ('accepted', 'executing')"
             )
             going = {row[0] for row in await cursor.fetchall()}
-        if self.keep is not None:
-            await self.keep.sweep(names, going)
+        if self.keep is not None:  # the files of a run that is ended below tell its last lines: they go a round later
+            await self.keep.sweep(names, going | self.survivors.keys())
         self.resumed &= going
         for operation_id in self.owed.keys() - going:
             del self.owed[operation_id]
@@ -1720,6 +1749,8 @@ class TestRuns:
                 if kept is None:
                     self.store.log(f"runner.testrun finalize_cut run_id={run.run_id} done={int(done)}")
                 tail, log = kept if kept is not None else await self._mirrored(outcome)
+            elif outcome.saved is not None:  # taken up after a restart, but its job cannot be named any more
+                tail, log = await self._mirrored(outcome)
             if run.files.ask is not None:  # after the tail, within the same window (ADR-2488)
                 none_taken = await self._gather(vm, run, outcome, until)
             await self._handed_over(run, beside, until)
@@ -2117,6 +2148,8 @@ class Outcome:
     """The end of the output as it is kept on the disk (`TestRuns._checkpoint`), also by the runner before a restart."""
     saved_at: float | None = None
     """When this runner kept it last (`TestRuns.clock`)."""
+    saving: asyncio.Future[None] | None = None
+    """The newest checkpoint written beside the polls."""
     note: str = ""
     """Why a run ended before its job started, as its tail (the vault items, ADR-904 stage S1c)."""
 
@@ -2155,6 +2188,12 @@ async def _to_end(work: Awaitable[None]) -> None:
         if not task.done():
             await asyncio.wait({task})
         raise
+
+
+async def _saving_ended(outcome: Outcome) -> None:
+    """Wait for the checkpoint still being written (`Outcome.saving`)."""
+    if outcome.saving is not None:
+        await asyncio.wait({outcome.saving})
 
 
 async def _digest_of(exported: Path) -> str:
@@ -2222,16 +2261,23 @@ def _placed_files_of(begun: Mapping[str, Any], scratch: Path) -> Files:
     return _files_of(begun, scratch)
 
 
-def _told(result: dict[str, Any], lost: Mapping[str, Any] | None) -> dict[str, Any]:
+def _told(result: dict[str, Any], lost: Mapping[str, Any] | None, *, anew: bool = False) -> dict[str, Any]:
     """The result of a run that replaced one a restart ended (`lost`), its tail headed by what became of that run: a
-    sentence and the end of its output, which gets the room the new output leaves, at least `LOST_CHARS`."""
-    if lost is None or lost.get("run_id") == result.get("run_id"):
+    sentence and the end of its output, which gets the room the new output leaves, at least `LOST_CHARS`. `anew`: it did
+    not run on the workspace it was requested on, which the head says as well (`ANEW`)."""
+    heads = [ANEW] if anew else []
+    if lost is not None:
+        if lost.get("run_id") == result.get("run_id"):
+            return result
+        heads.insert(
+            0,
+            f"[platform] Run {lost.get('run_id')} of this operation was ended by a restart of the runner (reason"
+            f" restart); the platform started it again as run {result.get('run_id')}.",
+        )
+    if not heads:
         return result
-    tail, old = str(result.get("tail") or ""), str(lost.get("tail") or "")
-    head = (
-        f"[platform] Run {lost.get('run_id')} of this operation was ended by a restart of the runner (reason restart);"
-        f" the platform started it again as run {result.get('run_id')}."
-    )
+    head = "\n".join(heads)
+    tail, old = str(result.get("tail") or ""), "" if lost is None else str(lost.get("tail") or "")
     between = "\n[platform] The end of the output of the ended run:\n" if old else ""
     after = "\n[platform] The output of the new run:\n"
     room = TAIL_CHARS - len(head) - len(between) - len(after)

@@ -43,7 +43,7 @@ Meanwhile starts that waited for disk ended after 300 seconds, although the clos
    Until then the operation keeps its turn: a heavy run requested meanwhile for the same pull request is refused as if the lost one still went.
 5. **What is kept lies sealed on the device.**
    `<runner home>/run-files` holds, per operation and sealed with the task's key, the workspace with its digest, the note of the run that began, the end of its output, and the result or the lost output.
-   The workspace is kept with the result files of earlier runs in it ([ADR-2488](2488-a-test-run-hands-over-result-files.md)), whose archives may go meanwhile; one whose digest is not the kept one is exported anew.
+   The workspace is kept with the result files of earlier runs in it ([ADR-2488](2488-a-test-run-hands-over-result-files.md)), whose archives may go meanwhile; one that is gone or whose digest is not the kept one is exported anew, and the result says so when that is another state.
    The end of the output is kept every 30 seconds and when the runner stops, so a lost run whose VM cannot be asked any more still tells its last lines.
    They go with the end of the operation.
 6. **A subagent's start and instruction are repeated.**

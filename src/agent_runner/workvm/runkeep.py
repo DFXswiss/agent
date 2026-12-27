@@ -8,7 +8,7 @@ files in `<runner home>/run-files` (`resultfiles.directory`), one of each kind p
   (`files_from`) - a hard link to the run's scratch file, no second copy. A run the platform starts again tests exactly
   that state, not what the session changed since;
 - `snapshot`: the digest of that workspace, against which it is checked before it is used again, and the `files_from` of
-  the result; written before the workspace;
+  the result; written before the workspace. It also says whether that is another state than the requested one (`anew`);
 - `begun`: what the next runner needs to go on with the run whose job is about to start (`testrun.TestRuns._begin`): the
   job in its VM with its start and time limit, the VM's lifetime as it was fixed, the hash of the duplicate key and the
   result files the run names and got; of a placed run the ticket at the hub instead of the job;

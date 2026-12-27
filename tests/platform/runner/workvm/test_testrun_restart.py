@@ -540,10 +540,10 @@ def test_the_end_of_the_output_is_kept_twice_a_minute_and_when_the_runner_stops(
         found = [await kept(0, b""), await kept(0, b"a"), await kept(29, b"b"), await kept(1, b"c")]
         found.append(await kept(1, b"d", stopping=True))
 
-        def unreadable(_size: int) -> bytes:
+        def unreadable(_size: int) -> Any:
             raise OSError("gone")
 
-        spool.last = unreadable  # type: ignore[method-assign, assignment]
+        spool.view = unreadable  # type: ignore[method-assign, assignment]
         found.append(await kept(60, b"e"))
         run.run_id = "tr-b"  # the end of the output of another run is not this one's
         found.append(await kept(0, b""))
@@ -591,9 +591,47 @@ def test_a_job_that_ended_is_never_timed_out_by_the_write_of_its_output(world: W
     assert (result["state"], result["exit_code"]) == ("passed", 0)
 
 
+def test_a_job_that_ends_while_the_end_of_the_output_is_written_is_never_timed_out(world: World) -> None:
+    """The write goes on past the time limit; the poll after it still learns that the job had ended by then."""
+    world.scripts["pytest"] = (PYTEST_FAIL, "running", None)
+    late = [0.0]
+
+    async def body(vms: WorkVms) -> dict[str, Any]:
+        operation(world)
+        _, runs = runner(world, vms.deps.db)
+        await runs.reconcile()
+        runs.clock = lambda: time.monotonic() + late[0]
+        assert runs.keep is not None
+        put = runs.keep.put
+
+        async def slow(kind: str, *rest: Any) -> bool:
+            if kind == runkeep.TAIL and not late[0]:
+                ends(world)
+                late[0] = testrun.DEFAULT_TIMEOUT
+                await asyncio.sleep(0.2)
+            return await put(kind, *rest)
+
+        runs.keep.put = slow  # type: ignore[method-assign, assignment]
+        return await runs.execute(ctx(COMMAND))
+
+    result = world.run(body)
+    assert (result["state"], result["exit_code"]) == ("passed", 0)
+    assert result["tail"] == (PYTEST_FAIL + PASSED).decode()
+
+
+@pytest.mark.parametrize("bound", [False, True])
 def test_a_runner_that_stops_never_writes_the_end_of_the_output_twice_at_once(
-    world: World, monkeypatch: pytest.MonkeyPatch
+    world: World, monkeypatch: pytest.MonkeyPatch, bound: bool
 ) -> None:
+    if bound:
+        real = world.deps
+
+        def deps(db: Any) -> Any:
+            found = real(db)
+            found.run_lifetime = lambda: lifetime.Policy(5400, 60, 60)
+            return found
+
+        world.deps = deps  # type: ignore[method-assign]
     write = runkeep._write
     writing: list[bool] = []
     beside: list[bool] = []
@@ -614,15 +652,53 @@ def test_a_runner_that_stops_never_writes_the_end_of_the_output_twice_at_once(
     async def body(vms: WorkVms) -> str:
         operation(world)
         _, old = runner(world, vms.deps.db)
-        await stopped(old, lambda: writing)
+        spools: list[testrun.Spool] = []
+        add = testrun.Spool.add
+
+        def noted(spool: testrun.Spool, start: int, body: bytes) -> None:
+            spools.append(spool)
+            add(spool, start, body)
+
+        monkeypatch.setattr(testrun.Spool, "add", noted)
+
+        def more() -> bool:
+            if writing:  # the runner that stops has more to write than the write that still goes
+                add(spools[-1], spools[-1].end, b"more\n")
+            return bool(writing)
+
+        await stopped(old, more)
         (survivor,) = old.survivors.values()
         saved = await old._saved(survivor.run)
         assert saved is not None
         return saved.tail
 
-    assert world.run(body) == PYTEST_FAIL.decode()
-    assert beside
-    assert not any(beside)
+    assert world.run(body) == PYTEST_FAIL.decode() + "more\n"
+    assert beside == [False, False]
+
+
+@pytest.mark.parametrize("ended", ["operation", "record"])
+def test_a_run_nobody_goes_on_with_still_tells_its_last_lines_when_its_vm_does_not_answer(
+    world: World, ended: str
+) -> None:
+    async def body(vms: WorkVms) -> None:
+        await started(world, vms)
+        _, runs = runner(world, vms.deps.db)
+        await runs.reconcile()
+        world.helper_fail["wait"] = world.helper_fail["list"] = ShellResult(255, b"", False)
+        if ended == "operation":
+            operation(world, state="expired")
+            await runs.files_pass()
+            return
+        (survivor,) = runs.survivors.values()
+        begun = {key: value for key, value in survivor.begun.items() if key != "job_id"}
+        runs.survivors[OP] = dataclasses.replace(survivor, begun=begun)
+        with pytest.raises(OperationFailed):
+            await runs.execute(again())
+
+    world.run(body)
+    (row,) = run_rows(world)
+    assert (row["state"], row["result"]["reason"]) == ("error", "restart")
+    assert row["result"]["log"] == {"bytes": len(PYTEST_FAIL), "kept": "nowhere"}
 
 
 def test_the_end_of_the_output_is_never_read_from_a_file_on_the_event_loop(
@@ -703,6 +779,36 @@ def test_a_run_started_again_gets_the_same_workspace_and_files_of_earlier_runs(w
     assert sum("snapshot_mismatch" in line for line in world.logs) == 2
 
 
+@pytest.mark.parametrize("missing", ["workspace", "both"])
+@pytest.mark.parametrize("changed", [False, True])
+def test_a_run_started_again_without_its_workspace_says_so_when_it_runs_on_another_state(
+    world: World, missing: str, changed: bool
+) -> None:
+    async def body(vms: WorkVms) -> list[dict[str, Any]]:
+        await started(world, vms)
+        world.instances.clear()
+        world.scripts["pytest"] = (PASSED, "exited", 0)
+        _, runs = runner(world, vms.deps.db)
+        assert runs.keep is not None
+        runs.keep.path(TASK, OP, runkeep.WORKSPACE).unlink()
+        if missing == "both":
+            runs.keep.path(TASK, OP, runkeep.SNAPSHOT).unlink()
+        if changed:
+            world.workspace["repos/o/r/later.py"] = b"changed since\n"
+        await runs.reconcile()
+        with pytest.raises(OperationFailed):
+            await runs.execute(again())
+        return [await runs.execute(again(attempt=2)) for _ in range(2)]
+
+    first, answered = world.run(body)
+    assert first["state"] == "passed"
+    # without the digest nothing says that it is the requested state
+    assert (testrun.ANEW in first["tail"]) == (changed or missing == "both")
+    assert first["tail"].startswith("[platform] Run tr-")
+    assert first["tail"].endswith(PASSED.decode())
+    assert answered["state"] == "passed"
+
+
 # -- a disk that keeps nothing -----------------------------------------------------------------------------------------
 
 
@@ -746,6 +852,13 @@ def test_a_run_on_a_disk_that_keeps_nothing_runs_and_ends_with_a_restart(
     assert world.run(body)["state"] == "passed"
     assert [row["result"]["reason"] for row in run_rows(world)] == ["restart", None]
     assert run_rows(world)[0]["result"]["log"]["bytes"] == len(PYTEST_FAIL)
+
+
+def test_a_run_on_another_state_says_so_also_without_a_lost_run() -> None:
+    result = {"run_id": "tr-b", "tail": "new"}
+    assert testrun._told(result, None) == result
+    told = testrun._told(result, None, anew=True)["tail"]
+    assert told == f"{testrun.ANEW}\n[platform] The output of the new run:\nnew"
 
 
 @pytest.mark.parametrize(("old", "new"), [(0, 10), (10, 10), (8192, 10), (10, 8192), (8192, 8192)])
