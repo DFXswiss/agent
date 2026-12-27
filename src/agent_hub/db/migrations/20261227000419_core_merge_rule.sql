@@ -1,5 +1,5 @@
--- 20261226154600_core_merge_rule: When the hub merges a pull request, a setting per repository and base in place of a constant (ADR-1153, amendment of 2026-12-26)
--- requires: 20261226103900_audit_wait_work_start
+-- 20261227000419_core_merge_rule: When the hub merges a pull request, a setting per repository and base in place of a constant (ADR-1153, amendment of 2026-12-26)
+-- requires: 20261226221217_audit_wait_measuring
 -- requires: 20261217195912_pull_overview
 --
 -- `hub.core_merge_rule` is an organization's setting of when the hub merges a finished pull request of a repository
@@ -88,6 +88,7 @@ ALTER TABLE hub.audit_read_wait ADD CONSTRAINT audit_read_wait_action_check
             '/v1/workgroups/{{wg}}/attachments/{{object}}/chunks/{{index}}'
           )
         )
+        OR (detail->>'method' = 'POST' AND detail->>'route' = '/v1/device/release-update/report')
         OR (
           detail->>'method' = 'POST'
           AND detail->>'route' IN (
@@ -96,7 +97,10 @@ ALTER TABLE hub.audit_read_wait ADD CONSTRAINT audit_read_wait_action_check
             '/v1/device/run-placements/cancel'
           )
         )
-        OR (detail->>'method' = 'POST' AND detail->>'route' = '/v1/device/release-update/report')
+        OR (
+          detail->>'method' = 'POST'
+          AND detail->>'route' IN ('/v1/device/measuring-jobs/{{id}}/start', '/v1/device/measuring-jobs/{{id}}/end')
+        )
       )
     ) IS TRUE
   ) NOT VALID;

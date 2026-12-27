@@ -38,7 +38,7 @@ and detail); a chained repeat row is the row the sweeper would have appended, wi
 `first_wait`; only their place in the chain is later, after rows of writers that committed meanwhile.
 
 Three write routes take the same way for their own audit row (migrations `20261221090500_audit_wait_writes`, ADR-1191
-V51, `20261221113000_audit_wait_head_read`, ADR-1778 section 9, and `20261226154600_core_merge_rule`, ADR-1153):
+V51, `20261221113000_audit_wait_head_read`, ADR-1778 section 9, and `20261227000419_core_merge_rule`, ADR-1153):
 `org.pull_overview` of `PUT /v1/orgs/{org}/pull-overview`, `github.head_read_installation` of `PUT
 /v1/github-identities/{id}/head-read-installation` and `org.merge_rule` of `PUT /v1/orgs/{org}/merge-rules`, the actions
 of `ORDERED`, each written with `record` in the route's own transaction - appended at once while the lock is free, else
@@ -153,7 +153,7 @@ write log rows wait here (`deferrable_write`, module docstring)."""
 HEAD_READ_ROUTE = ("PUT", "/v1/github-identities/{id}/head-read-installation")
 """The route of `github.head_read_installation` (ADR-1778 section 9), which takes the same way as `ROUTE`."""
 MERGE_RULE_ROUTE = ("PUT", "/v1/orgs/{org}/merge-rules")
-"""The route of `org.merge_rule` (ADR-1153, amendment of 2026-12-26, migration `20261226154600_core_merge_rule`), which
+"""The route of `org.merge_rule` (ADR-1153, amendment of 2026-12-26, migration `20261227000419_core_merge_rule`), which
 takes the same way as `ROUTE`."""
 TARGETED = ("device.launcher_order", "pr.release_approval")
 """The actions whose rows are written with `record_targeted`, ordered per target (module docstring, ML-03; of the
