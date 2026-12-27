@@ -106,6 +106,20 @@ class Meter:
             self.hub.clock(),
         )
 
+    def record(self, owner: Actor) -> str:
+        """The record of the owner a quota item without `subscription_id` means (`subscriptions.ownuse.unnamed`)."""
+        [(found,)] = self.rows("SELECT hub.subscription_unnamed(%s, 'claude_subscription')::text", owner.id)
+        assert found is not None
+        return str(found)
+
+    def reading(self, record: str) -> tuple[list[tuple[str, float]], str] | None:
+        """The newest reading of a record: its windows with their use, sorted, and the device; None without one."""
+        rows = self.rows("SELECT windows, device_id::text FROM hub.subscription_quota WHERE credential_id = %s", record)
+        if not rows:
+            return None
+        [(windows, device)] = rows
+        return sorted((entry["window"], entry["used_percent"]) for entry in windows or []), str(device)
+
     def platform_access(self, granted: bool = True) -> None:
         self.execute("UPDATE hub.org SET platform_access = %s WHERE id = %s", granted, self.desk.org)
 

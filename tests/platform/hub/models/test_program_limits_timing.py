@@ -675,8 +675,7 @@ def test_the_second_programs_limit_statements_answer_within_100_ms_at_production
     # `success`, `refuse`), each through the hub's application from the request to the last byte, past the grace of
     # the session's order - for a session of the first program, whose limits the base judged the same way already
     # (the like-for-like figure of the same work on both sources), and for the pinned session. The first program's
-    # session goes first: on the base both sessions run under the same key (`own:<owner>`), and the pinned session's
-    # streak would mark that key used up and move the first program's session before its own block.
+    # session goes first, as on the base, where both ran under one key; each runs under its own record's key now.
     keys.bill.meter.subscribe(keys.bill.scene.writer)
     first = _claude(keys)
     _wait(keys, 120)

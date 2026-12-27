@@ -81,7 +81,7 @@ def test_the_route_that_stores_the_own_subscription_answers_within_100_ms_at_pro
     live sessions (`placed`, the fixture `volume`)."""
     writer = desk.scene.writer
     [(record_id, version)] = desk.world.rows(
-        "SELECT id::text, version FROM hub.credential WHERE owner_id = %s AND kind = %s AND is_primary", writer.id, KIND
+        "SELECT id::text, version FROM hub.credential WHERE id = hub.subscription_unnamed(%s, %s)", writer.id, KIND
     )
     key = record_id
     stored = [int(version)]

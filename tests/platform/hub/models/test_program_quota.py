@@ -2,7 +2,7 @@
 program's own subscription login (`quota` with `family`) are kept with that record (`hub.subscription_quota`,
 `agent_hub.subscriptions.store.store_family_reading`), never in the first program's windows, and its own step
 (`agent_hub.models.access.program_step`) is used up by them exactly as the first program's own subscription is by its
-readings (`own_step`); the hub decides again for the sessions under the family's own key (`own:<family>:<owner>`)."""
+readings (`own_step`); the hub decides again for the sessions on that record (its ID is the access key)."""
 
 from __future__ import annotations
 
@@ -103,8 +103,14 @@ def _reading(keys: Keys, *windows: dict[str, Any], unavailable: bool = False, se
     return meter.status("quota", body, meter.low)
 
 
-def _first_windows(keys: Keys) -> list[tuple[Any, ...]]:
-    return keys.rows('SELECT "window" FROM hub.quota_snapshot WHERE owner_id = %s', keys.bill.scene.writer.id)
+def _first_windows(keys: Keys) -> list[str]:
+    """The windows kept with the writer's records of the first program."""
+    rows = keys.rows(
+        "SELECT q.windows FROM hub.subscription_quota q JOIN hub.credential c ON c.id = q.credential_id"
+        " WHERE c.owner_id = %s AND c.kind = 'claude_subscription'",
+        keys.bill.scene.writer.id,
+    )
+    return [str(entry["window"]) for (windows,) in rows for entry in windows]
 
 
 @pytest.mark.parametrize(
@@ -396,7 +402,7 @@ def test_a_family_reading_from_a_device_that_is_no_central_executor_is_refused_a
     # the first program's reading of the same owner from the same device: kept, as before
     meter = keys.bill.meter
     assert meter.quota(str(writer), _window("five_hour", 12, None), fetched=format_time(now)) == ("ok", None)
-    assert _first_windows(keys) == [("five_hour",)]
+    assert _first_windows(keys) == ["five_hour"]
     # the models area's handler refuses it on its own as well (the one predicate both handlers share)
     body = QuotaBody.model_validate(
         {"owner_id": str(writer), "family": FAMILY, "windows": [full], "fetched_at": format_time(now)}
@@ -544,4 +550,5 @@ def test_a_reading_is_read_under_the_familys_key_only(keys: Keys) -> None:
         now,
         fresh,
     )
-    assert _decide(keys, fresh, now, applied=True) == Order("subscription", "own", own_record(keys, writer, FAMILY), reset)
+    kept = Order("subscription", "own", own_record(keys, writer, FAMILY), reset)
+    assert _decide(keys, fresh, now, applied=True) == kept

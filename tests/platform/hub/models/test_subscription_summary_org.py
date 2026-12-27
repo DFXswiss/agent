@@ -59,8 +59,8 @@ def _own(keys: Keys, owner: str) -> str:
 
 def _scene(keys: Keys, *, own: bool = True) -> dict[str, str]:
     """The subscriptions around the organization; the record IDs by role. The pool's record belongs to `admin`, the
-    one released by name to `reader`; the writer's own records (`own`: a further one not released and the primary
-    one with a use naming the organization) are never the organization's."""
+    one released by name to `reader`; the writer's own records (`own`: a
+    record not released and one that serves the writer's own sessions) are never the organization's."""
     scene = keys.bill.scene
     writer, reader, admin = scene.writer.id, scene.reader.id, scene.admin.id
     later = format_time(LATER)
@@ -76,8 +76,12 @@ def _scene(keys: Keys, *, own: bool = True) -> dict[str, str]:
     keys.execute(UNREADABLE, found["unreadable"])
     if own:
         found["own"] = _own(keys, writer)
-        found["primary"] = _further(keys, writer, 0)
-        keys.execute("UPDATE hub.credential SET is_primary = true WHERE id = %s", found["primary"])
+        found["unnamed"] = _own(keys, writer)
+        keys.execute(
+            "INSERT INTO hub.subscription_own_use (credential_id, owner_id, kind, since)"
+            " SELECT id, owner_id, kind, created_at FROM hub.credential WHERE id = %s",
+            found["unnamed"],
+        )
     device = keys.bill.platform(keys.device)
     # 70 free; one the device cannot read; one never read
     _files(keys, device, _file("max-01", 30), _file("max-02", 10, readable=False), _file("max-03"))

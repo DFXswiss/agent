@@ -123,7 +123,8 @@ def _records(keys: Keys) -> str:
     primary = _org_record(keys)
     _load(keys, _FURTHER, count=RECORDS, record=primary)
     [(free,)] = keys.rows(
-        "SELECT id::text FROM hub.credential WHERE owner_id = %s AND kind = 'openai_subscription' AND NOT is_primary"
+        "SELECT id::text FROM hub.credential WHERE owner_id = %s AND kind = 'openai_subscription'"
+        " AND id <> hub.subscription_unnamed(owner_id, kind)"
         " ORDER BY id DESC LIMIT 1",
         org,
     )
@@ -150,7 +151,8 @@ def alone(keys: Keys, free: str, migrated_db: HubDatabase) -> str:
     but a further record can serve; `free`."""
     with statement_budget.fixture_setup("alone"):
         keys.execute(
-            "DELETE FROM hub.credential WHERE kind = 'openai_subscription' AND is_primary"
+            "DELETE FROM hub.credential WHERE kind = 'openai_subscription'"
+            " AND id = hub.subscription_unnamed(owner_id, kind)"
             " AND owner_id = ANY(%s::uuid[])",
             [_desk(keys).org, keys.bill.scene.writer.id],
         )

@@ -33,7 +33,7 @@ from tests.platform.hub.subscriptions.test_org_program_manage import (
     UNCHECKED,
     _created,
     _list,
-    _primary,
+    _unnamed,
     _put,
     _refused,
     _sealed,
@@ -90,8 +90,8 @@ def _uploaded(studio: Studio) -> int:
 
 
 def _held(studio: Studio) -> list[str]:
-    """A record of each kind: the primary and a further one of the second program and one of the first."""
-    return [_primary(studio), _created(studio), first_program._created(studio)]
+    """A record of each kind: two of the second program and one of the first."""
+    return [_unnamed(studio), _created(studio), first_program._created(studio)]
 
 
 def test_the_end_switches_the_key_and_every_record_at_once(desk: Any) -> None:

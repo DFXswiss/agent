@@ -261,7 +261,7 @@ def test_a_quota_push_with_family_of_a_user_and_of_an_organization_answers_withi
         )
         [(further,)] = keys.rows(
             "SELECT id::text FROM hub.credential WHERE owner_id = %s AND kind = 'openai_subscription'"
-            " AND NOT is_primary",
+            " AND id <> hub.subscription_unnamed(owner_id, kind)",
             org,
         )
         figures["POST /v1/device/outbox (quota with family and record, windows)"] = _slowest_prepared(

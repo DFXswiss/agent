@@ -314,11 +314,11 @@ def test_a_subscription_the_provider_refused_is_named_apart_in_the_preview(keys:
     assert preview()["held"] == []
     limit(POOL, "exhausted", clock + timedelta(hours=3))
     assert preview()["held"] == []
-    # refused: the pool's further record (not the primary one) by its own record ID, named by its key
+    # refused: the pool's record by its own record ID, named by its key
     limit(POOL, "blocked", None)
     assert preview()["held"] == [{"reason": "blocked", "count": 1, "subscriptions": [POOL]}]
-    # and the writer's own subscription (the primary record) by the owner's key, in the order of the rows
-    limit(f"own:{writer.id}", "blocked", None)
+    # and the subscription of the writer's own sessions by its record ID as well, in the order of the rows
+    limit(PRIMARY, "blocked", None)
     found = preview()
     assert found["held"] == [{"reason": "blocked", "count": 2, "subscriptions": [POOL, PRIMARY]}]
     # the others recover to 100 % within the week
@@ -383,12 +383,12 @@ def test_a_record_the_provider_refused_asks_its_owner_for_a_login(keys: Keys) ->
     clock = meter.hub.clock()
     assert list(_needs(writer).values()) == [None] * 6
     assert (_requests(writer), _held(writer, query)) == (0, [])
-    # two blocks of the pool's record made while it has version 1, and one of the primary record; a deferral and a
+    # two blocks of the pool's record made while it has version 1, and one of the writer's own record; a deferral and a
     # block that ended name nothing
     first, second, own = (clock - timedelta(minutes=minutes) for minutes in (10, 5, 3))
     _limit(keys, POOL, "blocked", second, identity="1")
     _limit(keys, POOL, "blocked", first, identity="1")
-    _limit(keys, f"own:{writer.id}", "blocked", own)
+    _limit(keys, PRIMARY, "blocked", own)
     _limit(keys, VIEW, "deferred", first, clock + timedelta(minutes=5))
     _limit(keys, NAMED, "blocked", first, identity="0")
     refused = {"cause": "provider_refused", "blocker": "manual"}

@@ -1,5 +1,5 @@
 """U-HUB-usage (SUB-NEED, 2026-12-01: a subscription is never "not readable"): `quota.need` of the measuring device is
-kept per record (a further subscription, or the owner's primary record), `GET /v1/me/subscriptions` names it with
+kept per record (a further subscription, or the owner's unnamed record), `GET /v1/me/subscriptions` names it with
 since when, a new blocker notifies the owner once (`subscription.attention`, account level) and the need stays until a
 reading without one clears it (no job of the hub removes it)."""
 
@@ -77,17 +77,17 @@ def test_a_need_is_kept_named_with_since_and_notified_once_per_new_blocker(meter
     assert meter.rows("SELECT count(*) FROM hub.subscription_need") == [(0,)]
 
 
-def test_the_need_of_the_primary_record_and_of_records_that_are_not_the_owners(meter: Meter) -> None:
+def test_the_need_of_a_reading_without_an_id_and_of_records_that_are_not_the_owners(meter: Meter) -> None:
     writer, reader = meter.scene.writer, meter.scene.reader
     meter.subscribe(writer)
     meter.subscribe(reader)
-    primary = str(meter.rows("SELECT id FROM hub.credential WHERE owner_id = %s AND is_primary", writer.id)[0][0])
+    unnamed = meter.record(writer)
     expiring = {"cause": "token_expiring", "blocker": "manual"}
     at = meter.time(-5)
     body = {**meter.quota_body(writer.id, window("seven_day", 3), fetched=at), "need": expiring}
     assert meter.status("quota", body, meter.low) == ("ok", None)
-    assert _needs(writer)[primary] == {**expiring, "since": at}
-    assert [notice["ref"] for notice in _notices(writer)] == [f"manual:{primary}:token_expiring"]
+    assert _needs(writer)[unnamed] == {**expiring, "since": at}
+    assert [notice["ref"] for notice in _notices(writer)] == [f"manual:{unnamed}:token_expiring"]
     # a record of somebody else, or one that does not exist, keeps nothing
     check = {"cause": "token_refused", "blocker": "human_check"}
     theirs = _further(meter, reader)
@@ -96,9 +96,9 @@ def test_the_need_of_the_primary_record_and_of_records_that_are_not_the_owners(m
     assert _unavailable(meter, writer, meter.time(-4), None, subscription_id=theirs) == ("ok", None)
     assert meter.rows("SELECT count(*) FROM hub.subscription_need") == [(1,)]
     assert _notices(reader) == []
-    # an owner without a primary record (still measured for a further one): nothing to keep
+    # an owner without a record for its own sessions (still measured for another one): nothing to keep
     _further(meter, writer)
-    meter.execute("DELETE FROM hub.credential WHERE id = %s", primary)
+    meter.execute("DELETE FROM hub.credential WHERE id = %s", unnamed)
     assert _unavailable(meter, writer, meter.time(-3), check) == ("ok", None)
     assert meter.rows("SELECT count(*) FROM hub.subscription_need") == [(0,)]
 
@@ -138,12 +138,12 @@ def test_the_need_of_an_organizations_second_program_record_is_kept_by_its_id(me
         org, meter.low.id, b"wrap", meter.low.id, bytes(64), now,
     )  # fmt: skip
     records = [new_id(), new_id()]
-    for record, primary in zip(records, (True, False), strict=True):
+    for record, unnamed in zip(records, (True, False), strict=True):
         meter.execute(
             "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
             " owner_kind, created_at, is_primary)"
             " VALUES (%s, %s, 'openai_subscription', 1, 1, 'h', %s, %s, %s, 'org', %s, %s)",
-            record, org, b"ct", bytes(64), now, now, primary,
+            record, org, b"ct", bytes(64), now, now, unnamed,
         )  # fmt: skip
     assert meter.poll_owners(meter.low) == [org]
     wanted = {"cause": "renewal_failed", "blocker": "manual"}

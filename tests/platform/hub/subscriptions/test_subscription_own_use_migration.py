@@ -65,9 +65,7 @@ def _record(
     )
 
 
-def _limit(
-    writer: psycopg.Connection[Any], number: int, key: str, kind: str, *, until: datetime | None = None
-) -> None:
+def _limit(writer: psycopg.Connection[Any], number: int, key: str, kind: str, *, until: datetime | None = None) -> None:
     writer.execute(
         "INSERT INTO hub.access_limit (id, access_key, kind, at, until, org_id, session_id, device_id, created_at)"
         " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",

@@ -4,7 +4,7 @@ ADR-1892).
 The owner's decision of 2026-12-23 ("das von mir hinterlegte gpt abo muss gleich hinterlegt sein wie die 77 claude
 abos"): the record is held, logged in, read, renewed, noticed and moved exactly like the organization's first-program
 subscriptions. An admin logs it in on a device that holds the organization's credential key (`program.login` naming the
-organization, as `claude.login`); the device stores it as the organization's primary `openai_subscription` record under
+organization, as `claude.login`); the device stores it as the organization's `openai_subscription` record under
 that key (`PUT /v1/device/credentials/{org}/openai_subscription` answering the request), every device that holds the key
 reads it back, and the elected device renews it without a request. Every admin's list carries it, and the rotation of
 the organization's key seals it again with the organization's other records. A person's own login of it moves to the
@@ -97,7 +97,10 @@ def test_an_admin_logs_the_organizations_subscription_in_on_any_device_of_its_ke
     written = _store(studio, record, 0, request_id=request_id)
     assert (written.status_code, written.json()) == (200, {"version": 1})
     assert studio.rows(
-        "SELECT owner_kind, is_primary FROM hub.credential WHERE owner_id = %s AND kind = %s", studio.org, KIND
+        "SELECT owner_kind, hub.subscription_unnamed(owner_id, kind) = id FROM hub.credential"
+        " WHERE owner_id = %s AND kind = %s",
+        studio.org,
+        KIND,
     ) == [("org", True)]
     # every device that holds the organization's key reads it, a central executor or not; one without it gets `404`
     for holder in (scene.device, scene.other_device):
@@ -286,7 +289,7 @@ def test_every_holder_of_the_organizations_key_gets_the_notice_of_its_subscripti
 
 
 def _own(studio: Studio, person: Any, body: Json | None = None) -> str:
-    """The person's own primary record of the second program's login, under the person's `CK`."""
+    """The person's own record of the second program's login, under the person's `CK`."""
     record = studio.desk.record(person, KIND, body=body or PROGRAM_LOGIN)
     stored = person.browser.put(f"/v1/me/credentials/{KIND}", json={"record": record, "expected_version": 0})
     assert stored.status_code == 200, stored.text
@@ -309,13 +312,15 @@ def _item(studio: Studio, person: Any, job: str, record: Json, expected: int) ->
 
 def _owner(studio: Studio, record_id: str) -> list[tuple[Any, ...]]:
     return studio.rows(
-        "SELECT owner_id::text, owner_kind, is_primary, version FROM hub.credential WHERE id = %s", record_id
+        "SELECT owner_id::text, owner_kind, hub.subscription_unnamed(owner_id, kind) = id, version FROM hub.credential"
+        " WHERE id = %s",
+        record_id,
     )
 
 
 def test_the_person_moves_the_own_login_to_the_organization_without_a_new_login_and_back(desk: Any) -> None:
-    """`agent-platform subscriptions transfer --program`: the person's one primary record of the kind becomes the
-    primary record of an organization that holds none - the same ID, the next version sealed under the organization's
+    """`agent-platform subscriptions transfer --program`: the person's one record of the kind becomes the
+    record of an organization that holds none - the same ID, the next version sealed under the organization's
     key, its reading along -, so there is one record and never two live copies of the login; afterwards the person holds
     none, the organization's list carries it, and the way back makes it the person's own record again."""
     studio = Studio(desk)
@@ -428,13 +433,14 @@ def test_a_person_of_no_organization_is_offered_no_subscription_of_one(desk: Any
 
 def test_the_families_of_the_shared_list_are_those_of_the_store() -> None:
     """`shared.ORG_PROGRAM_FAMILIES` (the module imports nothing of the subscriptions area) is the inverse of
-    `store.FAMILY_KINDS`, and its kinds are the organization's primary kinds (`records.ORG_PRIMARY_KINDS`)."""
+    `store.FAMILY_KINDS`, and its kinds are those of an organization's logins of the second program
+    (`records.ORG_PROGRAM_KINDS`)."""
     from agent_hub.credentials import records  # noqa: PLC0415
     from agent_hub.subscriptions import shared, store  # noqa: PLC0415
 
     inverse = {kind: family for family, kind in store.FAMILY_KINDS.items()}
     assert inverse == shared.ORG_PROGRAM_FAMILIES
-    assert set(shared.ORG_PROGRAM_FAMILIES) == set(records.ORG_PRIMARY_KINDS)
+    assert set(shared.ORG_PROGRAM_FAMILIES) == set(records.ORG_PROGRAM_KINDS)
 
 
 def test_a_renewal_during_the_move_refuses_the_item_until_it_is_sealed_again(desk: Any) -> None:
@@ -474,9 +480,9 @@ def test_a_renewal_during_the_move_refuses_the_item_until_it_is_sealed_again(des
     assert _renew(desk.client(scene.device), admin, late, 2).status_code in (403, 404)
 
 
-def test_a_pending_move_of_the_login_takes_no_place_of_the_further_subscriptions(desk: Any) -> None:
-    """Review 2 of #2227: the bound of `MAX_SUBSCRIPTIONS` counts further subscriptions only - the organization holds
-    199 of them and a pending item of the person's program login, and a job of its 200th further subscription is still
+def test_a_pending_move_of_the_login_takes_no_place_of_the_other_program(desk: Any) -> None:
+    """Review 2 of #2227: the bound of `MAX_SUBSCRIPTIONS` counts each program by itself - the organization holds
+    199 of the first one and a pending item of the person's login of the second, and a job of its 200th one is still
     admitted; one more is `size_exceeded`."""
     from agent_hub.credentials import records  # noqa: PLC0415
 
@@ -1967,9 +1973,9 @@ def test_a_login_request_authorizes_the_write_of_exactly_one_owner(desk: Any) ->
 def test_a_deleted_record_ends_its_pending_item_and_the_bound_reads_only_outstanding_ones(desk: Any) -> None:
     """Second review of #2302, finding 7: a deleted record ends its pending item (`failed`, reason `deleted`, counted
     in its job - the trigger `credential_ends_transfer_items`), so a start and an abandoned job of a record deleted
-    afterwards leave nothing pending. The bound of further subscriptions (`orgowned._PENDING_FURTHER`) counts the
-    pending items of further subscriptions alone, by their own partial index: the pending items of program logins and
-    of records that never were further subscriptions towards the same organization - however many - are not read."""
+    afterwards leave nothing pending. The bound of a program (`orgowned._PENDING_OF`) counts the pending items
+    marked with it alone, by their own partial index: the pending items of the other program and those without a mark
+    towards the same organization - however many - are not read."""
     from agent_hub.subscriptions import orgowned  # noqa: PLC0415
 
     studio = Studio(desk)
@@ -1984,7 +1990,7 @@ def test_a_deleted_record_ends_its_pending_item_and_the_bound_reads_only_outstan
     view = admin.browser.get(f"/v1/orgs/{studio.org}/subscription-transfers/{left}").json()
     assert [(item["state"], item["reason"]) for item in view["items"]] == [("failed", "deleted")]
     assert (view["transfer"]["failed"], view["transfer"]["state"]) == (1, "finished")
-    # a long history of pending items that count nothing: items of records that are no further subscriptions
+    # a long history of pending items that count nothing: items of unknown records, without a mark
     now = studio.hub.clock()
     with storing(studio.hub.pool) as connection:
         connection.execute(
@@ -1994,10 +2000,10 @@ def test_a_deleted_record_ends_its_pending_item_and_the_bound_reads_only_outstan
         )
     with studio.hub.pool.connection() as connection, connection.transaction():
         bound = (UUID(studio.org), orgowned.KIND)
-        [(pending,)] = connection.execute(orgowned._PENDING_FURTHER, bound).fetchall()
-        assert pending == 1  # the outstanding further item alone
+        [(pending,)] = connection.execute(orgowned._PENDING_OF, bound).fetchall()
+        assert pending == 1  # the outstanding item of the first program alone
         connection.execute("SET LOCAL enable_seqscan = off")
-        plan = " ".join(str(row[0]) for row in connection.execute("EXPLAIN " + orgowned._PENDING_FURTHER, bound))
+        plan = " ".join(str(row[0]) for row in connection.execute("EXPLAIN " + orgowned._PENDING_OF, bound))
     assert "subscription_transfer_item_further_kind_pending" in plan
     assert studio.rows(
         "SELECT state FROM hub.subscription_transfer_item WHERE transfer_id = %s AND credential_id = %s",
@@ -2063,18 +2069,19 @@ def _further_program(studio: Studio) -> str:
     return str(header["id"])
 
 
-def test_an_item_of_a_further_record_of_either_program_is_marked(desk: Any) -> None:
+def test_an_item_the_hub_code_from_before_stores_is_marked_by_its_record(desk: Any) -> None:
     """The trigger `subscription_transfer_item_further` since the migration `20261224093007_org_program_subscriptions`:
-    an item of a further record is marked for either program, since `20261224204425_transfer_item_program` with that
-    program, so the bound of a start counts it for its program alone (`orgowned._PENDING_FURTHER`); an item of a primary
-    record of the second program and one of an unknown record are not. A mark the writer names (a backup restore) is
-    kept, and one without its program (a backup from before) takes the program of its record, the first one's for a
-    record that is gone."""
+    an item without a mark, as the hub code from before stores it, is marked by its record for either program, since
+    `20261224204425_transfer_item_program` with that program, so the bound of a start counts it for its program alone
+    (`orgowned._PENDING_OF`); an item of the record a form without an ID means (it carries `is_primary` during this
+    release) and one of an unknown record are not. A mark the writer names (a backup restore) is kept, and one without
+    its program (a backup from before) takes the program of its record, the first one's for a record that is gone."""
     studio = Studio(desk)
     admin = studio.scene.admin
     _first_key(studio)
+    _further_program(studio)  # the record a form without an ID means; the next one is another
     first, second = _further(studio, admin), _further_program(studio)
-    primary, unknown, restored, old = _own(studio, admin), uuid7(), uuid7(), _further_program(studio)
+    own, unknown, restored, old = _own(studio, admin), uuid7(), uuid7(), _further_program(studio)
     job = UUID(_job(studio, admin, "to_org", first, "domain=example.com"))
     now = studio.hub.clock()
     insert = (
@@ -2082,11 +2089,11 @@ def test_an_item_of_a_further_record_of_either_program_is_marked(desk: Any) -> N
         " updated_at, further) VALUES (%s, %s, %s, %s, 'pending', %s, %s)"
     )
     with storing(studio.hub.pool) as connection:
-        rows = ((second, None), (primary, None), (unknown, None), (restored, True), (old, True))
+        rows = ((second, None), (own, None), (unknown, None), (restored, True), (old, True))
         for record_id, further in rows:
             connection.execute(insert, (job, UUID(record_id), UUID(admin.id), UUID(studio.org), now, further))
         pending = [
-            connection.execute(transfers._PENDING_FURTHER, (UUID(studio.org), kind)).fetchall()[0][0]
+            connection.execute(transfers._PENDING_OF, (UUID(studio.org), kind)).fetchall()[0][0]
             for kind in (transfers.KIND, KIND)
         ]
     marks = {
@@ -2098,7 +2105,7 @@ def test_an_item_of_a_further_record_of_either_program_is_marked(desk: Any) -> N
     assert marks == {
         first: (True, transfers.KIND),
         second: (True, KIND),
-        primary: (False, None),
+        own: (False, None),
         unknown: (False, None),
         restored: (True, transfers.KIND),
         old: (True, KIND),
@@ -2106,10 +2113,10 @@ def test_an_item_of_a_further_record_of_either_program_is_marked(desk: Any) -> N
     assert pending == [2, 2]
 
 
-def test_a_login_without_a_subscription_knows_the_primary_record_and_a_way_back_a_moved_one_alone(desk: Any) -> None:
-    """A login that names no subscription writes the organization's primary record as before: a record of another ID is
-    refused. A job back to a person that names a further record the person never moved there is refused as well (the
-    moves of a further record are tested in `test_org_program_manage.py`)."""
+def test_a_login_without_a_subscription_means_one_record_and_a_way_back_a_moved_one_alone(desk: Any) -> None:
+    """A login that names no subscription writes the one record a form without an ID means, as before: a record of
+    another ID is refused. A job back to a person that names a record the person never moved there is refused as well
+    (the other moves are tested in `test_org_program_manage.py`)."""
     studio = Studio(desk)
     admin = studio.scene.admin
     _first_key(studio)
@@ -2119,8 +2126,8 @@ def test_a_login_without_a_subscription_knows_the_primary_record_and_a_way_back_
     assert stored.status_code == 200, stored.text
     other = _store(studio, _record(studio, studio.scene.device), 0, request_id=_login(studio, admin))
     assert other.status_code == 409, other.text
-    held = "SELECT id::text, is_primary FROM hub.credential WHERE owner_id = %s AND kind = %s"
-    assert studio.rows(held, studio.org, KIND) == [(first["header"]["id"], True)]
+    held = "SELECT id::text FROM hub.credential WHERE owner_id = %s AND kind = %s"
+    assert studio.rows(held, studio.org, KIND) == [(first["header"]["id"],)]
     further = _further_program(studio)
     body = {"id": uuid7(), "direction": "to_user", "filter": "program", "subscriptions": [further]}
     refused = admin.browser.post(f"/v1/orgs/{studio.org}/subscription-transfers", json=body)

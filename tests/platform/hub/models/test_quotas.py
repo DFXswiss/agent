@@ -205,18 +205,18 @@ def test_the_latest_limit_is_kept_and_released(keys: Keys) -> None:
     older = meter.quota_body(writer.id, window("five_hour", 100, format_time(until)))
     older["limited"] = {"at": format_time(limit_at - timedelta(minutes=1)), "until": None, "readable": False}
     assert meter.status("quota", older, meter.low) == ("ok", None)
-    assert keys.rows("SELECT at, until, readable FROM hub.quota_limit") == [(limit_at, until, True)]
+    assert keys.rows("SELECT at, until, readable FROM hub.subscription_limit") == [(limit_at, until, True)]
     # a later report without a limit releases it at its fetch time; the time of the limit stays
     fetched = parse_time(format_time(keys.hub.clock()))
     assert meter.quota(writer.id, window("five_hour", 3), fetched=format_time(fetched)) == ("ok", None)
-    assert keys.rows("SELECT at, until FROM hub.quota_limit") == [(limit_at, fetched)]
+    assert keys.rows("SELECT at, until FROM hub.subscription_limit") == [(limit_at, fetched)]
     # an unreadable subscription reports its limit as well
     unreadable = {"owner_id": writer.id, "unavailable": True, "fetched_at": meter.time()}
     unreadable["limited"] = {"at": meter.time(), "until": None, "readable": False}
     assert meter.status("quota", unreadable, meter.low) == ("ok", None)
-    assert keys.rows("SELECT until, readable FROM hub.quota_limit") == [(None, False)]
+    assert keys.rows("SELECT until, readable FROM hub.subscription_limit") == [(None, False)]
     # rule E-66: each replaced limit is kept in row_history (by its owner): the release, then the unreadable one
-    kept = history(keys.hub.pool, "quota_limit")
+    kept = history(keys.hub.pool, "subscription_limit")
     assert [row[0] for row in kept] == ["update", "update"]
     assert {(row[3], row[4]) for row in kept} == {("user", writer.id)}
     assert set(kept[0][2]) == {"until"}

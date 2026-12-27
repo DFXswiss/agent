@@ -2640,7 +2640,8 @@ class Seeder:
             own = [
                 row[0]
                 for row in connection.execute(
-                    "SELECT id FROM hub.credential WHERE owner_id = %s AND kind = %s AND NOT is_primary ORDER BY id",
+                    "SELECT id FROM hub.credential WHERE owner_id = %s AND kind = %s"
+                    " AND id IS DISTINCT FROM hub.subscription_unnamed(owner_id, kind) ORDER BY id",
                     (user_id, SUBSCRIPTION),
                 )
             ]

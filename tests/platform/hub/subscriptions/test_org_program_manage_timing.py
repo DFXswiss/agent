@@ -1,16 +1,15 @@
 """U-HUB-subscriptions (timing, rule E-87, ADR-1191 sections 2 and 6): the routes that manage an organization's
 subscriptions by their ID answer within 100 ms for every single call while both agent programs are full (ADR-1882 as
-amended on 2026-12-24, the owner decision of a limit per program): the primary record of the second program and
-`FURTHER` further ones of each program (`agent_hub.credentials.records.MAX_SUBSCRIPTIONS`), beside them the KAS login
-and `COMPANY` company GitHub records - 422 records, every one a rotation of the organization's key carries.
+amended on 2026-12-24, the owner decision of a limit per program): `MOST` records of each program
+(`agent_hub.credentials.records.MAX_SUBSCRIPTIONS`), beside them the KAS login
+and `COMPANY` company GitHub records - 421 records, every one a rotation of the organization's key carries.
 
 Every record is sealed and signed as a client stores it; every subscription has a reading, a need of a login, a sealed
-address and `ENDED` ended limits, the primary one under both of its access keys. Behind them lie the records and limits
-of other owners of `test_org_program_subscription_timing`. Every call is measured at the hub (`AtHub`), the first
-one of the list right after a restart (`_restart`) and the ones without any kept signature check included, of which the
-request makes none (`_lists`), and so is every statement
-(`agent_hub.http.timing`), the slowest one named per route (`Routes`). Marked `timing`: CI runs it without coverage
-tracing."""
+address and `ENDED` ended limits, the one a form without an ID means under both of its access keys. Behind them lie the
+records and limits of other owners of `test_org_program_subscription_timing`. Every call is measured at the hub
+(`AtHub`), the first one of the list right after a restart (`_restart`) and the ones without any kept signature check
+included, of which the request makes none (`_lists`), and so is every statement (`agent_hub.http.timing`), the slowest
+one named per route (`Routes`). Marked `timing`: CI runs it without coverage tracing."""
 
 from __future__ import annotations
 
@@ -57,7 +56,7 @@ from tests.platform.hub.subscriptions.test_org_program_manage import (
     _login,
     _mine,
     _moved,
-    _primary,
+    _unnamed,
     _put,
     _sealed,
     _start,
@@ -76,8 +75,8 @@ from tests.platform.hub.subscriptions.test_org_rotation_parts import _finish, _u
 
 pytestmark = [pytest.mark.timing, pytest.mark.timeout(900)]
 
-FURTHER = 200
-"""The further records of each program beside the primary one."""
+MOST = 200
+"""The records of each program."""
 FIRST = first_program.KIND
 COMPANY = 20
 """The company GitHub records of the organization."""
@@ -170,8 +169,8 @@ def _record(
     return record
 
 
-def _further(studio: Studio, kind: str, count: int) -> list[str]:
-    """`count` further records of the kind sealed by the admin under epoch 1, inserted as the hub stores them."""
+def _records(studio: Studio, kind: str, count: int) -> list[str]:
+    """`count` records of the kind sealed by the admin under epoch 1, inserted as the hub stores them."""
     now, ids = studio.hub.clock(), []
     made = [_record(studio, kind, str(uuid7())) for _ in range(count)]
     with storing(studio.hub.pool) as connection:
@@ -200,7 +199,7 @@ def _addresses(studio: Studio) -> None:
             )  # fmt: skip
 
 
-def _volume(studio: Studio, owner: Any, migrated_db: Any, primary: str) -> None:
+def _volume(studio: Studio, owner: Any, migrated_db: Any, unnamed: str) -> None:
     now = studio.hub.clock()
     windows = [
         {
@@ -212,7 +211,7 @@ def _volume(studio: Studio, owner: Any, migrated_db: Any, primary: str) -> None:
     ]
     values = {
         "now": now, "org": studio.org, "kind": KIND, "kinds": [KIND, FIRST], "device": studio.scene.device.id,
-        "record": primary, "own": limits.former_own_key(UUID(studio.org), "openai"), "windows": Jsonb(windows),
+        "record": unnamed, "own": limits.former_own_key(UUID(studio.org), "openai"), "windows": Jsonb(windows),
     }  # fmt: skip
     with owner.transaction():
         for statement in (_READINGS, _NEEDS):
@@ -242,7 +241,7 @@ def _lists(studio: Studio, routes: Routes) -> None:
     program" point 7), every call on its own: without any kept signature check, as after a changed signing key or
     beyond the kept number - and once more while the background thread makes the checks -, and right after a restart.
     The request makes none of the checks in any of them; the thread makes each one, outside every request."""
-    admin, held = studio.scene.admin, 2 * FURTHER + 1
+    admin, held = studio.scene.admin, 2 * MOST
     base = f"/v1/orgs/{studio.org}/subscriptions"
     context = studio.desk.hub.app.state.hub
     checking: list[str] = []
@@ -297,8 +296,8 @@ def _reads(studio: Studio, routes: Routes, ids: dict[str, str]) -> None:
     _lists(studio, routes)
     found = _list(studio, query="?records=sealed")
     rows = found["program_records"]
-    assert [row["kind"] for row in rows] == [*[KIND] * (FURTHER + 1), kas.KAS]
-    assert (len(found["subscriptions"]), len(found["addresses"])) == (FURTHER, 2 * FURTHER + 1)
+    assert [row["kind"] for row in rows] == [*[KIND] * (MOST + 1), kas.KAS]
+    assert (len(found["subscriptions"]), len(found["addresses"])) == (MOST, 2 * MOST + 1)
     assert all(row["need"] is not None and row["reading"] is not None for row in rows[:-1])
     for name, record_id in ids.items():
         path = f"/v1/subscriptions/{record_id}"
@@ -322,11 +321,11 @@ def _reads(studio: Studio, routes: Routes, ids: dict[str, str]) -> None:
         routes.tries(f"GET {path}", lambda p=path: status(admin.browser.get(p), 200))
 
 
-def _writes(studio: Studio, routes: Routes, primary: str, further: str) -> None:
+def _writes(studio: Studio, routes: Routes, unnamed: str, named: str) -> None:
     """Every write of a record of the second program by an admin and by a device, `TRIES` of each on their own."""
     admin, device = studio.scene.admin, studio.scene.device
     for version in range(2, 2 + TRIES):
-        for name, record_id in (("primary", primary), ("further", further)):
+        for name, record_id in (("unnamed", unnamed), ("named", named)):
             sealed = _sealed(studio, admin, record_id, version, **PROGRAM_LOGIN, name=f"Seat {version}")
             routes.once(
                 f"PUT /v1/subscriptions/{{id}} ({name})",
@@ -334,22 +333,22 @@ def _writes(studio: Studio, routes: Routes, primary: str, further: str) -> None:
             )
     _online(studio, device)
     for version in range(2 + TRIES, 2 + 2 * TRIES):
-        renewed = _sealed(studio, device, further, version)
+        renewed = _sealed(studio, device, named, version)
         routes.once(
             "PUT /v1/device/subscriptions/{id} (a renewal)",
             lambda r=renewed, v=version: status(_write(studio, r, v - 1), 200),
         )
     for step in range(TRIES):
         version = 2 + 2 * TRIES + step
-        routes.once("POST /v1/device-requests (slot)", lambda: status(_ask(studio, admin, further)[1], 200))
-        request_id = _login(studio, further)
-        answer = _sealed(studio, device, further, version)
+        routes.once("POST /v1/device-requests (slot)", lambda: status(_ask(studio, admin, named)[1], 200))
+        request_id = _login(studio, named)
+        answer = _sealed(studio, device, named, version)
         routes.once(
             "PUT /v1/device/subscriptions/{id} (a login's answer)",
             lambda r=answer, v=version, q=request_id: status(_write(studio, r, v - 1, request_id=q), 200),
         )
-        request_id = _login(studio, primary)
-        answer = _sealed(studio, device, primary, 2 + TRIES + step)
+        request_id = _login(studio, unnamed)
+        answer = _sealed(studio, device, unnamed, 2 + TRIES + step)
         routes.once(
             "PUT /v1/device/credentials/{owner}/{kind} (a login's answer, slot)",
             lambda r=answer, v=2 + TRIES + step, q=request_id: status(_store(studio, device, r, v - 1, q), 200),
@@ -446,7 +445,7 @@ def _rotations(studio: Studio, routes: Routes) -> None:
     parts: every part and every end is timed on its own; the first part of each removes the used upload of the rotation
     before, as many records and, but for the first one, as many bytes again."""
     readers = [studio.scene.device, studio.scene.other_device, studio.scene.admin]
-    count = 2 * FURTHER + COMPANY + 2  # the primary record and the KAS login beside them
+    count = 2 * MOST + COMPANY + 1  # the KAS login beside them
     for epoch in range(2, 2 + 2 * ROTATIONS):
         largest = epoch < 2 + ROTATIONS
         sizes = _even(MAX_UPLOAD_BYTES, count) if largest else []
@@ -477,14 +476,14 @@ def _rotations(studio: Studio, routes: Routes) -> None:
 
 def _rotations_at_once(studio: Studio, routes: Routes, owner: Any) -> None:
     """Rotations in one request with the most records it takes (`MAX_ROTATED`): the records the scene holds once those
-    of the first program and the further ones of the second beyond that number are gone; `ROTATIONS` of them with the
+    of the first program and the ones of the second beyond that number are gone; `ROTATIONS` of them with the
     scene's small records and `ROTATIONS` with the most ciphertext it takes (`MAX_ROTATED_CHARS`). A body near the
     bytes the route takes (`EVENT_BATCH_BYTES`) is refused for its ciphertext, names the parts and changes nothing."""
     owner.execute("DELETE FROM hub.credential WHERE owner_id = %s AND kind = %s", (studio.org, FIRST))
     [(held,)] = studio.rows("SELECT count(*) FROM hub.credential WHERE owner_id = %s", studio.org)
     owner.execute(
         "DELETE FROM hub.credential WHERE id IN (SELECT id FROM hub.credential WHERE owner_id = %s AND kind = %s"
-        " AND NOT is_primary ORDER BY id LIMIT %s)",
+        " AND id <> hub.subscription_unnamed(owner_id, kind) ORDER BY id LIMIT %s)",
         (studio.org, KIND, held - MAX_ROTATED),
     )
     readers = [studio.scene.device, studio.scene.other_device, studio.scene.admin]
@@ -530,7 +529,7 @@ def _rotations_refused(studio: Studio, routes: Routes) -> None:
         answer = admin.browser.post(url, json=body, extensions=UNCHECKED)
         assert (answer.status_code, answer.json()["detail"]) == (400, {"pointers": ["/records"]}), answer.text
 
-    for count in (2 * FURTHER + COMPANY + 3, 1_000_000):
+    for count in (2 * MOST + COMPANY + 3, 1_000_000):
         routes.tries(f"POST /v1/orgs/{{org}}/credentials/rotate ({count} records, refused)", lambda n=count: refused(n))
     assert studio.org_epoch() == epoch - 1
 
@@ -561,24 +560,24 @@ def _transfers(studio: Studio, routes: Routes, first: list[str]) -> None:
 def test_the_routes_answer_within_100_ms_while_both_programs_are_full(
     desk: Any, owner: Any, migrated_db: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    assert (FURTHER, COMPANY) == (MAX_SUBSCRIPTIONS, MAX_GITHUB_RECORDS)
+    assert (MOST, COMPANY) == (MAX_SUBSCRIPTIONS, MAX_GITHUB_RECORDS)
     studio = _studio(desk)
-    primary = _primary(studio)
+    unnamed = _unnamed(studio)
     kas._stored(studio)
-    with statement_budget.fixture_setup("422 records"):
-        second, first = _further(studio, KIND, FURTHER), _further(studio, FIRST, FURTHER)
-        _further(studio, "github", COMPANY)
-        _volume(studio, owner, migrated_db, primary)
+    with statement_budget.fixture_setup("421 records"):
+        second, first = _records(studio, KIND, MOST - 1), _records(studio, FIRST, MOST)
+        _records(studio, "github", COMPANY)
+        _volume(studio, owner, migrated_db, unnamed)
     routes = Routes(desk, monkeypatch)
-    _reads(studio, routes, {"primary": primary, "second program": second[0], "first program": first[0]})
-    _writes(studio, routes, primary, second[0])
+    _reads(studio, routes, {"unnamed": unnamed, "second program": second[0], "first program": first[0]})
+    _writes(studio, routes, unnamed, second[0])
     _changes(studio, routes, second, first)
     _rotations(studio, routes)
     _rotations_refused(studio, routes)
     _transfers(studio, routes, first)
     _rotations_at_once(studio, routes, owner)
     routes.once(
-        "DELETE /v1/subscriptions/{id} (primary)",
-        lambda: status(studio.scene.admin.browser.delete(f"/v1/subscriptions/{primary}"), 200),
+        "DELETE /v1/subscriptions/{id} (unnamed)",
+        lambda: status(studio.scene.admin.browser.delete(f"/v1/subscriptions/{unnamed}"), 200),
     )
     routes.check()

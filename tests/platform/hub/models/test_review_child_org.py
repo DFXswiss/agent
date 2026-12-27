@@ -664,9 +664,8 @@ def _org_reading(keys: Keys, *, unavailable: bool = False) -> tuple[str, str | N
 def test_a_reading_of_the_organizations_subscription_ends_a_wrong_block_and_decides_again(
     keys: Keys, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Review 2 of #1979: the measuring device reads the organization's record under the family's key of the
-    organization (`own:openai:<org>`), while the limits of its sessions are kept under the record's ID. A readable
-    reading is applied to the record's key as well (`outbox.quota_read`): it ends a block of the record's current
+    """Review 2 of #1979: the measuring device reads the organization's record, and the limits of its sessions
+    are kept under the record's ID. A readable reading is applied to that key (`outbox.quota_read`): it ends a block of the record's current
     version made of one wrong `401`/`403` (`limits._works`, "A record that works again"), and the hub decides again for
     the sessions on the record (`limits.sessions_on`); a reading the usage endpoint refused (`unavailable`) ends
     nothing but decides again for the sessions that wait on the record."""

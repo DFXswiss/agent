@@ -598,7 +598,7 @@ def test_the_hub_names_every_subscription_that_asks_its_owner_and_counts_exactly
     for owner, record in ((writer, refused), (writer, fine), (writer, forged), (reader, shared)):
         assert _reading(meter, owner, record, window("five_hour", 30, meter.time(3600))) == ("ok", None)
     assert _asking(writer)[0] == {"count": 0, "subscriptions": []}
-    for key in (refused, forged, shared, f"own:{writer.id}"):
+    for key in (refused, forged, shared, primary):
         _blocked(meter, key, clock - timedelta(minutes=5))
     # the measuring device's needs: one that waits for the owner's check, one the platform renews itself
     for record, need in (

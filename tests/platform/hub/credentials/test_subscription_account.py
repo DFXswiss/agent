@@ -55,7 +55,7 @@ def _upload(desk: Desk, owner: Actor, ref: str | None, *, version: int = 1, kind
 def _named(desk: Desk, owner: Actor) -> list[tuple[Any, ...]]:
     return desk.world.rows(
         "SELECT a.account_ref, a.source FROM hub.subscription_account a JOIN hub.credential c ON c.id = a.credential_id"
-        " WHERE c.owner_id = %s AND c.is_primary",
+        " WHERE c.id = hub.subscription_unnamed(%s, 'claude_subscription')",
         owner.id,
     )
 

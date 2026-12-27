@@ -5,8 +5,8 @@ subscription login (`openai_subscription`).
 
 While the switch `multi_agent` is on (the test hub's own state) the second program's login is a row of its own
 (`agent_hub.subscriptions.summary.program_rows`, source `program`): by its record's ID, provider its family, with the
-newest reading the hub keeps of it (`quota` with `family`, `hub.subscription_quota`) and the state and block of the
-family's own key (`own:<family>:<owner>`); its figure stays in a line and a group of its own. Switched off it is not
+newest reading the hub keeps of it (`quota` with `family`, `hub.subscription_quota`) and the state and block of
+that record's ID; its figure stays in a line and a group of its own. Switched off it is not
 read and nothing of it shows, also not in the tile.
 
 The answer of the scene with both programs is the shared fixture
@@ -192,11 +192,11 @@ def test_the_second_programs_subscription_is_a_row_of_its_own_beside_the_first_p
     _fixture(FIXTURES / "valid" / "second-program.json", answer)
 
 
-def test_a_block_of_the_familys_key_holds_only_the_second_programs_row_and_asks_its_owner(keys: Keys) -> None:
-    """A block of `own:<family>:<owner>` (the provider refused the login, `401`/`403`) makes the second program's row
-    not usable without a known end, names its need (a login by its owner, since the block), holds it in the preview of
-    its own line and counts it in the tile - the first program's row stays as it is. A block of the first program's
-    own key never touches the second program's row."""
+def test_a_block_of_the_second_programs_record_holds_its_row_only_and_asks_its_owner(keys: Keys) -> None:
+    """A block of the second program's record (the provider refused the login, `401`/`403`) makes the second program's
+    row not usable without a known end, names its need (a login by its owner, since the block), holds it in the preview
+    of its own line and counts it in the tile - the first program's row stays as it is. A block of the first program's
+    record never touches the second program's row."""
     meter = keys.bill.meter
     writer = meter.scene.writer
     _scene(keys)
@@ -215,7 +215,7 @@ def test_a_block_of_the_familys_key_holds_only_the_second_programs_row_and_asks_
     assert _line(answer, "claude")["held"] == []
     assert answer["owner_requests"] == {"count": 1, "subscriptions": [PROGRAM]}
     assert _requests(writer) == 1
-    # the first program's own key blocked as well: each row by its own key
+    # the first program's record blocked as well: each row by its own record
     _limit(keys, PRIMARY, "blocked", blocked)
     answer = _answer(writer)
     assert _line(answer, "claude")["held"] == [{"reason": "blocked", "count": 1, "subscriptions": [PRIMARY]}]

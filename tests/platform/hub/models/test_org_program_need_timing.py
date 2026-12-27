@@ -47,7 +47,7 @@ SELECT (jsonb_populate_record(c, jsonb_build_object('id', gen_random_uuid(), 'ow
   'owner_kind', CASE WHEN i %% 2 = 0 THEN 'org' ELSE 'user' END,
   'kind', CASE WHEN i %% 2 = 0 THEN c.kind ELSE 'claude_subscription' END))).*
 FROM hub.credential c, generate_series(1, %(count)s) i
-WHERE c.owner_id = %(org)s AND c.kind = 'openai_subscription' AND c.is_primary
+WHERE c.id = hub.subscription_unnamed(%(org)s, 'openai_subscription')
 """
 _OTHER_LIMITS = """
 INSERT INTO hub.access_limit (id, access_key, kind, at, until, ended_at, org_id, session_id, device_id, created_at)

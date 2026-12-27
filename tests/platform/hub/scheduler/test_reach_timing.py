@@ -421,7 +421,9 @@ def test_the_subscription_reach_and_the_access_failures_answer_within_100_ms_at_
             released=tuple(
                 (str(row[0]), writer)
                 for row in connection.execute(
-                    "SELECT id FROM hub.credential WHERE owner_id = %s AND NOT is_primary", (writer,)
+                    "SELECT id FROM hub.credential WHERE owner_id = %s"
+                    " AND id IS DISTINCT FROM hub.subscription_unnamed(owner_id, kind)",
+                    (writer,),
                 ).fetchall()
             ),
         )

@@ -126,8 +126,9 @@ def test_a_second_admin_reads_the_mailbox_and_logs_the_subscription_in_again(des
     second = studio.promote(studio.scene.writer)  # an admin added later: the key reaches it by catch-up
     record_id = _created(studio)
     assert studio.rows(
-        "SELECT owner_id::text, owner_kind, is_primary FROM hub.credential WHERE id = %s", record_id
-    ) == [(studio.org, "org", False)]
+        "SELECT owner_id::text, owner_kind, hub.subscription_unnamed(owner_id, kind) FROM hub.credential WHERE id = %s",
+        record_id,
+    ) == [(studio.org, "org", None)]
     # the admin hands the organization's key to the second admin (catch-up): stored while the switch is on
     response = admin.browser.post("/v1/wraps", json={"wraps": [studio.wrap(admin, 1, second)]})
     assert response.status_code == 200, response.text
@@ -310,6 +311,53 @@ def test_the_owner_moves_a_subscription_to_the_organization_and_back(desk: Any) 
     other = uuid7()
     refused = {"id": uuid7(), "direction": "to_org", "filter": "", "subscriptions": [other]}
     assert second.browser.post(f"/v1/orgs/{studio.org}/subscription-transfers", json=refused).status_code == 400
+
+
+def _with_use(caller: Actor, record: Json, expected: int, **use: Any) -> httpx.Response:
+    body = {"record": record, "expected_version": expected, "use": {"pool": False, "orgs": [], **use}}
+    return caller.browser.put(f"/v1/subscriptions/{record['header']['id']}", json=body)
+
+
+def test_a_move_ends_the_use_for_the_persons_own_sessions(desk: Any) -> None:
+    """A record that serves the person's own sessions moves like every other one: the use ends with the move, at the
+    organization nobody's own sessions run on it, and the way back does not give the use again. The forms without an ID
+    mean the person's next record with the use."""
+    studio = _studio(desk)
+    admin = studio.scene.admin
+    _first_key(studio)
+    first, second = uuid7(), uuid7()
+    for record_id in (first, second):
+        assert _with_use(admin, desk.record(admin, KIND, record_id=record_id, body=_body()), 0, own=True).json() == {
+            "version": 1
+        }
+        studio.hub.clock.advance(1)
+    used = "SELECT credential_id::text, owner_id::text FROM hub.subscription_own_use ORDER BY since"
+    assert studio.rows(used) == [(first, admin.id), (second, admin.id)]
+    unnamed = f"/v1/me/credentials/{KIND}"
+    assert admin.browser.get(unnamed).json()["record"]["header"]["id"] == first
+    jobs_url = f"/v1/orgs/{studio.org}/subscription-transfers"
+    job = uuid7()
+    start = {"id": job, "direction": "to_org", "filter": "", "subscriptions": [first]}
+    assert admin.browser.post(jobs_url, json=start).status_code == 200
+    moved = {"record": _org_record(studio, first, 2, admin), "expected_version": 1}
+    assert admin.browser.put(f"{jobs_url}/{job}/items/{first}", json=moved).json() == {"state": "done", "version": 2}
+    assert studio.rows(used) == [(second, admin.id)]
+    assert admin.browser.get(unnamed).json()["record"]["header"]["id"] == second
+    [row] = admin.browser.get(f"/v1/orgs/{studio.org}/subscriptions").json()["subscriptions"]
+    assert (row["id"], row["primary"], row["own_use"]) == (first, False, False)
+    # an organization's subscription of the first program never serves somebody's own sessions
+    refused = _with_use(admin, _org_record(studio, first, 3, admin), 2, own=True)
+    assert (refused.status_code, refused.json()) == (
+        400,
+        {"error": "request_invalid", "detail": {"pointers": ["/use/own"]}},
+    )
+    assert studio.rows("SELECT version FROM hub.credential WHERE id = %s", first) == [(2,)]
+    back = uuid7()
+    body = {"id": back, "direction": "to_user", "filter": "", "subscriptions": [first]}
+    assert admin.browser.post(jobs_url, json=body).status_code == 200
+    returned = {"record": desk.record(admin, KIND, record_id=first, version=3, body=_body()), "expected_version": 2}
+    assert admin.browser.put(f"{jobs_url}/{back}/items/{first}", json=returned).json()["state"] == "done"
+    assert studio.rows(used) == [(second, admin.id)]
 
 
 def test_the_organizations_sessions_keep_using_its_subscription(desk: Any) -> None:

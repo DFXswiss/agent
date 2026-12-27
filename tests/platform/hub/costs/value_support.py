@@ -93,6 +93,14 @@ class Value:
             record,
         )
 
+    def own(self, record: str) -> None:
+        """The record serves its owner's own sessions."""
+        self.costs.execute(
+            "INSERT INTO hub.subscription_own_use (credential_id, owner_id, kind, since)"
+            " SELECT id, owner_id, kind, created_at FROM hub.credential WHERE id = %s",
+            record,
+        )
+
     def stored(self, actor: Actor | None = None, /, *, contract: bool = True) -> httpx.Response:
         """`GET /v1/orgs/{org}/costs/value/settings`."""
         found: httpx.Response = (actor or self.scene.admin).browser.get(
