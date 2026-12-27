@@ -195,6 +195,7 @@ EXEMPT: Mapping[tuple[str, str], str] = {
         "POST",
         "/v1/orgs/{org}/pulls/ignores",
     ): "the organization's list of what its pages leave out, not the pull request",
+    ("PUT", "/v1/orgs/{org}/measuring-setting"): "the organization's setting for its measuring runs, not the task",
     ("POST", "/v1/orgs/{org}/topics/{topic}/keys/start"): "the numbering of a topic, not the task",
     ("POST", "/v1/workgroups/{wg}/pr-links/pulls"): "which pull request a link means, not an act on it",
     ("POST", "/v1/workgroups/{wg}/mac-booking"): "the workgroup's Mac, not the task",

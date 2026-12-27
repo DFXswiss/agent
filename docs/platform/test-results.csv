@@ -25,7 +25,7 @@ hub/agents,2026-12-26T21:16:33Z,281.589,4,pass,
 
 hub/analysis and attachments,2026-12-26T19:14:29Z,255.275,2,pass,
 
-hub/attention,2026-12-26T22:27:53Z,173.583,4,fail,2027-01-10T00:00:00Z
+hub/attention,2026-12-27T01:59:47Z,226.451,4,fail,2027-01-10T00:00:00Z
 
 hub/audit,2026-12-26T23:55:34Z,238.205,4,fail,2027-01-10T00:00:00Z
 
@@ -393,7 +393,7 @@ tool/community and mail,2026-12-24T14:13:59Z,364.138,4,pass,
 
 tool/devices,2026-12-25T12:18:26Z,185.452,4,pass,
 
-tool/github,2026-12-26T23:37:00Z,202.371,4,pass,
+tool/github,2026-12-27T01:57:52Z,188.116,4,pass,
 
 tool/identity and keys,2026-12-26T23:51:52Z,99.695,4,pass,
 
