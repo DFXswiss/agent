@@ -50,7 +50,10 @@ Browser VMs of sessions keep their screen on the runner device; with the last st
   1360 x 1024 that holds the whole window of the 1280 x 800 viewport with its bars; amended 2026-12-23) when Xvfb is installed, headless otherwise.
   The browser of a login container on the central executor's host (ADR-538 section 2) runs the same way on the
   container's own Xvfb (amended 2026-12-24: its headless browser named itself `HeadlessChrome`, and the provider showed
-  its check for humans again after every answer); the container offers no screen by VNC.
+  its check for humans again after every answer).
+  Since 2026-12-27 the container offers that screen by VNC as well: its image installs `x11vnc` and the helper `vnc.sh` with the commands of `workvm-vnc` (below), serving the container's own loopback.
+  The executor calls it with `docker exec` as the container's own user, the password on stdin only; the container still has no network.
+  The image says so with the label `agent.login.vnc=x11vnc`; an image without it carries logins as before, with the picture with clicks alone (log line `container_without_vnc`).
   The browser looks to a page like a normal desktop browser
   without any disguise: nothing is changed to pass a check (ADR-100 section 4 stays: no solver, no stealth).
 - The work image installs `xvfb` and `x11vnc` and the helper `workvm-vnc`: `start` reads a one-time password
@@ -104,6 +107,8 @@ Browser VMs of sessions keep their screen on the runner device; with the last st
   So `agent-platform vnc` refused every tool paired since then, while its guide still named it as the way.
 - **The button** "Bildschirm übernehmen" ("Take over the screen") stands in the Browser tab and on the chat card of an open platform browser; a question of a session with the reason `sign_in` links to that tab.
   It is shown only to the task owner, only while the browser is open.
+  Since 2026-12-27 it also stands below the check for humans of a subscription login ("Log in", "Add several", also for an organization's subscription by its admin), only while that check waits and only when the device said `vnc_available: true`.
+  The web says `vnc: true` in the root of an automatic login to a device with the feature `vnc`, and the button sends `vnc.open {kind: "login", id}` with the login's request, to the login's device.
 - **Who asks**: the person's own web session, signed in as always, sends `vnc.open {kind: "session", id, browser_id}` itself, so the checks of section 1 at the device and the hub stay as they are; no new passkey is made.
   `browser_id` is the browser the person sees; when another one took its place before the device answers, the answer is `no_screen`, never the other screen.
   The page opens the device's answer and shows the one-time password beside the button, ready to copy.
@@ -123,7 +128,7 @@ Browser VMs of sessions keep their screen on the runner device; with the last st
   A tool older than this amendment refuses the link; the connection then ends `unpaired`, and the page says to update the tool.
 - **The end** is shown with its reason and a button that starts again.
 - **The command** `agent-platform vnc` opened this page for a tool with an identity of its own until section 3b; it opens the native viewer now.
-  A login on the central executor offers no screen (section 2); its picture with clicks stays the way there.
+  A login on the central executor offers its screen since 2026-12-27, once the host's image has the label of section 2; the picture with clicks stays beside it.
 - **Not built**: the same take-over inside the web page, for computers without the helper.
   It needs an RFB client in the page (framebuffer decoding, pointer, keyboard layouts and clipboard) or a reviewed dependency such as noVNC, and a browser end of the hub's WebSocket, which today only a signed client or the helper with its pass opens; the encrypted tunnel would stay as it is.
 
@@ -211,7 +216,7 @@ Browser VMs of sessions keep their screen on the runner device; with the last st
 - A VNC double (`tests/platform/runner/vnc/double.py`; the doubles package stays standard-library only): an RFB 3.8
   server with classic VNC authentication whose clicks are clicked into the real page of the login's sandbox, and a
   viewer double that authenticates and clicks.
-  The helper `workvm-vnc` is tested against a fake server program.
+  The helpers `workvm-vnc` and `vnc.sh` are tested against a fake server program, `vnc.sh` also with the real `x11vnc` on a real Xvfb where both are installed.
 - The tunnel (directions, order, forged and repeated records, idle), the hub relay (pairing, one end per side,
   records unchanged, limits, audit without content), the routes (only the owner, the owner's agent for a request it sent itself, and the addressed
   device; a foreign user and an agent that did not send the request are refused), the handler (the owner's agent served, no screen, start failure,
@@ -222,7 +227,7 @@ Browser VMs of sessions keep their screen on the runner device; with the last st
 ## Consequences
 - The hub learns that a person took a screen over, when, for how long and how many bytes flowed; never what was on it.
 - The login VM and the browser VM run a display and a VNC server only while a connection is offered; the server
-  listens on the VM's loopback and is reached only through the runner's `limactl shell`.
+  listens on the VM's loopback and is reached only through the runner's `limactl shell` (a login container's: on the container's loopback, through the executor's `docker exec`).
 - Chromium with a window uses a little more memory than headless (the virtual display).
 - Deviation from ADR-085 section 6 ("the live view has no input path"): the owner's own identity has an input path to
   the browser VM **while it takes it over by VNC**; the action record of ADR-085 does not record what the person does

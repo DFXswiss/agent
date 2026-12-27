@@ -121,7 +121,11 @@ In the same 24 minutes it sent 1,016 counted comparisons and 1,214 counted reads
    It is not remembered when it made any other read, when a read failed, or when GitHub's answer may still change without an event: a merge not computed yet, or a state other than `clean` or `dirty` for one that is no draft.
    A whole build runs at least once an hour all the same, and once after a restart.
    A merge of the hub leaves the base's tip unproven until its push shows, so the next migration is always judged on the base after the merge.
-8. A Ready that changed nothing but the draft keeps the facts of its head with one read of the pull request (ADR-3487).
+8. The builds of one pass share only answers about the repository, its branches and what a SHA fixes (`hubfacts.one_build`, follow-up of #3313).
+   The checks, statuses and workflow runs of a commit and the lists of a pull request belong to the build that asked them.
+   Two pull requests can have one head: before, the second build took the list of the first one for up to 30 seconds, missed a workflow run that arrived between them and said `light_missing`.
+   Nothing built those facts again soon, because they were newer than the delivery of the run.
+9. A Ready that changed nothing but the draft keeps the facts of its head with one read of the pull request (ADR-3487).
 
 Measured with GitHub's double (`tests/platform/hub/automerge/test_hubfacts_unchanged.py`), all requests and behind them the counted ones:
 

@@ -280,7 +280,7 @@ also opens that page of the chosen one.
   where a record is used include "Telegram" on "Connections"; the register's row of the kind `telegram_bot` names the
   record with a link to its one place, the section "Telegram", instead of "delete", as that section connects,
   links and disconnects the bot.)
-- The Claude subscriptions that served a session (`servedText`, ADR-103 §5) in the header of the session page
+- The subscriptions that served a session (`servedText`, ADR-103 §5) in the header of the session page
   (`SessionServed`) and in the session's row on the tab "Consumption": the session page is the detail of one session
   (its chat, its work VM, what served it); the tab is the task's account of all its sessions.
   The same facts at
