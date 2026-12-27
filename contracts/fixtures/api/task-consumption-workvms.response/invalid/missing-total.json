@@ -1,0 +1,24 @@
+{
+  "workvms": [
+    {
+      "workvm_id": "wvm-0a1b2c3d",
+      "session_id": "01930028-0000-7000-8000-000000000028",
+      "measured_ms": 1200000,
+      "first_at": "2026-12-02T10:00:00.000Z",
+      "last_at": "2026-12-02T10:20:00.000Z",
+      "cpu": {
+        "core_seconds": 912.5,
+        "mean_cores": 0.76,
+        "peak_cores": 1.9,
+        "measured_seconds": 1200
+      },
+      "memory": {
+        "mean_bytes": 1610612736,
+        "peak_bytes": 2147483648,
+        "gib_hours": 0.5,
+        "measured_seconds": 1200
+      }
+    }
+  ],
+  "next_before": null
+}

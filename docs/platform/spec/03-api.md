@@ -1150,6 +1150,19 @@ The platform never writes an allowed-signers list: the line of a retired approva
 - Endpoint: `GET /v1/tasks/{task}/contexts`
   - Right: task:read
   - Request → Response: → `{contexts:[{object_id,session_id,author_id,epoch,chunks,size,digest,created_at,completed_at}]}`: the complete context checkpoints of the task (metadata only, newest first as in §4.6.3, at most 1000); uploads in progress are never listed (ADR-072 §5)
+- Endpoint: `GET /v1/tasks/{task}/history` **(new, LISTS-HUB-PARTS)**
+  - Right: task:read
+  - Request → Response: `?before=&limit=` (§1 Pagination) → `{entries:[…],next_before,total}`: what changed the task, newest first by time; at one time an event stands before an audit row, then the higher number first.
+    - An audit row is `{id:"a<seq>",at,source:"audit",row,old}`, `row` as `GET /v1/orgs/{org}/audit` answers it without `actors`: `task.create`, `task.close`, `task.link`, `task.unlink`, and `task.fields` when it names `status`, `status_id`, `urgency`, `assignee_id` or `topic_id`.
+      `old` holds the values before the row of those fields it changes, `status` and `status_id` both when it changes one of them; `task.close` changes `status`.
+      Null is a recorded empty value; a field is absent when no earlier row names it or the row that does lies more than 2000 rows back.
+    - A sealed event is `{id:"e<scope_seq>",at,source:"event",event,previous}` of the kinds `task.meta` and `task.fields`, `at` its `received_at` and `previous` the stored event of the same kind and task before it, null for the first.
+      The hub opens neither: the client compares the two.
+    `total` counts entries up to 10001 (that many or more).
+    A page holds at most 1 MiB of stored events beyond its first entry, so it may be shorter than `limit` while `next_before` goes on; read log `read.task.history`
+- Endpoint: `GET /v1/tasks/{task}/people` **(new, LISTS-HUB-PARTS)**
+  - Right: task:read
+  - Request → Response: `?before=&limit=` → `{people:[{user_id,roles}],next_before,total}`: the people of the task, each once, `roles` of `owner` (created it), `person` (`assignee_id`) and `starter` (started at least one of its sessions); the owner first, then the person, then the other starters by their ID; read log `read.task.people`
 - Endpoint: `GET /v1/tasks/{task}/ci-runs` **(new, LISTS-CI-RUNS)**
   - Right: task:read
   - Request → Response: `?before=&limit=&events=` → `{runs:[{run,device_id,first_at,last_at,events,events_total,events_next_before}],next_before,total}`: the runs of the platform's own CI of the task (ADR-691), newest first by their ID; `limit` runs and `events` newest `ci.check` events of each, both default 10, max 20.
@@ -3735,10 +3748,11 @@ the same decision again changes nothing; another decision of a decided one `409 
   - Request → Response: `notify:true` allowed only on `whiteboard.entry`
 - Endpoint: `GET /v1/whiteboards`
   - Right: org:member (org level) / wg:read
-  - Request → Response: `?org=&wg=&task=&level=&before=&limit=` → entries `{entry_id,author_id,created_at,updated_at,deleted,latest_event:{scope_id,scope_seq}}` newest first, `next_before` and `total`, the number of entries the filters select whatever the page, counted up to 10001 (that many or more, #2893)
+  - Request → Response: `?org=&wg=&task=&level=&before=&limit=&events=true` → entries `{entry_id,author_id,created_at,updated_at,deleted,latest_event:{scope_id,scope_seq}}` newest first, `next_before` and `total`, the number of entries the filters select whatever the page, counted up to 10001 (that many or more, #2893).
+    With `events=true` (LISTS-HUB-PARTS) each entry carries `events`, the one to three stored events that say what it is now, ascending: its `whiteboard.entry`, its newest `whiteboard.edit` and its `whiteboard.delete`; such a page holds at most 1 MiB of stored events beyond those of its first entry, so it may be shorter than `limit` while `next_before` goes on
 - Endpoint: `GET /v1/whiteboards/{entry}/history`
   - Right: same
-  - Request → Response: → all events of the entry ascending (at most 10 000, `truncated`); `?before=<scope_seq>&limit=` (optional): one page newest first `{events,next_before}`
+  - Request → Response: → all events of the entry ascending (at most 10 000, `truncated`); `?before=<scope_seq>&limit=` (optional): one page newest first `{events,next_before,total}`, `total` the number of its events, the same on every page, counted up to 10001 (LISTS-HUB-PARTS)
 - Endpoint: `GET /v1/notifications`
   - Right: user
   - Request → Response: `?before=&limit=&account=1&unread=1` → newest first; `unread=1`: only the unread rows; each row with the hub's `detail` and `target` (below)
@@ -4290,7 +4304,7 @@ row a reader does not see.
     CLI: `agent-platform device retire --device <id> --reason <text>`
 
 Usage billing and prepaid credit (KOR-31) are specified in `12-billing.md`: the endpoints `GET /v1/orgs/{org}/billing`
-(org:member), `GET /v1/workgroups/{wg}/charges` (wg:read) and `GET /v1/tasks/{task}/charges` (task:read) (section
+(org:member), `GET /v1/workgroups/{wg}/charges` (wg:read), `GET /v1/tasks/{task}/charges` and `GET /v1/tasks/{task}/charges/people` (task:read) (section
 6; both charge lists `?before=&limit=` optional, §1 Pagination; the billing `?limit=` and `?part=&before=&limit=` optional), the `billing` object of `GET /v1/device/state` (section 5) and the outbox item `runtime` (section 4).
 
 `GET /v1/tasks/{task}/consumption` (task:read, read log `read.task.consumption`; [ADR-477](../adr/477-what-every-task-has-consumed.md)):
@@ -4317,6 +4331,9 @@ measured_seconds}` are null when never measured.
 (`cost_basis`), never money spent; `charged_micro_usd` the real charges.
 The summary covers every session and work VM
 of the task, the breakdown at most 1000 rows each (newest first, `truncated: true` when cut).
+With `?limit=` (1 to 200, LISTS-HUB-PARTS) `sessions` and `workvms` hold at most that many rows each, `sessions_total` and `workvms_total` count all of them (up to 10001: that many or more) and `truncated` is absent; the summary stays that of the whole task.
+The rows page by page (`?before=&limit=`, §1 Pagination; each page with `total`):
+`GET /v1/tasks/{task}/consumption/sessions` → `{sessions, next_before, total}`, by `created_at`, then `session_id`, both descending (read log `read.task.consumption.sessions`), and `GET /v1/tasks/{task}/consumption/workvms` → `{workvms, next_before, total}`, by `last_at`, then `workvm_id`, both descending (read log `read.task.consumption.workvms`).
 Unknown, malformed and
 foreign tasks answer `404 not_found` alike.
 `total` and every session carry `equivalent` (ADR-477 §7): the USD

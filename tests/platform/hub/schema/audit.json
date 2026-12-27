@@ -26,7 +26,8 @@
     "(wg_id, action, seq DESC) INCLUDE (at, org_id) WHERE (wg_id IS NOT NULL)",
     "(org_id, at) WHERE (org_id IS NOT NULL)",
     "(actor_id, at) WHERE ((actor_id IS NOT NULL) AND (org_id IS NULL))",
-    "(agent_id, at) WHERE (agent_id IS NOT NULL)"
+    "(agent_id, at) WHERE (agent_id IS NOT NULL)",
+    "(task_id, at DESC, seq DESC) WHERE ((action = ANY (ARRAY['task.create'::text, 'task.close'::text, 'task.link'::text, 'task.unlink'::text])) OR ((action = 'task.fields'::text) AND (((detail -> 'status'::text) IS NOT NULL) OR ((detail -> 'status_id'::text) IS NOT NULL) OR ((detail -> 'urgency'::text) IS NOT NULL) OR ((detail -> 'assignee_id'::text) IS NOT NULL) OR ((detail -> 'topic_id'::text) IS NOT NULL))))"
   ],
   "closed": [
     ["actor_kind", ["user", "device", "session", "hub", "operator", "anonymous", "main_agent", "subagent"]],

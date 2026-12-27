@@ -1,0 +1,33 @@
+{
+  "entries": [
+    {
+      "id": "e140",
+      "at": "2026-12-27T10:00:09.000Z",
+      "source": "audit",
+      "row": {
+        "seq": 140,
+        "at": "2026-12-27T10:00:09.000Z",
+        "actor_id": "0193000b-0000-7000-8000-00000000000b",
+        "actor_kind": "user",
+        "action": "task.close",
+        "result": "ok",
+        "org_id": "01930001-0000-7000-8000-000000000001",
+        "wg_id": "01930002-0000-7000-8000-000000000002",
+        "task_id": "01930003-0000-7000-8000-000000000003",
+        "session_id": null,
+        "device_id": null,
+        "target_kind": "task",
+        "target_id": "01930003-0000-7000-8000-000000000003",
+        "detail": {
+          "cause": "user"
+        },
+        "event_id": null
+      },
+      "old": {
+        "status": "inProgress"
+      }
+    }
+  ],
+  "next_before": null,
+  "total": 5
+}

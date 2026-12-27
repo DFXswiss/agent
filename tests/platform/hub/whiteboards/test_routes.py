@@ -187,9 +187,53 @@ def test_history_pages_newest_first(board: Board) -> None:
     second = _status(board.scene.reader, url, limit="2", before=str(first["next_before"]))[1]
     assert ([item["scope_seq"] for item in second["events"]], second["next_before"]) == ([seqs[2], seqs[1]], seqs[1])
     last = _status(board.scene.reader, url, before=str(second["next_before"]))[1]
-    assert last == {"events": [_status(board.scene.reader, url)[1]["events"][0]], "next_before": None}
-    assert _status(board.scene.reader, url, before=str(seqs[0])) == (200, {"events": [], "next_before": None})
-    assert "next_before" not in _status(board.scene.reader, url)[1]
+    assert last == {"events": [_status(board.scene.reader, url)[1]["events"][0]], "next_before": None, "total": 5}
+    empty: dict[str, Any] = {"events": [], "next_before": None, "total": 5}
+    assert _status(board.scene.reader, url, before=str(seqs[0])) == (200, empty)
+    # the number of its events is the same on every page (LISTS-HUB-PARTS); without paging the answer stays as it was
+    assert (first["total"], second["total"]) == (5, 5)
+    assert set(_status(board.scene.reader, url)[1]) == {"events"}
+
+
+def test_the_entries_carry_the_events_that_say_what_they_are(board: Board, monkeypatch: pytest.MonkeyPatch) -> None:
+    """LISTS-HUB-PARTS: with `events=true` each entry holds its creation, its newest edit and its delete, and a page
+    ends early at its bytes, while `next_before` goes on."""
+    scene, clock = board.scene, board.scene.world.hub.clock
+    plain = board.posted(scene.writer, board.entry(scene.writer))[0]
+    clock.advance(1)
+    edited, seqs = _history(board)
+    clock.advance(1)
+    removed = ref_of(board.posted(scene.writer, board.entry(scene.writer))[0])
+    for kind in ("whiteboard.edit", "whiteboard.delete"):
+        board.posted(scene.writer, board.event(scene.writer, kind, removed))
+    bare = _list(scene.reader)
+    assert all("events" not in entry for entry in bare["entries"])
+    whole = _list(scene.reader, events="true")
+    assert [{k: v for k, v in entry.items() if k != "events"} for entry in whole["entries"]] == bare["entries"]
+    kinds = {
+        entry["entry_id"]: [item["event"]["header"]["kind"].removeprefix("whiteboard.") for item in entry["events"]]
+        for entry in whole["entries"]
+    }
+    assert kinds == {removed: ["entry", "edit", "delete"], edited: ["entry", "edit"], ref_of(plain): ["entry"]}
+    [shown] = [entry for entry in whole["entries"] if entry["entry_id"] == edited]
+    assert [item["scope_seq"] for item in shown["events"]] == [seqs[0], seqs[-1]]
+    monkeypatch.setattr(read, "PAGE_BYTES", 1)
+    first = _list(scene.reader, events="true")
+    assert len(first["entries"]) < len(whole["entries"])
+    found, page = list(first["entries"]), first
+    while page["next_before"] is not None:
+        page = _list(scene.reader, events="true", before=page["next_before"])
+        assert (page["total"], len(page["entries"]) > 0) == (3, True)
+        found += page["entries"]
+    assert found == whole["entries"]
+
+
+def test_the_events_are_asked_for_with_true_alone(board: Board) -> None:
+    for value in ("false", "1", ""):
+        response = board.scene.reader.browser.get(
+            "/v1/whiteboards", params={"events": value}, extensions={"contract": False}
+        )
+        assert (response.status_code, response.json()["error"]) == (400, "request_invalid"), value
 
 
 def test_history_is_capped(board: Board, monkeypatch: pytest.MonkeyPatch) -> None:
