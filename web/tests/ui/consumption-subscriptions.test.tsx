@@ -350,7 +350,10 @@ describe('reading the answer', () => {
     expect(sessionSubscriptions(good)?.served[0]).toMatchObject({ subscriptionId: SUB, ownerId: STRANGER, tokens: 1 });
     // the provider as the hub names it; an older hub names none
     const named = { ...good, served: [{ ...good.served[0], provider: 'openai' }] };
-    expect([good, named].map((block) => sessionSubscriptions(block)?.served[0]?.provider)).toEqual(['claude', 'openai']);
+    expect([good, named].map((block) => sessionSubscriptions(block)?.served[0]?.provider)).toEqual([
+      'claude',
+      'openai',
+    ]);
   });
 
   it.each([
