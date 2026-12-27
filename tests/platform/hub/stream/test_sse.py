@@ -11,9 +11,11 @@ from typing import Any
 import httpx
 import pytest
 
+from agent_hub.events.notify import Appended
 from agent_hub.http.limits import MAX_STREAMS_PER_USER
 from agent_hub.stream import sse
 from agent_hub.stream.publish import Audience, Published, publish
+from agent_hub.stream.service import StreamService
 from tests.platform.hub.conftest import HubHarness
 from tests.platform.hub.events.support import Scene
 from tests.platform.hub.orgs.support import new_id
@@ -205,6 +207,47 @@ def test_an_unwatched_kind_leaves_a_gap_and_is_never_replayed(scene: Scene, live
     assert [item.event for item in replay.frames(2)] == ["hello", "event"]
     unwatched = live.stream(_key(scene.reader), org=scene.org, cursors=cursor)
     assert [item.event for item in unwatched.frames(2)] == ["hello", "event"]
+
+
+def test_a_filled_gap_reads_no_unwatched_event(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:
+    """13-work-vm.md section 13.6: when a notification overtakes others, the events before it are read from the
+    database, but never one of a watched kind whose session no local stream watches - inside the gap or at its end."""
+    _, session = scene.start_session()
+    _, other = scene.start_session()
+    kinds = ["session.output", "browser.action", "session.output", "browser.action"]
+    stored = [scene.append(scene.device, scene.session_event(scene.device, session, kind))[0] for kind in kinds]
+    first, action, second, last = [event.scope_seq for event in stored]
+    scope, org = uuid.UUID(scene.wg), uuid.UUID(scene.org)
+    nobody: sse.Watching = {"browser": frozenset({uuid.UUID(other)})}
+    watched: sse.Watching = {"browser": frozenset({uuid.UUID(session)})}
+    with scene.world.hub.pool.connection() as connection:
+        assert sse.read_event(connection, scope, action, {}) is None
+        assert sse.read_event(connection, scope, action, nobody) is None
+        assert sse.read_event(connection, scope, last + 1, watched) is None
+        found = [sse.read_event(connection, scope, seq, watched) for seq in (action, second)]
+    assert [(event.scope_seq, event.kind) for event in found if event is not None] == [
+        (action, "browser.action"),
+        (second, "session.output"),
+    ]
+
+    service = StreamService(scene.world.hub.app.state.hub)
+    got: list[int] = []
+    monkeypatch.setattr(service, "_call", lambda _function, event: got.append(event.scope_seq))
+    service._orgs = frozenset({org})
+
+    def arrive(seq: int, kind: str) -> list[int]:
+        got.clear()
+        service._on_event(Appended(org, "wg", scope, seq, kind, uuid.UUID(session)))
+        return list(got)
+
+    service._watching = dict(nobody)
+    assert arrive(first, kinds[0]) == [first]
+    assert arrive(last, kinds[3]) == [second]  # it overtook two: neither browser.action is read
+    assert service._places[org][scope].last == last  # and both are passed
+    service._places.clear()
+    service._watching = dict(watched)
+    assert arrive(first, kinds[0]) == [first]
+    assert arrive(last, kinds[3]) == [action, second, last]
 
 
 def test_rights_filter_per_frame(scene: Scene, live: LiveHub) -> None:
