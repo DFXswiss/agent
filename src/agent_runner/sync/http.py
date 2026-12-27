@@ -88,6 +88,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey,
 
 from agent_cli.keys import request_text, response_text
 from agent_runner.encoding import b64u_decode, b64u_encode
+from agent_runner.httpshare import AsyncClient
 from agent_runner.sync.codes import HUB_ERROR_CODES
 
 TIME_WINDOW_S = 120
@@ -495,7 +496,7 @@ class HubClient:
 
     def _new_client(self, lane: str) -> httpx.AsyncClient:
         """A pool of its own for `lane` (`control`, `bulk`, or the probe's one connection)."""
-        return httpx.AsyncClient(
+        return AsyncClient(
             transport=None if self._transport is None else _Borrowed(self._transport),
             follow_redirects=False,
             timeout=self._timeout,
