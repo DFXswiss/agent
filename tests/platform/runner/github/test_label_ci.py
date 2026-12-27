@@ -1066,6 +1066,19 @@ def test_a_label_that_names_a_person_is_named_for_the_hub(store_dsn: str, name: 
         ({"url": f"{GRAPHQL_REPO}-issues", "method": "PATCH", "body": '{"name":"waits-for:dev-one"}'}, False),
         ({"url": f"{API}/repos/octo-org/labels/releases", "method": "POST", "body": '{"name":"waits-for:a"}'}, False),
         ({"url": f"{GRAPHQL_REPO}-issues/labels", "method": "POST", "body": '{"name":"waits-for:dev-one"}'}, True),
+        ({"url": f"{API}/%72epos/o/./issues//tags", "method": "POST", "body": '{"name":"waits-for:a"}'}, False),
+        (
+            {
+                "url": f"{GRAPHQL_REPO}/actions/workflows/issues.yml/dispatches",
+                "method": "POST",
+                "body": '{"ref":"main","inputs":{"name":"waits-for:dev-one"}}',
+            },
+            False,
+        ),
+        ({"url": f"{GRAPHQL_REPO}/contents/labels/a.md", "method": "PUT", "body": '{"name":"waits-for:a"}'}, False),
+        ({"url": f"{GRAPHQL_REPO}/issues", "method": "POST", "body": '{"labels":["waits-for:dev-one"]}'}, True),
+        ({"url": f"{GRAPHQL_REPO}/labels/old", "method": "PATCH", "body": '{"new_name":"waits-for:dev-one"}'}, True),
+        ({"url": f"{API}/repos/octo-org/x/../y/%69ssues//5/labels", "method": "PUT", "body": '["waits-for:a"]'}, True),
         ({"url": f"{API}/repositories/7/issues/5/labels", "method": "POST", "body": '["waits-for:dev-one"]'}, True),
     ],
 )

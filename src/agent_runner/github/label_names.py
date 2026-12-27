@@ -29,9 +29,10 @@ module only tells what a request is, so the runner can name it to the hub (`labe
   body that is no JSON, or names a key of an object twice (which one a server keeps is unknown), counts as naming `ci`
   on every such path (fail closed).
 - `names_person(labels)`, `person_text(method, path, text, query)`: the same two facts for a label `waits-for:<login>`
-  (any case, with surrounding whitespace), which no operation sets (#3317). A write request on a label path counts when
-  it sends such a name as a label or as a label's name, in JSON, a form or the query string; a GraphQL request when it
-  creates or renames a label with such a name. A comment or a search that mentions `waits-for:` does not count.
+  (any case, with surrounding whitespace), which no operation sets (#3317). A write request on a route that writes
+  labels (`_LABEL_ROUTE`, in any reading of the path) counts when it sends such a name as a label or as a label's name,
+  in JSON, a form or the query string; a GraphQL request when it creates or renames a label with such a name. A comment
+  or a search that mentions `waits-for:` does not count.
 """
 
 from __future__ import annotations
@@ -51,8 +52,9 @@ DECODE_ROUNDS = 8
 _TARGETS = re.compile(r"issues|labels", re.IGNORECASE)
 """Every route that puts a label on an issue or pull request names one of them (under `/repos/{o}/{r}` and
 `/repositories/{id}` alike)."""
-_REPOSITORY = re.compile(r"^.*?\b(?:repos(?:/+[^/]+){2}|repositories/+[^/]+)(?:/+|$)", re.IGNORECASE | re.DOTALL)
-"""The start of a REST path up to the name of its repository, which may hold the words of `_TARGETS` itself."""
+_LABEL_ROUTE = re.compile(r"(?:import/)?issues|issues/[^/]+(?:/labels)?|labels(?:/.+)?", re.IGNORECASE)
+"""The REST routes below a repository that write the labels of an issue or the name of a label: a new or an imported
+issue, an issue itself, its labels, a new label and a label itself."""
 GRAPHQL = re.compile(r"graphql", re.IGNORECASE)
 """A path that names GraphQL in any reading (`readings`): the GraphQL endpoint (also of `review_once.web_facts`)."""
 _MUTATION = re.compile(r"mutation", re.IGNORECASE)
@@ -340,6 +342,22 @@ def _person_body(text: str) -> bool:
     return _person_nested(body) or (not isinstance(body, Mapping) and _person_label(body))
 
 
+def _route(path: str) -> str:
+    """What a REST path names below its repository (`/repos/{o}/{r}` or `/repositories/{id}`), without empty and dot
+    segments; empty for any other path. So no name of an owner, a repository or a file counts as a route."""
+    parts: list[str] = []
+    for part in re.split(r"[?#]", path, maxsplit=1)[0].split("/"):
+        if part == "..":
+            del parts[-1:]
+        elif part not in ("", "."):
+            parts.append(part)
+    for index, part in enumerate(parts):
+        taken = {"repos": 3, "repositories": 2}.get(part.casefold())
+        if taken is not None:
+            return "/".join(parts[index + taken :])
+    return ""
+
+
 def person_text(method: str, path: str, text: str, query: str = "") -> bool:
     """Whether a write request sends a label `waits-for:<login>` (module docstring). Only what the request sends as a
     label or as a label's name counts, so a comment, a text or a search that mentions `waits-for:` is none."""
@@ -349,6 +367,5 @@ def person_text(method: str, path: str, text: str, query: str = "") -> bool:
     # a REST path may name GraphQL as well, in the name of its owner or repository: then both readings count
     if any(GRAPHQL.search(reading) for reading in paths) and _person_graphql(text, query):
         return True
-    # the names of the owner and the repository say nothing about the route
-    routes = [_REPOSITORY.sub("", reading, count=1) for reading in paths]
-    return any(_TARGETS.search(route) for route in routes) and (_person_pairs(query) or _person_body(text))
+    labelled = any(_LABEL_ROUTE.fullmatch(_route(reading)) for reading in paths)
+    return labelled and (_person_pairs(query) or _person_body(text))
