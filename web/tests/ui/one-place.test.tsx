@@ -875,6 +875,11 @@ const SUB_PAGES: Readonly<
     landing: '/settings/connections',
     module: 'src/ui/settings/sections/vault/VaultView.tsx',
   },
+  // every workgroup one item of the vault may be used in, from the item's "Details"
+  '/settings/connections/vault/workgroups': {
+    landing: '/settings/connections/vault',
+    module: 'src/ui/settings/sections/vault/VaultWorkgroupsScreen.tsx',
+  },
   // the full list of "Who used how much" of the monitoring page, the runner capacity per person (08-monitoring.md
   // section 6.3)
   '/o/:org/monitoring/runner-usage': {

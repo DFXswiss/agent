@@ -37,14 +37,13 @@ import { useAppEnv } from '../../../shell/context';
 import { BUTTON } from '../credentials/DevicePicker';
 import { CARD, CARD_BODY, CARD_HEAD, CARD_TITLE, COUNT, TOOLS } from '../../../screens/task/look';
 import { useReason } from '../github/reason';
+import { ALL_PATH } from './paths';
 import { VaultForm } from './VaultForm';
 import { VaultItem } from './VaultItem';
 
 /** The items the landing page shows: the first rows of the design's vault table (ADR-796 C2/C3, the calm overview's
  *  ten); every item is on the sub-page. */
 export const LANDING = 10;
-/** The sub-page of the full list (ADR-642: below its landing page `/settings/connections`). */
-export const ALL_PATH = '/settings/connections/vault';
 /** The address key of the collection on the sub-page. */
 export const COLLECTION_KEY = 'collection';
 

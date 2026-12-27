@@ -190,6 +190,7 @@ SPA_ROUTES = (
     "/settings/preferences",
     "/settings/connections",
     "/settings/connections/vault",
+    "/settings/connections/vault/workgroups",
     "/subscriptions",
     "/subscriptions/all",
     # the organizations' subscriptions that need an admin (ADR-1892); the web client hides it while the feature is off

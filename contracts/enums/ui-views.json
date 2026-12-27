@@ -127,6 +127,7 @@
       "/settings/preferences",
       "/settings/connections",
       "/settings/connections/vault",
+      "/settings/connections/vault/workgroups",
       "/subscriptions",
       "/subscriptions/all",
       "/subscriptions/orgs",

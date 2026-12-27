@@ -5,7 +5,12 @@ import type { Locator, Page } from '@playwright/test';
 import { expect, test } from './fixtures.ts';
 import { openView } from './views.ts';
 
-export const COVERS = ['route:/settings/connections/vault', 'list:settings.vault'];
+export const COVERS = [
+  'route:/settings/connections/vault',
+  'list:settings.vault',
+  'route:/settings/connections/vault/workgroups',
+  'list:settings.vault.workgroups',
+];
 
 test('route:/settings/connections/vault', async ({ volume }, info) => {
   await openView(volume, info, {
@@ -15,6 +20,17 @@ test('route:/settings/connections/vault', async ({ volume }, info) => {
     ready: (page) => page.locator('[data-testid="vault.all.rows"] [data-testid^="vault.item."]').first(),
     primary: (page) => page.getByTestId('calm.filter.search'),
     also: ['list:settings.vault'],
+  });
+});
+
+// the address names no item of the user: the page says that the item is gone
+test('route:/settings/connections/vault/workgroups', async ({ volume }, info) => {
+  await openView(volume, info, {
+    id: 'route:/settings/connections/vault/workgroups',
+    path: '/settings/connections/vault/workgroups?item=0190f000-0000-7000-8000-0000000000a1',
+    ready: (page) => page.getByTestId('vault.failed'),
+    primary: (page) => page.getByTestId('vault.workgroups.back'),
+    also: ['list:settings.vault.workgroups'],
   });
 });
 
