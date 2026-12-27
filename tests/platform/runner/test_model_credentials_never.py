@@ -36,7 +36,6 @@ import re
 from pathlib import Path
 from typing import Any
 
-import httpx
 import pytest
 
 import agent_runner
@@ -186,7 +185,7 @@ def test_a_check_of_such_a_kind_is_refused_before_any_credential(kind: str, monk
             touched.append("provider")
 
     monkeypatch.setattr(login_requests, "opened", opened)
-    monkeypatch.setattr(httpx, "AsyncClient", Client)
+    monkeypatch.setattr(login_requests, "AsyncClient", Client)
     flow = _Flow({"kind": kind})
     asyncio.run(login_requests.credential_check(flow))  # type: ignore[arg-type]
     assert flow.answers == [({"step": "failed", "code": "upstream_error"}, True)]
