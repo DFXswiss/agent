@@ -521,7 +521,8 @@ A credential is in one of the two tables only, and "active approval key" means e
     `first` is the credential ID of a key to put at the front: an active usable key of the caller comes first on the first page and is left out of every later page that names it too; any other credential ID is ignored without a hint, a text that is none is `400 request_invalid`.
     `approval_passkeys` are the active dedicated ones, oldest first; `public_key` is the 65-byte point (b64u), from which the browser builds the allowed-signers line and the fingerprint.
     `sign_in_passkeys` are the caller's active sign-in passkeys, the most recently used first (`last_used_at`, then `credential_id`).
-    `sign_in_unusable` counts those this page left out because their stored key is no point of P-256; `total` is the number of the caller's active keys of both kinds without those.
+    A key whose stored key is no point of P-256 cannot approve and is on no page.
+    `sign_in_unusable` is the number of all the caller's active sign-in passkeys of that kind; `total` is the number of all their active keys of both kinds that can approve; both are final, the same on every page.
 - Endpoint: `POST /v1/me/approval-passkeys/register/begin`
   - Right: user
   - Request → Response: `{assertion}` (a fresh assertion of an active sign-in passkey over the challenge of `POST /v1/me/recovery/begin`, as for `passkeys/register/begin {add:true}`) → `{ceremony_id,options}`

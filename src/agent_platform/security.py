@@ -169,8 +169,8 @@ def _approval_key(item: object, rp_id: str) -> dict[str, Any]:
 
 
 def _keys_page(body: object) -> tuple[list[dict[str, Any]], int, str | None]:
-    """One checked page of `GET /v1/me/approval-passkeys`: its keys with their kind, how many sign-in passkeys it left
-    out and the cursor of the next page (None at the end)."""
+    """One checked page of `GET /v1/me/approval-passkeys`: its keys with their kind, how many sign-in passkeys of the
+    user cannot approve (the same on every page) and the cursor of the next page (None at the end)."""
     if not isinstance(body, dict) or set(body) not in (RELEASE_KEYS_FIELDS, RELEASE_KEYS_FIELDS | PAGE_FIELDS):
         raise unverified("response_invalid")
     rp_id, unusable, following = body["rp_id"], body.get("sign_in_unusable", 0), body.get("next_after")
@@ -203,9 +203,8 @@ def release_keys(account: Account) -> dict[str, Any]:
         if following in passed:  # a hub that never ends its list
             raise unverified("response_invalid")
         passed.add(following)
-        more, left_out, following = _keys_page(account.call("GET", f"{path}?after={following}"))
+        more, unusable, following = _keys_page(account.call("GET", f"{path}?after={following}"))
         keys += more
-        unusable += left_out
     if len({key["credential_id"] for key in keys}) != len(keys):  # one credential is never of both kinds
         raise unverified("response_invalid")
     registered = min(len({key["fingerprint"] for key in keys}), RELEASE_KEYS_REQUIRED)

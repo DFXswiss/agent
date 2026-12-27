@@ -63,7 +63,7 @@ What existed before:
 - The approval page of ADR-849's post-merge deploy requests uses the same step and still asks for two distinct keys, as its gate does.
   Since 2026-12-26 each of the two signatures may come from a sign-in passkey, and nobody has to create a key for it.
 - Once a key is registered, the same place offers a further one, the replacement of a lost key; it is one more line for an operator to allowlist and changes no other key.
-- The hub excludes the person's existing approval keys from each new one; only when an authenticator refuses for that reason does the page suggest another passkey provider or security key.
+- The hub excludes the person's existing dedicated approval keys from each new one; only when an authenticator refuses for that reason does the page suggest another passkey provider or security key.
 - Each key's public fingerprint and allowed-signers line sit under "Details for an operator"; creating a key never allowlists it, and an operator adds a line to the target's own list by hand after comparing the fingerprint outside the platform.
 
 ### 3. The release request

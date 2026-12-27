@@ -14,9 +14,9 @@ slot `passkey:<credential>`). A person may hold several.
   used first, then the dedicated ones (`approval_passkeys`), oldest first. `limit` (1 to `PAGE_MAX`) bounds both lists
   together, `after` is the `next_after` of the page before (null at the end), so every active key is reached. `first`
   names a key to put at the front: when it is an active usable key of the caller it is on the first page and on no later
-  one that names it too; any other credential ID changes nothing and is not told apart. A sign-in passkey that is not
-  usable (`approval_keys.usable`) is left out and counted in `sign_in_unusable` of its page; `total` is the number of
-  the caller's active keys without those.
+  one that names it too; any other credential ID changes nothing and is not told apart. A key that is not usable
+  (`approval_keys.usable`) is on no page. `total` is the number of all usable active keys of the caller and
+  `sign_in_unusable` the number of all their active sign-in passkeys that are not usable, both the same on every page.
 - `POST /v1/me/approval-passkeys/register/begin {assertion}`: like a further sign-in passkey, a session alone may not
   add one (04-crypto.md section 5.6): `assertion` is a fresh assertion of an active sign-in passkey of the caller over
   the challenge of `POST /v1/me/recovery/begin`, checked by `agent_hub.me.recovery_code` and audited as
@@ -114,10 +114,13 @@ _FIRST = {
         " WHERE credential_id = %s AND user_id = %s AND retired_at IS NULL"
     ),
 }
-_TOTAL = (
-    "SELECT (SELECT count(*) FROM hub.passkey WHERE user_id = %s AND removed_at IS NULL)"
-    " + (SELECT count(*) FROM hub.approval_passkey WHERE user_id = %s AND retired_at IS NULL)"
+_HELD = (
+    "SELECT 'sign_in', public_key FROM hub.passkey WHERE user_id = %s AND removed_at IS NULL"
+    " UNION ALL SELECT 'dedicated', public_key FROM hub.approval_passkey WHERE user_id = %s AND retired_at IS NULL"
 )
+"""The kind and the public key of every active key of one person. Whether a key is usable is known only from its point,
+so a final number needs each of them once. The statement reads the person's rows through the indexes on `user_id`; one
+that orders them as well would spare it none and cost a write at every sign-in (`last_used_at`), so there is none."""
 type Position = tuple[str, datetime, bytes]
 """A place in the order of the listing: the kind, the time that orders it and the credential ID; the page after it."""
 _START: dict[str, Position] = {
@@ -241,18 +244,20 @@ def listing(
                 values = {"user": user_id, "first": first if named is not None else b"", "at": at, "id": credential_id}
                 rows = connection.execute(_LISTED[read], values | {"rows": room + 1 - len(found)}).fetchall()
                 found += [(read, row) for row in rows]
-        counted = connection.execute(_TOTAL, (user_id, user_id)).fetchone()
+        held = [(kind, bytes(point)) for kind, point in connection.execute(_HELD, (user_id, user_id)).fetchall()]
+    usable = [(kind, point) for kind, point in held if approval_keys.usable(point)]
+    points = {point for _, point in usable}
     kept, more = found[:room], len(found) > room
     if kept:
         place = (kept[-1][0], kept[-1][1][3], bytes(kept[-1][1][0]))
-    page += [(read, row) for read, row in kept if read == DEDICATED or approval_keys.usable(bytes(row[1]))]
-    unusable = len(kept) + limit - room - len(page)
+    page += [(read, row) for read, row in kept if bytes(row[1]) in points]
+    signs_in = [sum(kind == SIGN_IN for kind, _ in keys) for keys in (held, usable)]
     return {
         "rp_id": context.config.public.rp_id,
         "approval_passkeys": [_key(row) for read, row in page if read == DEDICATED],
         "sign_in_passkeys": [_key(row) for read, row in page if read == SIGN_IN],
-        "sign_in_unusable": unusable,
-        "total": cast(tuple[int], counted)[0] - unusable,
+        "sign_in_unusable": signs_in[0] - signs_in[1],
+        "total": len(usable),
         "next_after": encode_cursor(place) if more else None,
     }
 

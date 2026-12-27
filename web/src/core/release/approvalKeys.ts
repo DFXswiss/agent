@@ -99,7 +99,7 @@ export interface ApprovalKeys {
   readonly rpId: string;
   /** Sign-in passkeys first (most recently used first), then the dedicated keys; a chosen key before all others. */
   readonly keys: readonly ApprovalKey[];
-  /** How many active sign-in passkeys the read left out because they cannot approve: their key is not ES256. */
+  /** The hub's number of all active sign-in passkeys that cannot approve: their key is not ES256. */
   readonly signInUnusable: number;
   /** The hub's number of all keys the person can approve with, of which `keys` may be the first ones only. */
   readonly total: number;
@@ -178,26 +178,30 @@ async function readPage(request: SignedRequest, limit: number, query: Record<str
 
 /** The person's keys in the hub's order, read one page after the other until `limit` of them are found or the list
  *  ends. The hub counts a passkey that cannot approve among the rows of a page, so a page may hold fewer keys than asked for
- *  although more follow. A list that names a key or a cursor twice is malformed. */
-async function collect(request: SignedRequest, limit: number, query: Record<string, string>): Promise<ApprovalKeys> {
+ *  although more follow. Both numbers of the hub are final on every page; those of the last page read are the newest. A
+ *  list that names a key or a cursor twice is malformed. `onRead` gets the number of keys read whenever a further page
+ *  follows. */
+async function collect(
+  request: SignedRequest,
+  limit: number,
+  query: Record<string, string>,
+  onRead?: (read: number) => void,
+): Promise<ApprovalKeys> {
   const keys: ApprovalKey[] = [];
   const passed = new Set<string>();
-  let signInUnusable = 0;
   let after: Record<string, string> = {};
   for (;;) {
     const page = await readPage(request, Math.min(KEYS_PAGE, limit - keys.length), { ...query, ...after });
     keys.push(...page.keys);
-    // the hub's total leaves out the unusable passkeys of its own page only
-    const total = page.total - signInUnusable;
-    signInUnusable += page.signInUnusable;
     const next = page.nextAfter;
     if (next === null || keys.length >= limit) {
       if (new Set(keys.map((key) => key.credentialId)).size !== keys.length) fail('header_invalid');
-      return { rpId: page.rpId, keys, signInUnusable, total: next === null ? keys.length : total };
+      return { rpId: page.rpId, keys, signInUnusable: page.signInUnusable, total: page.total };
     }
     if (passed.has(next)) fail('header_invalid');
     passed.add(next);
     after = { after: next };
+    onRead?.(keys.length);
   }
 }
 
@@ -214,9 +218,10 @@ export async function loadApprovalKeys(
   return { ...found, keys: [...front, ...found.keys.filter((key) => key.credentialId !== first)] };
 }
 
-/** Every key of the person, for the full list. */
-export const loadEveryKey = (request: SignedRequest): Promise<ApprovalKeys> =>
-  collect(request, Number.POSITIVE_INFINITY, {});
+/** Every key of the person, for the full list. While a further page follows, `onRead` gets the number of keys read so
+ *  far, which the list says (06-web.md section 12.4). */
+export const loadEveryKey = (request: SignedRequest, onRead?: (read: number) => void): Promise<ApprovalKeys> =>
+  collect(request, Number.POSITIVE_INFINITY, {}, onRead);
 
 function descriptor(value: unknown): PublicKeyCredentialDescriptor {
   if (!isPlainObject(value)) fail('header_invalid');

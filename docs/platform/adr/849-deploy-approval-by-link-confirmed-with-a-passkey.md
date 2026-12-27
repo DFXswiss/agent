@@ -270,7 +270,8 @@ body-sha256 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
 - A dedicated approval passkey keeps working and can still be created as described below; nothing demands one.
 - The approval stays the one ceremony of section 1, without extensions, so no PRF value is ever asked for with it; the sign-in and its counter stay as they are.
 - A removed sign-in passkey is neither offered nor accepted, and an approval it gave stops counting while the release is not merged, as with a retired dedicated one.
-- A sign-in passkey whose stored key is no point of P-256 is not offered either; the listing says how many there are.
+- A sign-in passkey whose stored key is no point of P-256 is not offered either; every page of the listing says how many there are in all and how many keys can approve.
+  Only the point itself tells, so the hub reads and checks each active key of the person once per page; no index orders them, because the number needs every row anyway and an index on the last use would cost a write at every sign-in.
 - The listing answers pages over both kinds, the most recently used sign-in passkeys first, so every active key is reachable; the approval pages read the first ten and the key the person chose in the full list.
 - **The operator's part:** an operator adds the line of a sign-in passkey only after comparing its fingerprint with the person outside the platform.
   When the person removes that passkey from their account, an operator also removes its line from every device by hand, because the platform cannot do it.

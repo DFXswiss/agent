@@ -386,20 +386,23 @@ describe('the key list', () => {
       `limit=1&first=${all[150]}`,
     ]);
     sent.length = 0;
-    const every = await loadEveryKey(request);
+    const read: number[] = [];
+    const every = await loadEveryKey(request, (count) => void read.push(count));
     expect(ids(every)).toEqual(all);
     expect(every.total).toBe(210);
     expect(sent).toEqual(['limit=100', 'limit=100&after=k100', 'limit=100&after=k200']);
+    // the number read so far, whenever a further page follows
+    expect(read).toEqual([100, 200]);
 
-    // a page of nothing but passkeys that cannot approve is read past, and all of them are counted
+    // a page of nothing but passkeys that cannot approve is read past; both numbers are the hub's, final on every page
     const page = (answer: Record<string, unknown>) => ({
       ...keysAnswer({ ...held, signIn: [], dedicated: [] }),
       ...answer,
     });
     const past = async (_method: string, target: string) =>
       target.includes('after=')
-        ? page({ sign_in_passkeys: keys(1, 1), sign_in_unusable: 1, total: 11 })
-        : page({ sign_in_unusable: 10, total: 2, next_after: 'k10' });
+        ? page({ sign_in_passkeys: keys(1, 1), sign_in_unusable: 11, total: 1 })
+        : page({ sign_in_unusable: 11, total: 1, next_after: 'k10' });
     for (const found of [await loadApprovalKeys(past), await loadEveryKey(past)]) {
       expect(ids(found)).toEqual([all[0]]);
       expect(found.signInUnusable).toBe(11);
@@ -410,9 +413,10 @@ describe('the key list', () => {
     const nine = keys(1, 9);
     const mixed = (more: string | null) => async (_method: string, target: string) => {
       asked.push(target.split('?')[1]!);
+      const numbers = { sign_in_unusable: 1, total: more === null ? 10 : 11 };
       return target.includes('after=')
-        ? page({ approval_passkeys: keys(2, 1), total: more === null ? 11 : 12, next_after: more })
-        : page({ sign_in_passkeys: nine, sign_in_unusable: 1, total: more === null ? 10 : 11, next_after: 'k10' });
+        ? page({ ...numbers, approval_passkeys: keys(2, 1), next_after: more })
+        : page({ ...numbers, sign_in_passkeys: nine, next_after: 'k10' });
     };
     const last = keys(2, 1)[0]!.credential_id;
     const whole = await loadApprovalKeys(mixed(null));

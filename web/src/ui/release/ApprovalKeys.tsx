@@ -17,10 +17,13 @@
 //   hand, and removes that of a removed passkey by hand as well - stands behind the (i) beside it (C15). The page reads
 //   and shows the first ten keys (06-web.md section 12.3c, C3), the sign-in passkeys first and before them the key the
 //   person chose in the full list; with more, "Show all {n}" leads to the full list page the caller names (`allTo`, C4).
+//   A page that lists the keys itself (`listed`) gets a link to that page instead, so no key stands there twice.
+// - A key is named by its fingerprint, the same on every page; a number would change with the order, which follows the
+//   last use of a passkey.
 //
 // Nothing here signs or approves anything.
 import { useCallback, useEffect, useState } from 'react';
-import { useLocation } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { CeremonyCancelled } from '../../core/account/ceremony';
 import { passkeysOf } from '../../core/account/passkeys';
 import {
@@ -31,7 +34,6 @@ import {
   loadApprovalKeys,
   MAX_KEYS,
 } from '../../core/release/approvalKeys';
-import type { ChosenKey } from '../../core/store/slices/approvalKey';
 import { Disclosure } from '../calm/Disclosure';
 import { Info, InfoRow } from '../calm/Info';
 import { Overview, OverviewList } from '../calm/Overview';
@@ -51,69 +53,58 @@ type Load =
 export const QUIET =
   'inline-flex min-h-11 items-center self-start text-sm font-medium text-blue-800 underline disabled:opacity-60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700';
 
-/** One key of the operator details and of the full list with its number in the person's full list. */
-export interface NumberedKey {
-  readonly key: ApprovalKey;
-  readonly n: number;
-}
+/** The catalog key of the one sentence why a person without a usable key cannot approve, on every page that says it. */
+export const noKeyReason = (signInUnusable: number): string =>
+  signInUnusable > 0 ? 'release.keys.none.unusable' : 'release.keys.none';
 
-/** The keys with their numbers in the person's full list. A `chosen` key the hub put in front keeps the number the full
- *  list gave it, and the others are counted around it, so a key has one number on every page. */
-export function numberedKeys(keys: readonly ApprovalKey[], chosen: ChosenKey | null = null): readonly NumberedKey[] {
-  const front = chosen !== null && keys[0]?.credentialId === chosen.credentialId ? chosen.n : 1;
-  return keys.map((key, index) => ({ key, n: index === 0 ? front : index < front ? index : index + 1 }));
-}
-
-/** One row of the operator details and of the full list: the key's number and kind, its fingerprint and its
- *  allowed-signers line. */
-export function KeyRow({ item }: RowProps<NumberedKey>) {
+/** One row of the operator details and of the full list: the key's kind, its fingerprint and its allowed-signers line.
+ *  `fingerprintId` is the element ID of the fingerprint, for a button that is described by it. */
+export function KeyRow({ item, fingerprintId }: RowProps<ApprovalKey> & { readonly fingerprintId?: string }) {
   const { t } = useI18n();
   return (
     <div className="flex min-w-0 flex-col gap-1">
-      <span className="font-semibold">{t(`release.keys.item.${item.key.kind}`, { n: item.n })}</span>
-      <code className="font-mono text-xs [overflow-wrap:anywhere]" data-testid="release.keys.fingerprint">
-        {item.key.fingerprint}
+      <span className="font-semibold">{t(`release.keys.item.${item.kind}`)}</span>
+      <code
+        id={fingerprintId}
+        className="font-mono text-xs [overflow-wrap:anywhere]"
+        data-testid="release.keys.fingerprint"
+      >
+        {item.fingerprint}
       </code>
       <code
         className="select-all font-mono text-xs text-gray-600 [overflow-wrap:anywhere]"
         data-testid="release.keys.line"
       >
-        {item.key.line}
+        {item.line}
       </code>
     </div>
   );
 }
 
-export const numberedKey = (item: NumberedKey): string => item.key.credentialId;
-export const keyAttributes = (item: NumberedKey) => ({
-  'data-credential': item.key.credentialId,
-  'data-fingerprint': item.key.fingerprint,
-  'data-kind': item.key.kind,
+export const keyId = (key: ApprovalKey): string => key.credentialId;
+export const keyAttributes = (key: ApprovalKey) => ({
+  'data-credential': key.credentialId,
+  'data-fingerprint': key.fingerprint,
+  'data-kind': key.kind,
 });
+
+/** What an operator does with the lines, behind the (i) (C15). */
+function LinesInfo() {
+  const { t } = useI18n();
+  return (
+    <Info topic={t('release.keys.details')} testId="release.keys.details.info">
+      {t('release.keys.allowlist')}
+    </Info>
+  );
+}
 
 /** The technical data of the keys, for an operator; closed by default: the first ten keys stand here, every one on the
  *  page `allTo`, which learns from the link where the person came from. */
-function OperatorDetails({
-  found,
-  chosen,
-  allTo,
-}: {
-  readonly found: Keys;
-  readonly chosen: ChosenKey | null;
-  readonly allTo: string;
-}) {
+function OperatorDetails({ found, allTo }: { readonly found: Keys; readonly allTo: string }) {
   const { t } = useI18n();
   const { pathname, search } = useLocation();
   return (
-    <Disclosure
-      summary={t('release.keys.details')}
-      testId="release.keys.details"
-      aside={
-        <Info topic={t('release.keys.details')} testId="release.keys.details.info">
-          {t('release.keys.allowlist')}
-        </Info>
-      }
-    >
+    <Disclosure summary={t('release.keys.details')} testId="release.keys.details" aside={<LinesInfo />}>
       <div className="flex min-w-0 flex-col gap-2 text-sm text-gray-700">
         <Overview
           total={found.total}
@@ -122,8 +113,8 @@ function OperatorDetails({
           testId="release.keys.overview"
         >
           <OverviewList
-            items={numberedKeys(found.keys, chosen)}
-            getKey={numberedKey}
+            items={found.keys}
+            getKey={keyId}
             Row={KeyRow}
             label={t('release.keys.details')}
             rowAttributes={keyAttributes}
@@ -137,13 +128,15 @@ function OperatorDetails({
 
 /** `allTo` is the page of every key ("Show all {n}"), `onKeys` gets the keys after every read (for the action that signs
  *  with them; a stable callback, since a new one reads again), `onAdded` is called after a key was registered in
- *  addition to a usable one. */
+ *  addition to a usable one. `listed`: the page lists the keys itself, so only the way to their lines stands here. */
 export function ApprovalKeys({
   allTo,
+  listed = false,
   onKeys,
   onAdded,
 }: {
   readonly allTo: string;
+  readonly listed?: boolean;
   readonly onKeys?: (found: Keys) => void;
   readonly onAdded?: () => void;
 }) {
@@ -164,7 +157,7 @@ export function ApprovalKeys({
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let live = true;
-    loadApprovalKeys(request, chosen?.credentialId).then(
+    loadApprovalKeys(request, chosen).then(
       (found) => {
         if (!live) return;
         setLoad({ kind: 'ready', found });
@@ -232,7 +225,7 @@ export function ApprovalKeys({
         <>
           {step === 'only' && (
             <p className="text-sm text-gray-700" data-testid="release.keys.step">
-              {t(found.signInUnusable > 0 ? 'release.keys.none.unusable' : 'release.keys.none')}
+              {t(noKeyReason(found.signInUnusable))}
             </p>
           )}
           <InfoRow
@@ -287,7 +280,14 @@ export function ApprovalKeys({
           {notice}
         </p>
       )}
-      {found !== null && keys.length > 0 && <OperatorDetails found={found} chosen={chosen} allTo={allTo} />}
+      {found !== null && keys.length > 0 && !listed && <OperatorDetails found={found} allTo={allTo} />}
+      {keys.length > 0 && listed && (
+        <InfoRow info={<LinesInfo />}>
+          <Link className={QUIET} to={allTo} data-testid="release.keys.lines">
+            {t('release.keys.lines')}
+          </Link>
+        </InfoRow>
+      )}
     </div>
   );
 }

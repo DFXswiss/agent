@@ -2,9 +2,10 @@
 within 100 ms in the hub's process, on a real PostgreSQL, at a volume above production's: 100,000 sign-in passkeys and
 100,000 approval passkeys of other users, 100,000 used ceremonies, and for the measured user 19 active approval
 passkeys (one below `PER_USER`) besides those the measured calls add. The list is also measured at its limit: with 160
-active sign-in passkeys of the measured user, each with a point of P-256 the hub checks: the largest page of 100 with
-the oldest key named by `first`, and the page after it, which reads both kinds (ADR-849 section 5 as amended on
-2026-12-26); they are removed again before the other routes.
+active sign-in passkeys of the measured user: the largest page of 100 with the oldest key named by `first`, and the page
+after it, which reads both kinds (ADR-849 section 5 as amended on 2026-12-26). On each of the two the hub checks the
+point of every one of the 179 active keys, whose usable ones `total` counts; the sign-in passkeys are removed again
+before the other routes.
 
 Measured: the four routes of the approval passkeys; `POST /v1/passkeys/register/finish` on each path of its changed
 `_insert_passkey` (a further passkey, a first registration through an invitation, the passkey of a recovery); and
@@ -72,7 +73,7 @@ INSERT INTO hub.ceremony (id, kind, challenge, created_at, expires_at, used_at)
 SELECT gen_random_uuid(), 'login', decode(md5('c' || i) || md5('d' || i), 'hex'), %(now)s,
   %(now)s + interval '300 seconds', %(now)s FROM generate_series(1, %(others)s) AS i;
 INSERT INTO hub.approval_passkey (credential_id, user_id, public_key, sign_count, created_at)
-SELECT decode(md5('m' || i) || md5('n' || i), 'hex'), %(user)s, '\\x04'::bytea || decode(repeat('ef', 64), 'hex'), 0,
+SELECT decode(md5('m' || i) || md5('n' || i), 'hex'), %(user)s, %(point)s, 0,
   %(now)s FROM generate_series(1, %(active)s) AS i;
 ANALYZE hub.passkey, hub.approval_passkey, hub.ceremony
 """
@@ -281,7 +282,9 @@ def prepare(
     monkeypatch.setattr(recovery, "PER_RECOVERY_ID", 10_000_000)  # the measured user's recoveries, 220 in a day
     account = browser.register(seed_invite(hub))
     client = browser.client(browser.login(account))
-    values = {"now": hub.clock(), "others": OTHERS, "active": ACTIVE, "user": account.user_id}
+    # the measured user's own keys are points of P-256: the list offers no other
+    point = point_of(ec.generate_private_key(ec.SECP256R1()))
+    values = {"now": hub.clock(), "others": OTHERS, "active": ACTIVE, "user": account.user_id, "point": point}
     for statement in VOLUME.split(";"):
         if statement.strip():
             owner.execute(statement, values if "%(" in statement else None)
@@ -341,6 +344,7 @@ def test_every_route_of_the_approval_passkeys_stays_below_100_ms(
     later = f"{page}&after={answer['next_after']}"
     rest = ok(scene.client.get(later))
     assert (len(rest["sign_in_passkeys"]), len(rest["approval_passkeys"])) == (SIGN_IN + 1 - 100, ACTIVE)
+    assert rest["total"] == answer["total"]
     bench.routes[LIST] = lambda: ok(scene.client.get(page))
     bench.routes[LATER] = lambda: ok(scene.client.get(later))
     measured = {name: bench.measure(name) for name in (LIST, LATER)}

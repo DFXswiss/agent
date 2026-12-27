@@ -112,7 +112,8 @@ def test_reads_every_page(tool: Tool, hub: HubFake, account: User) -> None:
     assert asked == [None, "cGFnZTI"]
     # an old key, which may be the allowlisted one, is listed like the newest
     assert [key["credential_id"] for key in listed["keys"]] == [key["credential_id"] for key in signs_in + dedicated]
-    assert listed["sign_in_unusable"] == 2
+    # the hub's number of all of them stands on every page and is not added up
+    assert listed["sign_in_unusable"] == 1
     # a list that never ends and a key named on two pages are refused
     served["cGFnZTI"] = _body(next_after="cGFnZTI")
     assert tool.run("release", "keys")[1]["reason"] == "response_invalid"

@@ -20,11 +20,12 @@
 //   merge request's state. There is no second round for a request, with one exception (section 7): when its merge
 //   request was refused for want of the GitHub approval or because the head did not pass the merge assessment, the
 //   person fixes the named cause and approves the same request again with one gesture ("Approve again") while it is
-//   valid, under the same locks and with its own exception. The page never signs by itself, and a sign-in is never an
-//   approval. Before the click the section shows what the release brings, and a locked button names the one reason that
-//   holds it (`ReleaseOverview.tsx`, `core/release/overview.ts`, ADR-1821 section 12); the missing GitHub approval locks
-//   nothing, since the approval gives it. The page never says that a key is allowlisted, since nobody here confirms it;
-//   a key the hub refused as not allowlisted gives way to the person's next key.
+//   valid, under the same locks and with its own exception. With several keys to choose from, either button names the
+//   one it asks for (kind and fingerprint) and offers "Use another key". The page never signs by itself, and a
+//   sign-in is never an approval. Before the click the section shows what the release brings, and a locked button names
+//   the one reason that holds it (`ReleaseOverview.tsx`, `core/release/overview.ts`, ADR-1821 section 12); the missing
+//   GitHub approval locks nothing, since the approval gives it. The page never says that a key is allowlisted, since
+//   nobody here confirms it; a key the hub refused as not allowlisted gives way to the person's next key.
 // - An ordered request stays approved, whatever its key's state or the count is later: its sentence follows the merge
 //   request (merging, merged, ended without a merge), or says that the hub will not merge with an approval that counts
 //   no more.
@@ -90,7 +91,7 @@ import type { RowProps } from '../lists/WindowedList';
 import { PersonName } from '../merges/parts';
 import { BUTTON as KIT_BUTTON, PRIMARY as KIT_PRIMARY } from '../screens/members/ActionDialog';
 import { useAppEnv } from '../shell/context';
-import { ApprovalKeys, numberedKeys, QUIET } from './ApprovalKeys';
+import { ApprovalKeys, QUIET } from './ApprovalKeys';
 import { CanaryStep, useCanary } from './CanaryStep';
 import { useReleaseGrant } from './ReleaseCard';
 import {
@@ -370,7 +371,7 @@ function Flow({
     const read = async (): Promise<View> => {
       const request = (method: string, target: string, options?: { body: unknown }) =>
         app.tasks.client.request(method, target, options);
-      const keys = await loadApprovalKeys(request, chosen?.credentialId);
+      const keys = await loadApprovalKeys(request, chosen);
       if (keys.keys.length < REQUIRED_KEYS) return { kind: 'keys' };
       const target = releaseTarget(await listTargets(app.tasks, org, wg));
       if (target === null) return { kind: 'no_target' };
@@ -769,12 +770,14 @@ function Ready({
   const byPassed = (list: readonly ApprovalKey[]) =>
     [...list].sort((a, b) => passed.indexOf(a.credentialId) - passed.indexOf(b.credentialId));
   const fresh = keys.filter((key) => !passed.includes(key.credentialId));
-  const again =
-    renews && lock === null ? (againKey(fresh, approval!, chosen?.credentialId) ?? byPassed(keys)[0] ?? null) : null;
+  const again = renews && lock === null ? (againKey(fresh, approval!, chosen) ?? byPassed(keys)[0] ?? null) : null;
   // the key to approve with: one not passed over yet, else the one passed over longest ago (an operator may have
   // allowlisted a refused one since)
   const usable = byPassed(unusedKeys(keys, approval));
   const next = usable[0];
+  // the key either button asks for, named below it with the way to another one while the person has several to choose from
+  const asked = again ?? (offered ? next : undefined);
+  const several = (again !== null ? keys : usable).length > 1;
   // the approvals the hub stored for this request (at most the hub's bound): one row each of the shared list
   const given = (approval?.approvals ?? []).map((item): Given => ({ ...item, org }));
   return (
@@ -893,19 +896,18 @@ function Ready({
           {busy ? t('release.approve.working') : t('release.approve.give')}
         </button>
       )}
-      {kept === null && offered && next !== undefined && usable.length > 1 && (
-        // several keys: which one the button asks for, numbered as in the operator's details, and the way to another
+      {kept === null && asked !== undefined && several && (
+        // several keys: which one the button asks for, by its fingerprint as on every page, and the way to another
         <div className="flex min-w-0 flex-wrap items-center gap-x-4 text-sm text-gray-700">
-          <span data-testid="release.approve.key">
-            {t(`release.keys.item.${next.kind}`, {
-              n: numberedKeys(keys, chosen).find((item) => item.key === next)!.n,
-            })}
+          <span className="min-w-0" data-testid="release.approve.key">
+            {t(`release.keys.item.${asked.kind}`)}{' '}
+            <code className="font-mono text-xs [overflow-wrap:anywhere]">{asked.fingerprint}</code>
           </span>
           <button
             type="button"
             className={QUIET}
             disabled={busy}
-            onClick={() => onPassOver(next)}
+            onClick={() => onPassOver(asked)}
             data-testid="release.approve.other_key"
           >
             {t('release.approve.other_key')}

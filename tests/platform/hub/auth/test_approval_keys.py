@@ -5,6 +5,7 @@ and ADR-1821 section 2 as amended on 2026-12-26, `agent_hub.auth.approval_keys`)
 registration and without a row of its own: a removed one, one whose stored key is no point of P-256 (counted in
 `sign_in_unusable`) and another person's are not offered. The answer is one page over both kinds (`limit`, `after`,
 `total`, `next_after`), so a key used long ago is reached as well, and `first` puts one of the caller's keys in front.
+`total` and `sign_in_unusable` are the final numbers on every page, wherever the unusable keys stand.
 
 The barrier in honest code: no ceremony of a sign-in or of a fresh proof holds the challenge of an approval, and the
 assertion of an approval is refused as a sign-in and as a fresh proof of the same credential. The other direction (the
@@ -21,7 +22,7 @@ import psycopg
 import pytest
 from cryptography.hazmat.primitives.asymmetric import ec
 
-from agent_core.signing import b64url_encode
+from agent_core.signing import b64url_decode, b64url_encode
 from agent_hub.auth import approval_passkeys
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
@@ -192,6 +193,26 @@ def test_every_active_key_is_reached_page_by_page(
     assert 0 < len(ids_of(read[-1])) <= limit
     # the true number of the keys on every page, whatever it holds
     assert {page["total"] for page in read} == {27}
+
+
+@pytest.mark.parametrize("limit", [1, 5, 10, 100])
+def test_every_page_answers_the_final_number_of_usable_keys(
+    browser: FakeBrowser, account: Account, client: SignedClient, limit: int
+) -> None:
+    """Unusable keys of both kinds on the first, a middle and the last page: none is offered, and `total` leaves all of
+    them out on every page, also with a key named by `first`."""
+    signs_in = ids(account) + seeded(browser.hub, account, 12)
+    dedicated = seeded(browser.hub, account, 4, "approval_passkey")
+    for table, broken in (("passkey", (signs_in[1], signs_in[7], signs_in[12])), ("approval_passkey", dedicated[3:])):
+        for credential in broken:
+            query = f"UPDATE hub.{table} SET public_key = %s WHERE credential_id = %s"
+            execute(browser.hub, query, OFF_CURVE, b64url_decode(credential))
+    usable = [key for n, key in enumerate(signs_in) if n not in (1, 7, 12)] + dedicated[:3]
+    for first in ("", dedicated[0], dedicated[3]):
+        read = pages(client, limit, first)
+        assert sorted(key for page in read for key in ids_of(page)) == sorted(usable)
+        # the dedicated one is in neither number of the sign-in passkeys
+        assert {(page["total"], page["sign_in_unusable"]) for page in read} == {(13, 3)}
 
 
 @pytest.mark.parametrize("limit", [1, 10, 100])
