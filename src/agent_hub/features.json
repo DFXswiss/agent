@@ -275,17 +275,17 @@
     },
     "hub_pr_merge_handoff": {
       "environments": {
-        "dev": false,
-        "stg": false,
-        "prd": false,
+        "dev": true,
+        "stg": true,
+        "prd": true,
         "local": false
       }
     },
     "hub_pr_live": {
       "environments": {
-        "dev": false,
-        "stg": false,
-        "prd": false,
+        "dev": true,
+        "stg": true,
+        "prd": true,
         "local": false
       }
     },
