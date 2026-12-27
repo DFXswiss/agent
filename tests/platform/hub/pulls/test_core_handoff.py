@@ -16,7 +16,7 @@ import pytest
 
 from agent_doubles.github import webhooks as gh
 from agent_doubles.github.repos import CheckRun, CommitStatus, Pull, Repo
-from agent_hub.pulls import device_pull, handoff, sync
+from agent_hub.pulls import device_pull, handoff, sync, told
 from agent_hub.pulls.core_repos import CoreRepo
 from agent_hub.pulls.handoff import Read
 from agent_hub.pulls.queue import DirtyQueue, Key
@@ -231,6 +231,62 @@ def test_merged_closed_reopened_and_draft_are_changes(writer: Connection) -> Non
         ("reopened", "closed", "open"),
         ("merged", "open", "merged"),
     ]
+
+
+def ready(writer: Connection, seq: int = 2, when: int = 1100, **change: Any) -> list[Read]:
+    payload = gh.pull_request(double(), pull(**change), "ready_for_review", when)
+    return hand(writer, "pull_request", payload, seq, at=seq)
+
+
+def test_a_ready_alone_is_noted_with_the_times_around_it(writer: Connection, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-3487: the kept facts of the draft may take its Ready only when nothing else changed between the two times."""
+    repo = listed(writer)
+    opened(writer, draft=True)
+    before = row(writer)["changed_at"]
+    [read] = ready(writer)
+    assert read.readied == (before, row(writer)["changed_at"])
+    assert before < row(writer)["changed_at"]
+    [again] = ready(writer, 3)  # the same delivery once more takes nothing out of draft
+    assert again.readied is None
+    told.TOLD.clear()
+    noted: list[Any] = []
+    monkeypatch.setattr(told, "announce", lambda _keys: noted.append(told.TOLD.readied_of((repo, 12))))
+    handoff.enqueue([read], DirtyQueue())
+    assert noted == [read.readied]  # there before the build the announcement begins
+    told.TOLD.clear()
+    assert told.TOLD.readied_of((repo, 12)) is None
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"title": "01a274bd - Another thing"},
+        {"labels": ["ci", "waits-for:octocat"]},
+        {"base": "main"},
+        {"head": "other"},
+        {"draft": True},
+        {"state": "closed", "closed": 1100},
+    ],
+    ids=["title", "label", "base", "head", "draft", "closed"],
+)
+def test_a_ready_with_another_change_is_not_noted(writer: Connection, change: dict[str, Any]) -> None:
+    listed(writer)
+    opened(writer, draft=True)
+    moved = double()
+    moved.refs["refs/heads/other"] = NEW_HEAD
+    payload = gh.pull_request(moved, pull(**change), "ready_for_review", 1100)
+    [read] = hand(writer, "pull_request", payload, 2, at=2)
+    assert read.readied is None
+
+
+def test_a_ready_older_than_the_row_and_a_draft_are_not_noted(writer: Connection) -> None:
+    listed(writer)
+    opened(writer, draft=True)
+    assert [read.readied for read in ready(writer, when=900)] == [None]
+    assert row(writer)["draft"] is True
+    ready(writer)
+    back = gh.pull_request(double(), pull(draft=True), "converted_to_draft", 1200)
+    assert [read.readied for read in hand(writer, "pull_request", back, 3, at=3)] == [None]
 
 
 @pytest.mark.parametrize(

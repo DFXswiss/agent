@@ -2816,6 +2816,9 @@
    "DRAFTS_MAX": "size",
    "PAGES_MAX": "size"
   },
+  "src/agent_hub/automerge/readied.py": {
+   "DRAFTED_MAX": "size"
+  },
   "src/agent_hub/automerge/unchanged.py": {
    "SEEN_MAX": "size"
   },

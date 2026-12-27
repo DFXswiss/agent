@@ -8,8 +8,8 @@
 - `assess`: the executor's job (never a request) reads, in one statement by the request's key, the request's origin,
   the pull request as the hub's reader keeps it (`hub.core_pull`, `hub.core_repo`) and the kept facts of its head
   (`hub.core_pull_facts`) with the inputs of `agent_hub.mergepolicy.inputs`; it takes the facts only while they are
-  fresh (`agent_hub.automerge.hubfacts.fresh`) and assesses exactly the pinned head (`assess.assess`). While the
-  switch `finding_classes` is on, the same statement also counts the merge blockers of the review records at the head
+  fresh and name GitHub's merge state (`hubfacts.decidable`)
+  and assesses exactly the pinned head (`assess.assess`). While the switch `finding_classes` is on, the same statement also counts the merge blockers of the review records at the head
   it reads (`HEAD_BLOCKERS`), a condition of the assessment (ADR-2294); no record of that head is an unknown count,
   which holds the merge. While the switch `records_decide` is on, Review 1 and Review 2 come from the pull request's
   review columns, which only review records set then (`agent_hub.automerge.review_columns`); the request's pull
@@ -228,7 +228,8 @@ def inputs_of(
     origin, default, head_ref, pull_head, built_head, facts, checks_read = row[:7]
     reads = (pull_head, built_head, facts, *row[7:14])
     # with the records, facts of a build without the switch that may carry what a comment decided wait for the next
-    fresh = hubfacts.fresh(reads, now, records=records)
+    # and so do facts whose merge state GitHub had not computed: they say neither that the head may be merged nor not
+    fresh = hubfacts.decidable(reads, now, records=records)
     conditions = Conditions(
         merge_order=origin == ORDER,
         self_merge=selfmerge.on(),

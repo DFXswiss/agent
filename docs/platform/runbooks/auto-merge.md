@@ -13,6 +13,8 @@ It keeps such a decision only when it handed an attempt to the executor; the wai
 Its audit rows `pr.auto_merge` name the actor `hub`.
 Since ADR-2939 (2026-12-26) the job `pulls.ready` builds the facts a merge waits for as soon as a delivery or a review record changed the pull request, and decides it right after the build.
 The jobs `prflow.ready` and `merging.execute` then begin at once, so the merge starts within 5 seconds after its last condition; the log line `pulls.ready built=…` names the builds of a pass.
+Since [ADR-3487](../adr/3487-a-finished-pull-request-is-decided-at-once.md) (2026-12-27) a Ready that changed nothing else keeps the facts of its head, and the reader's job `pulls.read` also decides right after each build.
+While GitHub still computes whether it can merge, the pull request is read again and no merge is decided.
 `executor_unavailable`: the hub hands nothing over or the writer cannot write for the organization (also while the provider is not ready: no key yet, a failed delivery, a refusal).
 `out_of_scope`: the repository is outside the organization's authorized scope.
 `constraints_unjudged`: the workgroup has no kept constraints, stale or disputed ones, or constraints that ask for passed verdicts or separate duties.
@@ -332,6 +334,9 @@ The hub merges no release pull request by itself: an agent merges `develop` -> `
     this code (`automerge.store._ready_failed`), without a device's report and only while the head still meets the
     conditions of the Ready (`conditions.ready_wanted`)
   - Remedy: nothing to do; the same bound of three per head holds
+- Logged: `ready not recorded pull=… head=… reason=…` or `automerge.hub_decide ready dropped link=… reason=…`
+  - Meaning: the hub wanted to take the draft out of draft and did not, for the reason named; its decision was rolled back, so neither the audit nor the task shows it (ADR-3487)
+  - Remedy: nothing to do for a reason that passes (`facts_unavailable`, `stale_head`); `hub_writer_unavailable`: make the writer ready for the organization, as for `executor_unavailable` below
 - Shown: `not_admin`
   - Meaning: no task of an admin of the organization created the pull request, or the hub knows no task that created it, so the hub neither merges it nor takes it out of draft by itself (ADR-695, addendum of 2026-12-26)
   - Remedy: a person with a merge grant asks for the merge (`agent-platform pr merge`), or an admin sets a merge order (`agent-platform wg merge-orders`); the setting `on` and the mode change nothing

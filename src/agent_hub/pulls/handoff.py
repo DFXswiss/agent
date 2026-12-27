@@ -23,7 +23,8 @@ bounds that read them (`agent_hub.pulls.device_pull`, `agent_hub.supervision.fac
   computed from `hub.core_check`; a new pull request is inserted with the fields the payload lacks at their defaults
   (the reader fills them). A payload without one of these fields writes nothing. A new pull request or a changed
   title also writes the title's task link (`agent_hub.pulls.tasks.link_title`, ADR-1137 section 6), under the
-  repository's claim lock taken before the row's (`tasks.lock_claims`).
+  repository's claim lock taken before the row's (`tasks.lock_claims`). A payload that takes the pull request out of
+  draft and changes nothing else is noted with the row's `changed_at` before and after it (`Read.readied`, ADR-3487).
 - `check_run`, `check_suite`, `status`: one row of `hub.core_check` per run, suite or status context of a head that is
   the head of a pull request or a listed branch, or that the payload names a pull request for; the newer `updated_at`
   wins (a run's completion, else its start). A run or suite the hub already holds is matched by GitHub's ID, so a
@@ -73,7 +74,7 @@ import logging
 import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
@@ -187,6 +188,9 @@ class Read:
     key: Key
     reason: str
     throttled: bool = False
+    readied: tuple[datetime, datetime] | None = field(default=None, compare=False)
+    """The delivery took the pull request out of draft and changed nothing else: the row's `changed_at` before and after
+    its write (`told.Told.readied`)."""
 
 
 @dataclass(frozen=True)
@@ -465,6 +469,21 @@ def store_pull(
         _change(connection, repo, number, kind_of, old=was, new=now_is, seq=seq, now=now)
 
 
+def _changed_at(connection: Any, repo: Repo, number: int) -> datetime | None:
+    row = connection.execute(
+        "SELECT changed_at FROM hub.core_pull WHERE repo_id = %s AND number = %s", (repo.id, number)
+    ).fetchone()
+    found: datetime | None = row[0]
+    return found
+
+
+def _only_readied(old: Mapping[str, Any] | None, fields: Mapping[str, Any]) -> bool:
+    """Whether the payload takes the open pull request out of draft and names nothing else anew but GitHub's time."""
+    if old is None or old["state"] != "open" or old["draft"] is not True or fields["draft"] is not False:
+        return False
+    return all(old[name] == value for name, value in fields.items() if name not in ("draft", "updated_at"))
+
+
 def write_pull(
     connection: Any,
     repo: Repo,
@@ -474,13 +493,15 @@ def write_pull(
     seq: int,
     now: datetime,
     count_contained: bool = False,
+    readied: list[tuple[datetime, datetime]] | None = None,
 ) -> bool:
     """The fast path of a `pull_request` payload (module docstring); False when the stored row is newer. A new pull
     request or a changed title writes the title's task link in the same transaction (`tasks.link_title`); the
     repository's claim lock is taken before the row's (`tasks.lock_claims`). With `count_contained` (switch
     `task_todos` on) a write that makes a release pull request new or changes its state, base or head, or that links a
     merged pull request to a task by its title, queues the count of the repository's release pull requests at its end
-    (`agent_hub.records.contained`)."""
+    (`agent_hub.records.contained`). `readied` takes the row's `changed_at` before and after a write that only took the
+    pull request out of draft (`Read.readied`)."""
     tasks.lock_claims(connection, repo.id, org_id=repo.org_id, title=fields["title"])
     found = _pulls(connection, repo, "number = %s", (number,))
     old = found[0] if found else None
@@ -492,7 +513,12 @@ def write_pull(
         values["ci"], values["ci_counts"] = head_ci(connection, repo.id, fields["head_sha"])
     if old is not None and (moved or old["base"] != fields["base"]):
         values["mergeable_current"] = False
+    # read under the row's lock (`_pulls`), so no other write lies between the two times
+    before = _changed_at(connection, repo, number) if readied is not None and _only_readied(old, fields) else None
     store_pull(connection, repo, number, old, values=values, seq=seq, now=now)
+    after = None if before is None else _changed_at(connection, repo, number)
+    if readied is not None and before is not None and after is not None:
+        readied.append((before, after))
     linked = None
     if old is None or old["title"] != fields["title"]:
         linked = tasks.link_title(
@@ -628,6 +654,7 @@ def _pull_request(hand: Hand) -> list[Read]:
     if number is None:
         return []
     fields = pull_fields(hand.payload)
+    readied: list[tuple[datetime, datetime]] = []
     if fields is not None:
         write_pull(
             hand.connection,
@@ -637,8 +664,9 @@ def _pull_request(hand: Hand) -> list[Read]:
             seq=hand.seq,
             now=hand.now,
             count_contained=hand.count_contained,
+            readied=readied,
         )
-    return [Read(Key.pull(hand.repo.id, number), "pull_request")]
+    return [Read(Key.pull(hand.repo.id, number), "pull_request", readied=readied[0] if readied else None)]
 
 
 def _review(hand: Hand) -> list[Read]:
@@ -869,6 +897,9 @@ def enqueue(
         taken += target.enqueue(read.key, read.reason, delay=delay)
     if isinstance(reads, Reads):
         reads.frames.flush()
+    for read in reads:
+        if read.readied is not None:  # before the announcement: the build it begins finds the note
+            told.TOLD.readied((read.key.repo_id, read.key.number), *read.readied)
     if any(read.key.kind == "pull" for read in reads):
         told.announce(
             (read.key.repo_id, read.key.number)
