@@ -372,7 +372,8 @@ class Source:
         try:
             size, sha = await bulkio.run(_measure, exported)
         except FileNotFoundError:  # a run taken up after a restart whose workspace this device could not keep
-            raise OperationFailed("upstream_error", retryable=True, message=GONE) from None
+            await self._gone(placement)
+            return False
         if size == 0:
             raise OperationFailed("upstream_error", retryable=True, message="The exported workspace is empty.")
         parts = -(-size // seal.PART_BYTES)
@@ -422,6 +423,18 @@ class Source:
             f" ms={int((self.clock() - started) * 1000)}"
         )
         return True
+
+    async def _gone(self, placement: str) -> None:
+        """The workspace is gone and the attempt has not started: `GONE` once the target joins the stream, because it
+        still waits for the workspace. One that does not join may hold it already and be about to start, so its attempt
+        goes on: the next answer of the hub tells."""
+        try:
+            async with stream.opened(self.client, placement, "workspace", "source", connect=self.connect):
+                pass
+        except stream.StreamBroken as broken:
+            self.log(f"runner.runplace workspace_gone placement_id={placement} cause={broken}")
+            return
+        raise OperationFailed("upstream_error", retryable=True, message=GONE)
 
     async def _result(
         self,

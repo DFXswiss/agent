@@ -1146,7 +1146,11 @@ class TestRuns:
         source.placed = attempt
 
         async def record(result: Mapping[str, Any]) -> None:
-            """The target's result, recorded durably on this device before the target may drop its copy (`T`)."""
+            """The target's result, recorded durably on this device before the target may drop its copy (`T`); to its
+            end also when this runner stops, since no later one writes the final event of a row that has ended."""
+            await _to_end(store(result))
+
+        async def store(result: Mapping[str, Any]) -> None:
             run.result = {**result, "run_id": run.run_id, "resources": result.get("resources") or run.resources}
             run.result["reason"] = _result_reason(run.result.get("reason"))
             await self._hand_over(run)  # before `T`: the target drops its copy of the files as well
@@ -1365,13 +1369,15 @@ class TestRuns:
             self.workvms.heard(vm)
             spool.add(piece.start, piece.body)
             outcome.output_bytes, outcome.duration_ms = piece.output_bytes, piece.duration_ms
-            await self._checkpoint(run, outcome)
             if piece.state != "running":
                 if piece.body and spool.end < piece.output_bytes:
                     ended = piece  # the job ended: mirror the rest of its output first
                     continue
                 _final(outcome, piece)
                 return
+            # only while the job goes on: the end of one that ended is noted at once, whatever a write takes; and to its
+            # end, so the one of a runner that stops never writes beside it
+            await _to_end(self._checkpoint(run, outcome))
             if await self._stopped(shell, job_id, active, outcome, self.clock() >= deadline):
                 return
             await self._pace(asked, piece)

@@ -164,6 +164,35 @@ def test_a_placed_run_waits_until_the_new_runner_knows_the_hub(scene: dict[str, 
     assert hub.cancels == []
 
 
+def test_a_runner_that_stops_while_it_records_the_result_still_sends_the_final_event(scene: dict[str, Device]) -> None:
+    hub = FakeHub(choose=lambda refused: DEVICE_B)
+    runs_on(scene)
+
+    async def then(_old: Runs, new: Runs, _source: Source) -> None:
+        emit = new.store.emit
+        writing = asyncio.Event()
+
+        async def slow(identity: Any, kind: str, body: Any) -> None:
+            if kind == "test.run" and body["state"] == "passed":
+                writing.set()
+                await asyncio.sleep(0.1)
+            await emit(identity, kind, body)
+
+        new.store.emit = slow
+        await new.reconcile()
+        task = asyncio.ensure_future(new.execute(again()))
+        await ends(scene)
+        await asyncio.wait_for(writing.wait(), 20)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    restarted(scene, hub, at="running", then=then)
+    assert rows(scene[DEVICE_A], "SELECT state FROM runner.test_run") == [("passed",)]
+    states = [body["state"] for _identity, kind, body in scene[DEVICE_A].world.events if kind == "test.run"]
+    assert states == ["running", "passed"]
+
+
 def test_a_placed_run_whose_session_ended_over_the_restart_is_cancelled(scene: dict[str, Device]) -> None:
     hub = FakeHub(choose=lambda refused: DEVICE_B)
     runs_on(scene)

@@ -316,11 +316,21 @@ def test_a_wait_during_a_rollout_does_not_count_for_the_queue() -> None:
 def test_a_workspace_that_is_gone_ends_the_attempt_before_its_start(tmp_path: Path) -> None:
     """A run taken up after a restart whose workspace could not be kept, while the attempt still waits for it."""
     hub = Hub([placed("accepted")])
-    made, _logs = make(hub)
+    made, _logs = make(hub, connect=streams(End([])))  # the target joins: it waits for the workspace
     with pytest.raises(OperationFailed) as failed:
         go(made, tmp_path / "gone.tar")
     assert (failed.value.code, failed.value.retryable, failed.value.message) == ("upstream_error", True, source.GONE)
     assert hub.actions()[-2:] == ["cancel:operation_ended", "close"]
+
+
+def test_a_target_that_holds_the_workspace_already_is_never_cancelled_because_it_is_gone_here(tmp_path: Path) -> None:
+    """Between the target's `S` and its `started` the hub still says `accepted`: the target does not join the stream
+    any more, and a cancel would end a run that is about to start."""
+    hub = Hub([placed("accepted"), placed("accepted"), placed("running"), placed("lost")])
+    made, logs = make(hub)
+    assert go(made, tmp_path / "gone.tar")["reason"] == "vm_lost"
+    assert hub.actions() == ["poll"] * 4
+    assert sum("workspace_gone" in line for line in logs) == 2
 
 
 def test_a_target_without_verified_keys_gets_no_order_and_the_hub_decides_the_end(tmp_path: Path) -> None:

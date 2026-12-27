@@ -7,6 +7,7 @@ import asyncio
 import dataclasses
 import json
 import threading
+import time
 from collections.abc import Callable
 from datetime import timedelta
 from pathlib import Path
@@ -554,6 +555,74 @@ def test_the_end_of_the_output_is_kept_twice_a_minute_and_when_the_runner_stops(
     assert world.run(body) == [None, "a", "a", "abc", "abcd", "abcd", None, None]
     assert any("checkpoint_failed run_id=tr-a error=OSError" in line for line in world.logs)
     assert any("record_unreadable run_id=tr-b error=KeyError" in line for line in world.logs)
+
+
+def test_a_job_that_ended_is_never_timed_out_by_the_write_of_its_output(world: World) -> None:
+    """The life of the VM ends while the end of the output is written: the result of the job is known by then."""
+    real = world.deps
+
+    def deps(db: Any) -> Any:
+        found = real(db)
+        found.run_lifetime = lambda: lifetime.Policy(5400, 60, 60)
+        return found
+
+    world.deps = deps  # type: ignore[method-assign]
+    world.scripts["pytest"] = (PASSED, "exited", 0)
+    late = [0.0]
+
+    async def body(vms: WorkVms) -> dict[str, Any]:
+        operation(world)
+        _, runs = runner(world, vms.deps.db)
+        await runs.reconcile()
+        runs.clock = lambda: time.monotonic() + late[0]
+        assert runs.keep is not None
+        put = runs.keep.put
+
+        async def slow(kind: str, *rest: Any) -> bool:
+            if kind == runkeep.TAIL:
+                late[0] = 6000.0
+                await asyncio.sleep(3)
+            return await put(kind, *rest)
+
+        runs.keep.put = slow  # type: ignore[method-assign, assignment]
+        return await runs.execute(ctx(COMMAND))
+
+    result = world.run(body)
+    assert (result["state"], result["exit_code"]) == ("passed", 0)
+
+
+def test_a_runner_that_stops_never_writes_the_end_of_the_output_twice_at_once(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write = runkeep._write
+    writing: list[bool] = []
+    beside: list[bool] = []
+
+    def slow(target: Path, task_id: str, data: bytes) -> None:
+        if not target.name.endswith(runkeep.TAIL):
+            write(target, task_id, data)
+            return
+        beside.append(bool(writing))
+        writing.append(True)
+        time.sleep(0.3)
+        write(target, task_id, data)
+        writing.pop()
+
+    monkeypatch.setattr(runkeep, "_write", slow)
+    world.scripts["pytest"] = (PYTEST_FAIL, "running", None)
+
+    async def body(vms: WorkVms) -> str:
+        operation(world)
+        _, old = runner(world, vms.deps.db)
+        await stopped(old, lambda: writing)
+        (survivor,) = old.survivors.values()
+        saved = await old._saved(survivor.run)
+        assert saved is not None
+        return saved.tail
+
+    assert world.run(body) == PYTEST_FAIL.decode()
+    assert beside
+    assert not any(beside)
 
 
 def test_the_end_of_the_output_is_never_read_from_a_file_on_the_event_loop(
