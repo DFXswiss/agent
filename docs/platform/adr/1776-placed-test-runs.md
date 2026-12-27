@@ -52,7 +52,8 @@ At most one live attempt of an operation and at most one that ever started (two 
 The target starts the command only after `started` with a fresh token answers `go: true`, which the hub gives once per operation and again to the same token (a lost answer).
 The hub judges a lease only once it has had signs of its devices (heartbeats and frames on their sockets, the requests of placed runs) without a gap of more than 20 s for one whole lease.
 After a restart, or after its devices could not reach it, it waits one lease before it judges any target silent, so a run goes on while the hub is away (E-78); a target reports its lease from the first moment, also while its VM starts.
-A lease that runs out after the start ends the attempt `lost`, and the run is never started again; a repeated `accepted` of a running attempt (a restarted target) never renews that lease, and a restarted target never takes up an attempt that runs.
+A lease that runs out after the start ends the attempt `lost`, and the run is never started again; a repeated `accepted` of a running attempt (a target that lost its run) never renews that lease.
+A restarted target never starts an attempt again that runs; it goes on with the job of one whose VM still runs, and its reports `alive` renew the lease as before (amended by [ADR-3021](3021-a-restart-never-throws-away-a-test-run.md) point 9).
 
 ### 4. The stream: frames on the devices' own sockets, kept nowhere (rules E-67, E-87)
 
@@ -61,7 +62,8 @@ Each end sends text frames `run.*` on its socket (`run.open`, `run.data`, `run.c
 Each end names its role, which the hub checks once, when the end opens, against the attempt's recorded device, state and lease (`admitted`, in a worker thread, a statement or two over the primary key); the order of arrival decides nothing, and a second end of a role is refused.
 A record travels as fragments of at most 40 KiB (base64url inside the socket's existing frame bound of 64 KiB, which this change leaves as it is); the receiving runner puts them together again up to the record bound.
 Flow control is the receiver's: every fragment costs a credit the receiving end granted (`run.credit`, at most 16 held), so a sender can never put more into the hub than its receiver granted - a fragment beyond ends the transfer (`flow`) - and a slow or absent receiver only stops its own sender.
-On the receiver's socket the frames wait behind its hints; one socket holds at most 4 ends (a further end gets `run.closed {reason: busy}` and opens again later), and its queue of 136 frames holds every frame those ends may be handed (4 x (16 data + 16 credit + 2)), so a sender that keeps to its credit never meets a full queue.
+On the receiver's socket the frames wait behind its hints; one socket holds at most 4 ends of placed runs (a further end gets `run.closed {reason: busy}` and opens again later).
+Since #3341 each end has a lane of its own, which holds every frame it may be handed (16 data + 16 credit + 2), and the socket sends one frame of each lane in turn; before, one queue of 136 frames served all ends, so one end's fragments delayed the others and a full queue could end a transfer that kept to its credit.
 A grant beyond the window ends the transfer (`flow`), as a fragment beyond the credit does, and a sender whose credit does not come within 60 s breaks its end (`stalled`) and begins again.
 The hub never retains, buffers or queues a workspace, encrypted or not, beyond the fragments a receiver granted.
 The hub bounds the pairing (60 s) and a transfer (1 h); the same frames serve a placement on the session's own device, whose one socket then holds both roles.

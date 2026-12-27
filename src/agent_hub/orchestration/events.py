@@ -80,18 +80,26 @@ def in_reach(task: str, user: str) -> str:
     return f"EXISTS (SELECT 1 FROM hub.task r WHERE r.id = {task} AND r.wg_id = ANY({workgroups(user)}) OFFSET 0)"
 
 
+_READS = (
+    "EXISTS (SELECT 1 FROM hub.task r JOIN hub.wg_access x ON x.wg_id = r.wg_id AND x.user_id = w.user_id"
+    " AND x.revoked_seq IS NULL JOIN hub.wg g ON g.id = r.wg_id JOIN hub.org_member m ON m.org_id = g.org_id"
+    " AND m.principal_id = w.user_id AND m.removed_seq IS NULL WHERE r.id = w.task_id OFFSET 0)"
+)
+"""`in_reach` of a watch `w` by lookups of the task's own workgroup alone: the watches of one statement belong to many
+users, and the array of `workgroups` would be read again for each of them."""
 _RECORD = (
     "UPDATE hub.orchestrator_watch w SET event = k.event, event_at = %s"
     " FROM unnest(%b::uuid[], %b::text[]) AS k(task_id, event)"
     " WHERE w.task_id = k.task_id AND w.ended_at IS NULL"
     f" AND EXISTS (SELECT 1 FROM {ROWS} h WHERE h.user_id = w.user_id AND h.task_id <> w.task_id)"
-    f" AND {in_reach('w.task_id', 'w.user_id')}"
+    f" AND {_READS}"
 )
 
 
 def record(connection: Connection, found: Sequence[tuple[UUID, str]], now: datetime) -> None:
     """Keep the events `(task, kind)` for every user who watches the task and reads it. The caller holds the
-    audit lock."""
+    audit lock, or is the placement of a waiting session, which takes it nowhere (ADR-2964): `take` clears only the
+    event it read, so none recorded meanwhile is lost."""
     if found:
         connection.execute(_RECORD, (now, [task for task, _kind in found], [kind for _task, kind in found]))
 
@@ -175,8 +183,9 @@ _READABLE = (
     f"SELECT count(*) FROM hub.task r WHERE r.id = ANY(%(tasks)b::uuid[]) AND r.wg_id = ANY({workgroups('%(user)s')})"
 )
 _TAKE = (
-    "UPDATE hub.orchestrator_watch SET event = NULL, event_at = NULL"
-    " WHERE user_id = %s AND task_id = ANY(%b::uuid[]) AND event_at IS NOT NULL"
+    "UPDATE hub.orchestrator_watch w SET event = NULL, event_at = NULL"
+    " FROM unnest(%b::uuid[], %b::text[], %b::timestamptz[]) AS k(task_id, event, event_at)"
+    " WHERE w.user_id = %s AND w.task_id = k.task_id AND w.event = k.event AND w.event_at = k.event_at"
 )
 _RESTORE = (
     "UPDATE hub.orchestrator_watch w SET event = k.event, event_at = %s"
@@ -205,10 +214,12 @@ def readable(connection: Connection, user: UUID, tasks: Sequence[UUID]) -> int:
     return int(cast(tuple[Any, ...], row)[0])
 
 
-def take(connection: Connection, user: UUID, tasks: Sequence[UUID]) -> None:
-    """The events of these tasks go with a pass, or are of a task the user reads no more."""
-    if tasks:
-        connection.execute(_TAKE, (user, list(tasks)))
+def take(connection: Connection, user: UUID, found: Sequence[Event]) -> None:
+    """These events, as `opened` read them, go with a pass, or are of a task the user reads no more. A newer event of
+    the same task, recorded since (`record`), stays open for the next pass."""
+    if found:
+        values = ([event.task for event in found], [event.kind for event in found], [event.at for event in found])
+        connection.execute(_TAKE, (*values, user))
 
 
 def restore(connection: Connection, user: UUID, tasks: Sequence[UUID], kinds: Sequence[str], at: datetime) -> None:

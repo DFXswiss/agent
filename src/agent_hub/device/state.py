@@ -120,10 +120,15 @@ SECTION_FIELDS: Mapping[str, Callable[[], Any]] = {
 
 LIVE_SQL = (
     "SELECT s.id, s.wg_id FROM hub.session s WHERE s.device_id = %s AND s.state NOT IN ('stopped', 'failed')"
-    " ORDER BY s.created_at, s.id"
+    " AND NOT (s.state = 'requested' AND s.parent_session_id IS NOT NULL AND EXISTS (SELECT 1"
+    " FROM hub.access_pending a WHERE a.occasion = 'session' AND a.subject = s.id::text AND a.trigger = 'child'"
+    " AND a.decided_at IS NULL)) ORDER BY s.created_at, s.id"
 )
 """The device's sessions that have not ended (`StateRequest.live_sessions`), by the partial index
-`session_device_open`."""
+`session_device_open`. A child whose model access the hub still decides, right after the answer of its registration
+(`agent_hub.operations.children.create_child`, `agent_hub.models.pending`), is left out until then: its runner would
+fail a session without an access order (`access_order_missing`). The open rows of `hub.access_pending` are read once,
+and only when the device has a child that has not started (figures: `docs/platform/hub-call-inventory/V33.md`)."""
 
 
 def live_read(device: UUID) -> kept.Read:

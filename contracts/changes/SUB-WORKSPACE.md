@@ -34,3 +34,5 @@ use per hour" counts everybody's use of the subscriptions "My subscriptions" lis
 Unchanged (`read.me.subscriptions.usage`, `read.me.subscriptions.usage.hours`).
 
 No event, outbox or device-state change.
+
+Amended by SUB-HOURS-PROVIDER (2026-12-27): `lines` holds one line per category and provider, up to 16, with the provider of the subscriptions.

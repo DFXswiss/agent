@@ -442,6 +442,7 @@ def build_env(context: Any) -> SessionEnv | None:
         upstream_openrouter=config.model_upstream_openrouter,
         context=context,
         notify=sync.pusher.notify,
+        confirm=sync.pusher.confirmations,
         first_prompt=first_prompt_provider(package),
         amenders=request_amenders(package),
         refresh_profiles=refresh,

@@ -146,7 +146,6 @@ export const SMALL_FIGURES = {
   capacity_reasons: [],
   memory_use: { used_mib: 0, budget_mib: 1, share: 0, short: false, low_below_mib: 0.1 },
   load: null,
-  session_limit: null,
 };
 
 /** A candidate as `GET /v1/workgroups/{wg}/device-candidates` lists it. */
@@ -161,7 +160,7 @@ export function candidate(
     platform_seq: t.platform.seqs.get(device.id),
     pub: device.identity.public(),
     online: true,
-    capacity: { vm_memory_budget_mib: 1, vm_memory_used_mib: 0, vm_slots_total: 1, vm_slots_free: 1, pool_ready: 0 },
+    capacity: { vm_memory_budget_mib: 1, vm_memory_used_mib: 0, pool_ready: 0 },
     capacity_low: false,
     ...SMALL_FIGURES,
     ...overrides,

@@ -62,7 +62,7 @@ review and local-report comments (`<!-- A38-REVIEW:v1 -->`, `<!-- DFX-LOCAL-CI:v
 pull request through the API, check out no code of it and build or test nothing.
 The first exception to the Review 1 hold: the bot-opened release pull requests (`develop` -> `staging`, `staging` -> `main`, head repository
 = the repository), which by the repository's rule get no review comments; they keep only light checks automatically.
-The pull request of a measuring run is the second exception: the hub dispatches the light checks of exactly the head it wrote itself, without any review ([ADR-2852](2852-the-hub-measures-develop-every-night.md) points 16 and 17, on the owner's order).
+The pull request of a measuring run is the second exception: the hub dispatches the light checks of exactly the head it wrote itself, without any review ([ADR-2852](2852-the-hub-measures-develop-every-night.md) points 16 and 17).
 That head changes values of the two lists alone, and no model may take part in it.
 A task in the working mode `coordinator` is no exception (ADR-1478, amendment "the light checks start only after Review 1").
 

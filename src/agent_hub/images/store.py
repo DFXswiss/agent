@@ -48,10 +48,10 @@ nothing and is answered `503 unavailable` with `Retry-After` (`agent_hub.errors.
 (part 2 of ML-05 carries that out). A retirement is never dated before the image's publication.
 
 **The job** (`images.loop`, `agent_hub.images.jobs`), one pass at a time (`LOCK`, taken only when free), in a first
-transaction and one more per waiting build it tries; each reads its builds without a lock, by its own bounded selection,
-decides in memory and claims at its end only the builds it changes, each only while it is free and still the row it
-read (`_claim`, `FOR UPDATE SKIP LOCKED` with the state and placements read; a build a report holds or changed meanwhile
-is left to the next pass):
+transaction, one of the launcher's deletes and one more per waiting build it tries; each reads its builds without a
+lock, by its own bounded selection, decides in memory and claims at its end only the builds it changes, each only while
+it is free and still the row it read (`_check_live` all live builds at once, `_claim` one waiting build, `FOR UPDATE
+SKIP LOCKED` with the state and placements read; a build a report holds or changed meanwhile is left to the next pass):
 
 1. `run_pass`: first the verification of the executors (**Executors**), then the `LIVE_LIMIT` live builds checked
    longest ago (`checked_at`, so every live build is reached in turn):
@@ -59,13 +59,15 @@ is left to the next pass):
    longer takes builds (its runner below the minimum version or `DEVICE_FEATURE` gone; a started one runs on), one
    whose task is gone ends, every other is marked checked;
    before those claims the retirement of each kind whose lock is free - every published image of the kind but the
-   `KEPT` newest - and, while the switch `vm_launcher` is on, the launcher's order to delete a retired image a device's
-   launcher still reports (`_deletes`, `agent_hub.launcher.orders.enqueue`, which never waits for the audit lock), on a
-   bounded page of the reports after a cursor and once per report: another delete of the same image only after a
+   `KEPT` newest.
+2. `delete_pass`, in a transaction of its own and only while the switch `vm_launcher` is on: the launcher's order to
+   delete a retired image a device's launcher still reports (`_deletes`, `agent_hub.launcher.orders.enqueue`, which
+   never waits for the audit lock), on a bounded page of the reports after a cursor and once per report: another delete
+   of the same image only after a
    report evidenced - measured and received - once the earlier delete ended; never of an image a queued start of the
    device names, a start of it ended since the report (both checked again under the device's queue lock), or a live
    build on the device has the digest of; within a device the images never tried first.
-2. `place_pass`, last: the `PLACE_LIMIT` waiting builds tried longest ago (`checked_at`, so a build that cannot be
+3. `place_pass`, last: the `PLACE_LIMIT` waiting builds tried longest ago (`checked_at`, so a build that cannot be
    placed now never holds back the others), each in a transaction of its own that does nothing else, so a call that
    waits for the audit lock waits for one build at most and gets the lock before the next. Before the
    placement's lock it reads, under the pass lock, the live builds of every device and executor (`_DEVICE_LOAD`,
@@ -110,10 +112,11 @@ unavailable` with `Retry-After`, so the insert of an image never waits for anoth
 same digest.
 
 **Executors**: which central executors keep images - a valid central certificate by the verified platform log and the
-feature `EXECUTOR_FEATURE` announced - only the job verifies, at the start of each pass (`verify_executors`, through
-`agent_hub.central.store.executors`, which reads every stored certificate and, on a cold cache, the whole platform log);
-it records at most `EXECUTORS_MAX` of them with the time of the verification in `hub.vm_image_executor` and drops the
-others. Every request reads that record (`serving`, `serves`): the executors verified within `FRESH_S`, newest first and
+feature `EXECUTOR_FEATURE` announced - only the job verifies, at the start of each pass (`verify_executors`: the newest
+certificate of each device that announced the feature, whatever the history of the certificates, and, on a cold cache,
+the whole platform log); it records at most `EXECUTORS_MAX` of them with the time of the verification in
+`hub.vm_image_executor` and drops the others.
+Every request reads that record (`serving`, `serves`): the executors verified within `FRESH_S`, newest first and
 at most `EXECUTORS_MAX`, then online now and with a usable channel (`_carries`, `usable_channel`), each statement
 bounded whatever the history; it never verifies a certificate or the platform log itself (ADR-1191). An executor the
 job no longer verifies serves nothing after the next pass, and none serves longer than `FRESH_S` after the last
@@ -183,6 +186,7 @@ from agent_hub.errors import HubError, busy
 from agent_hub.images.states import BUILT, LIVE, LIVE_SQL, PLACED, STARTED
 from agent_hub.launcher import orders
 from agent_hub.launcher.models import ADDRESS_MAX, ADDRESS_PATTERN
+from agent_hub.platformjoin.store import certified_seqs
 from agent_hub.scheduler import diskroom, occupancy
 from agent_hub.scheduler import load as scheduler_load
 from agent_hub.stream import presence
@@ -330,6 +334,14 @@ _CHECKED = "UPDATE hub.vm_image_build SET checked_at = %s WHERE id = %s"
 _CLAIM = "SELECT 1 FROM hub.vm_image_build WHERE id = %s AND state = %s AND placements = %s FOR UPDATE SKIP LOCKED"
 """A pass's claim of one build it changes, at its end: the row only while no report holds it and it is still the row
 the pass read (state and placements; every change of a build changes one of them or ends it)."""
+_CHECK_LIVE = (
+    "WITH free AS (SELECT b.id FROM unnest(%s::uuid[], %s::text[], %s::int[]) r(id, state, placements)"
+    " JOIN hub.vm_image_build b ON b.id = r.id AND b.state = r.state AND b.placements = r.placements"
+    " FOR UPDATE OF b SKIP LOCKED)"
+    " UPDATE hub.vm_image_build b SET checked_at = %s FROM free WHERE b.id = free.id RETURNING b.id"
+)
+"""`_CLAIM` and `_CHECKED` of all live builds a pass judged (at most `LIVE_LIMIT`) in one statement (`run_pass`): it
+claims those that are free and still the row the pass read, never waiting, marks them checked and returns their IDs."""
 _TASK = "SELECT id, org_id, wg_id FROM hub.task WHERE id = %s"
 _TASKS = "SELECT id, org_id, wg_id FROM hub.task WHERE id = ANY(%s::uuid[])"
 _CHANNELS = (
@@ -381,6 +393,15 @@ _SERVING = (
 docstring, **Executors**)."""
 _SERVES = "SELECT 1 FROM hub.vm_image_executor WHERE executor_id = %s AND verified_at > %s"
 """One executor's verification within `FRESH_S`, a probe of the primary key (`serves`)."""
+_CANDIDATES = (
+    "SELECT d.id, c.seq, d.certified_seq FROM hub.device d CROSS JOIN LATERAL (SELECT seq FROM hub.central_certificate"
+    " WHERE device_id = d.id ORDER BY seq DESC LIMIT 1) c WHERE d.kind = 'platform' AND d.state = 'active'"
+    " AND d.certified_seq IS NOT NULL AND %s = ANY(d.features) ORDER BY d.id"
+)
+"""The active platform devices that announced a feature, each with the `seq` of its newest central certificate and that
+of its certification (`verify_executors`). It starts from the devices and probes the primary key of
+`hub.central_certificate` once for each, so its cost never grows with the certificates the hub keeps (E-66), unlike
+`agent_hub.central.store.EXECUTORS`, which reads all of them."""
 _VERIFIED = (
     "INSERT INTO hub.vm_image_executor (executor_id, verified_at) SELECT e, %s FROM unnest(%s::uuid[]) e"
     " ON CONFLICT (executor_id) DO UPDATE SET verified_at = excluded.verified_at"
@@ -800,12 +821,18 @@ class Serving:
 
 def verify_executors(connection: Connection, *, root_key: bytes, now: datetime) -> list[UUID]:
     """The job's verification of the executors that keep images (module docstring, **Executors**), in the caller's
-    transaction: the devices named in a valid central certificate by the verified platform log that announced
-    `EXECUTOR_FEATURE` (`agent_hub.central.store.executors`, the one verification of the central area), recorded with
+    transaction: the devices that announced `EXECUTOR_FEATURE` and whose newest central certificate is valid by the
+    verified platform log (`_CANDIDATES` and `agent_hub.platformjoin.store.certified_seqs`, the rule of
+    `agent_hub.central.store.executors`: the certificate is no older than the device's certification), recorded with
     `now` at most `EXECUTORS_MAX` of them (the first by ID; a cut is logged), every other row dropped, and the reported
     unusable channel of every other executor forgotten (`_unusable`); the executors recorded. Only the job calls it: a
     request reads the record (`serving`, `serves`) and verifies nothing itself."""
-    found = central._announced(connection, central.executors(connection, root_key), EXECUTOR_FEATURE)
+    rows = [
+        (cast(UUID, row[0]), int(row[1]), int(row[2]))
+        for row in connection.execute(_CANDIDATES, (EXECUTOR_FEATURE,)).fetchall()
+    ]
+    since = certified_seqs(connection, [(device, certified) for device, _seq, certified in rows], root_key)
+    found = [device for device, seq, _certified in rows if device in since and since[device] <= seq]
     if len(found) > EXECUTORS_MAX:
         LOG.warning("images.executors cut found=%d bound=%d", len(found), EXECUTORS_MAX)
     kept = found[:EXECUTORS_MAX]
@@ -1168,18 +1195,21 @@ def _judged(
     return EXECUTOR_LOST if build.executor_id not in executors else None
 
 
-def run_pass(
-    connection: Connection,
-    *,
-    root_key: bytes,
-    now: datetime,
-    online_seconds: int,
-    launcher: bool,
-) -> Pass | None:
+def _check_live(connection: Connection, builds: list[Build], now: datetime) -> set[UUID]:
+    """Claim the live builds a pass judged and mark them checked in one statement (`_CHECK_LIVE`); the IDs of those
+    claimed: the others are held by a report or are no longer the row the pass read."""
+    if not builds:
+        return set()
+    ids, found = [build.id for build in builds], [build.state for build in builds]
+    values = (ids, found, [build.placements for build in builds], now)
+    return {cast(UUID, row[0]) for row in connection.execute(_CHECK_LIVE, values).fetchall()}
+
+
+def run_pass(connection: Connection, *, root_key: bytes, now: datetime, online_seconds: int) -> Pass | None:
     """The first transaction of a pass of the job (module docstring, **The job**, point 1) in the caller's
     transaction; None while another pass runs. It first verifies the executors that keep images (`verify_executors`),
-    then judges the live builds by them. `launcher`: the switch `vm_launcher` is on, so retired images are deleted by
-    the launcher's orders too. The placement is `place_pass`, one transaction per build after this one."""
+    then judges the live builds by them. The launcher's deletes are `delete_pass` and the placement is `place_pass`,
+    each in transactions of its own after this one."""
     if not lock(connection):
         return None
     done = Pass()
@@ -1207,19 +1237,24 @@ def run_pass(
         for build in live
     ]
     done.retired = sum(_retire(connection, kind, now) for kind in KINDS if _kind_lock(connection, PUBLISH_LOCK, kind))
-    if launcher:
-        done.deletes = _deletes(connection, now)
-    for build, reason in judged:  # the claims and writes last (module docstring, **The job**)
-        if not _claim(connection, build):
-            continue  # a report holds the build or changed it: the next pass judges it again
-        connection.execute(_CHECKED, (now, build.id))
+    claimed = _check_live(connection, live, now)  # the claims and writes last (module docstring, **The job**)
+    for build, reason in judged:
+        if reason is None or build.id not in claimed:
+            continue  # nothing to change, or a report holds the build or changed it: the next pass judges it again
         if reason == NO_TASK:
             _write(connection, build, state=FAILED, reason=NO_TASK, ended_at=now)
-            done.lost += 1
-        elif reason is not None:
+        else:
             _again(connection, build, reason, now)
-            done.lost += 1
+        done.lost += 1
     return done
+
+
+def delete_pass(connection: Connection, *, now: datetime) -> int | None:
+    """The second transaction of a pass of the job while the switch `vm_launcher` is on (module docstring, **The job**,
+    point 2): the launcher's deletes of retired images (`_deletes`); the number queued, None while another pass runs. A
+    transaction of its own, so neither the live builds' claims nor the kinds' locks of `run_pass` are held through the
+    orders it queues, nor the audit lock those orders take through the work of `run_pass`."""
+    return _deletes(connection, now) if lock(connection) else None
 
 
 @dataclass
@@ -1360,7 +1395,7 @@ def _place(
 
 
 def place_pass(connection: Connection, *, now: datetime, online_seconds: int, tried: set[UUID]) -> int | None:
-    """One step of the placement of a pass (module docstring, **The job**, point 2), in a transaction of its own: the
+    """One step of the placement of a pass (module docstring, **The job**, point 3), in a transaction of its own: the
     waiting build tried longest ago that is not in `tried` to a device with room and an executor while fewer than
     `LISTED_BUILDS` builds live; the number placed (0 or 1), None while another pass runs. The build it read
     joins `tried`, so the caller's next step takes the one behind it (`agent_hub.images.jobs.place`, at most
