@@ -165,11 +165,11 @@ def test_an_answer_sent_to_every_reader_still_reaches_the_asking_session(ops: Op
     assert len(_pinged(ops, session)) == 1
 
 
-@pytest.mark.parametrize("who", ["none", "self", "stranger", "device"])
+@pytest.mark.parametrize("who", ["none", "stranger", "device"])
 def test_requests_the_hub_refuses(ops: Ops, who: str) -> None:
     scene = ops.scene
     _task, session = ops.session()
-    person = {"none": None, "self": scene.writer.id, "stranger": scene.stranger.id, "device": ops.device.id}[who]
+    person = {"none": None, "stranger": scene.stranger.id, "device": ops.device.id}[who]
     body, task, answer = _ask(ops, session, person)
     assert answer == {"state": "rejected", "error_code": "params_invalid"}
     assert ops.desk.rows("SELECT count(*) FROM hub.task WHERE id = %s", task) == [(0,)]
@@ -178,8 +178,8 @@ def test_requests_the_hub_refuses(ops: Ops, who: str) -> None:
 
 def test_the_asker_is_the_task_owner_whoever_instructs(ops: Ops) -> None:
     """KONZEPT E-72, ADR-636: the session asks as the agent of its task, so the captured task belongs to the task
-    owner even when another member gave the instruction (`triggered_by`; for a typed turn only a guess); that member
-    may be the person asked, the owner may not."""
+    owner even when another member gave the instruction (`triggered_by`; for a typed turn only a guess); both that
+    member and the owner may be the person the step waits for (ADR-2911)."""
     scene = ops.scene
     _task, session = ops.session()
     body, task = _body(ops, session, scene.admin.id)
@@ -189,10 +189,38 @@ def test_the_asker_is_the_task_owner_whoever_instructs(ops: Ops) -> None:
     assert ops.desk.rows("SELECT owner_id::text, assignee_id::text FROM hub.task WHERE id = %s", task) == [
         (scene.writer.id, scene.admin.id)
     ]
-    refused, other = _body(ops, session, scene.writer.id)  # the owner asks the owner: refused
-    refused["triggered_by"] = scene.admin.id
-    assert ops.register(refused).json() == {"state": "rejected", "error_code": "params_invalid"}
-    assert ops.desk.rows("SELECT count(*) FROM hub.task WHERE id = %s", other) == [(0,)]
+    own, other = _body(ops, session, scene.writer.id)
+    own["triggered_by"] = scene.admin.id
+    assert ops.register(own).json() == {"state": "accepted", "request_task_id": other}
+    assert ops.desk.rows("SELECT owner_id::text, assignee_id::text FROM hub.task WHERE id = %s", other) == [
+        (scene.writer.id, scene.writer.id)
+    ]
+
+
+def test_a_step_of_the_task_owner_reaches_them_and_waits_until_it_is_closed(ops: Ops, bound: None) -> None:
+    """ADR-2911: what only the task owner can do is a task that waits for them - told at once, listed among their open
+    steps, also after they began it, and gone only when it is closed."""
+    owner = ops.scene.writer
+    _asking, session = ops.session()
+    _sent, task, answer = _ask(ops, session, owner.id, urgency="urgent")
+    assert answer == {"state": "accepted", "request_task_id": task}
+    signals.wait()
+    assert [note["task_id"] for note in _notes(owner, "task.attention")] == [task]
+
+    def steps() -> list[tuple[str, str]]:
+        rows = owner.browser.get("/v1/me/open-steps").json()["items"]
+        return [(row["task"]["task_id"], row["attention"]["reason"]) for row in rows]
+
+    assert steps() == [(task, "assigned")]
+    begun = owner.browser.put(f"/v1/tasks/{task}/fields", json={"status": "inProgress"})
+    assert begun.status_code == 200, begun.text
+    assert steps() == [(task, "assigned")]
+    done = owner.browser.put(f"/v1/tasks/{task}/fields", json={"status": "completed"})
+    assert done.status_code == 200, done.text
+    assert steps() == []
+    # the asking session hears of it
+    signals.wait()
+    assert _pinged(ops, session) == [("whiteboard.entry", "task", task)]
 
 
 def test_a_member_without_access_to_the_workgroup_is_refused(ops: Ops) -> None:
@@ -258,7 +286,7 @@ def test_the_task_id_of_a_refused_request_stays_in_the_sessions_workgroup(ops: O
     session's workgroup only, never one of another workgroup (`header_invalid`, nothing created)."""
     scene = ops.scene
     _task, session = ops.session()
-    _sent, task, answer = _ask(ops, session, scene.writer.id)
+    _sent, task, answer = _ask(ops, session, scene.stranger.id)
     assert answer == {"state": "rejected", "error_code": "params_invalid"}
     default = scene.draft.default_wg
     elsewhere = scene.wg_event(scene.admin, "task.meta", task=task, scope_id=default, wg=default)

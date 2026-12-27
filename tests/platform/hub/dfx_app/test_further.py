@@ -279,11 +279,12 @@ def test_an_installation_that_ends_while_a_client_is_made_grants_nothing(
     assert len(world.gifts.mints()) == minted
 
 
+@pytest.mark.parametrize("ends_by", ["withdrawn", "removed"])
 def test_an_installation_another_check_ends_meanwhile_has_its_definite_result(
-    world: World, key: rsa.RSAPrivateKey
+    world: World, key: rsa.RSAPrivateKey, ends_by: str
 ) -> None:
-    """The job and a scope check at once: the first installation passes here and is withdrawn there, while GitHub is
-    asked for the second one."""
+    """The job and a scope check at once: the first installation passes here and ends there, by the organization's list
+    or by GitHub's answer to the same list, while GitHub is asked for the second one."""
     world.named = (GIFTS, THIRD)
     made = _provider(world, key)
     made.verify()
@@ -291,7 +292,10 @@ def test_an_installation_another_check_ends_meanwhile_has_its_definite_result(
 
     def ended_meanwhile(request: httpx.Request) -> httpx.Response:
         world.third.handler = answer  # type: ignore[method-assign]
-        world.named = (THIRD,)
+        if ends_by == "withdrawn":
+            world.named = (THIRD,)
+        else:
+            world.gifts.installation_status = 404
         made.verify_further()
         return answer(request)
 
@@ -329,11 +333,117 @@ def test_an_older_check_never_brings_back_what_a_newer_one_ended(
         return answer(request)
 
     world.gifts.handler = ended_meanwhile  # type: ignore[method-assign]
-    assert made.verify_further() == {7373: "further_ended"}
+    own = frozenset(repo.lower() for repo in REPOS)
+    if ends_by == "removed":  # two answers of GitHub contradict each other: it is asked again soon
+        assert made.verify_further() == {7373: "further_overtaken"}
+        assert _code(made) == "repo_outside_account"
+        assert made.further_pending()
+        assert made.installed_repositories() == own | {"gift-org/shop", "gift-org/shop-api"}
+    else:
+        assert made.verify_further() == {7373: "further_ended"}
+        assert _code(made) == "repo_outside_account"
+        assert not made.further_pending()
+        assert made.installed_repositories() == own
     assert not made.further_pending()
-    assert _code(made) == "repo_outside_account"
-    assert made.installed_repositories() == frozenset(repo.lower() for repo in REPOS)
     _own_works(world, made)
+
+
+@pytest.mark.parametrize("refused_by", ["github", "older_list"])
+def test_a_late_refusal_never_ends_what_a_newer_check_confirmed(
+    world: World, key: rsa.RSAPrivateKey, refused_by: str
+) -> None:
+    """GitHub is still asked for an installation here while another check confirms it there: the refusal comes too
+    late."""
+    made = _provider(world, key)
+    made.verify()
+    answer = world.gifts.handler
+    if refused_by == "older_list":
+        world.named = (Binding(GIFTS.installation_id, 9999),)  # a wrong account the organization corrects meanwhile
+
+    def confirmed_meanwhile(request: httpx.Request) -> httpx.Response:
+        world.gifts.handler = answer  # type: ignore[method-assign]
+        world.named = (GIFTS,)
+        assert isinstance(made.verify_further()[7373], Further)
+        if refused_by == "github":
+            return httpx.Response(404, json={"message": "Not Found"})
+        return answer(request)
+
+    world.gifts.handler = confirmed_meanwhile  # type: ignore[method-assign]
+    late = "further_overtaken" if refused_by == "github" else "further_mismatch"
+    assert made.verify_further() == {7373: late}
+    made.role("reader").client("pulls.read", GIFT, tenant=TENANT)
+    # two answers of GitHub contradict each other: it is asked again soon; an older list says nothing about this one
+    assert made.further_pending() == (refused_by == "github")
+    installed = made.installed_repositories()
+    assert installed is not None
+    assert GIFT in installed
+    assert not made.further_pending()
+
+
+def test_an_answer_from_before_a_withdrawal_never_counts_after_the_name_is_back(
+    world: World, key: rsa.RSAPrivateKey
+) -> None:
+    """The organization takes a name off that no check verified yet and names it again, and GitHub does not answer the
+    check of the new name: the good answer of the check before the withdrawal comes too late."""
+    made = _provider(world, key)
+    made.verify()
+    answer = world.gifts.handler
+
+    def named_again_meanwhile(request: httpx.Request) -> httpx.Response:
+        world.gifts.handler = answer  # type: ignore[method-assign]
+        world.named = ()
+        assert made.verify_further() == {}
+        world.named = (GIFTS,)
+        world.failing.append("gifts")
+        assert made.verify_further() == {7373: "unreachable"}
+        world.failing.clear()
+        return answer(request)
+
+    world.gifts.handler = named_again_meanwhile  # type: ignore[method-assign]
+    assert made.verify_further() == {7373: "further_overtaken"}
+    assert _code(made) == "repo_outside_account"
+    assert made.further_pending()
+    installed = made.installed_repositories()
+    assert installed is not None
+    assert GIFT in installed
+    assert not made.further_pending()
+
+
+def test_an_earlier_refusal_neither_drops_nor_decides_for_a_check_still_running(
+    world: World, key: rsa.RSAPrivateKey
+) -> None:
+    """The earlier check is refused while the later one still asks: until that one ends, the reach says that the
+    installation may be missing, and its good answer counts."""
+    made = _verified(world, key)
+    answer = world.gifts.handler
+    asked, released = threading.Event(), threading.Event()
+    calls: list[httpx.Request] = []
+    pending: list[bool] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        if len(calls) == 1:
+            asked.set()
+            assert released.wait(30)
+            return httpx.Response(404, json={"message": "Not Found"})
+        if len(calls) == 2:
+            released.set()
+            assert earlier.result(timeout=30) == {7373: "further_installation_missing"}
+            pending.append(made.further_pending())
+        return answer(request)
+
+    world.gifts.handler = handler  # type: ignore[method-assign]
+    with ThreadPoolExecutor(max_workers=1) as threads:
+        earlier = threads.submit(made.verify_further)
+        try:
+            assert asked.wait(30)
+            later = made.verify_further()
+        finally:
+            released.set()
+    assert isinstance(later[7373], Further)
+    assert pending == [True]
+    assert not made.further_pending()
+    assert _rest(_reader(world, made), GIFT).data == {}
 
 
 def test_the_list_read_last_is_the_list_in_force(world: World, key: rsa.RSAPrivateKey) -> None:
