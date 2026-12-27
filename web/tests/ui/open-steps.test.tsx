@@ -88,6 +88,13 @@ describe('the open steps on the start page', () => {
     expect(screen.queryByTestId('home.steps.show-all')).toBeNull();
   });
 
+  it.each([9, 10])('has the way to all with %i steps, although fewer than the usual ten are shown', async (total) => {
+    const t = await world((w) => ({ items: steps(w, 8), next_before: 'c', total }));
+    home(t);
+    expect(await screen.findByTestId('home.steps.show-all')).toHaveTextContent(`Show all ${total}`);
+    expect(screen.getAllByTestId('home.steps.list.item')).toHaveLength(8);
+  });
+
   it('shows the urgency and a step of another organization with the way into that one', async () => {
     const t = await world((w) => ({
       items: [step(w, 1, { org_id: OTHER, urgency: 'urgent' })],
@@ -207,6 +214,30 @@ describe('every open step on the sub-page of the situations', () => {
     expect(reads()).toEqual([null, '2', '3']);
     act(() => putPage(t.store, [notification('n1', { kind: 'task.attention' })], null));
     await waitFor(() => expect(reads()).toEqual([null, '2', '3', null, '2', '3']));
+  });
+
+  it('keeps the news of a reload that still runs when the next page is asked for', async () => {
+    let held: Promise<void> | null = null;
+    let release: () => void = () => undefined;
+    let first = 1;
+    const t = await world(async (w, before) => {
+      const page = before === null ? first : 9;
+      const next = before === null ? 'c' : null;
+      if (held !== null) await held;
+      return { items: [step(w, page)], next_before: next, total: 2 };
+    });
+    full(t);
+    const end = await screen.findByTestId('home.steps.page.rows.older');
+    held = new Promise((resolve) => (release = resolve));
+    first = 2;
+    act(() => putPage(t.store, [notification('n1', { kind: 'task.attention' })], null));
+    await waitFor(() => expect(t.client.of(ROUTE)).toHaveLength(2));
+    act(() => end.focus());
+    await waitFor(() => expect(t.client.of(ROUTE)).toHaveLength(3));
+    held = null;
+    act(() => release());
+    const shown = () => screen.getAllByTestId('home.steps.open').map((link) => link.dataset.task);
+    await waitFor(() => expect(shown()).toEqual([id(2), id(9)]));
   });
 
   it('searches the titles of the loaded steps and orders them by title, unreadable ones last', async () => {

@@ -61,13 +61,14 @@ export interface StepsRead {
 }
 
 /** The first page of `limit` steps, and the page after the read ones with each `next`; a reload, and `next` after a
- *  failed read, read every page shown so far again. Only the newest read counts. */
+ *  failed read or while a reload is still running, read every page again. Only the newest read counts. */
 export function useOpenSteps(limit: number): StepsRead {
   const { app } = useAppEnv();
   const notices = useStore((state) => attentionNotices(state.notifications.rows), app.store);
   const waiting = useStore((state) => state.attention.across?.total.open_person ?? null, app.store);
-  // the pages asked for, and the number of the newest read: the answer of an older one is dropped
-  const asked = useRef({ pages: 1, read: 0 });
+  // the pages asked for, the number of the newest read (the answer of an older one is dropped), and whether that read
+  // is a reload still running
+  const asked = useRef({ pages: 1, read: 0, reloading: false });
   const [reload, setReload] = useState(0);
   const [read, setRead] = useState<{ readonly found: OpenSteps | null; readonly error: string | null }>({
     found: null,
@@ -75,10 +76,12 @@ export function useOpenSteps(limit: number): StepsRead {
   });
   const [loading, setLoading] = useState(false);
   const again = useCallback(() => setReload((n) => n + 1), []);
-  const take = useCallback((answer: Promise<OpenSteps>) => {
+  const take = useCallback((answer: Promise<OpenSteps>, reloading: boolean) => {
     const own = (asked.current.read += 1);
+    asked.current.reloading = reloading;
     const settle = (change: (last: { readonly found: OpenSteps | null }) => Pick<StepsRead, 'found' | 'error'>) => {
       if (own !== asked.current.read) return;
+      asked.current.reloading = false;
       setRead(change);
       setLoading(false);
     };
@@ -91,12 +94,14 @@ export function useOpenSteps(limit: number): StepsRead {
     setLoading(true);
     if (read.error !== null || read.found === null) return again();
     asked.current.pages += 1;
-    take(loadStepsAfter(app.tasks, read.found, limit));
+    // the page after the shown rows would drop the reload's answer, and with it the news it was started for
+    if (asked.current.reloading) return again();
+    take(loadStepsAfter(app.tasks, read.found, limit), false);
   }, [app, limit, read, again, take]);
   useLiveReload(app.store, again);
   useEffect(() => {
     const newest = asked.current;
-    take(loadOpenSteps(app.tasks, newest.pages, limit));
+    take(loadOpenSteps(app.tasks, newest.pages, limit), true);
     return () => {
       newest.read += 1;
     };
@@ -153,7 +158,12 @@ export function OpenStepList({ org }: { readonly org: string }) {
       </h2>
       {read.error !== null && <ReadState {...statusOf(read)} />}
       {found !== null && steps.length > 0 && (
-        <Overview testId="home.steps" total={found.total} allTo={`/o/${encodeURIComponent(org)}/situation?show=steps`}>
+        <Overview
+          testId="home.steps"
+          total={found.total}
+          limit={HOME_STEPS}
+          allTo={`/o/${encodeURIComponent(org)}/situation?show=steps`}
+        >
           <OverviewList
             items={steps}
             getKey={stepKey}
