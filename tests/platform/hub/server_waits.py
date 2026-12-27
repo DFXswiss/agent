@@ -14,11 +14,12 @@ For a slow statement `Sampler.waits` reads what lay between its start and its en
 
 - `cause=` the largest part of the statement's time, and every wait event with its milliseconds. `disk`: its process, or
   the one it waited behind, was in a read, write or sync of a file. The server does not name the holder of a lock of its
-  own (`LWLock`): any process in such a wait counts as that one, marked with `~`, and the stall times beside it show
-  whether that holds. `lock`: it waited for a lock and none of that was seen. `cpu`: it was at work and waited for
-  nothing, so it ran or waited for a CPU, which `cpu_some` and `steal` tell apart. `client`: the server had nothing to
-  do for it, so the time was spent in the test's process. `sleep`: a sleep on purpose. `unsampled`: no sample was
-  taken, because the machine or the test's process stood still;
+  own (`LWLock`): while it waits for one and any other process is in such a wait, the cause is `lock~disk`, and the
+  stall times beside it show whether the disk was behind it. `lock`: it waited for a lock and none of that was seen.
+  `cpu`: it was at work and waited for nothing, so it ran or waited for a CPU, which `cpu_some` and `steal` tell apart.
+  `client`: the server had nothing to do for it, so the time was spent in the test's process. `sleep`: a sleep on
+  purpose. `unsampled`: no sample was taken, because the machine or the test's process stood still, or the sampler
+  failed: then the line names its last failure;
 - `wal`: what the whole server wrote into its log in that time and the syncs it counted until a second after the end (a
   process adds its counters at most once per second). A long sync of a few kB is the disk's, not the statement's;
 - `stalls` and `disk`: the same span as the machine saw it, below the server.
@@ -27,6 +28,14 @@ A wait event is a sample: a wait shorter than a beat can be missed, and a part i
 nothing and exempts nothing: the statement fails its test whatever the line says, and a server the sampler cannot reach
 reads as `unsampled`. It reads the functions below the server's statistics views, so a lock a test takes on such a view
 does not hold it.
+
+No test sees the sampler. Many replace `execute` of psycopg's connection or cursor for the whole process and count the
+statements, so it calls the methods psycopg had when this module was imported. One counts the open files of the process,
+so the files of the machine are opened once and stay open (`Proc`).
+
+`ServerWatch` (`tests/platform/hub/monitoring/server_watch.py`) records one test's statements over 50 ms with every
+process of the server, for whoever looks into that test. This one runs beside every test, so it reads only the processes
+at work, and its result is one line of the failure.
 """
 
 from __future__ import annotations
@@ -45,6 +54,11 @@ import psycopg
 
 from tests.platform.hub.io_figures import TEST_POSTGRES
 
+_CONNECT = psycopg.Connection.connect
+_CURSOR = psycopg.Connection.cursor
+_EXECUTE = psycopg.Cursor.execute
+_FETCHONE = psycopg.Cursor.fetchone
+"""psycopg's own methods, whatever a test puts in their place (module docstring)."""
 BEAT_SECONDS = 0.02
 GAP_SECONDS = 3 * BEAT_SECONDS
 """A sample speaks for at most this much time before it; more between two samples is `unsampled`."""
@@ -55,18 +69,19 @@ LATE_SECONDS = 1.0
 RETRY_SECONDS = 1.0
 CAUSES = {"IO": "disk", "Lock": "lock", "LWLock": "lock", "Client": "client", "Timeout": "sleep"}
 """The cause a kind of wait event stands for; any other kind stands for itself."""
-PROC = Path("/proc")
 SECTOR_KB = 0.5
 LOOK = (
     "SELECT pg_catalog.pg_wal_lsn_diff(pg_catalog.pg_current_wal_insert_lsn(), '0/0')::bigint,"
-    " w.wal_sync, w.wal_sync_time, coalesce((SELECT pg_catalog.json_agg(pg_catalog.json_build_array("
+    " w.wal_sync, CASE WHEN pg_catalog.current_setting('track_wal_io_timing')::bool THEN w.wal_sync_time END,"
+    " coalesce((SELECT pg_catalog.json_agg(pg_catalog.json_build_array("
     "a.pid, a.wait_event_type || '/' || a.wait_event,"
     " CASE WHEN a.wait_event_type = 'Lock' THEN pg_catalog.pg_blocking_pids(a.pid) END))"
     " FROM pg_catalog.pg_stat_get_activity(NULL) a WHERE a.pid <> pg_catalog.pg_backend_pid()"
     " AND a.state IS DISTINCT FROM 'idle' AND a.wait_event_type IS DISTINCT FROM 'Activity'), '[]'::json)"
     " FROM pg_catalog.pg_stat_get_wal() w"
 )
-"""One look at the server: the WAL position in bytes, the counted WAL syncs with their ms, and each process at work."""
+"""One look at the server: the WAL position in bytes, the counted WAL syncs with their ms (NULL where the server
+does not time them), and each process at work."""
 
 
 class Disk(NamedTuple):
@@ -104,36 +119,60 @@ class Sample(NamedTuple):
 
 
 class Syncs(NamedTuple):
-    """The WAL syncs the server had counted at `at`, and their ms."""
+    """The WAL syncs the server had counted at `at`, and their ms (None: the server does not time them)."""
 
     at: float
     number: int
-    ms: float
+    ms: float | None
 
 
-def _total(path: Path, kind: str) -> float | None:
+class Proc:
+    """The files of the machine the sampler reads, opened once; one that cannot be opened or read is empty."""
+
+    NAMES = ("pressure/io", "pressure/cpu", "stat", "diskstats")
+
+    def __init__(self, root: Path = Path("/proc")) -> None:
+        self._files: dict[str, int] = {}
+        for name in self.NAMES:
+            with contextlib.suppress(OSError):
+                self._files[name] = os.open(root / name, os.O_RDONLY | os.O_CLOEXEC)
+
+    def lines(self, name: str) -> list[str]:
+        """The lines of the file now, read from its start without a shared position: two threads may read at once."""
+        found = b""
+        with contextlib.suppress(OSError, KeyError):
+            while part := os.pread(self._files[name], 65_536, len(found)):
+                found += part
+        return found.decode("ascii", "replace").splitlines()
+
+    def close(self) -> None:
+        while self._files:
+            os.close(self._files.popitem()[1])
+
+
+def _total(lines: Iterable[str], kind: str) -> float | None:
     """The ms of the running total of the line `kind` of a pressure file."""
-    with contextlib.suppress(OSError, ValueError):
-        for line in path.read_text(encoding="ascii").splitlines():
+    with contextlib.suppress(ValueError):
+        for line in lines:
             fields = line.split()
             if fields and fields[0] == kind and fields[-1].startswith("total="):
                 return int(fields[-1].removeprefix("total=")) / 1000
     return None
 
 
-def _steal(path: Path) -> float | None:
+def _steal(lines: list[str]) -> float | None:
     """The ms the host took the CPUs of this machine away, all of them together."""
-    with contextlib.suppress(OSError, ValueError, IndexError), path.open(encoding="ascii") as file:
-        return int(file.readline().split()[8]) * 1000 / os.sysconf("SC_CLK_TCK")
+    with contextlib.suppress(ValueError, IndexError):
+        return int(lines[0].split()[8]) * 1000 / os.sysconf("SC_CLK_TCK")
     return None
 
 
-def _disks(path: Path) -> dict[str, Disk]:
+def _disks(lines: Iterable[str]) -> dict[str, Disk]:
     """The disks of the machine; a partition, a loop or memory device and a mapped one, whose requests its disk counts
     as well, is none."""
     found: dict[str, Disk] = {}
-    with contextlib.suppress(OSError, ValueError, IndexError):
-        for line in path.read_text(encoding="ascii").splitlines():
+    with contextlib.suppress(ValueError, IndexError):
+        for line in lines:
             field = line.split()
             name = field[2]
             if name.startswith(("loop", "ram", "zram", "dm-", "sr", "md")) or any(
@@ -151,15 +190,16 @@ def _disks(path: Path) -> dict[str, Disk]:
     return found
 
 
-def machine(root: Path = PROC) -> Machine:
+def machine(proc: Proc) -> Machine:
     """The machine now; what cannot be read is left out."""
+    io = proc.lines("pressure/io")
     stalls = {
-        "io_some": _total(root / "pressure" / "io", "some"),
-        "io_full": _total(root / "pressure" / "io", "full"),
-        "cpu_some": _total(root / "pressure" / "cpu", "some"),
-        "steal": _steal(root / "stat"),
+        "io_some": _total(io, "some"),
+        "io_full": _total(io, "full"),
+        "cpu_some": _total(proc.lines("pressure/cpu"), "some"),
+        "steal": _steal(proc.lines("stat")),
     }
-    return Machine({name: ms for name, ms in stalls.items() if ms is not None}, _disks(root / "diskstats"))
+    return Machine({name: ms for name, ms in stalls.items() if ms is not None}, _disks(proc.lines("diskstats")))
 
 
 def cause_of(processes: Mapping[int, Process], pid: int, seen: frozenset[int] = frozenset()) -> tuple[str, str]:
@@ -176,19 +216,19 @@ def cause_of(processes: Mapping[int, Process], pid: int, seen: frozenset[int] = 
     holders = [holder for holder in found.behind if holder not in seen]
     if holders:
         front, cause = cause_of(processes, holders[0], seen | {pid})
-        return f"{found.wait}<{front}", "disk" if cause == "disk" else "lock"
+        return f"{found.wait}<{front}", cause if cause in ("disk", "lock~disk") else "lock"
     return found.wait, CAUSES.get(kind, kind.lower())
 
 
 def _behind_a_light_lock(processes: Mapping[int, Process], wait: str) -> tuple[str, str]:
     """`cause_of` a process that waits for a lock inside the server, whose holder the server does not name. The lock on
-    the write of the log is held by the process that writes it (`<`). For any other one a process that waits for the
-    disk at the same moment is taken as the one in front of it (`~`: seen beside it, not known as the holder)."""
+    the write of the log is held by the process that writes it (`<`). For any other one, a process that waits for the
+    disk at the same moment is only seen beside it and not known as the holder (`~`)."""
     disk = sorted(other.wait for other in processes.values() if other.wait and other.wait.startswith("IO/"))
     log = [other for other in disk if other.startswith("IO/WAL")]
     if wait == "LWLock/WALWrite" and log:
         return f"{wait}<{log[0]}", "disk"
-    return (f"{wait}~{disk[0]}", "disk") if disk else (wait, "lock")
+    return (f"{wait}~{disk[0]}", "lock~disk") if disk else (wait, "lock")
 
 
 def parts(
@@ -261,6 +301,8 @@ class Waits:
             f"cause={cause} {_ms(seconds)} of {_ms(self.ended - self.begun)}"
             f" [{named or 'none seen'}; {count} samples, longest gap {_ms(longest)}]"
         )
+        if "unsampled" in causes and self.sampler.failure:
+            text += f"; the sampler's last failure: {self.sampler.failure}"
         if not self.samples:
             return text
         first, last = self.samples[0], self.samples[-1]
@@ -272,9 +314,12 @@ class Waits:
 
 class Sampler:
     """The connection and the thread of the module docstring, for the life of the test process. A connection that broke
-    is opened again."""
+    is opened again, and so is one whose sample failed for any other reason: the thread ends with the run alone."""
 
     def __init__(self, url: str) -> None:
+        self.proc = Proc()
+        self.failure: str | None = None
+        """The class of the last error that ended a connection."""
         self.samples: deque[Sample] = deque(maxlen=KEPT)
         self.syncs: deque[Syncs] = deque(maxlen=KEPT)
         """One entry per change of the server's count."""
@@ -288,27 +333,31 @@ class Sampler:
     def stop(self) -> None:
         self._stop.set()
         self.thread.join(timeout=5)
+        if not self.thread.is_alive():
+            self.proc.close()
 
     def _run(self) -> None:
         while not self._stop.is_set():
-            with (
-                contextlib.suppress(psycopg.Error, OSError),
-                psycopg.connect(
+            try:
+                with _CONNECT(
                     self._url, autocommit=True, connect_timeout=3, options="-c statement_timeout=2000"
-                ) as connection,
-            ):
-                self.server = (connection.info.host, connection.info.port)
-                while not self._stop.wait(BEAT_SECONDS):
-                    self.look(connection)
+                ) as connection:
+                    self.server = (connection.info.host, connection.info.port)
+                    cursor = _CURSOR(connection)
+                    while not self._stop.wait(BEAT_SECONDS):
+                        self.look(cursor)
+            except Exception as error:  # a thread that died would leave every later line without its cause
+                self.failure = type(error).__name__
             self._stop.wait(RETRY_SECONDS)
 
-    def look(self, connection: psycopg.Connection[Any]) -> None:
+    def look(self, cursor: psycopg.Cursor[Any]) -> None:
         """Take one sample."""
-        row = connection.execute(LOOK).fetchone()
+        _EXECUTE(cursor, LOOK)
+        row = _FETCHONE(cursor)
         assert row is not None
         at, (wal_bytes, number, ms, processes) = perf_counter(), row
         found = {pid: Process(wait, tuple(behind or ())) for pid, wait, behind in processes}
-        self.samples.append(Sample(at, found, wal_bytes, machine()))
+        self.samples.append(Sample(at, found, wal_bytes, machine(self.proc)))
         if not self.syncs or self.syncs[-1].number != number:
             self.syncs.append(Syncs(at, number, ms))
 
@@ -319,7 +368,9 @@ class Sampler:
         until = [entry for entry in counted if entry.at <= ended + LATE_SECONDS][-1:]
         if not before or not until:
             return "syncs=n/a"
-        return f"syncs={until[0].number - before[0].number}/{until[0].ms - before[0].ms:.1f}ms"
+        first, last = before[0], until[0]
+        spent = "n/a" if first.ms is None or last.ms is None else f"{last.ms - first.ms:.1f}ms"
+        return f"syncs={last.number - first.number}/{spent}"
 
     def waits(self, connection: psycopg.Connection[Any], seconds: float, ended: float) -> Waits | None:
         """What the statement of `connection` that took `seconds` until `ended` (`time.perf_counter`) waited for; None
@@ -333,7 +384,7 @@ class Sampler:
         begun = ended - seconds
         kept = [sample for sample in list(self.samples) if sample.at <= ended]
         start = max((index for index, sample in enumerate(kept) if sample.at <= begun), default=0)
-        return Waits(self, pid, begun, ended, tuple(kept[start:]), machine())
+        return Waits(self, pid, begun, ended, tuple(kept[start:]), machine(self.proc))
 
 
 _RUNNING: list[Sampler] = []

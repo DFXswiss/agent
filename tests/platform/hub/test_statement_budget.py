@@ -550,7 +550,7 @@ def test_every_slow_statement_names_what_it_waited_for(
     assert len(lines) >= 2
     for line in lines:
         assert re.search(r"; process gc=\S+ ended=\S+; waits cause=sleep \d+ms of \d+ms \[Timeout/PgSleep=", line), line
-        assert re.search(r"; wal \d+kB syncs=\d+/\d+\.\dms; stalls ", line), line
+        assert re.search(r"; wal \d+kB syncs=\d+/(\d+\.\dms|n/a); stalls ", line), line
         assert " cause=sleep: " in statement_budget.brief(line)
     assert statement_budget.waited(_record("x"), None, 0.0) is None
 

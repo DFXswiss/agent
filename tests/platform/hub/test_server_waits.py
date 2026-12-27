@@ -4,10 +4,13 @@ itself, so the statement guard counts none of them."""
 
 from __future__ import annotations
 
+import os
 import re
 import threading
 import time
+from collections.abc import Callable, Iterator
 from pathlib import Path
+from typing import Any
 
 import psycopg
 import pytest
@@ -15,7 +18,7 @@ import pytest
 from tests.platform.hub import server_waits
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.io_figures import TEST_POSTGRES
-from tests.platform.hub.server_waits import Machine, Process, Sample, Sampler, Syncs, cause_of
+from tests.platform.hub.server_waits import Machine, Proc, Process, Sample, Sampler, Syncs, cause_of
 
 NOTHING = Machine({}, {})
 DISKSTATS = """\
@@ -39,9 +42,17 @@ def test_a_sample_names_the_cause_of_a_wait() -> None:
     assert cause_of({1: Process("LWLock/WALWrite"), **writer}, 1) == ("LWLock/WALWrite<IO/WALSync", "disk")
     assert cause_of({1: Process("LWLock/WALWrite")}, 1) == ("LWLock/WALWrite", "lock")
     # any other lock inside the server: a process that waits for the disk beside it, marked as not known as the holder
-    assert cause_of({1: Process("LWLock/XactBuffer"), **writer}, 1) == ("LWLock/XactBuffer~IO/WALSync", "disk")
+    assert cause_of({1: Process("LWLock/XactBuffer"), **writer}, 1) == (
+        "LWLock/XactBuffer~IO/WALSync",
+        "lock~disk",
+    )
     reader = {7: Process("IO/DataFileRead")}
-    assert cause_of({1: Process("LWLock/WALWrite"), **reader}, 1) == ("LWLock/WALWrite~IO/DataFileRead", "disk")
+    assert cause_of({1: Process("LWLock/WALWrite"), **reader}, 1) == (
+        "LWLock/WALWrite~IO/DataFileRead",
+        "lock~disk",
+    )
+    behind = {1: Process("Lock/tuple", (2,)), 2: Process("LWLock/XactBuffer"), **writer}
+    assert cause_of(behind, 1) == ("Lock/tuple<LWLock/XactBuffer~IO/WALSync", "lock~disk")
     assert cause_of({1: Process("LWLock/XactBuffer"), 7: Process(None)}, 1) == ("LWLock/XactBuffer", "lock")
 
 
@@ -75,10 +86,20 @@ def test_the_parts_of_a_statement_add_up_to_its_time() -> None:
 
 
 @pytest.fixture
-def still(monkeypatch: pytest.MonkeyPatch) -> Sampler:
+def still(monkeypatch: pytest.MonkeyPatch) -> Iterator[Sampler]:
     """A sampler whose thread takes no sample."""
     monkeypatch.setattr(Sampler, "_run", lambda self: None)
-    return Sampler("")
+    sampler = Sampler("")
+    yield sampler
+    sampler.stop()
+
+
+def _machine(root: Path) -> Machine:
+    proc = Proc(root)
+    try:
+        return server_waits.machine(proc)
+    finally:
+        proc.close()
 
 
 def _proc(root: Path, *, io: int, steal: int, **disk: int) -> Machine:
@@ -87,7 +108,7 @@ def _proc(root: Path, *, io: int, steal: int, **disk: int) -> Machine:
     (root / "pressure" / "cpu").write_text("some avg10=0 total=5000\n", "ascii")
     (root / "stat").write_text(f"cpu  1 2 3 4 5 6 7 {steal} 0 0\ncpu0 1 2 3 4 5 6 7 8 0 0\n", "ascii")
     (root / "diskstats").write_text(DISKSTATS.format(**disk), "ascii")
-    return server_waits.machine(root)
+    return _machine(root)
 
 
 def test_the_line_names_the_cause_the_log_and_the_disk(still: Sampler, tmp_path: Path) -> None:
@@ -104,12 +125,32 @@ def test_the_line_names_the_cause_the_log_and_the_disk(still: Sampler, tmp_path:
     )
     unseen = server_waits.Waits(still, 1, 1.0, 1.19, (), after)
     assert unseen.text() == "cause=unsampled 190ms of 190ms [none seen; 0 samples, longest gap 190ms]"
+    still.failure = "ValueError"
+    assert unseen.text().endswith("longest gap 190ms]; the sampler's last failure: ValueError")
+    assert "failure" not in waits.text()  # sampled throughout: an older failure explains nothing
     still.syncs.clear()
     assert still.synced(1.0, 1.1) == "syncs=n/a"
+    still.syncs.extend([Syncs(0.5, 10, None), Syncs(1.05, 12, None)])
+    assert still.synced(1.0, 1.1) == "syncs=2/n/a"  # a server that does not time its syncs
+
+
+def test_the_files_of_the_machine_are_read_anew_and_stay_open(tmp_path: Path) -> None:
+    (tmp_path / "stat").write_text("first\n", "ascii")
+    proc = Proc(tmp_path)
+    before = len(os.listdir("/proc/self/fd")) if os.path.isdir("/proc/self/fd") else None
+    assert proc.lines("stat") == ["first"]
+    long = [f"line {number}" for number in range(20_000)]  # more than one read
+    (tmp_path / "stat").write_text("\n".join(long), "ascii")
+    assert proc.lines("stat") == long
+    assert proc.lines("diskstats") == []
+    if before is not None:
+        assert len(os.listdir("/proc/self/fd")) == before
+    proc.close()
+    assert proc.lines("stat") == []
 
 
 def test_what_cannot_be_read_of_the_machine_is_left_out(tmp_path: Path) -> None:
-    assert server_waits.machine(tmp_path) == NOTHING
+    assert _machine(tmp_path) == NOTHING
     assert server_waits._machine_text(NOTHING, NOTHING) == "stalls n/a"
 
 
@@ -148,6 +189,61 @@ def test_the_sampler_opens_a_broken_connection_again(monkeypatch: pytest.MonkeyP
     finally:
         own.stop()
     assert not own.thread.is_alive()
+
+
+def _sampled(sampler: Sampler, more: int) -> bool:
+    """Whether `sampler` takes `more` new samples within ten seconds."""
+    sampler.samples.clear()
+    deadline = time.monotonic() + 10
+    while len(sampler.samples) < more and time.monotonic() < deadline:
+        time.sleep(0.01)
+    return len(sampler.samples) >= more
+
+
+def _spied(seen: list[int], real: Callable[..., Any]) -> Callable[..., Any]:
+    def spy(*args: Any, **kwargs: Any) -> Any:
+        seen.append(threading.get_ident())
+        return real(*args, **kwargs)
+
+    return spy
+
+
+def test_a_test_that_counts_statements_sees_none_of_the_sampler(
+    monkeypatch: pytest.MonkeyPatch, hub_db: HubDatabase
+) -> None:
+    """Many tests replace these methods for the whole process and compare exact counts."""
+    seen: list[int] = []
+    for owner, name in (
+        (psycopg.Connection, "execute"),
+        (psycopg.Connection, "cursor"),
+        (psycopg.Cursor, "execute"),
+        (psycopg.Cursor, "fetchone"),
+    ):
+        monkeypatch.setattr(owner, name, _spied(seen, getattr(owner, name)))
+    own = Sampler(psycopg.conninfo.make_conninfo(**hub_db.admin_params))
+    try:
+        assert _sampled(own, 5)
+    finally:
+        own.stop()
+    assert own.thread.ident not in seen
+    with hub_db.admin() as admin:
+        admin.execute("SELECT 1").fetchone()
+    assert threading.get_ident() in seen  # the spy sees the statements of others
+
+
+def test_a_sample_that_fails_ends_no_sampler(monkeypatch: pytest.MonkeyPatch, hub_db: HubDatabase) -> None:
+    monkeypatch.setattr(server_waits, "RETRY_SECONDS", 0.05)
+    own = Sampler(psycopg.conninfo.make_conninfo(**hub_db.admin_params))
+    try:
+        with monkeypatch.context() as broken:
+            broken.setattr(server_waits, "_FETCHONE", lambda _cursor: ())
+            deadline = time.monotonic() + 10
+            while own.failure is None and time.monotonic() < deadline:
+                time.sleep(0.01)
+        assert own.failure == "ValueError"
+        assert _sampled(own, 2)
+    finally:
+        own.stop()
 
 
 def test_without_a_test_server_nothing_is_sampled(monkeypatch: pytest.MonkeyPatch, hub_db: HubDatabase) -> None:
