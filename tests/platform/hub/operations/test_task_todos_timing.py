@@ -3,7 +3,7 @@ switch `task_todos`; inventory entry docs/platform/hub-call-inventory/P-PR2291.m
 changes answers within 100 ms, each single request, and so does each of its statements, at a volume beyond
 production's (where the list is new and holds nothing yet).
 
-The calls: `GET /v1/tasks/{task}/todos` (first page and a later page), `GET
+The calls: `GET /v1/tasks/{task}/todos` (first page, a page of 10 and a later page), `GET
 /v1/orgs/{org}/pulls/{owner}/{name}/{number}/todos` (first page and the page after it), a person's `POST
 /v1/tasks/{task}/todos`, `.../{todo}/done`, `.../{todo}/drop` and `.../{todo}/reopen` (#2411; of a done and of a
 dropped to-do) (with the member check and, for done, the pull request and head of the hub's facts, `todos.done_pull`),
@@ -245,6 +245,8 @@ def _person_calls(clock: Clock, writer: SignedClient, todos: str, pull: str, bef
     task's count of open to-dos is the same after each run."""
     first = clock(TASK_LIST, lambda: writer.get(todos))
     assert (first["open_todos"], first["review_runs"]) == (OWN_OPEN, {})
+    few = clock(f"{TASK_LIST}?limit", lambda: writer.get(todos, params={"limit": 10}))
+    assert (len(few["todos"]), few["next_after"], few["total"] >= OWN) == (10, 10, True)
     later = clock(f"{TASK_LIST}?after", lambda: writer.get(todos, params={"after": LATER}))
     # the page's last 40 to-dos came from 40 review records: the run of each, read with the page (#2413)
     assert len(later["todos"]) == 50

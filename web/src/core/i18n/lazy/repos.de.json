@@ -94,7 +94,7 @@
   "open.history.range": "Zeitraum",
   "open.history.loading": "Der Verlauf der offenen Pull Requests wird gelesen…",
   "open.history.failed": "Der Verlauf der offenen Pull Requests konnte nicht gelesen werden: {reason}",
-  "open.history.empty": "Noch kein Stand: Der Hub nimmt alle 30 Minuten einen auf, sobald die Einstellung ein Repository nennt; ein Zeitfenster ohne vollständige Zählung ist eine Lücke.",
+  "open.history.empty": "Noch kein Stand aufgenommen.",
   "open.history.one": "Bisher ein Stand: {count} offen um {at}. Die Linie beginnt mit dem zweiten.",
   "open.history.none-complete": "Keine vollständige Zählung in diesem Zeitraum: Jedes Zeitfenster ist eine Lücke.",
   "open.age.label": "Alter",
@@ -141,6 +141,6 @@
   "open.repo.uncounted": "Der Agent hat keinen aktuellen Stand dieses Repositorys und zeigt darum keinen Pull Request.",
   "open.person": "Verantwortliche Person",
   "open.person.mine": "Meine",
-  "open.person.hint": "Nur die offenen Pull Requests, deren verantwortliche Aufgabe in einer Arbeitsgruppe, die du lesen kannst, dieser Person gehört.",
+  "open.person.hint": "Gezählt wird ein Pull Request, wenn sein verantwortlicher Task der gewählten Person gehört und in einer Workgroup steht, die du lesen kannst.",
   "open.repo.capped": "Nur die neuesten {count} offenen Pull Requests sind geladen; die Reihenfolge gilt für diese."
 }

@@ -1266,6 +1266,7 @@
             "result",
             "question",
             "merge",
+            "pull",
             "assigned",
             "starting",
             "failed",
@@ -1284,6 +1285,7 @@
             "starting",
             "blocked",
             "paused",
+            "pull",
             "none"
           ],
           "description": "contracts/changes/ATTENTION-STATE.md: the words of the \"since\" line of agent_state (done and none name a time, the others a duration)"
@@ -1315,6 +1317,7 @@
                 "decision",
                 "stuck",
                 "paused",
+                "pull",
                 "result",
                 "todo",
                 "working"
@@ -7179,7 +7182,7 @@
       ]
     },
     "attention_summary": {
-      "description": "Body of a successful response to GET /v1/orgs/{org}/attention/summary (03-api.md section 4.6, KOR-39): counts over the readable workgroups; done_since counts done records with since at or after the parameter; open_working, open_waiting and open_no_agent are the overview of the open tasks (every task that is not closed in exactly one of them). closed_since is the closed part of done_since; open_answer, open_person, open_merge, open_decision, open_stuck, open_paused, open_result, open_todo and open_working are the situations of the open tasks (HOT-53; every task that is not closed in exactly one of them); open_total is their sum (HOME-TOTALS).",
+      "description": "Body of a successful response to GET /v1/orgs/{org}/attention/summary (03-api.md section 4.6, KOR-39): counts over the readable workgroups; done_since counts done records with since at or after the parameter; open_working, open_waiting and open_no_agent are the overview of the open tasks (every task that is not closed in exactly one of them). closed_since is the closed part of done_since; open_answer, open_person, open_merge, open_decision, open_stuck, open_paused, open_pull, open_result, open_todo and open_working are the situations of the open tasks (HOT-53; every task that is not closed in exactly one of them); open_total is their sum (HOME-TOTALS).",
       "type": "object",
       "properties": {
         "needs_decision": {
@@ -7223,7 +7226,7 @@
         },
         "open_merge": {
           "$ref": "../common.json#/$defs/count",
-          "description": "open tasks whose own pull request waits for the merge (needs_decision/merge)"
+          "description": "open tasks whose own open pull requests are all finished and lack only the merge by a person (needs_decision/merge)"
         },
         "open_decision": {
           "$ref": "../common.json#/$defs/count",
@@ -7237,6 +7240,10 @@
           "$ref": "../common.json#/$defs/count",
           "description": "open tasks waiting for model quota that continue by themselves (blocked/quota_wait; ADR-1148: blocked/urgency_hold, held while the free subscription quota of their organization is below the threshold of their urgency)"
         },
+        "open_pull": {
+          "$ref": "../common.json#/$defs/count",
+          "description": "open tasks that rest while an open pull request of theirs lacks something else than a person's merge (done/pull_*, contracts/changes/PULL-LACKS.md)"
+        },
         "open_result": {
           "$ref": "../common.json#/$defs/count",
           "description": "open tasks whose agent ended its turn, nothing open, nobody booked them done (done/idle)"
@@ -7247,7 +7254,7 @@
         },
         "open_total": {
           "$ref": "../common.json#/$defs/count",
-          "description": "every open task: the sum of the nine situations (HOME-TOTALS, rule E-58: the hub computes it, clients show it)"
+          "description": "every open task: the sum of the ten situations (HOME-TOTALS, rule E-58: the hub computes it, clients show it)"
         }
       },
       "required": [
@@ -7266,6 +7273,7 @@
         "open_decision",
         "open_stuck",
         "open_paused",
+        "open_pull",
         "open_result",
         "open_todo",
         "open_total"
@@ -7363,6 +7371,9 @@
             "paused": {
               "$ref": "../common.json#/$defs/count"
             },
+            "pull": {
+              "$ref": "../common.json#/$defs/count"
+            },
             "result": {
               "$ref": "../common.json#/$defs/count"
             },
@@ -7380,6 +7391,7 @@
             "decision",
             "stuck",
             "paused",
+            "pull",
             "result",
             "todo",
             "working"
@@ -8027,6 +8039,7 @@
         "not_core",
         "not_read_yet",
         "unread",
+        "not_admin",
         "not_eligible",
         "closed",
         "waits_for",
@@ -12114,7 +12127,7 @@
     },
     "step_confirmation_fields": {
       "type": "object",
-      "description": "ADR-1750 gap G1: the decisive fields of the confirmed request's body, shown to the person before the passkey confirmation (for example allow, confirm, business, task_id, minutes): every top-level field of a JSON object body whose value is a boolean, an integer, null or a UUID, then each field the handler fills in with its default when the body leaves it out (for example minutes and confirm of PUT /v1/vault/items/{id}/vm), at most 16; text and nested values are left out, so no secret is answered, and the request stays bound to the SHA-256 of its exact body",
+      "description": "ADR-1750 gap G1: the decisive fields of the confirmed request's body, shown to the person before the passkey confirmation (for example allow, confirm, business, task_id, minutes): every top-level field of a JSON object body whose value is a boolean, an integer, null or a UUID, then each field the handler fills in with its default when the body leaves it out (for example minutes and confirm of PUT /v1/vault/items/{id}/vm), at most 16; a request of an agent paired to a session that makes an admin of an organization also names makes_admin (true) and, except for an invitation, account (the account's ID); text and other nested values are left out, so no secret is answered, and the request stays bound to the SHA-256 of its exact body",
       "maxProperties": 16,
       "propertyNames": {
         "pattern": "^[a-z][a-z0-9_]{0,63}$"

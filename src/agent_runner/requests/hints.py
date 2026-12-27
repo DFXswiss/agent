@@ -9,8 +9,10 @@ from typing import Any
 
 from agent_runner.reconcile import wire
 from agent_runner.requests.service import service_for
+from agent_runner.sync.hints import at_once
 
 
+@at_once
 async def on_request(context: Any, hint: Mapping[str, object]) -> None:
     service = service_for(context)
     try:

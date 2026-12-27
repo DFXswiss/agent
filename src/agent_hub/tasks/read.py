@@ -14,8 +14,8 @@
   or memory never measured is null and orders last, as -1), and the cursor the figure.
   `overview` (`working`, `waiting`, `no_agent`) keeps the open tasks of one overview of the start page: their
   attention record (`agent_hub.attention.derive.OVERVIEW`, the one rule of the three numbers) belongs to it;
-  `situation` (HOT-53: `answer`, `person`, `merge`, `decision`, `stuck`, `paused`, `result`, `todo`, `working`) the
-  open tasks of one situation (`agent_hub.attention.derive.SITUATIONS`, the start page's tiles); `closed_since` the
+  `situation` (HOT-53: `answer`, `person`, `merge`, `decision`, `stuck`, `paused`, `pull`, `result`, `todo`, `working`)
+  the open tasks of one situation (`agent_hub.attention.derive.SITUATIONS`, the start page's tiles); `closed_since` the
   tasks closed at or after an instant (the route's `done_today`: the tasks `done_today` counts). Every row carries
   its `attention` (the `attention_row` with the state word, the overview, the situation and the next step; null while
   the backfill has not derived one), so a list never guesses a row's state from its filter.
@@ -155,25 +155,28 @@ class TicketFilter:
     work_state: str | None = None
     closed_since: datetime | None = None
 
-    def clauses(self, wg: UUID | None = None) -> tuple[list[str], list[Any]]:
+    def clauses(self, wg: UUID | None = None, org: UUID | None = None) -> tuple[list[str], list[Any]]:
         """The SQL conditions over `hub.task t` and their parameters; `wg` is the listed workgroup, which
-        `closed_since` reads its tasks of (`DONE_SINCE_SQL`; only the list of one workgroup sets it)."""
+        `closed_since` reads its tasks of (`DONE_SINCE_SQL`; only the list of one workgroup sets it), `org` the listed
+        organization, whose attention records alone are then read (`list_org_tasks`; a record carries its task's
+        organization)."""
+        record, of = ("a.task_id = t.id", []) if org is None else ("a.org_id = %s AND a.task_id = t.id", [org])
         clauses: list[str] = []
         params: list[Any] = []
         if self.mine is not None:
             clauses.append(MINE_SQL)
             params.extend([self.mine] * 4)
         if self.overview is not None:
-            clauses.append(OVERVIEW_SQL)
-            params.extend([list(OVERVIEW[self.overview]), DONE, CLOSED])
+            clauses.append(OVERVIEW_SQL.replace("a.task_id = t.id", record))
+            params.extend([*of, list(OVERVIEW[self.overview]), DONE, CLOSED])
         if self.situation is not None:
             condition, values = situation_clause(self.situation)
-            clauses.append(f"EXISTS (SELECT 1 FROM hub.task_attention a WHERE a.task_id = t.id AND {condition})")
-            params.extend(values)
+            clauses.append(f"EXISTS (SELECT 1 FROM hub.task_attention a WHERE {record} AND {condition})")
+            params.extend([*of, *values])
         if self.work_state is not None:
             condition, values = work_state_clause(self.work_state)
-            clauses.append(f"EXISTS (SELECT 1 FROM hub.task_attention a WHERE a.task_id = t.id AND {condition})")
-            params.extend(values)
+            clauses.append(f"EXISTS (SELECT 1 FROM hub.task_attention a WHERE {record} AND {condition})")
+            params.extend([*of, *values])
         if self.closed_since is not None:
             clauses.append(DONE_SINCE_SQL)
             params.extend([wg, DONE, CLOSED, self.closed_since])
@@ -370,7 +373,7 @@ def list_org_tasks(
     if state is not None:
         clauses.append("t.state = %s")
         params.append(state)
-    more, values = replace(ticket, closed_since=None).clauses()
+    more, values = replace(ticket, closed_since=None).clauses(org=org)
     clauses += more
     params += values
     if ticket.closed_since is not None:

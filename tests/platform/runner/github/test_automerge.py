@@ -1607,6 +1607,7 @@ def test_every_reason_the_hub_tells_has_a_text() -> None:
     """The texts cover the reasons of the hub's `agent_hub.automerge.store.TOLD`, pinned here (the device does not
     import the hub)."""
     told = {
+        "not_admin",
         "guard",
         "checks",
         "migrations",

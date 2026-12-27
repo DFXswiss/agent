@@ -38,7 +38,7 @@ never written, logged or passed on):
   waits, so a mint for one repository never holds up another.
 - every token of one key keeps its answers under that key (`Grant.cache_key`, `quota.installation_key`; ADR-809
   section 1): the token renewed after an hour, or minted again after a `401`, finds what the one before kept without
-  a request (objects named by their SHA, fresh answers, kept archives); its first conditional read is counted, because
+  a request (objects named by their SHA, fresh answers); its first conditional read is counted, because
   GitHub's `ETag` follows the token.
 
 **Read token** (ADR-1052 section 1; `AppTokens.reader`, `READER_TYPE`): every client of an App for a repository reads
@@ -83,6 +83,7 @@ installation.
 from __future__ import annotations
 
 import asyncio
+import functools
 import re
 from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
@@ -652,9 +653,23 @@ def tokens_for(settings: Any) -> AppTokens:
     return built
 
 
+JWT_KEEP_S = 240
+"""How long a signed App JWT is used again (`jwt_of`): it is then still valid for at least 300 s (`JWT_AHEAD_S`)."""
+
+
+@functools.lru_cache(maxsize=32)
+def _kept_jwt(issuer: str, private_key: str, period: int) -> str:
+    """The App JWT signed for the start of a period of `JWT_KEEP_S`; a failure is not kept."""
+    return app_jwt(issuer, private_key.encode("ascii"), period * JWT_KEEP_S)
+
+
 def jwt_of(app: App, now: float) -> str:
-    """The App JWT of a record; `AppKeyInvalid` when its key is not an RSA key in PEM."""
+    """The App JWT of a record; `AppKeyInvalid` when its key is not an RSA key in PEM.
+
+    One JWT per key and period of `JWT_KEEP_S`: reading the key and signing take tens of milliseconds on the event
+    loop, and every client of an App needs a JWT although its installation token is kept (`AppTokens`). On 2026-12-26
+    the signatures took 6.8 % of the loop of a runner with 128 sessions."""
     try:
-        return app_jwt(app.issuer, app.private_key.encode("ascii"), now)
+        return _kept_jwt(app.issuer, app.private_key, int(now // JWT_KEEP_S))
     except (ValueError, TypeError, UnicodeEncodeError):
         raise AppKeyInvalid from None

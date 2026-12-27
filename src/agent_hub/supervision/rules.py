@@ -53,6 +53,8 @@ from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
 
+from agent_hub.attention.derive import PULL_LACKS
+
 GRACE = timedelta(seconds=120)
 """How long the hub waits after a turn ended before it decides: the review comment a session posts at the end of its
 turn reaches the hub's state of the pull requests within the reader's interval of 60 seconds (ADR-1137)."""
@@ -65,7 +67,14 @@ MAX_WAKES = 2
 """The wakes of one task under one input of a person: a third case under the same input is shown to people."""
 TURN_ENDED = ("idle", "suspended")
 """The states of the newest main session in which its turn has ended."""
-QUIET = frozenset({("needs_decision", "merge"), ("done", "idle"), ("blocked", "pulls_unfinished")})
+QUIET = frozenset(
+    {
+        ("needs_decision", "merge"),
+        ("done", "idle"),
+        *(("done", reason) for reason in PULL_LACKS),
+        ("blocked", "pulls_unfinished"),
+    }
+)
 """The attention records under which the hub supervises: the task shows nothing else a person or the platform does."""
 REVIEWED = "no_defect"
 WOKEN, DELIVERED, ESCALATED, CLEARED = "woken", "delivered", "escalated", "cleared"

@@ -56,7 +56,7 @@ def test_the_disk_strain(figures: dict[str, int], strained: bool) -> None:
     assert (STRAIN_DISK in Capacity.of({**ROOM, **figures}).strain()) is strained
 
 
-def test_a_disk_strain_ranks_with_a_memory_strain() -> None:
+def test_a_disk_strain_ranks_behind_a_memory_strain() -> None:
     assert strain_key(Capacity.of(FULL_DISK)) == (0, 1, 0)
     assert strain_key(Capacity.of(ROOM)) == NOT_STRAINED
     assert STRAIN_MEMORY != STRAIN_DISK

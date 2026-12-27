@@ -7,6 +7,7 @@
 import { describe, expect, it } from 'vitest';
 import { b64uDecode } from '../../../src/core/encoding/b64u';
 import { fromUtf8 } from '../../../src/core/encoding/bytes';
+import { uuid7 } from '../../../src/core/encoding/ids';
 import { parseJson } from '../../../src/core/encoding/json';
 import { openCredential } from '../../../src/core/crypto/credential';
 import { openRequest } from '../../../src/core/crypto/request';
@@ -118,6 +119,60 @@ describe("an organization's subscriptions in an admin's browser", () => {
     await expect(loadOrgSubscriptions(t.context, t.org)).rejects.toMatchObject({ code: 'unavailable' });
     t.client.on(`GET /v1/orgs/${t.org}/subscriptions`, () => null);
     await expect(loadOrgSubscriptions(t.context, t.org)).rejects.toMatchObject({ code: 'unavailable' });
+  });
+
+  it('counts the signature checks the hub has not made yet, none from an older answer, and refuses a malformed one', async () => {
+    const { t, answer } = await orgWorld();
+    const counted = async (unchecked: unknown) => {
+      t.client.on(`GET /v1/orgs/${t.org}/subscriptions`, () => ({ ...answer, unchecked }));
+      return (await loadOrgSubscriptions(t.context, t.org)).unchecked;
+    };
+    expect(await counted({ count: 2, subscriptions: [A, B] })).toBe(2);
+    expect(await counted({ count: 0, subscriptions: [] })).toBe(0);
+    expect(await counted(undefined)).toBe(0);
+    const ids = (count: number) => Array.from({ length: count }, () => uuid7());
+    expect(await counted({ count: 401, subscriptions: ids(401) })).toBe(401);
+    for (const malformed of [
+      { count: false, subscriptions: [] },
+      { count: 1, subscriptions: ['one'] },
+      { count: 402, subscriptions: ids(402) },
+      { count: 1, subscriptions: [A], more: true },
+      null,
+      'none',
+      {},
+      { count: 'two' },
+      { subscriptions: [A] },
+      { count: 2, subscriptions: [A] },
+      { count: 1, subscriptions: [7] },
+      { count: 1, subscriptions: A },
+    ])
+      await expect(counted(malformed)).rejects.toMatchObject({ code: 'unavailable' });
+  });
+
+  it('never lists a subscription whose signature check is open as waiting, whatever else the answer names', async () => {
+    const world = await orgWorld();
+    const { t, answer } = world;
+    const listed = async (body: Record<string, unknown>) => {
+      t.client.on(`GET /v1/orgs/${t.org}/subscriptions`, () => body);
+      const found = await loadOrgSubscriptions(t.context, t.org);
+      expect(orgWaiting(found)).toHaveLength(found.rows.length);
+      return [found.asking, found.rows.map((row) => row.key), found.unchecked];
+    };
+    const silent = { ...answer, owner_requests: undefined };
+    // without `owner_requests` the need alone names A and C as waiting
+    expect(await listed(silent)).toEqual([null, [A, C], 0]);
+    // no hub names open checks without `owner_requests`: such an answer is refused, never guessed from the needs
+    const alone = listed({ ...silent, unchecked: { count: 1, subscriptions: [A] } });
+    await expect(alone).rejects.toMatchObject({ code: 'unavailable' });
+    // named in both fields
+    const both = { owner_requests: { count: 2, subscriptions: [A, C] }, unchecked: { count: 1, subscriptions: [A] } };
+    expect(await listed({ ...silent, ...both })).toEqual([[C], [C], 1]);
+    // the second program's records alike
+    const { plain, named, shut } = await orgPrograms(world);
+    const current = (await t.client.request('GET', `/v1/orgs/${t.org}/subscriptions?records=sealed`)) as object;
+    const asking = { count: 3, subscriptions: [plain, named, shut] };
+    const open = { count: 2, subscriptions: [plain, shut] };
+    expect(await listed({ ...current, owner_requests: asking, unchecked: open })).toEqual([[named], [named], 2]);
   });
 
   it("takes only the organization's wraps to the user that verify, newest epoch first", async () => {

@@ -66,6 +66,7 @@ CAPACITY_TEXT = {
     "disk": "disk space for its VM",
     "memory": "memory for its VM",
     "turn": "room for its VM while requests of another kind go first",
+    "workgroup_busy": "turn for its VM in time: other starts of the workgroup were ahead",
 }
 
 

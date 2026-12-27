@@ -80,7 +80,9 @@ MODE = "hub"
 READY, REVERT = "ready", "draft_hold"
 """The kinds this job carries out: the hub's Ready and its compensation back to draft (`live.GitHubWriter` writes both
 through `pull.lifecycle`)."""
+JOB = "prflow.ready"
 INTERVAL_SECONDS = 10.0
+"""The period without a wake: a decision that recorded a Ready wakes the job at once (`hubdecide`, ADR-2939)."""
 LIMIT = 50
 PAGES = 10
 """The most pages of `LIMIT` pending intents one pass reads (`live.PAGES`), so intents deferred for want of fresh facts
@@ -98,9 +100,8 @@ partial index `core_pull_intent_hub` (every intent of the mode `hub` is a `ready
 found on the index alone (`p`: `org_id` and `key` are included), so an intent that already ran is never fetched from
 the table; only the at most `LIMIT` rows of the page are read whole (`core_pull_intent_key`): fetching every scanned
 intent took 101 ms once with a cold cache at 200 000 rows (ADR-1191)."""
-NODE = "SELECT node_id FROM hub.core_pull WHERE repo_id = %s AND number = %s"
-"""GitHub's node ID of the pull request as the central reader keeps it (`agent_hub.pulls.graphql.Pull.node_id`, E-93;
-the primary key of the reader's row)."""
+NODE = live.NODE
+"""GitHub's node ID of the pull request as the central reader keeps it."""
 DRAFT_SINCE = (
     "WITH w AS MATERIALIZED (SELECT min(r.ran_at) AS start FROM hub.core_pull_intent_run r"
     " WHERE r.org_id = %(org)s AND r.key = %(readied_key)s),"
@@ -677,4 +678,4 @@ def sweep(context: Any) -> dict[str, int]:
     return run_pass(context.pool, context.clock(), live.WRITER[0], context.clock)
 
 
-JOBS = (Job("prflow.ready", INTERVAL_SECONDS, sweep),)
+JOBS = (Job(JOB, INTERVAL_SECONDS, sweep, wakeable=True),)

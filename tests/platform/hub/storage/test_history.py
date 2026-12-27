@@ -203,9 +203,6 @@ NEVER_REMOVED = frozenset({"kept", "additive"})
 DYNAMIC = {
     # the restore replaces the seeded rows of an empty database by exported ones (`TableRule.seeded`)
     "backup/restore.py": "seeded tables only",
-    # the retention of the raw samples and their rollups in small statements (`PRUNE_SAMPLES`, `PRUNE_ROLLUPS`, #2752);
-    # the triggers of both tables archive what it removes
-    "monitoring/rollup.py": "metric_sample and metric_rollup only",
     # `agent-hub reports-reset` deletes the six projection tables of the reports by name, each `projection` in
     # `EXEMPT` (ADR-906 section 7, migration 20261219174310_reports; the open E-66 deviation of KONZEPT part D)
     "reports/projection.py": "the six report projection tables only",
@@ -1002,6 +999,8 @@ def test_the_bump_columns_are_a_seventh_argument_only_where_a_table_has_some() -
         "core_pull",
         "core_check",
         "core_review",
+        # ADR-2784: a request for the changed lists changes only when it was asked (20261226090000_core_lists)
+        "core_list",
         # ADR-1088 section 11: the sweep's last look at an order (20261214082911_pr_auto_fix)
         "pr_fix",
         # TASK-GLANCE: a re-check that changes only its time and the branch head it saw

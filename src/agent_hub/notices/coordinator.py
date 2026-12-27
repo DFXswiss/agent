@@ -16,9 +16,12 @@
   repeated `delivered` of a job whose `delivered_at` the read already finds set is answered from that read,
   unchanged, without locking the mode's row: the lock made the repetition a write transaction with a durable commit of
   its own that changed nothing (ADR-1191 section 4; `delivered_at` is only ever set once, so a set one stays set).
-  Otherwise the mode's row is waited for at most `LOCK_WAIT_MS` (ADR-1191); a held row answers `503` with
-  `Retry-After` and the device reports again, and `store.delivered` decides under the lock, also for a report that
-  raced another one past the read.
+  Otherwise the global audit lock and then the mode's row are waited for at most `LOCK_WAIT_MS` each (ADR-1191); a
+  held one answers `503` with `Retry-After` and the device reports again, and `store.delivered` decides under the
+  locks, also for a report that raced another one past the read. The audit lock comes first, the one order of
+  `agent_hub.sessions.taskstate`: a writer of the mode's row under the audit lock (a switch of the mode,
+  `agent_hub.modes.store`, after `lock_task`) waits for that row, so a report that held the row and then waited for the
+  audit lock of its audit row crossed it, and one of the two waited out its lock timeout.
 """
 
 from __future__ import annotations
@@ -29,6 +32,7 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub.audit.chain import AUDIT_LOCK, WAIT_AUDIT_LOCK
 from agent_hub.audit.recorder import unchanged
 from agent_hub.autofix.delivery import prompt_id
 from agent_hub.coordinator import store, texts
@@ -135,7 +139,8 @@ def outcome(
         unchanged()  # a repeated report, answered from the read without a row lock (module docstring)
         return {"state": "delivered"}
     connection.execute(f"SET LOCAL lock_timeout = '{LOCK_WAIT_MS}ms'")
-    try:
+    try:  # the global audit lock before the mode's row, which the audit row of `store.delivered` needs after it
+        connection.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))
         changed = store.delivered(connection, row[0], key, session, now, device=device)
     except psycopg.errors.LockNotAvailable as held:
         raise busy() from held

@@ -1,14 +1,17 @@
-"""Operator CLI of a production rollout: `agent-hub release pause|reopen|runs|canary|devices` (ADR-075 addendum 12,
-ADR-1821 section 13).
+"""Operator CLI of a production rollout: `agent-hub release pause|reopen|update|runs|canary|devices` (ADR-075
+addendum 12, ADR-1821 sections 13 and 14).
 
 Run on the hub host with the hub's environment (like `agent-hub ghmirror rebuild`); it talks to the hub database
-directly, so it works whether or not the hub serves. The rules are in `agent_hub.release.rollout` and, for the canary,
-in `agent_hub.release.canary`.
+directly, so it works whether or not the hub serves. The rules are in `agent_hub.release.rollout` and, for the canary
+and the update, in `agent_hub.release.canary` and `agent_hub.release.update`.
 
 - `pause <device> <commit> <request>`: close the device for new sessions for this release request (exit 1 while another
   request holds it and the hub cannot prove which of the two is newer);
 - `reopen <device> <commit> <request>`: open it again, only while it is closed for this request; a canary of the request
   that has not started yet runs no more, so the canary comes before the first `reopen` of a rollout;
+- `update <device> <commit> <request>`: let this closed device fetch, check and install the approved release by itself,
+  and say what became of it: 0 only once it reported the update as done and is connected with it; the first call orders
+  the update, a repeated one answers the same one; the fetch and the report need the hub to serve;
 - `runs <device> <commit>`: prove that the device is connected and its runner runs exactly this release; the line ends
   with the time the connection began, so a caller can tell a connection from before a restart;
 - `canary <device> <commit> <request>`: let the canary task of the request run on this closed device, and say what
@@ -24,8 +27,9 @@ request (64 lower-case hex, `agent_hub.release.text.request_id`). All but `devic
 be repeated at any time, also in parallel.
 
 Exit codes: 0 done and proven, 1 not (nothing was changed; stdout says why), 2 usage or configuration error, 3 the
-database is not reachable or refused the work (for `pause`, `reopen` and `canary` the outcome is then unknown: repeat
-the call), 75 the canary has no result yet (repeat the call), 70 any other error, a defect of the command (its class on
+database is not reachable or refused the work (for `pause`, `reopen`, `update` and `canary` the outcome is then unknown:
+repeat the call), 75 the update or the canary has no result yet (repeat the call), 76 a person closed the device, so the
+update leaves it as it is, 70 any other error, a defect of the command (its class on
 stderr; the outcome is unknown as well). Without the last one Python would end such a call with 1, which says that the
 hub found the device not ready.
 """
@@ -49,7 +53,7 @@ from agent_hub.clock import system_clock
 from agent_hub.config import ConfigError, HubConfig, load_config
 from agent_hub.crypto.ids import is_uuid7
 from agent_hub.db.pool import open_pool, transaction
-from agent_hub.release import canary, rollout, trust
+from agent_hub.release import canary, rollout, trust, update
 from agent_hub.release.text import SHA
 
 EXIT_NOT_DONE = 1
@@ -58,7 +62,9 @@ EXIT_UNAVAILABLE = 3
 EXIT_DEFECT = 70
 """An unexpected error (`EX_SOFTWARE` of sysexits.h), never one of the answers above."""
 EXIT_RUNNING = 75
-"""The canary has no result yet (`EX_TEMPFAIL`): ask again."""
+"""The update or the canary has no result yet (`EX_TEMPFAIL`): ask again."""
+EXIT_SKIPPED = 76
+"""A person closed the device: the update left it as it is."""
 CONNECT_TIMEOUT_SECONDS = 30.0
 CLOCK: list[Callable[[], datetime]] = [system_clock]
 """The clock of the commands (tests replace it)."""
@@ -123,6 +129,12 @@ def _canary(connection: Any, args: argparse.Namespace, now: datetime, config: Hu
     return canary.run(connection, args.device, args.commit, args.request, now=now, online=online)
 
 
+def _update(connection: Any, args: argparse.Namespace, now: datetime, config: HubConfig) -> rollout.Outcome:
+    _trusted(config, now)
+    online = config.device_online_seconds
+    return update.run(connection, args.device, args.commit, args.request, now=now, online=online)
+
+
 def _devices(connection: Any, _args: argparse.Namespace, now: datetime, config: HubConfig) -> list[dict[str, Any]]:
     return rollout.devices(connection, now, config.device_online_seconds)
 
@@ -155,13 +167,14 @@ def command(args: argparse.Namespace) -> int:
         return EXIT_DEFECT
     if isinstance(found, rollout.Outcome):
         print(found.text)
-        return 0 if found.done else EXIT_RUNNING if found.running else EXIT_NOT_DONE
+        ends = ((found.skipped, EXIT_SKIPPED), (found.done, 0), (found.running, EXIT_RUNNING))
+        return next((code for holds, code in ends if holds), EXIT_NOT_DONE)
     print(json.dumps({"devices": found}, separators=(",", ":")))
     return 0
 
 
 def register(subparsers: argparse._SubParsersAction[Any]) -> None:
-    """Add `release pause`, `release reopen`, `release runs`, `release canary` and `release devices`."""
+    """Add `release pause`, `reopen`, `update`, `runs`, `canary` and `devices`."""
     parser = subparsers.add_parser("release", help="the runner devices in a production rollout")
     commands = parser.add_subparsers(dest="release_command", metavar="command", required=True)
 
@@ -178,6 +191,7 @@ def register(subparsers: argparse._SubParsersAction[Any]) -> None:
 
     add("pause", "close a device for new sessions for a release request", _pause, "device", "commit", "request")
     add("reopen", "open a device closed for this release request", _reopen, "device", "commit", "request")
+    add("update", "let a closed device install the approved release", _update, "device", "commit", "request")
     add("runs", "prove that a connected device runs a release commit", _runs, "device", "commit")
     add("canary", "run the release's canary task on a closed device", _canary, "device", "commit", "request")
     add("devices", "print every runner device of the platform with its release commit and pause", _devices)

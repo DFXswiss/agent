@@ -42,7 +42,7 @@ import {
 } from '../../../core/repos/openAll';
 import type { TasksContext } from '../../../core/tasks/pull';
 import { FilterBar, type FilterDef } from '../../calm/FilterBar';
-import { Info } from '../../calm/Info';
+import { Info, InfoRow } from '../../calm/Info';
 import { ReadState } from '../../calm/ReadState';
 import { StateLabel } from '../../calm/StateLabel';
 import { TimeLabel } from '../../calm/TimeLabel';
@@ -105,17 +105,20 @@ export function queryOf(
 /** The section `#open` (module comment). `repos` are the entries of the setting (the repository filter's choices),
  *  `person` the user ID of the filter at the top of the page (null: everyone). `top` is the age filter at the top while
  *  the feature `pulls_age_filter` is on (`queryOf`): the lists read its age, and the bar shows no age control of its
- *  own, so the page has one age filter (ADR-1516 section 11); without it the list is the one of section 10. */
+ *  own, so the page has one age filter (ADR-1516 section 11); without it the list is the one of section 10. With
+ *  `ready` false (the chosen person is not known yet) nothing is read. */
 export function EveryOpenPull({
   org,
   person,
   repos,
   top,
+  ready,
 }: {
   readonly org: string;
   readonly person: string | null;
   readonly repos: readonly string[];
   readonly top?: { readonly age: string | null };
+  readonly ready: boolean;
 }) {
   const { t } = useI18n();
   const { values, set, write } = useUrlFilters(FILTER_KEYS);
@@ -174,8 +177,8 @@ export function EveryOpenPull({
         testId="pulls.every.filter"
       />
       <SortSelect value={sort} onChange={(value) => setSort(value === SORTS[0] ? null : value)} />
-      <OpenList org={org} query={queryOf(values, sort, person, 'feature', top)} />
-      <OpenList org={org} query={queryOf(values, sort, person, 'release', top)} />
+      <OpenList org={org} query={queryOf(values, sort, person, 'feature', top)} ready={ready} />
+      <OpenList org={org} query={queryOf(values, sort, person, 'release', top)} ready={ready} />
     </section>
   );
 }
@@ -208,7 +211,15 @@ function SortSelect({ value, onChange }: { readonly value: string; readonly onCh
 
 /** One list, the feature or the release pull requests (module comment): the hub's total, the rows, "Load more" and
  *  "Load all". */
-function OpenList({ org, query }: { readonly org: string; readonly query: OpenAllQuery }) {
+function OpenList({
+  org,
+  query,
+  ready,
+}: {
+  readonly org: string;
+  readonly query: OpenAllQuery;
+  readonly ready: boolean;
+}) {
   const { t, locale } = useI18n();
   const search = openAllQuery(query, null).toString();
   const [paging, setPaging] = useState({ search, pages: 1 });
@@ -216,7 +227,7 @@ function OpenList({ org, query }: { readonly org: string; readonly query: OpenAl
   const pages = paging.search === search ? paging.pages : 1;
   const load = useCallback((tasks: TasksContext) => readOpenAll(tasks, org, query, pages), [org, query, pages]);
   // the read is the list's: a further page keeps the rows on screen and reads the pages again with one more
-  const read = useOrgRead<OpenPages>(org, `open-all\n${search}`, load);
+  const read = useOrgRead<OpenPages>(org, `open-all\n${search}`, ready ? load : null);
   const { reload } = read;
   // more pages of the same list read again; a new list reads by its new key already
   const asked = useRef({ search, pages });
@@ -237,9 +248,19 @@ function OpenList({ org, query }: { readonly org: string; readonly query: OpenAl
   return (
     <div className="flex min-w-0 flex-col gap-2" data-testid={testId}>
       <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-        <h3 className={H3} data-testid={`${testId}.title`}>
-          {t(release ? 'pulls.every.release.title' : 'pulls.every.feature.title')}
-        </h3>
+        <InfoRow
+          info={
+            release && (
+              <Info topic={t('pulls.every.release.title')} testId="pulls.every.release.info">
+                {t('pulls.every.release.intro')}
+              </Info>
+            )
+          }
+        >
+          <h3 className={H3} data-testid={`${testId}.title`}>
+            {t(release ? 'pulls.every.release.title' : 'pulls.every.feature.title')}
+          </h3>
+        </InfoRow>
         {answer !== null && (
           <p className="text-sm text-gray-700" role="status" data-testid={`${testId}.total`} data-total={answer.total}>
             {t(answer.total === 1 ? 'pulls.every.total.one' : 'pulls.every.total', {
@@ -248,7 +269,6 @@ function OpenList({ org, query }: { readonly org: string; readonly query: OpenAl
           </p>
         )}
       </div>
-      {release && <p className="text-sm text-gray-600">{t('pulls.every.release.intro')}</p>}
       {answer !== null && answer.uncounted > 0 && (
         <p className="text-sm text-yellow-800" data-testid={`${testId}.uncounted`}>
           {t('pulls.every.uncounted', { count: formatNumber(answer.uncounted, locale) })}

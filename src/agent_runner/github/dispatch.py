@@ -62,8 +62,8 @@ Executor `dispatch` (the dispatch names a branch, and GitHub runs its tip, so th
 0. the hub decided: its answer named one of the tags of the registration (`dispatch_facts.carried_out`); otherwise -
    a hub that names none, or an older hub that takes no facts - `upstream_error` with `decision_missing` and nothing is
    read or started;
-1. `GET /git/ref/heads/{ref}`: a tip other than the checked `head_sha` (a push after the pre-check, also during a quota
-   wait), or a branch that is gone, is `rights_denied` (`MOVED`) before anything is started;
+1. the tip of the branch (`gitdata.tip`): one other than the checked `head_sha` (a push after the pre-check, also
+   during a quota wait), or a branch that is gone, is `rights_denied` (`MOVED`) before anything is started;
 2. `POST /repos/{r}/actions/workflows/{workflow}/dispatches` with `ref` as `refs/heads/<ref>`, `inputs` (when
    given) and `return_run_details: true`. GitHub's refusal - `403` without an access step of `reach`, `409`, `422`
    (for example an input the workflow does not declare) - is `rights_denied` (`REFUSED`); an access refusal keeps its
@@ -92,7 +92,7 @@ import re
 from typing import Any
 from urllib.parse import quote
 
-from agent_runner.github import access, actions, dispatch_facts, ops, reach
+from agent_runner.github import access, actions, dispatch_facts, gitdata, ops, reach
 from agent_runner.github.actions import _same
 from agent_runner.github.client import GitHubClient, GitHubError, refused_here
 from agent_runner.operations import contract, rules
@@ -354,14 +354,8 @@ def _files(compared: dict[str, Any]) -> list[dict[str, Any]] | None:
 
 
 async def _tip(github: GitHubClient, repo: str, ref: str) -> str | None:
-    """The commit branch `ref` points to now (`GET /git/ref/heads/{ref}`), None for a branch that is gone."""
-    try:
-        answer = await github.request("GET", f"/repos/{repo}/git/ref/heads/{quote(ref, safe='/')}")
-    except GitHubError as error:
-        if error.kind == "not_found":
-            return None
-        raise
-    return ops.text(ops.obj(ops.obj(answer.data).get("object")).get("sha"), ops.SHA_RE)
+    """The commit branch `ref` points to now (`gitdata.tip`), None for a branch that is gone."""
+    return await gitdata.tip(github, repo, ref)
 
 
 async def _cancelled(github: GitHubClient, repo: str, run_id: int) -> bool:

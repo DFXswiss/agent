@@ -6,7 +6,6 @@ Lima is the fake of `guests.py` with real guest control processes, the store a r
 from __future__ import annotations
 
 import os
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -18,7 +17,7 @@ from agent_runner.vm import guest_stand
 from agent_runner.vm.capacity import allocated_bytes
 from agent_runner.vm.golden import BUILD_LOCK
 from agent_runner.vm.golden_cleanup import INTERVAL_S, GoldenCleanup
-from agent_runner.vm.guest_stand import Stand, below, previous_of
+from agent_runner.vm.guest_stand import Stand, below
 from agent_runner.vm.lifecycle import VmManager
 from agent_runner.vm.records import VmRow
 
@@ -115,15 +114,6 @@ def test_a_vm_without_the_relay_change_is_passed_over_once_a_golden_has_it(harne
     chosen = harness.run(lambda manager: manager.ensure_vm(ORG, WG_A, prefer=[first.id]))
     assert chosen.id != first.id
     assert chosen.golden_version == "g2"
-    rows: list[dict[str, Any]] = [
-        {"version": "x", "state": "ready", "built_at": datetime(2026, 11, 30, tzinfo=UTC)},
-        {"version": "y", "state": "building", "built_at": datetime(2026, 11, 30, 1, tzinfo=UTC)},
-        {"version": "z", "state": "retired", "built_at": None},
-        {"version": "w", "state": "retired", "built_at": datetime(2026, 11, 29, tzinfo=UTC)},
-    ]
-    assert previous_of(rows, "x") == "w"
-    assert previous_of(rows[:3], "x") == "z"  # a row without time counts as oldest, but it is the only other one
-    assert previous_of(rows[:2], "x") is None
 
 
 def test_allocated_bytes(tmp_path: Path) -> None:
@@ -149,7 +139,7 @@ def test_allocated_bytes(tmp_path: Path) -> None:
 
 
 def goldens(harness: Harness) -> None:
-    """g1-g4 retired (g3 used by a VM, g4 the previous one), g5 ready, and a retired shared cache."""
+    """g1-g4 retired (g3 used by a VM, g4 the one before), g5 ready, and a retired shared cache."""
     for index in range(1, 5):
         harness.add_golden(f"g{index}", state="retired", minute=index)
     harness.add_golden("g5", minute=5, guest="0.12.0")
@@ -170,7 +160,7 @@ def versions(harness: Harness) -> list[str]:
     return [row["version"] for row in harness.sql("SELECT version FROM runner.golden ORDER BY version")]
 
 
-def test_unused_goldens_go_and_the_current_the_previous_and_used_ones_stay(harness: Harness, tmp_path: Path) -> None:
+def test_unused_goldens_go_and_only_the_current_and_used_ones_stay(harness: Harness, tmp_path: Path) -> None:
     goldens(harness)
     records = tmp_path / "golden"
     records.mkdir()
@@ -179,17 +169,18 @@ def test_unused_goldens_go_and_the_current_the_previous_and_used_ones_stay(harne
 
     async def body(manager: VmManager) -> tuple[list[str], list[str], list[str]]:
         cleanup = GoldenCleanup(manager.env, records)
-        first = await cleanup.run_pass()
+        first = await cleanup.run_pass()  # only seen: a clone of the one before may still run without a row
         again = await cleanup.run_pass()  # within the interval: nothing
         harness.clock.now += INTERVAL_S
         return first, again, await cleanup.run_pass()
 
     first, again, later = harness.run(body, reconcile=False)
-    assert first == ["g2", "g1", "cachetag"]
-    assert (again, later) == ([], [])
-    assert versions(harness) == ["g3", "g4", "g5"]
+    assert (first, again) == ([], [])
+    assert later == ["g4", "g2", "g1", "cachetag"]
+    assert versions(harness) == ["g3", "g5"]
     deleted = [argv[-1] for argv, _timeout in harness.fake.calls if argv[0] == "delete"]
-    assert deleted == [f"{PREFIX}golden-g2", f"{PREFIX}golden-g1"]  # a shared cache is never deleted here
+    # a shared cache is never deleted here
+    assert deleted == [f"{PREFIX}golden-g4", f"{PREFIX}golden-g2", f"{PREFIX}golden-g1"]
     assert sorted(path.name for path in records.iterdir()) == ["g5.json"]
     assert ("vm.golden_removed", {"version": "g2", "lima_name": f"{PREFIX}golden-g2"}) in harness.logs
 
@@ -212,18 +203,23 @@ def test_nothing_is_removed_while_a_release_runs(harness: Harness, store_dsn: st
 def test_a_failed_delete_keeps_the_row_and_a_stopping_daemon_removes_nothing(harness: Harness) -> None:
     goldens(harness)
     harness.fake.fail["delete"] = (1, "", "delete failed\n")  # the next `limactl delete` fails
-    assert harness.run(lambda manager: manager.golden_cleanup.run_pass(), reconcile=False) == ["g1", "cachetag"]
-    assert "g2" in versions(harness)  # kept for the next pass, so its instance never stays without a row
+
+    async def twice(manager: VmManager) -> list[str]:
+        await manager.golden_cleanup.run_pass(now=True)
+        return await manager.golden_cleanup.run_pass(now=True)
+
+    assert harness.run(twice, reconcile=False) == ["g2", "g1", "cachetag"]
+    assert "g4" in versions(harness)  # kept for the next pass, so its instance never stays without a row
     assert [line[1] for line in harness.logs if line[0] == "vm.golden_remove_failed"] == [
-        {"version": "g2", "code": "lima_failed"}
+        {"version": "g4", "code": "lima_failed"}
     ]
 
     async def stopping(manager: VmManager) -> list[str]:
         manager.env.stopping = lambda: True
-        return await manager.golden_cleanup.run_pass(now=True)
+        return await twice(manager)
 
     assert harness.run(stopping, reconcile=False) == []
-    assert "g2" in versions(harness)
+    assert "g4" in versions(harness)
 
 
 def test_without_any_golden_nothing_happens(harness: Harness) -> None:

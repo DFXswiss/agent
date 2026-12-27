@@ -153,18 +153,41 @@ async def blocking[T](call: Callable[..., T], /, *args: Any, **keywords: Any) ->
     load could hold every thread while the next clone, the preparation of every process start and the other blocking
     steps waited behind them. A cancelled caller stops waiting; a call that already runs goes on and is waited for by
     `drain` before the event loop ends (KOR-03: a deletion behind a cancelled start still happens)."""
-    submitted = _calls().submit(functools.partial(call, *args, **keywords))
+    return await asyncio.wrap_future(_submit(functools.partial(call, *args, **keywords)))
+
+
+async def settled[T](call: Callable[..., T], /, *args: Any, **keywords: Any) -> T:
+    """`blocking` for a call under a lock: a cancelled caller leaves only once its call ended, so the lock it holds
+    covers the whole call, not only the wait for it. A call that has not begun is taken back and the caller leaves at
+    once; for a begun one the cancellation is raised after its end, whatever its result, also when the caller is
+    cancelled again meanwhile. Every `limactl` call has its time limit, so the wait has one."""
+    submitted = _submit(functools.partial(call, *args, **keywords))
+    waiting = asyncio.wrap_future(submitted)  # a future, not a task: the end of the event loop does not cancel it
+    try:
+        return await asyncio.shield(waiting)
+    except asyncio.CancelledError:
+        if not submitted.cancel():
+            while not waiting.done():
+                with contextlib.suppress(asyncio.CancelledError):
+                    await asyncio.wait([waiting])
+            waiting.exception()  # read, so the event loop does not report it as never retrieved
+        raise
+
+
+def _submit[T](call: Callable[[], T]) -> concurrent.futures.Future[T]:
+    """Hand the call to the pool of `limactl` calls and count it as in flight until it ended."""
+    submitted = _calls().submit(call)
     _in_flight.add(submitted)
     submitted.add_done_callback(_in_flight.discard)
-    return await asyncio.wrap_future(submitted)
+    return submitted
 
 
 _in_flight: set[concurrent.futures.Future[Any]] = set()
-"""The calls `blocking` submitted that have not ended, also those whose caller was cancelled (`drain`)."""
+"""The calls `blocking` and `settled` submitted that have not ended, also those whose caller was cancelled (`drain`)."""
 
 
 async def drain() -> None:
-    """Wait until every call `blocking` submitted has ended - also one whose caller was cancelled, such as the deletion
+    """Wait until every call of `_submit` has ended - also one whose caller was cancelled, such as the deletion
     behind a start the daemon's stop abandoned (KOR-03 item 2). The event loop's default pool gave this for free: the
     end of `asyncio.run` joins its threads. The daemon awaits it before its loop ends, while its exit watchdog is armed
     (`lifecycle`), so a call that hangs never keeps the process alive."""

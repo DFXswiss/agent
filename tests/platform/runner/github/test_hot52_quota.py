@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import io
+import random
 import tarfile
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -28,7 +29,7 @@ from agent_runner.operations import records
 from agent_runner.sessions import records as session_records
 
 from .conftest import REPO, TOKEN, GitHub
-from .run10_kit import R10, run10
+from .run10_kit import R10, no_git, run10
 from .test_client import Sleeps, answering, make, mock_client
 from .test_merge_base import advance, root_of, world
 
@@ -118,7 +119,7 @@ def test_the_meter_counts_by_type_endpoint_and_outcome_and_per_session(monkeypat
 
 
 def test_the_response_cache_keeps_the_newest_within_its_bytes() -> None:
-    cache = quota.ResponseCache(limit=100)
+    cache = quota.ResponseCache(limit=100, object_limit=40)
     small = quota.Cached(200, b"x" * 30, (), "e1")
     assert small.size == 30
     cache.put(("t", "a"), small)
@@ -126,11 +127,44 @@ def test_the_response_cache_keeps_the_newest_within_its_bytes() -> None:
     assert cache.get(("t", "a")) is small  # now the newest
     cache.put(("t", "c"), quota.Cached(200, b"y" * 50, (("etag", "e"),), "e"))  # 55 bytes: b goes
     assert set(cache.entries) == {("t", "a"), ("t", "c")}
-    cache.put(("t", "a"), quota.Cached(200, b"z" * 10, (), None))  # replaced, not added
+    cache.put(("t", "a"), quota.Cached(200, b"z" * 10, (), "e2"))  # replaced, not added
     assert cache.size == 65
-    cache.put(("t", "huge"), quota.Cached(200, b"h" * 101, (), None))  # larger than the cache: never kept
+    cache.put(("t", "huge"), quota.Cached(200, b"h" * 101, (), "e"))  # larger than the cache: never kept
     assert cache.get(("t", "huge")) is None
     assert cache.size == 65
+    # objects named by their SHA have a bound of their own and never drive out an answer with an `ETag`
+    for name in ("o1", "o2", "o3"):
+        cache.put(("t", name), quota.Cached(200, b"o" * 20, (), None))
+    assert set(cache.objects) == {("t", "o2"), ("t", "o3")}
+    assert (cache.objects_size, cache.size, set(cache.entries)) == (40, 65, {("t", "a"), ("t", "c")})
+    cache.put(("t", "o2"), quota.Cached(200, b"o" * 41, (), None))  # larger than its bound: the old one went
+    assert (cache.get(("t", "o2")), cache.objects_size) == (None, 20)
+    cache.put(("t", "o3"), quota.Cached(200, b"o" * 10, (), "e"))  # an answer has one place
+    assert (cache.objects_size, cache.size) == (0, 75)
+    cache.clear()
+    assert (cache.size, cache.objects_size, cache.get(("t", "a"))) == (0, 0, None)
+
+
+def test_an_object_is_kept_compressed_and_without_headers() -> None:
+    headers = (("x-request", "1"),)
+    small = quota.pack(quota.Cached(200, b"a" * 10, headers, None))
+    assert (small.raw, small.body, small.body_bytes, small.headers) == (b"a" * 10, b"a" * 10, 10, ())
+    listing = b'{"path":"src/a.py"},' * 1000
+    packed = quota.pack(quota.Cached(200, listing, headers, None))
+    assert len(packed.raw) < len(listing) // 10
+    assert (packed.body, packed.body_bytes, packed.headers) == (listing, len(listing), ())
+    assert quota.pack(packed).raw is packed.raw  # packed once
+    noise = random.Random(1).randbytes(4096)
+    assert quota.pack(quota.Cached(200, noise, headers, None)).raw == noise  # it would not shrink
+
+
+def test_the_commits_github_named_are_known_by_repository(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(quota, "COMMITS_KEPT", 2)
+    cache = quota.ResponseCache()
+    for sha in ("a", "b", "a", "c"):
+        cache.saw_commit("Octo/Hello", sha)
+    assert [cache.knows_commit("octo/hello", sha) for sha in ("a", "b", "c")] == [True, False, True]
+    assert not cache.knows_commit("octo/other", "a")
 
 
 def test_a_sample_leaves_out_what_github_never_named() -> None:
@@ -287,18 +321,15 @@ def test_the_settings_sample_their_meter_and_gates() -> None:
     run(body)
 
 
-# -- kept archives ---------------------------------------------------------------------------------------------------
+# -- archives --------------------------------------------------------------------------------------------------------
 
 
-def context_at(root: Path) -> Any:
-    return SimpleNamespace(config=SimpleNamespace(tmp_dir=root / "tmp"))
-
-
-def test_an_archive_is_downloaded_once_per_token_repository_and_commit(
+def test_an_archive_leaves_only_the_plain_tar_in_the_scratch_directory(
     start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Nothing is kept for a later read (KONZEPT E-96): one download per read, and the packed file goes at once."""
+    no_git(monkeypatch)
     github = start_github(public=None)
-    context = context_at(tmp_path)
     scratch = tmp_path / "tmp" / "op-1"
     scratch.mkdir(parents=True)
 
@@ -306,47 +337,19 @@ def test_an_archive_is_downloaded_once_per_token_repository_and_commit(
         client, _ = make(github)
         async with client:
             sha = (await client.request("GET", f"/repos/{REPO}/commits/main")).data["sha"]
-            first = await archives.plain(context, client, REPO, sha, scratch / "a.tar")
-            again = await archives.plain(context, client, REPO.upper(), sha, scratch / "b.tar")
-            assert (first.cached, again.cached) == (False, True)
-            assert again.stats == first.stats
-            assert first.stats.files == 2
-            assert (scratch / "a.tar").read_bytes() == (scratch / "b.tar").read_bytes()
-            other, _ = make(github, token="double-other-token")
-            async with other:  # another token never gets the kept file
-                assert archives.name_of(other, REPO, sha) != archives.name_of(client, REPO, sha)
-            with monkeypatch.context() as older:  # a kept file of the format before HOT-62 is never taken
-                older.setattr(archives, "FORMAT", "")
-                assert archives.name_of(client, REPO, sha) != archives.name_of(other, REPO, sha)
-                former = archives.name_of(client, REPO, sha)
-            assert former != archives.name_of(client, REPO, sha)
-            with monkeypatch.context() as smaller:  # a kept file over the limit is refused like its download
-                smaller.setattr(archives, "ARCHIVE_LIMIT", 10)
-                with pytest.raises(snapshot.TooLarge):
-                    await archives.plain(context, client, REPO, sha, scratch / "d.tar")
-            (archives.root(context) / f"{archives.name_of(client, REPO, sha)}.tar").unlink()
-            monkeypatch.setattr(archives, "CACHE_BYTES", 0)  # nothing may stay: the new file is trimmed at once
-            with pytest.raises(snapshot.TooLarge):
-                await archives.plain(context, client, REPO, sha, scratch / "c.tar")
+            first = await archives.plain(client, REPO, sha, scratch / "a.tar")
+            again = await archives.plain(client, REPO, sha, scratch / "b.tar")
+        assert (first.path, first.stats.files) == (scratch / "a.tar", 2)
+        assert again.stats == first.stats
         assert sum("/tarball/" in path for path in github.paths()) == 2
-        assert sorted(path.name for path in archives.root(context).iterdir()) == []  # no work directory left
+        assert sorted(str(path.relative_to(tmp_path)) for path in tmp_path.rglob("*")) == [
+            "tmp",
+            "tmp/op-1",
+            "tmp/op-1/a.tar",
+            "tmp/op-1/b.tar",
+        ]
 
     run(body)
-
-
-def test_trim_removes_the_least_recently_used_files(tmp_path: Path) -> None:
-    import os  # noqa: PLC0415
-
-    for name, at in (("old", 100), ("mid", 200), ("new", 300)):
-        path = tmp_path / f"{name}.tar"
-        path.write_bytes(b"x" * 10)
-        os.utime(path, (at, at))
-    (tmp_path / "other.txt").write_bytes(b"x" * 100)
-    (tmp_path / "dangling.tar").symlink_to(tmp_path / "removed meanwhile")  # gone between listing and reading
-    assert archives.trim(tmp_path, 20) == 1
-    assert sorted(path.name for path in tmp_path.glob("*.tar")) == ["dangling.tar", "mid.tar", "new.tar"]
-    assert archives.trim(tmp_path, 20) == 0
-    assert not archives._take(tmp_path / "gone.tar", tmp_path / "into.tar")
 
 
 def test_a_rewritten_archive_over_the_limit_is_too_large(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -456,8 +459,10 @@ def test_a_held_step_that_meets_the_quota_gets_the_longer_limit(store_dsn: str, 
 
 
 def test_an_executor_waits_for_the_quota_without_using_an_attempt(
-    store_dsn: str, github: GitHub, tmp_path: Path
+    store_dsn: str, github: GitHub, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    no_git(monkeypatch)
+
     async def body(r: R10) -> None:
         sid = await r.session()
         r.ok.env.clock.on_sleep = lambda seconds: setattr(github.clock, "now", github.clock.now + seconds)
@@ -476,6 +481,7 @@ def test_an_executor_ends_retryable_when_the_quota_stays_used_up(
     store_dsn: str, github: GitHub, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(pipeline_module, "QUOTA_HOLD_S", 5.0)
+    no_git(monkeypatch)
 
     async def body(r: R10) -> None:
         sid = await r.session()
@@ -489,7 +495,11 @@ def test_an_executor_ends_retryable_when_the_quota_stays_used_up(
     run10(store_dsn, github, tmp_path, body)
 
 
-def test_a_second_checkout_of_a_commit_downloads_nothing(store_dsn: str, github: GitHub, tmp_path: Path) -> None:
+def test_a_second_checkout_of_a_commit_costs_only_its_download(
+    store_dsn: str, github: GitHub, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    no_git(monkeypatch)
+
     async def body(r: R10) -> None:
         first, second = await r.session(1), await r.session(2)
         for sid in (first, second):
@@ -497,17 +507,15 @@ def test_a_second_checkout_of_a_commit_downloads_nothing(store_dsn: str, github:
             assert op.state == "succeeded", op.answer
             assert op.result is not None
             assert op.result["files"] == 2
-        assert sum("/tarball/" in path for path in r.journal()) == 1
-        assert any("cached=1" in line for line in r.ok.lines if "runner.github checkout" in line)
+        assert sum("/tarball/" in path for path in r.journal()) == 2  # no archive stays on the device (E-96)
         assert r.scratch() == []
         assert (r.guest.work(second) / "repos" / "octo-org" / "hello" / "README.md").read_text() == "hello\nworld\n"
         meter = r.ok.env.context.github_settings.meter
         counted = {key: value for key, value in meter.calls.items() if key[2] == "counted"}
-        # the second checkout: the repository was fresh (ADR-798: not even asked), the branch answered 304, the
-        # archive was kept
-        assert counted[("github.checkout", "GET /repos/{r}/tarball/*", "counted")] == 1
+        # the second checkout: the repository was fresh (ADR-798: not even asked), the branch answered 304
+        assert counted[("github.checkout", "GET /repos/{r}/tarball/*", "counted")] == 2
         assert meter.calls[("github.checkout", "GET /repos/{r}", "fresh")] >= 1
-        assert set(meter.sessions) == {first}  # the second checkout cost the account nothing
+        assert set(meter.sessions) == {first, second}
         snap = SimpleNamespace(github=sampler.github_sample(r.ok.env.context))
         lines = textfile.render(textfile._github(snap))  # type: ignore[arg-type]
         assert 'agent_runner_github_requests_total{type="github.checkout",endpoint="GET /repos/{r}"' in lines
@@ -522,9 +530,10 @@ def test_a_second_checkout_of_a_commit_downloads_nothing(store_dsn: str, github:
     run10(store_dsn, github, tmp_path, body)
 
 
-def test_a_merge_with_many_missing_contents_takes_the_kept_base_archive(
-    store_dsn: str, start_github: Any, tmp_path: Path
+def test_a_merge_with_many_missing_contents_takes_the_base_archive(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    no_git(monkeypatch)
     github = start_github(world=world())
     advance(github, "main", {f"docs/{n:02d}.md": f"{n}\n" for n in range(merge_base.BLOB_READS_CHEAP + 5)})
 
@@ -536,13 +545,8 @@ def test_a_merge_with_many_missing_contents_takes_the_kept_base_archive(
         assert not any("/git/blobs/" in path for path in r.journal())  # one archive instead of 25 reads
         assert any("source=archive" in line for line in r.ok.lines)
         assert (root_of(r, sid) / "docs" / "07.md").read_text() == "7\n"
-        # a second session merging the same base tip downloads nothing more
-        other = await r.session(2)
-        assert (await r.run(other, "github.checkout", {"repo": REPO, "ref": "feature"})).state == "succeeded"
-        tarballs = sum("/tarball/" in path for path in r.journal())
-        op = await r.run(other, "github.merge_base", {"repo": REPO, "number": 1})
-        assert op.state == "succeeded", op.answer
-        assert sum("/tarball/" in path for path in r.journal()) == tarballs
+        assert sum("/tarball/" in path for path in r.journal()) == 2  # the checkout's and the base's
+        assert not (Path(r.ok.env.context.config.tmp_dir).parent / archives.FORMER_DIRECTORY).exists()
 
     run10(store_dsn, github, tmp_path, body)
 

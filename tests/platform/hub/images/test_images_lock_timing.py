@@ -21,8 +21,8 @@ waits to its commit and the statements it ran in that span (its owner's count, `
 
 `AGENT_HUB_E87_BEFORE=1` only labels the output as the figure before the change: this file run on the merge base's
 source, whose pass took the lock before its reads of the live builds and of the candidates. CI never sets it. Marked
-`timing`, the file runs only in the job `timing` of the heavy suite platform-runner, on a manual start or in the release
-suites; its figures of a test VM with 1 core are no measurement at the hub.
+`timing`, the file runs only in the heavy test run `hub/deploy and release`; its figures of a test VM with few cores are
+no measurement at the hub.
 """
 
 from __future__ import annotations

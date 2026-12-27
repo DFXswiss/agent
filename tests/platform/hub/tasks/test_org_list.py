@@ -27,13 +27,17 @@ KINDS = (
     ("needs_decision", "credit_empty", "scheduling"),
     ("blocked", "session_failed", "failed"),
     ("blocked", "quota_wait", "idle"),
+    ("done", "pull_draft", "idle"),
+    ("done", "pull_hub_merge", "idle"),
     ("done", "idle", "idle"),
     ("done", "unstarted", "idle"),
     ("working", "working", "working"),
     ("working", "starting", "starting"),
     ("done", "closed", "closed"),
 )
-"""The attention record and the state of the tasks `_many` writes: every situation, task state and state has one."""
+"""The attention record and the state of the tasks `_many` writes: every situation, task state and state has one. Their
+number shares no factor with the 2, 3 and 4 `_many` takes workgroups, persons and urgencies in turn by, so the tasks of
+one kind lie in both workgroups."""
 
 
 def _asked(desk: Desk, actor: Actor, **params: Any) -> dict[str, Any]:

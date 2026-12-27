@@ -25,9 +25,11 @@ every writer of an operation's state takes before it changes one (`agent_hub.out
 These paths hold the task and session rows when they need that lock, and a registration takes the lock before the
 task row (`agent_hub.operations.register.register`): waiting for it there could close a circle with a registration of
 the same task. So they only try it (`audit.chain.try_audit_lock`, ADR-1191: no wait for a lock another transaction
-holds): while another transaction holds it, the session's transaction is rolled back (`AuditHeld`), logged
-`reschedule.held` and left for a later pass. With the switch on that holds for every waiting child (`_waiting` reads
-each before its placement); a main session, and every session while the switch is off, is placed after the lock as
+holds). A waiting child of `reschedule` takes it before its rows instead and waits in the lock's queue for at most
+`audit.chain.BRIEF_WAIT_MS` (`_turn` with `queued`, ADR-2928): under load a try found it held pass after pass, and the
+child was never judged. While another transaction holds it, the session's transaction is rolled back (`AuditHeld`),
+logged `reschedule.held` and left for a later pass. With the switch on that holds for every waiting child (`_waiting`
+reads each before its placement); a main session, and every session while the switch is off, is placed after the lock as
 `develop` takes it (`_one`: task row, session row, then a wait for the lock - the order `develop` has). With the switch
 on a first child's task and session rows are only tried as well (`FIRST`; one another transaction holds is rolled back,
 logged `reschedule.child_held` and left for a later pass), and a first child that has waited `child_retry.OVERDUE` is
@@ -64,8 +66,9 @@ after the answer, and the job `scheduler.reschedule` places them within 15 s whe
 process ended before the worker ran (its queue lives in memory; the waiting session is the durable mark). The callers
 are that worker (`agent_hub.scheduler.signals`) and the job (`agent_hub.scheduler.jobs`). A main session is preferred,
 without a chosen device, on the device of the workgroup's booked Mac, as `load.decide` prefers it
-(`load.mac_preference`, ADR-1106). A follow-up's new main session that this pass leaves waiting for a device tells the
-authors of its prompts, as the follow-up's request did before (`_told_waiting`).
+(`load.mac_preference`, ADR-1106). A main session that this pass leaves waiting for a device tells the author of each
+follow-up prompt it received since its creation, once per prompt, as the requests of those prompts did before
+(`_told_waiting`).
 """
 
 from __future__ import annotations
@@ -73,14 +76,14 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable, Iterable
 from dataclasses import replace
-from datetime import datetime
+from datetime import datetime, timedelta
 from functools import partial
 from typing import Any, cast
 from uuid import UUID
 
 import psycopg
 
-from agent_hub.audit.chain import AuditHeld, try_audit_lock
+from agent_hub.audit.chain import AuditHeld, brief_audit_lock, try_audit_lock
 from agent_hub.db.pool import transaction
 from agent_hub.scheduler import health, load, occupancy
 from agent_hub.scheduler.core import CATEGORIES, WAITING_FOR_DEVICE, Candidate, Decision, NoPlacement, Placement
@@ -178,7 +181,7 @@ def reschedule(context: Any, wg_ids: Iterable[UUID]) -> int:
         act = partial(_waiting, wg=wg, read=anywhere and bool(of_parent), online_seconds=online_seconds)
         tried = bool(first_child) and bool(first_child[0])  # a first child, the switch on (`FIRST`)
         try:
-            placed += _turn(context, task_id, session_id, act, tried=tried)
+            placed += _turn(context, task_id, session_id, act, tried=tried, queued=anywhere and bool(of_parent))
         except AuditHeld:
             LOG.info("reschedule.held session=%s", session_id)  # rolled back, left for a later pass
         except psycopg.errors.LockNotAvailable:
@@ -240,15 +243,20 @@ def end_leftovers(context: Any) -> int:
     return handled
 
 
-def _turn(context: Any, task_id: UUID, session_id: UUID, act: Turn, *, tried: bool = False) -> int:
+def _turn(
+    context: Any, task_id: UUID, session_id: UUID, act: Turn, *, tried: bool = False, queued: bool = False
+) -> int:
     """`act` for one waiting session in its own short transaction, under the lock order of the tasks area (task row,
     then session row, `_locked`); 0 without `act` for a session that got a device or ended meanwhile, and with `tried`
     for a task or session that does not exist. `tried`: the rows are only tried (`end_leftovers`, and a first child in
     `reschedule` while the switch `child_anywhere` is on), so
-    `psycopg.errors.LockNotAvailable` while another transaction holds either, which rolls the transaction back. The
+    `psycopg.errors.LockNotAvailable` while another transaction holds either, which rolls the transaction back.
+    `queued`: the global audit lock comes first, waited for briefly (`brief_audit_lock`, module docstring). The
     effects go out after the commit."""
     effects = Effects()
     with transaction(context.pool) as connection:
+        if queued:
+            brief_audit_lock(connection)
         now = context.clock()
         locked = _locked(connection, task_id, session_id, tried=tried)
         if locked is None:
@@ -385,7 +393,15 @@ def _one(
     decision: Decision
     if child is not None:
         decision = (
-            load.choose_reaching(connection, child, wg, task.owner_id, task=task_id, now=now)
+            load.choose_reaching(
+                connection,
+                child,
+                wg,
+                task.owner_id,
+                task=task_id,
+                now=now,
+                avoid=health.avoided_child(connection, session_id),
+            )
             if child
             else load.without_device(connection, wg)
         )
@@ -394,6 +410,7 @@ def _one(
             device = UUID(decision.device_id)
             child_retry.place(connection, task, session_id, device, parent=parent, now=now, effects=effects)
             return 1
+        _log_waiting(session_id, decision, now)
         return 0
     # ADR-940 section 5: a monitor's session only where its check's key epochs are held, as `load.decide` judges a new
     # main session (ADR-2431: the sessions a request leaves for this worker keep its rule)
@@ -416,6 +433,7 @@ def _one(
         # the task waits for this reason already (a follow-up to a task whose former session never got a device): the
         # follow-up's new session still tells its author, once per prompt (`_told_waiting`)
         _told_waiting(connection, session_id, decision, now, effects)
+        _log_waiting(session_id, decision, now)
         return 0
     place(connection, task, session_id, decision, now, actor=HUB, effects=effects)
     if isinstance(decision, NoPlacement):
@@ -423,35 +441,65 @@ def _one(
     return 1 if isinstance(decision, Placement) else 0
 
 
-FOLLOW_UP_SQL = (
-    "SELECT f.reason IS NULL AND EXISTS (SELECT 1 FROM hub.session o WHERE o.task_id = s.task_id AND o.depth = 0"
-    " AND o.id <> s.id) FROM hub.session s JOIN hub.session_transition f ON f.session_id = s.id AND f.seq = 1"
-    " WHERE s.id = %s AND s.depth = 0"
+LOG_EVERY = timedelta(minutes=5)
+"""How often the log names why one session still waits (`_log_waiting`); a changed reason at once."""
+_LOGGED: dict[UUID, tuple[str, datetime]] = {}
+"""Per waiting session the reason and the time of its last line `scheduler.waiting`; entries older than `LOG_EVERY` go
+with the next line."""
+
+
+def _log_waiting(session_id: UUID, decision: NoPlacement, now: datetime) -> None:
+    """The log line of a session this worker leaves waiting (ADR-2928): the reason and, per device, the point it failed
+    on with what was short (`core.judge`), at a change of the reason and every `LOG_EVERY`."""
+    last = _LOGGED.get(session_id)
+    if last is not None and last[0] == decision.reason and now - last[1] < LOG_EVERY:
+        return
+    for old in [key for key, (_, at) in list(_LOGGED.items()) if now - at >= LOG_EVERY]:
+        _LOGGED.pop(old, None)
+    _LOGGED[session_id] = (decision.reason, now)
+    LOG.info("scheduler.waiting session=%s reason=%s %s", session_id, decision.reason, decision.detail)
+
+
+UNTOLD_SQL = (
+    "SELECT s.created_at, t.created_at FROM hub.session s JOIN hub.task t ON t.id = s.task_id"
+    " WHERE s.id = %s AND s.depth = 0 AND EXISTS (SELECT 1 FROM hub.event e WHERE e.task_id = s.task_id"
+    " AND e.kind = 'prompt' AND e.scope_id = t.wg_id AND e.received_at >= s.created_at"
+    " AND e.received_at <> t.created_at AND NOT EXISTS (SELECT 1 FROM hub.notification n WHERE n.kind = %s"
+    " AND n.ref = e.id::text))"
 )
-"""Whether a waiting session is the main session a follow-up prompt created (`agent_hub.tasks.service.add_prompt`):
-a main session of a task that has another main session before it - the main session of a new task is its task's only
-one, whatever the clock says of their times - whose first transition has no reason (the other routes that leave a main
-session for this worker name theirs: the attempt after a model credential, after a refusal for capacity and the start
-of a conflict report)."""
+"""The creation times of a waiting main session and of its task, when the task holds a follow-up prompt that the
+session may have received and that no `prompt.waiting_for_device` names yet (`_told_waiting`); no row otherwise. A
+follow-up prompt is every prompt but the one of `POST /v1/tasks`, which is stored in the transaction that creates the
+task, with exactly the task's time (`agent_hub.tasks.service.create_task`); a prompt of
+`POST /v1/tasks/{task}/prompts` gets the time of its own request (`tasks.service._prompt_time`), also the first prompt
+of a captured task, which had no main session before it (ADR-107). Read through `event_task_prompt_route` and
+`notification_kind_ref`; a later pass of the job, after every such prompt was told, ends here without reading the
+routing."""
 
 
 def _told_waiting(connection: Any, session_id: UUID, decision: NoPlacement, now: datetime, effects: Effects) -> None:
-    """The notice the request of a follow-up gave before ADR-2431 decision 9 was amended: a follow-up's new main
-    session that this worker leaves waiting for a device (a reason of the category `waiting_for_device`, also one its
-    task already waited for) tells the author of the prompt that created it once (`prompt.waiting_for_device`,
-    `notifications.rules.waiting_rule`, KOR-46, which writes no second row for a prompt: a later pass of the job
-    writes nothing): the newest of its pending prompts, as the request told only the prompt it received, not an earlier
-    one the session took over (a later prompt to the waiting session is told by its own request). The rows go out
-    after the commit through the notification worker (`rules.WRITTEN`). The main session of a new task notifies
-    nobody, as before (its creator sees the reason with the task); a session with another reason is told nothing."""
+    """The notice the requests of follow-up prompts gave before ADR-2431 decision 9 was amended: a main session that
+    this worker leaves waiting for a device (a reason of the category `waiting_for_device`, also one its task already
+    waited for) tells the author of each follow-up prompt it received since its creation and holds undelivered
+    (`UNTOLD_SQL`; `prompt.waiting_for_device`, `notifications.rules.waiting_rule`, KOR-46). That is the prompt that
+    created it - a follow-up after the end of a session, or the first prompt of a captured task - and every later prompt
+    that reached it before this worker decided: such a request found no waiting reason on the task yet and told nobody
+    (`tasks.service._to_live`). Whichever route created the session (a follow-up, the next session at the end of one,
+    an attempt of the hub) does not matter: only its own follow-up prompts are told. A prompt it took over from the
+    session before it was received before it and is not told again (its own request decided that); the prompt of a new
+    task (`POST /v1/tasks`) notifies nobody, as before (its creator sees the reason with the task). `waiting_rule`
+    writes one row per prompt and author at most, so a later pass of the job writes nothing; the rows go out after the
+    commit through the notification worker (`rules.WRITTEN`). A session with another reason is told nothing."""
     from agent_hub.notifications import rules  # noqa: PLC0415 - the notifications area reads the sessions modules
     from agent_hub.sessions import prompts  # noqa: PLC0415 - the routing imports the scheduler
 
     if CATEGORIES.get(decision.reason) != WAITING_FOR_DEVICE:
         return
-    found = connection.execute(FOLLOW_UP_SQL, (session_id,)).fetchone()
-    if found is None or not found[0]:
+    found = connection.execute(UNTOLD_SQL, (session_id, rules.WAITING_FOR_DEVICE)).fetchone()
+    if found is None:
         return
+    created, task_created = found
     pending = prompts.routing_of(connection, [session_id])[str(session_id)].pending
-    for row in rules.waiting_rule(connection, [pending[-1].event_id] if pending else [], now):
+    own = [p.event_id for p in pending if p.received_at >= created and p.received_at != task_created]
+    for row in rules.waiting_rule(connection, own, now):
         effects.signal(rules.WRITTEN, notification_id=row.id)

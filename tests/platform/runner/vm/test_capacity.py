@@ -123,8 +123,8 @@ def test_the_measured_room_decides_and_the_real_floor_holds() -> None:
     tight = compute(
         physical_mib=host, reserve_mib=None, vm_memory_mib=8192, vms=[], other=idle, measured_used_mib=10 * VM
     )
-    assert (tight.room_now_mib, tight.room_mib, tight.slots_free, tight.slots_free_now) == (0, 2 * VM, 2, 0)
-    # the free slots say only what the RAM holds: `compute` takes no CPU verdict any more (ADR-819 section 8)
+    assert (tight.room_now_mib, tight.room_mib, tight.slots_free) == (0, 2 * VM, 2)
+    # the room says only what the RAM holds: `compute` takes no CPU verdict any more (ADR-819 section 8)
     assert "cpu_short" not in inspect.signature(compute).parameters
     assert (tight.memory_free_mib, full.memory_free_mib, one_less.memory_free_mib) == (2 * VM, 0, 10 * VM)
     # measured, stopping idle work VMs frees what the host really uses, not their configured size: idle VMs that use
@@ -230,24 +230,29 @@ def test_settling_vms_are_taken_off_the_measured_room() -> None:
     assert unmeasured.room_now_mib == 3 * need - (8192 + capacity.VM_HOST_MIB)
 
 
-def test_a_measured_host_keeps_the_count_ceiling_the_open_files_are_sized_for() -> None:
-    """Review of DFXswiss/agent#1313: the measured room has no bound of the configured sizes, but the daemon's open
-    files are sized for `max_vms` VMs (HOT-61): at that count the room is what idle VMs give back, nothing more."""
-    ceiling = capacity.max_vms(32768)
-    assert ceiling == 32768 * capacity.MEMORY_OVERCOMMIT // capacity.vm_footprint_mib(capacity.MIN_VM_MIB) == 29
+def test_no_number_of_vms_ends_the_room_of_a_measured_host() -> None:
+    """ADR-364, ADR-2928: what is really free decides alone. The number the daemon's own limits are sized for
+    (`max_vms`, HOT-61) admits and refuses nothing: past it a VM still fits where there is room."""
+    many = capacity.max_vms(32768) + 5
     small = [("running", capacity.MIN_VM_MIB)]
-    below = compute(
-        physical_mib=32768, reserve_mib=None, vm_memory_mib=8192, vms=small * (ceiling - 1), measured_used_mib=0
-    )
-    assert below.fits(VM, now=True)
-    at = compute(physical_mib=32768, reserve_mib=None, vm_memory_mib=8192, vms=small * ceiling, measured_used_mib=0)
-    assert (at.room_now_mib, at.room_mib, at.fits(1)) == (0, 0, False)
-    others = capacity.Usage(vms=1, memory_mib=capacity.MIN_VM_MIB)
-    mixed = compute(
-        physical_mib=32768, reserve_mib=None, vm_memory_mib=8192, vms=small * (ceiling - 1), other=others,
-        measured_used_mib=0,
-    )  # fmt: skip
-    assert mixed.fits(1) is False
+    found = compute(physical_mib=32768, reserve_mib=None, vm_memory_mib=8192, vms=small * many, measured_used_mib=0)
+    assert (found.room_now_mib, found.fits(VM, now=True)) == (32768 - 4096, True)
+    assert found.measured_free_mib == 32768 - 4096
+
+
+def test_warm_vms_nobody_uses_count_as_free_for_the_hub_only() -> None:
+    """ADR-2928: a warm workgroup VM gives way to a VM the hub asks for (`VmManager._make_room`), so the reported free
+    RAM counts it, at most what the host really uses; the room a start is judged by here does not, so the runner makes
+    it really free first. A VM in use counts nowhere."""
+    vms = [("pool", 8192), ("running", 8192)]
+    used = 12 * 1024
+    found = compute(physical_mib=32768, reserve_mib=None, vm_memory_mib=8192, vms=vms, measured_used_mib=used)
+    real = 32768 - 4096 - used
+    assert (found.room_mib, found.measured_free_mib, found.memory_free_mib) == (real, real + VM, real + VM)
+    little = compute(physical_mib=32768, reserve_mib=None, vm_memory_mib=8192, vms=vms, measured_used_mib=1024)
+    assert (little.room_mib, little.measured_free_mib) == (32768 - 4096 - 1024, 32768 - 4096)
+    promised = compute(physical_mib=32768, reserve_mib=None, vm_memory_mib=8192, vms=vms)
+    assert promised.memory_free_mib == promised.room_mib + VM
 
 
 def test_every_started_vm_settles_in_the_admission_for_a_while() -> None:
@@ -429,15 +434,15 @@ def test_the_budget_alone_gives_the_slots_and_other_areas_hold_slots_and_memory(
     assert capacity.Usage() == capacity.NO_USAGE
 
 
-def test_yielding_usage_takes_no_slot_of_a_workgroup_vm() -> None:
-    """ADR-059 addendum 4: work VMs that give way on demand leave `slots_free` alone; `slots_free_now` counts them."""
+def test_yielding_usage_takes_no_room_of_a_workgroup_vm() -> None:
+    """ADR-059 addendum 4: work VMs that give way on demand leave `room_mib` alone; `room_now_mib` counts them."""
     host = 32768 + 4 * VM
     work = capacity.Usage(vms=3, memory_mib=3 * 8192, yielding_vms=2, yielding_mib=2 * 8192)  # one run VM is firm
     found = compute(physical_mib=host, reserve_mib=32768, vm_memory_mib=8192, vms=[("running", 8192)], other=work)
-    assert (found.slots_free, found.slots_yielding, found.slots_free_now) == (2, 2, 0)
+    assert (found.room_mib, found.room_now_mib) == (2 * VM, 0)
     assert (found.used_mib, found.other_vms) == (4 * VM, 3)
     full = compute(physical_mib=host, reserve_mib=32768, vm_memory_mib=8192, vms=[("running", 8192)] * 4, other=work)
-    assert (full.slots_free, full.slots_free_now) == (0, 0)
+    assert (full.room_mib, full.room_now_mib) == (0, 0)
     assert capacity.Usage(1, 2, 1, 2) + capacity.Usage(3, 4) == capacity.Usage(4, 6, 1, 2)
 
 
@@ -521,6 +526,7 @@ def test_the_allocated_gib_of_a_sparse_instance(tmp_path: Path) -> None:
 
 
 def test_the_disks_of_the_areas_add_up() -> None:
-    total = capacity.Usage(vms=1, memory_mib=2048, disk_gib=15) + capacity.Usage(vms=2, memory_mib=4096, disk_gib=30)
-    assert (total.vms, total.memory_mib, total.disk_gib) == (3, 6144, 45)
-    assert capacity.NO_USAGE.disk_gib == 0
+    one = capacity.Usage(vms=1, memory_mib=2048, disk_starting_gib=15)
+    total = one + capacity.Usage(vms=2, memory_mib=4096, disk_starting_gib=16)
+    assert (total.vms, total.memory_mib, total.disk_starting_gib) == (3, 6144, 31)
+    assert capacity.NO_USAGE.disk_starting_gib == 0

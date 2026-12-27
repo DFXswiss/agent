@@ -23,7 +23,7 @@
    (`org.admitted`);
 6. storage: the entries (`membership_entry`), the projections (`agent_hub.orgs.projection`), the wraps, the deletion
    of the wraps of removed principals in this org, the head, `platform_access` and `rotation_pending` of the org and
-   one audit row `log.<type>` per entry;
+   one audit row `log.<type>` per entry, appended after the last entry, `AUDIT_ROWS` at a time (`persist_range`);
 6a. a batch that assigns a device to the whole organization, or that adds a device (other than by its own `accept`)
    to an org that has such an assignment, only when every active device of the org after the batch reports the
    feature `log.org_assign` on its live channel (`409 peer_outdated`, ADR-075 §5: older runners cannot read the new
@@ -58,7 +58,7 @@ import psycopg
 
 from agent_hub.agents import orchestrator
 from agent_hub.agents.notify import account_change
-from agent_hub.audit.chain import AuditRow, append_audit
+from agent_hub.audit.chain import AuditRow, append_audits
 from agent_hub.audit.invites import audit_invite_use
 from agent_hub.crypto.encoding import b64u_decode, canonical
 from agent_hub.crypto.errors import CryptoError
@@ -87,6 +87,11 @@ Connection = psycopg.Connection[Any]
 Body = dict[str, Any]
 CRYPTO_FALLBACK = {"log_fork": "header_invalid"}
 INVITE_TYPES = frozenset({"invite", "invite_revoke"})
+AUDIT_ROWS = 50
+"""Audit rows of a batch per append at most (`persist_range`), so that each statement stays short (ADR-1191) whatever
+the number of entries (a request has at most 1,000). Each row writes to a random page of the index of the hash
+(`agent_hub.audit.chain.touch`), which a large audit rarely has in memory: 200 rows read more than 100 pages from the
+disk and took up to 123.9 ms (inventory V-PR2943)."""
 
 
 def browser_refuses(body: object) -> bool:
@@ -202,23 +207,21 @@ def _target(body: Body) -> tuple[str | None, str | None, str | None, str | None]
     return body.get("wg"), None, "principal", body["subject"]
 
 
-def _audit(connection: Connection, org: UUID, body: Body, appender: Appender, now: datetime) -> None:
+def _audit_row(org: UUID, body: Body, appender: Appender, now: datetime) -> AuditRow:
+    """The audit row `log.<type>` of a stored entry."""
     wg, device, target_kind, target_id = _target(body)
-    append_audit(
-        connection,
-        AuditRow(
-            at=now,
-            actor_kind=appender.actor_kind,
-            actor_id=UUID(appender.actor_id),
-            action=f"log.{body['type']}",
-            result="ok",
-            org_id=org,
-            wg_id=None if wg is None else UUID(wg),
-            device_id=None if device is None else UUID(device),
-            target_kind=target_kind,
-            target_id=target_id,
-            detail={"seq": body["seq"]},
-        ),
+    return AuditRow(
+        at=now,
+        actor_kind=appender.actor_kind,
+        actor_id=UUID(appender.actor_id),
+        action=f"log.{body['type']}",
+        result="ok",
+        org_id=org,
+        wg_id=None if wg is None else UUID(wg),
+        device_id=None if device is None else UUID(device),
+        target_kind=target_kind,
+        target_id=target_id,
+        detail={"seq": body["seq"]},
     )
 
 
@@ -568,8 +571,13 @@ def persist_range(
     appender: Appender,
     now: datetime,
 ) -> None:
-    """Store the entries `first..head` of the batch with their projections and audit rows, then its wraps."""
+    """Store the entries `first..head` of the batch with their projections, then their audit rows, then its wraps. The
+    audit rows wait for the last entry, so the batch holds the global audit lock only from there to its commit, not
+    while it writes its entries (ADR-1191); a batch with an `accept` holds it from its `invite.use` row (`_accepts`).
+    They are appended `AUDIT_ROWS` at a time in this one transaction: the lock stays held between the steps, so no
+    other row comes between them."""
     log = batch.log
+    audited: list[AuditRow] = []
     for seq in range(first, log.head.seq + 1):
         entry = log.entries[seq]
         body = cast(Body, entry["body"])
@@ -592,5 +600,7 @@ def persist_range(
         for principal in removed(before, log.states[seq]):
             # the subject of a `remove`, an agent removed with its user and an agent replaced by `agent_add`
             delete_wraps_of(connection, log.states[seq], principal)
-        _audit(connection, org, body, appender, now)
+        audited.append(_audit_row(org, body, appender, now))
+    for start in range(0, len(audited), AUDIT_ROWS):
+        append_audits(connection, audited[start : start + AUDIT_ROWS])
     _store_wraps(connection, batch, wraps, appender.id, now)

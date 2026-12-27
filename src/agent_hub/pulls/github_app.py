@@ -322,6 +322,11 @@ class RateGuard:
             return "throttled"
         return "slow" if self._below(SLOW_BELOW, now) else "ok"
 
+    def left_below(self, share: float, now: float) -> bool:
+        """Whether less than `share` of the window's quota (`limit`) is left in the reading; False while no answer
+        named the quota or the reading's window is over."""
+        return self.limit is not None and self._below(int(self.limit * share), now)
+
     def reconcile_seconds(self, now: float) -> int | None:
         """The period of the reconciliation: 60 seconds, 300 below 1,000 remaining points, None while paused."""
         return {"ok": RECONCILE_SECONDS, "slow": SLOW_RECONCILE_SECONDS, "throttled": None}[self.state(now)]
@@ -481,6 +486,10 @@ class KeptAnswers(Mapping[EtagKey, tuple[str, Any, str]]):
     def _forget(self, key: EtagKey) -> None:
         if self._entries.pop(key, None) is not None:
             self.bytes -= self._sizes.pop(key)
+
+    def drop(self, key: EtagKey) -> None:
+        """Forget the answer of `key`, if one is kept."""
+        self._forget(key)
 
     def clear(self) -> None:
         """Forget every kept answer."""

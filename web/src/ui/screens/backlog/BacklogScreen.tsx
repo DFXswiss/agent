@@ -60,6 +60,7 @@ import {
   writeSprintProfile,
 } from '../../../core/work/sprints';
 import { selectOwnType } from '../../../core/work/types';
+import { Info, InfoField } from '../../calm/Info';
 import { Page, PageHead } from '../../calm/Page';
 import { ReadState, StaleFailure } from '../../calm/ReadState';
 import { useStore } from '../../hooks/useStore';
@@ -172,6 +173,7 @@ function TopicBacklog() {
   const { t } = useI18n();
   const [params] = useSearchParams();
   const boards = useTopicBoards(org, topic);
+  const found = boards.read.status === 'ready' ? boards.read.boards.boards : [];
   const board = chosenBoard(boards.read, params.get('board'));
   const { profile } = useBoardProfile(org, board?.id ?? null);
   const boardName = useBoardName(board, profile);
@@ -183,6 +185,13 @@ function TopicBacklog() {
             board === null
               ? t('backlog.title-loading', { topic: name })
               : t('backlog.title', { board: boardName, topic: name })
+          }
+          info={
+            board === null || scrumBoard(board) ? undefined : (
+              <Info topic={t('backlog.title', { board: boardName, topic: name })} testId="backlog.kanban.info">
+                {t('backlog.kanban.info')}
+              </Info>
+            )
           }
           testId="backlog.head"
         />
@@ -203,11 +212,7 @@ function TopicBacklog() {
         />
       ) : (
         // a board of its own reads anew: its sprints, tasks and moves are its own
-        <BacklogBody
-          key={board.id}
-          board={board}
-          boards={boards.read.status === 'ready' ? boards.read.boards.boards : [board]}
-        />
+        <BacklogBody key={board.id} board={board} boards={found} />
       )}
     </Page>
   );
@@ -388,7 +393,8 @@ function Planning({
     }
     if (target === BACKLOG) return t('backlog.part.backlog');
     const sprint = backlog.sprints.find((item) => item.sprint.id === target)?.sprint ?? seen.sprints.get(target);
-    return sprint === undefined ? target : names.name(sprint);
+    // a move kept from an earlier visit may name a sprint this visit never saw: its sealed name, else "Sprint"
+    return sprint === undefined ? (names.named(target) ?? t('backlog.sprint.unknown')) : names.name(sprint);
   };
   // the sprints that stand open: the active one (else the first planned one) and every sprint a task was moved into,
   // so the task shows at its drop place; every other sprint stays closed until asked for (C6); a person's toggle wins
@@ -939,30 +945,31 @@ function useActFailure(): (error: unknown) => string {
   };
 }
 
+/** A field of a dialog: its label, its control with the (i) that explains it (`info`), and what is wrong with it. */
 function Field({
   id,
   label,
-  hint,
+  info,
   problem,
   children,
 }: {
   readonly id: string;
   readonly label: string;
-  readonly hint?: string;
+  readonly info?: ReactNode;
   readonly problem?: string | null | undefined;
   readonly children: ReactNode;
 }) {
-  return (
+  const control = (
     <div className="flex min-w-0 flex-col gap-1">
       <label htmlFor={id} className="text-sm font-medium text-theme-text">
         {label}
       </label>
       {children}
-      {hint !== undefined && (
-        <p id={`${id}-hint`} className="text-xs text-theme-text-muted">
-          {hint}
-        </p>
-      )}
+    </div>
+  );
+  return (
+    <div className="flex min-w-0 flex-col gap-1">
+      {info === undefined ? control : <InfoField info={info}>{control}</InfoField>}
       {problem != null && (
         <p id={`${id}-problem`} className="text-xs text-theme-danger-text" data-testid="backlog.dialog.problem">
           {problem}
@@ -1091,7 +1098,11 @@ function CreateDialog({ board, onClose }: { readonly board: Board; readonly onCl
       <Field
         id={`${id}-name`}
         label={t('backlog.create.name')}
-        hint={t('backlog.create.name.hint')}
+        info={
+          <Info topic={t('backlog.create.name')} testId="backlog.create.name.info">
+            {t('backlog.create.name.hint')}
+          </Info>
+        }
         problem={problem === 'name' || problem === 'goal-name' ? problems[problem] : null}
       >
         <input
@@ -1100,7 +1111,6 @@ function CreateDialog({ board, onClose }: { readonly board: Board; readonly onCl
           value={name}
           maxLength={SPRINT_NAME_MAX * 2}
           disabled={busy}
-          aria-describedby={`${id}-name-hint`}
           aria-invalid={problem === 'name' || problem === 'goal-name' ? true : undefined}
           onChange={(event) => setName(event.target.value)}
           data-testid="backlog.create.name"
@@ -1127,7 +1137,7 @@ const dayAfter = (day: string, days: number): string =>
   new Date(Date.parse(`${day}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
 
 /** "Start sprint": its first and last day (two weeks from today, as proposed). The days are UTC days, as the hub keeps
- *  them, so "today" is the UTC day, and the dialog says so. */
+ *  them, so "today" is the UTC day, and the (i) of the first day says so. */
 function StartDialog({
   sprint,
   name,
@@ -1142,7 +1152,7 @@ function StartDialog({
   const { t, locale } = useI18n();
   const failureOf = useActFailure();
   const id = useId();
-  // the UTC day the fields take; the sentence shows it by the language
+  // the UTC day the fields take; the explanation shows it by the language
   const today = new Date(app.tasks.now()).toISOString().slice(0, 10);
   const [start, setStart] = useState(sprint.start ?? today);
   const [end, setEnd] = useState(sprint.end ?? dayAfter(sprint.start ?? today, 13));
@@ -1173,10 +1183,15 @@ function StartDialog({
       onCancel={() => onClose(null, failure !== null)}
       onSubmit={() => void save()}
     >
-      <p className="text-sm text-theme-text-body" data-testid="backlog.start.utc">
-        {t('backlog.start.utc', { today: formatDay(today, locale) })}
-      </p>
-      <Field id={`${id}-start`} label={t('backlog.start.first')}>
+      <Field
+        id={`${id}-start`}
+        label={t('backlog.start.first')}
+        info={
+          <Info topic={t('backlog.start.first')} testId="backlog.start.utc">
+            {t('backlog.start.first.info', { today: formatDay(today, locale) })}
+          </Info>
+        }
+      >
         <input
           id={`${id}-start`}
           type="date"

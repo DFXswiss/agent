@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import json
 import random
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -17,8 +19,9 @@ from typing import Any, cast
 import pytest
 
 from agent_cli import a38_errors
+from agent_hub.automerge import hubfacts
 from agent_hub.automerge.rules import gate, guard, migrations, policy
-from agent_hub.pulls.github_app import GitHubAppError
+from agent_hub.pulls.github_app import GitHubAppError, RestAnswer
 from agent_runner.github import merge as device_merge
 from agent_runner.github.client import GitHubError
 from agent_runner.operations import settings as workgroup_settings
@@ -45,6 +48,8 @@ class Read:
             return (await self.fake.request("GET", path)).data
         except GitHubError as error:
             raise GitHubAppError(error.kind) from None
+
+    fresh = get
 
     async def items(self, path: str, *, key: str | None = None, params: Any = None, max_pages: int = 10) -> list[Any]:
         query = {"filter": "all"} if params and params.get("filter") == "all" else None
@@ -76,7 +81,7 @@ def test_the_migration_facts_agree(declaration: bytes | None, ids: bytes | None)
     client: Any = migration_cases.files(declaration, ids)
     read = Read(client)
     statuses = [{"context": "agent/migrations", "state": "error"}]
-    assert run(migrations.state(read, "o/r", "develop", statuses)) == run(
+    assert run(migrations.state(read, "o/r", "develop", statuses, None)) == run(
         device.migrations_state(client, "o/r", "develop", statuses)
     )
     for paths in (None, ["src/agent_hub/db/migrations/0001_a.sql"], ["README.md"]):
@@ -90,13 +95,214 @@ def test_a_migration_file_that_does_not_read() -> None:
     with pytest.raises(GitHubError):
         run(device.migrations_state(client, "o/r", "develop", []))
     with pytest.raises(GitHubAppError):
-        run(migrations.state(Read(client), "o/r", "develop", []))
+        run(migrations.state(Read(client), "o/r", "develop", [], None))
     assert run(migrations.files(Read(client), "o/r", "develop", ["a.sql"])) is run(
         device.migration_files(client, "o/r", "develop", ["a.sql"])
     )
     held = FakeGitHub(answers={"/repos/o/r/contents/.agent/migrations.json": GitHubError("rate_limited")})
     with pytest.raises(GitHubAppError):
         run(migrations.files(Read(held), "o/r", "develop", ["a.sql"]))
+
+
+HUB_DIR = migration_cases.HUB["dir"]
+TREE, NEW_BLOB = "7" * 40, "8" * 40
+NEW_ID = "20261226120000_b"
+ADDED = [{"filename": f"{HUB_DIR}/{NEW_ID}.sql", "status": "added", "sha": NEW_BLOB, "changes": 2}]
+
+
+def _blob(text: str) -> dict[str, Any]:
+    return {**contents(text.encode()), "sha": NEW_BLOB, "size": len(text.encode())}
+
+
+def _tree(*names: str) -> dict[str, Any]:
+    return {"truncated": False, "tree": [{"path": name, "type": "blob", "mode": "100644"} for name in names]}
+
+
+def _declaring(text: str = "SELECT 1;\n", answers: dict[str, Any] | None = None) -> FakeGitHub:
+    """A base with the ID series `hub`, which holds `0001_a.sql`, and the blob of the new migration."""
+    client = migration_cases.files(migration_cases.DECLARATIONS[2], migration_cases.IDS[1])
+    parent, _, name = HUB_DIR.rpartition("/")
+    client.answers.update(
+        {
+            f"/repos/o/r/contents/{parent}": [{"name": name, "type": "dir", "sha": TREE}],
+            f"/repos/o/r/git/trees/{TREE}": _tree("0001_a.sql"),
+            f"/repos/o/r/git/blobs/{NEW_BLOB}": _blob(text),
+            **(answers or {}),
+        }
+    )
+    return client
+
+
+def _state(client: FakeGitHub, *states: str, files: list[dict[str, Any]] | None = ADDED) -> str:
+    migrations.REQUIRED.clear()
+    statuses = [{"context": "agent/migrations", "state": state} for state in states]
+    return str(run(migrations.state(Read(client), "o/r", "develop", statuses, files)))
+
+
+def test_the_hub_judges_the_migrations_without_a_status() -> None:
+    """DFXswiss/agent#2735 waited for a status nobody wrote; a finding still holds the head, also beside a green
+    status, and a red or pending one is never lifted."""
+    assert _state(_declaring()) == "success"
+    assert _state(_declaring(f"-- requires: 0001_a\n-- requires: {NEW_ID}\n")) == "failure"
+    assert _state(_declaring("-- requires: 0001_a\n")) == "success"
+    assert _state(_declaring("-- requires: 0002_x\n"), "success") == "failure"
+    assert [_state(_declaring(), state) for state in ("success", "pending", "failure")] == [
+        "success",
+        "pending",
+        "failure",
+    ]
+    edited = [{"filename": f"{HUB_DIR}/0001_a.sql", "status": "modified", "sha": NEW_BLOB, "changes": 1}]
+    assert _state(_declaring(), files=edited) == "failure"
+    taken = _tree("20261226120000_z.sql")
+    assert _state(_declaring(answers={f"/repos/o/r/git/trees/{TREE}": taken}), "success") == "failure"
+
+
+def test_what_the_hub_cannot_judge_never_passes_by_itself() -> None:
+    cut = {f"/repos/o/r/git/trees/{TREE}": {"truncated": True, "tree": []}}
+    assert _state(_declaring(answers=cut)) == "missing"
+    assert _state(_declaring(), files=None) == "missing"
+    assert _state(_declaring(), files=[{"filename": "README.md", "status": "modified"}]) == "missing"
+    unread = {f"/repos/o/r/git/blobs/{NEW_BLOB}": GitHubError("unreachable")}
+    assert _state(_declaring(answers=unread), "success") == "missing"
+    other = {f"/repos/o/r/git/blobs/{NEW_BLOB}": {**_blob("SELECT 1;\n"), "sha": TREE}}
+    assert _state(_declaring(answers=other)) == "missing"
+    with pytest.raises(GitHubAppError):
+        _state(_declaring(answers={f"/repos/o/r/git/trees/{TREE}": GitHubError("rate_limited")}))
+
+
+@pytest.mark.parametrize(
+    "answers",
+    [
+        {f"/repos/o/r/git/trees/{TREE}": []},
+        {f"/repos/o/r/git/trees/{TREE}": {"truncated": False, "tree": ["0001_a.sql"]}},
+        {f"/repos/o/r/git/trees/{TREE}": {"truncated": False, "tree": [{"type": "blob"}]}},
+        {f"/repos/o/r/contents/{HUB_DIR.rpartition('/')[0]}": {"type": "file"}},
+        {f"/repos/o/r/contents/{HUB_DIR.rpartition('/')[0]}": ["migrations"]},
+        {
+            f"/repos/o/r/contents/{HUB_DIR.rpartition('/')[0]}": [
+                {"name": f"n{n}", "type": "file", "sha": TREE} for n in range(1000)
+            ]
+        },
+        {f"/repos/o/r/git/blobs/{NEW_BLOB}": {"encoding": "none", "content": "", "sha": NEW_BLOB, "size": 0}},
+        {f"/repos/o/r/git/blobs/{NEW_BLOB}": {**_blob("SELECT 1;\n"), "size": 1}},
+    ],
+)
+def test_a_malformed_or_limited_answer_holds_the_head(answers: dict[str, Any]) -> None:
+    assert _state(_declaring(answers=answers)) == "missing"
+
+
+@pytest.mark.parametrize("change", [{"type": None}, {"type": "file"}, {"mode": None}, {"path": None}])
+def test_an_entry_of_the_base_that_misses_a_part_holds_the_head(change: dict[str, Any]) -> None:
+    """Review 2 of #2914: a tree entry without its type was left out, so an edit of that migration passed."""
+    tree = _tree("0001_a.sql")
+    tree["tree"][0].update(change)
+    edited = [{"filename": f"{HUB_DIR}/0001_a.sql", "status": "modified", "sha": NEW_BLOB, "changes": 1}]
+    for states in ((), ("success",)):
+        assert _state(_declaring(answers={f"/repos/o/r/git/trees/{TREE}": tree}), *states, files=edited) == "missing"
+
+
+@pytest.mark.parametrize("missing", ["name", "type", "sha"])
+def test_a_directory_entry_that_misses_a_part_holds_the_head(missing: str) -> None:
+    parent, _, name = HUB_DIR.rpartition("/")
+    entry = {key: value for key, value in (("name", name), ("type", "dir"), ("sha", TREE)) if key != missing}
+    assert _state(_declaring(answers={f"/repos/o/r/contents/{parent}": [entry]}), "success") == "missing"
+
+
+def test_a_build_after_a_merge_judges_on_the_base_after_it() -> None:
+    """Review 2 of #2914: the builds of a pass share one `AppRead`, which gave the second build the directory of the
+    base from before the merge, so a head with the ID the merged one took passed."""
+    client = _declaring()
+
+    class App:
+        async def rest(self, path: str, params: Any = None, *, keep: bool = True) -> RestAnswer:
+            return RestAnswer(await Read(client).get(path, params))
+
+    shared = hubfacts.AppRead(cast(Any, App()), lambda: datetime(2026, 12, 26, tzinfo=UTC))
+    migrations.REQUIRED.clear()
+
+    async def builds() -> tuple[str, str]:
+        before = await migrations.state(shared, "o/r", "develop", [], ADDED)
+        parent, _, name = HUB_DIR.rpartition("/")
+        client.answers[f"/repos/o/r/contents/{parent}"] = [{"name": name, "type": "dir", "sha": "9" * 40}]
+        client.answers[f"/repos/o/r/git/trees/{'9' * 40}"] = _tree("0001_a.sql", "20261226120000_z.sql")
+        return before, await migrations.state(shared, "o/r", "develop", [], ADDED)
+
+    assert run(builds()) == ("success", "failure")
+
+
+def test_a_record_of_a_file_that_misses_a_part_holds_the_head() -> None:
+    """Review 2 of #2914: an edited migration whose record had no status was left out, and the head passed."""
+    edited = {"filename": f"{HUB_DIR}/0001_a.sql", "sha": NEW_BLOB, "changes": 1}
+    assert _state(_declaring(), "success", files=[*ADDED, edited]) == "missing"
+    assert _state(_declaring(), "success", files=[*ADDED, {**edited, "status": "moved"}]) == "missing"
+    assert _state(_declaring(), "success", files=[*ADDED, {"status": "modified"}]) == "missing"
+    assert _state(_declaring(), "success", files=[{**ADDED[0], "sha": None}]) == "missing"
+    assert _state(_declaring(), files=[*ADDED, {"filename": "README.md"}]) == "success"  # no migration
+
+
+def test_a_series_without_a_directory_and_a_link_in_it_hold_no_files() -> None:
+    parent = HUB_DIR.rpartition("/")[0]
+    answers: tuple[Any, ...] = (GitHubError("not_found"), [])
+    for answer in answers:
+        assert _state(_declaring(answers={f"/repos/o/r/contents/{parent}": answer})) == "success"
+    link = {"path": "20261226120000_z.sql", "type": "blob", "mode": migrations.SYMLINK}
+    linked = {f"/repos/o/r/git/trees/{TREE}": {"truncated": False, "tree": [link]}}
+    assert _state(_declaring(answers=linked)) == "success"
+
+
+def test_the_bounds_of_the_reads(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert _state(_declaring("-- requires: 0001_a, 0002_b\n")) == "failure"  # a malformed requirement
+    monkeypatch.setattr(migrations, "MAX_NEW", 0)
+    assert _state(_declaring()) == "missing"
+    assert _state(_declaring(), "success") == "success"  # what the hub cannot judge keeps the word of the status
+    monkeypatch.setattr(migrations, "MAX_NEW", 1)
+    monkeypatch.setattr(migrations, "REQUIRED_MAX", 1)
+    assert _state(_declaring()) == "success"
+    migrations.REQUIRED["o/r@older"] = ()
+    migrations.REQUIRED.move_to_end("o/r@older", last=False)
+    other = [{**ADDED[0], "sha": TREE}]
+    client = _declaring(answers={f"/repos/o/r/git/blobs/{TREE}": {**_blob("SELECT 1;\n"), "sha": TREE}})
+    assert run(migrations.state(Read(client), "o/r", "develop", [], other)) == "success"
+    assert list(migrations.REQUIRED) == [f"o/r@{TREE}"]
+
+
+def test_the_requirements_of_a_blob_are_read_once() -> None:
+    client = _declaring("-- requires: 0001_a\n")
+    assert _state(client) == "success"
+    del client.answers[f"/repos/o/r/git/blobs/{NEW_BLOB}"]
+    assert run(migrations.state(Read(client), "o/r", "develop", [], ADDED)) == "success"
+
+
+def test_a_repair_reads_the_released_files() -> None:
+    """The rename of a duplicate of the base passes only when `released.txt` can be trusted and names no moved file."""
+    tree = _tree("0001_a.sql", "0001_b.sql")
+    files = [
+        {
+            "filename": f"{HUB_DIR}/{NEW_ID}.sql",
+            "previous_filename": f"{HUB_DIR}/0001_b.sql",
+            "status": "renamed",
+            "sha": NEW_BLOB,
+            "changes": 0,
+        }
+    ]
+    # a number twice is no duplicate of an ID series: the rename stays a change of the base
+    assert _state(_declaring(answers={f"/repos/o/r/git/trees/{TREE}": tree}), files=files) == "failure"
+    tree = _tree("20261225120000_a.sql", "20261225120000_b.sql")
+    files[0]["previous_filename"] = f"{HUB_DIR}/20261225120000_b.sql"
+    released = f"/repos/o/r/contents/{HUB_DIR}/released.txt"
+    for text, expected in (
+        (None, "failure"),
+        ("# seed 3\n", "failure"),
+        ("# seed 3\n0001_x 4\n", "success"),
+        ("# seed 3\n20261225120000_b 4\n", "failure"),
+    ):
+        answers: dict[str, Any] = {f"/repos/o/r/git/trees/{TREE}": tree}
+        if text is not None:
+            answers[released] = contents(text.encode())
+        assert _state(_declaring(answers=answers), files=files) == expected, text
+    for answer in (GitHubError("unreachable"), {"type": "dir"}, contents(b"\xff")):
+        answers = {f"/repos/o/r/git/trees/{TREE}": tree, released: answer}
+        assert _state(_declaring(answers=answers), files=files) == "missing"
 
 
 # -- the gate and the light checks -----------------------------------------------------------------------------------
@@ -216,6 +422,49 @@ def test_the_light_checks_agree(config: bytes | None) -> None:
         client: Any = light_world(rng, config)
         args = (gate_cases.REPO, gate_cases.NUMBER, gate_cases.HEAD)
         assert run(gate.light_passes(Read(client), *args)) == run(device.light_passes(client, *args))
+
+
+LISTED_ONLY = json.dumps(
+    {key: value for key, value in json.loads(GUARD_CONFIG).items() if key not in ("lifecycle", "public_ci_on_github")}
+).encode()
+"""A trusted file that lists its workflows for the approval of held runs and requires none."""
+
+
+@pytest.mark.parametrize(
+    ("config", "passes"),
+    [(None, False), (LISTED_ONLY, False), (GUARD_CONFIG, True)],
+    ids=["no file", "listed only", "required"],
+)
+def test_a_repository_that_must_require_a_light_check_is_held_without_one(config: bytes | None, passes: bool) -> None:
+    """ADR-2869: a green head passes with a file that requires its light checks; without one no head passes, and only
+    a repository that need not require them passes as before, also a head on which nothing ran."""
+    repo, head = gate_cases.REPO, gate_cases.HEAD
+    client: Any = light_world(random.Random(0), config)
+    client.answers[f"/repos/{repo}"] = {"default_branch": "develop"}
+    client.answers[f"/repos/{repo}/pulls/{gate_cases.NUMBER}"] = {
+        "base": {"ref": "develop", "repo": {"default_branch": "develop"}},
+        "labels": [],
+    }
+    client.lists[f"/repos/{repo}/actions/runs"] = [
+        {
+            "id": ident,
+            "path": f".github/workflows/{name}.yml",
+            "status": "completed",
+            "conclusion": "success",
+            "created_at": "2026-12-15T10:00:00Z",
+        }
+        for ident, name in enumerate(("platform-pr-check", "platform-static"))
+    ]
+    client.lists[f"/repos/{repo}/commits/{head}/check-runs?all"] = [
+        {"id": ident, "name": name, "status": "completed", "conclusion": "success"}
+        for ident, name in enumerate(("check", "static"))
+    ]
+    if not passes:  # nothing ran on the head
+        client.lists[f"/repos/{repo}/actions/runs"] = []
+        client.lists[f"/repos/{repo}/commits/{head}/check-runs?all"] = []
+    args = (repo, gate_cases.NUMBER, head)
+    assert run(gate.light_passes(Read(client), *args)) is True
+    assert run(gate.light_passes(Read(client), *args, named=True)) is passes
 
 
 def test_a_held_light_read_is_raised() -> None:

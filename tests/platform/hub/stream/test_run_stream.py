@@ -29,6 +29,8 @@ from websockets.sync.client import connect as ws_connect
 
 from agent_hub.runplace import store, stream
 from agent_hub.stream.ws import DATA_BUFFER
+from tests.platform.forward_loop import forward
+from tests.platform.forward_loop import run as run_forward
 from tests.platform.hub.capacity.test_moves import Moves
 from tests.platform.hub.capacity.test_run_placement import REPORT, ROOMY, busy, operation, placed, run
 from tests.platform.hub.capacity.test_work_start import PATH
@@ -113,7 +115,7 @@ def test_the_ends_pair_by_their_named_roles_whatever_arrives_first(target_first:
         await scene.frame(source, "run.close", "source")
 
     asyncio.run(body())
-    assert source.kinds() == ["run.paired", "run.credit", "run.closed"]
+    assert source.kinds() == ["run.paired", "run.credit"]  # it left itself
     assert target.kinds() == ["run.paired", "run.data", "run.closed"]
     assert target.frames[1]["role"] == "target"
     assert source.frames[1] == {
@@ -296,6 +298,32 @@ def test_an_end_whose_socket_ends_closes_its_transfers() -> None:
     assert scene.channels.transfers == {}
 
 
+@pytest.mark.parametrize("same_device", [True, False], ids=["one-device", "two-devices"])
+@pytest.mark.parametrize("role", ["source", "target"])
+def test_the_end_that_left_hears_nothing_and_opens_the_phase_again_at_once(role: str, same_device: bool) -> None:
+    """A `run.closed` for the end that left would reach the end it opened again under the same key: only the other end
+    hears that it left, the new end takes the free role at once, and both pair again."""
+    scene, source = Scene(), Sink(A)
+    target = source if same_device else Sink(B)
+    peer = stream.PEER[role]
+    sinks = {"source": source, "target": target}
+
+    async def body() -> None:
+        await scene.pair(source, target)
+        await scene.frame(sinks[role], "run.close", role)
+        await scene.frame(sinks[role], "run.open", role)
+        await scene.frame(sinks[peer], "run.open", peer)
+
+    asyncio.run(body())
+
+    def heard(end: str) -> list[tuple[str, str | None]]:
+        return [(frame["type"], frame.get("reason")) for frame in sinks[end].frames if frame["role"] == end]
+
+    assert heard(role) == [("run.paired", None), ("run.paired", None)]
+    assert heard(peer) == [("run.paired", None), ("run.closed", f"{role}_left"), ("run.paired", None)]
+    assert scene.channels.transfers[(PLACEMENT, "workspace")].paired
+
+
 def test_the_hub_ends_an_unpaired_end_and_a_transfer_past_its_time(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(stream, "PAIR_SECONDS", 0.01)
     monkeypatch.setattr(stream, "STREAM_SECONDS", 0.02)
@@ -311,6 +339,132 @@ def test_the_hub_ends_an_unpaired_end_and_a_transfer_past_its_time(monkeypatch: 
     assert lone.frames[-1]["reason"] == "unpaired"
     assert (source.frames[-1]["reason"], target.frames[-1]["reason"]) == ("expired", "expired")
     assert scene.channels.transfers == {}
+
+
+class Checked(Scene):
+    """A paired stream of the phase `calls` whose checks after the pairing are recorded in `checks` and answered by
+    `answer`."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.source, self.target = Sink(A), Sink(B)
+        self.checks: list[tuple[UUID, UUID, str, str]] = []
+        self.failing = False
+        self.asked = asyncio.Event()
+        self.going = asyncio.Event()
+        self.going.set()
+
+    async def admit(self, device: UUID, placement: UUID, phase: str, role: str) -> bool:
+        self.checks.append((device, placement, phase, role))
+        self.asked.set()
+        await self.going.wait()
+        if self.failing:
+            raise ConnectionError("the database does not answer")
+        return self.allowed
+
+    async def open(self) -> stream.Transfer:
+        for sink, role in ((self.source, "source"), (self.target, "target")):
+            opening = {"type": "run.open", "placement": str(PLACEMENT), "phase": stream.CALLS, "role": role}
+            await self.channels.frame(sink, opening, admit=self.admit, audit=self.record, calls=True)
+        self.checks.clear()
+        self.asked.clear()
+        return self.channels.transfers[(PLACEMENT, stream.CALLS)]
+
+    def heard(self) -> list[list[tuple[str, str | None]]]:
+        return [[(frame["type"], frame.get("reason")) for frame in sink.frames] for sink in (self.source, self.target)]
+
+
+CHECK = (UUID(B), PLACEMENT, stream.CALLS, "target")
+OPEN: list[tuple[str, str | None]] = [("run.paired", None)]
+
+
+def test_a_stream_of_calls_lasts_as_long_as_its_placement_runs() -> None:
+    """The phase `calls` carries the relay of a job's SSH agent (ML-18): no fixed time ends it. Every hour the hub
+    repeats the check of the target's end, once and without a frame; the first one that refuses ends the stream."""
+
+    async def body() -> None:
+        scene = Checked()
+        found = await scene.open()
+        for hour in range(1, 31):
+            await forward(stream.STREAM_SECONDS - 60)
+            assert len(scene.checks) == hour - 1
+            await forward(60)
+            assert scene.checks == [CHECK] * hour
+        assert scene.heard() == [OPEN, OPEN]
+        assert scene.channels.transfers == {(PLACEMENT, stream.CALLS): found}
+        scene.allowed = False
+        await forward(stream.STREAM_SECONDS)
+        assert scene.heard() == [[*OPEN, ("run.closed", "expired")]] * 2
+        assert [(action, detail.get("reason")) for action, detail in scene.audit] == [
+            ("run_stream.connect", None),
+            ("run_stream.close", "expired"),
+        ]
+        assert scene.channels.transfers == {}
+        await forward(2 * stream.STREAM_SECONDS)
+        assert len(scene.checks) == 31  # no timer is left
+
+    run_forward(body())
+
+
+def test_a_check_of_a_stream_of_calls_that_fails_ends_nothing_and_is_repeated() -> None:
+    """The database does not answer: the stream goes on, the hub checks again after `CHECK_AGAIN_SECONDS`, and after an
+    answer hourly again."""
+
+    async def body() -> None:
+        scene = Checked()
+        await scene.open()
+        scene.failing = True
+        await forward(stream.STREAM_SECONDS)
+        assert len(scene.checks) == 1
+        await forward(stream.CHECK_AGAIN_SECONDS / 2)
+        assert len(scene.checks) == 1
+        await forward(stream.CHECK_AGAIN_SECONDS / 2)
+        assert len(scene.checks) == 2
+        scene.failing = False
+        await forward(stream.CHECK_AGAIN_SECONDS)
+        assert len(scene.checks) == 3
+        await forward(stream.STREAM_SECONDS - 60)
+        assert len(scene.checks) == 3
+        await forward(60)
+        assert scene.checks == [CHECK] * 4
+        assert scene.heard() == [OPEN, OPEN]
+        scene.failing = True
+        await forward(stream.STREAM_SECONDS)
+        scene.failing, scene.allowed = False, False
+        await forward(stream.CHECK_AGAIN_SECONDS)
+        assert scene.heard() == [[*OPEN, ("run.closed", "expired")]] * 2
+
+    run_forward(body())
+
+
+@pytest.mark.parametrize("answer", ["goes-on", "refused", "failed"])
+def test_a_stream_of_calls_that_ends_during_its_check_is_left_alone(answer: str) -> None:
+    """The source leaves while the check runs in its worker thread, and both ends open the phase again at once: whatever
+    the check of the old stream answers changes nothing - no second close, no timer - and the new stream has only its
+    own hourly check."""
+
+    async def body() -> None:
+        scene = Checked()
+        await scene.open()
+        scene.going.clear()
+        await forward(stream.STREAM_SECONDS)
+        assert scene.asked.is_set()
+        leaving = {"type": "run.close", "placement": str(PLACEMENT), "phase": stream.CALLS, "role": "source"}
+        await scene.channels.frame(scene.source, leaving, admit=scene.admit, audit=scene.record, calls=True)
+        other = Checked()  # admits the new ends while the old check still waits
+        other.channels, other.audit = scene.channels, scene.audit
+        other.source, other.target = scene.source, scene.target
+        new = await other.open()
+        before = (scene.heard(), list(scene.audit), new.timer)
+        scene.allowed, scene.failing = answer == "goes-on", answer == "failed"
+        scene.going.set()
+        await forward(0)
+        assert (scene.heard(), scene.audit, new.timer) == before
+        assert scene.channels.transfers == {(PLACEMENT, stream.CALLS): new}
+        await forward(stream.STREAM_SECONDS)
+        assert (len(scene.checks), other.checks) == (1, [CHECK])
+
+    run_forward(body())
 
 
 @pytest.mark.parametrize(

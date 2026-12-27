@@ -15,7 +15,8 @@ may read the workgroup (ADR-089) and checks every row again. The hub only reads 
   `expired`); by task the sums per task (the page's tasks are chosen first, then only their sessions are summed). Rows
   newest first (sessions by creation, tasks by the task's creation), at most `limit` (default 50, max 200) with the
   cursor `next_before` of `agent_hub.device.tasks`; `total` sums the whole period on the first page (null with
-  `before`, so paging does not aggregate the period again).
+  `before`, so paging does not aggregate the period again). Every figure comes from the kept figures per session
+  (`agent_hub.analysis.figures`, V54), so no read counts an operation or a charge.
 - **Audit**: the rows of the workgroup (`wg_id` = the workgroup, in its organization) newest first by `seq`, filtered
   by period, action (the action or a dotted group, as `agent_hub.audit.query`), task and session; the cursor of
   `agent_hub.audit.query`. Rows as the hash covers them, except that a row's `detail` keeps at most `MAX_DETAIL_KEYS`
@@ -40,6 +41,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub import compat
+from agent_hub.analysis import figures
 from agent_hub.audit import period as audit_period
 from agent_hub.audit import query as audit_query
 from agent_hub.audit.period import query_time
@@ -60,36 +62,10 @@ FIRST_DETAIL_KEYS = ("event", "reason", "code", "attempt", "state")
 BY = ("task", "session")
 ENTITY_KINDS = ("session", "vm", "workvm")
 FAILED_STATES = ("failed", "denied", "rejected", "expired")
+"""The states the figures of a session count as failed (`hub.session_figure_operation`)."""
 OPERATION_STATES = frozenset(
     {"received", "rejected", "accepted", "duplicate", "denied", "executing", "succeeded", "failed", "expired"}
 )
-FIGURES = (
-    "requests",
-    "input_tokens",
-    "output_tokens",
-    "cache_read_tokens",
-    "cache_write_tokens",
-    "cost_micro_usd",
-    "charged_micro_usd",
-    "runtime_ms",
-    "operations",
-    "failed_operations",
-)
-_SESSIONS = """
-WITH s AS (
-  SELECT s.id, s.task_id, s.parent_session_id, s.depth, s.state, s.model_id, s.created_at, s.ended_at,
-    coalesce(u.requests, 0) AS requests, coalesce(u.input_tokens, 0) AS input_tokens,
-    coalesce(u.output_tokens, 0) AS output_tokens, coalesce(u.cache_read_tokens, 0) AS cache_read_tokens,
-    coalesce(u.cache_write_tokens, 0) AS cache_write_tokens, coalesce(u.cost_micro_usd, 0) AS cost_micro_usd,
-    (SELECT coalesce(sum(c.amount_micro_usd), 0) FROM hub.charge c WHERE c.session_id = s.id) AS charged_micro_usd,
-    (extract(epoch FROM coalesce(s.ended_at, %(now)s) - s.created_at) * 1000)::bigint AS runtime_ms,
-    (SELECT count(*) FROM hub.operation o WHERE o.session_id = s.id) AS operations,
-    (SELECT count(*) FROM hub.operation o WHERE o.session_id = s.id AND o.state = ANY(%(failed)s)) AS failed_operations
-  FROM hub.session s LEFT JOIN hub.usage_counter u ON u.session_id = s.id
-  WHERE s.wg_id = %(wg)s AND s.created_at >= %(since)s AND s.created_at < %(until)s{only}
-)
-"""
-_SUMS = ", ".join(f"coalesce(sum({name}), 0)::bigint" for name in FIGURES)
 
 
 @dataclass(frozen=True)
@@ -143,7 +119,7 @@ def _workgroup_and_code(connection: Connection, view: DeviceView, wg: UUID) -> b
 
 
 def _figures(values: tuple[Any, ...]) -> dict[str, int]:
-    return {name: int(value) for name, value in zip(FIGURES, values, strict=True)}
+    return {name: int(value) for name, value in zip(figures.FIGURES, values, strict=True)}
 
 
 def usage(
@@ -159,25 +135,24 @@ def usage(
 ) -> dict[str, Any]:
     """The usage of the workgroup in the period (module docstring)."""
     _workgroup(connection, view, wg)
-    params: dict[str, Any] = {"wg": wg, "since": when.since, "until": when.until, "now": now}
-    params.update(failed=list(FAILED_STATES), limit=limit + 1)
-    every = _SESSIONS.format(only="")
+    params: dict[str, Any] = {"wg": wg, "since": when.since, "until": when.until, "limit": limit + 1}
     total = None
     cursor = ""
     if before is None:
-        counted = connection.execute(
-            f"{every} SELECT count(*), count(DISTINCT task_id), {_SUMS} FROM s", params
-        ).fetchall()[0]
-        total = {"sessions": int(counted[0]), "tasks": int(counted[1]), **_figures(counted[2:])}
+        sessions, tasks, sums = figures.total(connection, wg, when.since, when.until, now)
+        total = {"sessions": sessions, "tasks": tasks, **_figures(sums)}
     else:
         params["at"], params["id"] = decode_cursor(before)
         cursor = " AND (created_at, id) < (%(at)s, %(id)s)"
     if by == "session":
+        # the page's sessions first (the order of the index `session_wg`), then the figures of only these
         found = connection.execute(
-            f"{every} SELECT id, task_id, parent_session_id, depth, state, model_id, created_at, ended_at,"
-            f" {', '.join(FIGURES)} FROM s WHERE true{cursor} ORDER BY created_at DESC, id DESC LIMIT %(limit)s",
+            "SELECT id, task_id, parent_session_id, depth, state, model_id, created_at, ended_at FROM hub.session"
+            f" WHERE wg_id = %(wg)s AND created_at >= %(since)s AND created_at < %(until)s{cursor}"
+            " ORDER BY created_at DESC, id DESC LIMIT %(limit)s",
             params,
         ).fetchall()
+        each = figures.of_sessions(connection, [item[0] for item in found[:limit]], now)
         rows = [
             {
                 "session_id": str(item[0]),
@@ -188,7 +163,7 @@ def usage(
                 "model_id": item[5],
                 "created_at": format_time(item[6]),
                 "ended_at": None if item[7] is None else format_time(item[7]),
-                **_figures(item[8:]),
+                **_figures(each[item[0]]),
             }
             for item in found[:limit]
         ]
@@ -201,21 +176,14 @@ def usage(
             " ORDER BY created_at DESC, id DESC LIMIT %(limit)s",
             params,
         ).fetchall()
-        params["tasks"] = [item[0] for item in found[:limit]]
-        sums = {
-            item[0]: item[1:]
-            for item in connection.execute(
-                f"{_SESSIONS.format(only=' AND s.task_id = ANY(%(tasks)s)')}"
-                f" SELECT task_id, count(*), {_SUMS} FROM s GROUP BY task_id",
-                params,
-            )
-        }
+        page = [item[0] for item in found[:limit]]
+        by_task = figures.of_tasks(connection, wg, page, when.since, when.until, now=now)
         rows = [
             {
                 "task_id": str(item[0]),
                 "created_at": format_time(item[1]),
-                "sessions": int(sums[item[0]][0]),
-                **_figures(sums[item[0]][1:]),
+                "sessions": by_task[item[0]][0],
+                **_figures(by_task[item[0]][1]),
             }
             for item in found[:limit]
         ]

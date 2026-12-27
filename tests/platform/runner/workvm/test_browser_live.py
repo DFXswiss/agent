@@ -26,7 +26,9 @@ from agent_runner.workvm import browser_helper, browser_live, hints, service, sh
 from agent_runner.workvm import browser_records as rows
 from agent_runner.workvm.browser import Browsers
 from agent_runner.workvm.browser_live import Link, LiveStreams, spawn_process
+from agent_runner.workvm.jobs import WorkVmError
 from agent_runner.workvm.manager import WorkVms
+from agent_runner.workvm.remote import SpawnFailed
 from agent_runner.workvm.shell import SlotCommand, VmShell
 
 from .kit import SESSION, WG, World, session
@@ -309,6 +311,52 @@ def test_the_end_of_the_screencast_ends_the_stream(world: World) -> None:
     assert live_for(world, body) is not None
 
 
+def test_a_broken_stream_within_a_frame_keeps_the_vm(world: World) -> None:
+    """The stream to a VM on another device breaks in the middle of a frame (`remote.RemoteProcess`): the helper broke
+    nothing, so the VM stays and the next hint starts the screencast again."""
+
+    async def body(browsers: Browsers, live: LiveStreams, hub: Hub, process: FakeProcess) -> Any:
+        await live.start(SESSION)
+        await until(lambda: len(hub.posts) == 1)
+        process.stdout.feed_data(b'{"bytes": 9, "width": 1, "height": 1}\nabc')
+        await asyncio.sleep(0.05)
+        process.stdout.set_exception(ConnectionResetError("stream"))
+        await until(lambda: not live.tasks)
+        assert await live.start(SESSION) is True
+        await live.stop_all()
+        return await browsers.running(SESSION)
+
+    assert live_for(world, body) is not None
+    assert not any(line.startswith("runner.browser lost") for line in world.logs)
+
+
+@pytest.mark.parametrize(
+    ("error", "code"),
+    [
+        (FileNotFoundError(2, "No such file", "/a/path"), "FileNotFoundError"),
+        (SpawnFailed("process_limit"), "process_limit"),
+        (WorkVmError("workvm_unavailable"), "workvm_unavailable"),
+    ],
+)
+def test_a_screencast_that_does_not_start_ends_the_stream(world: World, error: Exception, code: str) -> None:
+    """The log names why: a code, or only the type of an error whose text may name a path."""
+
+    async def body(browsers: Browsers, live: LiveStreams, hub: Hub, process: FakeProcess) -> Any:
+        async def spawn(_vm: Any, _argv: Any) -> Any:
+            raise error
+
+        live.link.spawn = spawn
+        await live.start(SESSION)
+        [task] = live.tasks.values()
+        await until(lambda: not live.tasks)
+        assert task.exception() is None
+        return await browsers.running(SESSION)
+
+    assert live_for(world, body) is not None
+    assert any(line.endswith("frames=0 bytes=0") for line in world.logs)
+    assert [line.split(" code=")[1] for line in world.logs if "live_start_failed" in line] == [code]
+
+
 def test_closing_the_browser_ends_its_stream(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(browser_live, "STOP_WAIT", 0.05)
 
@@ -358,7 +406,7 @@ def test_the_hint_starts_the_stream_of_a_valid_session(monkeypatch: pytest.Monke
 
     found: dict[str, Any] = {"browsers": None}
     monkeypatch.setattr(hints, "browsers_for", lambda context: found["browsers"])
-    assert {"browser": hints.watch} == hints.HANDLERS
+    assert {"browser": hints.watch, "work.call": hints.join_calls} == hints.HANDLERS
     asyncio.run(hints.watch(None, {"type": "browser", "session_id": SESSION}))  # no work VMs
     found["browsers"] = SimpleNamespace(live=None)
     asyncio.run(hints.watch(None, {"type": "browser", "session_id": SESSION}))  # no live picture

@@ -1,9 +1,9 @@
 """U-HUB-tasks (ADR-1191, contracts/changes/org-tasks-list.md): every request of `GET /v1/orgs/{org}/tasks` answers
-within 100 ms in the hub's process, on a real PostgreSQL, at a volume above production's.
+within 100 ms in the hub's process, on a real PostgreSQL, at two volumes.
 
-Volume (synthetic, written as the superuser without the triggers): `TASKS` tasks of the measured organization in
-`WORKGROUPS` workgroups, half of them in one and none in the last, and as many tasks of another organization; each task
-with its attention record, a main session and its title event, every third with a pull request link. One reader reads
+Volumes (synthetic, written as the superuser without the triggers), one test for each number of `TASKS`: so many tasks
+of the measured organization in `WORKGROUPS` workgroups, half of them in one and none in the last, and as many tasks of
+another organization; each task with its attention record, a main session and its title event, every third with a pull request link. One reader reads
 `READABLE` of the workgroups and owns every seventh task, the other reads only one small workgroup, whose tasks are
 assigned to that person where they have one: every filter but `NO_MATCH` leaves tasks for both, from one to tens of
 thousands. A third person reads the same `READABLE` workgroups and owns only `FEW_OWN` tasks, spread over them.
@@ -38,7 +38,7 @@ CALLS = 20
 WARM = 2
 WORKGROUPS = 450
 READABLE = 400
-TASKS = 40_000
+TASKS = (40_000, 100_000)
 _ID = "('0193{kind}-0000-7000-8000-' || lpad(to_hex({value}), 12, '0'))::uuid"
 WG, TASK, SESSION, EVENT, TOPIC, PERSON = (_ID.replace("{kind}", f"c00{index}") for index in range(6))
 VOLUME = f"""
@@ -60,7 +60,7 @@ CREATE TEMP TABLE seed AS SELECT g, {TASK.format(value="g")} AS id, g <= %(tasks
 INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at, closed_at, number,
   status, urgency, assignee_id, topic_id, status_at, rank)
 SELECT id, CASE WHEN own THEN %(org)s::uuid ELSE {WG.format(value="0")} END, {WG.format(value="w")},
-  CASE WHEN own AND g %% 2999 = 1 THEN %(few)s::uuid WHEN g %% 7 = 0 THEN %(writer)s::uuid
+  CASE WHEN g <= 40000 AND g %% 2999 = 1 THEN %(few)s::uuid WHEN g %% 7 = 0 THEN %(writer)s::uuid
     ELSE {PERSON.format(value="g %% 1000")} END, state,
   at - interval '5 hours', at, at, CASE WHEN state = 'closed' THEN at END, 1000 + g,
   CASE state WHEN 'closed' THEN 'completed' WHEN 'scheduling' THEN 'todo' ELSE 'inProgress' END,
@@ -170,8 +170,9 @@ def near_the_end(desk: Desk, condition: str) -> str:
 
 
 @pytest.mark.timing
+@pytest.mark.parametrize("tasks", TASKS)
 def test_every_page_of_the_organization_s_list_answers_within_100_ms(
-    desk: Desk, monkeypatch: pytest.MonkeyPatch, migrated_db: HubDatabase
+    desk: Desk, monkeypatch: pytest.MonkeyPatch, migrated_db: HubDatabase, tasks: int
 ) -> None:
     for kind in limits.PER_MINUTE:
         monkeypatch.setitem(limits.PER_MINUTE, kind, 10_000_000)
@@ -184,7 +185,7 @@ def test_every_page_of_the_organization_s_list_answers_within_100_ms(
         "now": desk.hub.clock(),
         "workgroups": WORKGROUPS,
         "readable": READABLE,
-        "tasks": TASKS,
+        "tasks": tasks,
     }
     seed(migrated_db, values)
     quiet(migrated_db, *SEEDED)
@@ -192,7 +193,7 @@ def test_every_page_of_the_organization_s_list_answers_within_100_ms(
     # the total of the reader of many workgroups is over its bound, that of the other reader exact
     small = desk.rows("SELECT count(*) FROM hub.task WHERE wg_id = %s", SMALL)[0][0]
     assert ok(writer.browser.get(path))["total"] == read.ORG_TOTAL_MAX + 1
-    assert 0 < ok(reader.browser.get(path))["total"] == small < 100
+    assert 0 < ok(reader.browser.get(path))["total"] == small < 200
     timer = Timer(desk.hub.app.middleware_stack)
     monkeypatch.setattr(desk.hub.app, "middleware_stack", timer)
     bench = Bench(timer)

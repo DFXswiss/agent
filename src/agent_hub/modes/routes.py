@@ -38,6 +38,7 @@ from uuid import UUID
 
 from pydantic import StrictBool
 
+from agent_hub.audit.recorder import unchanged
 from agent_hub.auth.fields import Empty, Strict, Uuid7
 from agent_hub.device.access import device_view
 from agent_hub.device.keys import ActiveDevice, device_id
@@ -48,9 +49,10 @@ from agent_hub.modes import catalog, store
 from agent_hub.modes.choice import announce, choose, offered_mode, session_agent
 from agent_hub.modes.store import Choice
 from agent_hub.orgs import rights
+from agent_hub.release import review_runs
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import Actor, TaskRow, lock_task
-from agent_hub.tasks.service import task_for_write
+from agent_hub.tasks.service import task_for_write, writable
 from agent_hub.workgroups.routes import path_id
 
 router = HubRouter()
@@ -122,7 +124,13 @@ async def delete_task_mode(context: Context, principal: CurrentPrincipal, task: 
     user, task_id, name = cast(UUID, principal.principal_id), path_id(task), mode_name(mode)
 
     def work(connection: Any) -> Effects:
-        row = task_for_write(connection, user, task_id)
+        writable(connection, user, task_id)
+        if not store.is_on(connection, task_id, name):
+            # a mode that is off already changes nothing: answered without the global audit lock and the task's row,
+            # which only a change takes (ADR-1191); `store.switch_off` decides again under them
+            unchanged()
+            return Effects()
+        row = cast(TaskRow, lock_task(connection, task_id))
         reason = store.SESSION if session_agent(connection, principal) else store.PERSON
         effects = Effects()
         if store.switch_off(connection, row, name, actor=Actor("user", user), now=context.clock(), reason=reason):
@@ -162,6 +170,7 @@ def sentence(
         if chooser is None or not rights.can(connection, chooser, rights.WG_WRITE, wg_id=task.wg_id):
             raise HubError("forbidden")
         mode = offered_mode(context, name)
+        review_runs.require_none(connection, [task_id])  # as `choose`
         choice = Choice(chosen_by=chooser, way=store.SENTENCE, operation_id=operation)
         record, changed = store.switch_on(connection, task, mode, choice, actor=actor, now=now)
     else:
