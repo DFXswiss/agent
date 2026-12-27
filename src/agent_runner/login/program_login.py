@@ -38,12 +38,13 @@ starts. `program_login`:
    `CK`, or the organization's credential key for a request naming the organization (`flow.user`) -
    (`credentials.program_records.store_login` with the request: as the record `subscription_id`, a further one or the
    primary one, without it as the primary one; lost transports sent again after `RESPOND_DELAYS` like `claude.login`),
-   then `{step: "done"}`.
+   then `{step: "done"}`. The account's mail address the access token names is stored in the same step, in the record
+   and sealed beside it (ADR-1892 section 6e, `credentials.addresses`); a login that names none is not stored.
 
 Failures end with `{step: "failed", code}`: `timeout` (no address in time, or no end of the program before the request
-expires), `login_cli_failed` (cannot start, ends early or with a failure), `token_invalid` (no usable tokens),
-`credential_missing` (no `CK` on this device), `upstream_error`, `upstream_unreachable`. The temporary directory is
-removed on every path. The address, the code and the tokens are never logged.
+expires), `login_cli_failed` (cannot start, ends early or with a failure), `token_invalid` (no usable tokens, or an
+account without a mail address), `credential_missing` (no `CK` on this device), `upstream_error`,
+`upstream_unreachable`. The temporary directory is removed on every path. The address, the code and the tokens are never logged.
 
 The token never reaches the session's VM: the runner provisions it to the guest gateway, which injects it
 (`model.provision`); the refresh token never leaves the record (`quota.program_renewal`).
@@ -62,7 +63,7 @@ from pathlib import Path
 from typing import Any
 
 from agent_runner import config as runner_config
-from agent_runner.credentials import program_records
+from agent_runner.credentials import addresses, program_records
 from agent_runner.credentials.cache import CredentialUnavailable
 from agent_runner.crypto.subaddress import token_address
 from agent_runner.identity import ensure_private_dir
@@ -256,7 +257,7 @@ async def _store(flow: Flow, body: dict[str, Any], record_id: str | None = None)
         )
     except CredentialUnavailable as unavailable:
         _line(flow, f"store_failed reason={unavailable.reason} code={unavailable.code}")
-        raise Failed("credential_missing" if unavailable.reason == "key_missing" else "upstream_error") from None
+        raise Failed(addresses.failure_code(unavailable.reason)) from None
     except HubRefusal as refusal:
         _line(flow, f"store_failed reason=refused code={refusal.code}")
         raise Failed("upstream_error") from None

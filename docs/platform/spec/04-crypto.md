@@ -661,8 +661,8 @@ nothing (03-api.md, `PUT /v1/subscriptions/{id}/addresses`).
 Each write names the record version the writer opened and that record's signature; the hub refuses another version or
 signature, so an address sealed from a record a login replaced meanwhile, or from a record deleted and created again
 under the same ID and version, is never stored.
-A writer whose verified record names no address sends `sealed` null for the organization, which ends its stored address;
-nothing is sealed then, and a record that does not verify or open is never written.
+`sealed` is never null (ADR-1892 §6e): a writer whose verified record names no address writes nothing, and a record that does not verify or open is never written.
+The login that creates a record sends its address in the same request, for the owner as well: sealed under the owner's `CK` of the record's epoch (`seal_owner_address`).
 Readers: every member of the organization with `OK_e`; a member of another organization holds no key of it.
 Vector: one fixed sealed address (zero nonce) that the reference, its runner copy and the web client each reproduce
 byte for byte (`tests/platform/hub/crypto/test_subaddress.py`, `tests/platform/runner/crypto/test_subaddress.py`,
@@ -1474,7 +1474,7 @@ until P6.
   Anything else is `header_invalid`.
 - **Body.**
   Body JSON `{secret}` - one printable token, or null for a removed secret - and for `operator_subscription`
-  also `owner` (the operator's account its `use: pool` record belongs to) and optionally `expires_at`.
+  also `owner` (the operator's account its `use: pool` record belongs to), `email` (the address of the login's account, required beside a token, ADR-1892 §6e) and optionally `expires_at`.
   - `registry_token`: `{secret, username, token_host}` - the token with read and write on the images of the build rules, the account it belongs to and the host of the registry's token service; a removed one is `{secret: null}`.
   - `github_app`: `{secret, app_id}` - a private key of the dedicated GitHub App of the image builds (Contents read and Metadata read only, never the App "agent CI") in PEM form (lines ended by `\n`, at most 60 lines of base64) and the App's numeric ID; a removed one is `{secret: null}`.
     Since the owner's decision of 2026-12-19 ([hub-only-merge-github-enforcement.md](../runbooks/hub-only-merge-github-enforcement.md)) no new App of the image builds is created; the single-App work retires it and decides what becomes of this record.

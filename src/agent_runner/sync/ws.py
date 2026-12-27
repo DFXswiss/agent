@@ -200,6 +200,7 @@ FEATURES = (
     "wait.self_pull",
     "mac.refusal",
     "loki.pending",
+    "subscriptions.addresses",
 )
 """What this runner understands: `log.admit` - membership logs with `admit` entries and platform logs with
 `user_certify`/`user_decertify` (the copied verifier of `agent_runner.crypto.log`); `github.ways` - it announces the
@@ -282,7 +283,10 @@ session then reads the sentence of that refusal (`operations.failures.MAC_REFUSA
 `runtime` items needs no token: each item metered towards a hub of `billing.api >= 4` says so itself (`names_booking`,
 `billing.meter`, contracts/changes/MAC-BOOKING-RUNTIME.md);
 `loki.pending` - it takes the answer `pending` of a log query and asks again (`loki.executors`, ADR-1191,
-contracts/changes/LOKI-PENDING.md), so the hub runs the query of only such a device after its request."""
+contracts/changes/LOKI-PENDING.md), so the hub runs the query of only such a device after its request;
+`subscriptions.addresses` - it stores a subscription login only with its account's address and sends that address
+sealed in the request that stores the record (`credentials.addresses`, ADR-1892 section 6e,
+contracts/changes/SUBSCRIPTION-ADDRESS-REQUIRED.md), so the hub gives a login to only such a device."""
 DEVICE_FLOW = "github.device_flow"
 OAUTH_APP = "github.oauth_app"
 OPERATOR_GITHUB = "github.operator"

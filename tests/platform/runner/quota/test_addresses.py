@@ -1,6 +1,7 @@
-"""U-RUN-quota, ADR-1892 section 6d: the device that measures a subscription stores its account's address, sealed for
-the members of each organization the hub names due (`agent_runner.quota.addresses`): the address the record names, for
-the second program the one of its access token, for a setup token the one the provider's profile names."""
+"""U-RUN-quota, ADR-1892 sections 6d and 6e: the device that measures a subscription stores its account's address,
+sealed for the members of each organization the hub names due and, for a record from before without one, for its owner
+(`agent_runner.quota.addresses`): the address the record names, for the second program the one of its access token,
+else the one the provider's profile names; a record nobody names is logged by its ID and nothing is written."""
 
 from __future__ import annotations
 
@@ -16,7 +17,7 @@ import pytest
 from agent_runner.credentials import subscriptions
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.log import vectors as v
-from agent_runner.crypto.subaddress import PROFILE_CLAIM, open_address
+from agent_runner.crypto.subaddress import PROFILE_CLAIM, open_address, open_owner_address
 from agent_runner.encoding import b64u_encode
 from agent_runner.orgs.db import session
 from agent_runner.orgs.keys import store_scope_key
@@ -24,7 +25,7 @@ from agent_runner.quota import addresses, outcome
 from agent_runner.quota.subscription import POLL_S, UNAVAILABLE_S
 
 from ..credentials.identity_kit import ORG_A
-from ..credentials.kit import ALICE, Env, kit_env
+from ..credentials.kit import ALICE, Env, ck, kit_env
 from ..credentials.subscription_kit import KIND, PROGRAM_KIND, SubscriptionHub, subscription_body
 
 NOW = 1_795_000_000.0
@@ -38,6 +39,7 @@ class AddressHub:
     def __init__(self, hub: SubscriptionHub) -> None:
         self.hub, self.asked, self.puts = hub, 0, []  # type: ignore[var-annotated]
         self.due: dict[str, list[str]] = {}
+        self.owner_due: set[str] = set()
         self.refusals: list[tuple[int, dict[str, Any]]] = []
         original = hub.hub.route
 
@@ -52,6 +54,7 @@ class AddressHub:
                     return self.refusals.pop(0)
                 self.puts.append((parts[3], body))
                 self.due[parts[3]] = []
+                self.owner_due.discard(parts[3])
                 return 200, {"written": len(body["addresses"]), "unchanged": 0}
             answer: tuple[int, dict[str, Any]] = original(method, target, body)
             return answer
@@ -65,6 +68,8 @@ class AddressHub:
                 "id": record_id,
                 "kind": item.record["header"]["kind"],
                 "version": item.record["header"]["version"],
+                "address": None,
+                "owner_due": record_id in self.owner_due,
                 "sealed": [],
                 "due": self.due.get(record_id, [ORG_A]),
             }
@@ -74,19 +79,34 @@ class AddressHub:
         self.hub.hub.check("api/device-subscription-addresses-list.response.json", {"addresses": found})
         return 200, {"addresses": found}
 
-    def named(self) -> list[tuple[str, str | None]]:
-        """Each written record with the address a member opens, None for one that names none."""
-        found: list[tuple[str, str | None]] = []
+    def named(self) -> list[tuple[str, str]]:
+        """Each written record with the address a member opens."""
+        found: list[tuple[str, str]] = []
         for record_id, body in self.puts:
             record = self.hub.served[record_id].record
             assert (body["version"], body["sig"]) == (record["header"]["version"], record["sig"])
             for item in body["addresses"]:
                 assert (item["org_id"], item["epoch"]) == (ORG_A, 1)
-                email = item["sealed"] and open_address(
-                    KEY, org_id=ORG_A, epoch=1, record_id=record_id, sealed=item["sealed"]
-                )
+                email = open_address(KEY, org_id=ORG_A, epoch=1, record_id=record_id, sealed=item["sealed"])
                 found.append((record_id, email))
         return found
+
+    def own(self) -> list[tuple[str, str]]:
+        """Each written record with the address its owner opens."""
+        return [
+            (
+                record_id,
+                open_owner_address(
+                    ck(),
+                    owner_id=ALICE,
+                    epoch=body["address"]["epoch"],
+                    record_id=record_id,
+                    sealed=body["address"]["sealed"],
+                ),
+            )
+            for record_id, body in self.puts
+            if "address" in body
+        ]
 
 
 Body = Callable[[Env, SubscriptionHub, AddressHub, addresses.AddressWriter, list[httpx.Request]], Awaitable[None]]
@@ -164,7 +184,7 @@ def _tolerant(body: Body) -> Body:
     async def found(env: Env, hub: SubscriptionHub, routes: AddressHub, writer: Any, seen: list[Any]) -> None:
         original = routes.named
 
-        def last() -> list[tuple[str, str | None]]:
+        def last() -> list[tuple[str, str]]:
             routes.puts[:] = routes.puts[-1:]
             return original()
 
@@ -198,22 +218,63 @@ def test_a_setup_token_is_named_by_the_providers_profile(store_dsn: str) -> None
 
 
 @pytest.mark.parametrize("answer", [httpx.Response(403), httpx.Response(200, json={"account": {}})])
-def test_a_login_nobody_names_is_ended_as_absent_and_asked_again_after_a_day(
+def test_a_record_nobody_names_is_reported_by_its_id_and_asked_again_after_a_day(
     store_dsn: str, answer: httpx.Response
 ) -> None:
+    """Nothing is written for it - never an empty address -, and its owner logs it in again."""
+
     async def body(env: Env, hub: SubscriptionHub, routes: AddressHub, writer: Any, seen: list[Any]) -> None:
         record = hub.add(subscription_body(email=None), owner=ALICE)
+        routes.owner_due.add(record)
         await synced(env)
-        await writer.tick(DESIRED, [ALICE], NOW)
-        assert routes.named() == [(record, None)]
-        routes.due.clear()  # an absent address stays due for the device
-        await writer.tick(DESIRED, [ALICE], NOW + POLL_S)
-        assert len(seen) == 1
-        routes.due.clear()
-        await writer.tick(DESIRED, [ALICE], NOW + UNAVAILABLE_S + 1)
-        assert len(seen) == 2
+        for at, asked in ((NOW, 1), (NOW + POLL_S, 1), (NOW + UNAVAILABLE_S + 1, 2)):
+            await writer.tick(DESIRED, [ALICE], at)
+            assert (routes.puts, len(seen)) == ([], asked)
+            assert env.log().count(f"runner.quota address_unknown id={record}\n") == asked
 
     run(store_dsn, body, answer)
+
+
+def test_a_record_of_the_second_program_nobody_names_is_reported(store_dsn: str) -> None:
+    async def body(env: Env, hub: SubscriptionHub, routes: AddressHub, writer: Any, seen: list[Any]) -> None:
+        record = hub.add({"token": "opaque", "refresh_token": "r"}, owner=ALICE, kind=PROGRAM_KIND)
+        await synced(env, PROGRAM_KIND)
+        await writer.tick(DESIRED, [ALICE], NOW)
+        assert (routes.puts, seen) == ([], [])  # the first program's provider is never asked about it
+        assert f"address_unknown id={record}\n" in env.log()
+
+    run(store_dsn, body)
+
+
+@pytest.mark.parametrize("orgs", [[ORG_A], []])
+def test_a_record_from_before_gets_its_owners_address(store_dsn: str, orgs: list[str]) -> None:
+    """`owner_due`: sealed under the owner's key in the same write as the organizations' ones, also without any."""
+
+    async def body(env: Env, hub: SubscriptionHub, routes: AddressHub, writer: Any, _seen: list[Any]) -> None:
+        record = hub.add(subscription_body(), owner=ALICE)
+        routes.due[record] = orgs
+        routes.owner_due.add(record)
+        await synced(env)
+        await writer.tick(DESIRED, [ALICE], NOW)
+        assert (len(routes.puts), routes.own()) == (1, [(record, "team@example.com")])
+        assert routes.named() == [(record, "team@example.com") for _org in orgs]
+        assert f"addresses_stored id={record} orgs={len(orgs)} owner=yes" in env.log()
+
+    run(store_dsn, body)
+
+
+def test_a_refused_organization_keeps_the_address_not_from_the_owner(store_dsn: str) -> None:
+    async def body(env: Env, hub: SubscriptionHub, routes: AddressHub, writer: Any, _seen: list[Any]) -> None:
+        record = hub.add(subscription_body(), owner=ALICE)
+        routes.owner_due.add(record)
+        await synced(env)
+        routes.refusals.append((400, {"error": "request_invalid", "detail": {"pointers": ["/addresses/0/epoch"]}}))
+        await writer.tick(DESIRED, [ALICE], NOW)
+        assert routes.own() == [(record, "team@example.com")]
+        assert routes.named() == [(record, "team@example.com")]
+        assert [len(body["addresses"]) for _record, body in routes.puts] == [0, 1]  # each alone
+
+    run(store_dsn, body)
 
 
 @pytest.mark.parametrize("answer", [httpx.Response(500), httpx.ConnectError("no route"), httpx.Response(200, text="x")])

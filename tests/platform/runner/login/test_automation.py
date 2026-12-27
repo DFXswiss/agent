@@ -128,7 +128,7 @@ def test_an_unexpected_page_falls_back_to_the_relay(
         await run.settle()
         assert run.bodies(follow) == [{"step": "done"}]
         async with cache.opened(run.env.context, ALICE, "claude_subscription") as body:
-            assert body["email"] is None
+            assert body["email"] == USER  # the address the login was meant for: a setup token names none itself
 
     opts = dataclasses.replace(FAST, page_timeout=1.5, mail_wait=1.0, mail_poll=0.2)
     run_request(
@@ -160,7 +160,8 @@ def test_an_org_device_without_automation_uses_the_relay(
     store_dsn: str, tmp_path: Path, doubles: Callable[..., Login]
 ) -> None:
     login = doubles()
-    _fallback_without_browser(store_dsn, tmp_path, login, "disabled", automation=False)
+    records = {"mailbox": mailbox_body(login)}  # it still names the account's address
+    _fallback_without_browser(store_dsn, tmp_path, login, "disabled", automation=False, records=records)
 
 
 def test_a_missing_login_extra_falls_back_to_the_relay(
@@ -182,16 +183,19 @@ def test_a_missing_login_extra_falls_back_to_the_relay(
     )
 
 
+@pytest.mark.parametrize("automation", [True, False])
 @pytest.mark.parametrize("records", [{}, {"mailbox": {"imap_host": "127.0.0.1"}}])
 def test_automation_without_a_usable_mailbox_credential_ends_credential_missing(
-    store_dsn: str, tmp_path: Path, records: dict[str, Any]
+    store_dsn: str, tmp_path: Path, records: dict[str, Any], automation: bool
 ) -> None:
+    """Switched off as well: without the mailbox nothing names the account's address (ADR-1892 section 6e)."""
+
     async def check(run: Run) -> None:
         await run.settle()
         assert run.bodies() == [{"step": "failed", "code": "credential_missing"}]
         assert not run.tmp_dir.exists()
 
-    run_request(store_dsn, tmp_path, "claude.login", AUTOMATIC, check, automation=True, records=records)
+    run_request(store_dsn, tmp_path, "claude.login", AUTOMATIC, check, automation=automation, records=records)
 
 
 # --- KOR-73: extended clients, code from the mail, registration, the check for humans ----------------------------

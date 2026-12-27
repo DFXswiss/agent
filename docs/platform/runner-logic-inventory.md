@@ -5386,6 +5386,8 @@ covers that.
   - Items: none - empty package marker
 - Module: `src/agent_runner/credentials/acting.py`
   - Items: CR-01, CR-02, CR-03, CR-04
+- Module: `src/agent_runner/credentials/addresses.py`
+  - Items: none - seals the address of a login beside its record
 - Module: `src/agent_runner/credentials/cache.py`
   - Items: CR-05, CR-06, CR-07
 - Module: `src/agent_runner/credentials/hints.py`

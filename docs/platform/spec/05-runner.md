@@ -4061,9 +4061,11 @@ platform budget counts the pending cost (§10.2), every pending item besides the
   A central executor whose last desired state does not name it for the owner yet - the first subscription of an owner - fetches the state first; a device the hub does not name reads nothing.
 - A measurement without a reading says why (`quota/outcome.py`, ADR-1892 §6d): towards a hub whose state carries `subscriptions.outcomes` true each poller sends `quota {owner_id, [subscription_id, family], failure, fetched_at}` with the cause;
   a refused login keeps `unavailable`, and a record without a token is reported as `no_login`.
-- Addresses (`quota/addresses.py`, ADR-1892 §6d): at the start of a round, before the readings, the device stores the address of every record it measures, sealed for each organization the hub names due under the newest `OK` it holds;
-  it asks the hub when it holds a new version of a record and every 900 s.
+- Addresses (`quota/addresses.py`, ADR-1892 §6d and §6e): a login stores its address with the record (§11.8); at the start of a round, before the readings, the device writes what is still due.
+  That is the address sealed for each organization the hub names due under the newest `OK` it holds, and for the record's owner (`owner_due`) under the `CK` epoch of the record.
+  It asks the hub when it holds a new version of a record and every 900 s.
   The address is the one the record names, for the second program the one of its access token first; a record of the first program without one is asked for at the provider's profile endpoint, at most once per version and 24 h.
+  When nothing names an address, nothing is written: the log names the record (`address_unknown id=…`), and its owner logs it in again.
   A write refused for one organization is repeated per organization, so it keeps the address from no other.
   An epoch the device does not hold is left for the next round; the address, the token and the keys are never logged.
 - Platform key: `GET <openrouter>/api/v1/key` every 900 s → `spend_snapshot` → device metrics
@@ -4600,6 +4602,9 @@ It answers `done` with the outcome, which it also posts beside the sealed respon
    `{step:"done", email?}` (`email` only when the CLI reports it; optional); responses carry `final:true` on the last
    message; wipe the temp dir.
    Timeouts → `{step:"failed", code}`.
+
+The provider's profile refuses a setup token, so nothing but the request can name its account.
+The root body therefore carries `email`; without it the login ends `upstream_error` before the program starts (log `refused reason=no_address`, §11.8).
 
 **Further subscriptions (KOR-69, ADR-090 §2).**
 The root body may add `subscription_id` (the further subscription to
@@ -5161,6 +5166,28 @@ The poller tries again after 6 h (`human_check`)
 or 1 h (the others), one login per record at a time, in the background; the logins end with the daemon.
 Logged:
 `runner.unattended started|renewed|failed id=… reason=…` - never a token, code, URL, address or password.
+
+### 11.8 No login is stored without its address (ADR-1892 §6e)
+
+The writers of a login (`credentials/subscriptions.py` `store_login`, `credentials/cache.py` `put`) call `credentials/addresses.py` themselves, so no login of either program can leave its address out.
+
+- **Which address.**
+  For the second program the one its access token names, else the login's own `email`; for the first program the login's own `email`, else the provider's profile asked with the new token.
+  It is stored as the record's `email`, never as null.
+- **With the record.**
+  The same request carries `address`, sealed for the owner under the `CK` epoch of the record, and `addresses`, sealed per organization under the newest `OK` this device holds.
+  The organizations are the owning one, those the record's `use` names and those the hub names for the owner (`GET /v1/device/subscription-addresses`).
+- **An organization the hub refuses.**
+  Only the owning organization's address is required of a login.
+  When the hub refuses another one of `addresses`, the login goes once more with the owning one alone, and the measuring round writes the rest (§10.6).
+- **No address.**
+  Nothing is stored, and the login ends with `token_invalid` when the account names none, `upstream_unreachable` when the provider gave no answer, or `credential_missing` when the device lacks the key of the owning organization.
+- **Pool secrets.**
+  A secret `operator_subscription` with a token names its account in `email`; one without it is not imported (log `pool_import_refused id=… reason=no_address`).
+- **Renewals and re-seals** change no account and send neither field.
+
+The device announces the feature `subscriptions.addresses`.
+The address, the token and the keys are never logged.
 
 ## 12. Operations (ADR-012)
 

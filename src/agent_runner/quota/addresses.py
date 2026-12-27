@@ -1,9 +1,11 @@
-"""The addresses of the subscriptions this device measures, sealed for the members of their organizations (ADR-1892
-section 6c, 04-crypto.md section 4.4d, 05-runner.md section 10.6).
+"""The addresses of the subscriptions this device measures, sealed for their owner and for the members of their
+organizations (ADR-1892 sections 6c and 6e, 04-crypto.md section 4.4d, 05-runner.md section 10.6).
 
-Every subscription shows its account's address. A member who may see a row of a subscription opens nothing of its
-record, so the address is sealed once per organization under the scope key every member holds. The device that measures
-the owner opens each record anyway and holds the scope key of every organization it is assigned in, so it writes them.
+Every subscription shows its account's address. A login stores it in the same step as its record
+(`credentials.addresses`); this round writes what comes later: a new organization, a new epoch of its key, and a record
+from before that has none. A member who may see a row of a subscription opens nothing of its record, so the address is
+sealed once per organization under the scope key every member holds, and once under the owner's credential key. The
+device that measures the owner holds these keys and opens each record anyway.
 
 `AddressWriter.tick(desired, now)` runs at the start of every round of the task `quota`, before the readings, so a new
 record has its address when it is first listed:
@@ -11,12 +13,14 @@ record has its address when it is first listed:
 - **which owners**: those of `quota_poll_owners`, only towards a hub that takes the addresses (`outcome.accepted`);
 - **when**: the hub is asked for an owner (`GET /v1/device/subscription-addresses`) when a version of one of the
   owner's records is new here - a new record, a login - and every `POLL_S` (a new organization, a new epoch of its key);
-- **what**: each organization the hub names due and whose current scope key this device holds. An epoch the hub does not
-  take yet, or a record another version of which was stored meanwhile, is written with the next round;
+- **what**: each organization the hub names due (`due`) and whose current scope key this device holds, and the owner's
+  own address (`owner_due`) under the owner's key of the record's epoch. An epoch the hub does not take yet, or a record
+  another version of which was stored meanwhile, is written with the next round;
 - **the address** is the one the record names (`email`), for the second program the one its access token names first
-  (`subaddress.token_address`). A record of the first program without one - a setup token - is asked for at the
-  provider's profile endpoint with its own token, at most once per version and `UNAVAILABLE_S`; when that names none
-  either, the hub is told so (`sealed` null, the reason `absent`).
+  (`subaddress.token_address`). A record of the first program from before without one is asked for at the provider's
+  profile endpoint with its own token (`account.read_address`). When that names none either, nothing is written and the
+  record is logged by its ID (`address_unknown id=…`), at most once per version and `UNAVAILABLE_S`: its owner logs it
+  in again.
 
 The address, the token and the keys are never logged; a failure of one owner or record never stops the others or the
 readings.
@@ -28,25 +32,21 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
-import httpx
-
 from agent_runner.credentials import cache, subscriptions
+from agent_runner.credentials.addresses import MAX_WRITE, TARGET
 from agent_runner.credentials.subscriptions import KIND, PROGRAM_KIND, Subscription
-from agent_runner.crypto.subaddress import is_address, seal_address, token_address
+from agent_runner.crypto.subaddress import is_address, seal_address, seal_owner_address, token_address
 from agent_runner.orgs import keys
 from agent_runner.orgs.db import session as store_session
 from agent_runner.quota import outcome
-from agent_runner.quota.account import profile_url
-from agent_runner.quota.reader import ClientFactory, default_client, headers
+from agent_runner.quota.account import read_address
+from agent_runner.quota.reader import ClientFactory, default_client
 from agent_runner.quota.subscription import POLL_S, UNAVAILABLE_S
 from agent_runner.reconcile import wire
 from agent_runner.sync.http import HubRefusal, HubTransportError
 from agent_runner.sync.runtime import runtime
 
 ATTRIBUTE = "quota_address_writer"
-TARGET = "/v1/device/subscription-addresses"
-MAX_WRITE = 50
-"""The most addresses one request names (`agent_hub.subscriptions.addresses.MAX_WRITE`)."""
 
 
 @dataclass
@@ -113,77 +113,68 @@ class AddressWriter:
             data = wire.obj(entry, "addresses")
             record_id = wire.uuid_text(data.get("id"), "addresses")
             due = [wire.uuid_text(org, "addresses") for org in wire.array(data.get("due"), "addresses")]
+            own = data.get("owner_due") is True
             item = held.get(record_id)
-            if item is None or not due:
+            if item is None or not (due or own):
                 continue
             try:
-                await self._write(sync, item, due, now)
+                await self._write(sync, item, due, now, own=own)
             except (HubRefusal, HubTransportError, cache.CredentialUnavailable) as exc:
                 view.versions = {}
                 self.line(f"address_failed id={record_id} error={type(exc).__name__}")
 
-    async def _address(self, item: Subscription, now: float) -> tuple[bool, str | None]:
-        """Whether the record's address is known now, and the address or None for a login that names none."""
+    async def _address(self, item: Subscription, now: float) -> str | None:
+        """The record's address; None while the provider gives no answer, and for a record that names none (logged once
+        per version and `UNAVAILABLE_S`, module docstring)."""
+        waits = self.absent.get(item.id)
+        if waits is not None and waits[0] == item.version and now < waits[1]:
+            return None
         async with subscriptions.opened(self.context, item) as body:
             token, kept = body.get("token"), body.get("email")
         named = token_address(token) if item.kind == PROGRAM_KIND else None
         if named is not None or is_address(kept):
-            return True, named or str(kept)
-        if item.kind == PROGRAM_KIND or not isinstance(token, str) or not token:
-            return True, None
-        waits = self.absent.get(item.id)
-        if waits is not None and waits[0] == item.version and now < waits[1]:
-            return True, None
-        known, found = await self._profile(token)
+            return named or str(kept)
+        known, found = True, None
+        if item.kind != PROGRAM_KIND and isinstance(token, str) and token:
+            known, found = await read_address(self.client, self.usage_url, token)
         if known and found is None:
             self.absent[item.id] = (item.version, now + UNAVAILABLE_S)
-        return known, found
+            self.line(f"address_unknown id={item.id}")
+        return found
 
-    async def _profile(self, token: str) -> tuple[bool, str | None]:
-        """The address of the account behind a first-program token by the provider's profile; `(False, None)` when the
-        provider gave no answer about it now."""
-        sent = headers(token)
-        try:
-            async with self.client() as http:
-                response = await http.get(profile_url(self.usage_url), headers=sent)
-        except httpx.HTTPError:
-            return False, None
-        finally:
-            sent.clear()
-        if response.status_code in (401, 403):  # a token without the right to the profile names no address
-            return True, None
-        if response.status_code != 200:
-            return False, None
-        try:
-            document = response.json()
-        except ValueError:
-            return False, None
-        account = document.get("account") if isinstance(document, dict) else None
-        found = account.get("email") if isinstance(account, dict) else None
-        return True, str(found) if is_address(found) else None
-
-    async def _put(self, sync: Any, item: Subscription, target: str, batch: list[dict[str, Any]]) -> None:
-        """One write. The hub refuses it as a whole for one wrong item (a scope key rotated meanwhile), so each item of
-        a refused write is sent alone: one organization never keeps the address from the others."""
+    async def _put(self, sync: Any, item: Subscription, target: str, sent: dict[str, Any]) -> None:
+        """One write of `sent` (`addresses`, and `address` for the owner). The hub refuses it as a whole for one wrong
+        item (a scope key rotated meanwhile), so each item of a refused write is sent alone: one organization never
+        keeps the address from the others or from the owner."""
         body = {"version": item.version, "sig": item.record["sig"]}
+        singles: list[dict[str, Any]] = [{"addresses": [single]} for single in sent["addresses"]]
+        if "address" in sent:
+            singles.insert(0, {"address": sent["address"], "addresses": []})
         try:
-            await sync.client.request("PUT", target, {**body, "addresses": batch})
+            await sync.client.request("PUT", target, {**body, **sent})
         except HubRefusal as exc:
-            if exc.code != "request_invalid" or len(batch) == 1:
+            if exc.code != "request_invalid" or len(singles) == 1:
                 raise
             refused: HubRefusal | None = None
-            for single in batch:
+            for single in singles:
                 try:
-                    await sync.client.request("PUT", target, {**body, "addresses": [single]})
+                    await sync.client.request("PUT", target, {**body, **single})
                 except HubRefusal as again:
                     refused = again
             if refused is not None:
                 raise refused from exc  # asked again with the next round
 
-    async def _write(self, sync: Any, item: Subscription, due: list[str], now: float) -> None:
-        known, email = await self._address(item, now)
-        if not known:
+    async def _own(self, item: Subscription, email: str) -> dict[str, Any]:
+        """`address`: the owner's own, under the owner's key of the record's epoch."""
+        key = await cache._key(self.context, item.owner, item.epoch)
+        text = seal_owner_address(key, owner_id=item.owner, epoch=item.epoch, record_id=item.id, email=email)
+        return {"address": {"epoch": item.epoch, "sealed": text}}
+
+    async def _write(self, sync: Any, item: Subscription, due: list[str], now: float, *, own: bool) -> None:
+        email = await self._address(item, now)
+        if email is None:
             return
+        first = await self._own(item, email) if own else {}
         items: list[dict[str, Any]] = []
         async with store_session(self.context.pool) as conn:
             newest = await keys.newest_held(conn, "org")
@@ -192,15 +183,15 @@ class AddressWriter:
                 key = None if epoch is None else await keys.load_scope_key(conn, sync.storage_key, "org", org, epoch)
                 if epoch is None or key is None:
                     continue  # an organization that keeps the platform out: a client stores the address
-                sealed = None
-                if email is not None:
-                    sealed = seal_address(key, org_id=org, epoch=epoch, record_id=item.id, email=email)
+                sealed = seal_address(key, org_id=org, epoch=epoch, record_id=item.id, email=email)
                 items.append({"org_id": org, "epoch": epoch, "sealed": sealed})
+        if not items and not first:
+            return
         target = f"{subscriptions.LIST_TARGET}/{item.id}/addresses"
-        for start in range(0, len(items), MAX_WRITE):
-            await self._put(sync, item, target, items[start : start + MAX_WRITE])
-        if items:
-            self.line(f"addresses_stored id={item.id} orgs={len(items)} named={'yes' if email else 'no'}")
+        await self._put(sync, item, target, {**first, "addresses": items[:MAX_WRITE]})
+        for start in range(MAX_WRITE, len(items), MAX_WRITE):
+            await self._put(sync, item, target, {"addresses": items[start : start + MAX_WRITE]})
+        self.line(f"addresses_stored id={item.id} orgs={len(items)} owner={'yes' if own else 'no'}")
 
 
 def writer(context: Any) -> AddressWriter:

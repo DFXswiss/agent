@@ -16,9 +16,12 @@ from agent_runner.credentials import subscriptions
 from agent_runner.credentials.cache import CredentialUnavailable, RecordRefused
 from agent_runner.credentials.hints import HANDLERS as HINTS
 from agent_runner.credentials.reconcile import STEPS
+from agent_runner.crypto.ids import uuid7
+from agent_runner.quota.reader import QuotaOptions
 from agent_runner.sync.http import HubRefusal
 
-from .kit import ALICE, BOB, Env, ck, kit_env, make_record, seal_request
+from .identity_kit import ORG_A
+from .kit import ALICE, BOB, Env, Stored, ck, kit_env, make_record, opened_addresses, seal_request
 from .subscription_kit import KIND, SubscriptionHub, subscription_body
 
 Body = Callable[[Env, SubscriptionHub], Awaitable[None]]
@@ -149,7 +152,7 @@ def test_a_login_creates_a_record_or_keeps_name_note_and_use(store_dsn: str) -> 
         await env.add_ck()
         request = _login_request(env)
         new_id = "01930099-0000-7000-8000-0000000000a1"
-        fields = {"token": "double-new-token", "email": None, "kind": "setup_token", "name": "Spare"}
+        fields = {"token": "double-new-token", "email": "new@example.com", "kind": "setup_token", "name": "Spare"}
         assert await subscriptions.store_login(env.context, ALICE, new_id, fields, request) == 1
         assert hub.opened(new_id) == fields
         assert hub.puts[-1]["request_id"] == request
@@ -167,13 +170,141 @@ def test_a_login_creates_a_record_or_keeps_name_note_and_use(store_dsn: str) -> 
     run(store_dsn, body)
 
 
+def _provider(env: Env, answer: httpx.Response | Exception) -> list[str]:
+    """The provider's profile endpoint for the tokens of this test; the paths it was asked for."""
+    asked: list[str] = []
+
+    def profile(request: httpx.Request) -> httpx.Response:
+        asked.append(request.url.path)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    transport = httpx.MockTransport(profile)
+    env.context.quota_options = QuotaOptions(client=lambda: httpx.AsyncClient(transport=transport))
+    return asked
+
+
+NEW_ID = "01930099-0000-7000-8000-0000000000a3"
+
+
+def test_a_login_sends_its_address_with_the_record(store_dsn: str) -> None:
+    """ADR-1892 section 6e: in the one request that stores the record, for its owner and for every organization the
+    record concerns whose key this device holds - the ones its `use` names and the ones the hub names."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        await env.add_ck()
+        request = _login_request(env)
+        fields = {"token": "t", "email": "team@example.com", "kind": "oauth_login"}
+        assert await subscriptions.store_login(env.context, ALICE, NEW_ID, fields, request) == 1
+        assert opened_addresses(hub.puts[-1]) == ("team@example.com", {})
+        used = {**fields, "use": {"pool": False, "orgs": [ORG_A, uuid7()]}}  # of the other one no key is held
+        assert await subscriptions.store_login(env.context, ALICE, NEW_ID, used, request) == 2
+        assert opened_addresses(hub.puts[-1]) == ("team@example.com", {ORG_A: "team@example.com"})
+        other = hub.add(subscription_body(), owner=ALICE)
+        env.hub.addressed = [{"id": other, "sealed": [], "due": [ORG_A]}]
+        assert await subscriptions.store_login(env.context, ALICE, other, fields, request) == 2
+        assert opened_addresses(hub.puts[-1]) == ("team@example.com", {ORG_A: "team@example.com"})
+        env.hub.addressed = [{"id": "out of form"}]  # the hub's answer is no condition of a login
+        assert await subscriptions.store_login(env.context, ALICE, other, fields, request) == 3
+        assert opened_addresses(hub.puts[-1]) == ("team@example.com", {})
+        assert "team@example.com" not in env.log()
+
+    run(store_dsn, body)
+
+
+def test_a_login_of_an_organization_needs_that_organizations_key(store_dsn: str) -> None:
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        await env.add_ck(owner=ORG_A)
+        request = uuid7()
+        env.hub.stored_requests[request] = Stored({"header": {"id": request, "user": ORG_A, "follows": ""}})
+        fields = {"token": "t", "email": "team@example.com", "kind": "oauth_login"}
+        assert await subscriptions.store_login(env.context, ORG_A, NEW_ID, fields, request) == 1
+        assert opened_addresses(hub.puts[-1]) == ("team@example.com", {ORG_A: "team@example.com"})
+        async with env.pool.connection() as conn:
+            await conn.execute("DELETE FROM runner.scope_key WHERE scope = 'org'")
+        with pytest.raises(CredentialUnavailable, match="key_missing"):
+            await subscriptions.store_login(env.context, ORG_A, NEW_ID, fields, request)
+        assert len(hub.puts) == 1
+
+    run(store_dsn, body)
+
+
+def test_a_login_without_an_address_asks_the_provider_and_stores_nothing_unnamed(store_dsn: str) -> None:
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        await env.add_ck()
+        request = _login_request(env)
+        fields = {"token": "t", "email": None, "kind": "oauth_login"}
+        answers: tuple[tuple[httpx.Response | Exception, str], ...] = (
+            (httpx.Response(403), "no_address"),
+            (httpx.Response(200, json={"account": {}}), "no_address"),
+            (httpx.Response(500), "address_unread"),
+            (httpx.ConnectError("no route"), "address_unread"),
+        )
+        for answer, reason in answers:
+            _provider(env, answer)
+            with pytest.raises(CredentialUnavailable, match=reason):
+                await subscriptions.store_login(env.context, ALICE, NEW_ID, fields, request)
+        assert (hub.puts, hub.served) == ([], {})
+        asked = _provider(env, httpx.Response(200, json={"account": {"email": "holder@example.com"}}))
+        assert await subscriptions.store_login(env.context, ALICE, NEW_ID, fields, request) == 1
+        assert asked == ["/api/oauth/profile"]
+        assert hub.opened(NEW_ID)["email"] == "holder@example.com"
+        assert opened_addresses(hub.puts[-1]) == ("holder@example.com", {})
+
+    run(store_dsn, body)
+
+
+def test_a_refused_organization_never_costs_a_finished_login(store_dsn: str) -> None:
+    """Only the owner's address is required of a login: the same record goes once more without the other ones."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        await env.add_ck()
+        request = _login_request(env)
+        fields = {
+            "token": "t",
+            "email": "team@example.com",
+            "kind": "oauth_login",
+            "use": {"pool": False, "orgs": [ORG_A]},
+        }
+        refusal = (400, {"error": "request_invalid", "detail": {"pointers": ["/addresses/0/epoch"]}})
+        hub.put_refusals[:] = [refusal]
+        assert await subscriptions.store_login(env.context, ALICE, NEW_ID, fields, request) == 1
+        first, second = hub.puts
+        assert first["record"] == second["record"]
+        assert [set(opened_addresses(sent)[1]) for sent in (first, second)] == [{ORG_A}, set()]
+        for other in (refusal, (400, {"error": "request_invalid", "detail": {"pointers": ["/address"]}})):
+            hub.put_refusals[:] = [other, other]
+            with pytest.raises(CredentialUnavailable) as caught:
+                await subscriptions.store_login(env.context, ALICE, NEW_ID, fields, request)
+            assert caught.value.code == "request_invalid"
+
+    run(store_dsn, body)
+
+
+def test_a_change_without_a_token_creates_nothing_and_keeps_the_address(store_dsn: str) -> None:
+    """The removal of a pool secret (`relay.secrets.import_pool`) is no login."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        await env.add_ck()
+        fields = {"name": "pool-a", "use": {"pool": False, "orgs": []}}
+        assert await subscriptions.store_login(env.context, ALICE, NEW_ID, fields, None) == 0
+        assert hub.puts == []
+        record = hub.add(subscription_body(use={"pool": True, "orgs": []}), owner=ALICE)
+        assert await subscriptions.store_login(env.context, ALICE, record, fields, None) == 2
+        assert hub.opened(record) == {**fields, "email": "team@example.com"}
+        assert not {"address", "addresses"} & set(hub.puts[-1])
+
+    run(store_dsn, body)
+
+
 def test_a_login_never_writes_the_primary_or_anothers_record(store_dsn: str) -> None:
     async def body(env: Env, hub: SubscriptionHub) -> None:
         await env.add_ck()
         await env.add_ck(BOB)
         request = _login_request(env)
         primary = hub.add(subscription_body(), owner=ALICE, primary=True)
-        fields = {"token": "t", "email": None, "kind": "setup_token"}
+        fields = {"token": "t", "email": "t@example.com", "kind": "setup_token"}
         with pytest.raises(CredentialUnavailable, match="refused") as caught:
             await subscriptions.store_login(env.context, ALICE, primary, fields, request)
         assert caught.value.code == "primary"
@@ -189,7 +320,7 @@ def test_a_login_retries_a_concurrent_write_and_reports_refusals(store_dsn: str)
     async def body(env: Env, hub: SubscriptionHub) -> None:
         request = _login_request(env)
         record_id = "01930099-0000-7000-8000-0000000000a2"
-        fields = {"token": "t", "email": None, "kind": "setup_token"}
+        fields = {"token": "t", "email": "t@example.com", "kind": "setup_token"}
         with pytest.raises(CredentialUnavailable, match="key_missing"):
             await subscriptions.store_login(env.context, ALICE, record_id, fields, request)
         await env.add_ck()
@@ -231,7 +362,7 @@ def test_a_record_under_an_older_epoch_is_resealed(store_dsn: str) -> None:
         assert await subscriptions.reseal(env.context, found) is True
         assert hub.opened(record_id) == subscription_body(name="Team")
         assert hub.served[record_id].record["header"]["epoch"] == 2
-        assert "request_id" not in hub.puts[-1]
+        assert not {"request_id", "address", "addresses"} & set(hub.puts[-1])
         assert f"resealed id={record_id} epoch=2" in env.log()
         broken = found.__class__(found.id, BOB, False, found.version, found.record)
         assert await subscriptions.reseal(env.context, broken) is False

@@ -20,7 +20,7 @@ from agent_doubles.login_cli import codes
 from agent_doubles.login_cli.authpage import CHALLENGE_BOX, Scenario
 from agent_runner.quota import after_login
 
-from ..credentials.kit import ALICE
+from ..credentials.kit import ALICE, opened_addresses
 from ..credentials.subscription_kit import SubscriptionHub, subscription_body
 from ..sync.fakehub import SCHEMAS
 from .conftest import FAST, USER, Login, Run, code_for, full_argv, mailbox_body, run_request, script_argv
@@ -65,6 +65,7 @@ def test_a_login_fills_the_named_subscription(
         }
         assert expires > "2026"
         assert SCHEMAS.errors("credentials/claude_subscription.json", {**stored, "expires_at": expires}) == []
+        assert [opened_addresses(body) for body in hub.puts] == [(USER, {})]  # the address goes with the record
         assert (ALICE, "claude_subscription") not in run.env.hub.records  # the primary record is untouched
         assert "login_hint" not in first[0]["url"]  # no address known yet
         run.secrets_absent(token, refresh, pasted)
@@ -252,7 +253,8 @@ def test_a_login_of_the_primary_record_through_its_id_is_refused(
         {"mode": "manual", "name": ""},
         {"mode": "manual", "name": "a\nb"},
         {"mode": "manual", "note": "n" * 501},
-        {"mode": "manual", "email": "x@example.com"},
+        {"mode": "manual", "email": "no-at-sign"},
+        {"mode": "manual", "email": 5},
         {"mode": "automatic", "email": "no-at-sign"},
         {"mode": "automatic", "email": 5},
         {"mode": "manual", "account": {"name": "Ada"}},

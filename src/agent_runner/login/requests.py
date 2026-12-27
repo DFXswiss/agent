@@ -8,13 +8,18 @@ the responses. The handlers here never log or answer a secret: no token, code, U
 
 `claude.login` (root body `{mode: "manual"|"automatic"}`, follow-up `{code}`; KOR-69, ADR-090 section 2: the root body
 may add `subscription_id` - the further subscription the login fills, a new ID creates it -, `name` and `note` (taken
-for the record; an existing one keeps its own unless given) and, for `automatic`, `email` - the address to sign in with
-instead of the mailbox's own; a malformed one of them is `upstream_error`):
+for the record; an existing one keeps its own unless given) and `email` - for `automatic` the address to sign in with
+instead of the mailbox's own, for `manual` the account's address; a malformed one of them is `upstream_error`).
+
+No login is stored without its account's address (ADR-1892 section 6e, `credentials.addresses`). A full login names it
+itself, else the provider's profile is asked with the new token. A setup token has no right to that profile, so its
+address is known before the program starts (`_address`): a `manual` login of the primary record without `email` is
+refused with `upstream_error` and the log line `refused reason=no_address`.
 
 With `subscription_id` the login is the full login (`SUBSCRIPTION_LOGIN_ARGV`, section 11.6, ADR-092, KOR-71): the
-command gets `--email <address>` when an address is known (the automatic login's, else the one the record holds), the
-record stores `{token, refresh_token, expires_at, scopes, subscription_type?, rate_limit_tier?, email,
-kind:"oauth_login"}`, and a login without `user:profile` and `user:inference` ends `scope_missing`. An automatic login
+command gets `--email <address>` when an address is known (the automatic login's, else the given one, else the one the
+record holds), the record stores `{token, refresh_token, expires_at, scopes, subscription_type?, rate_limit_tier?,
+email, kind:"oauth_login"}`, and a login without `user:profile` and `user:inference` ends `scope_missing`. An automatic login
 whose program reports no address or another address than the one the automation signed in with ends `token_invalid`
 and stores nothing.
 
@@ -32,8 +37,9 @@ and stores nothing.
 
 Failures end with `{step:"failed", code}`: `timeout`, `login_cli_failed`, `code_invalid`, `token_invalid`,
 `credential_missing`, `upstream_error`, `upstream_unreachable` (`contracts/requests/objects.json`); a malformed root or
-follow-up body is `upstream_error` resp. `code_invalid`. The temporary directory is removed on every path. A failure
-of the login program logs the form of its screen before the code (`runner.login screen rows=… marker=yes|no
+follow-up body is `upstream_error` resp. `code_invalid`. A login whose account names no address is `token_invalid`, one
+whose provider gave no answer about it `upstream_unreachable` (`addresses.failure_code`). The temporary directory is
+removed on every path. A failure of the login program logs the form of its screen before the code (`runner.login screen rows=… marker=yes|no
 token_blocks=… prompt=yes|no error=yes|no`, KOR-21), never its text.
 
 `credential.check` (`{kind: "anthropic_api_key"|"claude_subscription"}`): `POST <MODEL_UPSTREAM_ANTHROPIC>/v1/messages/
@@ -65,7 +71,7 @@ from typing import Any, Protocol
 import httpx
 
 from agent_cli.account_login import Mailbox
-from agent_runner.credentials import subscriptions
+from agent_runner.credentials import addresses, subscriptions
 from agent_runner.credentials.cache import CredentialUnavailable, RecordRefused, opened, put
 from agent_runner.errors import RunnerError
 from agent_runner.httpshare import AsyncClient
@@ -196,9 +202,7 @@ def _target(body: Mapping[str, object]) -> dict[str, object]:
         raise Failed("upstream_error")
     email = found.get("email")
     automatic = body["mode"] == "automatic"
-    if email is not None and not (
-        automatic and isinstance(email, str) and len(email) <= MAX_EMAIL and EMAIL_RE.fullmatch(email)
-    ):
+    if email is not None and not (isinstance(email, str) and len(email) <= MAX_EMAIL and EMAIL_RE.fullmatch(email)):
         raise Failed("upstream_error")
     if "account" in found and not (automatic and _account(found["account"])):
         raise Failed("upstream_error")
@@ -428,7 +432,8 @@ async def _automate(
 
 
 async def _store(flow: Flow, login: str | FullLogin, email: str | None, target: Mapping[str, object]) -> None:
-    # a full login knows the address the program reports, unless the automation signed in with its own
+    # a full login knows the address the program reports, unless the automation signed in with its own; `email` of a
+    # setup token is the automation's address or the one known before the login (`_address`)
     body = login.body() if isinstance(login, FullLogin) else {"token": login, "email": None, "kind": "setup_token"}
     if email is not None:
         body["email"] = email
@@ -448,7 +453,7 @@ async def _store(flow: Flow, login: str | FullLogin, email: str | None, target: 
             )
     except CredentialUnavailable as unavailable:
         _line(flow, f"store_failed reason={unavailable.reason} code={unavailable.code}")
-        raise Failed("credential_missing" if unavailable.reason == "key_missing" else "upstream_error") from None
+        raise Failed(addresses.failure_code(unavailable.reason)) from None
     except HubRefusal as refusal:
         _line(flow, f"store_failed reason=refused code={refusal.code}")
         raise Failed("upstream_error") from None
@@ -478,6 +483,26 @@ async def _plan(flow: Flow, wanted: Mapping[str, object], stored: Stored | None)
     return Plan(mailbox, str(email), account if isinstance(account, dict) else None)
 
 
+async def _address(
+    flow: Flow, session: LoginSession, wanted: Mapping[str, object], stored: Stored | None, plan: Plan | None
+) -> str | None:
+    """The address a setup token is stored with, known before the login starts (module docstring); None for a full
+    login, which names its own and gets the known one only as `--email`."""
+    given = wanted.get("email")
+    hint = plan.email if plan is not None else str(given) if given is not None else None
+    if session.full:
+        hint = stored.email if hint is None and stored is not None else hint
+        if hint is not None:
+            session.argv = (*session.argv, "--email", hint)
+        return None
+    if hint is None and flow.body["mode"] == "automatic":  # switched off: the mailbox still names the account
+        hint = (await _mailbox(flow))[1]
+    if hint is None:
+        _line(flow, "refused reason=no_address")
+        raise Failed("upstream_error")
+    return hint
+
+
 async def _code(flow: Flow, opts: LoginOptions) -> FollowUp:
     """The follow-up with the code; late `{click}`/`{relay}` follow-ups of a check for humans are passed over."""
     while True:
@@ -496,10 +521,7 @@ async def _login(flow: Flow, session: LoginSession, opts: LoginOptions) -> None:
     reason = "disabled" if mode == "automatic" and plan is None else None
     if reason is not None:
         _line(flow, f"automation_failed reason={reason}")
-    if session.full:
-        hint = plan.email if plan is not None else (stored.email if stored is not None else None)
-        if hint is not None:
-            session.argv = (*session.argv, "--email", hint)
+    known = await _address(flow, session, wanted, stored, plan)
     url = await session.start(opts)
     _line(flow, f"started mode={mode}")
     code: str | None = None
@@ -532,7 +554,7 @@ async def _login(flow: Flow, session: LoginSession, opts: LoginOptions) -> None:
         login: str | FullLogin = await (
             session.finish_full(code, opts, email) if session.full else session.finish(code, opts)
         )
-        await _store(flow, login, email, wanted)
+        await _store(flow, login, email or known, wanted)
     except LoginFailed as failed:
         await _fail(flow, failed.code, target, shape=failed.shape)
         return

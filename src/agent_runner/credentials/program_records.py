@@ -28,6 +28,7 @@ subscriptions. No record takes the place of another, and a caller that names a r
   before the device read it. The primary record is read only when the list names another ID or version of it than this
   device caches, or one of the two has none. The list alone clears the notice, and only up to its own time.
 - `store_login(...)`: the login of one record - by ID a further one or the primary one, without an ID the primary one.
+  Both writers behind it store no login without its account's address (`addresses`, ADR-1892 section 6e).
 """
 
 from __future__ import annotations
