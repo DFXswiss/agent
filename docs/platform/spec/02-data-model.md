@@ -620,8 +620,11 @@ Size limits from `04-crypto.md` E8.
   - Trigger `task_count_job_writer` (`task_count_writer`): an insert, or an update of `watermark`, `round_xmin` or `round_cursor`, by a transaction that does not name this release's job sets `by_stale`.
   - The job enters the one row at its first pass; derived, no export carries it.
 - Table: `session_transition` [AO]
-  - Columns: (`session_id`,`seq`) PK, `state`, `reason`, `at` (device clock), `received_at`, `reported_by`
+  - Columns: (`session_id`,`seq`) PK, `state`, `reason`, `at` (device clock), `received_at`, `reported_by`, `ready_since` NULL
   - Notes: drives the countdown status list
+    `ready_since` (hub migration `20261227113700_session_transition_ready_since`): for a step that may have taken a prompt up (`working`, `resuming`), since when its session could have taken it, as the hub knew it at the step (`agent_hub.scheduler.delivery.READY_SINCE_SQL`).
+    NULL for every other step and for every step stored before that migration.
+    The partial index `session_transition_ready` (`received_at`) `WHERE ready_since IS NOT NULL` serves the read of the prompts taken up late (`delivery.TAKEN_SQL`; built concurrently, migration `20261227113701_session_transition_ready`).
     The partial indexes `session_transition_working` (`session_id`, `received_at`) `INCLUDE (reason)` `WHERE state = 'working'` and `session_transition_first` (`session_id`) `INCLUDE (reason)` `WHERE seq = 1` serve the prompt routing from the index alone (`agent_hub.sessions.prompts.MAIN_SESSIONS_SQL`; built concurrently, migration `20261214164819_routing_indexes`).
     The partial index `session_transition_idle` (`session_id`, `at`) `WHERE state = 'idle'` binds an early stop to the idle transition of its device time: at most two rows read, over all of the session's idle transitions (`agent_hub.earlystop.store._TURN_END`; built concurrently, hub migration `20261223213041_session_transition_idle`, #2335).
 - Table: `session_access`
