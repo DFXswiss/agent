@@ -2,8 +2,25 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/monitors-list.request.json",
   "title": "GET /v1/monitors request",
-  "description": "query parameters",
+  "description": "query parameters: state (only the monitors in it), before (the next_before of a page) and limit (1-100, default 50 with before); without before and limit the newest 100",
   "type": "object",
-  "properties": {},
+  "properties": {
+    "state": {
+      "type": "string",
+      "enum": [
+        "running",
+        "degraded",
+        "stale",
+        "paused",
+        "off"
+      ]
+    },
+    "before": {
+      "$ref": "../common.json#/$defs/q_before"
+    },
+    "limit": {
+      "$ref": "../common.json#/$defs/q_limit_attention"
+    }
+  },
   "additionalProperties": false
 }

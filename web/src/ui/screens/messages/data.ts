@@ -72,14 +72,14 @@ export interface PagedLoad<P> {
   readonly reload: () => void;
   readonly more: () => void;
   readonly busy: boolean;
-  /** The error code of the last "Load more" that failed (the error catalog's key), null otherwise. */
+  /** The error code of the last further page that failed (the error catalog's key), null otherwise. */
   readonly moreError: string | null;
 }
 
 /**
  * The newest page (`load`) and `more` to read the next older page into the view, one at a time; older pages belong to
  * the newest page they were read after, so a new read of it starts again from there. A failed older page keeps the
- * view and says so (`moreError`, as the paged lists of `usePagedList` keep their `code`) until the next "Load more"
+ * view and says so (`moreError`, as the paged lists of `usePagedList` keep their `code`) until the next try
  * or a new read of the newest page.
  */
 function usePaged<P extends { readonly nextBefore: string | null }, T>(
@@ -114,8 +114,8 @@ function usePaged<P extends { readonly nextBefore: string | null }, T>(
 
 /**
  * The signed-in person's conversations in `org` (newest first, the hub's counts): the landing page reads the newest
- * `OVERVIEW_LIMIT`; the full list (`all`) reads pages of `CONVERSATIONS_MAX`, and `more` reads the next one ("Load
- * more"). `conversations` are the loaded ones; `total` is the hub's count of all of them.
+ * `OVERVIEW_LIMIT`; the full list (`all`) reads pages of `CONVERSATIONS_MAX`, and `more` reads the next
+ * one. `conversations` are the loaded ones; `total` is the hub's count of all of them.
  */
 export function useConversations(org: string, all = false): PagedLoad<Conversations> {
   const { app } = useAppEnv();

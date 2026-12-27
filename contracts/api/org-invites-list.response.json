@@ -143,6 +143,12 @@
     "truncated": {
       "type": "boolean",
       "const": true
+    },
+    "total": {
+      "description": "only with `before` or `limit`: the invitations the filters `kind` and `state` keep; counted in the statement of the rows and bounded: 10001 means more than 10000; it does not depend on the cursor, but may change between two requests",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 10001
     }
   },
   "required": [

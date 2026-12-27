@@ -3,8 +3,8 @@
 //
 // - The notes come from the Agent API only (`core/records/notes.ts` `readNotes`), `NOTES_PAGE` a page, newest first; the
 //   list asks for the page before the last note read (`before`) while the hub names one (`next`), by itself while
-//   scrolling (`byScroll` of the shared list), also below a search or a filter. The hub knows no oldest first, so that
-//   order reads every page, one at a time. While such a view is not read to its end, the page says how many notes it has
+//   scrolling, as every list page does, also below a search or a filter. The hub knows no oldest first, so that order
+//   reads every page, one at a time. While such a view is not read to its end, the page says how many notes it has
 //   read. The texts are opened in the browser, page by page. A further page that fails keeps the notes read so far.
 // - In the shared sub-page shell (`FullListPage`, list `pulls.notes`): search over the text, the class, the head and the
 //   number of the author's task, the filter by class, the orders newest and oldest first, the way back.
@@ -194,7 +194,6 @@ function Notes({ pull, org }: { readonly pull: PullRef; readonly org: string }) 
       loading={read.kind === 'ready' && read.more === 'loading'}
       failed={read.kind === 'ready' && read.more === 'failed'}
       onLoadMore={loadMore}
-      byScroll
       testId="notes.all"
       empty={
         read.kind === 'failed' ? (

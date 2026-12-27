@@ -108,7 +108,8 @@ The sentence is a
 reminder, not proof that the lane obeyed it.
 
 Where review records decide, the hub compares a later head that only takes
-`develop` in with the reviewed head and carries the clean record over
+`develop` in with the reviewed head and carries the clean record over, also when
+the merge conflicted in nothing but CSV files
 ([A review carried over to a later head](../../../../docs/platform/pull-request-records.md)):
 review such a head only when its page names the review as lapsed.
 Where the reviews are comments, a later head that only merged the base or only
@@ -120,7 +121,8 @@ earlier verdict stands, and the pass reads what the merges changed in the
 files of the pull request and in the files they import directly together
 with the text of the Markdown-only commits on that line, or the changed text.
 A behaviour the merge changed in those files is a finding.
-Where the reviews are records, no earlier verdict stands for a later head.
+Where the reviews are records, no earlier verdict stands for any other later
+head.
 A head that only merged the base since the last head with a clean record of a
 run gets that run as a review of the conflict resolution only
 ([Review records](../../../../docs/a38.md#review-records)).

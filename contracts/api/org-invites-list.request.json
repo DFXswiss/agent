@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/org-invites-list.request.json",
   "title": "GET /v1/orgs/{org}/invites request",
-  "description": "query parameters; `before`/`limit` (ADR-086 section 2, KOR-35) read one page newest first",
+  "description": "query parameters; `before`/`limit` (ADR-086 section 2, KOR-35) read one page newest first; `kind` and `state` filter the rows and the `total` alike",
   "type": "object",
   "properties": {
     "before": {
@@ -10,6 +10,22 @@
     },
     "limit": {
       "$ref": "../common.json#/$defs/q_limit_list"
+    },
+    "kind": {
+      "description": "only the invitations of people (`user`) or of devices (`device`)",
+      "type": "string",
+      "enum": [
+        "user",
+        "device"
+      ]
+    },
+    "state": {
+      "description": "`open`: neither used nor revoked nor expired; `current`: also the used ones until their expiry",
+      "type": "string",
+      "enum": [
+        "open",
+        "current"
+      ]
     }
   },
   "additionalProperties": false
