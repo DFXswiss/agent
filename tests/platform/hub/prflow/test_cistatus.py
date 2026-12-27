@@ -627,6 +627,23 @@ def test_a_failed_write_is_tried_again_later_and_later(
     assert found == [("pending", 0, None, None)]
 
 
+def test_after_an_unclear_write_the_current_entry_is_posted_again_although_it_is_the_last_one_kept(
+    hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID
+) -> None:
+    """The run is run again and fails again; GitHub took "runs" in between, but its answer was lost."""
+    now, failed = clock(), Entry("failure", "failed: ci.yml", _run_url(901), 901)
+    writer = Posting("done", "unclear:timeout")
+    _run(owner, 901, "completed", now, conclusion="failure")
+    assert _pass(hub_pool, now, writer) == {"done": 1}
+    _run(owner, 901, "in_progress", now, attempt=2)
+    assert _pass(hub_pool, now, writer) == {"unclear:timeout": 1}
+    _run(owner, 901, "completed", now, conclusion="failure", attempt=2)
+    later = now + cistatus.RETRY_FIRST
+    assert _pass(hub_pool, later, writer) == {"done": 1}
+    assert _pass(hub_pool, later, writer) == {}
+    assert writer.posts == [(HEAD, failed), (HEAD, Entry("pending", "runs", _run_url(901), 901)), (HEAD, failed)]
+
+
 def test_the_rate_limit_ends_the_pass_and_keeps_nothing(
     hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID, monkeypatch: pytest.MonkeyPatch
 ) -> None:

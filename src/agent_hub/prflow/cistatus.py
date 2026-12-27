@@ -41,8 +41,9 @@ to the end (`_LEFT`) for `FOLLOW`.
 **Writing.** Every `INTERVAL_SECONDS` one pass reads the hub's tables in pages of `PAGE` and posts, outside every
 transaction and every request of the Agent API, only the entries that differ from the last one posted
 (`hub.core_head_light`), at most `POSTS` a pass, runs before waits: a head costs one request of GitHub's quota per
-change of its state. A failed write is tried again after `RETRY_FIRST`, doubled up to `RETRY_MAX`; GitHub's rate limit
-ends the pass. The writer is the coordination executor's (`coordinator.writes.Coordination`: DFX Agent's App, role
+change of its state. A failed write is tried again after `RETRY_FIRST`, doubled up to `RETRY_MAX`, with the entry of
+that time, also when it is the last one posted: the failed one may have reached GitHub. GitHub's rate limit ends the
+pass. The writer is the coordination executor's (`coordinator.writes.Coordination`: DFX Agent's App, role
 `coordinator`, operation `status.hub`), only for a repository of its organization's scope; a development or staging
 hub has no provider and reads and writes nothing. While the mirror is rebuilt the pass does nothing, and an entry with
 a run is never taken back to "waits" because the mirror holds the run no more.
@@ -559,7 +560,8 @@ def run_pass(
         if org not in writer.organizations() or not writer.permits(org, head.repo):
             continue
         entry = desired(head, runs, now, prefix(origin, head.repo) + str(head.number))
-        if entry is not None and entry != head.kept:
+        # after a failed write GitHub may show what was sent, not the last entry kept: the current one is posted again
+        if entry is not None and (entry != head.kept or head.tries > 0):
             due.append((head, entry))
     due.sort(key=lambda found: found[1].run_id is None)  # what runs or ended before what waits; the order else stays
     counted: dict[str, int] = {}
