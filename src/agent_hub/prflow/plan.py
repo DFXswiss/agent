@@ -408,7 +408,7 @@ def plan(
     wanted: list[Intent] = []
 
     def want(kind: IntentKind, head: str = view.head_sha, attempt: str = "", **detail: str) -> None:
-        intent = _standing(view, done, now, kind, head, attempt, detail)
+        intent = _standing(view, done, now, kind, head, attempt=attempt, detail=detail)
         if intent is not None:
             wanted.append(intent)
 
@@ -434,7 +434,7 @@ def plan(
 
 
 def _standing(
-    view: View, done: Done, now: datetime, kind: IntentKind, head: str, attempt: str, detail: Mapping[str, str]
+    view: View, done: Done, now: datetime, kind: IntentKind, head: str, *, attempt: str, detail: Mapping[str, str]
 ) -> Intent | None:
     """The intent of a write as it stands (`standing_key`); None while it is recorded, waits (`Done.waits`) or had its
     tries. A marked start is `prflow.dispatch`'s, also without `hub_pr_live`: only a lost one gets another key."""
@@ -489,7 +489,7 @@ def record_dispatch(
     found: list[Intent] = []
 
     def want(kind: IntentKind, head: str = view.head_sha, attempt: str = "", **detail: str) -> None:
-        intent = _standing(view, recorded, now, kind, head, attempt, detail)
+        intent = _standing(view, recorded, now, kind, head, attempt=attempt, detail=detail)
         if intent is not None:
             found.append(intent)
 

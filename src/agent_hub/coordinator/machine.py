@@ -1944,11 +1944,10 @@ def _checks(facts: Facts, state: State, now: datetime, make_id: MakeId, reviews:
     if facts.ci == "failure":
         return _red(facts, state, now, make_id)
     if state.step != CHECKS:
-        return _waiting(_step(state, CHECKS, now), facts.wait)
-    if facts.wait[0] == FORK_HEAD:  # nothing it could wait for or repair: no limit and no job
-        return _waiting(state, facts.wait)
-    waited = _waited(state, now, CHECKS_WAIT, CHECKS_REASON, make_id)
-    return _waiting(waited, facts.wait) if waited.step == CHECKS else waited
+        state = _step(state, CHECKS, now)
+    elif facts.wait[0] != FORK_HEAD:  # there it has nothing to wait for or repair: no limit and no job
+        state = _waited(state, now, CHECKS_WAIT, CHECKS_REASON, make_id)
+    return _waiting(state, facts.wait) if state.step == CHECKS else state
 
 
 def _red(
