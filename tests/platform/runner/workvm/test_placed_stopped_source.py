@@ -467,9 +467,7 @@ def test_a_stop_the_hub_did_not_hear_is_told_again(world: World, silence: Except
     [({"state": "stopping"}, ["stop"]), ({"state": "starting", "stopped_at": START}, ["resume", "stop"])],
     ids=["stop", "resume"],
 )
-def test_what_a_crash_cut_off_is_stopped_after_the_restart(
-    world: World, left: dict[str, Any], told: list[str]
-) -> None:
+def test_what_a_crash_cut_off_is_stopped_after_the_restart(world: World, left: dict[str, Any], told: list[str]) -> None:
     """The row was written before the hub was asked, so whatever the hub did, the disk is kept and nothing runs."""
 
     async def body(vms: WorkVms) -> None:

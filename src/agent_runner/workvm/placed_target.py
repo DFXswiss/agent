@@ -147,12 +147,13 @@ class PlacedTarget:
         self.over = {placement: left for placement, left in self.over.items() if placement in listed}
         keeps = {placement for placement, order in listed.items() if placement in self.kept or KEPT in order}
         self.kept = keeps - self.over.keys()
-        self.attempts = {key: named for key, named in self.attempts.items() if key in listed or key in self.tasks}
         for placement, task in list(self.tasks.items()):
             if task.done():
                 del self.tasks[placement]
             elif placement not in listed:
                 self._end(placement, "withdrawn")
+        # after the finished tasks went: one that still ends reports its attempt
+        self.attempts = {key: named for key, named in self.attempts.items() if key in listed or key in self.tasks}
         for placement, order in listed.items():
             if placement in self.tasks:
                 if KEPT in order and (ask := self.asks.get(placement)) is not None:
