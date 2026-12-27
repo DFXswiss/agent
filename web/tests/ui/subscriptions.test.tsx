@@ -1335,7 +1335,9 @@ describe('the page', () => {
         .queryAllByTestId(/^subscriptions\.account\.fact\./)
         .map((found) => [found.dataset.testid!.slice('subscriptions.account.fact.'.length), found.textContent]);
     const own = within(account(id(2)));
-    expect(own.getByTestId('subscriptions.account.toggle')).toHaveTextContent('claude@example.com own sessions · Claude');
+    expect(own.getByTestId('subscriptions.account.toggle')).toHaveTextContent(
+      'claude@example.com own sessions · Claude',
+    );
     expect(facts(id(2))).toEqual([
       ['status', 'logged in'],
       ['note', '—'],

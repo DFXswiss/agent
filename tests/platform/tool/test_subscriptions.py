@@ -682,9 +682,7 @@ def test_list_shows_the_subscriptions_of_other_owners_apart(
         assert tool.run("subscriptions", "list")[1]["reason"] == "response_invalid"
 
 
-def test_list_names_the_provider_of_every_subscription_and_counts_them(
-    tool: Tool, hub: HubFake, account: User
-) -> None:
+def test_list_names_the_provider_of_every_subscription_and_counts_them(tool: Tool, hub: HubFake, account: User) -> None:
     """ADR-1882 as amended on 2026-12-27: `provider` of every entry as the hub names it, own and shared, and
     `providers` counts exactly the entries beside it, so "how many ChatGPT subscriptions" needs one command."""
     hub.anchor_user(account)
@@ -730,7 +728,8 @@ def test_the_help_of_a_list_of_both_programs_names_both() -> None:
     listed = commands(top.choices["subscriptions"])
     texts = {found.dest: found.help for group in (top, listed) for found in group._choices_actions}
     for text in (texts["subscriptions"], texts["list"]):
-        assert "Claude" in text and "ChatGPT" in text, text
+        assert "Claude" in text, text
+        assert "ChatGPT" in text, text
 
 
 def test_the_names_of_shared_subscriptions_are_read_only_for_list_and_never_break_it(
