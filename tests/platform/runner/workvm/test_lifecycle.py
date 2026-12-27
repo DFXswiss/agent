@@ -1727,6 +1727,56 @@ def test_a_call_that_comes_during_the_mark_gets_the_vm_with_its_files(
     assert rows(world)[0]["delete_reason"] is None
 
 
+@pytest.mark.parametrize("lost", ["the age", "the boundary", "the boundary on the way back"])
+def test_a_condition_lost_during_the_mark_keeps_the_vm(
+    world: World, monkeypatch: pytest.MonkeyPatch, lost: str
+) -> None:
+    """Reviews of #3350: while the store marks the VM the clock of the device moves back, or a round of the network
+    guard runs, which does not renew the keep time of a VM that is not `stopped`. The round may also run while the row
+    goes back to `stopped`."""
+
+    async def body(vms: WorkVms) -> tuple[list[str], list[str], list[str]]:
+        vm = await expired(world, vms)
+        claim, update = records.claim_stopped, records.update
+        rounds = vms.guard_rounds
+
+        async def guarded() -> None:
+            world.boundary = False
+            await vms.guard_pass()
+            world.boundary = True
+
+        async def slow(db: Any, marked: WorkVm, reason: str) -> bool:
+            done = await claim(db, marked, reason)
+            if lost == "the boundary":
+                await guarded()
+            else:
+                world.now -= timedelta(minutes=5)
+            return done
+
+        async def back(db: Any, workvm_id: str, **fields: Any) -> WorkVm | None:
+            if lost == "the boundary on the way back" and fields.get("expect") == ("deleting",):
+                await guarded()
+            return await update(db, workvm_id, **fields)
+
+        with monkeypatch.context() as patched:
+            patched.setattr(records, "claim_stopped", slow)
+            patched.setattr(records, "update", back)
+            kept = await vms.idle_pass()
+        assert kept_with_its_disk(world) == "stopped"
+        assert rows(world)[0]["delete_reason"] is None
+        assert vms.guard_rounds == rounds + (lost != "the age")
+        [stopped] = await records.live(vms.deps.db, "stopped")
+        assert stopped.stopped_at == (vm.stopped_at if lost == "the age" else world.now)
+        world.now += timedelta(minutes=5)
+        soon = await vms.idle_pass()
+        world.now += timedelta(seconds=vms.deps.settings.keep_stopped_seconds)
+        return kept, soon, await vms.idle_pass()
+
+    kept, soon, later = world.run(body)
+    assert kept == []
+    assert (len(soon), len(later)) == ((1, 0) if lost == "the age" else (0, 1))
+
+
 def test_a_short_disk_takes_no_stopped_vm_while_the_boundary_does_not_hold(world: World) -> None:
     """Its session cannot fetch the files then (Review 1 of #3330)."""
 

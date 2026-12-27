@@ -23,6 +23,7 @@ import {
   isAddress,
   joinOutcomes,
   MAX_WRITE,
+  openAddressOf,
   PROFILE_CLAIM,
   programEmail,
   reloadAfter,
@@ -332,6 +333,47 @@ describe('the address of a subscription sealed in its record', () => {
     ]);
   });
 
+  it('writes no address of an organization whose member key the browser does not hold', async () => {
+    const t = await credWorld();
+    const hub = addressesHub(t);
+    hub.take(A);
+    // its log is there and names an epoch, the key of that epoch is not
+    const state = t.store.getState();
+    const keyless = { ...orgEntry(state.orgs, OTHER_ORG), log: { state: { epoch: () => 1 } } };
+    const store = {
+      getState: () => ({ ...state, orgs: { ...state.orgs, byId: { ...state.orgs.byId, [OTHER_ORG]: keyless } } }),
+    };
+    const context = { client: t.context.client, store } as unknown as Parameters<typeof writeAddresses>[0];
+    const write = { id: A, version: 1, sig: SIG, email: 'seat@example.com', orgs: [OTHER_ORG] };
+    expect(await writeAddresses(context, [write], () => true)).toEqual([{ id: A, status: 'unwritable' }]);
+    expect(hub.puts).toEqual([]);
+  });
+
+  it('sends nothing of a record sealed while the load ended', async () => {
+    const t = await credWorld();
+    memberKey(t.store, t.org);
+    const hub = addressesHub(t);
+    hub.take(A);
+    const write = { id: A, version: 1, sig: SIG, email: 'seat@example.com', orgs: [t.org] };
+    // the load is the newest when the record is started and no longer when its address is sealed
+    let asked = 0;
+    expect(await writeAddresses(t.context, [write], () => (asked += 1) === 1)).toEqual([]);
+    expect(asked).toBe(2);
+    expect(hub.puts).toEqual([]);
+  });
+
+  it('names no outcome for a record that did not open and has nothing to write', async () => {
+    const t = await credWorld();
+    const entries = addressEntries([{ id: A, kind: 'claude_subscription', version: 1, sealed: [], due: [] }]);
+    expect(entries).toHaveLength(1);
+    expect(await addressWrites(t.store.getState(), entries, new Map())).toEqual({ writes: [], outcomes: [] });
+  });
+
+  it('shows a row without an address of the hub as not loaded', async () => {
+    const t = await credWorld();
+    expect(await openAddressOf(t.store.getState(), A, null)).toEqual({ status: 'missing', reason: 'unloaded' });
+  });
+
   it('ends a stored address only for a verified record that names none, never for one that did not open', async () => {
     // The second review of #2312, finding 3: a record whose login replaced the account by one without an address (a
     // setup token) ends the stored address with `sealed` null; a record whose read failed is never taken for one
@@ -581,10 +623,25 @@ describe('the address of a subscription sealed in its record', () => {
       [programId]: 'unreadable',
     });
     expect(hub.puts).toEqual([]);
+    // nor is a row whose record does not verify or did not open, also when the load names a version for it
+    for (const refused of [{ status: 'unverifiable' }, { code: 'decrypt_failed' }] as const) {
+      for (const [index, unread] of rows.entries()) {
+        hub.puts.length = 0;
+        const shown = rows.map((row) => (row === unread ? { ...row, ...refused } : row));
+        const other = rows[1 - index]!.key;
+        expect(statuses(await syncOwnAddresses(t.context, list, shown, opened, () => true))).toEqual({
+          [unread.key]: 'unreadable',
+          [other]: 'written',
+        });
+        expect(hub.puts.map((put) => put.id)).toEqual([other]);
+      }
+    }
     // a list without entries writes nothing
     t.client.on('GET /v1/me/subscriptions', () => ({ subscriptions: [] }));
     const none = await listSubscriptions(t.context);
     expect(await syncOwnAddresses(t.context, none, [], new Map(), () => true)).toEqual([]);
+    // and so does an answer that is no list
+    expect(await syncOwnAddresses(t.context, { ...none, body: 'no' }, [], new Map(), () => true)).toEqual([]);
   });
 
   it("is written by an admin from the organization's one answer, never by reading a record one by one", async () => {

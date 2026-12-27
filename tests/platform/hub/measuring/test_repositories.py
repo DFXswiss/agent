@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 
-from agent_hub.measuring import repositories, rules
+from agent_hub.measuring import plan, repositories, rules
 
 ENTRY = {"repo": "DFXswiss/agent", "endpoints_per_vm": 20, "seconds_per_endpoint": 30}
 
@@ -30,6 +30,15 @@ def test_an_entry_names_the_repositories_its_vms_need() -> None:
     assert found.beside == ("dfxswiss/wallet-api", "alias:api")
 
 
+def test_the_vm_of_a_test_run_has_at_least_the_cores_its_entry_names() -> None:
+    few, more = repositories.parse(
+        {"repositories": [ENTRY, {"alias": "api", "endpoints_per_vm": 1, "seconds_per_endpoint": 2, "least_cores": 4}]}
+    )
+    rows = [("test-results", "a", 5.0, 1), ("test-results", "b", 5.0, 7), ("response-times", "GET /", 5.0, None)]
+    assert [planned.cores for planned in plan.vms(few, rows)] == [1, 8, plan.TIME_CORES]
+    assert [planned.cores for planned in plan.vms(more, rows)] == [4, 8, plan.TIME_CORES]
+
+
 @pytest.mark.parametrize(
     "document",
     [
@@ -44,6 +53,8 @@ def test_an_entry_names_the_repositories_its_vms_need() -> None:
         {"repositories": [{**ENTRY, "endpoints_per_vm": rules.MAX_ROWS + 1}]},
         {"repositories": [{**ENTRY, "seconds_per_endpoint": True}]},
         {"repositories": [ENTRY, ENTRY]},
+        {"repositories": [{**ENTRY, "least_cores": 3}]},
+        {"repositories": [{**ENTRY, "least_cores": True}]},
         {"repositories": [{**ENTRY, "beside": "alias:api"}]},
         {"repositories": [{**ENTRY, "beside": [1]}]},
         {"repositories": [{**ENTRY, "beside": ["DFXswiss/agent"]}]},

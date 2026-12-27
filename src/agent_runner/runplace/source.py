@@ -8,9 +8,10 @@ follows the answer. One path for every placement, also one on this device itself
    `QUEUE_POLL` seconds, or sooner when the hub names it (`manager.poll_after`). `unplaced` waits (the hub names why);
    `impossible` ends the run with the hub's message; `placed` names the attempt and its target. A cancel of the
    run (its session ended, its task closed, the credit ran out) is told to the hub
-   (`POST /v1/device/run-placements/cancel`) and ends the run `cancelled`. This and every other early end sends
-   one close of the ticket (`_leave`), also when the source knows no attempt: the hub may have placed the run since its
-   last answer.
+   (`POST /v1/device/run-placements/cancel`) and ends the run `cancelled`. This and every other early end on this side
+   sends one close of the ticket (`_leave`), also when the source knows no attempt: the hub may have placed the run
+   since its last answer. A run whose attempt the hub answers as lost, cancelled or expired (`result_expired`) ends
+   without a close: the hub closed that ticket itself.
 2. **Transfer** (`_transfer`), once the target accepted the attempt (it holds the VM) and while it waits for it: the
    order and the exported workspace are sealed to the target's certified device key, which this runner reads from its
    own verified logs - never from the hub - and stream over `workspace` in the role `source` (on this daemon's device

@@ -23,9 +23,10 @@ from agent_guest import gateway as guest_gateway
 from agent_guest.control import ControlContext
 from agent_runner.relay import book as books
 from agent_runner.relay import families, grants, server
-from tests.platform.guest.conftest import SESSION_ID, ControlClient
+from tests.platform.guest.conftest import SESSION_ID, SESSION_TOKEN, ControlClient
 
 from .conftest import OAUTH_TOKEN, OPUS, Api, all_journal_text, messages
+from .test_gateway import wait_for_usage
 
 EXECUTOR = "01a269d0-0000-7000-8000-000000000004"
 DEVICE = "01a269d0-0000-7000-8000-000000000003"
@@ -74,7 +75,7 @@ def relay_form(issued: grants.Issued) -> dict[str, Any]:
     }
 
 
-def serve(book: books.Book, issued: grants.Issued, upstream: str) -> None:
+def serve(book: books.Book, issued: grants.Issued, upstream: str, record: str | None = None) -> None:
     claude = families.FAMILIES["claude"]
     served = books.Served(
         session_id=SESSION_ID,
@@ -86,6 +87,7 @@ def serve(book: books.Book, issued: grants.Issued, upstream: str) -> None:
         injection=claude.kinds["subscription"],
         secret=families.Secret(OAUTH_TOKEN),
         upstream=upstream,
+        record_id=record,
     )
     book.replace({issued.token_digest: (issued.grant_id, SESSION_ID)}, {SESSION_ID: served})
 
@@ -168,6 +170,47 @@ def test_a_streamed_answer_comes_through_the_relay(
     answer = api.request("POST", "/model/v1/messages", messages(OPUS, stream=True))
     assert answer.status == 200
     assert b"message_stop" in answer.body
+
+
+RECORD = "01a269d0-0000-7000-8000-0000000000a1"
+
+
+@pytest.mark.parametrize(
+    ("named", "expected"),
+    [
+        (RECORD, RECORD),  # the record whose credential served the request
+        ("none", None),  # an access without a record
+        (None, "absent"),  # an older relay names nothing: not known
+        ("sub-1", "absent"),
+        (RECORD.upper(), "absent"),
+    ],
+)
+def test_the_usage_names_the_record_the_relay_named_and_the_program_never_sees_it(
+    guest: Guest, start_double: Any, relay: tuple[books.Book, str], named: str | None, expected: str | None
+) -> None:
+    """Review 1 of #3329: the relay form of the first program (`/v1/messages`). The relay's header is the platform's
+    own: the gateway takes it into the usage record when it is well formed and always keeps it back."""
+    book, relay_url = relay
+    boot = Boot()
+    vars(guest.context)["boot_key"] = boot
+    double = start_double("subscription")
+    issued, _token = grant_for(boot.public_text, relay_url)
+    serve(book, issued, double.url, named)
+    put = guest.control.request("PUT", f"/v1/sessions/{SESSION_ID}/credential", relay_form(issued))
+    assert put.status == 200
+    connection = guest.api.connection()
+    connection.request(
+        "POST",
+        "/model/v1/messages",
+        body=json.dumps(messages(OPUS)),
+        headers={"Authorization": f"Bearer {SESSION_TOKEN}"},
+    )
+    answer = connection.getresponse()
+    assert (answer.status, b"message_stop" in answer.read()) == (200, True)
+    assert gateway_credentials.SUBSCRIPTION_HEADER not in {name.lower() for name, _value in answer.getheaders()}
+    connection.close()
+    [usage] = wait_for_usage(guest.context, 1)
+    assert usage.get("subscription_id", "absent") == expected
 
 
 def test_a_grant_for_an_earlier_boot_key_is_stale(

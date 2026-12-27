@@ -724,6 +724,9 @@ class StreamService:
         try:
             done, _ = await asyncio.wait({sender, receiver}, return_when=asyncio.FIRST_COMPLETED)
         finally:
+            # first, unless it ends with a code already: `left` waits for its audit rows, and an end the receiver joined
+            # meanwhile would stay on a socket that sends nothing more
+            socket.close(INTERNAL)
             await runstream.CHANNELS.left(socket, audit=self._audit_run_stream)
         if receiver in done and receiver.exception() is None:
             with contextlib.suppress(Exception):
