@@ -1,6 +1,6 @@
 {
   "id": "free-capacity-weighted-by-cores",
-  "title": "Free capacity is the average weighted by cores, not a product",
+  "title": "Change one figure in example-org/capacity",
   "role": "subagent",
   "kind": "feature",
   "source": {

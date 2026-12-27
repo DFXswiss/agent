@@ -1,6 +1,6 @@
 {
   "id": "switch-needs-an-approval",
-  "title": "Switch a feature on where the last environment needs an approval",
+  "title": "Switch on the redelivery of lost GitHub deliveries in every environment",
   "role": "main",
   "kind": "missing_right",
   "source": {
