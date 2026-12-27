@@ -588,15 +588,23 @@ describe('the numbers of a situation on its sub-page', () => {
     // an older hub does not count them: the plain way there, no word that one waits
     counted(undefined);
     mount(t, `/o/${t.org}/situation?show=decision`);
-    expect(await screen.findByTestId('home.situation.subscriptions.orgs')).toHaveTextContent(
-      /^Subscriptions of your organizations$/,
+    // the store holds the answer of before until this page's own read has ended, which starts at most once a second
+    // (`refreshAcross`)
+    await waitFor(
+      () =>
+        expect(screen.getByTestId('home.situation.subscriptions.orgs')).toHaveTextContent(
+          /^Subscriptions of your organizations$/,
+        ),
+      { timeout: 4_000 },
     );
     cleanup();
     // the hub counts none of them, whatever the tile's number is: no way there
     counted(0);
     mount(t, `/o/${t.org}/situation?show=decision`);
     await screen.findByTestId('home.situation.subscriptions');
-    await waitFor(() => expect(screen.queryByTestId('home.situation.subscriptions.orgs')).toBeNull());
+    await waitFor(() => expect(screen.queryByTestId('home.situation.subscriptions.orgs')).toBeNull(), {
+      timeout: 4_000,
+    });
     cleanup();
     mount(t, `/o/${t.org}/situation?show=answer`);
     await screen.findByTestId('home.situation.scope');

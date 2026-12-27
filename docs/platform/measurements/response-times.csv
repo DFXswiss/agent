@@ -691,7 +691,7 @@ POST /v1/me/approval-passkeys/register/finish,3.7,2026-12-26T10:17:01.040Z,
 
 DELETE /v1/me/approval-passkeys/{credential_id},2.5,2026-12-26T09:30:39.085Z,
 
-GET /v1/me/attention/summary,3.5,2026-12-25T05:17:08.669Z,
+GET /v1/me/attention/summary,2.7,2026-12-27T07:14:56.498Z,
 
 GET /v1/me/audit,2.8,2026-12-26T10:58:58.356Z,
 

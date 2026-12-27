@@ -25,7 +25,7 @@ hub/agents,2026-12-27T02:34:18Z,425.638,4,fail,2027-01-10T00:00:00Z
 
 hub/analysis and attachments,2026-12-27T02:56:33Z,249.514,2,pass,
 
-hub/attention,2026-12-27T04:55:24Z,306.598,2,pass,
+hub/attention,2026-12-27T07:38:35Z,170.115,4,fail,2027-01-10T00:00:00Z
 
 hub/audit,2026-12-27T02:59:53Z,177.888,2,pass,
 
@@ -147,7 +147,7 @@ hub/models: replay and refusals,2026-12-26T16:07:13Z,145.602,2,pass,
 
 hub/models: reviews,2026-12-27T02:29:05Z,661.897,4,fail,2027-01-24T00:00:00Z
 
-hub/models: subscriptions,2026-12-27T04:27:00Z,324.292,4,pass,
+hub/models: subscriptions,2026-12-27T07:40:50Z,293.939,4,fail,2027-01-10T00:00:00Z
 
 hub/monitor operations,2026-12-27T01:30:00Z,186.587,4,pass,
 
@@ -215,7 +215,7 @@ hub/stream,2026-12-26T18:12:29Z,165.177,4,fail,2027-01-10T00:00:00Z
 
 hub/stream: terminal,2026-12-25T03:53:59Z,15.366,4,pass,
 
-hub/subscriptions,2026-12-27T04:23:25Z,280.538,4,pass,
+hub/subscriptions,2026-12-27T07:45:00Z,222.674,4,fail,2027-01-10T00:00:00Z
 
 hub/supervision,2026-12-26T16:49:43Z,160.712,2,pass,
 
@@ -403,7 +403,7 @@ tool/sessions,2026-12-27T02:33:32Z,163.349,4,pass,
 
 tool/setup,2026-12-27T00:06:15Z,158.563,4,pass,
 
-tool/subscriptions,2026-12-27T03:05:59Z,344.776,4,pass,
+tool/subscriptions,2026-12-27T07:21:21Z,330.144,4,pass,
 
 tool/tasks,2026-12-26T18:26:34Z,102.667,4,pass,
 
@@ -417,15 +417,15 @@ web core/account and organization,2026-12-27T02:11:15Z,9.865,4,pass,
 
 web core/agents and chat,2026-12-27T01:27:24Z,6.088,4,pass,
 
-web core/basics,2026-12-27T04:38:25Z,3.821,4,pass,
+web core/basics,2026-12-27T07:11:18Z,3.516,4,pass,
 
-web core/costs and subscriptions,2026-12-27T04:31:01Z,7.831,8,pass,
+web core/costs and subscriptions,2026-12-27T07:11:04Z,4.905,4,pass,
 
 web core/crypto and log,2026-12-26T21:54:28Z,16.603,4,pass,
 
 web core/monitoring and release,2026-12-27T03:17:41Z,1.226,4,pass,
 
-web core/net and store,2026-12-27T01:48:38Z,0.651,4,pass,
+web core/net and store,2026-12-27T07:10:52Z,0.776,4,pass,
 
 web core/pulls and records,2026-12-27T04:11:13Z,6.208,4,pass,
 
@@ -499,17 +499,17 @@ web e2e/time to interactive,2026-12-26T16:06:28Z,23.009,4,pass,
 
 web e2e/work management,2026-12-27T00:17:29Z,427.978,4,pass,
 
-web ui/agents and chat,2026-12-27T03:35:53Z,23.507,8,pass,
+web ui/agents and chat,2026-12-27T07:11:33Z,10.565,4,pass,
 
 web ui/basics,2026-12-27T05:11:32Z,89.025,4,pass,
 
-web ui/calm pages and shell,2026-12-27T04:12:48Z,5.091,4,pass,
+web ui/calm pages and shell,2026-12-27T07:13:10Z,4.108,4,pass,
 
-web ui/costs and subscriptions,2026-12-27T04:30:25Z,54.569,8,pass,
+web ui/costs and subscriptions,2026-12-27T07:48:42Z,42.583,4,pass,
 
 web ui/monitoring and devices,2026-12-27T03:52:19Z,14.271,8,pass,
 
-web ui/organization and members,2026-12-27T04:13:07Z,38.036,4,pass,
+web ui/organization and members,2026-12-27T07:13:25Z,26.300,4,pass,
 
 web ui/pulls and release,2026-12-27T05:54:24Z,21.860,4,pass,
 
