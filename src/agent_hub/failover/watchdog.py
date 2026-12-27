@@ -29,7 +29,8 @@ every hub process) ends a session that stays longer:
 - **A resume of a resting session that does not end** (task 01a29cae, 2026-12-22: `idle` -> `suspended` ->
   `resuming`, and 20 minutes later `stalled` on a device that was online throughout; a resume that answers `retry`
   after its request went out leaves the session `resuming`, and only the prompt delivery (an open prompt of the queue),
-  a person's terminal and the continuation of a credit or model pause take a `resuming` session again; the runner puts
+  a person's terminal, the Telegram bridge (a waiting text) and the continuation of a credit or model pause take a
+  `resuming` session again; the runner puts
   one whose request never went out back to `suspended` and makes one whose agent is ready `idle` when no prompt
   follows, `agent_runner.prompts.resume`, so an agent that never gets ready is left here): ended the same way, and the
   attempt goes to another device while one is eligible (`agent_hub.scheduler.health.avoided`). When its turn ended

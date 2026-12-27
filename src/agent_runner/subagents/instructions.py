@@ -19,6 +19,9 @@ the guest's `prompt_id`. The rows hold no text (the prompt is the operation's pa
   wrote no text has no answer of its own, so the message before the next prompt is the best one there is;
 - `turn_ended` (the state observer, guest `idle`; `model.retry` when it gives up a turn): every accepted instruction
   of the child whose turn had not ended;
+- `refused` (the state observer, guest `prompt_refused` `delivery_failed` with that `prompt_id`): the guest took the
+  prompt and could not hand it to the agent; the instruction ends without a turn (`ended_at` without `accepted_at`,
+  `Instruction.not_taken`), so the next one is handed over;
 - `result_message` (`turns.Turns._turn_ended`): the `message_id` of the result, kept once the end was handled.
 
 **Live** instructions are the delivered ones and those whose operation is still `executing` (its executor waits for
@@ -69,6 +72,11 @@ class Instruction:
     """The `message_id` of the child's newest message when that prompt was accepted, None before or without one."""
     result_message: str | None = None
     """The `message_id` of the result, kept once the turn's end was handled (`result_message`), None before."""
+
+    @property
+    def not_taken(self) -> bool:
+        """It ended without a turn: the agent never got it (`refused`)."""
+        return self.ended_at is not None and self.accepted_at is None
 
 
 async def result_message(conn: AsyncConnection[Any], operation_id: str, message: str | None) -> None:
@@ -223,12 +231,14 @@ async def undelivered(conn: AsyncConnection[Any], operation_id: str) -> None:
 
 
 def awaits(found: Instruction | None, child_id: str) -> bool:
-    """`found` is an instruction of the child handed over and not accepted yet (`accepted` moves it)."""
+    """`found` is an instruction of the child handed over and neither accepted nor refused yet (`accepted` and
+    `refused` move it)."""
     return (
         found is not None
         and found.child_session_id == child_id
         and found.delivered_at is not None
         and found.accepted_at is None
+        and found.ended_at is None
     )
 
 
@@ -241,6 +251,16 @@ async def accepted(
         "UPDATE runner.subagent_instruction SET accepted_at = %s, turn_floor = %s WHERE operation_id = %s"
         " AND child_session_id = %s AND delivered_at IS NOT NULL AND accepted_at IS NULL",
         (at, turn_floor, prompt_id, child_id),
+    )
+
+
+async def refused(conn: AsyncConnection[Any], operation_id: str, at: datetime) -> None:
+    """The child's agent did not get the instruction that awaited its acceptance (`awaits`): it ends without a turn
+    (module docstring)."""
+    await conn.execute(
+        "UPDATE runner.subagent_instruction SET ended_at = %s WHERE operation_id = %s AND accepted_at IS NULL"
+        " AND ended_at IS NULL",
+        (at, operation_id),
     )
 
 

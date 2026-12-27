@@ -121,9 +121,9 @@ PLATFORM_WAKE = records.PLATFORM_WAKE
 (`records.PLATFORM_WAKE` names the callers), kept as its `resume_reason`: like `TERMINAL_WAKE`, the journal makes it
 `idle` once its agent is ready."""
 REST_S = 30.0
-"""How long a `resuming` session has nothing to deliver before it rests (`Resumer.rest`): longer than the guest takes to
-type a prompt into a ready agent and see it accepted (10 s), so a continuation of the platform, which is in no queue,
-begins its turn first."""
+"""The grace period of a `resuming` session with nothing to deliver before it rests (`Resumer.rest`), above the 10 s in
+which the guest's hook accepts a typed prompt: a continuation of the platform, which is in no queue, as a rule begins
+its turn first. One accepted later begins its turn from `idle`."""
 ENDED = "ended"
 PAUSED = frozenset({"suspended", "resuming"})
 """The states a resume takes a session from (`Resumer._move`)."""

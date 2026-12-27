@@ -7,6 +7,7 @@ rounds, until the hub's watchdog failed it `stalled` after 20 minutes; the outda
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 import pytest
@@ -186,6 +187,49 @@ def test_a_session_somebody_works_on_does_not_rest(rig: Rig) -> None:
         pk.env.clock.now += REST_S
         await pk.deliverer.rest_resuming()
         assert (await pk.session(sid)).state == "idle"
+
+    run(rig, body)
+
+
+def test_a_resume_that_begins_while_another_session_rests_is_left_alone(rig: Rig, monkeypatch: Any) -> None:
+    """Two sessions are due; while the first rests, a resume of the second begins: it is skipped, never waited for."""
+
+    async def body(env: Any) -> None:
+        pk = await setup(env)
+        first, second = sorted([await pk.add_session(1, "resuming"), await pk.add_session(2, "resuming")])
+        resumer = pk.deliverer.resumer
+        resumer.opened |= {first, second}
+        put_back = resumer._put_back
+
+        async def resumed_meanwhile(sid: str) -> None:
+            if sid == first:
+                await resumer._lock(second).acquire()
+            await put_back(sid)
+
+        monkeypatch.setattr(resumer, "_put_back", resumed_meanwhile)
+        await pk.deliverer.rest_resuming()
+        pk.env.clock.now += REST_S
+        await asyncio.wait_for(pk.deliverer.rest_resuming(), 20)
+        assert [(await pk.session(sid)).state for sid in (first, second)] == ["suspended", "resuming"]
+        resumer._lock(second).release()
+        await pk.deliverer.rest_resuming()
+        assert (await pk.session(second)).state == "suspended"
+
+    run(rig, body)
+
+
+def test_the_ready_report_ends_with_a_move_to_another_vm(rig: Rig) -> None:
+    """The note is of the agent on the VM the session stays on; on another VM a new agent reports ready itself."""
+
+    async def body(env: Any) -> None:
+        pk = await setup(env)
+        sid = await pk.add_session(state="resuming")
+        vm_id = (await pk.session(sid)).vm_id
+        for moved_to, kept in ((vm_id, records.AGENT_READY), (None, records.AGENT_READY), (session_id(77), None)):
+            async with env.pool.connection() as conn:
+                await records.update(conn, sid, resume_reason=records.AGENT_READY)
+            await pk.deliverer.resumer._move(sid, None, moved_to)
+            assert (await pk.session(sid)).resume_reason == kept
 
     run(rig, body)
 

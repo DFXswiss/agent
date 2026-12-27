@@ -27,7 +27,8 @@ answers of `get_subagent_result`.
   first seen and the VM's journal read up to the guest's head of that moment, at the latest `SETTLE_MAX_S`), the
   parent - when it has not ended - gets
   the ping `subagent.finished` with a ping ID stable per child and instruction (`ping_id`; `ref` stays the child). A
-  restart pings the last turn again with the same ID, which the guest recognises.
+  restart pings the last turn again with the same ID, which the guest recognises. An instruction the guest took and
+  could not hand to the agent (`Instruction.not_taken`) ends without a turn and is pinged the same way.
 - **Idle -> suspend**: a child `idle` for the device's idle time (the hub's `idle.session_s`, ADR-820, as a main
   session) whose newest instruction's turn ended gets the guest control `suspend` and becomes `suspended`; never while
   an instruction is waiting or being handed over (the same per-child lock), and never while a person's terminal is on
@@ -205,7 +206,7 @@ class Turns:
             placed = await remote.get(conn, await retries.current(conn, child_id))
             if placed is None:
                 mine = await instructions.get(conn, op.id) if ctx.resumed else None
-                if mine is not None and mine.accepted_at is not None:  # handed over before the restart
+                if mine is not None and (mine.accepted_at or mine.ended_at):  # handed over before the restart
                     return {"session_id": child_id, "instruction_id": op.id}
                 own_child(await records.get(conn, child_id), parent)
                 await instructions.add(
@@ -259,7 +260,7 @@ class Turns:
             mine = await instructions.get(conn, op.id)
             blocked = await instructions.ahead(conn, child_id, op.id)
         delivered = mine is not None and mine.delivered_at is not None
-        if delivered and (not resumed or (mine is not None and mine.accepted_at is not None)):
+        if delivered and (not resumed or (mine is not None and (mine.accepted_at or mine.ended_at))):
             return result
         if child is None or child.state in FINAL or child.state == "stopping":
             raise OperationFailed("not_found", message=ENDED)
@@ -480,6 +481,11 @@ class Turns:
     async def _turn_ended(self, child: LocalSession, newest: Instruction | None, key: str) -> None:
         if not await self.settled(key, child.vm_id):
             return
+        if newest is not None and newest.not_taken:
+            self.turned.add(key)
+            self.c.line(f"instruction_not_taken child_session_id={child.id} instruction_id={newest.operation_id}")
+            await self.c.notify_parent(child, ping_id(child.id, newest.operation_id))
+            return
         async with store_session(self.env.db) as conn:
             ended_by = await results.turn_end(conn, self.env.storage_key, child)
         if ended_by == "StopFailure":
@@ -565,8 +571,9 @@ class Turns:
             self.c.line(f"suspended child_session_id={child.id}")
 
     async def rest(self, resuming: list[LocalSession], newest: Mapping[str, Instruction]) -> None:
-        """The `resuming` children without an open instruction - the guest refused the one they were resumed for, or its
-        operation ended before the hand-over - leave that state, like a main session (`Resumer.rest`)."""
+        """The `resuming` children without an open instruction - the guest refused the one they were resumed for, at
+        once or later (`session_state`), or its operation ended before the hand-over - leave that state, like a main
+        session (`Resumer.rest`)."""
         unneeded = [
             child
             for child in resuming
@@ -642,7 +649,9 @@ class Turns:
         (`_turn_ended`), else from the instruction's kept message or its own transcript turn (`results.final` with its
         `result_message`, `turn_floor`, `turn_ceiling` and `ceiling_message`), so a turn typed into the pane later is
         not this instruction's result; an instruction from before these columns has the child's newest message, as
-        before."""
+        before. One the agent did not take has no answer, never the one before it (`texts.NOT_TAKEN`)."""
+        if newest.not_taken:
+            return texts.NOT_TAKEN
         text = self.texts.get(key)
         if text is None:
             async with store_session(reader(self.env.db)) as conn:

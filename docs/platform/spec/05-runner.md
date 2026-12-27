@@ -2472,6 +2472,7 @@ When that prompt falls away instead (refused, withdrawn or routed to another ses
 agent is ready, or `suspended` again when no request went to a guest, after 30 s without anything to deliver
 (`prompts.resume.Resumer.rest`, [ADR-1495](../adr/1495-monitor-self-heal-deadman.md) section 7, addendum of 2026-12-27); a subagent whose
 instruction the guest refused leaves `resuming` the same way.
+When the guest took a subagent's instruction and refuses it later (`prompt_refused` `delivery_failed`), the instruction ends without a turn: the parent is told, its result says that the subagent did not take it (empty for a parent on another device), and the next instruction is handed over.
 A held `typed` row of an `idle` session is sent again only after the session has been `idle` for `TYPED_RETRY_S`, not
 at every turn end.
 Subagent sessions are

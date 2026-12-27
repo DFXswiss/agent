@@ -1260,6 +1260,34 @@ def test_the_childs_device_marks_a_turns_end_where_it_ends_it_never_at_a_continu
     run(rig, body)
 
 
+def test_the_childs_device_marks_an_instruction_the_agent_did_not_take(rig: Rig) -> None:
+    """The guest took the routed instruction and could not type it (`delivery_failed`): a start and an end mark close it
+    on the parent's device, where it would stay open otherwise."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        events, child, request = await placed_here(found)
+        await found.state(child, "prompt_delivering")
+        # a child still in its start is no case of this
+        await found.state(child, "prompt_refused", reason="delivery_failed", prompt_id=request)
+        assert await marks(found, child) == []
+        await found.state(child, "prompt_accepted", prompt_id=request)
+        await turn_ends(found, child)
+        first = uuid7()
+        one = await events.params(
+            first, "subagent.instruct", {"session_id": child, "prompt": "One."}, parent=ELSEWHERE_PARENT
+        )
+        prompts = [{"operation_id": first, "params_event_id": one, "triggered_by": OWNER}]
+        await found.controller.reconcile(placed_state(found, child, prompts, "working"), Book())
+        await settle_turn(found)
+        await asyncio.wait([found.controller.remote.placing[child]])
+        await found.state(child, "prompt_refused", reason="delivery_failed", prompt_id=first)
+        assert await marks(found, child) == [request, first]
+        assert await ends(found, child) == [(request, None), (first, None)]
+
+    run(rig, body)
+
+
 def test_the_childs_device_marks_the_end_of_a_turn_whose_continuation_was_given_up(rig: Rig) -> None:
     """#787: when the platform gives a continued turn up (`model.retry`), it ends the turn - with its end mark for the
     parent's device, which closes the turn there, while the child fails here as before. A child of a local parent gets
