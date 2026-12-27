@@ -1083,7 +1083,7 @@ def test_a_process_that_reaches_no_vm_does_not_start(monkeypatch: pytest.MonkeyP
     async def body() -> None:
         shell = PlacedShell(connect, logs.append)
         for _ in range(3):
-            with pytest.raises(OSError, match="^workvm_unavailable$"):
+            with pytest.raises(OSError, match=r"^workvm_unavailable$"):
                 await spawn_process(shell, jobs.agent_argv(JOBS[0]))
         await shell.close()
 

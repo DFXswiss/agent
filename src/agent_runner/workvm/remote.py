@@ -1618,8 +1618,8 @@ class RemoteServer:
             task.cancel()
         if processes:
             _ended, late = await asyncio.wait(processes, timeout=END_SECONDS)
-            for task in late:
-                task.cancel()
+            for process in late:
+                process.cancel()
         await asyncio.gather(*running, *processes, return_exceptions=True)
         await self.forget()
 
