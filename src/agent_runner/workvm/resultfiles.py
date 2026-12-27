@@ -309,6 +309,30 @@ def nothing(ask: Ask, reason: str) -> dict[str, Any]:
 # -- into a later run ------------------------------------------------------------------------------------------------
 
 
+def _given(listed: Mapping[str, Any]) -> dict[str, Any]:
+    """The item of `files_from` for a run as `RUNS_FILE` lists it."""
+    present = bool(listed["present"])
+    return {
+        "run_id": str(listed["run_id"]),
+        "present": present,
+        "count": len(listed["files"]) if present else 0,
+        "missing_count": len(listed["missing"]) if present else 0,
+        "reason": listed["reason"] if present else None,
+    }
+
+
+def merged(export: Path, runs: Sequence[str]) -> list[dict[str, Any]] | None:
+    """What `merge` answered when it wrote the export for `runs`, read back from its list; None for an export without
+    the list of exactly these runs. File work."""
+    path = f"{FOLDER}/{RUNS_FILE}"
+    data = sync.read_files(export, [path], sync.MAX_BYTES).get(path)
+    try:
+        given = [] if data is None else [_given(listed) for listed in json.loads(data)["runs"]]
+    except (KeyError, TypeError, ValueError):
+        return None
+    return given if [item["run_id"] for item in given] == list(runs) else None
+
+
 def merge(export: Path, runs: Sequence[tuple[str, Path | None]], out: Path) -> list[dict[str, Any]]:
     """Write the workspace export `export` with the archives of `runs` below `FOLDER` to `out` (module docstring); the
     `files_from` of the result, one item per named run. An archive that breaks the form counts as not present.
@@ -329,7 +353,7 @@ def merge(export: Path, runs: Sequence[tuple[str, Path | None]], out: Path) -> l
                 run = read(archive)
         if run is None or archive is None:
             listing.append({"run_id": run_id, "present": False})
-            given.append({"run_id": run_id, "present": False, "count": 0, "missing_count": 0, "reason": None})
+            given.append(_given(listing[-1]))
             continue
         held, at = sync.scan_export(archive)
         for path, entry in held.manifest.items():
@@ -337,15 +361,7 @@ def merge(export: Path, runs: Sequence[tuple[str, Path | None]], out: Path) -> l
                 target = f"{FOLDER}/{run_id}/{path.removeprefix(FILES)}"
                 pieces.append(sync.Piece(target, sync.FileEntry(entry.size, entry.sha256, mode), archive, at[path]))
         listing.append({**run, "run_id": run_id, "present": True})
-        given.append(
-            {
-                "run_id": run_id,
-                "present": True,
-                "count": len(run["files"]),
-                "missing_count": len(run["missing"]),
-                "reason": run["reason"],
-            }
-        )
+        given.append(_given(listing[-1]))
     runs_file = json.dumps({"runs": listing}, sort_keys=True, indent=1).encode("utf-8")
     pieces.append(sync.piece(f"{FOLDER}/{RUNS_FILE}", runs_file, mode=mode))
     sync.write_export(out, pieces, skipped=workspace.skipped, excluded=workspace.excluded)
