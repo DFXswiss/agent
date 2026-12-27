@@ -218,3 +218,61 @@ def test_a_record_after_the_other_end_left_is_dropped() -> None:
         assert client.sent == []
 
     asyncio.run(main())
+
+
+def test_a_tunnel_ends_with_the_key_that_holds_its_client_end() -> None:
+    """ADR-106 section 3b: a revoked agent keeps no open screen - both ends are closed, a record it still sends is not
+    copied, and a tunnel of another key goes on."""
+
+    async def main() -> None:
+        tunnels, audits, kept = Tunnels(), Audits(), Audits()
+        other = uuid.UUID("01930060-0000-7000-8000-000000000102")
+        ends = {name: FakeEnd() for name in ("client", "device", "other_client", "other_device")}
+        running = [
+            asyncio.ensure_future(run)
+            for run in (
+                tunnels.run(CLIENT, ends["client"], REQUEST, seconds=60, audit=audits, key="agent-1"),
+                tunnels.run(DEVICE, ends["device"], REQUEST, seconds=60, audit=audits),
+                tunnels.run(CLIENT, ends["other_client"], other, seconds=60, audit=kept, key="agent-2"),
+                tunnels.run(DEVICE, ends["other_device"], other, seconds=60, audit=kept),
+            )
+        ]
+        await _until(lambda: all(end.sent == [PAIRED] for end in ends.values()))
+        tunnels.close_keys({"agent-1", "agent-3"})
+        ends["client"].push(b"input after the revocation")
+        await asyncio.gather(*running[:2])
+        assert (ends["client"].closed, ends["device"].closed) == (relay.POLICY_VIOLATION, relay.POLICY_VIOLATION)
+        assert ends["device"].sent == [PAIRED]
+        assert audits.rows[-1] == ("vnc.close", {"reason": "key_ended", "seconds": 0, "bytes": 0})
+        ends["other_client"].push(b"input")
+        await _until(lambda: ends["other_device"].sent == [PAIRED, b"input"])
+        ends["other_client"].incoming.put_nowait({"type": "websocket.disconnect"})
+        await asyncio.gather(*running[2:])
+        assert kept.rows[-1][1]["reason"] == "client_left"
+        assert tunnels.pairs == {}
+
+    asyncio.run(main())
+
+
+def test_a_key_that_ended_while_its_end_was_being_opened_or_waited_holds_nothing() -> None:
+    async def main() -> None:
+        clock, audits = Clock(), Audits()
+        tunnels = Tunnels(clock=clock)
+        waiting = FakeEnd()
+        held = asyncio.ensure_future(tunnels.run(CLIENT, waiting, REQUEST, seconds=60, audit=audits, key="agent-1"))
+        await _until(lambda: waiting.accepted)
+        tunnels.close_keys(["agent-1"])
+        await asyncio.wait_for(held, 5)
+        late, device = FakeEnd(), FakeEnd()
+        joining = asyncio.ensure_future(tunnels.run(DEVICE, device, REQUEST, seconds=60, audit=audits))
+        await _until(lambda: device.accepted)
+        await asyncio.wait_for(tunnels.run(CLIENT, late, REQUEST, seconds=60, audit=audits, key="agent-1"), 5)
+        await asyncio.wait_for(joining, 5)
+        assert (waiting.sent, late.sent, device.sent) == ([], [], [])
+        assert audits.rows == []
+        assert tunnels.pairs == {}
+        clock.now += relay.PAIR_SECONDS
+        tunnels.close_keys(["agent-2"])
+        assert set(tunnels.ended) == {"agent-2"}
+
+    asyncio.run(main())

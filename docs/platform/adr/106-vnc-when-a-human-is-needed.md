@@ -143,6 +143,7 @@ Browser VMs of sessions keep their screen on the runner device; with the last st
   - the device takes a `vnc.open` only from the owner or an active, unrevoked agent of the owner, verified against the logs (for an organization's login from an active admin or that admin's agent), and offers only the owner's own logins, sessions and Macs (`no_screen` otherwise);
   - the hub joins the client end only for a key that acts as the one who signed the request, so an agent holds the screens it asked for itself, never one the person's web session or another agent asked for;
   - the answer is sealed to the requester, the tunnel is encrypted end to end, and a request, its key and its password serve one connection;
+  - a revoked agent keeps no screen: the hub closes the open tunnel of a key as soon as the key is revoked or its session ends (`vnc.close` with the reason `key_ended`), in every hub process, and refuses its next one;
   - the pass of section 3a goes to the person only, and a click sent as `{click}` (ADR-100) counts only from the person.
 - **A session's agent** gets no screen: a viewer opens on the computer the tool runs on, and a session has none of the person's.
   The hub refuses its `vnc.open` (`403 forbidden`, `human_only`), which the device refused before; its own work in the platform browser is untouched.
@@ -165,13 +166,13 @@ Browser VMs of sessions keep their screen on the runner device; with the last st
   so the tool still reaches only `httpx` and `cryptography`): `vnc --login <request> | --session <id> | --task <id>`
   sends `vnc.open`, listens
   on `127.0.0.1` only (a free port), starts the viewer itself (since section 3b connected, with the password handed over as said there; before with the port only) – on macOS the built-in Screen
-  Sharing with `open vnc://127.0.0.1:<port>`, elsewhere `vncviewer` when installed – and prints the port and the
-  one-time password on stderr for the person; the password is never an argument of another program.
+  Sharing, elsewhere `vncviewer` when installed – and prints the port and the
+  one-time password on stderr only where no viewer starts (before section 3b always); the password is never an argument of another program.
   Every local
   connection first runs the RFB handshake with the tool (RFB 3.8, VNC authentication with a fresh challenge of the
   tool); a connection that does not answer the one-time password is refused and closed, and the tool waits on.
   The
-  tool joins the hub's tunnel at once, so the device is paired while the person types the password, and reads it
+  tool joins the hub's tunnel at once, so the device is paired while the viewer starts, and reads it
   meanwhile, so its socket answers the hub's pings; a device stream that ends or does not open meanwhile ends the
   command at once as `refused`.
   The first connection that answers the password is joined with the tunnel: the tool

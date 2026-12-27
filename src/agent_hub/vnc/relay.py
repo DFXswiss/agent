@@ -11,6 +11,9 @@ the binary records of each end to the other unchanged until one end leaves, a re
 than `RECORD_MAX` bytes) or the request's expiry is reached; then both ends are closed. The records are encrypted by
 the two ends (`agent_runner.vnc.tunnel`): the hub never sees the screen, the keys typed or the one-time password.
 
+A client end that names the key it was opened with (`key`: a VNC tunnel's) ends with that key: `Tunnels.close_keys`
+closes both ends of its tunnel once the key was revoked or its session ended, and copies no further record.
+
 One end per side and request: a second end of the same side is closed at once (policy violation). The pairing is in
 the memory of the hub process (the hub runs as one process, runbooks/hub-operation.md).
 
@@ -24,7 +27,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import time
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Collection, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 from uuid import UUID
@@ -36,7 +39,7 @@ CLIENT, DEVICE = "client", "device"
 OTHER = {CLIENT: DEVICE, DEVICE: CLIENT}
 POLICY_VIOLATION = 1008
 TOO_LARGE = 1009
-REASONS = frozenset({"client_left", "device_left", "record_invalid", "record_too_large", "expired"})
+REASONS = frozenset({"client_left", "device_left", "record_invalid", "record_too_large", "expired", "key_ended"})
 
 
 class End(Protocol):
@@ -68,6 +71,8 @@ class Pair:
     """The pairing message of a side when it is not `PAIRED` (a terminal tunnel's, set by its client end)."""
     detail: dict[str, int | str] = field(default_factory=dict)
     """The detail of the connect audit row (a terminal tunnel's session and access)."""
+    key: str | None = None
+    """The key the client end was opened with, when the tunnel ends with it (`Tunnels.close_keys`)."""
 
 
 class Tunnels:
@@ -77,6 +82,29 @@ class Tunnels:
         self.pair_seconds = pair_seconds
         self.clock = clock
         self.pairs: dict[UUID, Pair] = {}
+        self.ended: dict[str, float] = {}
+        """The keys `close_keys` named and when: an end whose key ended after its upgrade was admitted and before it
+        reached `run` is let go there."""
+        self.closing: set[asyncio.Future[None]] = set()
+
+    def close_keys(self, keys: Collection[str]) -> None:
+        """End the tunnels whose client end was opened with one of `keys` (module docstring; on the event loop). The
+        keys are never valid again; they are kept for `pair_seconds`, longer than an upgrade takes."""
+        now = self.clock()
+        self.ended = {key: at for key, at in self.ended.items() if now - at < self.pair_seconds}
+        self.ended.update(dict.fromkeys(keys, now))
+        for pair in self.pairs.values():
+            if pair.key in self.ended and pair.reason is None:
+                pair.reason = "key_ended"
+                for end in pair.ends.values():
+                    closing = asyncio.ensure_future(self._close(end))
+                    self.closing.add(closing)
+                    closing.add_done_callback(self.closing.discard)
+
+    @staticmethod
+    async def _close(end: End) -> None:
+        with contextlib.suppress(Exception):
+            await end.close(POLICY_VIOLATION)
 
     async def run(
         self,
@@ -89,10 +117,12 @@ class Tunnels:
         texts: Mapping[str, str] | None = None,
         connect: Mapping[str, int | str] | None = None,
         prefix: str = "vnc",
+        key: str | None = None,
     ) -> None:
         """Hold `end` as the `side` of the request's tunnel for at most `seconds` (module docstring); `texts` are the
         pairing messages this end names for the sides (default `PAIRED`), `connect` its part of the connect audit row,
-        `prefix` the area of the audit actions (`<prefix>.connect`, `<prefix>.close`)."""
+        `prefix` the area of the audit actions (`<prefix>.connect`, `<prefix>.close`), `key` the key the client end
+        ends with."""
         pair = self.pairs.setdefault(request_id, Pair(request_id))
         if side in pair.ends:
             await end.close(POLICY_VIOLATION)
@@ -101,7 +131,10 @@ class Tunnels:
         pair.ends[side] = end
         pair.texts.update(texts or {})
         pair.detail.update(connect or {})
+        pair.key = key or pair.key
         try:
+            if key in self.ended:
+                return
             if len(pair.ends) == 2:
                 # both ends learn of the pairing before any record is copied (the waiting end first)
                 await pair.ends[OTHER[side]].send_text(pair.texts.get(OTHER[side], PAIRED))
@@ -168,6 +201,8 @@ class Tunnels:
     async def _copy(self, side: str, end: End, pair: Pair, early: Mapping[str, Any] | None = None) -> None:
         while True:
             message, early = (early, None) if early is not None else (await end.receive(), None)
+            if pair.reason is not None:  # the tunnel is ending: nothing is copied any more
+                return
             data = message.get("bytes")
             if message.get("type") == "websocket.disconnect":
                 pair.reason = pair.reason or f"{side}_left"
