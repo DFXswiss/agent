@@ -13,6 +13,8 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.http import timing
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.credentials.login_timing import block
+from tests.platform.hub.credentials.support import Desk
+from tests.platform.hub.events.support import stored_org
 from tests.platform.hub.github.support import Studio
 from tests.platform.hub.orgs.support import World
 from tests.platform.hub.orgs.test_member_spans import no_statement_over_the_budget, slow_flush, waiting_commit
@@ -32,8 +34,8 @@ OWNER = "preparation of a subscription test"
 def test_the_preparation_of_the_subscription_tests_waits_for_the_disk_in_no_statement(
     desk: Any, migrated_db: HubDatabase
 ) -> None:
-    """The desk's key epoch, the studio's own statement and the stored records, marks and addresses, while a commit
-    that waits for the disk takes over 100 ms."""
+    """The whole scene of a desk with an organization of its own, the desk's key epoch, the studio's own statement and
+    the stored records, marks and addresses, while a commit that waits for the disk takes over 100 ms."""
     studio = Studio(desk)
     _first_key(studio)
     writer = desk.scene.writer
@@ -42,6 +44,8 @@ def test_the_preparation_of_the_subscription_tests_waits_for_the_disk_in_no_stat
     with slow_flush(migrated_db) as pool, timing.attributed(OWNER):
         world = World(dataclasses.replace(desk.hub, pool=pool))
         slow = dataclasses.replace(studio, desk=dataclasses.replace(desk, world=world, keys=dict(desk.keys)))
+        Desk.build(world).stranger_device()  # the scene every test starts from, and a device of another organization
+        stored_org(world, private=True)
         assert slow.desk.ck(writer, 2)
         slow.execute("UPDATE hub.device SET features = features WHERE id = %s", desk.scene.device.id)
         [further] = _further(slow, KIND, 1)

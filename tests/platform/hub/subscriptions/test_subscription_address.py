@@ -35,6 +35,7 @@ from agent_hub.subscriptions import addresses
 from agent_hub.subscriptions.sessions import SERVED_MAX
 from tests.platform.hub.credentials.login_timing import BOUND, TRIES, report, status
 from tests.platform.hub.credentials.test_device import program_device
+from tests.platform.hub.events.support import stored_org
 from tests.platform.hub.github.support import Studio
 from tests.platform.hub.lock_waits import until_waiting
 from tests.platform.hub.orgs.support import Actor
@@ -409,7 +410,7 @@ def test_two_writes_naming_the_organizations_in_opposite_orders_both_complete(de
     # organizations in reverse starts first, so in request order it would take that row before the other one.
     studio = Studio(desk)
     person = studio.scene.admin
-    other = desk.world.public_org(person).id
+    other = stored_org(desk.world, person).id
     first, second = sorted([studio.org, other], key=UUID)
     mine = _record(studio, str(person.id), "user")
     opened = addresses.Opened(1, bytes(64))
