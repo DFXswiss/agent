@@ -79,6 +79,7 @@ async def run_workvm(context: Any) -> None:
         await _reconcile_runs(context, workvms)
     if workvms.runs_reconciled and not workvms.reconciled:
         await workvms.reconcile(left)
+    workvms.taken_up.set()
     browsers = browsers_of(context, workvms)
     while not context.stopping.is_set():
         await _round(workvms, "volume_pass", workvms.volume_pass())  # first: every pass after it reads this look
@@ -88,7 +89,6 @@ async def run_workvm(context: Any) -> None:
             await _round(workvms, "reconcile", workvms.reconcile(await workvms.left_over()))
             if _reconciled(workvms):  # the pass runs no more: its alarm, if any, ends with it
                 workvms.alarm.clear("reconcile")
-        await _round(workvms, "guard_pass", workvms.guard_pass())
         await _round(workvms, "browser_idle_pass", browsers.idle_pass())
         await _round(workvms, "run_sessions_pass", runs_of(context, workvms).ended_pass())
         await _round(workvms, "idle_pass", workvms.idle_pass())
@@ -101,6 +101,22 @@ async def run_workvm(context: Any) -> None:
         await _round(workvms, "run_files_pass", runs_of(context, workvms).files_pass())
         with contextlib.suppress(TimeoutError):
             await asyncio.wait_for(_either(context.stopping, workvms.pool_wanted), INTERVAL)
+
+
+async def run_workvm_guard(context: Any) -> None:
+    """Daemon task `workvm_guard`: every `INTERVAL` seconds the boundary is looked at and, when it does not hold, every
+    VM ended (`WorkVms.guard_pass`). A task of its own: a pass of the other task that waits for the store, Lima or a VM
+    never keeps a VM running without the boundary. Its first round follows the first try of the start reconciliation
+    (`WorkVms.taken_up`), so a leftover test run keeps its log, and waits at most `INTERVAL` for it."""
+    workvms = workvms_for(context)
+    if workvms is None:
+        return
+    with contextlib.suppress(TimeoutError):
+        await asyncio.wait_for(_either(context.stopping, workvms.taken_up), INTERVAL)
+    while not context.stopping.is_set():
+        await _round(workvms, "guard_pass", workvms.guard_pass())
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(context.stopping.wait(), INTERVAL)
 
 
 HEALTH_INTERVAL = 30.0
@@ -168,6 +184,7 @@ async def run_workvm_proof(context: Any) -> None:
 
 TASKS = [
     TaskSpec("workvm", run_workvm),
+    TaskSpec("workvm_guard", run_workvm_guard),
     TaskSpec("workvm_health", run_workvm_health),
     TaskSpec("workvm_disk", run_workvm_disk),
     TaskSpec("workvm_placed", run_workvm_placed),

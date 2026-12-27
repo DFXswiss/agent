@@ -75,6 +75,23 @@ def states(world: World) -> list[tuple[str, str | None]]:
 # -- paused sessions -------------------------------------------------------------------------------------------------
 
 
+def record_syncs(world: World, vms: WorkVms) -> None:
+    """Each write of a VM's page cache (`WorkVms._flush`) stands in `world.calls` as `sync`."""
+    plain = vms.deps.shell_for
+
+    def recorded(of: WorkVm) -> Any:
+        async def call(argv: Sequence[str], **named: Any) -> ShellResult:
+            if list(argv) == ["sudo", "-n", "sync"]:
+                world.calls.append(("sync", of.slot))
+                return ShellResult(0, b"", False)
+            result: ShellResult = await plain(of)(argv, **named)
+            return result
+
+        return call
+
+    vms.deps.shell_for = recorded
+
+
 def test_a_paused_session_stops_its_vms_and_a_call_starts_them_again(world: World, active: dict[str, int]) -> None:
     async def body(vms: WorkVms) -> tuple[list[str], list[str], dict[str, Any]]:
         await vms.request(session(), {"cpus": 4})
@@ -1199,6 +1216,175 @@ def test_a_store_that_hangs_holds_no_end_of_the_guard_up(
     assert world.run(body) == "Stopped"
 
 
+@pytest.mark.parametrize("listed", [True, False])
+def test_rows_that_come_late_still_name_the_vms_the_guard_ends(
+    world: World, monkeypatch: pytest.MonkeyPatch, listed: bool
+) -> None:
+    """Review 2 of #3224: a store that was only slow was not waited for. A VM Lima could not list ran on without the
+    boundary, and one it listed was ended without its page cache."""
+    monkeypatch.setattr(manager, "STORE_SECONDS", 0.05)
+    monkeypatch.setattr(manager, "END_AGAIN_SECONDS", 0.05)
+    monkeypatch.setattr(manager, "HELD_SECONDS", 2.0)
+    live = records.live
+
+    async def late(db: Any, *states: str) -> list[WorkVm]:
+        if "running" in states:
+            await asyncio.sleep(0.5)
+        return await live(db, *states)
+
+    async def body(vms: WorkVms) -> bool:
+        await vms.request(session(), {"cpus": 4})
+        [vm] = await records.live(vms.deps.db)
+        record_syncs(world, vms)
+        world.boundary = False
+        if not listed:
+            world.fail_list = {vm.slot}
+        monkeypatch.setattr(records, "live", late)
+        return await vms.guard_pass() == [vm.id]
+
+    assert world.run(body)
+    ends = [name for name, _ in world.calls if name in ("sync", "halt")]
+    assert ends[:2] == ["sync", "halt"]
+    assert list(world.instances.values()) == ["Stopped"]
+    assert rows(world)[0]["state"] == "stopped"
+
+
+def test_a_slot_lima_lists_only_later_ends_while_the_store_hangs(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 2 of #3224: neither the store nor Lima named the VM, and the round was over."""
+    monkeypatch.setattr(manager, "STORE_SECONDS", 0.05)
+    monkeypatch.setattr(manager, "END_AGAIN_SECONDS", 0.05)
+    monkeypatch.setattr(manager, "HELD_SECONDS", 2.0)
+
+    async def hanging(*_args: Any) -> list[WorkVm]:
+        await asyncio.Event().wait()
+        return []
+
+    async def body(vms: WorkVms) -> None:
+        await vms.request(session(), {"cpus": 4})
+        [vm] = await records.live(vms.deps.db)
+        record_syncs(world, vms)
+        world.boundary = False
+        world.fail_list = {vm.slot}
+        monkeypatch.setattr(records, "live", hanging)
+        guard = asyncio.create_task(vms.guard_pass())
+        await asyncio.sleep(0.3)
+        assert world.instances[vm.lima_name] == "Running"
+        world.fail_list = set()
+        with contextlib.suppress(TimeoutError):
+            await guard
+
+    world.run(body)
+    assert list(world.instances.values()) == ["Stopped"]
+    assert [name for name, _ in world.calls if name in ("sync", "halt")] == ["sync", "halt"]
+
+
+@pytest.mark.parametrize("refused", [0, 1])
+def test_a_deletion_that_waits_holds_neither_the_end_nor_the_round_up(
+    world: World, monkeypatch: pytest.MonkeyPatch, refused: int
+) -> None:
+    """Review 1 of #3224: the guard waited for the deletion without a limit, and tried an end Lima had refused again
+    only after it."""
+    monkeypatch.setattr(manager, "END_AGAIN_SECONDS", 0.05)
+    monkeypatch.setattr(manager, "HELD_SECONDS", 0.5)
+    halt = FakeLima.halt
+    tries: list[str] = []
+
+    def refusing(lima: FakeLima, name: str) -> None:
+        tries.append(name)
+        if len(tries) <= refused:
+            raise LimaError("lima_failed", "stop", returncode=1)
+        halt(lima, name)
+
+    async def body(vms: WorkVms) -> None:
+        vm = await vms.obtain(session(), scope="run", cpus=4)
+        monkeypatch.setattr(FakeLima, "halt", refusing)
+        world.boundary = False
+        async with vms._lock(vm.id), asyncio.timeout(10):
+            assert await vms.guard_pass() == []
+            assert world.instances[vm.lima_name] == "Stopped"
+            deletion = vms.guard_deletions[vm.id]
+            assert await vms.guard_pass() == []
+            assert vms.guard_deletions[vm.id] is deletion  # one deletion, however many rounds
+        assert await deletion
+        assert not vms.guard_deletions
+
+    world.run(body)
+    assert not world.instances
+    assert rows(world)[0]["state"] == "deleted"
+
+
+def test_the_guard_does_not_ask_a_vm_it_ended_for_its_jobs(world: World) -> None:
+    """Review 1 of #3224: the deletion asked the VM it had ended before for each job."""
+    asked: list[bool] = []
+
+    async def settled(_vm: WorkVm, *, ended: Any, ask: bool = True) -> None:
+        asked.append(ask)
+
+    async def body(vms: WorkVms) -> None:
+        await vms.obtain(session(), scope="run", cpus=4)
+        vms._settle_runs = settled  # type: ignore[method-assign]
+        world.boundary = False
+        assert len(await vms.guard_pass()) == 1
+
+    world.run(body)
+    assert asked == [False]
+
+
+def test_a_last_update_that_hangs_ends_with_the_round(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 1 of #3224: the update to `stopped` had no limit. The VM stays `stopping`, and the next round goes on."""
+    monkeypatch.setattr(manager, "STORE_SECONDS", 0.1)
+    update = records.update
+
+    async def hanging(*args: Any, **named: Any) -> WorkVm | None:
+        if named.get("state") == "stopped":
+            await asyncio.Event().wait()
+        return await update(*args, **named)
+
+    async def body(vms: WorkVms) -> tuple[list[str], str, int]:
+        await vms.request(session(), {"cpus": 4})
+        world.boundary = False
+        with monkeypatch.context() as patched:
+            patched.setattr(records, "update", hanging)
+            async with asyncio.timeout(10):
+                first = await vms.guard_pass()
+        state = rows(world)[0]["state"]
+        return first, state, len(await vms.guard_pass())
+
+    assert world.run(body) == ([], "stopping", 1)
+    assert rows(world)[0]["state"] == "stopped"
+
+
+@pytest.mark.parametrize("why", ["back during the deletion", "not ready"])
+def test_a_new_vm_refused_by_the_boundary_names_it(world: World, why: str) -> None:
+    """Review 2 of #3224: the boundary was looked at again only after the deletion, and may be back by then. Review 1:
+    a VM that lost it while it became ready was answered as a failed start."""
+
+    async def body(vms: WorkVms) -> tuple[str, str]:
+        boot, remove = vms._boot, vms._remove
+
+        async def after(vm: WorkVm, phases: Any) -> WorkVm:
+            world.boundary = why == "not ready"
+            return await boot(vm, phases)
+
+        async def slow(vm: WorkVm, **named: Any) -> bool:
+            world.boundary = True
+            return await remove(vm, **named)
+
+        async def lost(_vm: Any) -> None:
+            world.boundary = False
+            raise WorkVmError("workvm_not_ready")
+
+        vms._boot = after  # type: ignore[method-assign]
+        vms._remove = slow  # type: ignore[method-assign,assignment]
+        if why == "not ready":
+            vms._wait_ready = lost  # type: ignore[method-assign,assignment]
+        with pytest.raises(OperationFailed) as refused:
+            await vms.obtain(session(), scope="run", cpus=4)
+        return refused.value.code, str(refused.value.message)
+
+    assert world.run(body) == ("workvm_unavailable", manager.NO_BOUNDARY)
+
+
 @pytest.mark.parametrize("found", ["request", "broken", "stopped"])
 def test_a_vm_that_may_still_run_writes_its_page_cache_before_its_forced_end(world: World, found: str) -> None:
     """Review 1 of #3189: a stop cancelled during its look left the VM running as `stopping`, and the next request ended
@@ -1207,19 +1393,7 @@ def test_a_vm_that_may_still_run_writes_its_page_cache_before_its_forced_end(wor
     async def body(vms: WorkVms) -> list[str]:
         await vms.request(session(), {"cpus": 4})
         [vm] = await records.live(vms.deps.db)
-        plain = vms.deps.shell_for
-
-        def recorded(of: WorkVm) -> Any:
-            async def call(argv: Sequence[str], **named: Any) -> ShellResult:
-                if list(argv) == ["sudo", "-n", "sync"]:
-                    world.calls.append(("sync", of.slot))
-                    return ShellResult(0, b"", False)
-                result: ShellResult = await plain(of)(argv, **named)
-                return result
-
-            return call
-
-        vms.deps.shell_for = recorded
+        record_syncs(world, vms)
         if found == "broken":
             world.instances[vm.lima_name] = "Broken"
             await vms.slot_pass()
@@ -1234,14 +1408,19 @@ def test_a_vm_that_may_still_run_writes_its_page_cache_before_its_forced_end(wor
     assert world.run(body) == ["sync", "halt"]
 
 
-def test_a_vm_that_cannot_be_listed_again_is_not_settled(world: World) -> None:
-    """Review 1 of #3189: the listing under the lock failed, and the older one settled a VM started again since."""
+@pytest.mark.parametrize("named", [True, False])
+def test_a_vm_that_cannot_be_listed_again_is_not_settled(world: World, named: bool) -> None:
+    """Review 1 of #3189: the listing under the lock failed, and the older one settled a VM started again since. Review
+    2 of #3224: so it did when the new listing did not name the VM."""
 
     async def body(vms: WorkVms) -> bool:
         await vms.request(session(), {"cpus": 4})
         [vm] = await records.live(vms.deps.db)
-        world.fail_list = {vm.slot}
-        return await vms._settle_not_running(vm, "Stopped")
+        if named:
+            world.fail_list = {vm.slot}
+        else:
+            world.instances.clear()
+        return await vms._settle_not_running(vm)
 
     assert world.run(body) is False
     assert rows(world)[0]["state"] == "running"
@@ -1254,7 +1433,7 @@ def test_an_old_listing_never_settles_a_vm_that_runs_again(world: World) -> None
     async def body(vms: WorkVms) -> bool:
         await vms.request(session(), {"cpus": 4})
         [vm] = await records.live(vms.deps.db)
-        return await vms._settle_not_running(vm, "Stopped")
+        return await vms._settle_not_running(vm)
 
     assert world.run(body) is False
     assert rows(world)[0]["state"] == "running"

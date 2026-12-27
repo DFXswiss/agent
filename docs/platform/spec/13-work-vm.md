@@ -951,7 +951,9 @@ refused address-independently; private ranges are in the table.
 
 ### 6.4 Fail-closed and test mode
 - Outside `TEST_MODE`, `workvm.request` succeeds only when `firewall check` passes; otherwise `workvm_unavailable`.
-  The daemon task checks every minute and ends every live VM when the check fails (`guard_pass`).
+  The daemon task `workvm_guard` checks every minute and ends every live VM when the check fails (`guard_pass`).
+  It is a task of its own, so no other pass that hangs keeps a VM running without the boundary.
+  Its first round follows the first try of the start reconciliation, at most a minute later.
   Without the client the check still passes (fail-closed anchor) and the VM runs without internet.
   The host filter is the boundary to the device and the other VMs, not only to the internet, so no VM runs without it.
 - What the guard does with a VM, all of them side by side:
@@ -970,7 +972,11 @@ refused address-independently; private ranges are in the table.
   - The pool entries are taken out of the pool before the live VMs are read, so a VM assigned from the pool meanwhile ends too.
   - Once begun, the ending goes on to its end also when the daemon stops meanwhile.
   - When a step before the forced end fails or the store does not answer within 2 seconds, the forced end follows all the same, under the VM's lock, so it never meets a VM that was started again.
+    While the store has not named the live VMs, those Lima lists are ended, each after at most 5 seconds for its page cache, and a slot Lima cannot list is asked again every 5 seconds.
+    When the store names them within 30 more seconds, they are ended as if it had answered in time.
     A VM the guard deletes is ended by force before its deletion begins, since that may wait for the store.
+    An end Lima refuses is tried again every 5 seconds beside the deletion, and the round waits at most 30 seconds for the deletion, which goes on after it.
+    The VM is not asked for its jobs then.
     A new VM whose start the boundary refuses is answered `workvm_unavailable` with that reason.
     A pool entry whose deletion Lima refuses is stopped by force, and the sweep deletes it.
   - An ending that the daemon's stop cuts off still hands over its `limactl stop -f`, and the daemon's end waits for that call within its time limit (log `runner.workvm boundary_cut_off instance=<name>`).
@@ -1134,8 +1140,8 @@ machine-id at first boot (cloud-init new instance-id).
   When neither `limactl stop` nor the end by force is confirmed after a failed start, the row is `stopping`, not `stopped`, so its slot stays taken and the guard and the slot pass go on with it, also when Lima does not name the instance (the volume went away).
   The next request or call of its session asks for that end again: once it is confirmed the VM starts as any stopped one, else the answer is `workvm_unavailable` and its files stay.
   Only Lima's status `Stopped` confirms an end: a VM listed `Broken` (one of its two processes is gone) is ended by force first, and it is `stopping` while that fails.
-  Before each of these ends by force it gets at most 5 seconds to write its page cache to its disk, since it may have run until then.
-  A `stopped` VM whose instance runs after all is ended by force at once and stays `stopped`: another VM may hold its slot.
+  A VM that may have run until then gets at most 5 seconds before its end by force to write its page cache to its disk; one that only failed to start gets none.
+  A `stopped` VM whose instance runs after all is ended by force the same way and stays `stopped`: another VM may hold its slot.
   The cleanup of a failed start leaves the VM alone when another call started it again meanwhile.
   One that held nothing unsaved at its stop, or whose instance is gone, is deleted (`failed`) and a new one obtained -
   unless Lima's start failed for a reason of a busy device (its host agent came up too late or ended during the start,

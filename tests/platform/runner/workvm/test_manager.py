@@ -2989,7 +2989,7 @@ def test_the_guard_counts_only_the_vms_it_deleted(world: World) -> None:
     async def closed() -> bool:
         return False
 
-    async def broken(_vm: Any, *, reason: str) -> None:
+    async def broken(_vm: Any, *, reason: str, ask: bool) -> None:
         raise RuntimeError("delete")
 
     async def body(vms: WorkVms) -> list[str]:
