@@ -195,7 +195,6 @@ class _Scene:
                     UUID(record),
                     UUID(owner),
                     kind="claude_subscription",
-                    primary=False,
                     at=moment,
                     reading=values[0],
                     state=values[1],

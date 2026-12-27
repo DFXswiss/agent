@@ -25,13 +25,7 @@ import { formatNumber } from '../../../core/i18n';
 import { adminOrgIds } from '../../../core/subscriptions/orgs';
 import { inOrder, LIST_ORDERS, type ListOrder, WAITING_ORDERS } from '../../../core/subscriptions/overview-view';
 import { CATEGORIES } from '../../../core/subscriptions/summary';
-import {
-  LOGIN_PARAM,
-  loginPath,
-  opening,
-  ownerAsks,
-  providerName,
-} from '../../../core/subscriptions/subscriptions';
+import { LOGIN_PARAM, loginPath, opening, ownerAsks, providerName } from '../../../core/subscriptions/subscriptions';
 import '../../../core/i18n/lazy/subscription-login';
 import type { FilterDef } from '../../calm/FilterBar';
 import { FullListPage, type ListView, type SortChoice } from '../../calm/FullListPage';

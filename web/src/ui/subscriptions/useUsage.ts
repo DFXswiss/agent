@@ -141,8 +141,7 @@ export interface UsageNames {
 export function nameOrgs(known: readonly string[], rows: readonly SubscriptionRow[]): string[] {
   const found = new Set(known);
   for (const row of rows) {
-    if (row.source === 'shared' && row.use !== null)
-      for (const org of row.use.orgs) found.add(org);
+    if (row.source === 'shared' && row.use !== null) for (const org of row.use.orgs) found.add(org);
   }
   return [...found].sort();
 }

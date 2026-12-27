@@ -82,7 +82,7 @@ free access:
   on another access and a decision made again alike (`own_step`, `walk`; ADR-818 amendment of 2026-12-16): the
   incident of 2026-12-16 placed three review children on such a record, and each failed with `401`. It is no access
   until its record changes (a renewal or a login stores a new version) or, for a block that is not confirmed, a
-  readable reading of the current version shows the token works again (`limits.read`, `limits._OWN_WORKS`: a confirmed
+  readable reading of the current version shows the token works again (`limits.read`, `limits._WORKS`: a confirmed
   block ends only with the next version). Like a missing record it puts the owner into no class
   `own`, so it never bars the free subscriptions of the organization; the paid DFX access keeps its gate - only with
   the setting `fallback_own_to_dfx` or the task's consent (`barred` with `refused`). A running session on it moves at
@@ -856,7 +856,7 @@ def _figure(row: summary.Row | None, fable: bool, now: datetime) -> tuple[float 
     return figure.free, summary.EPOCH + timedelta(milliseconds=shown.reading.at)
 
 
-def _read_at(reading: dict[str, Any] | None) -> tuple[Sequence[dict[str, Any]] | None, datetime | None]:
+def _read_at(reading: Mapping[str, Any] | None) -> tuple[Sequence[dict[str, Any]] | None, datetime | None]:
     """The windows of a readable reading and its time (`Draft`), none for a missing or unreadable one."""
     if reading is None or reading.get("unreadable") or reading.get("fetched_at") is None:
         return None, None

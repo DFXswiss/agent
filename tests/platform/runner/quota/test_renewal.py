@@ -18,6 +18,7 @@ import pytest
 from agent_doubles.login_cli import codes
 from agent_doubles.login_cli.authpage import AuthPageDouble, Scenario
 from agent_runner.credentials import subscriptions
+from agent_runner.model import gateways
 from agent_runner.orgs.db import session as store_session
 from agent_runner.quota import renewal
 from agent_runner.quota.further import FurtherPoller
@@ -514,7 +515,7 @@ def test_the_sessions_of_the_owners_own_order_follow_a_renewal_whatever_it_costs
         told.append(record_id)
         raise RuntimeError("guest")
 
-    monkeypatch.setattr(renewal.gateways, "renewed_own", broken)
+    monkeypatch.setattr(gateways, "renewed_own", broken)
 
     async def body(env: Env, hub: SubscriptionHub, double: UsageDouble, auth: AuthPageDouble) -> None:
         grant(auth)

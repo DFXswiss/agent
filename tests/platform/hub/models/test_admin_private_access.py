@@ -1539,9 +1539,10 @@ class _Reads:
             self.released += 1
             return released(*args)
 
-        def counted_steps(connection: Any, facts: Any, org: Any, record: Any, released: Any) -> Any:
+        def counted_steps(connection: Any, facts: Any, record: Any, released: Any) -> Any:
+            [(org,)] = keys.rows("SELECT owner_id::text FROM hub.credential WHERE id = %s", record)
             self.steps.append(str(org))
-            return steps(connection, facts, org, record, released)
+            return steps(connection, facts, record, released)
 
         monkeypatch.setattr(access, "_admin_records", counted_records)
         monkeypatch.setattr(access, "_read_admin_records", counted_read)
@@ -1626,7 +1627,7 @@ def test_a_pass_without_admin_records_reads_their_statement_once_and_no_release(
 def test_the_steps_after_the_first_free_record_are_not_read(
     keys: Keys, bound: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`admin_program_steps` is lazy: the decision reads no record of an organization it is served for while the
+    """`org_program_steps` is lazy: the decision reads no record of an organization it is served for while the
     private organization's own record is free, only the first one while that is free, and all of them only when none
     is; the selection is the same."""
     private, record, session = _program_scene(keys)

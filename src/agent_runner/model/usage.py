@@ -241,8 +241,8 @@ async def handle(journal: Any, conn: AsyncConnection[Any], record: JournalRecord
         # the gateway's own `429` of the daily budget is no limit of the provider, so no read is brought forward for it
         if body.get(orders.GATEWAY_REFUSAL) is not True:
             key = limits.access_key(journal.env, session, bound)
-            record = None if stamp is None else stamp.record
-            after_limit.observe(journal.env, body.get("status"), key, record)
+            used = None if stamp is None else stamp.record
+            after_limit.observe(journal.env, body.get("status"), key, used)
         seen = revocation.Seen(body.get("status"), stamp, label, body.get("refusal"), body.get("model"))
         revocation.observe(journal.env, session, seen)
     provider = item["last_provider"]

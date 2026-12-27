@@ -1168,7 +1168,7 @@ def test_usage_shows_who_used_how_much(tool: Tool, hub: HubFake, account: User) 
     total = {**kept, "tokens": 40}
     entry = {"subscription_id": own, "owner_id": account.id, "primary": False, "own": True, **span,
              "measured": measured, "total": total, "people": [mine, theirs]}  # fmt: skip
-    foreign = {"subscription_id": uuid7(), "owner_id": owner, "primary": True, "own": False, **span,
+    foreign: Json = {"subscription_id": uuid7(), "owner_id": owner, "primary": True, "own": False, **span,
                "measured": None, "total": None, "people": [_person(account.id, 5, 0.5, None)]}  # fmt: skip
     # an own record another author wrote: it says it does not verify, with its code (ADR-082 section 9.14)
     stranger = add(hub, account.id, sealed(hub, account, body(), author=uuid7()))

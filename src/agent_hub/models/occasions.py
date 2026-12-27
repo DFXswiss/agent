@@ -186,6 +186,8 @@ def new_version(
         return
     records.lock_owner(connection, owner)  # the write takes it next as well (`records.put_record`)
     written = ownuse.unnamed(connection, owner, kind) if record is None else record
+    if written is None:
+        return  # the owner has no such record yet: a first store ends no mark
     row = connection.execute(_STORED_VERSION, (written, owner, kind)).fetchone()
     if row is None or int(row[0]) != expected_version:
         return

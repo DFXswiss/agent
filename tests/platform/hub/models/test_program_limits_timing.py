@@ -1,6 +1,6 @@
 """U-HUB-models (timing, rule E-87, ADR-1191 section 6): the statements whose access key names the family of a task
 pinned to the second agent program (`limits.ACCESS_KEY`, `limits.LIMIT_KEY`: the task's `hub.task_combination` joined),
-the grace read of a family's own record (`limits._RENEWED`) and the limit reads of the second program's own step
+the grace read of a family's own record (`limits._renewed_since`) and the limit reads of the second program's own step
 (`access.program_step`) answer within 100 ms each at a volume like production's - many sessions of many owners, most
 of them ended, a long log of decisions and limits, and many stored records - and so do a whole decision of a pinned
 session, the device's outbox (`POST /v1/device/outbox`) with an observation, a success and a runner's refusal of that
@@ -647,7 +647,7 @@ def test_the_second_programs_limit_statements_answer_within_100_ms_at_production
             "_SESSIONS (limits.sessions_on)": _slowest(lambda: limits.sessions_on(connection, [own, api])),
             "_SESSIONS waiting": _slowest(lambda: limits.sessions_on(connection, [own], waiting=True)),
             "_UNDECIDED (limits.undecided)": _slowest(lambda: limits.undecided(connection, now)),
-            "_RENEWED (limits._renewed_since)": _slowest(
+            "limits._renewed_since": _slowest(
                 lambda: limits._renewed_since(connection, own, now - timedelta(hours=1))
             ),
             "limits.refused": _slowest(lambda: limits.refused(connection, own, UUID(keys.device.id), now)),

@@ -22,17 +22,22 @@ KINDS = ("claude_subscription", "openai_subscription")
 """The subscription kinds of both agent programs."""
 
 
-async def cached(
-    conn: AsyncConnection[Any], owner: str, kind: str, *, lock: bool = False
-) -> tuple[int, dict[str, Any]] | None:
-    """`(version, record)` of the record the form without an ID means; `lock`: its row is held `FOR UPDATE`."""
+async def cached(conn: AsyncConnection[Any], owner: str, kind: str) -> tuple[int, dict[str, Any]] | None:
+    """`(version, record)` of the record the form without an ID means."""
     cur = await conn.execute(
         "SELECT s.version, s.record FROM runner.own_order o JOIN runner.subscription_cache s ON s.id = o.id"
-        " WHERE o.owner_id = %s AND o.kind = %s" + (" FOR UPDATE OF s" if lock else ""),
+        " WHERE o.owner_id = %s AND o.kind = %s",
         (owner, kind),
     )
     row = await cur.fetchone()
     return None if row is None else (int(row[0]), cast(dict[str, Any], row[1]))
+
+
+async def version_of(conn: AsyncConnection[Any], record_id: str) -> int | None:
+    """The version this device caches the record in, whoever it is cached for, its row held `FOR UPDATE`."""
+    cur = await conn.execute("SELECT version FROM runner.subscription_cache WHERE id = %s FOR UPDATE", (record_id,))
+    row = await cur.fetchone()
+    return None if row is None else int(row[0])
 
 
 async def named(conn: AsyncConnection[Any], owner: str, kind: str) -> str | None:

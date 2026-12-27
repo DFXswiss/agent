@@ -37,10 +37,9 @@ duration of one use (`opened`) and is never written, logged or put into an answe
 
 The cache never goes back to an older version of a record (the upsert keeps a newer row); the exceptions are
 `replace`, where another record - another ID, also at a lower version - takes the place of the cached one, and only
-under the compare-and-swap on the cached ID, so a newer version stored meanwhile is never rolled back; and, for a kind a
-transfer moves between owners (`ORG_KINDS`), a fetched or written record of another ID than the cached one, which takes
-its place under the cached row's lock (`fetch`, `_written`; ADR-1882 amendment): another record of the owner's kind, not
-an older version of the same one.
+under the compare-and-swap on the cached ID, so a newer version stored meanwhile is never rolled back; and, for a
+subscription of either program (`own_order.KINDS`), a fetched or written record of another ID than the one the owner and
+the kind meant here (`fetch`, `_written`; ADR-1882 amendment): another record, not an older version of the same one.
 
 Purges call the listeners registered with `subscribe(context, listener)` (`listener(owner, kind, record_id)`, the ID of
 the purged record, None when its header names none), so the model gateways (RUN-12) can withdraw a deleted credential
@@ -301,8 +300,9 @@ async def _moved(context: Any, former: str | None, kind: str, record: Mapping[st
 
 
 async def _take(conn: AsyncConnection[Any], owner: str, kind: str, record: Mapping[str, Any]) -> None:
-    """`record` in place of the cached record of the owner's `kind`, whatever its version (the caller holds the cached
-    row `FOR UPDATE` and compared its record ID): the step of `replace` and of a fetched record of another ID."""
+    """`record` in place of the cached record of the owner's `kind`, whatever its version (the caller compared the
+    record IDs, under the cached row's lock or the fetch lock of the owner's kind): the step of `replace` and of a
+    fetched record of another ID."""
     if kind in own_order.KINDS:
         await own_order.delete(conn, owner, kind)
     else:
@@ -395,13 +395,15 @@ async def fetch(context: Any, owner: str, kind: str) -> dict[str, Any] | None:
     """Fetch, verify and cache one record; None after a `404` (purged). Hub refusals other than `404` and transport
     errors propagate; a refused record raises `RecordRefused` (logged and counted).
 
-    The version guard holds for one record: a fetched record of the cached record's ID that is older is refused
-    (`version_conflict`, no rollback). For a kind a transfer moves between owners (`ORG_KINDS`, the subscription login
-    of the second program), a verified record under **another ID** is another record of the owner's kind - the cached
-    one was moved away or deleted and this device missed its `404` (a move of the organization's login back and another
-    login moved to it, ADR-1882 amendment) - and takes the cached one's place whatever its version, in one transaction
-    under the cached row's lock (`_take`, the step of `replace`); every other kind keeps the guard by version alone (the
-    Telegram bridge replaces its record itself, `replace`). The fetches of one record run one after
+    The version guard holds for one record: a fetched record that is older than the copy this device caches under the
+    same ID is refused (`version_conflict`, no rollback). A verified subscription (`own_order.KINDS`) under **another
+    ID** than the one the owner and the kind meant here until now is another record, whatever its version, and the owner
+    and the kind mean it from now on. A record of the first program meant before stays cached under its ID: it may
+    still exist (its owner took the own use from it), and the owner's list purges it once it is gone. One of the second
+    program (`ORG_KINDS`) gives way in the same transaction (`_take`, the step of `replace`): it was moved away or
+    deleted and this device missed its `404` (a move of the organization's login back and another login moved to it,
+    ADR-1882 amendment). Every other kind keeps the guard by version alone (the Telegram bridge replaces its record
+    itself, `replace`). The fetches of one record run one after
     the other on this device (`_fetch_lock`: the read of the hub and the change of the cache under one lock), so the
     answer of an earlier read never replaces that of a later one; the purge of a `404` is decided under it as well, its
     listeners run after it."""
@@ -428,18 +430,19 @@ async def fetch(context: Any, owner: str, kind: str) -> dict[str, Any] | None:
     return record
 
 
-async def _current(conn: AsyncConnection[Any], owner: str, kind: str) -> tuple[int, str | None] | None:
-    """`(version, record ID)` of the cached record, its row held `FOR UPDATE`."""
+async def _held(conn: AsyncConnection[Any], owner: str, kind: str, record_id: str) -> tuple[int | None, str | None]:
+    """What this device caches before a fetched record `record_id` is stored: the version the guard of `fetch` compares
+    (of a subscription only that of the same record; of any other kind that of the owner's one record), and the ID of
+    the record the owner and the kind mean here. The rows read are held `FOR UPDATE`."""
     if kind in own_order.KINDS:
-        found = await own_order.cached(conn, owner, kind, lock=True)
-        return None if found is None else (found[0], str(found[1]["header"]["id"]))
+        return await own_order.version_of(conn, record_id), await own_order.named(conn, owner, kind)
     cur = await conn.execute(
         "SELECT version, record->'header'->>'id' FROM runner.credential_cache WHERE owner_id = %s AND kind = %s"
         " FOR UPDATE",
         (owner, kind),
     )
     row = await cur.fetchone()
-    return None if row is None else (int(row[0]), row[1])
+    return (None, None) if row is None else (int(row[0]), row[1])
 
 
 async def _fetched(context: Any, sync: SyncRuntime, owner: str, kind: str, record: dict[str, Any]) -> str | None:
@@ -449,15 +452,17 @@ async def _fetched(context: Any, sync: SyncRuntime, owner: str, kind: str, recor
         header, _key = await verify_record(context, owner, kind, record)
         version = cast(int, header["version"])
         async with session(context.pool) as conn, conn.transaction():
-            current = await _current(conn, owner, kind)
-            former = await _former(conn, owner, kind, record)
-            if current is not None and current[1] != header["id"] and kind in ORG_KINDS:
-                await _take(conn, owner, kind, record)  # another record of the kind: a change of identity
-                _line(context, f"record_changed owner={owner} kind={kind} version={version}")
-            elif current is not None and current[0] > version:
+            held, named = await _held(conn, owner, kind, str(header["id"]))
+            if held is not None and held > version:
                 raise RecordRefused("version_conflict")
+            former = await _former(conn, owner, kind, record)
+            changed = kind in own_order.KINDS and named not in (None, header["id"])
+            if changed and kind in ORG_KINDS:
+                await _take(conn, owner, kind, record)  # another record of the kind: a change of identity
             else:
                 await _store(conn, owner, kind, version, record)
+            if changed:
+                _line(context, f"record_changed owner={owner} kind={kind} version={version}")
     except RecordRefused as refused:
         _line(context, f"record_refused owner={owner} kind={kind} code={refused.code}")
         async with session(context.pool) as conn, conn.transaction():

@@ -135,7 +135,7 @@ def test_several_records_serve_the_owners_own_sessions_and_the_oldest_use_is_the
     assert _own_use(writer) == {one: (False, False), two: (False, False)}
     assert _use(writer, _record(desk, writer, record_id=two, version=2), 1, own=True).json() == {"version": 2}
     assert _own_use(writer) == {one: (False, False), two: (True, True)}
-    desk.hub.advance(60)
+    desk.hub.clock.advance(60)
     assert _use(writer, _record(desk, writer, record_id=one, version=2), 1, own=True).json() == {"version": 2}
     assert _own_use(writer) == {one: (True, False), two: (True, True)}
     unnamed = writer.browser.get(f"/v1/me/credentials/{KIND}").json()["record"]
@@ -144,7 +144,7 @@ def test_several_records_serve_the_owners_own_sessions_and_the_oldest_use_is_the
     assert _use(writer, _record(desk, writer, record_id=two, version=3), 2).json() == {"version": 3}
     assert _put(writer, _record(desk, writer, record_id=one, version=3), 2).json() == {"version": 3}
     # the use given again keeps the time it is held since
-    desk.hub.advance(60)
+    desk.hub.clock.advance(60)
     assert _use(writer, _record(desk, writer, record_id=two, version=4), 3, own=True).json() == {"version": 4}
     assert _own_use(writer) == {one: (True, False), two: (True, True)}
     # it ends: the forms without an ID mean the other record, and with the last one none
@@ -161,7 +161,7 @@ def test_the_removal_of_the_unnamed_record_leaves_the_next_one_with_the_use(desk
     assert desk.put(writer, legacy, 0).status_code == 200
     other = _created(desk, writer)
     other_id = str(other["header"]["id"])
-    desk.hub.advance(60)
+    desk.hub.clock.advance(60)
     assert _use(writer, _record(desk, writer, record_id=other_id, version=2), 1, own=True).json() == {"version": 2}
     assert writer.browser.delete(f"/v1/subscriptions/{legacy['header']['id']}").json() == {"kind": KIND}
     assert _own_use(writer) == {other_id: (True, True)}

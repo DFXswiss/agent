@@ -32,10 +32,10 @@ without an ID means, for clients and runners from before.
   subscription of the owner (anything else is dropped without an error: the record may have been deleted or moved
   meanwhile), the newer `fetched_at` wins. `store_limit(connection, ...)`: the limit of such an item (`Observed`), or
   its release.
-- `store_family_reading(connection, ...)` / `family_reading(...)`: the `quota` item with `family` (a subscription login
-  of the second agent program, owner decision of 2026-12-14), kept in `subscription_quota` with the record it names -
-  without a named one (an older runner) with the one record that runner reads -, and read back for the decision of the
-  family's own step (`agent_hub.models.access.program_step`). `record_keys(...)`: the limit keys of a named record.
+- `store_family_reading(connection, ...)`: the `quota` item with `family` (a subscription login of the second agent
+  program, owner decision of 2026-12-14), kept in `subscription_quota` with the record it names - without a named one
+  (an older runner) with the one record that runner reads -, where the decision of the family's own step reads it
+  (`agent_hub.models.access.program_step`, `readings_of`). `record_keys(...)`: the limit keys of a named record.
 - `family_records(connection, owner)`: the owner's own subscription logins of the further programs' families with
   their newest readings and stored needs in one read, the rows of "My subscriptions" of the second agent program
   (`agent_hub.subscriptions.summary.program_rows`).

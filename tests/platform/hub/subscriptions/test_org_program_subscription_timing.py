@@ -5,8 +5,8 @@ to the organization and back (`POST /v1/orgs/{org}/subscription-transfers` and i
 
 The volume: the organization holds 200 subscriptions of the first program (`test_org_owned_timing._seed`) and its
 record of the second program; `RECORDS` records of other owners (`hub.credential`, half of them other organizations'
-records of the same kind, so the probes `ORG_RECORD` and `records._unnamed` read the unique index among many rows of
-the kind); `HOLDERS` more devices of the organization assigned to its workgroup, online and holding its key, and
+records of the same kind, so the reads of one owner's records run among many rows of the kind);
+`HOLDERS` more devices of the organization assigned to its workgroup, online and holding its key, and
 `OTHER_WRAPS` key wraps of other owners (`hub.key_wrap`, the read of `ORG_KEY_HOLDER` in `eligible_owners_of` and
 `org_key_holders`); `LIMITS` limits of other accesses (`hub.access_limit`). No production row was read: the figures of
 devices and wraps are those of `test_org_owned_timing.py` (V43), the rest an estimate above production's.

@@ -6,8 +6,8 @@ request - `POST /v1/tasks` and `POST /v1/tasks/{task}/prompts` when it creates a
 The estate: the one of `test_runner_version_timing.py` (`DEVICES` online devices assigned to the workgroup, 100,000
 tasks, 500,000 ended and 20,000 resting main sessions), and the writer's own subscription and API key with
 `OWN_LIMITS` refused orders of them over a week and `REFUSALS` refusals of their fetches over the last two hours by
-`REFUSING` devices (the rows the subscription reach of the placement reads, `agent_hub.scheduler.reach`). Only tables
-and columns the hub had before #1992 are written, so the file runs on the base unchanged.
+`REFUSING` devices (the rows the subscription reach of the placement reads, `agent_hub.scheduler.reach`). The
+refused orders are kept under the subscription's record ID and the API key's limit key (`agent_hub.models.limits`).
 
 Measured at the hub as ADR-1191 section 2 says (`HubTime`), `TRIES` calls each: `POST /v1/tasks` (a new task and its
 main session, placed by the scheduler's worker right after the answer since ADR-2431 decision 9 as amended, #2763),
@@ -71,12 +71,13 @@ FROM unnest(ARRAY['claude_subscription', 'anthropic_api_key']) k
 ON CONFLICT DO NOTHING
 """
 _LIMITS = f"""
-WITH d AS (SELECT array_agg(id) AS a FROM hub.device)
+WITH d AS (SELECT array_agg(id) AS a FROM hub.device),
+  u AS (SELECT hub.subscription_unnamed(%(owner)s, 'claude_subscription')::text AS record)
 INSERT INTO hub.access_limit (id, access_key, kind, reason, at, until, org_id, session_id, device_id, created_at)
-SELECT {V7}, CASE WHEN i %% 2 = 0 THEN 'own:' ELSE 'apikey:' END || %(owner)s, 'runner_refused', 'unreadable',
+SELECT {V7}, CASE WHEN i %% 2 = 0 THEN u.record ELSE 'apikey:' || %(owner)s END, 'runner_refused', 'unreadable',
   %(now)s - make_interval(secs => i * 120), %(now)s - make_interval(secs => i * 120) + interval '5 minutes', %(org)s,
   {V7}, d.a[1 + i %% cardinality(d.a)], %(now)s
-FROM d, generate_series(1, %(count)s) i
+FROM d, u, generate_series(1, %(count)s) i
 """
 _REFUSALS = """
 WITH d AS (SELECT array_agg(id ORDER BY id) AS a FROM (SELECT id FROM hub.device ORDER BY id LIMIT %(devices)s) x)

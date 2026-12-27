@@ -180,8 +180,8 @@ def test_a_member_that_is_no_admin_cannot_log_the_organizations_subscription_in(
 
 
 def test_the_elected_device_renews_the_organizations_subscription_without_a_request(desk: Any) -> None:
-    """The one renewing party of the organization's first-program subscriptions (`renewal.measures_owner`): the online
-    device of its key the hub elects renews it; the other holder, offline, does not."""
+    """The one renewing party of the organization's first-program subscriptions (`agent_hub.credentials.renewal`): the
+    online device of its key the hub elects renews it; the other holder, offline, does not."""
     studio = Studio(desk)
     scene = studio.scene
     _first_key(studio)

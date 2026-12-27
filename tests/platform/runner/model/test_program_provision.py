@@ -16,7 +16,7 @@ import pytest
 
 from agent_guest.schema import SchemaSet
 from agent_runner.config import PROGRAM_API_UPSTREAM, PROGRAM_SUBSCRIPTION_UPSTREAM
-from agent_runner.credentials import cache
+from agent_runner.credentials import cache, subscriptions
 from agent_runner.model import access, ordered, orders, provision, selection, served
 from agent_runner.model.selection import load_catalog
 from agent_runner.sessions import records as session_records
@@ -622,10 +622,11 @@ def cached(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
 
     monkeypatch.setattr(gateways, "store_session", session)
     monkeypatch.setattr(gateways, "stored_program", stored)
+
     async def by_id(_conn: Any, _record: str, _kind: str) -> None:
         return None  # no record is kept by its ID here (`credentials/test_program_records.py` has those)
 
-    monkeypatch.setattr(gateways.subscriptions, "cached", by_id)
+    monkeypatch.setattr(subscriptions, "cached", by_id)
     monkeypatch.setattr(cache, "cached", row)
     monkeypatch.setattr(access, "owner_opened", opened)
     monkeypatch.setattr(access, "held", held)
