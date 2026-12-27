@@ -145,7 +145,7 @@ hub/models: program limits and quotas,2026-12-25T05:22:44Z,247.515,4,fail,2027-0
 
 hub/models: replay and refusals,2026-12-26T16:07:13Z,145.602,2,pass,
 
-hub/models: reviews,2026-12-26T23:49:03Z,556.998,4,fail,2027-01-24T00:00:00Z
+hub/models: reviews,2026-12-27T02:29:05Z,661.897,4,fail,2027-01-24T00:00:00Z
 
 hub/models: subscriptions,2026-12-27T00:44:21Z,608.099,4,fail,2027-01-24T00:00:00Z
 
@@ -201,7 +201,7 @@ hub/scheduler: occupancy,2026-12-26T16:53:44Z,110.222,2,fail,2027-01-10T00:00:00
 
 hub/scheduler: placement and reach,2026-12-26T21:19:39Z,264.037,4,pass,
 
-hub/sessions,2026-12-26T22:24:55Z,83.993,4,pass,
+hub/sessions,2026-12-27T02:27:55Z,96.124,4,pass,
 
 hub/sessions: device state and recovery,2026-12-26T20:36:02Z,167.158,4,pass,
 
