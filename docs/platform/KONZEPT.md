@@ -2371,6 +2371,10 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Von selbst merged der Hub nur noch den Pull Request, den ein Task eines Admins der Organisation erstellt hat, und nur den nimmt er von selbst aus dem Draft; die Rolle liest er im Moment des Entscheids aus der geprüften Mitgliedschaft.
   Jeder andere wartet mit dem Grund `not_admin` auf eine Person, auch mit „an“, mit der Arbeitsweise `auto_merge` oder in einer Klasse; ein Merge-Auftrag eines Admins und der Merge durch eine Person bleiben.
   Eine Session, die noch arbeitet, oder eine Eingabe, die noch nicht zugestellt ist, hält den Pull Request eines Admins nicht mehr auf; insoweit ist der Nachtrag vom 2026-12-24 überholt ([ADR-695](adr/695-auto-merge-per-task-and-pull-request.md), Zusatz vom 2026-12-26).
+- **Supplement of 2026-12-27:** An agent has the hub merge the finished release pull request `develop` -> `staging`, under a release grant of the person it acts for.
+  The sentences above that leave every release to a person no longer hold for that merge.
+  Only a person merges into a production branch: `staging` -> `main`, or the default branch of a repository without `develop`.
+  The hub still merges no release by itself; the way to do it is in [docs/a38.md](../a38.md#ready-and-who-merges).
 - **Wortlaut:** „ich will das konzept ändern, in agent soll mann bei einem task bzw bei einem pr definieren können dass
   er automatisch gemerged wird wenn bestimmte bedingungen erfüllt sind. menschen überwachen dann nur noch die releases
   und mergen nur noch releases nach main manuell.“
@@ -4256,6 +4260,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      Mission, instructions and state are stored once per user on the platform, sealed; only one orchestrator runs the passes at a time, and none touches what another session of the user leads.
      The person's own steps stay the person's: passkeys, the account's security, personal approvals, merges into production branches and releases.
      This replaces, for the hosted orchestrator, the limit to capturing tasks, managing sessions and looking things up.
+     Supplement of 2026-12-27: of the releases only the merge into a production branch stays the person's own step; either orchestrator may have the hub merge the release pull request `develop` -> `staging` under a release grant of the person ([E-60](#e-60), supplement of the same day).
 - **Wortlaut:** „Owner decision: full parity on agent.dfx.swiss between a user's locally connected agents (including Codex) and their hosted platform orchestrator.“
   Dazu der normative Text oben und die Grenzen „Scope platform actions only, not unrelated local computer functions“ und „Mark conflicting historical restrictions (including ADR-1528, merge rules if applicable) as implementation gaps against the target, not permanent exceptions or authorization to bypass controls.“
   (Auftrag vom 2026-12-19, über den Agenten erteilt.)
