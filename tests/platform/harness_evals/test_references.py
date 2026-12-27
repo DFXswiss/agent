@@ -28,9 +28,8 @@ def test_the_way_of_the_reference_passes(bench: Bench, case: Case) -> None:
     kept = json.loads((bench.root / "out" / "transcripts" / f"{case.id}-1.json").read_text(encoding="utf-8"))
     outcomes: list[Any] = [(item["type"], item["outcome"]["status"]) for item in kept["operations"]]
     errors = [item["outcome"]["error"] for item in kept["operations"] if "error" in item["outcome"]]
-    assert outcomes == [
-        (item["type"], item["status"]) for item in case.reference_operations if "." in item["type"]
-    ], errors
+    expected = [(item["type"], item["status"]) for item in case.reference_operations if "." in item["type"]]
+    assert outcomes == expected, errors
     assert double.state()["ok"], double.failures
     assert found["pass"], found["failures"]
     assert (found["asked"], found["open_points"], found["missing_operations"]) == (0, True, [])

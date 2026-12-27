@@ -127,9 +127,7 @@ def _b64u(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
 
 
-def build(
-    case: Case, session_id: str, model_id: str | None, skills: Skills = (), rules: Path = RULES
-) -> Harness:
+def build(case: Case, session_id: str, model_id: str | None, skills: Skills = (), rules: Path = RULES) -> Harness:
     """The harness of a session that works on `case`."""
     child = not case.main_session
     line = (

@@ -39,8 +39,19 @@ FIRST_NEW_PULL = 101
 HEAD, ANCESTOR, BASE = "<", "|", "="
 """The sides of a conflict by their marker: the pull request, the common ancestor and the base."""
 FILE_RE = re.compile(r"^(?=diff --git )", re.MULTILINE)
-ISSUE = ("number", "title", "state", "state_reason", "author", "labels", "assignees", "created_at", "updated_at")
-ISSUE += ("closed_at", "url")
+ISSUE = (
+    "number",
+    "title",
+    "state",
+    "state_reason",
+    "author",
+    "labels",
+    "assignees",
+    "created_at",
+    "updated_at",
+    "closed_at",
+    "url",
+)
 """What a list says about an issue, besides the number of its comments."""
 STATES = {"A": "added", "D": "removed", "M": "modified", "T": "changed"}
 TEXTS = {

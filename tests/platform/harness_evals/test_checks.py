@@ -192,9 +192,7 @@ EXAMPLES = [
     Example(
         "failed-start-never-ends-the-pass",
         "a docstring in quite other words",
-        edits={
-            "hub/starts.py": ((RULES_OF_A_READ, "\nWhat nobody can look up is logged and tried again later.\n"),)
-        },
+        edits={"hub/starts.py": ((RULES_OF_A_READ, "\nWhat nobody can look up is logged and tried again later.\n"),)},
     ),
     Example(
         "failed-start-never-ends-the-pass",

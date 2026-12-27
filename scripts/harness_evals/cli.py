@@ -143,6 +143,14 @@ def _access(problems: list[str]) -> gateway.Access | None:
         return None
 
 
+def _skills(directory: Path | None, problems: list[str]) -> candidate.Skills:
+    try:
+        return candidate.read_skills(directory)
+    except (OSError, ValueError) as error:
+        problems.append(str(error))
+        return ()
+
+
 def _refused(problems: Sequence[str]) -> int:
     print("nothing was started:", *(f"- {problem}" for problem in problems), sep="\n", file=sys.stderr)
     return REFUSED
@@ -159,11 +167,7 @@ def run(options: argparse.Namespace) -> int:
         cases = load_all(options.cases_dir, options.cases)
     except CaseError as error:
         problems.append(str(error))
-    skills: candidate.Skills = ()
-    try:
-        skills = candidate.read_skills(options.skills)
-    except (OSError, ValueError) as error:
-        problems.append(str(error))
+    skills = _skills(options.skills, problems)
     if options.judge_model is None and any(case.facts["judge"] for case in cases):
         problems.append("the cases hold questions for a judge: name --judge-model, or --no-judge to leave them out")
     binary = options.agent_binary
