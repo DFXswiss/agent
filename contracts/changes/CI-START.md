@@ -36,3 +36,11 @@ A start names checks, light or heavy, as the comment command does (ADR-889 secti
 ## Storage
 
 - New table `hub.ci_start` (migration `20261223180000_ci_start`), its row history kept per workgroup, in the workgroup's backup; the hub deletes no row.
+
+## Addendum 2026-12-27: a start the hub orders itself (ADR-3419)
+
+- `api/workgroup-ci-starts.response.json`: `actor_id` may be `null`, which means the hub ordered the start itself.
+  The answer of `POST` keeps a member there, since only a member asks through it.
+- `audit/pr.ci_start.json`: `requested` also comes with the actor kind `hub`; its fields are unchanged.
+- `hub.ci_start.actor_id` (uuid) may be null (migration `20261227174500_ci_start_by_hub`).
+- A web client from before this change reads a page with such a start as unavailable until it is loaded again.

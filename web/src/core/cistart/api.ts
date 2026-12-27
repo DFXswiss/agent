@@ -39,7 +39,8 @@ export interface CiStart {
   readonly id: string;
   readonly headSha: string;
   readonly checks: readonly string[];
-  readonly actorId: string;
+  /** The member who asked for the start; null when the hub ordered it itself. */
+  readonly actorId: string | null;
   readonly state: StartState;
   readonly reason: string | null;
   readonly createdAt: string;
@@ -57,7 +58,7 @@ function startOf(value: unknown): CiStart | null {
   const { id, head_sha, checks, actor_id, state, reason, created_at, ended_at } = value;
   if (typeof id !== 'string' || typeof head_sha !== 'string' || !SHA.test(head_sha)) return null;
   if (!Array.isArray(checks) || !checks.every((name) => typeof name === 'string')) return null;
-  if (typeof actor_id !== 'string' || typeof created_at !== 'string') return null;
+  if ((actor_id !== null && typeof actor_id !== 'string') || typeof created_at !== 'string') return null;
   if (typeof state !== 'string' || !(START_STATES as readonly string[]).includes(state)) return null;
   const why = reason === null ? null : typeof reason === 'string' ? reason : undefined;
   const ended = ended_at === null ? null : typeof ended_at === 'string' ? ended_at : undefined;

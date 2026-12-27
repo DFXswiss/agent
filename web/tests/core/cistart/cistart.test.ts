@@ -121,7 +121,7 @@ describe('the list', () => {
       one({ head_sha: 'nothex' }),
       one({ checks: 'e2e' }),
       one({ checks: [7] }),
-      one({ actor_id: null }),
+      one({ actor_id: 7 }),
       one({ created_at: null }),
       one({ state: 7 }),
       one({ reason: 7 }),
@@ -130,6 +130,13 @@ describe('the list', () => {
       client.on(`GET /v1/workgroups/${WG}/ci-starts`, () => answer);
       await expect(listStarts(context(client), WG, 'dfxswiss/agent', 42)).rejects.toThrow('unavailable');
     }
+  });
+
+  it('reads a start the hub ordered itself, which has no actor', async () => {
+    const client = new FakeClient();
+    client.on(`GET /v1/workgroups/${WG}/ci-starts`, () => ({ starts: [start({ actor_id: null })], cut: false }));
+    const page = await listStarts(context(client), WG, 'dfxswiss/agent', 42);
+    expect(page.starts.map((item) => item.actorId)).toEqual([null]);
   });
 
   it('reads the states the hub derives of an open start and asks for the page before a start', async () => {
