@@ -157,10 +157,14 @@ REASONS = frozenset(
 CONTEXT_OVERFLOW = "context_overflow"
 """`context_refused.reason` and the fallback reason (ADR-064 section 1a): the checkpoint's session failed because its
 conversation no longer fit the model's context window, so the session starts a new conversation at once."""
+FROM_THE_TASK = (
+    "\n  Your workspace is empty: go on from the task's branch or pull request, if any (`github.checkout`), and its"
+    " messages."
+)
+"""The second line of each emergency path's line below: where the session goes on."""
 CONTEXT_OVERFLOW_LINE = (
-    "- The earlier conversation of this task grew too long for the model's context window and could not be compacted,"
-    " so this session starts a new conversation: your workspace is empty. When the task has a branch or pull request,"
-    " check it out (github.checkout) and continue from there and from the task's messages; keep your context short."
+    "- The earlier conversation outgrew the context window, so this session starts a new one: keep your context short."
+    + FROM_THE_TASK
 )
 """The harness line of the emergency path `context_overflow`, after `RESTART_LINE`."""
 MODEL_FAMILY = "model_family"
@@ -171,9 +175,8 @@ REFUSED_FALLBACK = {MODEL_FAMILY: MODEL_FAMILY_CHANGED, CONTEXT_OVERFLOW: CONTEX
 """The fallback reason of a session whose checkpoint the hub refused with a `context_refused.reason`; without one (a
 failed start) it is `restore_failed`."""
 MODEL_FAMILY_LINE = (
-    "- The earlier conversation of this task belongs to another provider family, and a session keeps one family, so"
-    " this session starts a new conversation on its own model: your workspace is empty. When the task has a branch or"
-    " pull request, check it out (github.checkout) and continue from there and from the task's messages."
+    "- The earlier conversation belongs to another provider family, so this session starts a new one on its own model."
+    + FROM_THE_TASK
 )
 """The harness line of the emergency path `model_family_changed`, after `RESTART_LINE`."""
 OMITTED_KINDS = "protected names such as .git or AGENTS.md, links leaving the workspace, special or unreadable files"
@@ -199,9 +202,7 @@ WORK_VM_TEXT = " A work VM you used before does not exist any more: request a ne
 NOTE_MAX = 4096
 """The longest `restore.note` the guest accepts (`contracts/guest/sessions-create.request.json`)."""
 RESTORE_FAILED_LINE = (
-    "- The saved state of the earlier session of this task could not be used (it could not be restored, or a start"
-    " from it failed), so this session starts without it: your workspace is empty. When the task has a branch or pull"
-    " request, check it out (github.checkout) and continue from there and from the task's messages."
+    "- The saved state of the earlier session could not be used, so this session starts without it." + FROM_THE_TASK
 )
 """The harness line of the emergency path `restore_failed`, after `RESTART_LINE`."""
 
