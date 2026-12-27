@@ -34,6 +34,7 @@ const OUTSIDE: Readonly<Record<string, string>> = {
   '/notifications': 'the bell of the header and the bottom bar',
   '/o/:org/t/:task': 'a task, below the lists of the category "Tasks"',
   '/o/:org/t/:task/pulls': 'the full list of the pull requests of the task at a glance, below its task page',
+  '/o/:org/t/:task/links': 'the full list of the links of a task, below its task page: "Show all {n}" of its links',
   '/o/:org/t/:task/children':
     'the full list of the children of a task (work management, WM-08), below its task page: "Show all {n} children"',
   '/o/:org/t/:task/watchers':
@@ -881,6 +882,11 @@ const SUB_PAGES: Readonly<
   '/o/:org/t/:task/pulls': {
     landing: '/o/:org/t/:task',
     module: 'src/ui/screens/task/glance/GlancePullsScreen.tsx',
+  },
+  // every link of a task to another one (ADR-455): the tab "Details" shows the newest ten
+  '/o/:org/t/:task/links': {
+    landing: '/o/:org/t/:task',
+    module: 'src/ui/screens/task/LinksScreen.tsx',
   },
   // every child of a task by rank (WM-08): the tab "Details" shows the first ten
   '/o/:org/t/:task/children': {

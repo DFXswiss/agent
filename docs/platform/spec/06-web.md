@@ -216,6 +216,9 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 - Route: `/o/:org/t/:task/pulls`
   - Screen: the full list of the pull requests of the task at a glance (§5.1e, ADR-796)
   - Right: task:read
+- Route: `/o/:org/t/:task/links`
+  - Screen: the full list of the links of the task (§5.2b, ADR-796)
+  - Right: task:read
 - Route: `/o/:org/s/:session`
   - Layout (DFX Work design, §12.3a): the whole content column; the head with the task's title, below it the session's name ("Main session", "Subagent 1.2 · started by subagent 1") and on its right the session's state ring and the row menu of the head with "Make this session an orchestrator";
     then the cards "Sessions", "Overview" (the facts as tiles: state, where it runs - the device, quiet below it its VM and whether the hub reaches the device -, the model's name with its ID quiet below it, tokens, cost, and the work VM time of the session with the task's quiet below it - the session's runtime while the task had no work VM), "Subscriptions" beside "Work VM",
@@ -2836,7 +2839,7 @@ The task list links here
   (`ticketing_unsupported`).
 - **Links** (ADR-455 §4, `TaskLinks`): `GET /v1/tasks/{task}/links`, both directions ("blocks", "is blocked by",
   "relates to", "duplicates", "is duplicated by"), newest first: the first ten, and "Show all {n}" leads to
-  their list page (§12.3c C3; at most 1000, the hub's bound per task, in the windowed list `task.links`, 100 rows at first, 50 per move, at most 200 rendered), with the other task's number and title (a
+  their list page `/o/:org/t/:task/links` (`LinksScreen.tsx`, §12.3c C3; at most 1000, the hub's bound per task, read in pages of 100 with the hub's cursor in the windowed list `task.links`), with the other task's number and title (a
   linked task not loaded is read with `GET /v1/tasks/{task}` when its link is shown, at most 8 at a time); "Remove"
   for writers (`DELETE /v1/tasks/{task}/links/{link}`; "Removing …" while it runs, every "Remove" waits meanwhile; the
   links are read again after it, also after a refusal – the link may be gone already);

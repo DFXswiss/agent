@@ -182,6 +182,8 @@
   "links.removing": "Removing …",
   "links.failed": "The link could not be added: {reason}",
   "links.remove-failed": "The link could not be removed: {reason}",
+  "links.page.title": "Links of {task}",
+  "links.page.search": "Search the links",
   "link.relates": "relates to",
   "link.blocks": "blocks",
   "link.blocked-by": "is blocked by",

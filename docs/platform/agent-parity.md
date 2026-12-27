@@ -1366,7 +1366,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Command: `task list --wg|--org --label --field --not-unique`, `task overview --label --field --not-unique`
   - State: done
 - Action: task-links
-  - Screen: screens/task, screens/tasks (links between tasks: relates to, blocks, is blocked by, duplicates, is duplicated by; shown on both tasks; ADR-455 §4)
+  - Screen: screens/task, screens/tasks (links between tasks: relates to, blocks, is blocked by, duplicates, is duplicated by; shown on both tasks, the newest ten on the task page and every link on `/o/:org/t/:task/links`; ADR-455 §4)
   - Command: `task link --task --to --kind`, `task unlink --task --link`, `task links --task`
   - State: done
 - Action: workflows

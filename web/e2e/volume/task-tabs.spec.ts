@@ -9,6 +9,7 @@ import { opensAtItsHead } from './opening.ts';
 export const COVERS = [
   'tab:terminal',
   'tab:details',
+  'route:/o/:org/t/:task/links',
   'list:task.links',
   'tab:history',
   'list:task.history',
@@ -42,7 +43,7 @@ test('tab:terminal', async ({ volume }, info) => {
 });
 
 // the task itself as a ticket, the default of the plain link (ADR-105 addendum of 2026-12-02): the summary, the fields
-// panel with its 1 000 task links (a window of them), and the linked pull requests
+// panel with the newest ten of its 1 000 task links, and the linked pull requests
 test('tab:details', async ({ volume }, info) => {
   await openView(volume, info, {
     id: 'tab:details',
@@ -50,6 +51,16 @@ test('tab:details', async ({ volume }, info) => {
     ready: (page) => page.getByTestId('task.links.item').first(),
     // the volume hub has work management on: the status is the status button of the tab in two columns (WM-08)
     primary: (page) => page.getByTestId('task.status.button'),
+  });
+});
+
+// every link of the task (ADR-455 §4), in pages of 100: the list page behind "Show all" of the ten above
+test('route:/o/:org/t/:task/links', async ({ volume }, info) => {
+  await openView(volume, info, {
+    id: 'route:/o/:org/t/:task/links',
+    path: orgPath(volume.data, `/t/${volume.data.big_task}/links`),
+    ready: (page) => page.getByTestId('task.links.page.rows').getByTestId('task.links.item').first(),
+    primary: (page) => page.getByTestId('task.links.page.back'),
     also: ['list:task.links'],
   });
 });

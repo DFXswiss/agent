@@ -321,8 +321,8 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/screens/task/TaskLinks.tsx': {
     count: 2,
     reason:
-      'the five link kinds (closed list) and at most CANDIDATES (8) tasks to pick; the links themselves are a ' +
-      'WindowedList (task.links)',
+      'the five link kinds (closed list) and at most CANDIDATES (8) tasks to pick; the links themselves are an ' +
+      'OverviewList of the newest ten and the list page of the task (task.links)',
   },
   'src/ui/screens/task/TaskFields.tsx': { count: 1, reason: 'the three statuses of a task (closed list)' },
   // the task page in two columns (work management, WM-08)
