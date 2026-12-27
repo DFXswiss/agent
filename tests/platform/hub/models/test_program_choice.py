@@ -1,7 +1,7 @@
 """U-HUB-models (ADR-1027 section 5, "One choice across both agent programs"): the program the hub chooses.
 
-A new task that names no combination, in a workgroup without an admin-set default, and a subagent that names no model, of
-a task whose program the hub chose, take the program of the best free access of both kinds (`agent_hub.agents.choice`).
+A new task that names no combination, in a workgroup without an admin-set default, and a subagent that names no model,
+of a task whose program the hub chose, take the program of the best free access of both kinds (`agent_hub.agents.choice`).
 Every rule is proven for the subscriptions of both programs with the same test (`KINDS`): the kind under test plays one
 role, the other kind the other one. The scene's device runs both programs and holds the organization's credential key;
 the other device is offline unless a test says otherwise."""
@@ -457,6 +457,24 @@ def test_a_model_of_the_task_keeps_its_subagents_only_when_a_person_named_it(
     _shared(keys, OTHER[kind], 0)
     chosen = _runs(keys, _subagent(keys, session)["child_session_id"])[0]
     assert chosen == (PROGRAM[OTHER[kind]] if by_role else None)
+
+
+@both
+def test_a_subagent_of_a_test_workgroup_keeps_the_program_of_its_tasks_one_vm(keys: Keys, kind: str) -> None:
+    """ADR-112, ADR-3028: every session of the task shares one VM, and a VM holds the sessions of one program."""
+    mine = _shared(keys, kind, 10)
+    _task, session = _new(keys)
+    _working(keys, session)
+    scene = keys.bill.scene
+    keys.execute(
+        "INSERT INTO hub.wg_vm_policy (wg_id, vm_per_task, set_by, set_at) VALUES (%s, true, %s, %s)",
+        scene.wg,
+        scene.writer.id,
+        keys.hub.clock(),
+    )
+    _mark(keys, mine)
+    _shared(keys, OTHER[kind], 0)
+    assert _runs(keys, _subagent(keys, session)["child_session_id"])[0] is None
 
 
 @pytest.mark.parametrize("reads", [False, True])

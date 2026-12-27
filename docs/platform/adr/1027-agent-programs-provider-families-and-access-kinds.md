@@ -200,6 +200,7 @@ The accesses of the first and of the second agent program are treated the same: 
   It runs the other program only when that one has the better free subscription and a device can take the child now; otherwise it runs its task's program.
   Its combination is stored in `hub.session_combination` and is read before the task's at every place.
   A task whose program was decided by a person, an admin or a model keeps it for its subagents.
+  So does a task of a test workgroup: its sessions share the one VM of the task ([ADR-112](112-test-workgroup-vm-per-task.md)), and a VM holds the sessions of one program ([ADR-3028](3028-a-new-session-joins-a-running-session-vm-of-its-program.md)).
 - **A session keeps its program**: a restart, a resume, a recovery and a failover successor continue a checkpoint, which belongs to one program.
   This is the same for both programs.
 

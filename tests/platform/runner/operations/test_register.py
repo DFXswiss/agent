@@ -244,7 +244,10 @@ BOOKED = {"booking_id": UUID, "ends_at": "2026-12-15T10:00:00.000Z", "minimum_ho
             Decision(
                 "accepted",
                 child_session_id=UUID,
-                child_program=("codex-app-server", Program("second-model", (("second-model", 272_000),), (), ("shell",))),
+                child_program=(
+                    "codex-app-server",
+                    Program("second-model", (("second-model", 272_000),), (), ("shell",)),
+                ),
             ),
         ),
     ],

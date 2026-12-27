@@ -650,12 +650,14 @@ def _answer(
     (`profiles.device_state.device_json`: `lookups`, whether it announced `orchestrator.lookups`, ADR-912 §4, and
     `tools`, whether it announced `profile.tools`, rule E-76 - a runner stores this answer and starts the child with it
     before the next desired state), `child_access` (the child's access
-    order, null without a decision) and `child_model` (the model that order was decided for and whether it is required,
-    `access.model_of`) only with `with_access`: for a device whose runner obeys the orders; `child_vm_cpus` (the size of
-    a new VM of the child, its workgroup's `session_vm_cpus`, ADR-1085) only with `with_cpus`: for a device whose
-    runner announced `vm.cpus`; `child_program` (the agent program of a child of another program than the first one
-    that this device starts, `_child_program`, ADR-1027), with whose model `child_model` then agrees, only with
-    `with_program`: for a device whose runner announced `child.program`; the error code in the form the device reads
+    order, null without a decision - also for a child on another device, whose access is decided right after this answer
+    and which starts from its own device's state, `children.create_child`) and `child_model` (the model that order was
+    decided for and whether it is required, `access.model_of`) only with `with_access`: for a device whose runner obeys
+    the orders; `child_vm_cpus` (the size of a new VM of the child, its workgroup's `session_vm_cpus`, ADR-1085) only
+    with `with_cpus`: for a device whose runner announced `vm.cpus`; `child_program` (the agent program of a child of
+    another program than the first one that this device starts, `_child_program`, ADR-1027), with whose model
+    `child_model` then agrees, only with `with_program`: for a device whose runner announced `child.program`; the error
+    code in the form the device reads
     (`compat.device_code`: `runner_outdated` only with `knows_outdated`, for a device whose runner announced
     `code.runner_outdated`, else the code that device read for the refusal of `request` before)."""
     body: dict[str, Any] = {"state": state}
@@ -1835,7 +1837,7 @@ def _place_chosen(
     if known is None:
         return None
     held = pinning.effective(pinning.of_task(connection, task.id), known.features).combination
-    if held is None or not held.by_hub or _model_named(connection, task, parent, request):
+    if held is None or not held.by_hub or _program_kept(connection, task, parent, request):
         return None
     asked = choice.Asked(
         user=task.owner_id,
@@ -1857,14 +1859,18 @@ def _place_chosen(
     return device
 
 
-def _model_named(connection: Connection, task: TaskRow, parent: Parent, request: RegistrationRequest) -> bool:
-    """Somebody named the model of the subagent (`_place_chosen`); a model the hub gave the task by its role
-    (`task.model_by_role`, ADR-1012 section 4) is nobody's choice."""
+def _program_kept(connection: Connection, task: TaskRow, parent: Parent, request: RegistrationRequest) -> bool:
+    """The subagent runs its task's program without a choice (`_place_chosen`): somebody named its model - one the hub
+    gave the task by its role (`task.model_by_role`, ADR-1012 section 4) is nobody's choice -, or it lives in the one VM
+    of its task (a test workgroup, ADR-112), which holds the sessions of one program (ADR-3028)."""
     requested = _requested(connection, task, parent, request)["requested_model"]
     if requested is not None or children.setting_model(connection, task.owner_id, None, task.id) is not None:
         return True
-    named = "SELECT model_id IS NOT NULL AND NOT model_by_role FROM hub.task WHERE id = %s"
-    return bool(_one(connection, named, (task.id,))[0])
+    kept = (
+        "SELECT (model_id IS NOT NULL AND NOT model_by_role) OR COALESCE((SELECT p.vm_per_task FROM hub.wg_vm_policy p"
+        " WHERE p.wg_id = t.wg_id), false) FROM hub.task t WHERE t.id = %s"
+    )
+    return bool(_one(connection, kept, (task.id,))[0])
 
 
 @dataclass(frozen=True)
@@ -2557,7 +2563,8 @@ def _register(
     )
     outcome.effects.org_frame(task.org_id, "operation", operation_row(connection, operation))
     if child is None:
-        # with a child its creation refreshed the task's attention after the decision was written (`refresh_task`)
+        # with a child its creation refreshed the task's attention after the decision was written (`refresh_task`), or
+        # its start right after this answer does, for one on another device (`agent_hub.sessions.child_retry.begin`)
         attention.refresh(connection, task.id, now, outcome.effects)
     store_params()  # the workgroup's scope head last: held for this statement and the commit alone
     return outcome
