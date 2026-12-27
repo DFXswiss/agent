@@ -63,8 +63,10 @@ LISTS = (RUNS, TIMES, ("endpoint", "requests", "over_100_ms", "measured_at"))
 Every other file is compared row by row alone."""
 UNTIL = "ignored_until"
 """The last column of the lists that have one; a row may leave it out."""
-MOMENT = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)", re.ASCII)
-"""A time both scripts read; Python reads more forms than they do."""
+MOMENT = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{3})?Z", re.ASCII)
+"""A time of a measurement as its script writes it, with or without milliseconds; the script reads more forms."""
+RUN_TIME = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", re.ASCII)
+"""The only form of a time of a run (`TIME_FORM` of `scripts/last_test_results.py`): the script compares the texts."""
 FAST = 100.0
 """A measurement in ms up to this one is a good result (`BOUND_MS` of `scripts/response_times.py`)."""
 NEVER = datetime.min.replace(tzinfo=UTC)
@@ -406,15 +408,16 @@ def _name(tables: Sequence[Sequence[Row]], most: int | None = None) -> int | Non
     return None
 
 
-def _time(row: Row, column: int) -> datetime | None:
-    """The time of a row, `NEVER` for a run that never was, None for one that does not read."""
+def _time(row: Row, column: int, form: re.Pattern[str] | None = MOMENT) -> datetime | None:
+    """The time of a row, `NEVER` for a run that never was, None for one that does not read or has not the `form`."""
     text = row[column] if column < len(row) else ""
     if text in ("", "0"):
         return NEVER
-    if not MOMENT.fullmatch(text):
+    if form is not None and not form.fullmatch(text):
         return None
     try:
-        return datetime.fromisoformat(text).astimezone(UTC)
+        found = datetime.fromisoformat(text)
+        return None if found.tzinfo is None else found.astimezone(UTC)
     except (ValueError, OverflowError):
         return None
 
@@ -430,10 +433,12 @@ def _merged_row(old: Row | None, own: Row | None, new: Row | None, header: Row) 
     mine, theirs, before = own[:-1], new[:-1], None if old is None else old[:-1]
     ahead, ahead_now = _ahead(own, header), _ahead(new, header)
     won: Row | None
-    if mine not in (theirs, before) and theirs != before and None in _times(own, new, header):
+    if own not in (new, old) and new != old and None in _times(own, new, header):
         return ((),)  # a script may still read the time, so neither row is known to be the newer one: none may stand
     if ahead != ahead_now and NEVER not in _times(own, new, header):  # a wrong clock gives way to a real run
         won = new if ahead else own
+    elif header[:-1] == TIMES and own not in (new, old) and new != old:
+        won = _newer(own, new, header)  # the script asks which of the two is newer, not which side measured
     elif theirs in (mine, before):
         won = own
     else:
@@ -443,7 +448,8 @@ def _merged_row(old: Row | None, own: Row | None, new: Row | None, header: Row) 
 
 def _times(own: Row, new: Row, header: Row) -> tuple[datetime | None, datetime | None]:
     column = next(header.index(name) for name in TIME_COLUMNS if name in header)
-    return _time(own, column), _time(new, column)
+    form = RUN_TIME if "result" in header else MOMENT
+    return _time(own, column, form), _time(new, column, form)
 
 
 def _newer(own: Row, new: Row, header: Row) -> Row | None:
@@ -478,10 +484,10 @@ def _of_one_time(own: Row, new: Row, header: Row) -> Row | None:
 
 
 def _ahead(row: Row, header: Row) -> bool:
-    """Whether a test run that did not fail has a time in the future."""
+    """Whether a test run that did not fail has a time in the future, in any form that names one."""
     if "result" not in header or row[header.index("result")] == "fail":
         return False
-    at = _time(row, next(header.index(name) for name in TIME_COLUMNS if name in header))
+    at = _time(row, next(header.index(name) for name in TIME_COLUMNS if name in header), None)
     return at is not None and at > datetime.now(UTC)
 
 
@@ -519,8 +525,8 @@ def _full(rows: Sequence[Row], header: Row) -> dict[Row, Row] | None:
 
 
 def _written(row: Row) -> Row:
-    """A measurement with its time as `written` in `scripts/response_times.py` writes it: in UTC and cut to
-    milliseconds, so two of one millisecond are of one time."""
+    """A measurement with its time as `written` in `scripts/response_times.py` writes it, with milliseconds; a time of
+    another form stays as it is."""
     at = _time(row, 2)
     if at is None or at == NEVER:
         return row

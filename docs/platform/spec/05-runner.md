@@ -5043,7 +5043,7 @@ central pull request state; the device reads nothing of GitHub for it and only h
 The daemon task `github_fix_orders` fetches `GET /v1/device/fix-orders` with every hint `fix_order_now {}` and, for a
 lost hint, with the conflict watch's tick (`events.TICK_S`).
 The answer is `{orders: [{id, task_id, session_id, priority, prompt_id, text, chat, rehand_after_s, hold_s}]}`: `text`
-the instruction the hub built (v2 with its reason line), handed unchanged; `prompt_id` the hub's prompt ID of the order
+the instruction the hub built (v3 with its reason line), handed unchanged; `prompt_id` the hub's prompt ID of the order
 for that session; `chat` `{repo, number, head_sha, base_ref, base_sha}` for the chat event; `rehand_after_s` and
 `hold_s` whole seconds (1 to 86400) the hub sets.
 An order that is malformed, has another priority than 1, or names a session this device does not run as the task's

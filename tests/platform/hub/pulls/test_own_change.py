@@ -454,20 +454,41 @@ def measured(duration: str, day: str, until: str = "") -> str:
     return f"endpoint,duration_ms,measured_at,ignored_until\nGET /v1/a,{duration},{day}T10:00:00.000Z,{until}\n"
 
 
-def test_measurements_of_one_millisecond_are_of_one_time() -> None:
-    """As the script reads and writes them: the slower one stays, with its time cut to milliseconds."""
+def test_a_time_without_milliseconds_is_the_same_time_as_one_with_them() -> None:
+    """As the script reads and writes them: the slower one stays, with its time in milliseconds."""
     module = script("response_times")
     old, own, new = (
         measured(duration, "2026-12-04").replace(".000Z", fraction)
-        for duration, fraction in (("1", ".000Z"), ("150", ".001Z"), ("20", ".001999Z"))
+        for duration, fraction in (("1", ".000Z"), ("150", "Z"), ("20", ".000Z"))
     )
     for mine, theirs in ((own, new), (new, own), (old, new), (new, old)):
         head = module.text_of(module.resolved(conflict(mine, old, theirs), ("GET /v1/a",)))
         assert own_change.rows_kept(old, mine, theirs, head), (mine, theirs)
         assert not own_change.rows_kept(old, mine, theirs, old)
     assert not own_change.rows_kept(old, own, new, new)
-    zone = own.replace("T10:00:00.001Z", "T11:00:00.001+01:00")  # the same time in another form
-    assert own_change.rows_kept(old, own, old, zone)
+    assert own_change.rows_kept(old, own, old, own.replace("T10:00:00Z", "T10:00:00.000Z"))
+    zone = own.replace("T10:00:00Z", "T11:00:00+01:00")  # the same time in a form the script does not write
+    assert not own_change.rows_kept(old, own, old, zone)
+
+
+@pytest.mark.parametrize("fraction", [".0011Z", ".5Z", "+00:00"])
+def test_of_two_measurements_none_stands_beside_a_time_of_another_form(fraction: str) -> None:
+    old, new = measured("1", "2026-12-01"), measured("20", "2026-12-04")
+    own = measured("150", "2026-12-04").replace(".000Z", fraction)
+    for mine, theirs in ((own, new), (new, own)):
+        assert not any(own_change.rows_kept(old, mine, theirs, head) for head in (old, own, new))
+    assert own_change.rows_kept(old, own, old, own)  # one side alone changed it
+
+
+@pytest.mark.parametrize(("duration", "day"), [("20", "2026-11-04"), ("5", "2026-12-01"), ("20", "2099-01-01")])
+def test_a_measurement_set_back_gives_way_to_the_row_the_other_side_only_ignored(duration: str, day: str) -> None:
+    module = script("response_times")
+    old, own = measured("20", "2026-12-01"), measured(duration, day)
+    new = measured("20", "2026-12-01", "2027-01-02T00:00:00Z")
+    for mine, theirs in ((own, new), (new, own)):
+        head = module.text_of(module.resolved(conflict(mine, old, theirs), ("GET /v1/a",)))
+        assert own_change.rows_kept(old, mine, theirs, head)
+        assert not own_change.rows_kept(old, mine, theirs, own)
 
 
 def test_only_a_list_the_scripts_write_may_leave_the_last_value_out_or_have_it_more() -> None:
@@ -519,10 +540,29 @@ def test_no_side_stands_where_a_time_only_the_scripts_read_may_be_the_newer_one(
         assert own_change.rows_kept(old, old, new, new)  # one side alone changed it
 
 
+@pytest.mark.parametrize("time", ["2099-01-01 00:00:00Z", "2099-01-01T00:00:00+00:00", "2099-01-01T00:00:00.5Z"])
+def test_a_run_of_another_form_never_wins_against_a_row_the_other_side_only_ignored(time: str) -> None:
+    old = rows(run("a", 1, "fail"))
+    own, new = rows(f"a,{time},1.000,1,pass,"), rows(run("a", 1, "fail") + "2027-01-01T00:00:00Z")
+    for mine, theirs in ((own, new), (new, own)):
+        assert not any(own_change.rows_kept(old, mine, theirs, head) for head in (old, own, new))
+
+
+def test_runs_whose_times_are_text_for_their_script_are_not_compared_as_times() -> None:
+    """The script keeps the failure, whose text is the later one, although the passed run is the later one in time."""
+    old, own = rows(run("a", 1)), rows("a,2026-12-02T09:00:00-05:00,1.000,1,pass,")
+    new = rows("a,2026-12-02T10:00:00Z,1.000,1,fail,")
+    assert not any(own_change.rows_kept(old, own, new, head) for head in (own, new))
+
+
+def test_the_form_of_a_run_is_the_one_of_its_script() -> None:
+    assert script("last_test_results").TIME_FORM.pattern == own_change.RUN_TIME.pattern
+
+
 def test_of_two_equal_measurements_of_one_time_the_one_of_the_base_stays() -> None:
     module = script("response_times")
-    old, new = measured("1", "2026-12-01"), measured("20", "2026-12-04").replace(".000Z", ".0019Z")
-    own = measured("20.0", "2026-12-04", "2027-01-02T00:00:00Z").replace(".000Z", ".0011Z")
+    old, new = measured("1", "2026-12-01"), measured("20", "2026-12-04")
+    own = measured("20.0", "2026-12-04", "2027-01-02T00:00:00Z")
     head = module.text_of(module.resolved(conflict(own, old, new), ("GET /v1/a",)))
     assert own_change.rows_kept(old, own, new, head)
     assert not own_change.rows_kept(old, own, new, own)
