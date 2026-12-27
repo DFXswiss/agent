@@ -32,6 +32,7 @@ const TONE: Readonly<Record<RunState, Tone>> = {
 /** The reasons of a run with a sentence of their own. */
 const RUN_REASONS: ReadonlySet<string> = new Set([
   'nothing_measured',
+  'enter_unfinished',
   'lists_empty',
   'not_measured',
   'lists_not_read',
@@ -171,6 +172,9 @@ function StopDialog({ org, run, onClose, onDone }: DialogProps & { readonly run:
   );
 }
 
+/** The hub is writing the pull request of a run that publishes: a stop could come too late for it. */
+const stoppable = (run: Run): boolean => UNDER_WAY.has(run.state) && run.state !== 'publishing';
+
 /** What both pages share: the runs as rows, who may change something, and the open question before a stop. */
 export function useMeasuring(org: string) {
   const { t } = useI18n();
@@ -179,15 +183,14 @@ export function useMeasuring(org: string) {
   const admin = log !== null && userId !== null && log.isAdmin(userId);
   const runs = useRuns(org);
   const { page, reload } = runs;
-  const [stopping, setStopping] = useState<Run | null>(null);
+  const [stopping, setStopping] = useState<string | null>(null);
   const items = useMemo<Item[]>(
     () =>
       (page?.runs ?? []).map((run) => ({
         ...run,
         by: knownPersonName(t, directory, run.startedBy),
         stopper: knownPersonName(t, directory, run.stoppedBy),
-        // the hub is writing the pull request of a run that publishes: a stop could come too late for it
-        onStop: admin && UNDER_WAY.has(run.state) && run.state !== 'publishing' ? () => setStopping(run) : null,
+        onStop: admin && stoppable(run) ? () => setStopping(run.id) : null,
       })),
     [page, directory, admin, t],
   );
@@ -196,7 +199,9 @@ export function useMeasuring(org: string) {
     close();
     reload();
   };
-  const dialog = stopping !== null && <StopDialog org={org} run={stopping} onDone={done} onClose={close} />;
+  // the run as it is now: the question goes once a stop would come too late
+  const asked = page?.runs.find((run) => run.id === stopping && stoppable(run));
+  const dialog = asked !== undefined && <StopDialog org={org} run={asked} onDone={done} onClose={close} />;
   return { runs, items, admin, dialog };
 }
 

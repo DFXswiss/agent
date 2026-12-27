@@ -6,6 +6,7 @@ import {
   loadRuns,
   nameOf,
   refreshed,
+  rereadRuns,
   saveSetting,
   startRuns,
   stopRun,
@@ -42,6 +43,9 @@ describe('the reads of the measuring runs', () => {
     ['an unknown state', runPage([runRow(RUN, { state: 'odd' })])],
     ['no name at all', runPage([runRow(RUN, { repo: null })])],
     ['an ID that is none', runPage([runRow('x')])],
+    ['a text that is none', runPage([runRow(RUN, { head: 7 })])],
+    ['a repository that is no object', runPage([], { repositories: ['api'] })],
+    ['a setting without its task', runPage([], { setting: { task_id: null, free_percent: 30 } })],
     ['a count below 0', runPage([runRow(RUN, { rows: { total: -1, passed: 0, failed: 0 } })])],
   ])('refuses an answer with %s', async (_name, answer) => {
     const { read } = await served(answer);
@@ -68,6 +72,31 @@ describe('the reads of the measuring runs', () => {
     const apart = refreshed(shown, await page([runRow(RUN)], { next_before: RUN }));
     expect(ids(apart)).toEqual([RUN]);
     expect(apart.next).toBe(RUN);
+  });
+
+  it('reads the older pages again only while a run shown under way stands on one of them', async () => {
+    const t = await taskWorld();
+    const asked: (string | null)[] = [];
+    const last = { state: 'measuring' };
+    t.client.on(`GET /v1/orgs/${t.org}/measuring-runs`, (_body, target) => {
+      const before = new URLSearchParams(target.split('?')[1] ?? '').get('before');
+      asked.push(before);
+      if (before === null) return runPage([runRow(RUN)], { next_before: RUN });
+      if (before === RUN) return runPage([runRow(OLDER, last)], { next_before: OLDER });
+      return runPage([runRow(OLDEST)]);
+    });
+    const newest = await rereadRuns(t.context, t.org, null);
+    expect(newest.next).toBe(RUN);
+    const shown = extended(newest, await loadRuns(t.context, t.org, RUN));
+    asked.length = 0;
+    last.state = 'stopped';
+    const again = await rereadRuns(t.context, t.org, shown);
+    expect(asked).toEqual([null, RUN]);
+    expect(again.runs.map((run) => run.state)).toEqual(['done', 'stopped']);
+    expect(again.next).toBe(OLDER);
+    asked.length = 0;
+    await rereadRuns(t.context, t.org, again);
+    expect(asked).toEqual([null]);
   });
 });
 

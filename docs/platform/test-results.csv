@@ -417,13 +417,13 @@ web core/account and organization,2026-12-27T07:36:38Z,6.988,4,pass,
 
 web core/agents and chat,2026-12-27T01:27:24Z,6.088,4,pass,
 
-web core/basics,2026-12-27T09:28:11Z,3.941,4,pass,
+web core/basics,2026-12-27T10:20:57Z,3.578,4,pass,
 
 web core/costs and subscriptions,2026-12-27T06:05:40Z,5.233,4,pass,
 
 web core/crypto and log,2026-12-26T18:47:33Z,24.127,4,pass,
 
-web core/monitoring and release,2026-12-27T03:17:41Z,1.226,4,pass,
+web core/monitoring and release,2026-12-27T10:22:01Z,1.071,4,pass,
 
 web core/net and store,2026-12-27T01:48:38Z,0.651,4,pass,
 
@@ -501,7 +501,7 @@ web e2e/work management,2026-12-27T00:17:29Z,427.978,4,pass,
 
 web ui/agents and chat,2026-12-27T03:35:53Z,23.507,8,pass,
 
-web ui/basics,2026-12-27T09:28:26Z,89.593,4,pass,
+web ui/basics,2026-12-27T10:31:33Z,92.471,4,pass,
 
 web ui/calm pages and shell,2026-12-27T07:37:23Z,3.676,4,pass,
 

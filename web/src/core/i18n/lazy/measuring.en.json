@@ -23,7 +23,7 @@
   "stop": "Stop",
   "stop.named": "Stop the measuring run of {repo}",
   "stop.title": "Stop the measuring run of {repo}?",
-  "stop.text": "The VMs of the run end, and it opens no pull request.",
+  "stop.text": "The VMs of the run end. It opens no pull request, unless the hub is writing it already.",
   "setting.none": "No measuring run can start yet: an administrator has to name the task the VMs belong to first.",
   "setting.task": "The VMs belong to this task",
   "setting.free": "{percent}% of the VM memory of every device stay free for other work.",
@@ -51,6 +51,7 @@
   "run.rows": "Values: {passed} in order, {failed} red or too slow, of {total}",
   "run.pull": "Pull request #{number}",
   "reason.nothing_measured": "No value could be measured.",
+  "reason.enter_unfinished": "The values were measured, but no VM could enter them into the lists.",
   "reason.lists_empty": "The lists of the repository have no row.",
   "reason.not_measured": "The repository is not entered for measuring runs any more.",
   "reason.lists_not_read": "The hub could not read the repository's lists.",
@@ -64,6 +65,6 @@
   "filter.repo": "Repository",
   "filter.state": "State",
   "code": "Show the code",
-  "setting.no-task": "The organization has no such task.",
+  "setting.no-task": "The organization has no such task, or the task has no session yet.",
   "reason.github": "The pull request with the values could not be written on GitHub."
 }

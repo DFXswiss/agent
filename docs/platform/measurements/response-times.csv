@@ -139,6 +139,10 @@ GET /o/{org}/repos,0.6,2026-12-26T09:30:36.545Z,
 
 GET /o/{org}/repos/all,0.5,2026-12-26T09:30:36.546Z,
 
+GET /o/{org}/repos/measuring,0.3,2026-12-27T10:24:24.345Z,
+
+GET /o/{org}/repos/measuring/runs/all,0.2,2026-12-27T10:24:27.770Z,
+
 GET /o/{org}/repos/{former},0.6,2026-12-26T09:30:36.548Z,
 
 GET /o/{org}/repos/{owner}/{name},0.5,2026-12-26T09:30:36.547Z,

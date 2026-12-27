@@ -206,7 +206,7 @@ list page `/github/:owner/:repo/pull/:number/notes/:org` all, in more than one p
 `core_list_rows`: the rows of each of the two lists (ADR-2784) of the core repository of `core_pulls`, about those of
 its test runs on `develop`, so every list behind the page `/github/DFXswiss` has more than one page of 100.
 `measuring_runs`: the measuring runs of the core repository of `core_pulls` (ADR-2852), one a night, so the page
-`/o/:org/repos/measuring/all` has a dozen pages of the hub.
+`/o/:org/repos/measuring/runs/all` has a dozen pages of the hub.
 `pull_overview`: the repositories of the org's setting of the open pull request overview (ADR-1516), the most it may
 hold (`agent_hub.pulls.overview.MAX_REPOS`), so its landing page shows ten rows with "Show all" and its sub-page
 `/o/:org/pulls/repos` all of them; the first is the core repository of `core_pulls`, read and kept current

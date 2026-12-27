@@ -2,6 +2,7 @@
 // every endpoint of a repository's develop. The hub plans, counts and judges them; this module checks the form of an
 // answer and computes no figure.
 //
+// - `rereadRuns`: the pages of `loadRuns` a shown list needs to be current.
 // - `loadRuns`: `GET /v1/orgs/{org}/measuring-runs` - one page of runs, the newest first, the repositories a run can be
 //   started for and the setting, without which no run starts.
 // - `startRuns`: `POST /v1/orgs/{org}/measuring-runs` - one repository or every one; a run under way is joined.
@@ -135,6 +136,20 @@ export async function loadRuns(context: TasksContext, org: string, before?: stri
     repositories: list(body.repositories).map((item) => measured(record(item))),
     setting: orNull(body.setting, setting),
   };
+}
+
+/** The newest page read again, with the pages after it as far as a run shown under way (`shown`) stands on one of them:
+ *  an ended run changes no more, so only for such a run an older page is read again. */
+export async function rereadRuns(context: TasksContext, org: string, shown: RunPage | null): Promise<RunPage> {
+  const open = new Set((shown?.runs ?? []).filter((item) => UNDER_WAY.has(item.state)).map((item) => item.id));
+  let read = await loadRuns(context, org);
+  for (const item of read.runs) open.delete(item.id);
+  while (open.size > 0 && read.next !== null) {
+    const further = await loadRuns(context, org, read.next);
+    for (const item of further.runs) open.delete(item.id);
+    read = extended(read, further);
+  }
+  return read;
 }
 
 /** The runs shown after the newest page was read again: its rows as they are now, then the older ones shown before.

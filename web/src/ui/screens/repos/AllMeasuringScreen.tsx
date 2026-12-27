@@ -1,4 +1,4 @@
-// Every measuring run of an organization (ADR-2852): `/o/:org/repos/measuring/all`, the list page of
+// Every measuring run of an organization (ADR-2852): `/o/:org/repos/measuring/runs/all`, the list page of
 // `MeasuringScreen.tsx`. The newest first, the further ones come while scrolling; the search and the filters narrow the
 // runs read so far. An administrator of the organization stops a run here as well.
 import '../../../core/i18n/lazy/measuring';

@@ -23,7 +23,7 @@
   "stop": "Stoppen",
   "stop.named": "Messlauf von {repo} stoppen",
   "stop.title": "Messlauf von {repo} stoppen?",
-  "stop.text": "Die VMs des Laufs enden, und er öffnet keinen Pull Request.",
+  "stop.text": "Die VMs des Laufs enden. Er öffnet keinen Pull Request, ausser der Hub schreibt ihn schon.",
   "setting.none": "Es kann noch kein Messlauf starten: Eine Administratorin oder ein Administrator muss zuerst die Aufgabe festlegen, zu der die VMs gehören.",
   "setting.task": "Die VMs gehören zu dieser Aufgabe",
   "setting.free": "{percent} % des VM-Speichers jedes Geräts bleiben für andere Arbeit frei.",
@@ -51,6 +51,7 @@
   "run.rows": "Werte: {passed} in Ordnung, {failed} rot oder zu langsam, von {total}",
   "run.pull": "Pull Request #{number}",
   "reason.nothing_measured": "Kein Wert konnte gemessen werden.",
+  "reason.enter_unfinished": "Die Werte wurden gemessen, aber keine VM konnte sie in die Listen eintragen.",
   "reason.lists_empty": "Die Listen des Repositorys haben keine Zeile.",
   "reason.not_measured": "Das Repository ist nicht mehr für Messläufe eingetragen.",
   "reason.lists_not_read": "Der Hub konnte die Listen des Repositorys nicht lesen.",
@@ -64,6 +65,6 @@
   "filter.repo": "Repository",
   "filter.state": "Status",
   "code": "Code anzeigen",
-  "setting.no-task": "Diese Aufgabe gibt es in der Organisation nicht.",
+  "setting.no-task": "Diese Aufgabe gibt es in der Organisation nicht, oder sie hat noch keine Sitzung.",
   "reason.github": "Der Pull Request mit den Werten konnte auf GitHub nicht geschrieben werden."
 }

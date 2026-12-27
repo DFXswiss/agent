@@ -1,10 +1,10 @@
 // The repository overview of an organization (ADR-1035 section 7 as ADR-1137 section 9 keeps it): `/o/:org/repos`
 // (the landing page), `/o/:org/repos/all` (every core repository), `/o/:org/repos/measuring` (the measuring runs of
-// develop, ADR-2852), `/o/:org/repos/measuring/all` (every one of them) and `/o/:org/repos/:owner/:name` (one
-// repository's pull requests); loaded lazily. No feature switch: the hub's routes of ADR-1137 section 7 have none. The
-// addresses of
-// before with one segment - the watched repository `/o/:org/repos/:watch` and the retired manage page
-// `/o/:org/repos/manage` (ADR-1137 section 9) - lead to the landing page (REVIEW.md "Every view in one place").
+// develop, ADR-2852), `/o/:org/repos/measuring/runs/all` (every one of them; a third segment, since `measuring/all`
+// may be the name of a repository) and `/o/:org/repos/:owner/:name` (one repository's pull requests); loaded lazily.
+// No feature switch: the hub's routes of ADR-1137 section 7 have none. The addresses of before with one segment - the
+// watched repository `/o/:org/repos/:watch` and the retired manage page `/o/:org/repos/manage` (ADR-1137 section 9) -
+// lead to the landing page (REVIEW.md "Every view in one place").
 import { Navigate, useParams, type RouteObject } from 'react-router-dom';
 import { lazyScreen } from '../../lazy/screen';
 
@@ -24,7 +24,7 @@ export const routes: RouteObject[] = [
   { path: '/o/:org/repos', element: <ReposScreen /> },
   { path: '/o/:org/repos/all', element: <AllReposScreen /> },
   { path: '/o/:org/repos/measuring', element: <MeasuringScreen /> },
-  { path: '/o/:org/repos/measuring/all', element: <AllMeasuringScreen /> },
+  { path: '/o/:org/repos/measuring/runs/all', element: <AllMeasuringScreen /> },
   { path: '/o/:org/repos/:owner/:name', element: <RepoScreen /> },
   { path: '/o/:org/repos/:former', element: <FormerRepos /> },
 ];

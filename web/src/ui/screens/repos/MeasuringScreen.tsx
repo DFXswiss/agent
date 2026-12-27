@@ -139,7 +139,7 @@ function Repositories({ org, page, admin, starts, onAsk }: RepositoriesProps) {
             {t('measuring.repositories.none')}
           </p>
         ) : (
-          <ul className="flex min-w-0 flex-col gap-2">{page.repositories.map(line)}</ul>
+          <ul className="grid min-w-0 gap-x-8 gap-y-2 lg:grid-cols-2">{page.repositories.map(line)}</ul>
         )}
         <SettingLine org={org} setting={page.setting} />
         {admin && (
@@ -236,7 +236,7 @@ function Newest({
   readonly more: boolean;
 }) {
   const { t } = useI18n();
-  const wayOn = more ? { remainder: { label: t('measuring.all.open'), to: `${measuringPath(org)}/all` } } : {};
+  const wayOn = more ? { remainder: { label: t('measuring.all.open'), to: `${measuringPath(org)}/runs/all` } } : {};
   return (
     <Card title={t('measuring.newest')} testId="measuring.newest">
       {items.length === 0 ? (

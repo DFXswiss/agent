@@ -287,7 +287,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 - Route: `/o/:org/repos/measuring`
   - Screen: the measuring runs of develop: the repositories a run can be started for, the setting, the newest runs with their state, counts and pull request (§5.5b, ADR-2852)
   - Right: org:member (start, stop and setting: org:admin)
-- Route: `/o/:org/repos/measuring/all`
+- Route: `/o/:org/repos/measuring/runs/all`
   - Screen: every measuring run, the newest first, with search and the filters repository and state (§5.5b, ADR-2852)
   - Right: org:member (stop: org:admin)
 - Route: `/o/:org/repos/:former`
@@ -3524,7 +3524,9 @@ The measuring runs ([ADR-2852](../adr/2852-the-hub-measures-develop-every-night.
 It reads `GET /v1/orgs/{org}/measuring-runs` and again every 20 s while it is visible, since the hub sends no frame for a run.
 A run shows its repository, its state, who or what started it, the counts of its VMs and values as the hub has them, why it failed and the link to its pull request.
 A reason without a sentence of its own says so and shows its code on demand.
-The page shows the five newest runs, and "Show all measuring runs" leads to their list page `/o/:org/repos/measuring/all` (§12.3c C3); the hub names no total of the runs, so the link names none.
+The page shows the five newest runs, and "Show all measuring runs" leads to their list page `/o/:org/repos/measuring/runs/all` (§12.3c C3); the hub names no total of the runs, so the link names none.
+It has no opening summary (§12.3c C14): the newest runs with their counts are the summary, and the hub sends no figures over all runs.
+On the desktop the repositories stand in two columns, so that the page keeps the height of C2 with seven of them.
 The list page has the search and the filters repository and state, both over the runs read so far; the next ten come while scrolling.
 An administrator of the organization starts a run of one repository or of all, stops one and changes the setting, each in a dialog; a start says for each repository whether a run began, one was under way already, or why none began.
 Until the setting names a task no run can start, and the page says so.

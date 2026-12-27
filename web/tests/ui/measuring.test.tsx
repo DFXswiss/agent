@@ -16,16 +16,24 @@ import { appStandIn } from './app-stand-in';
 
 const Pages = () => useRoutes(routes);
 
-/** The page over a hub that answers `answer.now`, or refuses while it is null; `reads` are the queries asked. */
-async function open(first: unknown, options: WorldOptions = {}, locale: 'de' | 'en' = 'en', page = '') {
+/** The page over a hub that answers `answer.now`, or refuses while it is null, and `older` (else one run) for a further
+ *  page; `reads` are the queries asked. */
+async function open(
+  first: unknown,
+  options: WorldOptions = {},
+  locale: 'de' | 'en' = 'en',
+  page = '',
+  older?: () => unknown,
+) {
   const t = await taskWorld(options);
   const answer = { now: first as unknown };
+  const further = { now: older ?? (() => runPage([runRow(OLDER, { night: null, started_by: t.me.id })])) };
   const reads: (string | null)[] = [];
   t.client.on(`GET /v1/orgs/${t.org}/measuring-runs`, (_body, target) => {
     const before = new URLSearchParams(target.split('?')[1] ?? '').get('before');
     reads.push(before);
     if (answer.now === null) throw new HubError('unavailable', 503);
-    return before === null ? answer.now : runPage([runRow(OLDER, { night: null, started_by: t.me.id })]);
+    return before === null ? answer.now : further.now();
   });
   const app = appStandIn({ store: t.store, tasks: t.context });
   render(
@@ -37,7 +45,24 @@ async function open(first: unknown, options: WorldOptions = {}, locale: 'de' | '
       </I18nProvider>
     </AppEnvProvider>,
   );
-  return { t, answer, reads };
+  return { t, answer, further, reads };
+}
+
+/** The reader is at the end of the list at once. */
+function stubEnd() {
+  vi.stubGlobal(
+    'IntersectionObserver',
+    class {
+      readonly report;
+      constructor(report: (entries: readonly object[]) => void) {
+        this.report = report;
+      }
+      observe(target: Element) {
+        setTimeout(() => act(() => this.report([{ target, isIntersecting: true }])));
+      }
+      disconnect() {}
+    },
+  );
 }
 
 const again = () => act(() => void document.dispatchEvent(new Event('visibilitychange')));
@@ -149,12 +174,14 @@ describe('the page of the measuring runs', () => {
     expect(outcome).toHaveTextContent('odd_one');
   });
 
-  it.each(['', '/all'])('stops a run after the question (page "%s")', async (page) => {
+  it.each(['', '/runs/all'])('stops a run after the question (page "%s")', async (page) => {
     const running = runRow(RUN, { state: 'listing', number: null, ended_at: null });
     const { t } = await open(runPage([running]), {}, 'en', page);
     t.client.on(`POST /v1/orgs/${t.org}/measuring-runs/${RUN}/stop`, () => ({ id: RUN, stopped: true }));
     fireEvent.click(await screen.findByTestId('measuring.run.stop'));
-    expect(screen.getByTestId('measuring.stop.dialog')).toHaveTextContent('it opens no pull request');
+    expect(screen.getByTestId('measuring.stop.dialog')).toHaveTextContent(
+      'It opens no pull request, unless the hub is writing it already.',
+    );
     fireEvent.click(screen.getByTestId('measuring.stop.dialog.confirm'));
     await waitFor(() => expect(screen.queryByTestId('measuring.stop.dialog')).toBeNull());
     expect(writes(t)).toEqual([['POST', `/v1/orgs/${t.org}/measuring-runs/${RUN}/stop`, {}]]);
@@ -192,14 +219,16 @@ describe('the page of the measuring runs', () => {
     });
     fireEvent.click(await screen.findByTestId('measuring.setting.edit'));
     fireEvent.click(screen.getByTestId('measuring.setting.dialog.confirm'));
-    expect(await screen.findByRole('alert')).toHaveTextContent('The organization has no such task.');
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'The organization has no such task, or the task has no session yet.',
+    );
     refusal.now = new HubError('unavailable', 503);
     fireEvent.click(screen.getByTestId('measuring.setting.dialog.confirm'));
     await waitFor(() => expect(screen.getByRole('alert')).toHaveAttribute('data-code', 'unavailable'));
     expect(screen.getByRole('alert')).not.toHaveTextContent('no such task');
   });
 
-  it.each(['', '/all'])('lets a member who is no administrator read only (page "%s")', async (page) => {
+  it.each(['', '/runs/all'])('lets a member who is no administrator read only (page "%s")', async (page) => {
     const running = runRow(RUN, { state: 'measuring', number: null, ended_at: null });
     await open(runPage([running]), { member: true }, 'en', page);
     expect(await screen.findByTestId('measuring.run')).toBeInTheDocument();
@@ -212,7 +241,7 @@ describe('the page of the measuring runs', () => {
       runPage([runRow(RUN), runRow(OLDER, { repo: null, alias: 'api', state: 'failed', number: 7 })]),
       {},
       'en',
-      '/all?state=failed',
+      '/runs/all?state=failed',
     );
     expect(await screen.findByTestId('measuring.run')).toHaveTextContent('api');
     fireEvent.click(screen.getByRole('button', { name: 'Reset' }));
@@ -225,21 +254,8 @@ describe('the page of the measuring runs', () => {
   });
 
   it('reads further pages, reads again and keeps the runs when a read fails', async () => {
-    // the reader is at the end of the list at once
-    vi.stubGlobal(
-      'IntersectionObserver',
-      class {
-        readonly report;
-        constructor(report: (entries: readonly object[]) => void) {
-          this.report = report;
-        }
-        observe(target: Element) {
-          setTimeout(() => act(() => this.report([{ target, isIntersecting: true }])));
-        }
-        disconnect() {}
-      },
-    );
-    const { answer, reads } = await open(runPage([runRow(RUN)], { next_before: RUN }), {}, 'en', '/all');
+    stubEnd();
+    const { answer, reads } = await open(runPage([runRow(RUN)], { next_before: RUN }), {}, 'en', '/runs/all');
     await waitFor(() => expect(reads).toContain(RUN));
     await waitFor(() => expect(screen.getAllByTestId('measuring.run')).toHaveLength(2));
     answer.now = null;
@@ -251,8 +267,53 @@ describe('the page of the measuring runs', () => {
     await waitFor(() => expect(screen.queryByTestId('measuring.failed')).toBeNull());
   });
 
+  it('says that a further page could not be read, and reads it again on request', async () => {
+    stubEnd();
+    const failing = () => {
+      throw new HubError('unavailable', 503);
+    };
+    const { further } = await open(runPage([runRow(RUN)], { next_before: RUN }), {}, 'en', '/runs/all', failing);
+    const retry = await screen.findByRole('button', { name: 'Try again' });
+    expect(screen.getAllByTestId('measuring.run')).toHaveLength(1);
+    further.now = () => runPage([runRow(OLDER)]);
+    fireEvent.click(retry);
+    await waitFor(() => expect(screen.getAllByTestId('measuring.run')).toHaveLength(2));
+  });
+
+  it('drops a further page that came after the list began anew', async () => {
+    stubEnd();
+    let answered: (page: unknown) => void = () => undefined;
+    const waiting = () => new Promise<unknown>((resolve) => (answered = resolve));
+    const first = runPage([runRow(RUN)], { next_before: RUN });
+    const { answer, reads } = await open(first, {}, 'en', '/runs/all', waiting);
+    await waitFor(() => expect(reads).toContain(RUN));
+    answer.now = runPage([runRow(TASK, { number: 8 })]);
+    again();
+    expect(await screen.findByText('Pull request #8')).toBeInTheDocument();
+    await act(async () => answered(runPage([runRow(OLDER, { number: 7 })])));
+    expect(screen.queryByText('Pull request #7')).toBeNull();
+    expect(screen.getAllByTestId('measuring.run')).toHaveLength(1);
+  });
+
+  it('shows the end of a run on an older page, and closes the question once a stop would come too late', async () => {
+    stubEnd();
+    const running = (state: string) => runRow(OLDER, { state, number: null, ended_at: null });
+    const first = runPage([runRow(RUN)], { next_before: RUN });
+    const { further } = await open(first, {}, 'en', '/runs/all', () => runPage([running('entering')]));
+    fireEvent.click(await screen.findByTestId('measuring.run.stop'));
+    expect(screen.getByTestId('measuring.stop.dialog')).toBeInTheDocument();
+    further.now = () => runPage([running('publishing')]);
+    again();
+    await waitFor(() => expect(screen.queryByTestId('measuring.stop.dialog')).toBeNull());
+    expect(screen.queryByTestId('measuring.run.stop')).toBeNull();
+    expect(screen.getAllByTestId('measuring.run')[1]).toHaveAttribute('data-state', 'publishing');
+    further.now = () => runPage([runRow(OLDER, { state: 'stopped', number: null })]);
+    again();
+    await waitFor(() => expect(screen.getAllByTestId('measuring.run')[1]).toHaveAttribute('data-state', 'stopped'));
+  });
+
   it('says on the list page that the first read failed, and that there is no run', async () => {
-    const { answer } = await open(null, {}, 'en', '/all');
+    const { answer } = await open(null, {}, 'en', '/runs/all');
     expect(await screen.findByTestId('measuring.failed')).toHaveTextContent('could not be read');
     answer.now = runPage([]);
     fireEvent.click(screen.getByTestId('measuring.retry'));

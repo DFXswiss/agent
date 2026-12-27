@@ -1082,7 +1082,7 @@ const SUB_PAGES: Readonly<
   // ADR-1035 section 7 as ADR-1137 section 9 keeps it: every core repository and one repository's pull requests
   '/o/:org/repos/all': { landing: '/o/:org/repos', module: 'src/ui/screens/repos/ReposScreen.tsx' },
   // every measuring run of the organization (ADR-2852)
-  '/o/:org/repos/measuring/all': {
+  '/o/:org/repos/measuring/runs/all': {
     landing: '/o/:org/repos/measuring',
     module: 'src/ui/screens/repos/AllMeasuringScreen.tsx',
   },

@@ -16,6 +16,7 @@
     "github-owner.problem.not_installed": "error",
     "github-owner.problem.other": "error",
     "measuring.empty": "empty",
+    "measuring.reason.enter_unfinished": "error",
     "measuring.reason.github": "error",
     "measuring.reason.lists_empty": "error",
     "measuring.reason.lists_moved": "error",
