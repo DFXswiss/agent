@@ -12,6 +12,7 @@ from agent_hub.crypto.keys import Identity
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.conftest import raw_public
 from tests.platform.hub.orgs.support import Actor, OrgDraft, PlatformLog, World, insert_platform_entries, new_id
+from tests.platform.hub.seeding import storing
 
 Json = dict[str, object]
 
@@ -72,7 +73,7 @@ def _setup(world: World) -> tuple[OrgDraft, Actor, Actor, Anchors, int, int]:
 
 
 def _features(world: World, device: Actor, *features: str) -> None:
-    with world.hub.pool.connection() as connection, connection.transaction():
+    with storing(world.hub.pool) as connection:
         connection.execute("UPDATE hub.device SET features = %s WHERE id = %s", (list(features), device.id))
 
 
@@ -118,7 +119,7 @@ def test_admit_of_keys_that_are_not_the_registered_identity(world: World) -> Non
 
 def test_admit_of_a_disabled_account(world: World) -> None:
     draft, admin, user, _, admin_seq, user_seq = _setup(world)
-    with world.hub.pool.connection() as connection, connection.transaction():
+    with storing(world.hub.pool) as connection:
         connection.execute("UPDATE hub.principal SET disabled_at = %s WHERE id = %s", (world.hub.clock(), user.id))
     _admit(draft, admin, admin_seq, user, user_seq)
     assert draft.post(admin, _wraps(draft, admin, user)).json() == {"error": "log_admit"}
@@ -236,7 +237,7 @@ def test_the_devices_of_an_org_that_admitted_a_user_get_no_credential_key(world:
     _features(world, device, "log.admit")
     _admit(draft, admin, admin_seq, user, user_seq)
     assert draft.post(admin, _wraps(draft, admin, user)).status_code == 200
-    with world.hub.pool.connection() as connection, connection.transaction():
+    with storing(world.hub.pool) as connection:
         connection.execute(
             "INSERT INTO hub.scope_epoch (scope, scope_id, epoch, created_at) VALUES ('cred', %s, 1, %s)",
             (user.id, world.hub.clock()),
