@@ -56,7 +56,7 @@ import httpx
 
 from agent_runner.credentials import cache
 from agent_runner.credentials.cache import CredentialUnavailable
-from agent_runner.httpshare import tls_context
+from agent_runner.httpshare import AsyncClient, tls_context
 from agent_runner.mail.mailboxes import KIND, Mailbox
 from agent_runner.operations.extensions import CheckFailed, OperationFailed
 from agent_runner.sync.http import HubRefusal, HubTransportError
@@ -157,7 +157,7 @@ async def _post(target: web.Target, address: str, body: bytes) -> tuple[int, dic
     host_part = f"[{address}]" if ":" in address else address
     try:
         async with (
-            httpx.AsyncClient(
+            AsyncClient(
                 timeout=httpx.Timeout(TOKEN_TIMEOUT_S),
                 follow_redirects=False,
                 trust_env=False,
