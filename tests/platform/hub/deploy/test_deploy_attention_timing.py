@@ -14,9 +14,9 @@ later one), `GET /v1/orgs/{org}/attention/summary` (with the count of the deploy
 writes that derive a target's records (`POST .../proposals`, `PUT .../status`), and the two member writes that derive
 them since #1925 (`PUT .../ask` and `POST .../retire` of a target with an open request). The job `deploy.attention` is
 held to the same bound per statement: the three statements of its look for due targets (`attention.due`:
-`_EXPIRED`, one page of `_OPEN_PAGE`, the first and one in the middle, and one page of `_LOST_PAGE`) and the derivation of one target whose ten records stand
-(`attention.refresh`), each timed `CALLS` times in a transaction rolled back. Every one of them stays below 100 ms,
-and the suite's statement guard holds every statement to the same bound.
+`_EXPIRED`, one page of `_OPEN_PAGE`, the first and one in the middle, and one page of `_LOST_PAGE`) and the derivation
+of one target whose ten records stand (`attention.refresh`), each timed `CALLS` times in a transaction rolled back.
+Every one of them stays below 100 ms, and the suite's statement guard holds every statement to the same bound.
 """
 
 from __future__ import annotations
