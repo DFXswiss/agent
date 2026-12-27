@@ -427,7 +427,7 @@ web core/monitoring and release,2026-12-27T00:28:45Z,1.623,4,pass,
 
 web core/net and store,2026-12-26T15:22:46Z,1.287,4,pass,
 
-web core/pulls and records,2026-12-27T02:32:20Z,6.066,4,pass,
+web core/pulls and records,2026-12-27T02:45:17Z,5.850,4,pass,
 
 web core/tasks,2026-12-26T15:23:01Z,6.648,4,pass,
 
@@ -445,7 +445,7 @@ web e2e devices/chat and sessions,2026-12-19T07:27:42Z,181.655,4,pass,2027-01-24
 
 web e2e devices/dashboard and home,2026-12-26T16:12:20Z,131.222,4,pass,
 
-web e2e devices/github and pulls,2026-12-27T02:33:35Z,72.140,4,pass,
+web e2e devices/github and pulls,2026-12-27T02:46:27Z,66.101,4,pass,
 
 web e2e devices/models and subscriptions,2026-12-26T23:54:46Z,399.656,4,pass,
 
@@ -509,7 +509,7 @@ web ui/costs and subscriptions,2026-12-26T15:31:46Z,41.923,1,pass,
 
 web ui/monitoring and devices,2026-12-25T12:21:57Z,12.310,4,pass,
 
-web ui/organization and members,2026-12-27T02:32:40Z,33.314,4,pass,
+web ui/organization and members,2026-12-27T02:45:35Z,33.367,4,pass,
 
 web ui/pulls and release,2026-12-27T00:14:53Z,26.053,4,pass,
 

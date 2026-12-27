@@ -478,35 +478,26 @@ function show(reads: ReadonlyMap<string, Reads>, orgs: readonly string[]): Shown
   return { pages, failed, kept };
 }
 
-const NOTHING: ReadonlyMap<string, Reads> = new Map();
-
-/** What the page shows of the owner (`show`); it stays while a live frame reads again. Each organization counts as soon
- *  as it answers, and an answer to a read of an earlier visit (another owner or other organizations since) never. */
+/** What the page shows of the owner (`show`); it stays while a live frame reads again, and each organization counts as
+ *  soon as it answers. The state is of one owner and one set of organizations: `OwnerScreen` gives each its own `key`,
+ *  so nothing a former visit read is ever shown again. */
 function useOwner(owner: string, orgs: string | null): { readonly found: Shown | null; readonly retry: () => void } {
   const { app } = useAppEnv();
   const changes = useAnyChange(orgs);
   const [attempt, setAttempt] = useState(0);
-  const subject = `${owner} ${orgs ?? ''}`;
   const each = useMemo(() => (orgs === null || orgs === '' ? [] : orgs.split(' ')), [orgs]);
-  const [known, setKnown] = useState<{ subject: string; reads: ReadonlyMap<string, Reads> } | null>(null);
-  const visit = useRef({ subject });
+  const [reads, setReads] = useState<ReadonlyMap<string, Reads>>(new Map());
   const asked = useRef(0);
   useEffect(() => {
-    if (visit.current.subject !== subject) visit.current = { subject };
-    const here = visit.current;
     const read = (asked.current += 1);
     for (const org of each)
-      void readOwner(app.tasks, org, owner).then((outcome) => {
-        if (visit.current !== here) return;
-        setKnown((last) => {
-          const reads = last !== null && last.subject === subject ? last.reads : NOTHING;
-          const before = reads.get(org) ?? { answer: null, failure: null };
-          return { subject, reads: new Map(reads).set(org, add(before, outcome, read)) };
-        });
-      });
-  }, [app, owner, each, subject, changes, attempt]);
+      void readOwner(app.tasks, org, owner).then((outcome) =>
+        setReads((before) =>
+          new Map(before).set(org, add(before.get(org) ?? { answer: null, failure: null }, outcome, read)),
+        ),
+      );
+  }, [app, owner, each, changes, attempt]);
   const retry = useCallback(() => setAttempt((value) => value + 1), []);
-  const reads = known !== null && known.subject === subject ? known.reads : NOTHING;
   const found = useMemo(() => (orgs === null ? null : show(reads, each)), [orgs, reads, each]);
   return { found, retry };
 }
@@ -542,8 +533,14 @@ export function NoOwner({ owner }: { readonly owner: string }) {
 export function OwnerScreen() {
   // the page names the owner as its address does: how GitHub spells it is not known here
   const { owner = '' } = useParams();
+  const orgs = useOrgs();
+  return <Visit key={JSON.stringify([owner, orgs])} owner={owner} orgs={orgs} />;
+}
+
+/** The page of one owner in one set of organizations, with a state of its own (`useOwner`). */
+function Visit({ owner, orgs }: { readonly owner: string; readonly orgs: string | null }) {
   const { t, error } = useI18n();
-  const { found, retry } = useOwner(owner, useOrgs());
+  const { found, retry } = useOwner(owner, orgs);
   useSection(found !== null);
   if (found !== null && found.pages.length === 0 && found.failed.length === 0) return <NoOwner owner={owner} />;
   return (

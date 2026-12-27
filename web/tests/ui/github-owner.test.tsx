@@ -427,6 +427,27 @@ describe('the overview', () => {
     expect(names()).toHaveLength(0);
   });
 
+  it('shows nothing a former visit had read, not even an answer that waited for another organization', async () => {
+    const { t, mine, other } = await reads(1, (world) => [world.org, 'other'], 1);
+    const both = [t.org, 'other'];
+    let third = 0;
+    t.client.on('GET /v1/orgs/third/github/invented', () => {
+      third += 1;
+      return held().answer;
+    });
+    await mine[0]!.give(named('first'));
+    expect(screen.getByTestId('github-owner.loading')).toBeInTheDocument();
+    profile(t, ['third']);
+    await waitFor(() => expect(third).toBe(1));
+    profile(t, both);
+    await waitFor(() => expect(t.client.of('GET /v1/orgs/other/github/invented')).toHaveLength(2));
+    await other[1]!.give(named('other'));
+    expect(names()).toHaveLength(0);
+    await mine[1]!.give(FAILED);
+    expect(await screen.findByRole('heading', { name: 'other' })).toBeInTheDocument();
+    expect(names()).toHaveLength(1);
+  });
+
   it('never brings back an owner the newest answer no longer knows', async () => {
     const { mine } = await reads(2);
     await mine[1]!.give(UNKNOWN);
