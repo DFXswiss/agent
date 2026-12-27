@@ -69,6 +69,11 @@ class Subscriptions:
     usage_queries: list[dict[str, str]] = field(default_factory=list)
     usage_knows_subscription: bool = True
     """False: a hub before SUB-USAGE-SESSIONS, which refuses the query parameter `subscription`."""
+    usage_knows_order: bool = True
+    """False: a hub before SUB-USAGE-ORDER, which refuses the query parameter `order`."""
+    usage_orders: list[Any] = field(default_factory=list)
+    """The `order` of the next answers of that route to a request with `order` (SUB-USAGE-ORDER), one each and without
+    figures; then the figures come."""
     duplicates: set[str] = field(default_factory=set)
     """Record IDs the list marks `duplicate` (HOT-39)."""
     needs: dict[str, Json] = field(default_factory=dict)
@@ -265,6 +270,12 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
         found.usage_queries.append(dict(request.query))
         if "subscription" in request.query and not found.usage_knows_subscription:
             return 400, {"error": "request_invalid"}
+        if "order" in request.query:
+            if not found.usage_knows_order:
+                return 400, {"error": "request_invalid"}
+            if found.usage_orders:
+                nothing: Json = dict.fromkeys(("subscriptions", "people", "people_total"))
+                return 200, {"period": request.query["period"], **nothing, "order": found.usage_orders.pop(0)}
         return 200, found.usage if found.usage is not None else {"period": "five_hour", "subscriptions": []}
 
     def summary(request: Request, body: Any) -> tuple[int, Any]:

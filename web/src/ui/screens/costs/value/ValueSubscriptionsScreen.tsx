@@ -2,7 +2,7 @@
 // 9.3a, route `/o/:org/costs/value/subscriptions`), a full list (C4): every subscription the organization counts in the
 // period, as the hub answers it to an organization admin (`subscriptions`, most cost first) - named by its owner from
 // the organization's member list, as the operator's pool or as a record without an owner in the organization, the ID
-// on request only (no part of it is shown; its tier and creation tell two of one owner apart) - its stored tier, when its record was created, its active days and cost, and why
+// on request only (no part of it is shown; its tier and creation tell two of one owner apart) - its provider, its stored tier, when its record was created, its active days and cost, and why
 // it is counted. The tier of each comes from the stored settings (`GET /v1/orgs/{org}/costs/value/settings`); the
 // admin chooses it, the choice is saved at once (`PUT /v1/orgs/{org}/costs/value/settings`) and the page reads the
 // stored settings and the answer again, so every figure stays the hub's. The hub sends the subscriptions to an admin
@@ -14,6 +14,7 @@ import { useParams } from 'react-router-dom';
 import { exactTime } from '../../../../core/calm/time';
 import { saveValueSettings, type Tier, TIERS, type ValueSubscription } from '../../../../core/costs/value';
 import { requestErrorCode } from '../../../../core/requests/client';
+import { providerName } from '../../../../core/subscriptions/subscriptions';
 import { FullListPage } from '../../../calm/FullListPage';
 import { NameWithId } from '../../../calm/NameWithId';
 import { useI18n } from '../../../i18n';
@@ -41,7 +42,7 @@ const EditingContext = createContext<Editing | null>(null);
 /** The value of the select for "no tier". */
 const NONE = '';
 
-/** One subscription: its name, the stored tier (a select; it waits while the stored settings are read), the record's
+/** One subscription: its name, its provider, the stored tier (a select; it waits while the stored settings are read), the record's
  *  creation, the active days, the cost and why it is counted. */
 function SubscriptionRow({ item }: RowProps<ValueSubscription>) {
   const { t, locale } = useI18n();
@@ -54,6 +55,9 @@ function SubscriptionRow({ item }: RowProps<ValueSubscription>) {
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1" data-testid="value.subscription.row">
       <NameWithId name={name} id={item.subscriptionId} testId="value.subscription.name" />
+      <span className={QUIET} data-testid="value.subscription.provider">
+        {item.provider === null ? t('value.subscription.provider.unknown') : providerName(item.provider)}
+      </span>
       <label className="flex min-h-11 items-center gap-2 text-sm">
         <span className={QUIET}>{t('value.col.tier')}</span>
         <select
@@ -132,7 +136,7 @@ export function ValueSubscriptionsScreen() {
         getKey={(row) => row.subscriptionId}
         Row={SubscriptionRow}
         rowAttributes={(row) => ({ 'data-subscription': row.subscriptionId, 'data-pool': String(row.pool) })}
-        text={label}
+        text={(row) => `${label(row)} ${providerName(row.provider ?? '')}`}
         searchLabel={t('value.subscriptions.search')}
         localSearch
         ready={answer !== null}
