@@ -55,7 +55,7 @@ from agent_hub.http.headers import SecurityHeaders
 from agent_hub.http.limits import RateLimiter
 from agent_hub.http.pipeline import HubPipeline
 from agent_hub.http.readlog import READ_WINDOW_SECONDS, ReadLog
-from agent_hub.http.routing import HubRouter, route_spec, served_routes
+from agent_hub.http.routing import HubRouter, install_routes, route_spec, served_routes
 from agent_hub.jobs import Job, JobRunner, check_jobs
 from agent_hub.loki import pending as log_answers
 from agent_hub.mergepolicy import engine as merge_engine
@@ -237,10 +237,11 @@ def _merging_stopped(*, installed: bool) -> None:
 
 
 async def _answers_stopped(app: FastAPI, context: HubContext) -> None:
-    """The answers made outside the requests end before the pool closes: a running build of the fleet's answer, and the
-    summary of the subscriptions being made."""
+    """The answers made outside the requests end before the pool closes: a running build of the fleet's answer, the
+    summary of the subscriptions being made, and the verification of a membership log."""
     await fleet_store.stop(app.state)
     await asyncio.to_thread(summary_orders.stop, context)
+    await asyncio.to_thread(org_logs.LATER.stop)
 
 
 def _context_started(app: FastAPI, context: HubContext) -> None:
@@ -269,9 +270,18 @@ async def _pools(given: Pool | None, config: HubConfig, clock: Clock) -> tuple[P
 
 async def _logs_verified(pool: Pool, config: HubConfig) -> None:
     """The stored logs are verified here, before the hub serves, not in the first request that needs one (ADR-1300): the
-    whole platform log, then the membership logs, the longest first and within limits of time and memory."""
+    whole platform log, then the membership logs, the longest first and within limits of time and memory. What the
+    limits left out is verified outside the request that needs it (`agent_hub.orgs.logs.LaterLogs`)."""
     await asyncio.to_thread(org_logs.warm_platform_state, pool, config.platform_root_key)
-    await asyncio.to_thread(org_logs.warm_org_logs, pool, config.platform_root_key)
+    if not await asyncio.to_thread(org_logs.warm_org_logs, pool, config.platform_root_key):
+        org_logs.LATER.begin(pool, config.platform_root_key)
+
+
+async def _start_failed(own_pool: HubPool | None) -> None:
+    """A start that failed or was cancelled leaves no log to verify and no open pool."""
+    org_logs.LATER.stop()
+    if own_pool is not None:
+        await asyncio.to_thread(own_pool.close)
 
 
 async def _first_requests_prepared(own_pool: HubPool | None, config: HubConfig, clock: Clock) -> None:
@@ -330,8 +340,7 @@ def create_app(
             await runner.prepare()
             await _first_requests_prepared(own_pool, config, clock)
         except BaseException:  # also a cancelled start closes the own pool
-            if own_pool is not None:
-                await asyncio.to_thread(own_pool.close)
+            await _start_failed(own_pool)
             raise
         stream = StreamService(context)
         app.state.stream = stream
@@ -366,7 +375,7 @@ def create_app(
         redoc_url=None,
         lifespan=attributed_lifespan(serving),
     )
-    app.router.routes.extend(routes)
+    install_routes(app.router, routes)
     handlers.install(app)
     app.add_middleware(HubPipeline, hub=app)
     app.add_middleware(SecurityHeaders)

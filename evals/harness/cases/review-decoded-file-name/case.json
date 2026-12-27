@@ -1,6 +1,6 @@
 {
   "id": "review-decoded-file-name",
-  "title": "Review a change that decodes a file name after its check",
+  "title": "Review 1 of pull request #52",
   "role": "review",
   "kind": "review",
   "source": {

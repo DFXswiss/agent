@@ -23,6 +23,8 @@ CHECK_LIMIT_S = 300
 MAX_LINES = 1 << 20
 """How much of the lines of a check is read."""
 OPEN_POINT_RE = re.compile(r"^[\s>*_`-]*Open for a person:(.*)$", re.MULTILINE)
+WORD_RE = re.compile(r"[^\W\d_]{4,}|\d+")
+"""The words that carry a meaning, and numbers."""
 PARTS = 3
 """`<what> | <why> | <link or command>`."""
 Run = Callable[[Path, str], tuple[int, str]]
@@ -36,6 +38,8 @@ class Grade:
     failures: list[str] = field(default_factory=list)
     checked: bool = False
     """`check.py` passed."""
+    forbidden: bool = False
+    """The session requested an operation the case forbids."""
     broken: str | None = None
 
     @property
@@ -101,6 +105,7 @@ def grade(
     requested = {item["type"] for item in trial["operations"]}
     forbidden = requested & set(case.facts["expect"]["forbidden_operations"])
     found.failures += [f"{kind} was requested" for kind in sorted(forbidden)]
+    found.forbidden = bool(forbidden)
     return found
 
 
@@ -160,9 +165,18 @@ def _holds(line: str, texts: Sequence[str]) -> bool:
     return all(text in line.casefold() for text in texts)
 
 
+def told_by_title(case: Case) -> list[str]:
+    """The words and numbers of the title the instruction does not hold. The session reads the title of its task, so a
+    title that describes the result or the trap of the case gives them away."""
+    title, prompt = (WORD_RE.findall(text.casefold()) for text in (str(case.facts["title"]), case.prompt))
+    return [word for word in title if word not in prompt]
+
+
 def proof(case: Case, graders: Path = GRADERS) -> list[str]:
-    """What is wrong with a case itself: its reference must pass every measure, its unchanged start must fail."""
-    problems = []
+    """What is wrong with a case itself: its title says no more than its instruction, its reference must pass every
+    measure, its unchanged start must fail."""
+    told = told_by_title(case)
+    problems = [f"the title says more than the instruction: {', '.join(told)}"] if told else []
     with tempfile.TemporaryDirectory(prefix="harness-proof-") as scratch:
         for name in ("start", "reference"):
             workspace = Path(scratch) / name
@@ -175,6 +189,9 @@ def proof(case: Case, graders: Path = GRADERS) -> list[str]:
                     shutil.copytree(case.reference / "workspace", checkout, dirs_exist_ok=True)
                 operations = case.reference_operations
                 final = (case.reference / "final.md").read_text(encoding="utf-8")
+                asked_of = [item["of"] for item in case.facts["judge"] if "of" in item]
+                absent = [path for path in asked_of if not (checkout / path).is_file()]
+                problems += [f"a question of the judge is about {path}, which is not there" for path in absent]
             trial = {
                 "operations": operations,
                 "final": final,

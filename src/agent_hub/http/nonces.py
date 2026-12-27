@@ -34,7 +34,7 @@ from typing import Any
 import psycopg
 from psycopg_pool import ConnectionPool
 
-from agent_hub.db.pool import transaction
+from agent_hub.db.pool import single, transaction
 
 NONCE_WINDOW_SECONDS = 600
 
@@ -59,13 +59,8 @@ is replaced, as if the purge job had removed it already."""
 def insert_nonce(pool: ConnectionPool[psycopg.Connection[Any]], key_id: str, nonce: str, now: datetime) -> bool:
     """Record a nonce; False when the key ID used it within the window (a replay). One statement in autocommit whose
     commit does not wait for the disk (module docstring); the pooled connection is handed back as it was lent."""
-    with pool.connection() as connection:
-        connection.autocommit = True
-        try:
-            inserted = connection.execute(INSERT, (key_id, nonce, now, _cutoff(now))).fetchone()
-        finally:
-            if not connection.closed:  # a broken connection is closed, and the pool discards it
-                connection.autocommit = False
+    with single(pool) as connection:
+        inserted = connection.execute(INSERT, (key_id, nonce, now, _cutoff(now))).fetchone()
     return inserted is not None
 
 

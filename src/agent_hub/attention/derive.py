@@ -8,7 +8,10 @@ that an open question (rule 3a) comes before the record of every other rule but 
 1a. the task is an open step, a task a session captured with `person.request` (`Inputs.step_of`, ADR-2911) →
    `needs_decision/assigned` (ref: the user it waits for) until it is closed, whatever else happens to it: also one
    for the owner of the asking task, one the person began and one an agent works on or failed at. So it never
-   leaves its person's list before it is done, and its `since` stays the time it was recorded;
+   leaves its person's list before it is done, and its `since` stays the time it was recorded. When the other rules
+   give a record of `BEFORE_ANSWER`, the agent on the step waits for credit, a device or model quota: the record names
+   that reason beside its own (`Attention.need`), so the people who can help are told
+   (`agent_hub.attention.store`, step 4);
 2. task `failed` → by the main session's reason (`FAILED_REASONS`, default `blocked/session_failed`; ref: the session);
 2a. the main session is live (not `stopped`/`failed`) and waits:
    a. it is held by the urgency rule (ADR-1148 section 7: an open row of `hub.urgency_hold`, read only while the
@@ -626,14 +629,15 @@ class Inputs:
 
 @dataclass(frozen=True)
 class Attention:
-    """A derived record: category, reason, the object the next action refers to and, for a quota wait, when the
-    task continues by itself."""
+    """A derived record: category, reason, the object the next action refers to, for a quota wait, when the task
+    continues by itself, and for an open step what the agent on it waits for (rule 1a)."""
 
     category: str
     reason: str
     ref_kind: str | None = None
     ref_id: UUID | None = None
     wait_until: datetime | None = None
+    need: str | None = None
 
 
 def _session(outcome: Outcome, main_id: UUID | None) -> Attention:
@@ -784,10 +788,11 @@ def derive(inputs: Inputs) -> Attention:
     """The attention record of a task (module docstring)."""
     if inputs.task_state == "closed":
         return Attention(DONE, CLOSED)
-    if inputs.step_of is not None:
-        return Attention(*ASSIGNED, "user", inputs.step_of)
     rest = _ended(inputs) or _last_turn(inputs) or _timed(inputs) or _by_state(inputs)
+    needed = rest.category == NEEDS_DECISION and rest.reason in BEFORE_ANSWER
+    if inputs.step_of is not None:
+        return Attention(*ASSIGNED, "user", inputs.step_of, need=rest.reason if needed else None)
     asked = _asked(inputs)
-    if asked is None or (rest.category == NEEDS_DECISION and rest.reason in BEFORE_ANSWER):
+    if asked is None or needed:
         return rest
     return asked

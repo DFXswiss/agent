@@ -15,16 +15,14 @@ The mission text, the repository list and the standing instructions of a user ar
 ### D1: Know the open pull requests and tasks
 
 - Duty: know every open pull request of the user's repository list, the user's own pull requests elsewhere, and every open task of the user's organizations.
-- Needs: `op github.list_pull_requests`, `op github.get_pull_request`, `op github.list_repositories`, `tool pr list`, `tool pr show`, `tool org list`, `tool task list`, `tool task show`
-- Open: `tool mission repositories` ([#2808](https://github.com/DFXswiss/agent/pull/2808))
+- Needs: `op github.list_pull_requests`, `op github.get_pull_request`, `op github.list_repositories`, `tool pr list`, `tool pr show`, `tool org list`, `tool task list`, `tool task show`, `tool mission show`, `tool mission repositories add`, `tool mission repositories remove`
 - Before: everything but the stored list of repositories.
 - Closed by: the mission record.
 
 ### D2: Work in passes and wake on events
 
 - Duty: start a pass without a prompt of the user, and at once when a watched task goes idle, asks, fails or stops.
-- Needs: `tool task overview`, `tool mission watch add`, `tool mission watch remove`, `tool mission watch list`
-- Open: `tool mission passes` ([#2996](https://github.com/DFXswiss/agent/pull/2996))
+- Needs: `tool task overview`, `tool mission watch add`, `tool mission watch remove`, `tool mission watch list`, `tool mission passes show`
 - Before: woken only by a prompt of the user or a notice of a monitor.
 - Closed by: passes and wakes the hub runs; no prompt reaches the session before its tool is restored ([#2811](https://github.com/DFXswiss/agent/pull/2811)).
 
@@ -103,8 +101,7 @@ The mission text, the repository list and the standing instructions of a user ar
 ### D13: State across passes, sessions and VM moves
 
 - Duty: keep the watched tasks, nudges, open questions, a handover and the user's standing instructions.
-- Needs: none
-- Open: `tool mission show`, `tool mission set`, `tool mission instructions` ([#2808](https://github.com/DFXswiss/agent/pull/2808))
+- Needs: `tool mission show`, `tool mission set`, `tool mission instructions add`
 - Before: nothing but the chat.
 - Closed by: the mission record, sealed like the user's other content and shared by both orchestrators.
 

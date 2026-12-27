@@ -798,12 +798,13 @@ def reviewed_of(connection: Connection, pull: Any, kept: dict[str, Any] | None) 
     while the newest record of either run names a merge blocker or no result: then the review is the full one. A
     Review 2 record counts only as one of the model the approval policy asks for (`carry.record_counts`, ADR-1882);
     one that does not count is no earlier Review 2, so Review 2 is the full one. A head counts only while the base is
-    proved unchanged and not rewritten since it came, and is named with its base commit (`basehold.held`).
+    proved unchanged and not rewritten since it came, and is named with its base commit and the proved tip of the base
+    (`basehold.held`).
 
     GitHub's review decision is empty also where the repository asks for no review, so a person's change request is
     read from `kept` as well, the usable facts of the present head: only `changes_requested` false proves that nobody
-    requests changes. The second value says that an earlier head would be named but for facts that are not there yet
-    (`machine.Facts.reviewed_unread`)."""
+    requests changes. The second value says that an earlier head would be named but for facts that are not there yet, or
+    for the tip of the base alone, whose two heads the hub keeps differ (`machine.Facts.reviewed_unread`)."""
     from agent_hub.agents import review2_fallback  # noqa: PLC0415 - as `review2_fallback_of`
     from agent_hub.merging import is_release  # noqa: PLC0415 - as `carry`
 
@@ -826,10 +827,10 @@ def reviewed_of(connection: Connection, pull: Any, kept: dict[str, Any] | None) 
     }
     heads = {reviewed[0] for reviewed in found.values()}
     same = basehold.held(connection, pull[10], int(pull[2]), heads, head=str(pull[4]), base=str(pull[23]))
-    named = {run: (head, record, same[head]) for run, (head, record) in found.items() if head in same}
-    if kept is None:
-        return none, bool(named)
-    return (named.get(1), named.get(2)), False
+    if kept is None or any(tip is None for _started, tip in same.values()):
+        return none, bool(same)
+    named = {run: (head, record, *same[head]) for run, (head, record) in found.items() if head in same}
+    return cast(Named, (named.get(1), named.get(2))), False
 
 
 def _facts_of(

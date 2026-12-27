@@ -11,6 +11,7 @@ import re
 import threading
 import time
 from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import Any, cast
@@ -522,8 +523,8 @@ def _reviewed_and_closed(ops: Ops, task: str, session: str, repo: str, now: date
     assert [step for actor, step in steps if actor == "device"] == ["review_1", "review_2", "closing"]  # delivered
 
 
-@pytest.fixture
-def comments_decide(ops: Ops) -> Iterator[None]:
+@contextmanager
+def _comments(ops: Ops) -> Iterator[None]:
     """The hub of the test with the switch `records_decide` off: the review comments decide, as before the one
     activation (docs/platform/pull-request-records.md); the test hub's own state is on."""
     state = ops.hub.app.state
@@ -531,8 +532,17 @@ def comments_decide(ops: Ops) -> Iterator[None]:
     every = original.config.features
     switches = features.Switches(every.environment, every.on - {features.RECORDS_DECIDE})
     state.hub = dataclasses.replace(original, config=dataclasses.replace(original.config, features=switches))
-    yield
-    state.hub = original
+    try:
+        yield
+    finally:
+        state.hub = original
+
+
+@pytest.fixture
+def comments_decide(ops: Ops) -> Iterator[None]:
+    """The whole test with the switch `records_decide` off (`_comments`)."""
+    with _comments(ops):
+        yield
 
 
 def _first_job(ops: Ops) -> tuple[str, str, str, datetime, dict[str, Any]]:
@@ -577,6 +587,41 @@ def test_with_records_on_the_jobs_ask_for_the_review_record(ops: Ops) -> None:
     _post(ops, job["id"], session)
     _turn(ops, session)
     _reviewed_and_closed(ops, task, session, repo, now)
+
+
+@pytest.mark.parametrize("given", [False, True], ids=["not delivered", "offered again"])
+@pytest.mark.parametrize("run", [1, 2])
+def test_a_review_job_from_before_the_records_decide_is_never_handed_again(ops: Ops, run: int, given: bool) -> None:
+    """Review 2 of #3194: a job ordered while the review comments decided is not listed any more once the records
+    decide, also before the next pass, and is not offered again after its session ended. The next pass orders from the
+    records: Review 1, since the head has no record of it, although a comment had allowed Review 2."""
+    with _comments(ops):
+        task, session, repo, now, job = _first_job(ops)
+        if run == 2:
+            _post(ops, job["id"], session)
+            _turn(ops, session)
+            _review(ops, repo, 1, "no_defect", comment=501, at=now)
+            assert _sweep(ops, now + timedelta(minutes=5)) == 1
+            [job] = _jobs(ops)
+        if given:
+            _post(ops, job["id"], session)
+    kept = cast(machine.Order, _state(ops, task).order)
+    assert (str(kept.id), kept.kind, kept.records) == (job["id"], f"review_{run}", False)
+    assert _jobs(ops) == []
+    later = now + timedelta(minutes=6)
+    if given:
+        _ended(ops, session, "stopped", later)
+        later += openpulls.GUARD_AFTER + timedelta(seconds=1)
+    _sweep(ops, later)
+    order = cast(machine.Order, _state(ops, task).order)
+    assert order.id != kept.id
+    assert (order.kind, order.records, order.reoffered, order.delivered_at) == ("review_1", True, 0, None)
+    if given:
+        assert str(order.woken) == _main_sessions(ops, task)[1][0]  # a new session is started for the new job
+        return
+    [listed] = _jobs(ops)
+    assert listed["id"] == str(order.id)
+    assert texts.RECORD_PART.format(run=1) in listed["text"]
 
 
 def test_a_review_run_whose_subagent_ended_without_a_result_is_ordered_again(ops: Ops) -> None:
