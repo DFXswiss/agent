@@ -3122,7 +3122,7 @@ describe('platform overview: device monitoring judges the physical host only (08
     mem_state: alarms.length > 0 ? 'full' : 'ok',
     mem_alarms: alarms,
   });
-  /** The five base counters of a capacity. */
+  /** The three base counters of a capacity. */
   const CAPACITY_BASE = {
     vm_memory_budget_mib: 28_672,
     vm_memory_used_mib: 12_288,

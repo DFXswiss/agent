@@ -22,7 +22,7 @@ constants (`agent_runner.vm.diskfit`).
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from enum import Enum
 from typing import Any, Final
@@ -194,6 +194,11 @@ class Reserved:
     def memory_mib(self) -> int:
         """The RAM of every promise."""
         return self.work_memory_mib + self.unbooked_memory_mib + self.booked_memory_mib
+
+    def without_pending(self, wg_id: str) -> Reserved:
+        """The promises beside the session VM the waiting sessions of the workgroup `wg_id` reserve, for the question
+        whether that VM fits: `container_mib` and `memory_mib` are then those of every other promise."""
+        return replace(self, pending=tuple(item for item in self.pending if item[0] != wg_id))
 
 
 NONE = Reserved()

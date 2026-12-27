@@ -178,7 +178,7 @@ describe('the values of the host', () => {
 });
 
 const EMPTY = { devices: [], vms: [], orgs: [], summary: { devices: 0, online: 0, vms: 0, memory_alarms: 0 } };
-/** The five base counters of a capacity, without any optional figure. */
+/** The three base counters of a capacity, without any optional figure. */
 const CAPACITY = { vm_memory_budget_mib: 1, vm_memory_used_mib: 0, pool_ready: 1 };
 
 describe('the figures of the page', () => {

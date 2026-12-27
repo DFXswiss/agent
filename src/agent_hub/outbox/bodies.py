@@ -982,7 +982,7 @@ class MetricSample(Strict):
     uptime_seconds: Count | None
     reachable: bool
     state: StateText
-    free_vm_slots: Int4Count | None = None
+    free_vm_slots: Count | None = None
     """An older runner's count of VM slots: checked and dropped, so its queued samples are never refused
     (contracts/changes/VM-SLOTS.md)."""
     free_mem_bytes: Count | None

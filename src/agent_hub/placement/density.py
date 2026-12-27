@@ -38,7 +38,8 @@ counts no open sessions against it.
    a running VM with room is taken before a cold start. A VM under real pressure or full of heavy work (`pressure`,
    `full`, `heavy`, `unmeasured`) is withheld while the device can start a VM without stopping another one (`new_vm`,
    `can_start_vm`: its free RAM, CPU and disk hold one more VM of this package, by the judgement of the scheduler's
-   `Candidate`, or a pool VM is ready), so a stopped or new VM is started earlier; else it follows the others. The
+   `Candidate`, or a pool VM is ready), so a stopped or new VM is started earlier; else it follows the others. The VM
+   the hub reserved for the workgroup's own waiting sessions is the one asked about, so it takes no room from it. The
    runner takes a withheld VM, in this order and through its room check, when no stopped or new VM can be had, and stops
    no VM of another workgroup for its room while one is there - so the target never refuses a session and never evicts
    one. Within each group the VM with the most room above its reserve comes first.
@@ -47,7 +48,7 @@ counts no open sessions against it.
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -291,12 +292,16 @@ def section(
     """`session_vm_order` of the device state (module docstring): by workgroup, only for workgroups with running VMs of
     a package with a target on the device; empty without one. The device's room (`room`: two statements more,
     three while the switch `central_images` is on) is read only while a VM is under real pressure and no pool VM is
-    ready: nothing else depends on it."""
+    ready: nothing else depends on it. It is judged per workgroup without the VM its own waiting sessions reserve
+    (`Reserved.without_pending`): that is the VM they would start."""
     vms = facts(connection, device_id, now)
-    held = [(vm.cpus, vm.memory_mib) for vm in vms if crowded(vm) not in (None, *MILD)]
+    held = [vm for vm in vms if crowded(vm) not in (None, *MILD)]
+    starts = {vm.wg_id for vm in held}
     stored = Capacity.of(capacity)
-    new_vm = bool(held) and (
-        stored.pool_ready > 0
-        or can_start_vm(room(connection, device_id, now, stored, vm_class=vm_class, package=max(held)))
-    )
-    return decide(vms, new_vm=new_vm)
+    if held and stored.pool_ready == 0:
+        package = max((vm.cpus, vm.memory_mib) for vm in held)
+        device = room(connection, device_id, now, stored, vm_class=vm_class, package=package)
+        starts = {wg for wg in starts if can_start_vm(replace(device, reserved=device.reserved.without_pending(wg)))}
+    decided = decide((vm for vm in vms if vm.wg_id in starts), new_vm=True)
+    decided |= decide((vm for vm in vms if vm.wg_id not in starts), new_vm=False)
+    return dict(sorted(decided.items()))

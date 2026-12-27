@@ -15,6 +15,8 @@ from orchestrator.services import Cluster
 from perf import samples
 from test_routes import StubNode, call, ctx  # noqa: F401 - the fixture is used by name
 
+from agent_runner.vm.capacity import vm_footprint_mib
+
 SESSION_A = "01a200ce-0451-7080-a832-e27880063cf8"
 
 HUB_LOG = """INFO:     Started server process [24026]
@@ -179,6 +181,7 @@ def test_route_load(ctx: Context) -> None:  # noqa: F811
         "running_memory_mib": 16384,
         "budget_mib": 512 * 1024 - 32768,
         "vm_memory_mib": 8192,
+        "vm_footprint_mib": vm_footprint_mib(8192),
     }
     ctx.runner_node = LogNode({}, {("limactl", "list", "--json"): {"rc": 0, "stdout": listed, "stderr": ""}})
     status, answer = call(ctx, "GET", "/perf/load")

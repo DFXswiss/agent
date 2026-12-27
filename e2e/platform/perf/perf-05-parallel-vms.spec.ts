@@ -150,8 +150,9 @@ test('@PERF-05 @needs-vm 30 workgroups start one session each at once: all work,
     vms.running_memory_mib + (PARALLEL - POOL) * vms.vm_memory_mib,
     'running VM memory plus the burst within the VM memory budget',
   ).toBeLessThanOrEqual(vms.budget_mib);
+  // The free RAM counts what the warm pool VM gives back (05-runner.md section 3.4), so it must hold all of them.
   expect((await capacity()).memory_free_mib, 'free RAM for the burst').toBeGreaterThanOrEqual(
-    (PARALLEL - POOL) * vms.vm_memory_mib,
+    PARALLEL * vms.vm_footprint_mib,
   );
 
   // B-20 baseline: membership appends and hub health on the idle org.

@@ -365,7 +365,7 @@ test('@PERF-06 @needs-vm the capacity of one device: sessions per VM and VMs per
     const { free, budget } = capacity!;
     const { vms: onDevice } = await load(orchestrator, `before ${add} more VMs`);
     expect(onDevice, 'Lima on the runner device').not.toBeNull();
-    const needed = add * onDevice!.vm_memory_mib;
+    const needed = add * onDevice!.vm_footprint_mib;
     if (free! < needed) {
       stopB = `RAM: ${free} MiB free of ${budget} MiB, ${needed} MiB for ${add} more VMs`;
       break;

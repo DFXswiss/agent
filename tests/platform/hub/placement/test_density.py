@@ -14,6 +14,7 @@ import pytest
 from agent_hub.outbox.handlers_metrics import LATEST_VALUES
 from agent_hub.placement import density
 from agent_hub.placement.density import VmFacts
+from agent_hub.scheduler import diskroom
 from agent_hub.scheduler.core import Candidate, Capacity, Load
 from agent_hub.scheduler.diskroom import NONE, Reserved
 from tests.platform.hub.device.support import Fleet
@@ -319,6 +320,39 @@ def test_the_device_state_names_the_hubs_order_from_stored_vms_sessions_and_samp
         assert state(fleet, desk.scene.device)["session_vm_order"][desk.wg] == last, figures
     report(desk, **NO_RAM, pool_ready=1)
     assert state(fleet, desk.scene.device)["session_vm_order"][desk.wg] == withheld
+
+
+def test_the_vm_reserved_for_the_waiting_session_itself_takes_no_room_from_it(world: World, fleet: Fleet) -> None:
+    """RAM for exactly one more VM (12000 MiB) while a session of the workgroup waits for that VM: a VM under real
+    pressure stays withheld, so the session starts the VM that fits. The VM another workgroup's session waits for takes
+    the room."""
+    desk = org_desk(world)
+    task, main = desk.started()
+    add_vm(desk, "vm-0000000a")
+    occupy(desk, task, main, "vm-0000000a", 3, mib=300)
+    desk.execute("UPDATE hub.session SET vm_id = 'vm-0000000a' WHERE id = %s", main)
+    sample(desk, "vm", "vm-0000000a", guest_mem_available_bytes=5000 * MIB, mem_psi_some_avg60=0.5)
+    withheld, last = {"order": [], "withheld": ["vm-0000000a"]}, {"order": ["vm-0000000a"], "withheld": []}
+    one = {"memory_free_mib": 12000, "memory_measured_free_mib": 12000}
+    report(desk, **one)
+    # the VM of the desk was given its workgroup just now: the reservation of a new VM is not the question here
+    desk.execute("UPDATE hub.vm SET created_at = created_at - interval '1 hour' WHERE id = 'vm-0000000a'")
+    assert state(fleet, desk.scene.device)["session_vm_order"] == {desk.wg: withheld}
+    occupy(desk, task, main, "vm-0000000a", 1, mib=10)
+    desk.execute(
+        "UPDATE hub.session SET vm_id = NULL, state = 'requested', placed_at = %s"
+        " WHERE id = (SELECT id FROM hub.session WHERE parent_session_id = %s ORDER BY id DESC LIMIT 1)",
+        desk.hub.clock(), main,
+    )  # fmt: skip
+    with desk.hub.pool.connection() as connection:
+        reserved = diskroom.reservations(connection, [desk.scene.device.id], desk.hub.clock())[desk.scene.device.id]
+    assert [wg for wg, _, _ in reserved.pending] == [desk.wg]
+    assert not density.can_start_vm(device(reserved=reserved, **one))
+    assert density.can_start_vm(device(reserved=reserved.without_pending(desk.wg), **one))
+    assert not density.can_start_vm(device(reserved=reserved.without_pending(new_id()), **one))
+    assert state(fleet, desk.scene.device)["session_vm_order"] == {desk.wg: withheld}
+    report(desk, **NO_RAM)
+    assert state(fleet, desk.scene.device)["session_vm_order"] == {desk.wg: last}
 
 
 def test_the_statement_sums_each_task_and_counts_heavy_sessions_from_stored_samples(world: World, fleet: Fleet) -> None:

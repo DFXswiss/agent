@@ -42,10 +42,14 @@ The guard for mixed versions: a runner of this change announces the feature `log
 `POST /v1/platform/log` refuses a new `device_certify` with three counters (`409 peer_outdated`, `detail.devices`) while an active device, of the platform or of an organization, has not announced it.
 An older runner would stop at the entry and miss every later decertification.
 The former form is appended as before, and entries already stored are never judged again.
+The guard judges the devices that are active at the append, as every guard of the platform log does (`log.policy`, ADR-079).
+A runner from before this change that is set up after such an entry verifies no platform log: it stops at that entry and stays without work until it is updated.
+No entry of the new form exists before step 2, and step 2 names what must hold first.
 
 Step 2, in later changes:
 
-- Once every active device announces `log.capacity`, a runner writes the new form and `UNKNOWN_SLOTS` goes; the verifiers keep reading the former form.
+- Once every active device announces `log.capacity` and the setup of a new device installs a runner that announces it, a runner writes the new form and `UNKNOWN_SLOTS` goes; the verifiers keep reading the former form.
+  An inactive device from before this change is updated before it is activated again.
   The raise `runner_raises/PR-3088.json` of this change gives such a runner a version of its own, so the device list shows it; the minimum of the hub stays.
 - Once no runner before this change is connected, the four counters leave the hub's accepted set and `free_vm_slots` leaves `outbox/objects.json`; the two fixtures above move to the invalid ones.
 - The columns `free_vm_slots` of `hub.metric_sample` and `free_vm_slots_avg` and `free_vm_slots_max` of `hub.metric_rollup`, with those of their archives, are neither written nor read any more.
