@@ -28,6 +28,7 @@ from tests.platform.hub.merging.support import (
     requests_path,
 )
 from tests.platform.hub.orgs.support import World
+from tests.platform.hub.seeding import seeding
 
 GRANT = (
     "INSERT INTO hub.merge_grant (id, org_id, wg_id, person_id, repo, base, release, set_by, set_at, revoked_by,"
@@ -197,14 +198,15 @@ def test_the_live_request_of_one_pull_request_passes_no_other_one(checkpoints: C
     one pull request read only its own row. Red on the old state: they passed every live request of the workgroup."""
     _seed(checkpoints, 1, 0)
     desk, admin, at = checkpoints.outbox.desk, checkpoints.scene.admin.id, checkpoints.outbox.hub.clock()
-    desk.execute(
-        "INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, actor_id, origin,"
-        " grant_id, policy_version, idempotency_key, state, created_at, updated_at)"
-        " SELECT gen_random_uuid(), %s, %s, 'dfxswiss/api', n, 'develop', repeat('a', 40), 'user', %s, 'api', %s, 'v1',"
-        " 'many-key-' || n, 'queued', %s::timestamptz - n * interval '1 millisecond', %s FROM "
-        "generate_series(1, 3000) n",
-        desk.org, desk.wg, admin, uuid7(), at, at,
-    )  # fmt: skip
+    with seeding(checkpoints.outbox.hub.pool) as connection:  # the test's own bulk rows, off the hub's timed pool
+        connection.execute(
+            "INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, actor_id,"
+            " origin, grant_id, policy_version, idempotency_key, state, created_at, updated_at)"
+            " SELECT gen_random_uuid(), %s, %s, 'dfxswiss/api', n, 'develop', repeat('a', 40), 'user', %s, 'api', %s,"
+            " 'v1', 'many-key-' || n, 'queued', %s::timestamptz - n * interval '1 millisecond', %s"
+            " FROM generate_series(1, 3000) n",
+            (desk.org, desk.wg, admin, uuid7(), at, at),
+        )
     only = requests.only_pull("DFXswiss/agent", 1)
     first = pages.asked(None, "10", "live", requests.STATES, only=only)
     assert first is not None
