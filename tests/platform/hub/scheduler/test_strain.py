@@ -85,7 +85,7 @@ def studio(free: int = 10, **changes: Any) -> Capacity:
 
 
 def device(device_id: str, capacity: Capacity, score: int, *, vm: bool = False, **fields: Any) -> Candidate:
-    """An online, paid candidate with the keys, a fresh score and, with `vm`, a running VM of the workgroup."""
+    """An online, paid candidate with the keys, a fresh score and, with `vm`, a running, full VM of the workgroup."""
     vms = (Vm(f"vm-{device_id[-8:]}", RUNNING, 3),) if vm else ()
     load = Load(score=score, measured_at=NOW - timedelta(seconds=5))
     return Candidate(device_id=device_id, online=True, capacity=capacity, vms=vms, load=load, **fields)
@@ -147,10 +147,11 @@ def test_a_runner_before_capacity_state_is_strained_by_its_memory_figure() -> No
 
 
 def test_the_overloaded_small_device_takes_no_new_session_while_the_large_ones_have_room() -> None:
-    """The finding: the small device has the lowest score and the workgroup's running VM, the large ones have room.
-    The session goes to the least loaded large device, and the log names why the small one was passed over."""
+    """The finding: the small device has the lowest score and the workgroup's running VM, which is full;
+    the large ones have room. The session goes to the least loaded large device, and the log names why the small one was
+    passed over."""
     small = device(MINI, mini(), 20, vm=True)
-    assert small.fit().level == 1  # without the strain it would take the session: lowest score, running VM
+    assert small.fit().level > 0  # without the strain it would take the session: lowest score
     decision = placed(small, device(STUDIO, studio(free=10), 45), device(ULTRA, studio(free=43), 30))
     assert decision.device_id == ULTRA
     assert decision.detail == (

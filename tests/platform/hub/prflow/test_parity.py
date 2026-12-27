@@ -4,9 +4,11 @@
 Every scenario seeds the rows the planner, the reader, the mirror, the coordinator and the executor write, runs the job
 `prflow.parity` and reads its result from the audit as a session of the default workgroup reads it. Covered: an
 agreement of every judged kind, every entry of the catalogue of explained differences, an unexplained difference in both
-directions, an intent whose own write ended without being carried out, every reason a case is not judged, every state of
-the mirror that gives no runs, a day without data, a pull request that does not read whole, an error that leaves the day
-due, more rows than one page, the days a pass goes back, a result recorded once, and the switch.
+directions, an intent whose own write ended without being carried out, a fact that comes too early, belongs to another
+departure, open cycle or pull request or is only a part of what an intent asks for, every reason a case is not judged,
+every state of the mirror that gives no runs, a day without data, a pull request that does not read whole, an error that
+leaves the day due - the first one of a repository as well -, more rows than one page, the days a pass goes back, a
+result recorded once, and the switch.
 """
 
 from __future__ import annotations
@@ -38,7 +40,9 @@ AGENT = "dfxswiss/agent"
 """The repository whose retries are a person's (`light.manual_retry`), which the merge queue knows as well."""
 A, B, C = "a" * 40, "b" * 40, "c" * 40
 FLOW = ".github/workflows/ci.yml"
-AGENT_FLOW = ".github/workflows/platform-static.yml"
+AGENT_FLOWS = (".github/workflows/platform-pr-check.yml", ".github/workflows/platform-static.yml")
+BACKEND = "dfxswiss/backend"
+"""The repository whose light checks the platform runs itself (`light.PLATFORM`)."""
 DAY = date(2026, 11, 20)
 AT = datetime.fromisoformat("2026-11-20T10:00:00.000+00:00")
 """A time of the compared day; the clock of the tests stands at noon of the next one."""
@@ -53,7 +57,7 @@ class Scene:
     """One pull request (number 7, head `A` since long before the day) and what the hub kept of it."""
 
     def __init__(self, database: HubDatabase, owner: Any, writer: Any, name: str) -> None:
-        self.owner, self.writer, self.name = owner, writer, name
+        self.database, self.owner, self.writer, self.name = database, owner, writer, name
         self.org, self.wg, self.task, self.repo = (UUID(str(uuid7())) for _ in range(4))
         self.login = name.split("/", maxsplit=1)[0]
         with database.admin(autocommit=False) as admin, admin.transaction():
@@ -139,6 +143,32 @@ class Scene:
             (uuid7(), self.org, self.repo, int(at.timestamp()) + run, run, head, at, at),
         )
 
+    def carried(self, run: int, at: datetime, head: str = A) -> None:
+        """A review of another head whose record the hub carried over to `head` (ADR-2930), as `carry_record` and
+        `decide_review` write it."""
+        first, copy = uuid7(), uuid7()
+        with self.database.admin(autocommit=False) as admin, admin.transaction():
+            admin.execute("SET LOCAL session_replication_role = replica")
+            admin.execute(
+                "INSERT INTO hub.pull_record (id, org_id, wg_id, repo_id, number, kind, head_sha, session_id, task_id,"
+                " at, run, passes, models, blockers, todos, hints) VALUES (%s, %s, %s, %s, 7, 'review', %s, %s, %s, %s,"
+                " %s, 1, ARRAY['model-a'], 0, 0, 0)",
+                (first, self.org, self.wg, self.repo, C, uuid7(), self.task, at - timedelta(hours=1), run),
+            )
+            admin.execute(
+                "INSERT INTO hub.pull_record (id, org_id, wg_id, repo_id, number, kind, head_sha, session_id, task_id,"
+                " at, run, passes, models, blockers, todos, hints, carried_from, carried_head, carried_proof)"
+                " SELECT %s, org_id, wg_id, repo_id, number, 'carried_review', %s, session_id, task_id, %s, run,"
+                " passes, models, 0, 0, 0, id, head_sha, 'patch' FROM hub.pull_record WHERE id = %s",
+                (copy, head, at, first),
+            )
+            admin.execute(
+                "INSERT INTO hub.core_review (id, org_id, repo_id, number, record_id, run, head_sha, result, defects,"
+                " model_read, author, at, read_at) VALUES (%s, %s, %s, 7, %s, %s, %s, 'no_defect', 0, true, 'dev-one',"
+                " %s, %s)",
+                (uuid7(), self.org, self.repo, copy, run, head, at, at),
+            )
+
     def linked(self) -> None:
         self.owner.execute(
             "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, operation_id, role, source, at)"
@@ -147,11 +177,11 @@ class Scene:
         )
         self.owner.execute("UPDATE hub.core_pull SET responsible_task = %s", (self.task,))
 
-    def job(self, kind: str | None, at: datetime, head: str = A) -> None:
+    def job(self, kind: str | None, at: datetime, head: str = A, **more: int) -> None:
         """A row of the coordinator of the pull request's task, with a job of a head or of its step alone."""
         if self.owner.execute("SELECT 1 FROM hub.core_pull_task").fetchone() is None:
             self.linked()
-        job: dict[str, str] = {} if kind is None else {"job": kind, "head": head}
+        job: dict[str, str | int] = {} if kind is None else {"job": kind, "head": head, **more}
         append_audit(
             self.writer,
             AuditRow(
@@ -168,12 +198,27 @@ class Scene:
             ),
         )
 
-    def fix(self, at: datetime, head: str = A) -> None:
+    def fix(self, at: datetime, state: str = "ordered", *, other: bool = False) -> None:
+        """What auto-fix kept of a conflict of the head (`autofix.store`): an order with its instruction, or one it
+        could not give (`blocked`); of an `other` pull request of the task."""
         self.linked()
+        blocked = state == "blocked"
         self.owner.execute(
-            "INSERT INTO hub.pr_fix (id, pull_id, org_id, task_id, head_sha, base_sha, base_ref, state, ordered_at)"
-            " VALUES (%s, %s, %s, %s, %s, %s, 'develop', 'ordered', %s)",
-            (uuid7(), uuid7(), self.org, self.task, head, C, at),
+            "INSERT INTO hub.pr_fix (id, pull_id, org_id, task_id, head_sha, base_sha, base_ref, state, reason, text,"
+            " ordered_at) SELECT %s, CASE WHEN %s THEN gen_random_uuid() ELSE p.id END, %s, %s, %s, %s, 'develop', %s,"
+            " %s, %s, %s FROM hub.core_pull p",
+            (
+                uuid7(),
+                other,
+                self.org,
+                self.task,
+                A,
+                C,
+                state,
+                "identity" if blocked else None,
+                None if blocked else "Invented instruction.",
+                at,
+            ),
         )
 
     def run(
@@ -187,27 +232,30 @@ class Scene:
         attempt: int = 1,
         event: str = "workflow_dispatch",
         numbers: str = "{}",
+        files: tuple[str, ...] | None = None,
     ) -> None:
-        self.owner.execute(
-            "INSERT INTO hub.gh_workflow_run (id, repository_id, head_sha, attempt, workflow_file, check_suite_id,"
-            " status, conclusion, linked_numbers, created_at, event, owner, fact_digest, seq, as_of, written_at,"
-            " source) VALUES (%s, 70, %s, %s, %s, 1, %s, %s, %s, %s, %s, %s, %s, 1, %s, %s, 'delivery')",
-            (
-                ident,
-                head,
-                attempt,
-                AGENT_FLOW if self.name == AGENT else FLOW,
-                "in_progress" if conclusion is None else "completed",
-                conclusion,
-                numbers,
-                created,
-                event,
-                self.login,
-                b"\x00" * 32,
-                ended,
-                ended,
-            ),
-        )
+        """A run of each light workflow of the repository, or of `files` alone."""
+        for file in files or (AGENT_FLOWS if self.name == AGENT else (FLOW,)):
+            self.owner.execute(
+                "INSERT INTO hub.gh_workflow_run (id, repository_id, head_sha, attempt, workflow_file, check_suite_id,"
+                " status, conclusion, linked_numbers, created_at, event, owner, fact_digest, seq, as_of, written_at,"
+                " source) VALUES (%s, 70, %s, %s, %s, 1, %s, %s, %s, %s, %s, %s, %s, 1, %s, %s, 'delivery')",
+                (
+                    10 * ident + len(file) % 10,
+                    head,
+                    attempt,
+                    file,
+                    "in_progress" if conclusion is None else "completed",
+                    conclusion,
+                    numbers,
+                    created,
+                    event,
+                    self.login,
+                    b"\x00" * 32,
+                    ended,
+                    ended,
+                ),
+            )
 
     def mirrored(
         self, action: str | None = None, at: datetime = AT, login: str = "dev-one", merged_by: str | None = None
@@ -222,12 +270,18 @@ class Scene:
             (self.login, A, C, merged_by, b"\x00" * 32, b"\x00" * 32),
         )
         if action is not None:
-            self.owner.execute(
-                "INSERT INTO hub.gh_pull_event (id, pull_id, owner, repository_id, number, action, at, actor_id,"
-                " actor_login, seq, written_at, source) VALUES (%s, 1, %s, 70, 7, %s, %s, 1, %s, 1, now(),"
-                " 'delivery')",
-                (uuid7(), self.login, action, at, login),
-            )
+            self.event(action, at, login)
+
+    def event(self, action: str, at: datetime, login: str) -> None:
+        self.owner.execute(
+            "INSERT INTO hub.gh_pull_event (id, pull_id, owner, repository_id, number, action, at, actor_id,"
+            " actor_login, seq, written_at, source) VALUES (%s, 1, %s, 70, 7, %s, %s, 1, %s, 1, now(), 'delivery')",
+            (uuid7(), self.login, action, at, login),
+        )
+
+    def unmirrored(self) -> None:
+        """The mirror does not know the repository."""
+        self.owner.execute("DELETE FROM hub.gh_repo")
 
     def request(self, origin: str, at: datetime, head: str = A) -> None:
         user = origin == "api"
@@ -253,8 +307,11 @@ class Scene:
         )
 
     def details(self) -> list[dict[str, Any]]:
-        """The result as a session of the default workgroup reads it: the rows of its workgroup, with the keys
-        `list_audit` keeps."""
+        """The result as a session of the default workgroup reads it, but the first day of a repository (`begun`)."""
+        return [detail for detail in self.rows() if detail["event"] != "begun"]
+
+    def rows(self) -> list[dict[str, Any]]:
+        """Every row of the workgroup with the keys `list_audit` keeps."""
         rows = self.owner.execute(
             "SELECT detail FROM hub.audit WHERE wg_id = %s AND action = 'pr.parity' ORDER BY seq", (self.wg,)
         ).fetchall()
@@ -278,6 +335,9 @@ def _cases(details: list[dict[str, Any]]) -> set[tuple[str, str, str]]:
 
 
 Build = Callable[[Scene], None]
+APP = "invented-app[bot]"
+YESTERDAY = AT - timedelta(hours=11)
+"""Before the compared day, so what happened then is no case of it."""
 
 
 def _steps(*steps: Callable[[Scene], object]) -> Build:
@@ -408,6 +468,23 @@ EXPLAINED: dict[str, tuple[str, Build, set[tuple[str, str, str]]]] = {
         _steps(lambda s: s.intent("merge_request", needs_person="true")),
         {("merge_request", "explained", "needs_person")},
     ),
+    "review_carried": (
+        OWN,
+        _steps(lambda s: s.job(None, AT), lambda s: s.intent("review_1"), lambda s: s.carried(1, _at(1))),
+        {("review_1", "explained", "review_carried")},
+    ),
+    "release_step": (
+        OWN,
+        _steps(
+            lambda s: s.owner.execute("UPDATE hub.core_pull SET release = true"),
+            lambda s: s.review(1, _at(-30)),
+            lambda s: s.run(1, _at(-20), _at(-10)),
+            lambda s: s.run(1, _at(-20), _at(-5), attempt=2),
+            lambda s: s.run(2, _at(-4), _at(2), "cancelled", event="pull_request"),
+            lambda s: s.move(AT),
+        ),
+        {(kind, "explained", "release_step") for kind in ("review_1", "ci_dispatch", "ci_rerun", "ci_cancel")},
+    ),
     "person_retry": (
         AGENT,
         _steps(
@@ -475,13 +552,25 @@ UNEXPLAINED: dict[str, tuple[str, Build, set[tuple[str, str, str]]]] = {
     ),
     "starts without an intent": (
         OWN,
-        _steps(lambda s: s.run(1, _at(1), _at(9)), lambda s: s.run(2, _at(20), _at(29))),
-        {("ci_dispatch", "unexplained", "no_intent"), ("ci_recover", "unexplained", "no_intent")},
+        _steps(
+            lambda s: s.review(1, YESTERDAY), lambda s: s.run(1, _at(1), _at(9)), lambda s: s.run(2, _at(20), _at(29))
+        ),
+        {("ci_dispatch", "unexplained", "no_intent"), ("ci_recover", "not_judged", "starter_not_kept")},
     ),
-    "a re-run of a person where the hub re-runs": (
-        OWN,
-        _steps(lambda s: s.run(1, _at(-20), _at(9), attempt=2, event="pull_request")),
-        {("ci_rerun", "unexplained", "no_intent")},
+    "a start of one of two workflows": (
+        AGENT,
+        _steps(lambda s: s.intent("ci_dispatch"), lambda s: s.run(1, _at(1), _at(9), files=AGENT_FLOWS[:1])),
+        {("ci_dispatch", "unexplained", "partly_followed")},
+    ),
+    "a cancel that left a run going": (
+        AGENT,
+        _steps(
+            lambda s: s.move(AT),
+            lambda s: s.intent("ci_cancel", _at(1)),
+            lambda s: s.run(1, _at(-5), _at(2), "cancelled", event="pull_request", files=AGENT_FLOWS[:1]),
+            lambda s: s.run(1, _at(-5), _at(9), event="pull_request", files=AGENT_FLOWS[1:]),
+        ),
+        {("ci_cancel", "unexplained", "partly_followed")},
     ),
     "a run that went on after its cancel": (
         OWN,
@@ -505,7 +594,8 @@ UNEXPLAINED: dict[str, tuple[str, Build, set[tuple[str, str, str]]]] = {
         _steps(
             lambda s: s.change("draft", _at(1), "false", "true"),
             lambda s: s.change("draft", _at(20), "true", "false"),
-            lambda s: s.mirrored("converted_to_draft", AT, "invented-app[bot]"),
+            lambda s: s.mirrored("converted_to_draft", AT, APP),
+            lambda s: s.event("ready_for_review", _at(19), APP),
         ),
         {("draft_hold", "unexplained", "no_intent"), ("ready", "unexplained", "no_intent")},
     ),
@@ -542,7 +632,7 @@ NOT_JUDGED: dict[str, tuple[str, Build, set[tuple[str, str, str]]]] = {
     ),
     "mirror_not_current": (
         OWN,
-        _steps(lambda s: s.intent("ci_dispatch"), lambda s: s.owner.execute("DELETE FROM hub.gh_repo")),
+        _steps(lambda s: s.intent("ci_dispatch"), lambda s: s.unmirrored()),
         {("ci_dispatch", "not_judged", "mirror_not_current")},
     ),
     "no_light_workflows": (
@@ -571,6 +661,25 @@ NOT_JUDGED: dict[str, tuple[str, Build, set[tuple[str, str, str]]]] = {
         OWN,
         _steps(lambda s: s.run(1, _at(-5), _at(5), "cancelled", event="pull_request")),
         {("ci_cancel", "not_judged", "canceller_not_kept")},
+    ),
+    "starter_not_kept": (
+        OWN,
+        _steps(
+            lambda s: s.run(1, _at(-20), _at(-9)),
+            lambda s: s.run(1, _at(-20), _at(9), attempt=2),
+            lambda s: s.run(2, _at(20), _at(29)),
+        ),
+        {(kind, "not_judged", "starter_not_kept") for kind in ("ci_dispatch", "ci_rerun", "ci_recover")},
+    ),
+    "actor_not_kept": (
+        OWN,
+        _steps(
+            lambda s: s.change("draft", _at(1), "false", "true"),
+            lambda s: s.change("draft", _at(20), "true", "false"),
+            lambda s: s.mirrored("ready_for_review", _at(9)),
+            lambda s: s.merge(_at(40)),
+        ),
+        {(kind, "not_judged", "actor_not_kept") for kind in ("draft_hold", "ready", "merge_request")},
     ),
 }
 LIVE = {"mode": "live", "records": "true"}
@@ -626,6 +735,7 @@ OWN_OUTCOME: dict[str, tuple[str, Build, set[tuple[str, str, str]]]] = {
             lambda s: s.change("draft", _at(1), "true", "false"),
             lambda s: s.mirrored("ready_for_review", _at(1)),
             lambda s: s.change("draft", _at(20), "false", "true"),
+            lambda s: s.event("converted_to_draft", _at(20), APP),
             lambda s: s.intent("ready", _at(30), "claimed", "done", mode="hub"),
             lambda s: s.change("draft", _at(31), "true", "false"),
         ),
@@ -659,7 +769,7 @@ OWN_OUTCOME: dict[str, tuple[str, Build, set[tuple[str, str, str]]]] = {
             lambda s: s.intent("ci_rerun", _at(5), "claimed", "done", mode="live"),
             lambda s: s.run(1, _at(-20), _at(9), attempt=2, event="pull_request"),
         ),
-        {("ci_rerun", "agree", "own_write")},
+        {("ci_rerun", "explained", "stale"), ("ci_rerun", "agree", "own_write")},
     ),
     "a re-run of another path after a refused one of the hub": (
         OWN,
@@ -667,7 +777,7 @@ OWN_OUTCOME: dict[str, tuple[str, Build, set[tuple[str, str, str]]]] = {
             lambda s: s.intent("ci_rerun", AT, "claimed", "refused:github_403", mode="live"),
             lambda s: s.run(1, _at(-20), _at(9), attempt=2, event="pull_request"),
         ),
-        {("ci_rerun", "unexplained", "write_failed")},
+        {("ci_rerun", "unexplained", "write_failed"), ("ci_rerun", "not_judged", "starter_not_kept")},
     ),
     "a cancel of another path after a refused one of the hub": (
         OWN,
@@ -676,16 +786,293 @@ OWN_OUTCOME: dict[str, tuple[str, Build, set[tuple[str, str, str]]]] = {
             lambda s: s.intent("ci_cancel", _at(1), "claimed", "refused:github_403", mode="live"),
             lambda s: s.run(1, _at(-5), _at(5), "cancelled", event="pull_request"),
         ),
-        {("ci_cancel", "unexplained", "write_failed")},
+        {("ci_cancel", "unexplained", "write_failed"), ("ci_cancel", "unexplained", "no_intent")},
     ),
 }
 """An intent whose write by the hub ended is judged by that end; only one that was carried out stands for a fact."""
+
+
+def _merged(green: float) -> Build:
+    """A merge of the hub without a Review 2, which follows it (ADR-1153); the light checks ended at `green`."""
+    return _steps(
+        lambda s: s.review(1, YESTERDAY),
+        lambda s: s.run(1, _at(-30), _at(green), event="pull_request"),
+        lambda s: s.request("auto_merge", AT),
+        lambda s: s.merge(AT),
+        lambda s: s.review(2, _at(15)),
+    )
+
+
+PROVEN: dict[str, tuple[str, Build, set[tuple[str, str, str]]]] = {
+    "a carried review without an intent": (OWN, _steps(lambda s: s.carried(1, AT), lambda s: s.carried(2, AT)), set()),
+    "a carried review before the intent": (
+        OWN,
+        _steps(lambda s: s.job(None, AT), lambda s: s.carried(1, _at(-5)), lambda s: s.intent("review_1")),
+        {("review_1", "unexplained", "nothing_followed")},
+    ),
+    "a Review 2 after a merge within a pass of the green checks": (
+        AGENT,
+        _merged(-0.5),
+        {("review_2", "not_judged", "between_passes"), ("merge_request", "not_judged", "between_passes")},
+    ),
+    "a Review 2 after a merge long after the green checks": (
+        AGENT,
+        _merged(-10),
+        {("review_2", "unexplained", "no_intent"), ("merge_request", "unexplained", "no_intent")},
+    ),
+    "what somebody did while the mirror is not current": (
+        OWN,
+        _steps(
+            lambda s: s.change("draft", _at(1), "false", "true"),
+            lambda s: s.change("draft", _at(20), "true", "false"),
+            lambda s: s.mirrored("converted_to_draft", _at(1), merged_by="dev-one"),
+            lambda s: s.merge(_at(40)),
+            lambda s: s.review(2, _at(50)),
+            lambda s: s.unmirrored(),
+        ),
+        {(kind, "not_judged", "mirror_not_current") for kind in ("draft_hold", "ready", "merge_request", "review_2")},
+    ),
+    "an intent recorded after the head was left": (
+        OWN,
+        _steps(lambda s: s.job(None, AT), lambda s: s.move(AT), lambda s: s.intent("review_1", _at(1))),
+        {("review_1", "explained", "head_left")},
+    ),
+    "a job of a head that stood for less than a pass": (
+        OWN,
+        _steps(
+            lambda s: s.change("head", _at(-0.2), C, A), lambda s: s.job("fix_checks", AT), lambda s: s.move(_at(0.5))
+        ),
+        {("fix_checks", "not_judged", "between_passes")},
+    ),
+    "a fix of a review and of a red run ordered right before the head moved": (
+        OWN,
+        _steps(
+            lambda s: s.review(1, YESTERDAY),
+            lambda s: s.carried(2, _at(-0.3)),
+            lambda s: s.run(1, _at(-20), _at(-0.2), "failure", event="pull_request"),
+            lambda s: s.job("fix_review", AT),
+            lambda s: s.job("fix_checks", AT),
+            lambda s: s.move(_at(0.5)),
+        ),
+        {(kind, "not_judged", "between_passes") for kind in ("fix_review", "fix_checks")},
+    ),
+    "a review of a head the pull request never showed": (
+        OWN,
+        _steps(lambda s: s.move(_at(-30), C, B), lambda s: s.review(1, AT)),
+        {("review_1", "not_judged", "between_passes")},
+    ),
+    "a repository whose light checks the platform runs": (
+        BACKEND,
+        _steps(lambda s: s.intent("ci_cancel"), lambda s: s.review(2, AT)),
+        {("ci_cancel", "not_judged", "no_light_workflows"), ("review_2", "not_judged", "no_light_workflows")},
+    ),
+    "a conflict auto-fix could not order": (
+        OWN,
+        _steps(lambda s: s.job(None, AT), lambda s: s.intent("conflict"), lambda s: s.fix(_at(5), "blocked")),
+        {("conflict", "unexplained", "nothing_followed")},
+    ),
+    "a conflict of another pull request of the task": (
+        OWN,
+        _steps(lambda s: s.job(None, AT), lambda s: s.intent("conflict"), lambda s: s.fix(_at(5), other=True)),
+        {("conflict", "unexplained", "nothing_followed")},
+    ),
+    "a job for another pull request of the task at the same head": (
+        OWN,
+        _steps(lambda s: s.intent("fix_checks"), lambda s: s.job("fix_checks", _at(5), number=8)),
+        {("fix_checks", "unexplained", "nothing_followed")},
+    ),
+    "a start the hub repeated for the workflow that lacked it": (
+        AGENT,
+        _steps(
+            lambda s: s.intent("ci_dispatch", AT, "claimed", "refused:again_github_502", mode="live"),
+            lambda s: s.intent("ci_dispatch", _at(5), "claimed", "done", mode="live"),
+            lambda s: s.run(1, _at(1), _at(9), files=AGENT_FLOWS[:1]),
+            lambda s: s.run(2, _at(6), _at(9), files=AGENT_FLOWS[1:]),
+        ),
+        {("ci_dispatch", "unexplained", "write_failed"), ("ci_dispatch", "agree", "own_write")},
+    ),
+    "a workflow started alone before a whole start": (
+        AGENT,
+        _steps(
+            lambda s: s.intent("ci_dispatch"),
+            lambda s: s.intent("ci_recover", _at(20)),
+            lambda s: s.run(1, _at(1), _at(9), files=AGENT_FLOWS[1:]),
+            lambda s: s.run(2, _at(21), _at(29)),
+        ),
+        {("ci_dispatch", "unexplained", "partly_followed"), ("ci_recover", "agree", "matched")},
+    ),
+    "a head left twice whose first cancel failed": (
+        OWN,
+        _steps(
+            lambda s: s.change("head", AT, A, B),
+            lambda s: s.intent("ci_cancel", _at(1), "claimed", "failed", mode="live", reason="head_moved"),
+            lambda s: s.change("head", _at(10), B, A),
+            lambda s: s.run(1, _at(11), _at(22), "cancelled", event="pull_request"),
+            lambda s: s.move(_at(20)),
+            lambda s: s.intent("ci_cancel", _at(21), "claimed", "done", mode="live", reason="head_moved"),
+        ),
+        {("ci_cancel", "unexplained", "write_failed"), ("ci_cancel", "agree", "own_write")},
+    ),
+    "a head left twice with one cancel": (
+        OWN,
+        _steps(
+            lambda s: s.change("head", AT, A, B),
+            lambda s: s.run(1, _at(-9), _at(2), "cancelled", event="pull_request"),
+            lambda s: s.change("head", _at(10), B, A),
+            lambda s: s.run(2, _at(11), _at(22), "cancelled", event="pull_request"),
+            lambda s: s.move(_at(20)),
+            lambda s: s.intent("ci_cancel", _at(21), reason="head_moved"),
+        ),
+        {("ci_cancel", "unexplained", "no_intent"), ("ci_cancel", "agree", "matched")},
+    ),
+    "a pull request closed in two open cycles": (
+        OWN,
+        _steps(
+            lambda s: s.change("closed", AT, "open", "closed"),
+            lambda s: s.intent("ci_cancel", _at(1), reason="pull_closed", cycle="0"),
+            lambda s: s.run(1, _at(-9), _at(2), "cancelled", event="pull_request"),
+            lambda s: s.change("reopened", _at(10), "closed", "open"),
+            lambda s: s.run(2, _at(11), _at(40), event="pull_request"),
+            lambda s: s.change("closed", _at(20), "open", "closed"),
+            lambda s: s.intent("ci_cancel", _at(21), reason="pull_closed", cycle="1"),
+        ),
+        {("ci_cancel", "agree", "matched"), ("ci_cancel", "unexplained", "nothing_followed")},
+    ),
+    "a run cancelled before and one after the head was left": (
+        OWN,
+        _steps(
+            lambda s: s.run(1, _at(-20), _at(-10), "cancelled", event="pull_request"),
+            lambda s: s.run(2, _at(-9), _at(2), "cancelled", event="pull_request"),
+            lambda s: s.move(AT),
+        ),
+        {("ci_cancel", "not_judged", "canceller_not_kept"), ("ci_cancel", "unexplained", "no_intent")},
+    ),
+    "a cancelled run of a head left for less than a pass": (
+        OWN,
+        _steps(
+            lambda s: s.change("head", AT, A, B),
+            lambda s: s.run(1, _at(-9), _at(0.2), "cancelled", event="pull_request"),
+            lambda s: s.move(_at(0.5), B, C),
+        ),
+        {("ci_cancel", "not_judged", "between_passes")},
+    ),
+    "a cancelled run of a head whose leaving nobody kept": (
+        OWN,
+        _steps(
+            lambda s: s.owner.execute("UPDATE hub.core_pull SET head_sha = %s", (B,)),
+            lambda s: s.intent("ci_cancel", _at(1)),
+            lambda s: s.run(1, _at(-9), _at(2), "cancelled", event="pull_request"),
+        ),
+        {("ci_cancel", "agree", "matched")},
+    ),
+    "runs that had ended before the hub's own cancel": (
+        OWN,
+        _steps(
+            lambda s: s.move(AT),
+            lambda s: s.run(1, _at(-9), _at(0.5), "cancelled", event="pull_request"),
+            lambda s: s.intent("ci_cancel", _at(10), "claimed", "done", mode="live"),
+        ),
+        {("ci_cancel", "explained", "nothing_to_cancel"), ("ci_cancel", "unexplained", "no_intent")},
+    ),
+    "a Ready before the draft a later record is for": (
+        OWN,
+        _steps(
+            lambda s: s.change("draft", AT, "true", "false"),
+            lambda s: s.mirrored("ready_for_review", AT),
+            lambda s: s.change("draft", _at(20), "false", "true"),
+            lambda s: s.event("converted_to_draft", _at(20), "dev-one"),
+            lambda s: s.intent("ready", _at(30)),
+        ),
+        {
+            ("ready", "explained", "person_ready"),
+            ("draft_hold", "explained", "person_draft"),
+            ("ready", "unexplained", "nothing_followed"),
+        },
+    ),
+    "a Ready of a later cycle than the record": (
+        OWN,
+        _steps(
+            lambda s: s.intent("ready"),
+            lambda s: s.change("closed", _at(70), "open", "closed"),
+            lambda s: s.change("reopened", _at(80), "closed", "open"),
+            lambda s: s.change("draft", _at(90), "true", "false"),
+            lambda s: s.mirrored("ready_for_review", _at(90)),
+        ),
+        {("ready", "unexplained", "nothing_followed"), ("ready", "explained", "person_ready")},
+    ),
+    "a Ready long after the hour of the hub's own": (
+        OWN,
+        _steps(
+            lambda s: s.intent("ready", AT, "claimed", "done", mode="hub"),
+            lambda s: s.change("draft", _at(90), "true", "false"),
+            lambda s: s.mirrored("ready_for_review", _at(90)),
+        ),
+        {("ready", "unexplained", "nothing_followed"), ("ready", "explained", "person_ready")},
+    ),
+    "a start of another open cycle than the record": (
+        OWN,
+        _steps(
+            lambda s: s.run(1, AT, _at(5)),
+            lambda s: s.change("closed", _at(10), "open", "closed"),
+            lambda s: s.change("reopened", _at(10.2), "closed", "open"),
+            lambda s: s.intent("ci_dispatch", _at(10.5), cycle="1"),
+        ),
+        {("ci_dispatch", "not_judged", "starter_not_kept"), ("ci_dispatch", "unexplained", "nothing_followed")},
+    ),
+    "a start within a pass of the clean review": (
+        OWN,
+        _steps(
+            lambda s: s.intent("review_1", _at(-30)), lambda s: s.review(1, _at(-0.5)), lambda s: s.run(1, AT, _at(5))
+        ),
+        {("review_1", "agree", "matched"), ("ci_dispatch", "not_judged", "between_passes")},
+    ),
+    "a re-run that had ended before the record": (
+        OWN,
+        _steps(
+            lambda s: s.run(1, _at(-20), _at(-9), attempt=2, event="pull_request"),
+            lambda s: s.intent("ci_rerun"),
+        ),
+        {("ci_rerun", "not_judged", "starter_not_kept"), ("ci_rerun", "unexplained", "nothing_followed")},
+    ),
+    "a second Review 1 nobody ordered after an invalid one": (
+        OWN,
+        _steps(
+            lambda s: s.job("review_1", _at(-1)),
+            lambda s: s.intent("review_1"),
+            lambda s: s.review(1, _at(20)),
+            lambda s: s.intent("review_1", _at(22)),
+        ),
+        {("review_1", "agree", "matched"), ("review_1", "unexplained", "nothing_followed")},
+    ),
+    "a Review 1 only after the planner recorded it again": (
+        OWN,
+        _steps(
+            lambda s: s.job(None, AT),
+            lambda s: s.intent("review_1"),
+            lambda s: s.intent("review_1", _at(20)),
+            lambda s: s.review(1, _at(30)),
+        ),
+        {("review_1", "unexplained", "nothing_followed"), ("review_1", "agree", "matched")},
+    ),
+    "a second Review 1 ordered before the planner recorded it": (
+        OWN,
+        _steps(
+            lambda s: s.review(1, _at(-20)),
+            lambda s: s.job("review_1", _at(-1)),
+            lambda s: s.intent("review_1"),
+        ),
+        {("review_1", "unexplained", "no_intent"), ("review_1", "agree", "matched")},
+    ),
+}
+"""What the kept rows prove: a fact stands for one intent of its own departure, open cycle and time, and whole; and
+nothing is a difference the hub cannot decide."""
 EVERY = {
     **{f"agree: {name}": found for name, found in AGREEMENTS.items()},
     **{f"explained: {name}": found for name, found in EXPLAINED.items()},
     **{f"unexplained: {name}": found for name, found in UNEXPLAINED.items()},
     **{f"not judged: {name}": found for name, found in NOT_JUDGED.items()},
     **{f"own outcome: {name}": found for name, found in OWN_OUTCOME.items()},
+    **{f"proven: {name}": found for name, found in PROVEN.items()},
 }
 
 
@@ -795,6 +1182,39 @@ def test_an_error_of_a_read_leaves_the_day_due(
     _pass(hub_pool, clock())
     last = found.details()[-1]
     assert (last["day"], last["pulls"], last["unread"]) == ("2026-11-20", 2, 0)
+
+
+def test_the_first_day_of_a_repository_stays_due_until_it_is_compared(
+    scene: Callable[[str], Scene], hub_pool: Pool, clock: FixedClock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first comparison fails for days: the first day is recorded once and compared as soon as one succeeds, within
+    the days a pass goes back; a failed later day stays due likewise."""
+    found = scene(OWN)
+
+    def broken(*args: Any, **kwargs: Any) -> dict[str, int]:
+        raise psycopg.OperationalError("invented")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(parity_store, "pulls", broken)
+        for days in range(3):
+            assert _pass(hub_pool, clock() + timedelta(days=days)) == {"failed": 1}
+    assert found.rows() == [{"event": "begun", "repository": OWN, "day": "2026-11-20"}]
+    for _ in range(4):
+        _pass(hub_pool, clock() + timedelta(days=2))
+    assert [d["day"] for d in found.details()] == ["2026-11-20", "2026-11-21", "2026-11-22"]
+    repo = parity_store.Repo(found.repo, found.org, OWN, OWN, found.wg)
+    parity_store._begin(hub_pool, repo, DAY, clock())  # another process that read the repository before its first row
+    assert [d["event"] for d in found.rows()].count("begun") == 1
+
+
+def test_a_first_day_older_than_a_pass_goes_back_is_left_behind(
+    scene: Callable[[str], Scene], hub_pool: Pool, clock: FixedClock
+) -> None:
+    found = scene(OWN)
+    repo = parity_store.Repo(found.repo, found.org, OWN, OWN, found.wg)
+    parity_store._begin(hub_pool, repo, DAY, clock())
+    _pass(hub_pool, clock() + timedelta(days=20))
+    assert [d["day"] for d in found.details()] == [(DAY + timedelta(days=21 - parity_store.BACK)).isoformat()]
 
 
 def test_a_repository_that_fails_stops_no_other_one_and_its_day_stays_due(
@@ -957,8 +1377,8 @@ def test_the_day_that_is_due() -> None:
     noon = datetime.fromisoformat("2026-11-21T12:00:00+00:00")
     assert parity_store.due(None, noon) == DAY
     assert parity_store.due(None, noon.replace(hour=5)) == DAY - timedelta(days=1)  # not settled yet
-    assert parity_store.due(DAY, noon) is None
-    assert parity_store.due(DAY - timedelta(days=2), noon) == DAY - timedelta(days=1)
+    assert parity_store.due(DAY + timedelta(days=1), noon) is None
+    assert parity_store.due(DAY - timedelta(days=1), noon) == DAY - timedelta(days=1)
     assert parity_store.due(DAY - timedelta(days=60), noon) == DAY - timedelta(days=parity_store.BACK - 1)
 
 
@@ -999,3 +1419,8 @@ def test_a_head_the_branch_returned_to_and_a_reopened_pull_request() -> None:
     assert [parity._ended(history, _at(m)) for m in (1, 2.5, 5)] == [False, True, False]
     assert parity._left(history, B, _at(1.5)) == _at(2)
     assert parity._left(history, A, _at(5)) is None
+    assert parity._stay(history, A, _at(0)) == (parity.EVER, _at(1))
+    assert parity._stay(history, B, _at(2.5)) == (_at(1), _at(2))
+    assert parity._stay(history, B, _at(9)) == (_at(3), _at(4))
+    assert parity._stay(history, A, _at(9)) == (_at(4), None)
+    assert parity._stay(history, C, _at(9)) is None
