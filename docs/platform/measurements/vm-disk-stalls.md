@@ -3,12 +3,14 @@
 All times are UTC.
 The tool is `scripts/measure_vm_disk.py`; it runs in the VM.
 
-## Result so far
+## Result
 
-- The time is lost below the VM.
+- On the test VMs most of the time is lost below the VM.
   In every stall over 100 ms that was traced, requests of the virtual disk itself (device 253:0) took the time between their issue and their completion.
   On the task volume a commit can wait for two of them in a row, its own and that of the journal below the volume's file.
-  The VM's own queue and its processor were not the cause: no `queue` event, no pause of the VM, no steal.
+  In those runs the VM's own queue and its processor were not the cause: no `queue` event, no pause of the VM, no steal.
+  Under a heavier load about a third of the slow writes waited behind other writes of the VM ("Which writes stand still").
+- Writes to blocks of the disk never used before bring the stalls, writes to used blocks hardly do.
 - The stalls lie on a grid of about 30 s, the same one on two VMs (seconds :28 and :58 at first, later drifting).
   `launchd` of macOS calls `sync()` every 30 s ([source](https://github.com/darlinghq/darling/pull/3922)).
   The measurement on the device shows such calls of 0.9 to 5.4 s, and its slowest writes lie inside two of them (below).
@@ -16,7 +18,9 @@ The tool is `scripts/measure_vm_disk.py`; it runs in the VM.
 - Only the large image file stood still.
   A second, small disk of the same VM answered within 2.7 ms at the same time, so neither the VM nor the whole device stopped.
   That disk is read-only, so this does not prove that a small writable disk stays fast.
-- The cause of the slow statements on GitHub's hosted runners is not known yet.
+- GitHub's hosted runners have another cause: Linux writes out unwritten file data in bursts that fill the disk's queue.
+  With `vm.dirty_background_bytes` at 4 MiB none of 10,618 COMMITs took over 50 ms; without it 14 of 10,444 took over 100 ms.
+- The same setting does not help on the test VMs, and no other setting inside the VM that was tried does.
 
 ## Figures
 
@@ -76,17 +80,49 @@ Each row wrote 16 KiB every 5 ms over blocks written before, into a file on the 
 The writes over 85 ms lie at 15:41:02 and 15:47:31 to 15:47:32, inside the calls of 3.6 s and 4.1 s that ended at 15:41:04 and 15:47:34.
 Most of the 20 calls held up no write of this measurement for more than 20 ms.
 
+## Which writes stand still
+
+These runs used measuring scripts of their own that are not part of the repository.
+
+A probe beside a writer (run `tr-bdaaa7a44c82`):
+
+| Written beside the probe | Count | Over 100 ms |
+|---|---|---|
+| Nothing | 146,381 | 0 |
+| Blocks used before | 148,395 | 1 |
+| Blocks never used | 142,334 | 106, slowest 503.8 ms |
+
+COMMITs on the task volume, test VM with 2 cores, 4 GiB RAM and 30 GiB disk (run `tr-525a41e3bc75`):
+
+| Work beside the COMMITs | Count | Over 100 ms |
+|---|---|---|
+| None | 4,198 | 0 |
+| Databases copied and dropped | 3,704 | 8, slowest 195.2 ms |
+| Databases only copied | 3,426 | 32, slowest 3,305.3 ms |
+| Copied and dropped, setting as shipped | 7,408 | 6 |
+| Copied and dropped, `vm.dirty_background_bytes` at 4 MiB | 8,069 | 6 |
+| 150 MiB/s written, setting as shipped | 8,412 | 6 |
+| 150 MiB/s written, `vm.dirty_background_bytes` at 4 MiB | 8,484 | 2 |
+
+Several slow COMMITs can belong to one stall: the run counted 24 stalls, 19 of them around the seconds :28 and :58.
+
+A second run recorded what each slow direct write waited for (run `tr-53cf7128ab1e`).
+Of 44 writes over 100 ms, 31 waited below the VM: requests were at the virtual disk and none completed.
+13 waited behind other writes, and none for anything else inside the VM; 31 of the 44 lie around the seconds :28 and :58.
+
 ## What was ruled out
 
 - The VM's disk without the page cache of macOS as a repair: on the device exactly those writes stood still.
 - The size of the disk file: the large file was no slower than the small one, with and without the page cache.
 - Flushes sent by the VM: its trace counts no flush request to the virtual disk.
 - The VM's own unwritten data: flushing it every second did not remove the stalls.
-- The test setup's databases that are created and dropped per test: commits beside that work took at most 29.5 ms, without it at most 167.7 ms (180 s each).
 - The layers of the task volume (dm-crypt and the loop device): the root file system and `/boot`, which lie outside of them, stood still in the same moment.
 
-## What decides the repair
+An early run of 180 s seemed to rule out the databases the test setup creates and drops: commits beside that work took at most 29.5 ms, without it at most 167.7 ms.
+The longer runs above show the opposite.
 
-The cause is not removed yet.
-A plain write through the page cache of macOS did not stand still, but the VM's requests do, although its disk is attached with that cache.
-What has to be known is which kind of request does: one that has to reach the physical disk (a read of a block that is not in the cache, a block never written before) or one that writes to a page `sync()` is just writing out.
+## What stays open
+
+The stalls are not removed, and no repair is planned: by the owner's decision of 2026-12-27 overruns of the 100 ms limit get an ignore entry.
+A repair would have to act below the VM, in the virtualization or on the device.
+What exactly happens there while a request stands still was not measured.
