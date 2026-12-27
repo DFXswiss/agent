@@ -3384,12 +3384,51 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         "properties": {"epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}]},
         "required": ["epoch"],
     },
+    "pr.note": {
+        "properties": {
+            "step": [{"type": "string", "enum": ["delivered"]}],
+            "notes": [{"type": "integer", "minimum": 1, "maximum": 10}],
+        },
+        "required": ["step", "notes"],
+    },
     "pr.outcome": {
         "properties": {
             "epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
             "outcome": [{"type": "string", "enum": ["merged", "closed", "open"]}],
         },
         "required": ["epoch", "outcome"],
+    },
+    "pr.parity": {
+        "properties": {
+            "event": [{"type": "string", "enum": ["counted", "difference", "unread", "compared"]}],
+            "repository": [{"type": "string", "minLength": 1, "maxLength": 140}],
+            "day": [{"type": "string", "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$"}],
+            "kind": [{"type": "string", "pattern": "^[a-z][a-z0-9_]{0,31}$"}],
+            "result": [{"type": "string", "enum": ["agree", "explained", "unexplained", "not_judged"]}],
+            "cause": [{"type": "string", "pattern": "^[a-z][a-z0-9_]{0,31}$"}],
+            "cases": [{"type": "integer", "minimum": 1}],
+            "number": [{"type": "integer", "minimum": 1}],
+            "head": [{"type": "string", "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"}],
+            "happened_at": [
+                {
+                    "type": "string",
+                    "pattern": (
+                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]"
+                        ":[0-5][0-9]\\.[0-9]{3}Z$"
+                    ),
+                }
+            ],
+            "pulls": [{"type": "integer", "minimum": 0}],
+            "unread": [{"type": "integer", "minimum": 0}],
+            "agree": [{"type": "integer", "minimum": 0}],
+            "explained": [{"type": "integer", "minimum": 0}],
+            "unexplained": [{"type": "integer", "minimum": 0}],
+            "not_judged": [{"type": "integer", "minimum": 0}],
+            "compared": [{"type": "integer", "minimum": 0}],
+            "listed": [{"type": "integer", "minimum": 0}],
+            "no_data": [{"type": "boolean"}],
+        },
+        "required": ["event", "repository", "day"],
     },
     "pr.release_approval": {
         "properties": {
@@ -3470,13 +3509,6 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "step": [{"type": "string", "enum": ["notice", "start", "gave_up", "delivered", "waits", "no_task"]}],
         },
         "required": ["pull_id", "number", "step"],
-    },
-    "pr.note": {
-        "properties": {
-            "step": [{"type": "string", "enum": ["delivered"]}],
-            "notes": [{"type": "integer", "minimum": 1, "maximum": 10}],
-        },
-        "required": ["step", "notes"],
     },
     "pr.unlinked": {
         "properties": {"epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}]},
@@ -3593,8 +3625,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.me.tasks.counts": {"properties": {}, "required": []},
     "read.me.telegram": {"properties": {}, "required": []},
     "read.me.vault_confirmations": {"properties": {}, "required": []},
-    "read.milestone": {"properties": {}, "required": []},
     "read.milestone.items": {"properties": {}, "required": []},
+    "read.milestone": {"properties": {}, "required": []},
     "read.milestone.prs": {"properties": {}, "required": []},
     "read.milestone.tasks": {"properties": {}, "required": []},
     "read.milestones": {"properties": {}, "required": []},
@@ -3648,6 +3680,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.org.pull": {"properties": {}, "required": []},
     "read.org.pull_changes": {"properties": {}, "required": []},
     "read.org.pull_ignores": {"properties": {}, "required": []},
+    "read.org.pull_notes": {"properties": {}, "required": []},
     "read.org.pull_open_all": {"properties": {}, "required": []},
     "read.org.pull_open_counts": {"properties": {}, "required": []},
     "read.org.pull_open_history": {"properties": {}, "required": []},
@@ -3656,7 +3689,6 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.org.pull_record_findings": {"properties": {}, "required": []},
     "read.org.pull_records": {"properties": {}, "required": []},
     "read.org.pull_todos": {"properties": {}, "required": []},
-    "read.org.pull_notes": {"properties": {}, "required": []},
     "read.org.pulls": {"properties": {}, "required": []},
     "read.org.pulls_auto_fix": {"properties": {}, "required": []},
     "read.org.pulls_summary": {"properties": {}, "required": []},
@@ -3680,9 +3712,9 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.org.subscriptions": {"properties": {}, "required": []},
     "read.org.support": {"properties": {}, "required": []},
     "read.org.task_handling": {"properties": {}, "required": []},
-    "read.org.tasks": {"properties": {}, "required": []},
     "read.org.tasks.counts": {"properties": {}, "required": []},
     "read.org.tasks.counts.status": {"properties": {}, "required": []},
+    "read.org.tasks": {"properties": {}, "required": []},
     "read.org.topic.boards": {"properties": {}, "required": []},
     "read.org.topic.created_resolved": {"properties": {}, "required": []},
     "read.org.topic.cumulative_flow": {"properties": {}, "required": []},
