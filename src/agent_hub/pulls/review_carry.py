@@ -384,7 +384,7 @@ class Reads:
             if len(data) != size:  # cut
                 raise Unproven(UNREADABLE)
             return data.decode()
-        except (binascii.Error, ValueError):
+        except ValueError:  # no base64 or no UTF-8
             raise Unproven(UNREADABLE) from None
 
 
