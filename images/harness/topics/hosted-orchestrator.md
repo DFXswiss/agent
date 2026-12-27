@@ -33,6 +33,7 @@ The commands of this topic run through `run` of the MCP server `orchestrator`; i
   After `unclear` check `merge list` before you ask again.
 - A standing order to merge finished pull requests is an order for each one it covers: ask the hub without asking your
   user again, and never beyond what it covers.
+- A pull request stacked on another open one waits, whatever the order covers: topic `reviews`.
 - `no_grant` is for a merge manager.
   On your user's word and with your user's rights set it yourself (`merge manager-set`, `merge grant-set`), but never
   into `staging` or `main`: that grant is your user's own act.

@@ -260,7 +260,7 @@ The lines are those of commit `5b474bac3`.
 | 1447-1448 | When the context of this session says that it is the … | core | |
 | 1449-1451 | The platform refuses it: you are not offered `Write`, `Edit` and … | deleted | enforced: `src/agent_guest/profiles.py` `disallowed_tools`; the core says that a refusal is no defect |
 | 1452-1455 | You read code with `github.checkout`, `Read`, `Grep` and `Glob` and every … | topic `orchestrator-session` | |
-| 1455-1456 | Split the work into pieces and start one executing subagent per … | topic `orchestrator-session` | that the work is split: core |
+| 1455-1456 | Split the work into pieces and start one executing subagent per … | topic `orchestrator-session` | that the work is split: core; what the prompt names: topic `subagents` |
 | 1457-1458 | Without `model_id` the executor model of your organization applies. … | topic `orchestrator-session` | |
 | 1459-1462 | A subagent you start does not have your restriction: it writes, … | core | |
 | 1462-1463 | Give a subagent its next step with `subagent.instruct`, read its answer … | deleted | duplicate of the entries of `subagent.instruct` and `subagent.stop` |
@@ -269,7 +269,7 @@ The lines are those of commit `5b474bac3`.
 | 1467-1468 | Their findings go back to the executing subagent; you never fix … | topic `orchestrator-session` | |
 | 1468-1470 | Post review comments and give `review.verdict` as the repository's rules say; … | topic `orchestrator-session` | which of the two a review is: topic `reviews` |
 | 1471-1474 | Where records decide (section "Where records decide", case (a)), the review … | topic `reviews` | topic `orchestrator-session` points to it |
-| 1474-1476 | Mark a finished pull request ready (`github.update_pull_request` with `draft` false) and, … | topic `orchestrator-session` | when to ask and that the hub's executor merges: the entry of `github.merge` |
+| 1474-1476 | Mark a finished pull request ready (`github.update_pull_request` with `draft` false) and, … | topic `orchestrator-session` | only when the task's instructions ask for the merge; that the hub's executor merges: the entry of `github.merge` |
 | 1477-1478 | A draft-only, no-merge or Ready-only instruction asks for no merge. 6. … | topic `merge` | topic `orchestrator-session` points to it |
 | 1478-1481 | Decide every open point of the work by the principle of … | deleted | duplicate of the section "Work your task through to the end" |
 | 1481 | A refused operation or tool is no defect: give the work … | core | |
@@ -546,9 +546,9 @@ The lines are those of commit `e83726b99`.
 | 830-832 | When that pull request has a conflict, or its `mergeable` stays unknown … | topic `pull-requests` | |
 | 833 | When you stack, open your pull request against the base branch, never … | topic `pull-requests` | |
 | 834-835 | name the lower pull request under `Depends on`, which of your branch's … | topic `pull-requests` | |
-| 836-837 | keep your pull request a draft, without a review comment, Ready or … | topic `pull-requests` | |
-| 838-839 | in the working mode `coordinator`, do not carry out a job that … | topic `pull-requests` | one sentence |
-| 841 | where records decide (section "Where records decide", case (a)), give no review … | topic `pull-requests` | |
+| 836-837 | keep your pull request a draft, without a review comment, Ready or … | topic `reviews` | for every role that reviews, sets Ready or merges; that it stays a draft: also topic `pull-requests` |
+| 838-839 | in the working mode `coordinator`, do not carry out a job that … | topic `reviews` | one sentence; the topics `mode-coordinator` and `pull-requests` point to it |
+| 841 | where records decide (section "Where records decide", case (a)), give no review … | topic `reviews` | and the entry of `review.verdict` |
 | 843-846 | write, commit and push your own change first; once only the reviews, … | topic `pull-requests` | |
 | 847-850 | after the lower one is merged (also squashed), bring your branch over … | topic `pull-requests` | |
 | 851 | Read `mergeable` with `github.get_pull_request` right after you opened the pull request and … | topic `pull-requests` | |
@@ -621,7 +621,7 @@ The lines are those of commit `e83726b99`.
 | 1166 | The platform judges no kind of change: Review 1 and Review 2 … | topic `reviews` | |
 | 1167 | A pull request that keeps its review comments confirms the class with … | topic `reviews-by-comment` | |
 | 1170 | A pull request in no class, or whose declared class does not … | topic `merge` | in the block `!hub_self_merge`, shortened |
-| 1171 | When your finished pull request waits `not_eligible`, ask the hub to merge … | topic `merge` | in the block |
+| 1171 | When your finished pull request waits `not_eligible`, ask the hub to merge … | topic `merge` | only when the task's instructions ask for the merge: the state alone asks for none |
 | 1173 | The platform tells your session when it merged your pull request, when … | topic `merge` | shortened |
 | 1174-1176 | It changes nothing in how you work: open the draft, fix the … | deleted | duplicate of the topics `reviews`, `ci` |
 | 1178 | Where records decide (section "Where records decide", case (a)), the reviews are … | deleted | duplicate of topic `reviews` |
@@ -642,7 +642,7 @@ The lines are those of commit `e83726b99`.
 | Lines | Statement (its first words) | Now | Note |
 |---|---|---|---|
 | 1253-1254 | the section "No CI before Review 1" holds for everything else. | deleted | duplicate of topic `ci`; the sentence before it stands in topic `mode-coordinator` |
-| 1255-1256 | (a stacked pull request: section "A task that changes a repository") | topic `mode-coordinator` | a sentence of its own that names the topic `pull-requests` |
+| 1255-1256 | (a stacked pull request: section "A task that changes a repository") | topic `mode-coordinator` | a sentence of its own that names the topic `reviews`, and for a session that can push the topic `pull-requests` |
 | 1471-1472 | Where records decide, the review subagents give `review.verdict` with their records … | topic `reviews` | topic `orchestrator-session` points to it |
 
 ### Entries of the operation types

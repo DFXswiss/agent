@@ -6,7 +6,7 @@
   conflict moves nothing and names the paths - resolve it in the workspace, commit, push and rebase again (`upstream`
   and `expected_sha` optional).
   The result names GitHub's `verification` of every commit it wrote (`written`): check
-  it after each rebase as after a push; a commit with `verified` false is a defect - tell the person.
+  it after each rebase as after a push; a commit with `verified` false is a defect - name it in your answer.
   Use it only
   where the repository's rules allow a rebase with a forced push; a conflict with the base is fixed with a signed
   merge commit (`github.merge_base`), never with a rebase.

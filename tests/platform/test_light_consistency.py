@@ -82,6 +82,7 @@ LISTED = {
         "tests/platform/hub/telemetry/test_views.py",
         "tests/platform/images/test_files.py",
         "tests/platform/images/test_harness_reference.py",
+        "tests/platform/images/test_harness_roles.py",
         "tests/platform/images/test_harness_rules.py",
         "tests/platform/images/test_harness_switch_states.py",
         "tests/platform/images/test_no_auto_updates.py",

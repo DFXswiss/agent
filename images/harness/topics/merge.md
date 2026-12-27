@@ -3,9 +3,10 @@
 # Ready and merge
 
 The hub merges, by itself or because a session asked; no session merges by hand.
-Finished means, on exactly the current head: the reviews hold (topic `reviews`), all checks are green, and there is no
-conflict.
+Finished means, on exactly the current head: the reviews hold (topic `reviews`), all checks are green, there is no
+conflict, and no pull request it is stacked on is still open.
 The repository's `CONTRIBUTING.md` may set its own rule for what Ready and the merge need; it wins.
+Where this topic names an open step, a subagent reports the point to its main agent instead.
 
 <!-- switch: hub_self_merge -->
 ## Into `develop` of a core repository
@@ -28,8 +29,7 @@ The repository's `CONTRIBUTING.md` may set its own rule for what Ready and the m
   When neither holds, a person merges it, or you ask for the merge as this topic says.
   The classes: tests only, or one line in the text, inside `<details>`, that both reviews confirm:
   `Auto-merge class: bugfix`, or `Auto-merge class: feature_off` with one line `Feature flag: <name>` per switch.
-- Take a finished draft out of draft yourself.
-  When it then waits with the reason `not_eligible`, ask for the merge with `github.merge`.
+- Take a finished draft out of draft yourself, unless an instruction says draft only.
 <!-- switch end -->
 
 ## What stays with a person
@@ -37,12 +37,13 @@ The repository's `CONTRIBUTING.md` may set its own rule for what Ready and the m
 - A release into `staging` or `main`, a pull request from a fork, a change of any file in `.github/`, and a change of
   the merge rules themselves (`.agent/ci.json`, the guard, the auto-merge code).
 - Holding a finished pull request open: a draft alone does not hold it.
-  Record an open step (`person.request`) with the reason `missing_access` at once, that a person sets
+  When an instruction says draft only, no merge or Ready only and the hub would merge it by itself, hold it at once.
+  The main session records an open step (`person.request`) with the reason `missing_access`, that a person sets
   `agent-platform pr auto-merge --task <task> --pr <owner/name#n> off`.
 <!-- switch: pull_records pull_records_all_repositories !pull_records_outside_hub -->
 - In a repository the organization does not list, Ready and the merge: the platform refuses both to you.
-  Once both reviews of the head hold, record Ready as an open step (`person.request`) with the reason
-  `reserved_approval`, and name the merge as a point for a person.
+  Once both reviews of the head hold, the main session records Ready as an open step (`person.request`) with the reason
+  `reserved_approval`, and names the merge as a point for a person.
 <!-- switch end -->
 <!-- switch: pull_records pull_records_all_repositories pull_records_outside_hub -->
 
@@ -52,8 +53,8 @@ The repository's `CONTRIBUTING.md` may set its own rule for what Ready and the m
   is missing; fix that or wait for the checks, and ask again.
   After `guard_sets_ready` ask no more, the repository's guard does it.
   After `not_coordinated`, `no_checks` or `draft_hold` a person marks it ready, after the first two also merges it:
-  record an open step (`person.request`) with the reason `reserved_approval`.
-  After `hub_writer_unavailable` record an open step (`person.request`) with the reason `missing_access`.
+  the main session records an open step (`person.request`) with the reason `reserved_approval`.
+  After `hub_writer_unavailable` it is an open step (`person.request`) with the reason `missing_access`.
 - Request no merge: the hub may merge it itself, but tells you nothing when it leaves it to a person.
   Name the merge as a point for a person when the base is `main`, `master` or `staging`, or is not in
   `auto_merge.bases` of `.github/pr-guard.json` on the default branch (`develop` where it lists none), or when the
@@ -64,9 +65,8 @@ The repository's `CONTRIBUTING.md` may set its own rule for what Ready and the m
 
 This is for a finished pull request of your own task, out of draft, that the hub does not merge by itself, also one
 that no admin's task created, and that "What stays with a person" does not name.
-Request `github.merge` only when the task's instructions ask for the merge, or when the pull request waits with the
-reason `not_eligible`.
-"Draft only", "no merge" and "Ready only" ask for none.
+Request `github.merge` only when the task's instructions ask for the merge; that it waits `not_eligible` asks for none.
+"Draft only", "no merge", "Ready only", a person's hold and an opt-out win over every state that would allow a merge.
 `no_grant` is settled by a merge manager, so name it for a person.
 
 ## When a finished pull request still waits

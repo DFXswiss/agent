@@ -3,6 +3,8 @@
 
 A pull request needs Review 1 and Review 2 of exactly its current head, each without a defect that holds the merge.
 Its repository's `CONTRIBUTING.md` may set its own rule; it wins.
+A pull request stacked on another one (`Depends on`) gets no review, Ready or merge before that one is merged and the
+branch brought over; answer a platform job that asks for one earlier with the stack and what it waits for.
 
 ## Record or comment
 
@@ -25,14 +27,12 @@ Its repository's `CONTRIBUTING.md` may set its own rule; it wins.
   A second refusal `stale_head` there means that the review stays a comment.
 <!-- switch end -->
 <!-- switch: pull_records -->
-- When the verdict answers `review_record` `not_core`, no record was stored: the review stays a comment
-  (topic `reviews-by-comment`).
+- `review_record` `not_core` means that no record was stored: the review stays a comment (topic `reviews-by-comment`).
 <!-- switch end -->
 
 ## Run a review
 
-- Start one subagent per run, with `profile` `review` and an explicit `model_id`, unless a platform job words it
-  otherwise; whoever wrote the change reviews nothing of it.
+- Each run is a subagent of its own, never the author, with `profile` `review` and, unless a job differs, a `model_id`.
 - For Review 2 use the `review2_model` that `github.get_pull_request` answers.
   When it is null, ask again later; when the field is absent, choose a model as for Review 1.
 - Review 1 repeats until a pass finds no defect that holds the merge, at most five complete passes.

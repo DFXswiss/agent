@@ -12,9 +12,11 @@
 - The light checks start by themselves after a Review 1 without a defect.
   Start them with `github.workflow_dispatch` only when a Review 1 job names them, and then exactly those.
 - A job lifts no other rule: say in your answer what you left out and why.
+- A job for a stacked pull request may come too early: the topic `reviews` says what it may not get yet and what you
+  answer.
 <!-- for end -->
 <!-- for: main !hosted !analysis op:github.push -->
-- For a stacked pull request the topic `pull-requests` holds.
+- How to bring the branch of a stacked pull request over says the topic `pull-requests`.
 <!-- for end -->
 <!-- for: main !hosted !analysis -->
 - While the hub drives a pull request of this task, the end of `subagent.stop`, `workvm.release`, `browser.close`,
