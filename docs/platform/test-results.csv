@@ -35,11 +35,11 @@ hub/autofix,2026-12-26T23:47:23Z,151.511,4,fail,2027-01-10T00:00:00Z
 
 hub/automation,2026-12-25T00:17:37Z,125.786,4,pass,
 
-hub/automerge,2026-12-27T03:38:14Z,504.734,4,pass,
+hub/automerge,2026-12-27T01:26:25Z,610.416,4,pass,
 
 hub/automerge: decided and handover reports,2026-12-25T02:23:28Z,126.377,4,pass,
 
-hub/automerge: decisions of the hub,2026-12-27T03:13:39Z,423.233,4,pass,
+hub/automerge: decisions of the hub,2026-12-27T01:13:52Z,379.867,4,pass,
 
 hub/automerge: read reasons,2026-12-26T18:23:51Z,233.771,2,pass,
 
@@ -283,7 +283,7 @@ realhub/work logs and workflows,2026-12-25T05:34:26Z,51.796,4,pass,
 
 repository/attacks,2026-12-24T13:34:27Z,22.574,4,pass,
 
-repository/basics,2026-12-27T00:44:06Z,78.497,4,pass,
+repository/basics,2026-12-27T03:11:20Z,69.633,4,fail,2027-01-10T00:00:00Z
 
 repository/ci rules,2026-12-26T19:56:20Z,341.634,2,pass,
 

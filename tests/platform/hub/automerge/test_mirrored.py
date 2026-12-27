@@ -167,13 +167,16 @@ class Scene:
         )  # fmt: skip
         stored.reconciled(self.clock())
 
-    def healthy(self) -> None:
+    def healthy(self, ahead: float = mirrored.PROVEN_S) -> None:
+        """The ledger compared the list, beyond the pull request's newest change (`ahead` seconds from now)."""
         now = self.clock()
+        through = now + timedelta(seconds=ahead)
         self.execute(
             "INSERT INTO hub.gh_hook_health (hook, kind, created_at, updated_at, compared_at, compared_through,"
-            " listed_at) VALUES (%s, 'app', %s, %s, %s, %s, %s) ON CONFLICT (hook) DO UPDATE SET"
-            " compared_at = EXCLUDED.compared_at, listed_at = EXCLUDED.listed_at",
-            HOOK, now, now, now, now, now,
+            " listed_at, first_floor) VALUES (%s, 'app', %s, %s, %s, %s, %s, %s) ON CONFLICT (hook) DO UPDATE SET"
+            " compared_at = EXCLUDED.compared_at, compared_through = EXCLUDED.compared_through,"
+            " listed_at = EXCLUDED.listed_at",
+            HOOK, now, now, now, through, now, checks.when(0),
         )  # fmt: skip
 
     def reader(self, **columns: Any) -> None:
@@ -259,14 +262,25 @@ def test_the_same_rows_give_the_same_facts_as_github_s_answers(
 # --------------------------------------------------------------------------------------------- what proves the mirror
 
 
-def gap(scene: Scene, event: str) -> None:
+def gap(
+    scene: Scene,
+    event: str | None,
+    *,
+    closed_by: str | None = None,
+    minute: int = 3,
+    repository: int | None = checks.REPO_ID,
+) -> None:
+    """A delivery of the pull request's life that never arrived: its gap is open, or closed without it."""
+    settled = closed_by == "settled"
     scene.execute(
-        "INSERT INTO hub.gh_delivery_gap (hook, delivery_id, event, http_status, reason, delivered_at, listed_at)"
-        " VALUES (%s, 'lost-1', %s, 500, 'failed', now(), now())",
-        HOOK,
-        event,
-    )
-    scene.execute("UPDATE hub.gh_hook_health SET open_failed = 1 WHERE hook = %s", HOOK)
+        "INSERT INTO hub.gh_delivery_gap (hook, delivery_id, event, http_status, reason, delivered_at, listed_at,"
+        " repository_id, closed_at, closed_by) VALUES (%s, gen_random_uuid()::text, %s, %s, %s, %s, now(), %s,"
+        " CASE WHEN %s::text IS NOT NULL THEN now() END, %s)",
+        HOOK, event, 413 if settled else 500, "size" if settled else "failed", checks.when(minute), repository,
+        closed_by, closed_by,
+    )  # fmt: skip
+    if closed_by is None:
+        scene.execute("UPDATE hub.gh_hook_health SET open_failed = 1 WHERE hook = %s", HOOK)
 
 
 UNPROVEN: dict[str, Callable[[Scene], object]] = {
@@ -285,6 +299,8 @@ UNPROVEN: dict[str, Callable[[Scene], object]] = {
         "UPDATE hub.gh_position SET rebuild_requested_at = now() WHERE name = 'projector'"
     ),
     "a-lost-delivery": lambda scene: gap(scene, "check_run"),
+    "a-lost-review": lambda scene: gap(scene, "pull_request_review"),
+    "a-lost-draft-event": lambda scene: gap(scene, "pull_request"),
     "not-compared": lambda scene: scene.execute("UPDATE hub.gh_hook_health SET compared_at = NULL"),
 }
 
@@ -305,6 +321,8 @@ def test_a_hub_that_compares_no_webhook_or_misses_one_proves_nothing(
     assert scene.load(hooks=(HOOK, "app:2")) is None
     gap(scene, "deployment")  # of no fact of a merge
     assert isinstance(scene.load(), mirrored.Mirrored)
+    scene.execute("UPDATE hub.gh_hook_health SET open_unstored = %s", ledger.MAX_MISSING)
+    assert scene.load() is None  # more than are looked through
 
 
 def test_an_open_reason_of_the_pull_request_proves_nothing(stored: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -336,19 +354,136 @@ def test_each_list_needs_its_own_proof(stored: Desk, monkeypatch: pytest.MonkeyP
     assert scene.held().answer(f"/repos/{STORED}/commits/{HEAD}/check-runs", ()) is None
 
 
-def test_a_pull_request_opened_before_the_webhook_keeps_what_the_reader_counts(
+LISTS = (f"issues/{NUMBER}/comments", f"pulls/{NUMBER}/reviews", f"issues/{NUMBER}/timeline")
+
+
+def unproven(scene: Scene) -> bool:
+    """Whether GitHub is asked for the three lists no other witness than the ledger proves; all or none of them."""
+    found = scene.held()
+    answers = [found.answer(f"/repos/{STORED}/{path}", ()) for path in LISTS]
+    assert len({answer is None for answer in answers}) == 1
+    assert found.head is not None  # the reader counted the checks itself
+    return answers[0] is None
+
+
+def test_a_pull_request_opened_before_the_webhook_is_asked_at_github(
     stored: Desk, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     scene = Scene(stored, monkeypatch, STATES["reviewed"], opened=False)
-    found = scene.held()
-    assert (found.reviews, found.timeline) == (None, False)
-    assert found.comments is not None
-    assert found.comments.total == 2
-    assert found.answer(f"/repos/{STORED}/issues/{NUMBER}/timeline", ()) is None
-    assert found.answer(f"/repos/{STORED}/pulls/{NUMBER}/reviews", ()) is None
-    assert found.answer(f"/repos/{STORED}/commits/{MERGE}/check-runs", (), MERGE) is None
-    scene.reader(comments=1)
-    assert scene.held().comments is None
+    assert unproven(scene)
+    assert scene.held().answer(f"/repos/{STORED}/commits/{MERGE}/check-runs", (), MERGE) is None
+
+
+LOST: dict[str, Callable[[Scene], object]] = {
+    "a review, given up": lambda scene: gap(scene, "pull_request_review", closed_by="expired"),
+    "a draft event, given up": lambda scene: gap(scene, "pull_request", closed_by="expired"),
+    "a review an import replaced": lambda scene: gap(scene, "pull_request_review", closed_by="import"),
+    "a review the route refused": lambda scene: gap(scene, "pull_request_review", closed_by="settled"),
+    "a delivery without a name": lambda scene: gap(scene, None, closed_by="expired"),
+    "a review of an unknown repository": lambda scene: gap(
+        scene, "pull_request_review", closed_by="expired", repository=None
+    ),
+    "a pause beyond GitHub's list": lambda scene: scene.execute(
+        "UPDATE hub.gh_hook_health SET unlisted_until = %s", checks.when(3)
+    ),
+    "a list compared only since later": lambda scene: scene.execute(
+        "UPDATE hub.gh_hook_health SET first_floor = %s", checks.when(3)
+    ),
+    "a list without a first walk": lambda scene: scene.execute("UPDATE hub.gh_hook_health SET first_floor = NULL"),
+}
+
+
+@pytest.mark.parametrize("name", LOST)
+def test_a_delivery_lost_since_the_opening_leaves_the_lists_to_github(
+    stored: Desk, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    scene = Scene(stored, monkeypatch, STATES["reviewed"])
+    assert not unproven(scene)
+    LOST[name](scene)
+    assert unproven(scene)
+    # and the merge commit's checks, which the reader does not count
+    assert scene.held().merge_of(MERGE) is None
+
+
+def test_what_was_lost_before_the_opening_or_is_of_no_fact_changes_nothing(
+    stored: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scene = Scene(stored, monkeypatch, STATES["reviewed"])
+    gap(scene, "pull_request_review", closed_by="expired", minute=-1)
+    gap(scene, "deployment", closed_by="expired")
+    gap(scene, "pull_request_review", closed_by="settled", repository=checks.REPO_ID + 1)
+    gap(scene, "pull_request_review", closed_by="stored")
+    scene.execute("UPDATE hub.gh_hook_health SET unlisted_until = %s", checks.when(-1))
+    assert not unproven(scene)
+
+
+def test_a_loss_the_ledger_has_not_looked_for_yet_leaves_the_lists_to_github(
+    stored: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scene = Scene(stored, monkeypatch, STATES["reviewed"])
+    scene.healthy(ahead=mirrored.PROVEN_S - 1)
+    assert unproven(scene)
+    scene.execute("UPDATE hub.gh_hook_health SET compared_through = NULL")
+    assert unproven(scene)
+    scene.healthy()
+    assert not unproven(scene)
+
+
+def test_a_lost_change_request_and_a_lost_hold_still_reach_the_facts(
+    stored: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """GitHub knows a review that requests changes and a draft hold whose deliveries were given up."""
+    lost = State(
+        reviews=listed([(2, PERSON, "CHANGES_REQUESTED", HEAD)]),
+        drafts=[("converted_to_draft", PERSON, 2), ("ready_for_review", PERSON, 3)],
+    )
+    scene = Scene(stored, monkeypatch, State())
+    scene.state = lost
+    gap(scene, "pull_request_review", closed_by="expired")
+    gap(scene, "pull_request", closed_by="import")
+    (asked, _, _), (told, _, _) = scene.built(None), scene.built(scene.held())
+    assert json.dumps(told.facts, sort_keys=True) == json.dumps(asked.facts, sort_keys=True)
+    assert told.facts != scene_facts(scene)
+
+
+def scene_facts(scene: Scene) -> Any:
+    """The facts of the pull request without what was lost."""
+    scene.state = State()
+    return scene.built(None)[0].facts
+
+
+# (what the hub's own rows know of the merge commit's check, whether the mirror's rows stand)
+KNOWN = {
+    "the same": (1, "completed", "success", True),
+    "running again": (1, "in_progress", None, False),
+    "a newer run": (2, "queued", None, False),
+    "an older run": (0, "completed", "failure", True),
+    "another result": (1, "completed", "failure", False),
+}
+
+
+@pytest.mark.parametrize("name", KNOWN)
+@pytest.mark.parametrize("kind", ["check_run", "status"])
+def test_a_merge_commit_s_check_the_hub_knows_otherwise_is_asked_at_github(
+    stored: Desk, monkeypatch: pytest.MonkeyPatch, name: str, kind: str
+) -> None:
+    more, state, conclusion, stands = KNOWN[name]
+    if kind == "status":
+        held = State(merged=[], statuses=[])
+        scene = Scene(stored, monkeypatch, held)
+        stored.deliver(("status", {**checks.status(8, "pending", 1, context="x"), "sha": MERGE}))
+        stored.deliver(("status", {**checks.status(9, "success", 2, context="lint"), "sha": MERGE}))
+        scene.healthy()
+    else:
+        green = checks.run(9, "completed", 4, conclusion="success", name="lint", sha=MERGE)
+        scene = Scene(stored, monkeypatch, State(merged=[green]))
+    assert scene.held().merge_of(MERGE) is not None
+    scene.execute(
+        "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, workflow, name, status, conclusion,"
+        " github_id, read_at) VALUES (gen_random_uuid(), %s, %s, %s, %s, '', 'lint', %s, %s, %s, %s)",
+        stored.desk.org, str(stored.repo), MERGE, kind, state, conclusion, 8 + more, scene.clock(),
+    )  # fmt: skip
+    assert (scene.held().merge_of(MERGE) is not None) is stands
 
 
 def test_only_the_reads_of_the_pull_request_are_answered(stored: Desk, monkeypatch: pytest.MonkeyPatch) -> None:

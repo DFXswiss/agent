@@ -21,20 +21,33 @@ and `Mirrored.answer` answers those reads in GitHub's form, so the rules decide 
 
 Beyond that each fact has its own condition:
 
-- **Comments**: the mirror holds the delivery that opened the pull request, so every comment came after the webhook did,
-  and at least as many comments as the reader counted at GitHub; without that delivery exactly as many.
-- **Reviews** and **timeline** (who made it a draft or ready): the mirror holds the delivery that opened the pull
-  request. The timeline names these two kinds of events alone, the only ones a rule reads (`rules.draft_hold`), with
-  the time of the pull request in their delivery and the delivery's number as the event's ID; two of them in one
-  second are GitHub's to order.
+- **Comments**, **reviews** and **timeline** (who made it a draft or ready): the reader reads none of their contents, so
+  only the ledger can show a lost one, and it must have looked at the whole life of the pull request:
+  - *from its opening* (`_unbroken`): the mirror holds the delivery that opened it, every webhook's list was compared
+    from before that time on without a pause longer than GitHub keeps its list, and no gap of `EVENTS` of the
+    repository since then was closed without its delivery (refused, expired, or replaced by an import, which brings
+    none of the three);
+  - *up to its newest change* (`_reached`): the ledger compared every webhook beyond the newest delivery of the pull
+    request and the reader's newest time of it, by `PROVEN_S`. A build right after a change therefore asks GitHub for
+    the three lists. A later change that is lost moves the reader's time of the pull request, so its facts are due and
+    this condition fails again.
+  Of the comments there are also at least as many as the reader counted at GitHub. The timeline names the two kinds of
+  draft events alone, the only ones a rule reads (`rules.draft_hold`), with the time of the pull request in their
+  delivery and the delivery's number as the event's ID; two of them in one second are GitHub's to order.
 - **Checks of the head** (`heldchecks.Head`): the state and the counts of the mirror are those the reader stored; for a
   head without any check, the reader found none either and the opening delivery is held.
 - **Checks of GitHub's merge commit**: GitHub makes that commit after the head and the base it merges, so after the
-  opening delivery; with it held and no gap, a commit without a delivery has no check.
+  opening delivery; with an unbroken list since then, a commit without a delivery has no check. The hub's own rows of
+  the commit's checks (`hub.core_check`) are the second witness (`_agrees`): a run they know and the mirror does not, or
+  knows with another result, is GitHub's to tell, so a check that runs again never reads as its old green one.
 - **A head that moved during the build** (`still`): both witnesses still name the same head at the end.
 
 What no delivery carries stays a request: whether GitHub can merge the pull request with its merge commit, and an
-approver's permission. The statements run in the reader's jobs, never in a request of the Agent API (ADR-1191).
+approver's permission.
+
+`Mirrored.proven_at` says until when the ledger proves the rows, `PROVEN_S` before its newest compared delivery: facts
+kept again without a build are of that time, not of now (`agent_hub.automerge.unchanged`). The statements run in the
+reader's jobs, never in a request of the Agent API (ADR-1191).
 """
 
 from __future__ import annotations
@@ -58,6 +71,9 @@ from agent_hub.pulls import derive
 RECONCILED_S = heldchecks.RECONCILED_S
 SLACK_S = sessionread.SLACK_S
 AHEAD = sessionread.AHEAD
+PROVEN_S = SLACK_S + ledger.SETTLE_SECONDS
+"""How far the ledger's newest compared delivery lies beyond what its list proves: an answer `2XX` counts as lost only
+`ledger.SETTLE_SECONDS` after it was sent, and GitHub's time of a change and its delivery differ by up to `SLACK_S`."""
 EVENTS = (
     "pull_request",
     "pull_request_review",
@@ -93,10 +109,12 @@ SCENE = (
 waits for it, by their keys."""
 DIGESTS = "SELECT fact_digest, text_digest FROM hub.gh_pull WHERE id = %(pull)s AND owner = %(owner)s"
 ACTED = (
-    "SELECT max(e.seq) FILTER (WHERE e.action = ANY(%(drafts)s)), max(e.seq) FILTER (WHERE e.action = ANY(%(heads)s))"
+    "SELECT min(e.at) FILTER (WHERE e.action = 'opened'), max(e.seq) FILTER (WHERE e.action = ANY(%(drafts)s)),"
+    " max(e.seq) FILTER (WHERE e.action = ANY(%(heads)s))"
     " FROM hub.gh_pull_event e WHERE e.pull_id = %(pull)s AND e.owner = %(owner)s"
 )
-"""The newest delivered event of the pull request that made it a draft or ready, and the newest that named a head."""
+"""When the pull request was opened, None without that delivery, its newest delivered event that made it a draft or
+ready, and the newest that named a head."""
 DRAFT_EVENTS = (
     "SELECT e.action, e.at, e.seq, w.body FROM hub.gh_pull_event e JOIN hub.github_delivery_raw w ON w.seq = e.seq"
     " WHERE e.pull_id = %(pull)s AND e.owner = %(owner)s AND e.action = ANY(%(drafts)s) ORDER BY e.at, e.seq"
@@ -106,21 +124,56 @@ THREADS = (
     "SELECT count(*), max(seq) FROM hub.gh_review_thread WHERE repository_id = %(repository)s AND number = %(number)s"
     " AND owner = %(owner)s"
 )
-GAPS = (
-    "SELECT EXISTS (SELECT 1 FROM hub.gh_delivery_gap g WHERE g.hook = ANY(%(hooks)s) AND g.closed_at IS NULL"
-    " AND g.reason IN ('failed', 'unstored', 'signature') AND (g.event IS NULL OR g.event = ANY(%(events)s)))"
+_OPEN = (
+    "(SELECT g.event FROM hub.gh_delivery_gap g WHERE g.hook = h.hook AND g.closed_at IS NULL"
+    " AND g.reason = '{reason}' ORDER BY g.delivered_at LIMIT %(most)s)"
 )
+GAPS = (
+    "SELECT EXISTS (SELECT 1 FROM unnest(%(hooks)s::text[]) h(hook) CROSS JOIN LATERAL ("
+    + " UNION ALL ".join(_OPEN.format(reason=reason) for reason in ledger_store.OPEN_REASONS)
+    + ") o WHERE o.event IS NULL OR o.event = ANY(%(events)s))"
+)
+"""Whether an open gap is of one of `EVENTS` or of no named event, by the partial index of each reason: the order and
+the limit keep each read on it, whatever share of the never deleted table the statistics expect to match."""
+_GIVEN_UP = (
+    " SELECT 1 FROM hub.gh_delivery_gap g WHERE g.hook = h.hook AND g.closed_by IN ('settled', 'expired', 'import')"
+    " AND g.repository_id {repository} AND g.event {event} AND g.delivered_at >= %(since)s"
+    " ORDER BY g.delivered_at LIMIT 1"
+)
+LOST = (
+    "SELECT EXISTS (SELECT 1 FROM unnest(%(hooks)s::text[]) h(hook) CROSS JOIN unnest(%(events)s::text[]) v(event)"
+    " CROSS JOIN LATERAL ("
+    # NULL: GitHub's list named no repository or no event, or the gap is older than the column of the repository
+    + " UNION ALL ".join(
+        f"({_GIVEN_UP.format(repository=repository, event=event)})"
+        for repository in ("= %(repository)s", "IS NULL")
+        for event in ("= v.event", "IS NULL")
+    )
+    + ") l)"
+)
+"""Whether a delivery of `EVENTS`, or of an event GitHub's list did not name, sent since the opening for the repository
+was given up: its gap is closed and the delivery never stored. One entry of the index `gh_delivery_gap_lost` per hook
+and event, by its order and limit as in `GAPS`."""
+KNOWN = (
+    "SELECT c.kind, c.name, c.status = 'completed', c.conclusion, c.github_id FROM hub.core_check c"
+    " WHERE c.repo_id = %(repo)s AND c.head_sha = %(sha)s AND c.kind IN ('check_run', 'status')"
+    " AND c.github_id IS NOT NULL"
+)
+"""The checks of a commit as the hub's own rows know them, one per name and workflow, by the unique key."""
 HEAD_NOW = (
     "SELECT EXISTS (SELECT 1 FROM hub.core_pull c JOIN hub.gh_pull g ON g.repository_id = %(repository)s"
     " AND g.number = c.number AND g.owner = %(owner)s WHERE c.repo_id = %(repo)s AND c.number = %(number)s"
     " AND c.head_sha = %(sha)s AND g.head_sha = %(sha)s AND c.state = 'open' AND g.state = 'open')"
 )
-STATEMENTS = (SCENE, DIGESTS, ACTED, DRAFT_EVENTS, THREADS, GAPS, HEAD_NOW)
+STATEMENTS = (SCENE, DIGESTS, ACTED, DRAFT_EVENTS, THREADS, GAPS, LOST, KNOWN, HEAD_NOW)
 """The statements of this module beside those of `ghmirror.sessionread` and `ghmirror.ci`, each by a key or an index of
 the pull request (`tests/platform/hub/automerge/test_mirrored_timing.py` times each)."""
 _LAST = 2**62
 """Beyond every ID of GitHub: a page of a list after it names the list's count and version alone."""
 _COMMIT_RE = re.compile(r"/commits/([0-9a-f]{40})/")
+
+
+NEVER = datetime.min.replace(tzinfo=UTC)
 
 
 @dataclass(frozen=True)
@@ -163,6 +216,10 @@ class Mirrored:
     timeline: bool = False
     head: heldchecks.Head | None = None
     now: datetime = datetime.min
+    proven_at: datetime = NEVER
+    """Until when the ledger proves these rows: a delivery lost before shows as a gap (module docstring)."""
+    unbroken: bool = False
+    """No delivery of `EVENTS` was lost since the pull request was opened, as far as the ledger looked."""
     lists: dict[str, list[dict[str, Any]] | None] = field(default_factory=dict)
     merges: dict[str, heldchecks.Head | None] = field(default_factory=dict)
 
@@ -247,13 +304,15 @@ class Mirrored:
 
     def merge_of(self, sha: str) -> heldchecks.Head | None:
         """The checks of GitHub's merge commit `sha`, none of them for a commit no delivery names (module docstring);
-        None where the mirror cannot say. Only with the opening delivery held (`timeline`)."""
+        None where the mirror cannot say or the hub's own rows say otherwise. Only while no delivery since the opening
+        was lost (`unbroken`)."""
         if sha not in self.merges:
             found = None
-            if self.timeline:
+            if self.unbroken:
                 with _transaction(self.pool) as connection:
                     checks = ci.head_checks(connection, self.repository, self.owner, sha, self.now, enabled=True)
-                if checks.state != ci.UNKNOWN or checks.reasons == ("not_held",):
+                    known = connection.execute(KNOWN, {"repo": self.repo_id, "sha": sha}).fetchall()
+                if (checks.state != ci.UNKNOWN or checks.reasons == ("not_held",)) and _agrees(checks, known):
                     found = heldchecks.Head(self.repo, self.number, sha, checks, whole=True)
             self.merges[sha] = found
         return self.merges[sha]
@@ -294,18 +353,61 @@ def checks_digest(checks: ci.HeadChecks) -> str:
     return hashlib.sha256(repr(rows).encode()).hexdigest()
 
 
-def gapless(connection: Any, hooks: Collection[str], now: datetime) -> bool:
-    """Whether GitHub's own lists of deliveries show none of `EVENTS` missing (module docstring)."""
+def _agrees(checks: ci.HeadChecks, known: Sequence[Any]) -> bool:
+    """Whether the mirror's checks of a commit hold every one the hub's own rows know (`KNOWN`), with the same result or
+    replaced by a newer one of its name."""
+    held = {("check_run", run.id): (run.status == "completed", run.conclusion) for run in checks.runs}
+    newest: dict[tuple[str, str], int] = {}
+    for run in checks.runs:
+        newest[("check_run", run.name)] = max(run.id, newest.get(("check_run", run.name), 0))
+    for status in checks.statuses:
+        done = status.state != "pending"
+        held[("status", status.id)] = (done, status.state if done else None)
+        newest[("status", status.context)] = max(status.id, newest.get(("status", status.context), 0))
+    return all(
+        held.get((kind, ident)) == (done, conclusion) or newest.get((kind, name), 0) > ident
+        for kind, name, done, conclusion, ident in known
+    )
+
+
+def _reached(rows: Sequence[ledger_store.Health]) -> datetime:
+    """Until when the lists of all webhooks prove what was lost (`PROVEN_S`)."""
+    through = min(item.compared_through or NEVER for item in rows)
+    return NEVER if through == NEVER else through - timedelta(seconds=PROVEN_S)
+
+
+def _unbroken(connection: Any, rows: Sequence[ledger_store.Health], repository: int, opened: datetime | None) -> bool:
+    """Whether no delivery of `EVENTS` of the repository was given up since the pull request was `opened` (module
+    docstring); None: the mirror does not hold that delivery."""
+    if opened is None:
+        return False
+    for item in rows:
+        if item.first_floor is None or item.first_floor > opened:
+            return False
+        if item.unlisted_until is not None and item.unlisted_until >= opened:
+            return False
+    hooks = sorted(item.hook for item in rows)
+    values = {"hooks": hooks, "events": list(EVENTS), "since": opened, "repository": repository}
+    return not connection.execute(LOST, values).fetchone()[0]
+
+
+def gapless(connection: Any, hooks: Collection[str], now: datetime) -> list[ledger_store.Health] | None:
+    """The rows of the webhooks when GitHub's own lists of deliveries show none of `EVENTS` missing now (module
+    docstring), else None."""
     rows = [item for item in ledger_store.health(connection) if item.hook in hooks]
     if not hooks or len(rows) != len(hooks):
-        return False
+        return None
     blind = {"not_compared", "list_failed", "import"}
     if any(blind & set(ledger.reasons_of(item, now)) for item in rows):
-        return False
-    if not any(item.open_failed + item.open_signature + item.open_unstored for item in rows):
-        return True
-    row = connection.execute(GAPS, {"hooks": sorted(hooks), "events": list(EVENTS)}).fetchone()
-    return not row[0]
+        return None
+    missing = sum(item.open_failed + item.open_signature + item.open_unstored for item in rows)
+    if not missing:
+        return rows
+    if missing > ledger.MAX_MISSING:  # an outage of the webhook, too many to look through for their events
+        return None
+    values = {"hooks": sorted(hooks), "events": list(EVENTS), "most": ledger.MAX_MISSING}
+    row = connection.execute(GAPS, values).fetchone()
+    return None if row[0] else rows
 
 
 def _page(connection: Any, statement: str, pull: Mirrored | Sequence[Any], after: int) -> list[Any]:
@@ -347,7 +449,8 @@ def load(
     key = (github_id, number, repo.partition("/")[0])
     names = {"repository": key[0], "number": number, "owner": key[2]}
     held = connection.execute(sessionread.HELD, {**names, "text": False}).fetchone()
-    if held is None or not gapless(connection, hooks, now):
+    listed = None if held is None else gapless(connection, hooks, now)
+    if held is None or listed is None:
         return None
     pull_id, held_state, merged, held_draft, held_sha, held_base, as_of, arrived, open_reason, opened, _body = held
     late = arrived < updated_at - timedelta(seconds=SLACK_S)
@@ -356,11 +459,13 @@ def load(
         return None
     own = {"pull": pull_id, "owner": key[2]}
     digests = connection.execute(DIGESTS, own).fetchone()
-    drafted, named = connection.execute(ACTED, {**own, "heads": list(HEADS), "drafts": list(DRAFTS)}).fetchone()
+    opened_at, drafted, named = connection.execute(
+        ACTED, {**own, "heads": list(HEADS), "drafts": list(DRAFTS)}
+    ).fetchone()
     threads = connection.execute(THREADS, names).fetchone()
     comments = _listed(_page(connection, sessionread.COMMENTS, key, _LAST))
     reviews = _listed(_page(connection, sessionread.REVIEWS, key, _LAST))
-    if comments is not None and (comments.total < count or (not opened and comments.total != count)):
+    if comments is not None and comments.total < count:
         comments = None
     checks = ci.head_checks(connection, github_id, key[2], sha, now, enabled=True)
     head = None
@@ -380,6 +485,9 @@ def load(
     found = Mirrored(
         pool, repo_id, github_id, repo, number, pull_id, sha, draft, int(named or 0),
         hashlib.sha256(repr((sha, base, draft, *rows)).encode()).hexdigest(), as_of,
-        mergeable=row[10] if row[11] else None, comments=comments, head=head, now=now,
+        mergeable=row[10] if row[11] else None, head=head, now=now, proven_at=_reached(listed),
+        unbroken=_unbroken(connection, listed, github_id, opened_at),
     )  # fmt: skip
-    return replace(found, reviews=reviews, timeline=True) if opened else found
+    if not found.unbroken or found.proven_at < max(arrived, updated_at):
+        return found
+    return replace(found, comments=comments, reviews=reviews, timeline=True)

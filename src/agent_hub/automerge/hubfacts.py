@@ -2449,8 +2449,8 @@ def _remember(
 
 
 def _renew(context: Any, state: _Pass, job: _Job) -> bool:
-    """Keep the facts of a pull request whose build would read exactly what the last one read, with the time of now and
-    without a request (`unchanged`); False when it must be built."""
+    """Keep the facts of a pull request whose build would read exactly what the last one read, without a request and
+    with the time they are proven for (`unchanged`); False when it must be built."""
     from agent_hub.db.pool import transaction  # noqa: PLC0415 - the reader's pool helper
     from agent_hub.merging import requests  # noqa: PLC0415 - the merging area imports auto-merge
 
@@ -2461,10 +2461,13 @@ def _renew(context: Any, state: _Pass, job: _Job) -> bool:
     if not seen.same(_inputs(context, job), job.held, job.tips, job.at):
         return False
     with transaction(context.pool) as connection:
-        if not unchanged.renew(connection, key, seen, job.at, pull.source_read_at):
+        proven = unchanged.renew(
+            connection, key, seen, job.at, pull.source_read_at, proven_at=job.held.proven_at, aged_s=REBUILD_S
+        )
+        if proven is None:
             return False
         waited = requests.facts_kept(connection, job.org_id, pull.full_name, pull.number)
-    unchanged.UNCHANGED.renewed(key, seen, job.at)
+    unchanged.UNCHANGED.renewed(key, seen, proven)
     if waited:
         wake(requests.EXECUTE_JOB)  # a live merge request waited for these facts
     state.kept += 1

@@ -9,15 +9,15 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import Callable
-from datetime import datetime
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
-from agent_hub.automerge import hubdecide, hubfacts, standing, unchanged
+from agent_hub.automerge import hubdecide, hubfacts, mirrored, standing, unchanged
 from agent_hub.automerge.store import PROTECTED_PATHS
-from agent_hub.merging import requests
+from agent_hub.merging import conditions, requests
 from agent_hub.pulls.github_app import GitHubAppError
 from agent_hub.pulls.told import TOLD
 from tests.platform.hub.automerge import test_hubfacts_device_parity as parity
@@ -79,9 +79,9 @@ class Lane:
         )  # fmt: skip
 
     def due(self, seconds: float = 60) -> None:
-        """Time passes, both witnesses look again, and the reader's row changes."""
+        """Time passes, both witnesses look again - the ledger up to now -, and the reader's row changes."""
         self.scene.clock.advance(seconds)
-        self.scene.healthy()
+        self.scene.healthy(ahead=0)
         self.stored.reconciled(self.scene.clock())
         self.changed()
 
@@ -117,11 +117,11 @@ def test_a_build_whose_inputs_did_not_change_asks_nothing(lane: Lane) -> None:
     facts, built, knew, _failure = lane.kept()
     decided = len(lane.decided)
     for _ in range(3):
-        lane.due()
+        lane.due(75)
         assert lane.build() == 0
         again, now, read, failure = lane.kept()
         assert (again, failure) == (facts, None)
-        assert built < now == lane.scene.clock()
+        assert built < now == lane.scene.clock() - timedelta(seconds=mirrored.PROVEN_S)  # what the ledger proves
         assert read > knew
         built, knew = now, read
     assert len(lane.decided) == decided + 3  # its links are decided as after a build
@@ -195,6 +195,57 @@ def test_a_check_that_starts_to_run_builds_nothing(stored: Desk, monkeypatch: py
     stored.deliver(("check_run", checks.run(2, "in_progress", 3, name="test")))
     lane.due()
     assert lane.build() == 0
+
+
+def test_a_check_the_reader_knows_and_the_mirror_missed_is_never_renewed(lane: Lane) -> None:
+    """A green check runs again and the delivery of it was lost: the rows of the mirror are the same as before."""
+    lane.ready()
+    before, facts = lane.scene.held().digest, lane.kept()[0]
+    lane.scene.reader(ci="pending", ci_counts='{"pending": 1}')
+    lane.github.world.lists[f"/repos/{REPO}/commits/{HEAD}/check-runs"] = [checks.run(2, "queued", 6)["check_run"]]
+    lane.due()
+    assert lane.scene.held().digest == before
+    assert lane.build() > 0
+    assert lane.kept()[0] != facts  # GitHub's rows of the check that runs again
+
+
+def test_a_renewal_never_makes_an_old_check_newer_than_the_ledger_proves(lane: Lane) -> None:
+    """A check of the merge commit that runs again after the facts stays a change after them."""
+    lane.ready()
+    built = lane.kept()[1]
+    lane.scene.clock.advance(30)
+    again = lane.scene.clock()
+    row = ("check_run", "lint", "", "in_progress", None, 9, again, None, None, MERGE)
+    lane.due(10)
+    assert lane.build() == 0
+    renewed = lane.kept()[1]
+    assert renewed == built  # nothing was read again, and the ledger proves nothing newer
+    assert conditions._merge_check_changed([row], HEAD, renewed)
+
+
+def test_a_merge_commit_s_check_the_hub_saw_run_again_is_never_renewed(lane: Lane) -> None:
+    green = checks.run(9, "completed", 4, conclusion="success", name="lint", sha=MERGE)
+    lane.stored.deliver(("check_run", green))
+    lane.github.world.lists[f"/repos/{REPO}/commits/{MERGE}/check-runs"] = [green["check_run"]]
+    lane.ready()
+    lane.due()
+    assert lane.build() == 0
+    lane.scene.execute("UPDATE hub.core_check SET status = 'queued', conclusion = NULL WHERE head_sha = %s", MERGE)
+    lane.due()
+    assert lane.build() > 0
+
+
+def test_facts_the_ledger_cannot_prove_fresh_are_built_when_they_aged(
+    lane: Lane, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(standing, "STANDS_S", 3600)  # the rules of the repository are not what builds again
+    lane.ready()
+    lane.scene.clock.advance(hubfacts.REBUILD_S)
+    lane.scene.execute("UPDATE hub.gh_hook_health SET compared_at = %s, listed_at = %s", *[lane.scene.clock()] * 2)
+    lane.stored.reconciled(lane.scene.clock())
+    lane.changed()  # no webhook was sent since: the list was compared, but only through the last delivery
+    assert lane.build() > 0
+    assert lane.kept()[1] == lane.scene.clock()
 
 
 def test_a_whole_build_runs_at_least_every_hour(lane: Lane, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -359,12 +410,12 @@ MEASURED: dict[str, dict[str, tuple[int, int]]] = {
         "re-read": (19, 0),
     },
     "now": {
-        "first": (14, 14),
+        "first": (17, 17),
         "settled": (6, 3),
         "again": (0, 0),
         "check runs": (0, 0),
         "check ended": (1, 0),
-        "comment": (3, 0),
+        "comment": (6, 1),
         "base pushed": (5, 4),
         "base settled": (2, 0),
         "re-read": (0, 0),
@@ -373,7 +424,8 @@ MEASURED: dict[str, dict[str, tuple[int, int]]] = {
 """Of each build of one pull request every request and, behind it, the counted ones: as before #3107 and now.
 
 The builds: the first; one after the base's tip settled; one with nothing changed; a check that goes from queued to
-running; its end; a comment; a push to the base; one after that tip settled; the reader's re-read after the push."""
+running; its end; a comment, which the ledger has not reached yet, so the three lists of the pull request are asked, as
+in the first build; a push to the base; one after that tip settled; the reader's re-read after the push."""
 
 
 class Before(hubfacts.AppRead):

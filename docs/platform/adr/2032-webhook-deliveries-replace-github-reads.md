@@ -343,6 +343,7 @@ The 586 of `github.get_pull_request` are its 128 file reads and 38 others of the
 The six measured callers are 1405 of the 4277 counted requests, so this change alone can never save more than a third; the rest is Git data (#3055), writes, and reads this section does not name.
 Amended on 2026-12-27 (#3107), on the owner's order: every build of the facts of a merge takes comments, reviews, draft events and checks from the mirror, no longer only the checks of a draft.
 [ADR-2939](2939-the-facts-of-a-merge-are-built-by-the-event.md), section "Requests of a build", names what proves the mirror complete for each fact; without the proof GitHub is asked.
+A gap of the ledger now names the repository of its delivery (`gh_delivery_gap.repository_id`), and `gh_hook_health.unlisted_until` keeps the end of the newest pause longer than GitHub's list, so a loss stays known after its gap closed.
 There is no comparison phase (section 3.7): tests prove that the same rows give the same facts, and the read of section 3.11 stays.
 
 Not built: `github.list_commits` (R-093), the reads of one issue and of issues, one commit, one run, the jobs of a run, and the controller's other poll reads, most of which GitHub answers `304`.

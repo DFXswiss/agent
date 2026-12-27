@@ -77,12 +77,19 @@ In the same 24 minutes it sent 1,016 counted comparisons and 1,214 counted reads
    - no rebuild of the mirror runs, and every delivery stored before the build is projected (the build waits at most 2 seconds for it);
    - the delivery ledger compared every webhook with GitHub's own list, and none of the events that carry these facts is missing;
    - the reader read the repository without an error at most 120 seconds ago, and its row and the mirror's name the same state, draft, head, base and checks;
-   - comments: the mirror holds the delivery that opened the pull request and at least as many as the reader counts, or exactly as many without that delivery;
-   - reviews, draft events and the checks of the merge commit: the mirror holds the delivery that opened the pull request.
+   - comments, reviews, draft events and the checks of the merge commit: the mirror holds the delivery that opened the pull request, and no delivery of the repository with such a fact was lost since.
+     A lost delivery is an open gap of the ledger, a gap closed without its delivery (`settled`, `expired`, `import`), or anything GitHub sent before the ledger's first walk or during a pause of more than three days (`gh_hook_health.unlisted_until`);
+   - comments, reviews and draft events: the ledger also compared every webhook at least 65 seconds beyond the newest change of the pull request.
+     The reader reads none of the three, so nothing else shows that one of them was lost, and a build right after a change asks GitHub for them;
+   - comments: at least as many as the reader counts;
+   - the checks of the merge commit: `hub.core_check` knows no check of it that the mirror lacks or holds with another result.
 6. One read of `GET /repos/{r}/pulls/{n}` stays in each build: no delivery says whether GitHub can merge the pull request, nor names its merge commit.
    It is also the confirming read of [ADR-2032](2032-webhook-deliveries-replace-github-reads.md) section 3.11.
    An approver's permission stays a request as well.
-7. A pull request that is due although no input of its facts changed keeps them with a new time, without a build and without a request (`agent_hub.automerge.unchanged`).
+7. A pull request that is due although no input of its facts changed keeps them without a build and without a request (`agent_hub.automerge.unchanged`).
+   The facts keep their true age: their time becomes the one up to which the ledger proves the mirror complete, never the time of the renewal.
+   So an old green check stays as old as it is for every rule that reads that time, and a check of the merge commit that ran again after it still counts as a change.
+   Only a mirror that proves every list and the checks of the head renews anything, and facts it cannot prove younger than `REBUILD_S` are built.
    Each build remembers what it was built from: the mirror's rows, the tips of the branches it read, the shared answers of the repository, and what it took from the hub's own tables.
    It is not remembered when it made any other read, when a read failed, or when GitHub's answer may still change without an event: a merge not computed yet, or a state other than `clean` or `dirty` for one that is no draft.
    A whole build runs at least once an hour all the same, and once after a restart.
@@ -92,11 +99,11 @@ Measured with GitHub's double (`tests/platform/hub/automerge/test_hubfacts_uncha
 
 | Build of one pull request | Before | Now |
 |---|---|---|
-| First | 26 / 25 | 14 / 14 |
+| First, right after a change of the pull request | 26 / 25 | 17 / 17 |
 | Again, nothing changed | 19 / 0 | 0 / 0 |
 | A check goes from queued to running | 19 / 3 | 0 / 0 |
 | The check ends | 19 / 4 | 1 / 0 |
-| A comment | 19 / 1 | 3 / 0 |
+| A comment | 19 / 1 | 6 / 1 |
 | A push to the base | 22 / 7 | 5 / 4, of which 3 are shared by all pull requests of the base |
 | The reader's re-read after the push | 19 / 0 | 0 / 0 |
 

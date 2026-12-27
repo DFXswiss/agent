@@ -5,7 +5,14 @@ input of its facts: the reader's own re-read after a push to the base, a check t
 second webhook's copy of a delivery, and time itself. A whole build asked GitHub every time.
 
 `UNCHANGED` remembers of each build what it was built from (`Seen`), and a due pull request with exactly the same inputs
-keeps its facts with a new time (`renew`), without a build and without a request.
+keeps its facts (`renew`), without a build and without a request.
+
+**The facts keep their true age** (`renew`). Nobody read a check, a review or a comment again, so the kept facts are not
+of now: they are of the time until which the delivery ledger proves that the mirror missed nothing
+(`mirrored.Mirrored.proven_at`), and never older than the build itself. Every rule that reads the age of the facts reads
+that time: how long they may decide (`hubfacts.MAX_AGE_S`), and whether a check of the merge commit changed after them
+(`agent_hub.merging.conditions`). Where the proof does not reach far enough to make aged facts fresh again
+(`hubfacts.REBUILD_S`), the pull request is built.
 
 **What a build is built from** (`hubfacts._covers`): the build notes each of its reads (`hubfacts.ASKS`), and it is
 remembered only when every single one is of these kinds; one read of another kind - an approver's permission, for
@@ -50,11 +57,11 @@ WORDS = {True: "clean", False: "conflict"}
 """The reader's word of a conflict (`hub.core_pull.mergeable`) for GitHub's `mergeable`."""
 Key = tuple[UUID, int]
 _RENEW = (
-    "UPDATE hub.core_pull_facts SET built_at = %(now)s, source_read_at = %(read)s WHERE repo_id = %(repo)s"
+    "UPDATE hub.core_pull_facts SET built_at = %(proven)s, source_read_at = %(read)s WHERE repo_id = %(repo)s"
     " AND number = %(number)s AND head_sha = %(sha)s AND failure IS NULL AND built_at = %(built)s"
-    " AND built_at <= %(now)s"
 )
-"""The kept facts of exactly the remembered build get a new time, by the key; none when another build was kept since."""
+"""The kept facts of exactly the remembered build get the time they are proven for, by the key; none when another build
+was kept since."""
 
 
 @dataclass(frozen=True)
@@ -77,14 +84,16 @@ class Seen:
     stood: standing.Stood
     built_at: datetime
     whole_at: datetime
-    """When the last whole build was taken; `built_at` moves with every renewal."""
+    """When the last whole build was taken; `built_at` moves with the renewals, as far as they are proven."""
     finished: bool
     """The build found the pull request finished, so its links are decided after a renewal too."""
 
     def same(self, inputs: str, held: mirrored.Mirrored, tips: Mapping[str, str], now: datetime) -> bool:
-        """Whether a build now would read exactly what this one read."""
+        """Whether a build now would read exactly what this one read. Only while the mirror proves every list and the
+        checks of the head: a check the reader knows and the mirror missed leaves the digest as it was."""
         return (
-            now - self.whole_at < timedelta(seconds=WHOLE_S)
+            held.whole
+            and now - self.whole_at < timedelta(seconds=WHOLE_S)
             and (inputs, held.digest, held.sha) == (self.inputs, self.digest, self.sha)
             and all(tips.get(branch) == tip for branch, tip in self.tips)
             and (held.mergeable is None or held.mergeable == WORDS[self.mergeable])
@@ -99,10 +108,24 @@ def merged_of(held: mirrored.Mirrored, merge: str | None) -> str | None:
     return None if found is None else mirrored.checks_digest(found.checks)
 
 
-def renew(connection: Any, key: Key, seen: Seen, now: datetime, source_read_at: datetime) -> bool:
-    """Give the kept facts of `seen` the time `now`; False when they are no longer that build's."""
+def renew(
+    connection: Any,
+    key: Key,
+    seen: Seen,
+    now: datetime,
+    source_read_at: datetime,
+    *,
+    proven_at: datetime,
+    aged_s: float,
+) -> datetime | None:
+    """Keep the facts of `seen` for the reader's state `source_read_at`, with the time they are proven for (module
+    docstring), which is the answer; None when they would be `aged_s` old even so, or are no longer that build's."""
+    proven = max(seen.built_at, min(proven_at, now))
+    if now - proven >= timedelta(seconds=aged_s):
+        return None
     values = {"repo": key[0], "number": key[1], "sha": seen.sha, "built": seen.built_at}
-    return bool(connection.execute(_RENEW, {**values, "now": now, "read": source_read_at}).rowcount)
+    done = connection.execute(_RENEW, {**values, "proven": proven, "read": source_read_at}).rowcount
+    return proven if done else None
 
 
 class Unchanged:
@@ -125,8 +148,8 @@ class Unchanged:
                 if len(self._seen) > SEEN_MAX:
                     self._seen.popitem(last=False)
 
-    def renewed(self, key: Key, seen: Seen, now: datetime) -> None:
-        self.keep(key, replace(seen, built_at=now))
+    def renewed(self, key: Key, seen: Seen, proven: datetime) -> None:
+        self.keep(key, replace(seen, built_at=proven))
 
     def clear(self) -> None:
         with self._lock:

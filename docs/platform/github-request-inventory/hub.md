@@ -292,6 +292,7 @@ Notes:
    Measured in `tests/platform/hub/automerge/test_hubfacts_standing.py`.
    The comments (H-32), reviews (H-43) and timeline (H-34) of the pull, the checks of its head and merge commit (H-20 to H-24, H-26, H-29, H-30) and the read for a moved head (H-14) come from the mirror (`agent_hub.automerge.mirrored`).
    That holds for every pull, not only a draft, while the conditions of ADR-2939, "Requests of a build", prove the mirror complete; else GitHub is asked.
+   A build within about 65 seconds of a change of the pull asks its comments, reviews and timeline, until the ledger compared that time.
    The activity of the head's branch (H-47) is asked once per head and then kept, and the annotations (H-25) once per ended check run.
    Measured in `tests/platform/hub/automerge/test_mirrored.py`: a build again with nothing changed sends one request instead of 14.
    A due pull whose inputs did not change is not built at all and sends no request (`agent_hub.automerge.unchanged`, measured in `test_hubfacts_unchanged.py`), except once in `WHOLE_S` 3600 s.
