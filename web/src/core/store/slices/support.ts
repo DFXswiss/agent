@@ -39,7 +39,12 @@ export interface SupportArea {
   /** `none`: the hub does not know the user as a support person (`404`). */
   readonly status: 'idle' | 'loading' | 'ready' | 'none' | 'error';
   readonly code: string | null;
+  /** The releases read so far, newest first. */
   readonly releases: readonly SupportRelease[];
+  /** The cursor of the next page; null at the end of the list. */
+  readonly nextBefore: string | null;
+  /** The pages read so far: the range a later read covers. */
+  readonly pages: number;
 }
 
 /** An organization the support area verified, with the keys of its released workgroups opened for the person. */
@@ -64,7 +69,12 @@ declare module '../store' {
 
 export const slice: Slice<'support'> = {
   name: 'support',
-  initial: () => ({ orgs: {}, marks: {}, area: { status: 'idle', code: null, releases: [] }, opened: {} }),
+  initial: () => ({
+    orgs: {},
+    marks: {},
+    area: { status: 'idle', code: null, releases: [], nextBefore: null, pages: 0 },
+    opened: {},
+  }),
 };
 
 export function setOrgSupport(store: Store, org: string, value: OrgSupport): void {

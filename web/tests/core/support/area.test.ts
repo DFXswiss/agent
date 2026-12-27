@@ -32,7 +32,13 @@ describe('releases', () => {
     const loading = loadReleases(s.context);
     expect(s.store.getState().support.area.status).toBe('loading');
     await loading;
-    expect(s.store.getState().support.area).toEqual({ status: 'ready', code: null, releases: [RELEASE] });
+    expect(s.store.getState().support.area).toEqual({
+      status: 'ready',
+      code: null,
+      releases: [RELEASE],
+      nextBefore: null,
+      pages: 1,
+    });
     s.client.on('GET /v1/support/releases', () => ({ releases: [{ ...RELEASE, access: 'admin' }] }));
     await loadReleases(s.context);
     expect(s.store.getState().support.area).toMatchObject({
@@ -48,6 +54,60 @@ describe('releases', () => {
     s.client.on('GET /v1/support/releases', () => ({ nothing: true }));
     await loadReleases(s.context);
     expect(s.store.getState().support.area.status).toBe('error');
+  });
+
+  it('reads the list page by page, and reads the pages it holds again', async () => {
+    const s = await supportWorld();
+    const second = { ...RELEASE, wg_id: 'x' };
+    const targets: string[] = [];
+    s.client.on('GET /v1/support/releases', (_body, target) => {
+      targets.push(target);
+      return target.includes('before=')
+        ? { releases: [RELEASE, second], truncated: false, total: 2, next_before: null }
+        : { releases: [RELEASE], truncated: true, total: 2, next_before: 'n' };
+    });
+    const area = () => s.store.getState().support.area;
+    // nothing is known yet: there is no next page to ask for
+    await loadReleases(s.context, true);
+    expect(targets).toEqual([]);
+    await loadReleases(s.context);
+    expect(area()).toMatchObject({ status: 'ready', releases: [RELEASE], nextBefore: 'n', pages: 1 });
+    const reading = loadReleases(s.context, true);
+    expect(area()).toMatchObject({ status: 'loading', releases: [RELEASE] });
+    // one request at a time
+    await loadReleases(s.context, true);
+    await reading;
+    expect(area()).toMatchObject({ status: 'ready', releases: [RELEASE, second], nextBefore: null, pages: 2 });
+    await loadReleases(s.context);
+    expect(area()).toMatchObject({ releases: [RELEASE, second], pages: 2 });
+    const [first, next] = ['/v1/support/releases?limit=50', '/v1/support/releases?before=n&limit=50'];
+    expect(targets).toEqual([first, next, first, next]);
+  });
+
+  it('drops a further page when the list was read again with another end meanwhile', async () => {
+    const s = await supportWorld();
+    const second = { ...RELEASE, wg_id: 'x' };
+    let end = 'n';
+    const answers: { older: () => void } = { older: () => undefined };
+    s.client.on('GET /v1/support/releases', (_body, target) =>
+      target.includes('before=')
+        ? new Promise((resolve) => {
+            answers.older = () => resolve({ releases: [second], truncated: false, next_before: null });
+          })
+        : { releases: [RELEASE], truncated: true, next_before: end },
+    );
+    await loadReleases(s.context);
+    const older = loadReleases(s.context, true);
+    end = 'm';
+    await loadReleases(s.context);
+    answers.older();
+    await older;
+    expect(s.store.getState().support.area).toMatchObject({
+      status: 'ready',
+      releases: [RELEASE],
+      nextBefore: 'm',
+      pages: 1,
+    });
   });
 
   it('writes nothing after a sign-out', async () => {

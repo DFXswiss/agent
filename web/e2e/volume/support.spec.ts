@@ -56,7 +56,7 @@ test('route:/support/:org/:wg', async ({ volume }, info) => {
     id: 'route:/support/:org/:wg',
     path: `/support/${volume.data.org}/${volume.data.wg}`,
     ready: (page) => page.getByTestId('support.task').first(),
-    primary: (page) => page.getByTestId('support.back'),
+    primary: (page) => page.getByTestId('support.tasks.back'),
     also: ['list:support.tasks'],
   });
 });

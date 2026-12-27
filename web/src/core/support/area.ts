@@ -2,7 +2,8 @@
 // roster of the browser's verified platform log). Support never holds the org key and never opens the org's live
 // channel: everything is read by request and refreshed by polling.
 //
-// - `loadReleases`: the active releases (`GET /v1/support/releases`; `404` = the hub does not know the user as support).
+// - `loadReleases`: the active releases page by page (`GET /v1/support/releases?limit=`, further ones with `before`;
+//   `404` = the hub does not know the user as support).
 // - `openOrg`: the organization's membership log (`GET /v1/orgs/{org}/log`, allowed for a person with a release in that
 //   org) verified from `seq` 0 against the verified platform log – the founder from `genesis`, as on a first visit of a
 //   member (the person holds no pin); later calls extend it – and the workgroup wraps addressed to the person
@@ -35,6 +36,7 @@ import { HubError } from '../net/signedFetch';
 import type { StoredEvent } from '../net/sse';
 import { isRecord } from '../registry';
 import { refuse } from '../org/batch';
+import { appendRows, type ListPage, readHubPage, readPages } from '../org/pages';
 import { type EventEntry, putEvents, type ScopeEvents } from '../store/slices/events';
 import { type Access, type OpenedOrg, setArea, setOpened, type SupportRelease } from '../store/slices/support';
 import type { StoreState } from '../store/store';
@@ -46,6 +48,9 @@ import { INFO_KIND } from './release';
 /** How often an open support view reads again (ms): support has no live channel. */
 export const POLL_MS = 4000;
 
+/** The releases of one page. */
+export const RELEASES_PAGE = 50;
+
 type Context = Pick<TasksContext, 'store' | 'client' | 'now'>;
 
 const isRelease = (value: unknown): value is SupportRelease =>
@@ -56,21 +61,36 @@ const isRelease = (value: unknown): value is SupportRelease =>
   Number.isSafeInteger(value.granted_seq) &&
   typeof value.granted_at === 'string';
 
-/** Loads the active releases into `support.area`; failures are recorded, never thrown. */
-export async function loadReleases(context: Context): Promise<void> {
+const releaseId = (release: SupportRelease): string => `${release.org_id} ${release.wg_id}`;
+
+async function releasePage(context: Context, before: string | null): Promise<ListPage<SupportRelease>> {
+  const page = await readHubPage(context.client, '/v1/support/releases', 'releases', before, RELEASES_PAGE);
+  if (!page.items.every(isRelease)) throw new HubError('unavailable', 200);
+  return { rows: [...page.items], nextBefore: page.nextBefore, truncated: page.truncated };
+}
+
+/** Loads the active releases into `support.area`: the pages read so far again, or with `older` the next one; failures
+ *  are recorded, never thrown. */
+export async function loadReleases(context: Context, older = false): Promise<void> {
   const { store } = context;
   const generation = store.generation;
   const known = store.getState().support.area;
-  if (known.status === 'idle') setArea(store, { status: 'loading', code: null, releases: [] });
+  const cursor = known.nextBefore;
+  if (older && (cursor === null || known.status === 'loading')) return;
+  if (older || known.status === 'idle') setArea(store, { ...known, status: 'loading', code: null });
+  // a list read again meanwhile has another end: the page of the old end does not belong below it
+  const stale = () => store.generation !== generation || (older && store.getState().support.area.nextBefore !== cursor);
   try {
-    const body = await context.client.request('GET', '/v1/support/releases');
-    if (!isRecord(body) || !Array.isArray(body.releases) || !body.releases.every(isRelease))
-      throw new HubError('unavailable', 200);
-    if (store.generation === generation) setArea(store, { status: 'ready', code: null, releases: body.releases });
+    const page = older
+      ? { ...(await releasePage(context, cursor)), pages: known.pages + 1 }
+      : await readPages((before) => releasePage(context, before), known.pages, releaseId);
+    if (stale()) return;
+    const releases = older ? appendRows(store.getState().support.area.releases, page.rows, releaseId) : page.rows;
+    setArea(store, { status: 'ready', code: null, releases, nextBefore: page.nextBefore, pages: page.pages });
   } catch (error) {
-    if (store.generation !== generation) return;
+    if (stale()) return;
     const none = error instanceof HubError && error.code === 'not_found';
-    setArea(store, { status: none ? 'none' : 'error', code: sendErrorCode(error), releases: known.releases });
+    setArea(store, { ...store.getState().support.area, status: none ? 'none' : 'error', code: sendErrorCode(error) });
   }
 }
 

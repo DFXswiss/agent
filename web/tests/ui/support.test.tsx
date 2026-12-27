@@ -222,7 +222,7 @@ describe('support area', () => {
     expect(await screen.findByTestId('support.composer.failed')).toHaveAttribute('data-code', 'forbidden');
     fireEvent.click(screen.getByTestId('support.task.back'));
     expect(await screen.findByTestId('support.tasks')).toBeVisible();
-    fireEvent.click(screen.getByTestId('support.back'));
+    fireEvent.click(screen.getByTestId('support.tasks.back'));
     expect(await screen.findByTestId('support.releases')).toBeVisible();
   });
 
@@ -330,9 +330,47 @@ describe('support area', () => {
       return { tasks: targets.length === 1 ? [row] : [], next_before: targets.length === 1 ? 'older' : null };
     });
     mount(samWorld(s), supportRoutes as never, `/support/${s.w.org}/${s.one}`);
-    await screen.findByTestId('support.tasks.older');
-    readOn('support.tasks');
+    await screen.findByTestId('support.tasks.rows.older');
+    readOn('support.tasks.rows');
     await waitFor(() => expect(targets.some((target) => target.includes('before=older'))).toBe(true));
+  });
+
+  it('is a list page of the releases that reads on while it is scrolled, with no control for more', async () => {
+    const s = await supportWorld({ access: 'read' });
+    const release = (wg: string) => ({
+      org_id: s.w.org,
+      wg_id: wg,
+      access: 'read',
+      granted_seq: 5,
+      granted_at: '2026-11-21T12:00:00.000Z',
+    });
+    const targets: string[] = [];
+    let older: () => unknown = () => {
+      throw new HubError('unavailable', 503);
+    };
+    s.client.on('GET /v1/support/releases', (_body, target) => {
+      targets.push(target);
+      if (target.includes('before=')) return older();
+      return { releases: [release(s.one)], truncated: true, total: 2, next_before: 'older' };
+    });
+    mount(samWorld(s), supportRoutes as never, '/support');
+    await screen.findByTestId('support.release');
+    expect(screen.getByTestId('support.releases')).toHaveAttribute('data-calm-page', 'full-list');
+    // while the hub has a further page the page names no number of releases
+    expect(screen.queryByTestId('support.releases.count')).toBeNull();
+    readOn('support.releases.rows');
+    expect(await screen.findByTestId('support.area.failed')).toBeVisible();
+    expect(screen.getAllByTestId('support.release')).toHaveLength(1);
+    older = () => ({ releases: [release('second')], truncated: false, total: 2, next_before: null });
+    readOn('support.releases.rows');
+    await waitFor(() => expect(screen.getAllByTestId('support.release')).toHaveLength(2));
+    expect(screen.getByTestId('support.releases.count')).toHaveAttribute('data-count', '2');
+    expect(screen.queryByTestId('support.area.failed')).toBeNull();
+    expect(targets).toEqual([
+      '/v1/support/releases?limit=50',
+      '/v1/support/releases?before=older&limit=50',
+      '/v1/support/releases?before=older&limit=50',
+    ]);
   });
 
   it('shows the release list as loading, unknown, failed and empty, and reloads', async () => {

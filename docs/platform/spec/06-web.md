@@ -7353,6 +7353,7 @@ of them (`14-community.md` §4.2).
   (`GET /v1/support/releases`) with the names of `support.info`, a read-only workgroup view (tasks, conversation)
   and, with a write release, the composer of an existing task.
   The view refreshes by polling (no org live channel).
+  The releases and the tasks of a workgroup are list pages (`FullListPage`): they read on page by page while they are scrolled.
 - **Members see support:** support authors as "Support <Name>", support persons in the audit view as
   "Support <Name> #XXXX", the notifications `support.release`, `support.access`, `support.people`.
 - **Background jobs** (§11): catch-up offers the support slots of released workgroups (keys from the verified platform

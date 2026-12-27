@@ -1,9 +1,10 @@
 // The support area (ADR-096 section 4; KOR-56), only for a person of the support roster of the browser's verified
 // platform log (everybody else sees "not enabled"):
 // - `/support`: the active releases (`GET /v1/support/releases`), named by the newest `support.info` of each workgroup
-//   (decrypted with the person's own wraps), else by their IDs;
+//   (decrypted with the person's own wraps), else by their IDs; a list page (`FullListPage`) that reads on while it is
+//   scrolled;
 // - `/support/:org/:wg`: the workgroup after verifying the org's log and opening the person's keys – its access and its
-//   tasks with their titles;
+//   tasks with their titles, a list page as well;
 // - `/support/:org/:wg/:task`: the conversation of a task (the chat timeline of the task screens; authors named by
 //   `support.info`, else by their mark), with a write release the composer (a prompt signed by the person), with a read
 //   release a line why there is none.
@@ -39,14 +40,14 @@ import { AuthorNames } from '../../names/support';
 import { useAppEnv } from '../../shell/context';
 import { Timeline } from '../../task-tabs/chat/Timeline';
 import { BUTTON, PRIMARY } from '../members/ActionDialog';
-import { type RowAttributes, type RowProps, WindowedList } from '../../lists/WindowedList';
+import type { RowAttributes, RowProps } from '../../lists/WindowedList';
 import { NoName } from '../../names/names';
 import '../../../core/i18n/lazy/names';
+import { FullListPage } from '../../calm/FullListPage';
 import { PAGE as PAGE_FRAME, PageHead } from '../../calm/Page';
 
-/** Rows rendered at first, rows added by a move, the cap (ADR-086 section 1). */
-export const WINDOW = 50;
-export const PAGE = 50;
+/** Rows added by a move (twice as many are rendered at first), the cap (ADR-086 section 1). */
+export const PAGE = 25;
 export const MAX_ROWS = 150;
 
 const LINK = 'min-h-11 self-start py-2 text-sm text-blue-800 underline';
@@ -177,47 +178,55 @@ export function SupportScreen() {
   useEffect(() => {
     if (person) void loadReleases(app.tasks);
   }, [app, person]);
+  if (!person) return <Frame>{null}</Frame>;
+  const known = area.releases.length > 0;
   return (
-    <Frame>
-      {(area.status === 'idle' || area.status === 'loading') && (
-        <p data-testid="support.area.loading">{t('support.area.loading')}</p>
-      )}
-      {area.status === 'none' && (
-        <p role="status" data-testid="support.area.unknown">
-          {t('support.area.none')}
-        </p>
-      )}
-      {area.status === 'error' && (
-        <p role="alert" className="text-red-800" data-testid="support.area.failed">
-          {t('support.area.failed', { reason: error(area.code!).title })}
-        </p>
-      )}
-      {area.status === 'ready' && area.releases.length === 0 && (
-        <p data-testid="support.area.empty">{t('support.area.empty')}</p>
-      )}
-      <button
-        type="button"
-        className={BUTTON + ' self-start'}
-        onClick={() => void loadReleases(app.tasks)}
-        data-testid="support.area.reload"
-      >
-        {t('support.area.reload')}
-      </button>
-      <WindowedList
-        listId="support.releases"
-        items={area.releases}
-        getKey={releaseKey}
-        Row={ReleaseRow}
-        newest="start"
-        size={WINDOW}
-        page={PAGE}
-        maxRows={MAX_ROWS}
-        className="flex flex-col"
-        rowClassName="flex flex-col gap-1 border-b border-gray-200 py-2"
-        rowAttributes={releaseAttributes}
-        testId="support.releases"
-      />
-    </Frame>
+    <FullListPage<SupportRelease>
+      listId="support.releases"
+      title={t('support.area.title')}
+      tools={
+        <button
+          type="button"
+          className={BUTTON}
+          onClick={() => void loadReleases(app.tasks)}
+          data-testid="support.area.reload"
+        >
+          {t('support.area.reload')}
+        </button>
+      }
+      {...(area.status === 'error' && {
+        intro: (
+          <p role="alert" className="text-red-800" data-testid="support.area.failed">
+            {t('support.area.failed', { reason: error(area.code!).title })}
+          </p>
+        ),
+      })}
+      items={area.releases}
+      getKey={releaseKey}
+      Row={ReleaseRow}
+      rowAttributes={releaseAttributes}
+      page={PAGE}
+      maxRows={MAX_ROWS}
+      ready={area.status === 'ready' || (known && area.status !== 'none')}
+      empty={
+        <>
+          {(area.status === 'idle' || area.status === 'loading') && (
+            <p data-testid="support.area.loading">{t('support.area.loading')}</p>
+          )}
+          {area.status === 'none' && (
+            <p role="status" data-testid="support.area.unknown">
+              {t('support.area.none')}
+            </p>
+          )}
+          {area.status === 'ready' && <p data-testid="support.area.empty">{t('support.area.empty')}</p>}
+        </>
+      }
+      hasMore={area.nextBefore !== null}
+      loading={area.status === 'loading'}
+      failed={area.status === 'error'}
+      onLoadMore={() => void loadReleases(app.tasks, true)}
+      testId="support.releases"
+    />
   );
 }
 
@@ -283,38 +292,34 @@ export function SupportWorkgroupScreen() {
     const loaded = taskList(app.store.getState().tasks, wg, null).status !== 'idle';
     await loadTasks(app.tasks, wg, null, false, loaded);
   }, [app, org, wg, person]);
+  if (!person || view !== 'ready')
+    return (
+      <Frame>
+        <Link className={LINK} to="/support" data-testid="support.back">
+          {t('support.wg.back')}
+        </Link>
+        {view !== 'ready' && <NotReady view={view} />}
+      </Frame>
+    );
   return (
-    <Frame>
-      <Link className={LINK} to="/support" data-testid="support.back">
-        {t('support.wg.back')}
-      </Link>
-      {view === 'ready' ? (
-        <>
-          <Header org={org} wg={wg} />
-          <h3 className="font-medium">{t('support.wg.tasks')}</h3>
-          <WindowedList
-            listId="support.tasks"
-            items={rows}
-            getKey={taskKey}
-            Row={TaskItem}
-            newest="start"
-            size={WINDOW}
-            page={PAGE}
-            maxRows={MAX_ROWS}
-            className="flex flex-col"
-            rowAttributes={taskAttributes}
-            testId="support.tasks"
-            hasMore={list.nextBefore !== null}
-            loading={list.status === 'loading'}
-            failed={list.status === 'error'}
-            onLoadMore={() => void loadTasks(app.tasks, wg, null, true)}
-            empty={<p data-testid="support.tasks.empty">{t('support.wg.empty')}</p>}
-          />
-        </>
-      ) : (
-        <NotReady view={view} />
-      )}
-    </Frame>
+    <FullListPage<TaskRow>
+      listId="support.tasks"
+      title={t('support.wg.tasks')}
+      back={{ to: '/support', label: t('support.wg.back') }}
+      intro={<Header org={org} wg={wg} />}
+      items={rows}
+      getKey={taskKey}
+      Row={TaskItem}
+      rowAttributes={taskAttributes}
+      page={PAGE}
+      maxRows={MAX_ROWS}
+      hasMore={list.nextBefore !== null}
+      loading={list.status === 'loading'}
+      failed={list.status === 'error'}
+      onLoadMore={() => void loadTasks(app.tasks, wg, null, true)}
+      empty={<p data-testid="support.tasks.empty">{t('support.wg.empty')}</p>}
+      testId="support.tasks"
+    />
   );
 }
 
