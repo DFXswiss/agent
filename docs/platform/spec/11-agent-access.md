@@ -662,8 +662,10 @@ commands and options as `agent-platform <group> --help` lists them):
     A setup token names no account at the profile endpoint, so its record carries no address (`email` null): the web shows no address and no placeholder for it (an address is never taken from another record), and the tool's JSON shows `email` and `email_text` null
 - Command: `subscriptions list|add|login|rename|note|use|logout|remove`, `subscriptions add [--mailbox-host --mailbox-port --mailbox-user --mailbox-email --mailbox-password-stdin] [--org …] [--register-name --birth-date --consent …]`, `subscriptions add-many --file F|-`, `subscriptions mailbox --id (… | --clear | --check)`,
   `subscriptions mailbox --from-kas (--id | --all-missing) [--dry-run] [--org] [--device] [--wait]`, `subscriptions check --request [--out FILE] [--click X,Y | --relay]`, `subscriptions usage [--period five_hour|week|range] [--since] [--until] [--session] [--task]`, `subscriptions summary [--fable] [--sort name|least-free|usable-again]`,
-  `subscriptions history [--range 1h|5h|24h|7d|30d|90d] [--fable] [--preview]` (SUB-COURSE-PAGED: it follows the pages of the hub's course to the last and prints the course of every subscription then, with `note` while the hub still prepares it, SUB-COURSE-PREPARED;
-  a course the hub starts again more than three times in a row ends as `hub_refused` with `course_changing`), `subscriptions hours [--range 1h|5h|24h|7d|30d|90d] [--minute 0..55]`, `subscriptions workspace-hours --org O [--range 1h|5h|24h|7d|30d|90d] [--minute 0..55]` (the whole workspace per hour, per person and per access kind, the hub's sums;
+  `subscriptions history [--range 1h|5h|24h|7d|30d|90d] [--fable] [--preview]` (it prints the course of every subscription, which it orders and fetches as `subscriptions summary` does, SUB-SUMMARY-ORDER, with `note` while the hub still prepares it, SUB-COURSE-PREPARED;
+  an older hub sends the course in pages, which the tool still follows, and one that starts it again more than three times in a row ends as `hub_refused` with `course_changing`;
+  `list`, `summary` and `history` end as `hub_refused` with `summary_waiting` when the hub has not made the figures within a minute),
+  `subscriptions hours [--range 1h|5h|24h|7d|30d|90d] [--minute 0..55]`, `subscriptions workspace-hours --org O [--range 1h|5h|24h|7d|30d|90d] [--minute 0..55]` (the whole workspace per hour, per person and per access kind, the hub's sums;
   ADR-896 §8) (SUB-HOURS: the tokens per hour of the local clock as the hub sums them, the bar chart of "My subscriptions"),
   `subscriptions limits --id ID [--cursor C]` (SUB-LIMITS: the history of the limits of an own subscription as the hub names them, newest first, 50 a page, `next` the command of the next page)
   - Effect: further Claude subscriptions logged in on a platform device (ADR-090, ADR-092).
@@ -1713,7 +1715,7 @@ The guest offers it `Read`, `Grep` and `Glob` in its workspace, web search where
 It offers no file tool that writes, no `AskUserQuestion`, no browser tool that acts in a page, no work VM tool and no `dfx_debug`, and its hook refuses every withheld tool; the profile is sent with every start of the agent, also a resume.
 The operation types its profile refuses are a session's own work that no local agent has as a platform action, or reach both sides through the same agent tool command (ADR-1750 section 5, gap G3).
 `tests/platform/hub/agents/test_local_hosted_parity.py` fails on every new difference between the two sides (gap G6).
-The harness block "Hosted orchestrator" names the fixed instructions.
+The rules of the role `hosted` (`05-runner.md` §8) and the topic `hosted-orchestrator` hold the fixed instructions.
 
 **Telegram** (ADR-706).
 The conversation of the user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator`

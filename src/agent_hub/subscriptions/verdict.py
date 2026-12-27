@@ -36,6 +36,12 @@ readers of the owner's `CK` once (the verified logs are cached by their head, so
 every other author once. The result of the signature check of step 3 is kept by a digest of the exact stored bytes
 and the key (`_signed_epoch`); the key and the epochs are read at every verdict.
 
+`of_records` does not read those bytes again for a record whose check is kept (ADR-2721 point 11): it reads the
+digest the database keeps of them in the record's row (`record_digest`, computed by the trigger of migration
+`20261222135549_credential_digest` at every write whatever the writer sends, ADR-1963 section 3) and finds by it what
+this process read itself from the same bytes - the author the header names (`_NAMED`) and the check (`_SIGNED`). A
+record without both is read and judged whole.
+
 The signature checks leave the request path where they can (ADR-1191, pull request #1942: 1,000 checks took about
 40 ms of an access decision right after a restart): every write of a subscription record keeps the check it made itself
 of the record it stores (`keep`, called by `agent_hub.credentials.records.verified_record`), and the job
@@ -102,8 +108,12 @@ the first program's records and the second agent program's own login (`agent_hub
 `summary.program_rows`). A record is judged against its own stored kind."""
 SIGNED_KEPT = 8192
 """The most signature checks kept (`_signed_epoch`): each by a 32-byte digest with the epoch the check found, never the
-record's bytes - about 2 MB at most per hub process, whatever size the stored records have."""
+record's bytes - about 2 MB at most per hub process, whatever size the stored records have. As many readings of a
+header are kept (`_NAMED`), about 5 MB at most."""
 _SIGNED: OrderedDict[bytes, Any] = OrderedDict()
+_NAMED: OrderedDict[bytes, tuple[UUID, UUID, str, str | None]] = OrderedDict()
+"""Per digest of a record's stored bytes (`_record_digest`) the ID, owner and kind of the row it was read from and
+the author its header names for exactly them (`_author`; None: the header does not belong to that row)."""
 _SIGNED_LOCK = threading.Lock()
 WARM_PAGE = 200
 """The records one transaction of `warm` reads and checks."""
@@ -122,6 +132,13 @@ _WARM_UPLOADED = (
 )
 """The next page of the uploaded records of the open rotations (`warm`), which the switch of the key makes stored ones,
 by the primary key."""
+
+
+_DIGESTS = (
+    "SELECT id, owner_id, owner_kind, kind, record_digest FROM hub.credential"
+    " WHERE id = ANY(%s::uuid[]) AND kind = ANY(%s)"
+)
+"""The records of `of_records`, each with the digest of its stored bytes instead of the bytes."""
 
 
 def _identities(
@@ -239,14 +256,25 @@ def judged(identity: Identity, epochs: set[int], writers: Writers, *, check: boo
     return (VERIFIED if epoch is not None and epoch in epochs else UNVERIFIABLE), key
 
 
-def _signed_digest(header_text: str, ct: bytes, sig: bytes, key: bytes) -> bytes:
-    """The SHA-256 over the stored header, ciphertext and signature and the key, each prefixed with its length, so no
-    two different sets of parts give the same input (`_signed_epoch`)."""
+def _record_digest(header_text: str, ct: bytes, sig: bytes) -> bytes:
+    """The SHA-256 over the stored header, ciphertext and signature, each prefixed with its length, so no two different
+    sets of parts give the same input: the value the database keeps in the record's row (`record_digest`)."""
     digest = hashlib.sha256()
-    for part in (header_text.encode("utf-8"), ct, sig, key):
+    for part in (header_text.encode("utf-8"), ct, sig):
         digest.update(len(part).to_bytes(8, "big"))
         digest.update(part)
     return digest.digest()
+
+
+def _under(digest: bytes, key: bytes) -> bytes:
+    """The SHA-256 a check is kept by (`_SIGNED`): over the digest of the record's bytes, always 32 bytes, and the
+    key."""
+    return hashlib.sha256(digest + key).digest()
+
+
+def _signed_digest(header_text: str, ct: bytes, sig: bytes, key: bytes) -> bytes:
+    """What the check of a record's bytes under `key` is kept by (`_under` of `_record_digest`)."""
+    return _under(_record_digest(header_text, ct, sig), key)
 
 
 def verify_stored(header: object, ct: bytes, sig: bytes, key: bytes) -> dict[str, object]:
@@ -273,10 +301,9 @@ def _signed_epoch(header_text: str, ct: bytes, sig: bytes, key: bytes, *, check:
     verdict, so a changed key or a removed epoch takes effect at once. With `check` off a missing check is not made:
     the answer is `_NOT_MADE`."""
     found = _signed_digest(header_text, ct, sig, key)
-    with _SIGNED_LOCK:
-        if found in _SIGNED:
-            _SIGNED.move_to_end(found)
-            return _SIGNED[found]
+    kept = _kept(found)
+    if kept is not _NOT_MADE:
+        return kept
     if not check:
         return _NOT_MADE
     header = json.loads(header_text)
@@ -286,6 +313,15 @@ def _signed_epoch(header_text: str, ct: bytes, sig: bytes, key: bytes, *, check:
         epoch = None
     _keep(found, epoch)
     return epoch
+
+
+def _kept(found: bytes) -> Any:
+    """The epoch of the check kept by `found` (`_signed_digest`), `_NOT_MADE` without one."""
+    with _SIGNED_LOCK:
+        if found not in _SIGNED:
+            return _NOT_MADE
+        _SIGNED.move_to_end(found)
+        return _SIGNED[found]
 
 
 def _keep(found: bytes, epoch: Any) -> None:
@@ -436,6 +472,32 @@ def _author(identity: Identity) -> str | None:
     return author if isinstance(author, str) else None
 
 
+def _note(identity: Identity) -> None:
+    """Keep what the header of a record read whole names (`_NAMED`), the oldest beyond `SIGNED_KEPT` dropped."""
+    named = (identity.id, identity.owner.id, identity.kind, _author(identity))
+    digest = _record_digest(identity.header_text, identity.ct, identity.sig)
+    with _SIGNED_LOCK:
+        _NAMED[digest] = named
+        _NAMED.move_to_end(digest)
+        while len(_NAMED) > SIGNED_KEPT:
+            _NAMED.popitem(last=False)
+
+
+def _signed_of(row: Sequence[Any], writers: Writers) -> Any:
+    """`_signed_epoch` of a row of `_DIGESTS` by what this process keeps of the same bytes: None also for a header that
+    names no writer of the owner's records, `_NOT_MADE` when it keeps no reading of the header for this row or no
+    check under the author's key."""
+    record, owner, _owner_kind, kind, digest = row
+    with _SIGNED_LOCK:
+        named = _NAMED.get(digest)
+        if named is None or named[:3] != (record, owner, kind):
+            return _NOT_MADE
+        _NAMED.move_to_end(digest)
+    author = named[3]
+    key = None if author is None else writers.key(author)
+    return None if key is None else _kept(_under(digest, key))
+
+
 def verdicts(
     connection: Connection,
     owner: UUID,
@@ -476,18 +538,42 @@ def of_records(
     plan that places sessions on them (`agent_hub.models.access`, ADR-818 section 3). A record the hub does not hold
     as the owner's subscription is `unverifiable`. `kinds`: the stored kinds a record may have - the first program's
     subscriptions for every reader, both `KINDS` for `warm`, which judges the second program's logins as well (their
-    rows of "My subscriptions", `summary.program_rows`)."""
-    owners: dict[UUID, list[Identity]] = {}
+    rows of "My subscriptions", `summary.program_rows`).
+
+    A record whose check this process keeps is found by the digest of its bytes in its row and not read (module
+    docstring); the others are read whole and judged with the writers and the epochs read after them, so a record
+    written between the two reads is judged as it is stored now."""
     pairs = list(records)
     asked = [record for record, _owner in pairs]
     # every record in one read (owner rule 2026-12-12: the page loads within 100 ms, also with hundreds of them)
-    stored = _identities(connection, asked, kinds)
+    rows = connection.execute(_DIGESTS, (asked, sorted(kinds))).fetchall() if asked else []
+    stored = {row[0]: row for row in rows}
+    owners: dict[UUID, list[Any]] = {}
     for record, owner in pairs:
-        identity = stored.get(record)
-        if identity is not None and identity.owner.id == owner:
-            owners.setdefault(owner, []).append(identity)
+        row = stored.get(record)
+        if row is not None and row[1] == owner:
+            owners.setdefault(owner, []).append(row)
+    signed: dict[UUID, tuple[UUID, Any]] = {}
+    unread: list[UUID] = []
+    for owner, held in owners.items():
+        writers = Writers(connection, owner, platform, org=any(row[2] == ORG for row in held))
+        for row in held:
+            epoch = _signed_of(row, writers)
+            if epoch is _NOT_MADE:
+                unread.append(row[0])
+            else:
+                signed[row[0]] = (owner, epoch)
+    whole: dict[UUID, list[Identity]] = {}
+    for identity in _identities(connection, unread, kinds).values():
+        if identity.owner.id == stored[identity.id][1]:
+            whole.setdefault(identity.owner.id, []).append(identity)
     epochs = _epochs_of(connection, list(owners)) if owners else {}
-    found: dict[UUID, str] = {}
-    for owner, identities in owners.items():
+    found = {
+        record: VERIFIED if epoch is not None and epoch in epochs.get(owner, set()) else UNVERIFIABLE
+        for record, (owner, epoch) in signed.items()
+    }
+    for owner, identities in whole.items():
         found.update(_verdicts(connection, owner, identities, platform, epochs.get(owner, set())))
+        for identity in identities:
+            _note(identity)
     return {record: found.get(record, UNVERIFIABLE) for record in asked}
