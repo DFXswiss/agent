@@ -224,6 +224,8 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
     assert functions == sorted(
         [
             ("audit_piece_window_kept",),  # ADR-063 section 1, amendment of 2026-12-25: a window only gains pieces
+            # V54, migration 20261226113000_audit_counts: the step of the audit's kept counts
+            ("audit_count_fold",),
             ("audit_read_wait_kept",),  # ADR-063 section 3 amendment of 2026-12-18: only the chain place, once
             ("core_pull_changed",),
             ("core_pull_changed_by",),
