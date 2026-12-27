@@ -84,6 +84,9 @@
   `state_conflict`; so a repeat never types or accepts a prompt twice. A row `typed` whose session is ready again
   without a result after `TYPED_RETRY_S` (the guest's in-memory queue was lost with a restart of its control
   process) is sent again the same way.
+- **Resumed for nothing** (`rest_resuming`): a session resumed for a prompt stays `resuming` until the guest accepts
+  it. When that prompt falls away - refused, withdrawn or routed elsewhere - the session is `idle` once its agent is
+  ready, or `suspended` again when no request went to a guest, `resume.REST_S` later (`resume.Resumer.rest`).
 - **Idle -> suspend** (`suspend_idle`): a main session `idle` (or `prompt_delivering` without an open prompt: it
   started without a prompt and waits in its terminal, KONZEPT E-56; one woken for a terminal is `idle` once ready,
   `sessions.journal`) for `decisions.idle.session_s` gets the
@@ -950,6 +953,19 @@ class Deliverer:
 
     # -- idle -> suspend -----------------------------------------------------------------------------------------
 
+    async def rest_resuming(self) -> None:
+        """The main sessions that are `resuming` with no open prompt - the one they were resumed for was refused,
+        withdrawn or routed elsewhere - leave that state (`Resumer.rest`). A session whose lock is held is left for a
+        later round: its holder resumes it or hands it something over."""
+        async with self.env.transaction() as conn:
+            found = [
+                session for session in await records.listed(conn) if session.depth == 0 and session.state == "resuming"
+            ]
+            waited = set(await queue.sessions_with_open_rows(conn)) if found else set()
+        await self.resumer.rest(
+            [session for session in found if session.id not in waited and not self.lock(session.id).locked()]
+        )
+
     async def suspend_idle(self) -> None:
         env = self.env
         now = env.clock()
@@ -1029,8 +1045,8 @@ class Deliverer:
         """Resume a suspended main session for a person's terminal without a prompt (module docstring, "Wake for a
         terminal"), under the session's lock like a delivery; the resume's outcome, None when there is nothing to wake
         (not a main session, not suspended, or the organization's credit is used up: it stays paused). A wake that must
-        be tried again puts the session back to `suspended` only when its request never went to the guest and this
-        wake moved it out of `suspended` (`Resumer.wake`, the same for a subagent)."""
+        be tried again puts the session back to `suspended` only when this process moved it to `resuming` and no
+        request went to a guest since, by any attempt (`Resumer.wake`, the same for a subagent)."""
         async with self.lock(session_id):
             async with self.env.transaction() as conn:
                 session = await records.get(conn, session_id)
@@ -1122,6 +1138,7 @@ class Deliverer:
         for session_id in sorted(self.stops):
             self.stops.discard(session_id)
             await stop_guest(self.env, session_id)
+        await self.rest_resuming()
         await self.suspend_idle()
 
     async def _deliver(self, session_id: str) -> None:

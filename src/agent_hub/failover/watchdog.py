@@ -28,12 +28,11 @@ every hub process) ends a session that stays longer:
   creates its next attempt. Both leave the device out while another one is eligible (`health.avoided`).
 - **A resume of a resting session that does not end** (task 01a29cae, 2026-12-22: `idle` -> `suspended` ->
   `resuming`, and 20 minutes later `stalled` on a device that was online throughout; a resume that answers `retry`
-  after its `resuming` transition leaves the session `resuming`, and no caller retries it by itself - the prompt
-  delivery only for a prompt of the queue, a terminal wake only when a person opens the terminal, the continuations of
-  a credit or model pause only for a recorded pause, and the runner's notice callers (pull request watch, moved target,
-  auto-fix, merge obligations) resume only a `suspended` session and skip a `resuming` one,
-  `agent_runner.prompts.resume`): ended the same way, and the attempt
-  goes to another device while one is eligible (`agent_hub.scheduler.health.avoided`). When the session's turn ended
+  after its request went out leaves the session `resuming`, and only the prompt delivery (an open prompt of the queue),
+  a person's terminal and the continuation of a credit or model pause take a `resuming` session again; the runner puts
+  one whose request never went out back to `suspended` and makes one whose agent is ready `idle` when no prompt
+  follows, `agent_runner.prompts.resume`, so an agent that never gets ready is left here): ended the same way, and the
+  attempt goes to another device while one is eligible (`agent_hub.scheduler.health.avoided`). When its turn ended
   to wait for a subagent or an operation at work below it, the attempt takes its last instruction again
   (`recovery._repeats_open`); when nothing of it is open, the task rests like an idle task and its next prompt or
   notice starts a session from the newest checkpoint (`recovery.resume_stalled`) - it never stands `failed` for it,

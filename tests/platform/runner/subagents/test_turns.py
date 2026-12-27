@@ -21,7 +21,7 @@ from agent_runner.crypto.ids import uuid7
 from agent_runner.guestlink.errors import GuestRefused, GuestUnreachable
 from agent_runner.model import retry
 from agent_runner.operations.extensions import OperationContext, OperationFailed, prechecks
-from agent_runner.prompts.resume import RESUMED, RETRY, TERMINAL_WAKE
+from agent_runner.prompts.resume import REST_S, RESUMED, RETRY, TERMINAL_WAKE
 from agent_runner.subagents import instructions, results, session_state, store, target_checks, turns
 from agent_runner.subagents.controller import GRACE_S, SETTLE_S, Subagents, ping_id
 from agent_runner.subagents.instructions import Instruction
@@ -606,6 +606,46 @@ def test_a_woken_child_nobody_types_into_is_suspended_again_after_the_idle_time(
         # its next resume is for an instruction: no wake for a terminal any more
         assert (await instruct(found, parent, child)).state == "succeeded"
         assert (await found.stored(child)).resume_reason is None
+
+    run(rig, body)
+
+
+def test_a_child_whose_instruction_the_guest_refuses_leaves_resuming(rig: Rig) -> None:
+    """The child is resumed for an instruction the guest then refuses: `idle` once its agent is ready, and suspended
+    again after the idle time. Red before: it stayed `resuming` until the hub's watchdog ended it. A child whose
+    instruction is not accepted yet stays `resuming`."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        found.controller.idle_seconds = 60
+        parent, child, _first = await full_child(found)
+        await turn_ends(found, child)
+        await settle_turn(found)
+        found.env.clock.now += 60
+        await found.tick()
+        assert (await found.stored(child)).state == "suspended"
+        guest(found).prompt_errors = [GuestRefused("register_prompt", 422, "prompt_invalid")]
+        assert (await instruct(found, parent, child)).state == "failed"
+        await found.state(child, "prompt_delivering")
+        await found.tick()
+        assert (await found.stored(child)).state == "resuming"
+        found.env.clock.now += REST_S
+        await found.tick()
+        assert (await found.stored(child)).state == "idle"
+        await found.tick()
+        found.env.clock.now += 60
+        await found.tick()
+        assert (await found.stored(child)).state == "suspended"
+        # the next instruction is taken, and its acceptance is awaited
+        op = await instruct(found, parent, child)
+        assert op.state == "succeeded"
+        await found.state(child, "prompt_delivering")
+        await found.tick()
+        found.env.clock.now += REST_S
+        await found.tick()
+        assert (await found.stored(child)).state == "resuming"
+        await found.state(child, "prompt_accepted", prompt_id=op.id)
+        assert (await found.stored(child)).state == "working"
 
     run(rig, body)
 

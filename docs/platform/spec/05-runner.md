@@ -2463,6 +2463,10 @@ A `typed` row of a `resuming` session is the one its resume has just handed over
 once; such a session stays `resuming` until the guest accepts the prompt, so once the row is `TYPED_RETRY_S` old (the
 database clock, its `updated_at`) it goes back to `registered`, and the runner resumes the session and hands the
 prompt over again with the same prompt ID, which the guest takes only once.
+When that prompt falls away instead (refused, withdrawn or routed to another session), the session is `idle` once its
+agent is ready, or `suspended` again when no request went to a guest, after 30 s without anything to deliver
+(`prompts.resume.Resumer.rest`, [ADR-1495](../adr/1495-monitor-self-heal-deadman.md) section 7, addendum of 2026-12-27); a subagent whose
+instruction the guest refused leaves `resuming` the same way.
 A held `typed` row of an `idle` session is sent again only after the session has been `idle` for `TYPED_RETRY_S`, not
 at every turn end.
 Subagent sessions are

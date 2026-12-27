@@ -45,7 +45,7 @@ answers of `get_subagent_result`.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from datetime import UTC, datetime
 from typing import Any
 
@@ -564,6 +564,16 @@ class Turns:
             self.c.idle_since.pop(child.id, None)
             self.c.line(f"suspended child_session_id={child.id}")
 
+    async def rest(self, resuming: list[LocalSession], newest: Mapping[str, Instruction]) -> None:
+        """The `resuming` children without an open instruction - the guest refused the one they were resumed for, or its
+        operation ended before the hand-over - leave that state, like a main session (`Resumer.rest`)."""
+        unneeded = [
+            child
+            for child in resuming
+            if (child.id not in newest or newest[child.id].ended_at is not None) and not self.lock(child.id).locked()
+        ]
+        await self.resumer.rest(unneeded)
+
     async def wake_child(self, child_id: str) -> str | None:
         """Resume a suspended child for a person's terminal without an instruction (KONZEPT E-56, change of 2026-12-04;
         `terminal.requests.wake`), as the hand-over of its next instruction would: under the child's lock and the
@@ -573,8 +583,8 @@ class Turns:
         outcome; None when there is nothing to wake (no child, not `suspended`/`resuming`) or when it must stay paused
         - the organization's credit is used up or a model pause holds it (`billing.pause.deferred`, as for a main
         session, `Deliverer.wake_session`). A wake that must be tried again puts the child back to `suspended` only when
-        its request never went to the guest and this wake moved it out of `suspended` (`Resumer.wake`, the same for a
-        main session)."""
+        this process moved it to `resuming` and no request went to a guest since, by any attempt (`Resumer.wake`, the
+        same for a main session)."""
         async with self.lock(child_id):
             async with store_session(self.env.db) as conn:
                 child = await records.get(conn, child_id)
