@@ -492,9 +492,7 @@ class Renewer:
                 sealed = await subscriptions.seal(self.context, current.owner, current.id, current.version, new_body)
             finally:
                 new_body.clear()
-            item = Pending(
-                current.id, current.owner, current.version, current.record, sealed, primary=current.primary
-            )
+            item = Pending(current.id, current.owner, current.version, current.record, sealed, primary=current.primary)
             await _keep(self.context, item, forced=forced)
             _line(self.context, f"renewal_stored id={current.id} base={current.version}")
             if not current.primary:

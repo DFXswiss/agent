@@ -131,7 +131,9 @@ def test_a_403_alone_is_shown_as_unreadable_and_a_stored_need_goes_before_it(
     assert _needs(writer)[record] == {**wanted, "since": second}
     assert len(_notices(writer)) == (0 if blocker is None else 1)
     assert _unavailable(meter, writer, third, None, **extra) == ("ok", None)
-    assert _needs(writer)[record] == {"cause": "unreadable", "blocker": "manual", "since": third}
+    # a primary record keeps since when no reading of it came, a further one the time of its last report
+    since = first if which == "primary" else third
+    assert _needs(writer)[record] == {"cause": "unreadable", "blocker": "manual", "since": since}
 
 
 def test_a_read_notification_is_sent_again_for_the_next_occasion(meter: Meter) -> None:

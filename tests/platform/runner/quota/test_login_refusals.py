@@ -258,7 +258,9 @@ def test_a_login_is_renewed_before_its_end(store_dsn: str, kind: str, owner: str
         await scene.tick(NOW)
         await scene.tick(NOW + 1)
         assert (provider.reads, provider.asked) == (["access-1"], 1)
-        assert await scene.items() == [(True, None)]
+        # the second program's renewer says once by an item of its own that a record needs nothing
+        nothing = [(False, None)] if kind == PROGRAM_KIND else []
+        assert await scene.items() == [(True, None), *nothing]
         assert await scene.env.rows("SELECT id FROM runner.login_refusal") == []  # no `401` led to it
 
     run(store_dsn, kind, owner, body, login=login)
