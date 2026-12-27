@@ -547,6 +547,30 @@ def test_the_job_finds_an_organization_that_holds_only_the_second_program(
         assert candidate_rows.known(connection) == []
 
 
+@pytest.mark.parametrize("kinds", [KINDS, KINDS[:1], KINDS[1:]], ids=["both", "first", "second"])
+def test_what_is_asked_ahead_is_asked_for_the_releases_alone(keys: Keys, kinds: tuple[str, ...]) -> None:
+    """`read` with `ahead`: the early answers go with `Prepared.releases` one to one, so a further program's
+    subscription of the same list is not among their records; with none left nothing is asked."""
+    records = {kind: seeded(keys, kind, 3) for kind in kinds}
+    _read(keys)
+    asked: list[tuple[list[UUID], list[UUID]]] = []
+    with transaction(keys.hub.pool) as connection:
+        found = candidate_rows.read(
+            connection,
+            UUID(keys.org),
+            None,
+            keys.hub.clock(),
+            key_of(keys),
+            ahead=lambda ids, holders: asked.append((ids, holders)),
+        )
+    releases = [(release.id, release.owner) for release in found.releases]
+    assert found.stands
+    assert {record for record, _owner in releases} == set(records.get(KINDS[0], []))
+    assert [program.id for program in found.programs] == sorted(records.get(PROGRAM, []))
+    assert [list(zip(ids, holders, strict=True)) for ids, holders in asked] == ([releases] if releases else [])
+    assert found == _current(keys)
+
+
 @pytest.mark.parametrize("kind", KINDS)
 def test_the_decision_reads_the_prepared_list(keys: Keys, monkeypatch: pytest.MonkeyPatch, kind: str) -> None:
     seeded(keys, kind, 3)

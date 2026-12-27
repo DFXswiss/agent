@@ -51,6 +51,7 @@ release that no longer exists (owner's decision of 2026-12-22). Nothing received
 from __future__ import annotations
 
 import hmac
+import json
 import logging
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import AbstractContextManager
@@ -116,7 +117,7 @@ its head, and the epochs decide step 4 of the verdict - and those epochs."""
 ORG_HELD = f"c.owner_kind = 'org' AND {PROGRAM_KIND}"
 """SQL over a record `c`: a subscription of a further program's family an organization holds (`shared.ORG_PROGRAM`)."""
 HEAD = (
-    "SELECT (SELECT o.log_head_seq FROM hub.org o WHERE o.id = %(org)s) AS log_seq,"
+    "SELECT 1::bigint AS n, (SELECT o.log_head_seq FROM hub.org o WHERE o.id = %(org)s) AS log_seq,"
     " CASE WHEN %(platform)s THEN (SELECT p.seq FROM hub.platform_entry p ORDER BY p.seq DESC LIMIT 1) END"
     " AS platform_seq,"
     " (SELECT count(*) FROM hub.subscription_use u WHERE u.orgs ? %(org_text)s OR u.pool)"
@@ -133,7 +134,8 @@ HEAD = (
 platform state - without it neither the rule nor a verdict depends on that log -, the number and newest `set_at`
 of the uses that name the organization or the pool, with the number and newest `updated_at` of the further programs'
 subscriptions the organization holds, whose ownership is their release) and the stored ones (`stored_...`, none without
-a list row) with the number of rows the list was written with and its MAC (`list_mac_of`)."""
+a list row) with the number of rows the list was written with and its MAC (`list_mac_of`). `n`: the one row's place, by
+which it joins the first candidate (`READ`)."""
 VERSIONS = ("log_seq", "platform_seq", "uses", "uses_set_at")
 """The list's versions by their names in `HEAD`; the stored ones are `stored_<name>`."""
 ROWS = (
@@ -143,7 +145,8 @@ ROWS = (
     " OR (" + ORG_HELD + " AND c.owner_id = a.org_id AND c.updated_at = a.use_set_at))"
     " AND a.key_id = %(key_id)s, false) AS current, "
     + DIGEST.format(c="c")
-    + " AS digest, b.basis, c.kind, c.is_primary, q.windows, q.unreadable, q.fetched_at, q.device_id, c.updated_at"
+    + " AS digest, b.basis, c.kind, c.is_primary, coalesce(q.windows, 'null')::text AS windows, q.unreadable,"
+    " q.fetched_at, q.device_id, row_number() OVER (ORDER BY c.updated_at DESC, a.credential_id DESC) AS n"
     " FROM hub.access_candidate a LEFT JOIN hub.credential c ON c.id = a.credential_id"
     " LEFT JOIN hub.subscription_use u ON u.credential_id = a.credential_id"
     " LEFT JOIN basis b ON b.owner_id = a.owner_id"
@@ -152,7 +155,9 @@ ROWS = (
 )
 """Each row with whether its record and use are still the versions it was built from under the current key ID
 (`current`; a further program's subscription is still held by the organization, its release), the digest of the
-record's bytes, its owner's basis, its kind, whether it is its owner's primary one and the record's newest reading."""
+record's bytes, its owner's basis, its kind, whether it is its owner's primary one, the record's newest reading - its
+windows as the text of their JSON, which `read` parses for all rows at once - and its place in the rule's order of its
+releases (`n`, newest change first)."""
 COLUMNS = (
     "credential_id",
     "owner_id",
@@ -189,10 +194,11 @@ READ = (
     + ", ".join(f"head.{name}, head.stored_{name}" for name in VERSIONS)
     + ", head.stored_releases, head.stored_mac, head.stored_key_id, "
     + ", ".join(f"found.{name}" for name in COLUMNS)
-    + " FROM head LEFT JOIN found ON true ORDER BY found.updated_at DESC, found.credential_id DESC"
+    + " FROM head FULL JOIN found ON found.n = head.n ORDER BY found.n"
 )
-"""The one statement of `read`: the list's versions (`HEAD`) on every row of the organization's rows of its mode
-(`ROWS`), newest change first as the rule orders its releases, one row of the versions alone without any."""
+"""The one statement of `read`: the organization's rows of its mode (`ROWS`), newest change first as the rule orders its
+releases, with the list's versions (`HEAD`) on the first row alone - on every row they were a third of what a list of
+1,000 candidates transferred (ADR-1191) -, and one row of the versions alone without any candidate."""
 JUDGE = (
     "WITH asked(id) AS (SELECT unnest(%(ids)s::uuid[])), basis(owner_id, basis, epochs) AS ("
     + BASIS.format(owners="SELECT DISTINCT c.owner_id FROM hub.credential c JOIN asked USING (id)")
@@ -329,13 +335,17 @@ class Prepared:
     """What `read` gives the decision of an organization: the releases, newest change first, each with its record's
     verdict (`verdicts`, in the same order), the newest readings by record (`store.readings_of`), the records whose
     token needs a login (`stale`, the keys as text) and the further programs' subscriptions the organization holds
-    (`programs`, their readings in `readings`; none in the union of `admin_read`, which nothing asks for them)."""
+    (`programs`, their readings in `readings`; none in the union of `admin_read`, which nothing asks for them).
+    `stands`: every row and the list itself held, so the releases and readings are the ones of `READ` alone, and what
+    was asked right after it (`read` with `ahead`) goes with them; no part of what the list says, so two results are
+    equal without it."""
 
     releases: list[Release]
     verdicts: list[str]
     readings: dict[UUID, dict[str, Any]]
     stale: set[str]
     programs: list[Program] = field(default_factory=list)
+    stands: bool = field(default=False, compare=False)
 
 
 def _held_programs(connection: Connection, org: UUID) -> dict[UUID, tuple[str, bool]]:
@@ -429,11 +439,17 @@ def current(
 
 def _needs(connection: Connection, ids: list[UUID]) -> set[str]:
     """The records among `ids` whose token needs a login, by the decision's one rule (`access.NEEDS_LOGIN`)."""
+    return _needs_sent(connection, ids)()
+
+
+def _needs_sent(connection: Connection, ids: list[UUID]) -> Callable[[], set[str]]:
+    """`_needs` in two steps (as `limits.rate_limited_sent`): sent now, read by the call of the result."""
     from agent_hub.models import access  # noqa: PLC0415 - access imports this module
 
     if not ids:
-        return set()
-    return {row[0] for row in connection.execute(access.NEEDS_LOGIN, (ids,)).fetchall()}
+        return set
+    answer = connection.execute(access.NEEDS_LOGIN, (ids,))
+    return lambda: {row[0] for row in answer.fetchall()}
 
 
 def platform_granted(platform: PlatformState | None, org: UUID) -> tuple[str, ...]:
@@ -446,34 +462,38 @@ Held = tuple[Release, str, "dict[str, Any] | None"]
 """A release whose row holds or was just judged: its verdict and its newest reading."""
 
 
+def _stored_list(head: Sequence[Any], key: VerdictKey, *, mode: bool, org: UUID) -> tuple[Any, ...] | None:
+    """The versions and the count of the organization's list row from the first columns of `READ`, None without a row
+    whose MAC holds."""
+    found = tuple(head[1 : 2 * len(VERSIONS) : 2])
+    releases, mac, key_id = head[2 * len(VERSIONS) :]
+    if found[VERSIONS.index("uses")] is None or key_id != key.key_id:
+        return None
+    if not hmac.compare_digest(list_mac_of(key, mode, org, found, releases), bytes(mac)):
+        return None
+    return (*found, releases)
+
+
 def _held_rows(
-    rows: Sequence[tuple[Any, ...]], key: VerdictKey, mode: bool, named: tuple[str, ...], pooled: tuple[str, ...]
-) -> tuple[dict[UUID, Held], list[UUID], dict[UUID, tuple[str, bool]]]:
-    """The candidates of `READ` taken apart: every row that holds - its basis and versions do and its MAC is the hub's -
-    as `(release, verdict, reading)`, the records of the first program in the rule's order, and the ones of a further
-    program with their kind and whether each is the primary one. A row that does not hold is only missing in the first.
-    `named` and `pooled` are the organization as a release names it (`Release`)."""
+    found: list[Any], key: VerdictKey, *, mode: bool, named: tuple[str, ...], pooled: tuple[str, ...]
+) -> dict[UUID, Held]:
+    """The rows of `READ` that hold by record: release, verdict and reading, in the rule's order. A row that does not
+    hold, or whose MAC does not, is left out."""
     held: dict[UUID, Held] = {}
-    order: list[UUID] = []
-    programs: dict[UUID, tuple[str, bool]] = {}
-    for row in rows:
-        record, owner, is_named, is_pooled, verdict, author_key, row_mac, holds, digest, basis, kind, primary = row[
-            HEAD_WIDTH:-4
-        ]
-        if kind in ORG_PROGRAM_FAMILIES:
-            programs[record] = (kind, primary)
-        else:
-            order.append(record)
+    # one JSON text of all windows: parsing each row's own text took twice the time
+    texts = json.loads("[" + ",".join([row[-4] for row in found]) + "]")
+    for row, windows in zip(found, texts, strict=True):
+        record, owner, is_named, is_pooled, verdict, author_key, row_mac, holds, digest, basis = row[HEAD_WIDTH:-6]
         if not holds or basis is None:
             continue
         mac = mac_of(key, mode, record, owner, verdict, digest, author_key, basis)
         if not hmac.compare_digest(mac, bytes(row_mac)):
             continue
         release = Release(record, owner, named if is_named else (), pooled if is_pooled else ())
-        windows, unreadable, fetched_at, device = row[-4:]
+        _text, unreadable, fetched_at, device = row[-4:]
         reading = None if fetched_at is None else further_reading(windows, unreadable, fetched_at, device)
         held[record] = (release, verdict, reading)
-    return held, order, programs
+    return held
 
 
 def read(
@@ -484,33 +504,43 @@ def read(
     key: VerdictKey | None,
     *,
     needs: bool = True,
+    ahead: Callable[[list[UUID], list[UUID]], None] | None = None,
 ) -> Prepared:
     """The organization's releases with their verdicts, readings and need marks from its prepared rows of the mode of
     `platform` (with the verified platform state or without), every row that does not hold judged again and written
     (module docstring); without `key` judged in the request (`current`). The list row is written only when every
     release of the set has a row that holds afterwards; else it is removed, so the next read judges the set again.
-    `needs` false leaves the need marks to the caller (`admin_read` reads them once for every list it merges)."""
+    `needs` false leaves the need marks to the caller (`admin_read` reads them once for every list it merges).
+    `ahead` gets the records of the releases among the rows (none of a further program's subscriptions) and their
+    owners before a row is checked: what the caller asks the database for them it sends then, and the statement of
+    the need marks is sent as well, so within a pipeline (`agent_hub.operations.register`) the database answers while
+    the MACs are checked here (ADR-1191). These answers count only when every row and the list hold
+    (`Prepared.stands`). Else the releases, and the readings of the ones judged anew, are read after them: a report
+    of a quota that commits in between moves a reading and its need mark together, and the new reading with the old
+    mark would let an expired subscription serve. So the need marks are read again then, and the caller asks again as
+    well."""
     if key is None:
         return current(connection, org, platform)
     mode = platform is not None
     params = {"org": org, "org_text": str(org), "platform": mode, "key_id": key.key_id}
-    # plain rows, taken apart by place: a dict per candidate is a measurable part of the decision (ADR-1191)
-    rows = connection.execute(READ, params).fetchall()
+    # plain rows, taken apart by place: a dict per candidate is a measurable part of the decision (ADR-1191), and so
+    # is the text of its IDs, digests and times: they come in the binary format
+    rows = connection.execute(READ, params, binary=True).fetchall()
     head = rows[0][:HEAD_WIDTH]
     versions = tuple(head[: 2 * len(VERSIONS) : 2])
-    found_versions = tuple(head[1 : 2 * len(VERSIONS) : 2])
-    stored_releases, stored_mac, stored_key_id = head[2 * len(VERSIONS) :]
-    stored = None
-    if found_versions[VERSIONS.index("uses")] is not None and stored_key_id == key.key_id:
-        expected = list_mac_of(key, mode, org, found_versions, stored_releases)
-        if hmac.compare_digest(expected, bytes(stored_mac)):
-            stored = (*found_versions, stored_releases)
-    named, pooled = (str(org),), platform_granted(platform, org)
+    stored = _stored_list(head, key, mode=mode, org=org)
     # the first column of a candidate is its record: a single row of the versions alone has none
     found = rows if rows[0][HEAD_WIDTH] is not None else []
-    held, order, programs = _held_rows(found, key, mode, named, pooled)
-    rows_found = len(found)
-    moved = len(held) != rows_found or stored != (*versions, rows_found)
+    # the rows of a further program's subscriptions, by the kind and the primary mark before the four of the reading
+    programs = {row[HEAD_WIDTH]: (row[-6], row[-5]) for row in found if row[-6] in ORG_PROGRAM_FAMILIES}
+    first = [row for row in found if row[-6] not in ORG_PROGRAM_FAMILIES] if programs else found
+    order = [row[HEAD_WIDTH] for row in first]
+    marks = _needs_sent(connection, order) if needs else set
+    if ahead is not None and first:
+        ahead(order, [row[HEAD_WIDTH + 1] for row in first])
+    named = (str(org),)
+    held = _held_rows(found, key, mode=mode, named=named, pooled=platform_granted(platform, org))
+    moved = len(held) < len(found) or stored != (*versions, len(found))
     releases = released_in(connection, [str(org)], platform) if moved else [held[record][0] for record in order]
     if moved:
         programs = _held_programs(connection, org)
@@ -538,8 +568,9 @@ def read(
         else:
             connection.execute(INCOMPLETE, (org, mode))
     ids = [release.id for release in releases]
-    stale = _needs(connection, ids) if needs else set()
-    return Prepared(releases, [verdicts[record] for record in ids], readings, stale, _programs(programs, verdicts))
+    stale = marks() if not moved else _needs(connection, ids) if needs else set()
+    ordered = [verdicts[record] for record in ids]
+    return Prepared(releases, ordered, readings, stale, _programs(programs, verdicts), stands=not moved)
 
 
 def admin_read(

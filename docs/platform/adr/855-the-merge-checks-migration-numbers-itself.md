@@ -13,7 +13,7 @@ the keeper's notice to an idle or suspended session has no counterpart yet (open
 - Deviates from DESIGN.md: no
 - Summary: Since the owner's decision of 2026-12-09, 12:10 CET, pull requests that passed their review are merged into develop while CI does not run, and with it no check of the migration numbers; within three hours develop got hub 0100 twice and hub 0101 twice.
   `github.merge`, the operation every task and orchestrator merges with, now assesses the pull request against the current tip of its base right before it merges and refuses a merge that would leave a number twice, a gap or a changed base migration, with the number to take.
-  Merges on GitHub's own page are not held by `agent/migrations`: no ruleset of `develop` requires a status check (owner order of 2026-12-21, ADR-1921 correction); they are checked only after the fact, by the static job on the push to develop.
+  Merges on GitHub's own page are not held by `agent/migrations`: no ruleset of `develop` requires it (owner order of 2026-12-21); they are checked only after the fact, by the static job on the push to develop.
 
 ## Context
 
@@ -124,7 +124,7 @@ Whether `agent/migrations` becomes a required check of `develop`, with or withou
 makes every open pull request merge develop in after each merge), is the owner's decision.
 Until it is taken, merges on
 GitHub's page are checked only after the fact, by the static job on the push to develop.
-Answered by the owner's order of 2026-12-21 ([ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md), correction): no ruleset of `develop` requires a status check; `agent/migrations` stays unrequired there.
+Answered by the owner's order of 2026-12-21 ([ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md), correction): `agent/migrations` stays unrequired there.
 
 ## Consequences
 

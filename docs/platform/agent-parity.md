@@ -140,7 +140,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - State: done
 - Action: task-consumption
   - Screen: screens/task (tab "Consumption": what the task consumed – the USD equivalent at market prices per resource and session, tokens per model, the comparison value (the charges are on the tab "Costs", ADR-642), runtime of sessions, work VMs and Macs, CPU and memory, the times of test runs with the reserved capacity, stored work VM jobs – with the breakdown per session, work VM,
-    and test run, each session with the Claude subscriptions that served it (ADR-103 §5); the one-glance line of the tab "Details"; ADR-477)
+    and test run, each session with the subscriptions that served it (ADR-103 §5); the one-glance line of the tab "Details"; ADR-477)
   - Command: `task usage --task`
   - State: done
 - Action: task-order-consumption
@@ -960,7 +960,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Command: `audit --org --task --action`
   - State: done
 - Action: session-view
-  - Screen: screens/session (also the Claude subscriptions that served the session with their figures and the one in use now, ADR-103 §5)
+  - Screen: screens/session (also the subscriptions that served the session with their provider, their figures and the one in use now, ADR-103 §5)
   - Command: `session show --session`
   - State: done
 - Action: session-workvm
@@ -1164,6 +1164,10 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
 - Action: platform-fleet
   - Screen: screens/platform-fleet (every device and VM of the platform for platform admins, role operator or inviter; names only where the admin decrypts them; calm pages, ADR-796: the hub's summary and ten devices on `/platform/fleet`, every device on `/platform/fleet/all`, central work starts on `/platform/fleet/work-starts`, the VMs of one device on `/platform/fleet/:device`)
   - Command: `platform fleet`
+  - State: done
+- Action: platform-fleet-series
+  - Screen: screens/platform-fleet (the charts of the whole platform's load and work on `/platform/fleet` and the CPU, memory, disk and load of one device on `/platform/fleet/:device`, per range; ADR-3035)
+  - Command: `platform fleet-series --range --device`
   - State: done
 - Action: platform-github-quota
   - Screen: screens/home (the chart "GitHub quota" below the model availability on `/o/:org`, for platform admins, role operator or inviter: the share left of the hourly quota over the section's period, one named line per App installation and account; ADR-1914)
@@ -2128,6 +2132,10 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Actions: platform-device-retire
 - Route: `GET /v1/platform/fleet`
   - Actions: platform-fleet
+- Route: `GET /v1/platform/fleet/series`
+  - Actions: platform-fleet-series
+- Route: `GET /v1/platform/fleet/{device}/series`
+  - Actions: platform-fleet-series
 - Route: `GET /v1/platform/github-quota`
   - Actions: platform-github-quota
 - Route: `GET /v1/platform/invites`

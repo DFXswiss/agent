@@ -351,8 +351,8 @@ def test_a_good_result_ends_the_ignore_of_its_row_and_any_other_keeps_it(
         (SOON, OLD, SOON, {SOON}),  # no line loses the ignore of its row
         (SOON, OLD, "", {""}),  # an entry took it back
         ("", OLD, "", {""}),
-        (SOON, OLD, LATER, {SOON, LATER}),  # an entry extended it
-        (LATER, OLD, SOON, {SOON}),  # or shortened it
+        (SOON, OLD, LATER, {"", SOON, LATER}),  # an entry extended it, or one took it back and another set a new one
+        (LATER, OLD, SOON, {"", SOON}),  # or shortened it
         ("", AT, SOON, {"", SOON}),  # develop has this run already
         (SOON, LATER, "", {"", SOON}),  # or a newer one
         ("", None, SOON, {"", SOON}),  # an ignored row that never ran

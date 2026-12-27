@@ -995,6 +995,7 @@ Only
 the release pull requests and the pushes of `develop`, `staging` and `main` run them without it: a release pull request
 `develop` -> `staging` or `staging` -> `main` ([ADR-758](../adr/758-three-environments-each-follows-its-branch.md)) of
 this repository takes both from the push run of its head's commit, which runs on every commit of `develop` and `staging`, also while the pull request is a draft or has a merge conflict, since the light jobs check no draft and no label ([ADR-957](../adr/957-fewer-ci-runs-per-head.md)).
+One more kind is added since 2026-12-27: a pull request no task leads gets them from the hub without a review ([ADR-1921, amendment of 2026-12-27](../adr/1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md#amendment-of-2026-12-27-red-light-checks-show-before-staging)).
 A pull request becomes ready on the light checks alone.
 Before every merge of the release pull request `staging` ->
 `main` the heavy tests have fresh results and every endpoint a fresh response time in the two lists at its head, together with a release review and the Cloudflare security review
@@ -1074,7 +1075,7 @@ pull request (`scripts/agent_ci_check.py`, [ADR-817](../adr/817-ci-never-queues-
   - Trigger: dispatch by the gate `ci after review 1` after the Review 1 comment of the head, only for an open PR of this repository into `develop` (inputs `pr`, `head`; a moved head fails the first step, ADR-902); push to `develop`, `staging` or `main`, whose run of the head's commit is the release PR's (ADR-957); manual
   - Trigger: `merge_group` of the merge queue of `develop` (`branches: [develop]`) where its ruleset requires one, on the queue's branch `gh-readonly-queue/develop/...` that holds the merge result; the first step accepts no other branch ([ADR-1458](../adr/1458-a-merge-queue-checks-every-merge-into-develop.md))
   - Jobs: the parts run on runners of their own ([ADR-1998](../adr/1998-only-light-checks-run-automatically-on-a-push.md), amendment of 2026-12-24 on runners of their own).
-    The `timeout-minutes: 10` of every job is a safety net against a hung job, not the budget; the default CI budget of 10 runner-minutes in total per event is held by the measured running time of all automatic jobs (`tests/platform/test_ci_budget.py`).
+    The `timeout-minutes: 10` of every job is a safety net against a hung job, not the budget; the default CI budget of 10 runner-minutes in total per event is held by the measured running time of all automatic jobs (`docs/ci-runner-budget.md`, held by `tests/platform/test_ci_budget.py`).
     `platform` (`platform tests`) runs the JSON, Markdown and platform consistency checks on every event; `web` (`web checks and release build`) the web consistency, UI and E2E static checks and then the release build checks, on one runner with one setup and one `npm ci`.
     `check`, the required check of the pull-request lifecycle (ADR-863), starts after the two parts and is green only when every part is green; a part that is missing, skipped, failed or cancelled makes it red.
     No part stands skipped, since the release gate judges every job of a light run: `web` runs on every run and decides in its second step whether the run needs its work.
@@ -1086,7 +1087,9 @@ pull request (`scripts/agent_ci_check.py`, [ADR-817](../adr/817-ci-never-queues-
     A dispatch on `develop` or `main` runs every part.
     Each part says its time last and warns when it took more than 7 minutes; the part `web` prints the output of each of its two checks in a group of its own and fails unless both passed.
     `platform` also runs the static checks of `platform-static.yml` with its one setup, on every event, after its install of the platform, platform-test and login extras and before the platform consistency tests ([ADR-2775](../adr/2775-caches-of-the-light-checks-and-the-budget-of-the-event.md)).
-    On a dispatch it posts their commit status `platform-static / static (workflow_dispatch)`, `pending` before its checkout and their result in its last step; a failure of them fails `platform` and so `check`.
+    `platform` also judges the two lists of the release gate with `scripts/list_checks.py` after its tests, on a feature branch and on `develop`, and posts the statuses `heavy results check` and `response times check` ([ADR-2559](../adr/2559-releases-need-fresh-results-of-the-heavy-tests.md#amendment-of-2026-12-27-both-lists-are-judged-early)).
+    On `develop` every row that would hold the release fails it; on a feature branch only what the change itself brings does.
+    On a dispatch `platform` posts the commit status `platform-static / static (workflow_dispatch)` of the static checks, `pending` before its checkout and their result in its last step; a failure of them fails `platform` and so `check`.
     `check` warns when the whole event passes 540 s of the 600 s of the budget: the jobs of its run, the run of `platform-static` for the same head and event, and the longest measured other automatic work of the event ([ADR-2775](../adr/2775-caches-of-the-light-checks-and-the-budget-of-the-event.md)).
     The parts `platform` and `web` keep the installed Python environment in a cache, which `platform` saves and `web` only reads, and `platform` also keeps mypy's cache, under the scope rule of [ADR-2775](../adr/2775-caches-of-the-light-checks-and-the-budget-of-the-event.md).
 - Workflow: `platform-static.yml`
@@ -1124,7 +1127,7 @@ pull request (`scripts/agent_ci_check.py`, [ADR-817](../adr/817-ci-never-queues-
   - Trigger: manual only, by a person or on a person's order, on any branch, with the optional input `runs` ([ADR-2968](../adr/2968-the-heavy-tests-a-branch-touches-run-on-one-github-runner.md))
   - Jobs: `due-tests` (360 minutes) names the heavy test runs with `scripts/due_tests.py select`, prepares what the workflows of their suites prepare, starts them one after the other with `scripts/due_tests.py run` and publishes the lines for `scripts/due_tests.py enter`; it commits nothing and posts no commit status
 - Workflow: `platform-heavy-results-check.yml` (`heavy results check`)
-  - Trigger: manual only, by a person on `develop` who wants to know how the results stand; it holds nothing ([ADR-2559](../adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)); on any other branch it fails
+  - Trigger: manual only, by a person on `develop` who wants the same head judged again; it holds nothing, while `check` of `platform-pr-check` judges both lists by itself and holds this merge ([ADR-2559](../adr/2559-releases-need-fresh-results-of-the-heavy-tests.md#amendment-of-2026-12-27-both-lists-are-judged-early)); on any other branch it fails
   - Jobs: `check` (3 minutes) reads `docs/platform/test-results.csv` and the source of the tests at the head of that release pull request with `scripts/heavy_results_check.py --commit`, starts no test,
     and posts the commit status `heavy results check` on that head, which no ruleset requires
 - Workflow: `platform-release-gate.yml` (`release gate`)

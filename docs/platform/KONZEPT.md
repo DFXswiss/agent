@@ -1219,7 +1219,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Die Plattform umgeht nie eine Prüfung.
 - **Umsetzung:** teils – Live-Bild mit Klickweitergabe für die Abo-Anmeldung (KOR-73); echte VNC-Verbindung zur
   Anmelde- und Browser-Sandbox für die eigene Identität des Inhabers über das Agentenwerkzeug
-  ([ADR-106](adr/106-vnc-when-a-human-is-needed.md)); die Fernsteuerung direkt auf agent.dfx.swiss folgt.
+  ([ADR-106](adr/106-vnc-when-a-human-is-needed.md)) oder mit dem Knopf „Bildschirm übernehmen“ auf agent.dfx.swiss (ADR-106 Abschnitt 3a).
   **Neu
   gefasst durch [E-55](#e-55)** (2026-12-04): Die Regel gilt für den handelnden Client, nicht für eine Art von Konto –
   die Prüfung löst der Inhaber des Kontos in einem Client, den er selbst bedient, mit welcher Anmeldemethode auch
@@ -2321,6 +2321,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Seit 2026-12-24 [ADR-2559](adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)** (Konzept des Owners vom selben Tag):
   In `DFXswiss/agent` startet nichts einen aufwendigen Test von selbst, und ein aufwendiger Lauf auf dem Release-Head entfällt.
   An seine Stelle treten die Ergebnisse in `docs/platform/test-results.csv`, die das Release-Gate vor `main` selbst liest; `develop` → `staging` wartet auf keines (Entscheid des Owners vom 2026-12-24).
+  Seit 2026-12-27 lesen auch die leichten Prüfungen beide Listen, auf jedem Pull Request nach `develop` und auf `develop` selbst; eine rote, fehlende oder zu alte Zeile hält `develop` → `staging` ([ADR-2559](adr/2559-releases-need-fresh-results-of-the-heavy-tests.md#amendment-of-2026-12-27-both-lists-are-judged-early), Auftrag des Owners vom selben Tag).
+  Einen Pull Request nach `develop` hält nur, was seine eigene Änderung verursacht; jeder andere Grund wird nur genannt.
   Was ein Pull Request testet und misst und was der Release nach `main` braucht, steht nur in ["What a pull request tests and measures"](https://github.com/DFXswiss/agent/blob/develop/images/harness/topics/tests.md).
   Ein grüner Status bleibt bis zum nächsten Lauf stehen, auch wenn ein Ergebnis inzwischen zu alt ist (ADR-2559 Punkt 14).
   Seit 2026-12-26 läuft das Release-Gate wie eine gewöhnliche Prüfung: beim Öffnen und Wiederöffnen, bei jedem Push des Release-Pull-Requests und über den Re-run-Knopf von GitHub, nie nach Zeitplan ([ADR-1065](adr/1065-a38-test-and-review-protocol.md) Abschnitt 13).
