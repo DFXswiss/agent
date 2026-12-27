@@ -375,6 +375,10 @@ State on 2026-12-24 (`develop` 0081b9a; #1894, #2160 and #2167 at `develop` f750
   - State, second part: merged (#2885, `develop` 7d69364), behind the same switch: the session VM's guest links itself to the hub and reports its health (`agent_guest/hublink.py`, `agent_runner/vm/guest_hub.py`), and the runner's health pass asks no session VM itself that the hub names `live` within its bound
   - In work: #3176 (open draft) follows up its to-dos (a stopped VM's code dropped at once, each call of the guest bounded in elapsed time, a withdrawn link forgotten)
   - Not merged: #2902 (the session VM fetches a checkout itself), closed as superseded by #3055 (state above)
+  - Not merged: #3179 (the session VM's guest sends its journal to the hub itself), closed without a change; the journal slice is split by record kind instead, a plan in the third part of [contracts/changes/ML-06.md](../../contracts/changes/ML-06.md), nothing built
+    - Why: the runner handles every journal record in its own store (`sessions/consume.py` `VmJournal._handle_part`): it opens sealed records with a key derived from the task's key, advances `session.state`, seals content events with the workgroup's epoch key and the device key, and takes command records and answers them
+    - `session.state` and the outbox audits go to the hub once the hub owns the session's state machine (a package of its own); the command kinds go with the slice "operations and results"
+    - Open, a decision of the owner on a boundary of trust: a seal of the content events the guest can make without a workgroup key; until each kind has its slice, the runner keeps reading the journal
   - Left: the test-run and CI polls and the guests' control, jobs, outbox and results, and for the session VMs prompts, output, operations, control and files ([contracts/changes/ML-06.md](../../contracts/changes/ML-06.md)); no merged code
   - Depends on: ML-03; with ADR-538 section 4a, WP-10, WP-11 and the gaps of ADR-1774; may be split by VM kind
   - Release first: yes, golden, runner and hub
