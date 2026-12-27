@@ -245,6 +245,24 @@ def test_a_check_made_heavy_after_the_start_was_taken_does_not_start(tmp_path: P
     assert (_started(link), _started(relink)) == ([], [])
 
 
+def test_an_order_an_older_controller_saved_with_names_starts_the_light_checks_alone(tmp_path: Path) -> None:
+    """The ledger of a controller from before the list `automatic` holds the hub's own order with check names and no end
+    asked; the base made `lint` heavy meanwhile. Red on the old state: the saved names stayed, so `lint` started."""
+    control, link, github, clock, logs = _setup(tmp_path, definition=MIXED)
+    github.open = [Pull(7, SHA, "develop", draft=True)]
+    saved = {"id": START, "repo": REPO.lower(), "number": 7, "sha": SHA, "names": ["lint", "unit"]}
+    (tmp_path / "spool").mkdir(parents=True, exist_ok=True)
+    ledger = {"heads": [], "cancels": {}, "starts": [saved]}
+    (tmp_path / "spool" / LEDGER).write_text(json.dumps(ledger), encoding="utf-8")
+    link.hub.starts[START] = own_start()
+    _ticks(control, clock, 3)
+    link.finish("ck-000000000001")
+    _ticks(control, clock, 2)
+    assert link.ops("start_end") == [TAKEN]
+    assert "ci.start number=7 checks=light" in logs
+    assert _started(link) == [(7, SHA, "unit")]
+
+
 def test_an_unknown_outcome_keeps_the_intent_and_asks_the_same_end_again(tmp_path: Path) -> None:
     """The hub took the end but its answer was lost: nothing starts until the repeat, which the hub answers with the
     same state, and then the checks start once."""

@@ -296,6 +296,25 @@ def test_the_device_reads_at_most_its_page_of_open_starts(checkpoints: Checkpoin
     assert ([item["id"] for item in page["starts"]], page["cut"]) == (made[: store.DEVICE_SHOWN], True)
 
 
+def test_the_hub_s_own_starts_take_only_the_places_the_members_leave(checkpoints: Checkpoints) -> None:
+    """Members' starts are listed first, however many older ones the hub ordered itself. Red on the old state: the
+    oldest came first whoever asked, so a full page of the hub's own starts hid every member's."""
+    writer, desk = checkpoints.scene.writer, checkpoints.outbox.desk
+    made = []
+    for number in range(60, 60 + store.DEVICE_SHOWN + 1):
+        reviewed(checkpoints, number)
+        status, body = ask(checkpoints, writer, number)
+        assert status == 200, body
+        made.append(body["id"])
+    own, members = made[: store.DEVICE_SHOWN], made[store.DEVICE_SHOWN :]
+    desk.execute("UPDATE hub.ci_start SET actor_id = NULL WHERE id = ANY(%s::uuid[])", own)
+    status, page = device_open(checkpoints)
+    assert status == 200, page
+    assert [item["id"] for item in page["starts"]] == members
+    assert [item["id"] for item in page["automatic"]] == own[: store.DEVICE_SHOWN - len(members)]
+    assert page["cut"] is True
+
+
 def test_the_starts_of_a_pull_request_are_paged_newest_first(checkpoints: Checkpoints) -> None:
     """One page holds `SHOWN` starts, newest first, with `cut` while older ones follow; the next page is `before` the
     last start of a page; a `before` that names no start of this pull request in the workgroup is refused."""

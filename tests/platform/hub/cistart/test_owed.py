@@ -187,11 +187,13 @@ BOUND = light_begun.PENDING_FOR_S
         (180, 3600, None, 1),
         (2 * BOUND, BOUND - 1, None, 0),  # a running check may still be silent
         (2 * BOUND, BOUND, None, 1),  # no check runs that long: the controller stopped
-        (180, 3600, "failure", 0),
-        (2 * BOUND, BOUND, "success", 0),
+        (180, 179, "failure", 0),  # a final one after the Review 1: the checks ran
+        (180, 180, "success", 1),  # one from before it says nothing about the checks the review releases
+        (180, 3600, "failure", 1),
+        (2 * BOUND, BOUND, "success", 0),  # a final one stays, however old
     ],
 )
-def test_a_pending_status_counts_as_begun_only_after_the_review_and_for_a_time(
+def test_a_status_counts_as_begun_only_after_the_review_and_a_pending_one_for_a_time(
     checkpoints: Checkpoints, age: int, ago: int, final: str | None, orders: int
 ) -> None:
     """Red on the old state: any `agent/ci` on the head ended the orders, so a head rested whose controller had posted
@@ -199,6 +201,41 @@ def test_a_pending_status_counts_as_begun_only_after_the_review_and_for_a_time(
     repo = _scene(checkpoints, age=age)
     _status(checkpoints, repo, light.STATUS, final=final, ago=ago)
     assert (_pass(checkpoints), _starts(checkpoints)) == (orders, orders)
+
+
+def _begun(checkpoints: Checkpoints, repo: str) -> bool:
+    """What the alarm `light_late` reads (`light_begun.has_begun`)."""
+    hub = checkpoints.outbox.hub
+    with transaction(hub.pool) as connection:
+        return light_begun.has_begun(connection, UUID(str(repo)), NUMBER, hub.clock(), records=True)
+
+
+@pytest.mark.parametrize("carried", [False, True], ids=["recorded", "carried"])
+def test_checks_that_ended_before_the_review_bring_one_taken_order_and_no_more(
+    checkpoints: Checkpoints, carried: bool
+) -> None:
+    """The controller starts no check again that passed on the head, so the order brings no new status: the order it
+    took after the review ends the wait and the alarm for good, whether the review was recorded or carried."""
+    repo = _scene(checkpoints, carried=carried)
+    _status(checkpoints, repo, light.STATUS, final="success", ago=3600)
+    assert (_pass(checkpoints), _begun(checkpoints, repo)) == (1, False)
+    ident = device_open(checkpoints)[1]["automatic"][0]["id"]
+    assert device_end(checkpoints, ident, "taken")[0] == 200
+    assert _begun(checkpoints, repo) is True
+    assert [_pass(checkpoints, jobs.AGAIN_AFTER_S + 60), _pass(checkpoints, 3 * store.OPEN_FOR_S)] == [0, 0]
+    assert _starts(checkpoints) == 1
+
+
+def test_only_an_order_of_the_hub_taken_since_the_review_ends_that_wait(checkpoints: Checkpoints) -> None:
+    """Neither an order taken before the review, nor a refused one, nor a member's start says that the controller judged
+    the light checks the review released."""
+    repo = _scene(checkpoints, age=2 * store.OPEN_FOR_S)
+    _status(checkpoints, repo, light.STATUS, final="success", ago=4 * store.OPEN_FOR_S)
+    _ended(checkpoints, "taken", created=3 * store.OPEN_FOR_S, ended=3 * store.OPEN_FOR_S - 60)
+    _ended(checkpoints, "refused", created=store.OPEN_FOR_S + 60, ended=store.OPEN_FOR_S)
+    _member_taken(checkpoints, repo)
+    assert _begun(checkpoints, repo) is False
+    assert [_pass(checkpoints), _pass(checkpoints, jobs.AGAIN_AFTER_S)] == [0, 1]
 
 
 def test_a_second_clean_review_of_the_head_does_not_order_what_the_first_started(checkpoints: Checkpoints) -> None:

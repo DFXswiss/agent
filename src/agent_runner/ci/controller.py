@@ -2514,12 +2514,17 @@ class Controller:
 
     def _intend(self, start: Mapping[str, Any]) -> None:
         """A start of the hub's list as an intent (`StartIntent`), once; one that does not fit is left out. One the hub
-        ordered itself orders the light checks alone (`ALL_LIGHT`), whatever names it carries."""
-        ident = start.get("id")
-        if not isinstance(ident, str) or START_ID.fullmatch(ident) is None or ident in self.start_intents:
+        ordered itself orders the light checks alone (`ALL_LIGHT`), whatever names it carries: also an intent the ledger
+        of a controller from before the list `automatic` kept with names, as long as its end was not asked."""
+        ident, automatic = start.get("id"), start.get("automatic") is True
+        if not isinstance(ident, str) or START_ID.fullmatch(ident) is None:
+            return
+        known = self.start_intents.get(ident)
+        if known is not None:
+            if automatic and known.end is None:
+                known.names = (ALL_LIGHT,)
             return
         record = {"repo": start.get("repo"), "number": start.get("number"), "sha": start.get("head_sha")}
-        automatic = start.get("automatic") is True
         found = command_of({**record, "names": [ALL_LIGHT] if automatic else start.get("checks")})
         if found is None or ALL_HEAVY in found[3] or (ALL_LIGHT in found[3]) is not automatic:
             return

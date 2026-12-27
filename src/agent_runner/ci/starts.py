@@ -6,7 +6,8 @@ answers at once. The CI area relays the controller's two calls to the hub over t
 (`agent_runner.ci.area.Area`, ops `starts` and `start_end`):
 
 - `HubStarts.open`: `GET /v1/device/ci-starts`, the open starts of the workgroups the device is assigned to whose head
-  is still the head of the open pull request, oldest first, at most `STARTS_MAX` (one line of the socket). While the
+  is still the head of the open pull request, the members' before the hub's own, each oldest first, at most
+  `STARTS_MAX` together (one line of the socket). While the
   hub answers `404 not_found` (the switch is off) the read rests for `OFF_S` and answers none, so a hub without the
   switch is asked once per `OFF_S`, not on every poll; a read with `fresh` asks it also while the read rests, which the
   controller does only for a new comment command (`Controller.comments_fresh`). The starts the hub ordered itself

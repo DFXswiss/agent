@@ -3,8 +3,9 @@ on every single call, on a real PostgreSQL, at a volume far above the real one.
 
 The estate is that of the routes' timing test (`test_routes_timing.seed`: 50 repositories with 1,000 pull requests each
 and the starts of `VOLUME`), its measured repository made one whose light checks the platform runs, with `OPEN` open
-pull requests reviewed clean, `CHECKS` checks on every head and the status `agent/ci` on every second one, so a pass
-finds more owed heads than it takes (`jobs.PASS_LIMIT`)."""
+pull requests reviewed clean, `CHECKS` checks on every head and the status `agent/ci` pending on every second one and
+final from before the review on every fourth one, whose starts are then read too, so a pass finds more owed heads than
+it takes (`jobs.PASS_LIMIT`)."""
 
 from __future__ import annotations
 
@@ -47,6 +48,10 @@ OWING = (
     "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, name, status, github_id, read_at)"
     " SELECT gen_random_uuid(), org_id, repo_id, head_sha, 'status', %(status)s, 'pending', 1, %(now)s"
     f" FROM hub.core_pull WHERE repo_id = {MINE} AND number <= %(pulls)s AND number %% 2 = 0",
+    "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, name, status, conclusion, github_id, read_at)"
+    " SELECT gen_random_uuid(), org_id, repo_id, head_sha, 'status', %(status)s, 'completed', 'success', 1,"
+    f" %(now)s - interval '2 hours' FROM hub.core_pull WHERE repo_id = {MINE} AND number <= %(pulls)s"
+    " AND number %% 4 = 1",
 )
 
 

@@ -11,8 +11,9 @@ base, so it never starts a heavy check (`store.open_starts`). A head is owed one
   workgroup the start belongs to, and no conflict with its base;
 - its Review 1 found no defect, for exactly this head and from the source that counts (`review_source.row`), whether
   recorded for the head or carried to it, and is older than `OWED_AFTER_S`, so the controller's own start comes first;
-- its light checks have not begun: the aggregate status `light.STATUS` is missing, was last posted before the Review 1,
-  or has been pending without a change for longer than any check runs (`light_begun`; the job asks GitHub nothing);
+- its light checks have not begun: the aggregate status `light.STATUS` is missing, was last posted before the Review 1
+  (a final one only until a controller took one order made since), or has been pending without a change for longer than
+  any check runs (`light_begun`; the job asks GitHub nothing);
 - no start of the head is under way: none open, and in the task's workgroup none that ended `refused` within
   `store.OPEN_FOR_S` or `taken` within `AGAIN_AFTER_S`, both counted from the end. An unanswered start is over after
   `store.OPEN_FOR_S` (`expired`), so the start is ordered again for as long as the checks have not begun and the head

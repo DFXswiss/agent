@@ -22,12 +22,13 @@ Each of these refusals after the rights check is audited `pr.ci_start` with resu
 
 The CI controller of a device reads the open starts of the workgroups the device is assigned to (`device:wg`,
 `DeviceView.assigned`) whose head is still the head of the open pull request in `hub.core_pull` (`open_starts`,
-oldest first, at most `DEVICE_SHOWN`), and ends each once (`end`, scoped to the same workgroups): `taken` - then it
-starts the checks exactly as for a comment (the same `pending` of `agent_runner.ci.controller`) - or `refused`
-`unknown_check`, the one reason only it can judge (a name the definition it follows the head with does not hold). The
-end is one conditional update of an open row of a current head, so a start is taken at most once, also across the
-controller's restarts and between two controllers; the same end again by the same device answers the same state (a
-lost answer), any other is `409 conflict` `ended`. What the hub's records decide is derived when a start is read,
+the members' before the hub's own, each oldest first, at most `DEVICE_SHOWN` together), and ends each once (`end`,
+scoped to the same workgroups): `taken` - then it starts the checks exactly as for a comment (the same `pending` of
+`agent_runner.ci.controller`) - or `refused` `unknown_check`, the one reason only it can judge (a name the definition it
+follows the head with does not hold). The end is one conditional update of an open row of a
+current head, so a start is taken at most once, also across the controller's restarts and between two
+controllers; the same end again by the same device answers the same state (a lost answer), any other
+is `409 conflict` `ended`. What the hub's records decide is derived when a start is read,
 never written (`view`, no job): an open start whose pull request is no longer open reads `not_open`, one whose head
 was pushed over `not_the_head`, one no controller ended within `OPEN_FOR_S` `expired`; the device list no longer names
 it, its end is `409 conflict` with that reason, and a new start of the head may be asked. The hub deletes no row.
@@ -73,7 +74,7 @@ STARTS_TOTAL_MAX = 10_000
 """The starts of a pull request the `total` of a page counts at most, so the count reads at most this many entries of
 one index and one more, whatever the pull request holds; that one more says "more than `STARTS_TOTAL_MAX`"."""
 DEVICE_SHOWN = 20
-"""The oldest open starts the device's read answers; `cut` says when more are open. The answer travels to the
+"""The most open starts the device's read answers in both lists; `cut` says when more are open. It travels to the
 controller on one line of the runner's socket (`agent_runner.ci.link.LINE_MAX`, 65536 bytes), so it must always fit:
 one start is at most about 1200 bytes as JSON (the ID 36, the repository 140, the number 10, the head 64, 20 names of
 at most 40 characters with their quotes and commas 860, the time 24, the keys and punctuation about 80), so 20 starts
@@ -143,8 +144,11 @@ entries of the index of its pages (`ci_start_newest`), in the index's order; nea
 vacuumed, the planner may scan and sort instead."""
 OPEN_OF_WGS = (
     f"SELECT {S_COLUMNS} FROM hub.ci_start s{CURRENT}"
-    " WHERE s.wg_id = ANY(%s::uuid[]) AND s.state = 'open' AND s.created_at > %s ORDER BY s.created_at, s.id LIMIT %s"
+    " WHERE s.wg_id = ANY(%s::uuid[]) AND s.state = 'open' AND s.created_at > %s"
+    " ORDER BY s.actor_id IS NULL, s.created_at, s.id LIMIT %s"
 )
+"""The open starts of current heads the device reads, the members' first: the hub's own ones fill the places they leave,
+so however many of them wait, none keeps a member's start from the list."""
 END = (
     "UPDATE hub.ci_start s SET state = %s, reason = %s, ended_at = %s, device_id = %s"
     " FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id"
@@ -426,9 +430,10 @@ def _wgs(found: DeviceView) -> list[str]:
 
 
 def open_starts(connection: Connection, found: DeviceView, now: datetime) -> dict[str, Any]:
-    """`GET /v1/device/ci-starts` (module docstring): the oldest `DEVICE_SHOWN` open starts of the device's workgroups
+    """`GET /v1/device/ci-starts` (module docstring): at most `DEVICE_SHOWN` open starts of the device's workgroups
     whose head is the head of the open pull request, `{starts: [{id, repo, number, head_sha, checks, created_at}],
-    automatic: [{id, repo, number, head_sha, created_at}], cut}`: the members' starts and the hub's own ones."""
+    automatic: [{id, repo, number, head_sha, created_at}], cut}`: the members' oldest starts, then the hub's own oldest
+    ones in the places that are left (`OPEN_OF_WGS`)."""
     wgs = _wgs(found)
     if not wgs:
         return {"starts": [], "automatic": [], "cut": False}

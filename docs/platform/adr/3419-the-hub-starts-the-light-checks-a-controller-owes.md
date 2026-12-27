@@ -33,9 +33,12 @@ It extends [ADR-889](889-one-ci-start-rule.md) and [ADR-1417](1417-coordinator-m
    - its light checks have not begun (point 3);
    - no start of the head is open, and in the task's workgroup none ended as taken within the last ten minutes or as refused within the last hour.
      Both times count from the end of the start.
-3. The light checks have begun (`agent_hub.coordinator.light_begun`) when the status `agent/ci` is final.
-   While it is `pending`, they have begun only when it was posted after the head's first clean Review 1 and changed within the last two hours.
-   - Before the Review 1 no check may start, so an older `pending` only says that the controller had seen the head.
+3. The light checks have begun (`agent_hub.coordinator.light_begun`) when the status `agent/ci` was posted after the head's first clean Review 1 and is final, or is `pending` and changed within the last two hours.
+   - For a review carried to the head, the time it was carried counts.
+   - The Review 1 releases the light checks, so an older status, `pending` or final, says nothing about them.
+   - The controller starts no check again that passed or failed on the head, so an order for checks that all ended before the review brings no new status.
+     A final status older than the review therefore counts as well once a controller took an order the hub made after that review, which ends the wait after one taken order.
+     A refused or expired order and a member's start end no such wait.
    - A running check is silent for at most the 90 minutes a CI VM works, and a wait the hub's retry schedule sets lasts at most an hour.
      A check that waits 15 minutes for room raises an alert of its own, so no normally queued start stays unchanged for two hours.
 4. The alarm `light_late` reads the same answer, so it stays until the checks have begun and comes back when they stopped.
@@ -45,7 +48,9 @@ It extends [ADR-889](889-one-ci-start-rule.md) and [ADR-1417](1417-coordinator-m
 6. The device reads the hub's orders in a list of their own (`automatic`), without check names.
    The controller starts for them every light check of the definition it follows the head with, and never a heavy one.
    It ends an order as `unknown_check` when that definition has no light check.
+   An order a controller from before this list saved with names becomes one for the light checks as long as its end was not asked.
    Members' starts stay as they are, and an open order of the hub makes none of them a duplicate.
+   They come first in the device's page of 20 starts, and the hub's orders fill the places that are left.
 7. It is repeated for as long as the checks have not begun: an order nobody takes ends after an hour, and the next pass orders again.
 8. Every order is audited `pr.ci_start` `requested` with the actor kind `hub`, and the Agent API shows it among the starts of the pull request.
 9. The job reads only what the hub holds and asks GitHub nothing.
@@ -57,6 +62,8 @@ It extends [ADR-889](889-one-ci-start-rule.md) and [ADR-1417](1417-coordinator-m
 - A controller that stops after it posted `agent/ci` for a reviewed head delays them by at most about two hours.
   Within that time the hub cannot tell a queued check from a running one, and the alarm is silent.
 - An order for a head whose checks run after all is harmless: the controller starts no check twice that is open, passed or failed.
+- A controller that stops right after it took an order for a head with a final status from before the review is not noticed.
+  The hub cannot tell that case from checks that had all ended before.
 - While no controller runs at all, the order waits, and it is taken when one returns.
 - A runner or a controller from before the list `automatic` starts nothing for the hub's orders, so those heads wait for the device's update as before this decision.
 - The check names in `light.PLATFORM` are only what the Agent API shows of an order.
