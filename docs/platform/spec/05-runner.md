@@ -598,6 +598,9 @@ Steps (each idempotent):
   new main session (DR-01, KOR-09).
   `pushed_origin_seq`
   advances only on `acked_through`.
+  A push of the loop writes once: `pushed_origin_seq` is stored in the transaction that seals the next batch, at most
+  one interval after the answer, and the batch is taken after the wait of the interval, not before it as well.
+  A runner that ends in between sends the items again (`replayed`).
   `409 origin_seq_gap` → resend from `detail.expected`; when `expected` lies below
   the stored items (they were pruned, the hub was restored from an older export) the runner confirms the hub's
   position (`GET /v1/device/state`: `active`, `last_origin_seq == expected − 1`), renumbers its stored items gaplessly
