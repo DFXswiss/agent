@@ -644,6 +644,8 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "core_branch": ("entity", "one per listed branch of a core repository, an unlisted one kept (E-66)"),
         "core_list": ("entity", "at most four per core repository: two lists on two branches (ADR-2784)"),
         "core_list_row": ("entity", "one per row of such a list, a vanished one kept (E-66, ADR-2784)"),
+        "core_skip_read": ("entity", "at most one per core repository (ADR-3234)"),
+        "core_skip": ("entity", "one per line of a test file that ever skipped a test (E-66, ADR-3234)"),
         "core_pull": ("entity", "one per pull request of a core repository, its current state (ADR-1137)"),
         "core_check": ("record", "one per check run or commit status of a head of a core repository (ADR-1137)"),
         "core_pull_facts": (

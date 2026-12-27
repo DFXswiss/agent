@@ -7,7 +7,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { HubError } from '../../src/core/net/signedFetch';
 import { routes } from '../../src/ui/screens/github-owner/routes';
 import { needsUnlock } from '../../src/ui/shell/guard';
-import { counts, entries, entry, file, type Json, NO_FILE, page, repo } from '../core/github/answers';
+import { cell, counts, entries, entry, file, ignoredRow, type Json, NO_FILE, page, repo } from '../core/github/answers';
 import { taskWorld, type TaskWorld } from '../core/tasks/world';
 import { mount } from './chat-world';
 
@@ -138,21 +138,78 @@ describe('the overview', () => {
     expect(within(card).getByRole('link', { name: /12/ })).toHaveAttribute('href', `${PATH}/ignored?org=${t.org}`);
   });
 
-  it('shows eight ignored entries, and "Show all" as soon as there are more', async () => {
+  it('shows five ignored entries, and "Show all" as soon as there are more', async () => {
     const some = (count: number) =>
       page({
         ignored: Array.from({ length: count }, (_, at) => entry({ entry: `run ${at}`, state: 'ignored' })),
         totals: { repos: 1, pulls: 0, ignored: count, tests_red: 0, tests_due: 0, times_due: 0, times_slow: 0 },
       });
-    mount(await world(some(9)), SCREEN, PATH);
+    mount(await world(some(6)), SCREEN, PATH);
     const names = (await screen.findAllByTestId('github-owner.ignored.table.row')).map((row) => row.textContent);
-    expect(names).toHaveLength(8);
+    expect(names).toHaveLength(5);
     for (const [at, name] of names.entries()) expect(name).toContain(`run ${at}`);
-    expect(screen.getByTestId('github-owner.ignored.all.show-all')).toHaveAttribute('data-total', '9');
+    expect(screen.getByTestId('github-owner.ignored.all.show-all')).toHaveAttribute('data-total', '6');
     cleanup();
-    mount(await world(some(8)), SCREEN, PATH);
-    expect(await screen.findAllByTestId('github-owner.ignored.table.row')).toHaveLength(8);
+    mount(await world(some(5)), SCREEN, PATH);
+    expect(await screen.findAllByTestId('github-owner.ignored.table.row')).toHaveLength(5);
     expect(screen.queryByTestId('github-owner.ignored.all.show-all')).toBeNull();
+  });
+
+  it('lists per repository its ignored measurements and tests in the order of the hub, each a link to its entries', async () => {
+    const answer = page({
+      ignored_by_repo: [
+        ignoredRow({ repo: 'invented/two', measurements: cell({ count: 1200 }), tests: cell({ count: 0 }) }),
+        ignoredRow({ measurements: cell({ count: 0 }), tests: cell({ count: 7 }) }),
+      ],
+      repos: [repo(), repo({ repo: 'invented/two' })],
+    });
+    for (const [locale, title, big, name] of [
+      ['en', 'Ignored per repository', '1,200', '7 ignored tests of one'],
+      ['de', 'Ignoriert je Repository', '1.200', '7 ignorierte Tests von one'],
+    ] as const) {
+      const t = await world(answer);
+      mount(t, SCREEN, PATH, locale);
+      const card = await screen.findByTestId('github-owner.by-repo');
+      expect(within(card).getByRole('heading', { name: title })).toBeInTheDocument();
+      const table = within(card).getAllByTestId('github-owner.by-repo.table.row');
+      expect(table).toHaveLength(2);
+      const repos = table.map((row) => within(row).getAllByTestId('github-owner.by-repo.repo')[0]!);
+      expect(repos.map((link) => [link.textContent, link.getAttribute('href')])).toEqual([
+        ['two', `/o/${t.org}/repos/invented/two`],
+        ['one', `/o/${t.org}/repos/invented/one`],
+      ]);
+      const measured = within(table[0]!).getAllByText(big)[0]!;
+      expect(measured).toHaveAttribute('href', `${PATH}/endpoints?state=ignored&repo=two&org=${t.org}`);
+      expect(within(table[1]!).getAllByRole('link', { name })[0]).toHaveAttribute(
+        'href',
+        `${PATH}/tests?state=skipped&repo=one&org=${t.org}`,
+      );
+      expect(within(card).queryByTestId('github-owner.by-repo.state')).toBeNull();
+      cleanup();
+    }
+  });
+
+  it('says why a number of the table is not the newest, and never a zero where nothing is kept or known', async () => {
+    const absent = { count: null, read_at: null };
+    for (const [values, text, code] of [
+      [{ state: 'none', ...absent }, 'none kept here', null],
+      [{ state: 'unread', ...absent }, 'not read yet', 'unread'],
+      [{ state: 'running', count: 3 }, '3being read', 'running'],
+      [{ state: 'waiting', count: 3 }, '3newer state to follow', 'waiting'],
+      [{ state: 'failed', count: 3 }, '3last read failed', 'failed'],
+      [{ state: 'failed', ...absent }, 'last read failed', 'failed'],
+    ] as const) {
+      mount(await world(page({ ignored_by_repo: [ignoredRow({ tests: cell(values) })] })), SCREEN, PATH);
+      const row = await screen.findByTestId('github-owner.by-repo.table.row');
+      expect(row).toHaveTextContent(text);
+      const state = within(row).queryByTestId('github-owner.by-repo.state');
+      if (code === null) expect(state).toBeNull();
+      else expect(state).toHaveAttribute('data-state', code);
+      const [measurements, ...tests] = within(row).getAllByTestId('github-owner.by-repo.count');
+      expect(measurements).toHaveTextContent('0');
+      expect(tests).toHaveLength('count' in values && values.count === null ? 0 : 1);
+      cleanup();
+    }
   });
 
   it('writes the date an ignored entry expires beside the time left, in German and English', async () => {
@@ -620,6 +677,53 @@ describe('the lists', () => {
     expect(screen.queryByTestId('github-owner.entries.total')).toBeNull();
     expect(screen.getByTestId('github-owner.entries.count')).toHaveAttribute('data-count', '2');
     expect(screen.getByTestId('github-owner.entry.reason')).toHaveTextContent('older than 72 hours');
+  });
+
+  it('lists the ignored tests of a repository: the runs with their date, a marker with its file, line and kind', async () => {
+    const until = '2027-01-10T12:00:00.000Z';
+    const mark = (line: number, kind: string) =>
+      entry({
+        entry: 'tests/a.test.ts',
+        state: 'ignored',
+        at: null,
+        result: null,
+        due_at: null,
+        marker: { line, kind },
+      });
+    const t = await world();
+    const facts = { read_at: '2026-12-26T09:59:00.000Z', problem: null };
+    const kept = (name: string, list: Json, markers: Json) => ({
+      ...facts,
+      repo: `invented/${name}`,
+      lists: { 'test-results': list },
+      markers,
+    });
+    t.client.on(rows(t), () =>
+      entries({
+        total: 3,
+        entries: [entry({ entry: 'run', state: 'ignored', ignored_until: until }), mark(3, 'skip'), mark(9, 'failing')],
+        repos: [
+          kept('one', file(), cell({ count: 2 })),
+          kept('bare', NO_FILE, cell({ state: 'none' })),
+          kept('new', NO_FILE, cell({ state: 'unread', count: null, read_at: null })),
+          kept('broken', NO_FILE, cell({ state: 'failed', count: 4 })),
+        ],
+      }),
+    );
+    mount(t, SCREEN, `${PATH}/tests?state=skipped&branch=staging&repo=one`);
+    const [run, first, second] = await screen.findAllByTestId('github-owner.entry');
+    // the hub answers these of develop alone, so the address of another branch asks for none
+    expect(t.client.of(rows(t))[0]!.target).toMatch(/\?list=test-results&state=skipped&repo=one$/);
+    expect(within(run!).getByTestId('github-owner.expiry')).toBeInTheDocument();
+    expect(within(run!).queryByTestId('github-owner.entry.marker')).toBeNull();
+    expect(first).toHaveTextContent('tests/a.test.ts:3');
+    expect(within(first!).getByTestId('github-owner.entry.marker')).toHaveTextContent('skipped in the code');
+    expect(within(first!).queryByTestId('github-owner.target')).toBeNull();
+    expect(second).toHaveTextContent('tests/a.test.ts:9');
+    expect(within(second!).getByTestId('github-owner.entry.marker')).toHaveTextContent('expected to fail in the code');
+    expect(screen.getByTestId('github-owner.entries.none')).toHaveTextContent('Keeps no list: bare');
+    expect(screen.getByTestId('github-owner.entries.unread')).toHaveTextContent('Without data: new');
+    expect(screen.getByTestId('github-owner.entries.stale')).toHaveTextContent('Not up to date: broken');
   });
 
   it('reads no further page of rows a newer read is about to replace', async () => {
