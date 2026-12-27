@@ -54,6 +54,7 @@ import { chooseApprovalKey } from '../../../core/store/slices/approvalKey';
 import { CARD_SECTION, CARD_TITLE } from '../../calm/Card';
 import { Disclosure } from '../../calm/Disclosure';
 import { FullListPage } from '../../calm/FullListPage';
+import { Info, InfoRow } from '../../calm/Info';
 import { OVERVIEW_LIMIT, OverviewList } from '../../calm/Overview';
 import { Page, PageHead } from '../../calm/Page';
 import { ReadState } from '../../calm/ReadState';
@@ -387,14 +388,22 @@ function SigningHead({ view }: { readonly view: ApprovalView }) {
   const { t } = useI18n();
   return (
     <>
-      <p
-        className="m-0 text-sm font-medium text-gray-900"
-        data-testid="deploy.count"
-        data-count={view.fingerprints.length}
+      <InfoRow
+        info={
+          <Info topic={t('deploy.sign')} testId="deploy.count.info">
+            {t('deploy.count.note')}
+            {t('deploy.count.both')}
+          </Info>
+        }
       >
-        {t('deploy.count', { count: view.fingerprints.length, required: REQUIRED })}
-      </p>
-      <p className="m-0 text-xs text-gray-600">{t('deploy.count.note')}</p>
+        <p
+          className="m-0 text-sm font-medium text-gray-900"
+          data-testid="deploy.count"
+          data-count={view.fingerprints.length}
+        >
+          {t('deploy.count', { count: view.fingerprints.length, required: REQUIRED })}
+        </p>
+      </InfoRow>
       {view.refusals.length > 0 && (
         <div role="alert" className="flex flex-col gap-1 text-sm text-red-800" data-testid="deploy.refused">
           <p className="m-0">{t('deploy.refused')}</p>

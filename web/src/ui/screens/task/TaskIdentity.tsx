@@ -3,8 +3,8 @@
 // account when it is enabled for the workgroup, else "the own account of the task owner", ADR-628); "another account"
 // when the browser
 // cannot name it. It is a part of the card "Agent" (the DFX Work design): its title "GitHub account", the account and
-// "Change". A company account names as the value's tooltip that it commits and opens the pull requests and names the
-// person who gave the instruction as co-author (when that person has an own GitHub account); a private organization
+// "Change". Behind the (i) beside the title a company account says that it commits and opens the pull requests and names
+// the person who gave the instruction as co-author (when that person has an own GitHub account); a private organization
 // that every GitHub action uses the task owner's own account; a company account whose newest version a replaced or disconnected agent wrote with the
 // line "Not verifiable (author_not_writer)" and its reconnect (ADR-082 section 9.14). Writers of the workgroup may "Change" it – the identities the task may use or
 // "Automatic" – saved with `PUT /v1/tasks/{task}/github-identity` (`409 peer_outdated` names the devices to update,
@@ -13,6 +13,7 @@ import '../../../core/i18n/lazy/github';
 import { useId, useState } from 'react';
 import { automaticIdentity, setTaskIdentity, type GithubIdentity } from '../../../core/github/identities';
 import type { TaskRow } from '../../../core/store/slices/tasks';
+import { Info } from '../../calm/Info';
 import { AUTOMATIC, IdentityChoice } from '../../composer/IdentityChoice';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
@@ -69,10 +70,10 @@ export function TaskIdentity({
       setBusy(false);
     }
   };
-  // what a private organization or a company account means is the value's tooltip, never a sentence below it (the
-  // design's rule: no explanatory sentences)
+  // what a private organization or a company account means stands behind the (i) of the title, never in a sentence below
+  // the value; while the account is changed the choice itself says it
   const meaning =
-    log !== null && log.private ? t('identities.task.private') : company ? t('identities.task.company') : undefined;
+    log !== null && log.private ? t('identities.task.private') : company ? t('identities.task.company') : null;
   return (
     <section
       className={PART}
@@ -85,6 +86,11 @@ export function TaskIdentity({
         <h3 id={heading} className={PART_TITLE}>
           {t('identities.task.current')}
         </h3>
+        {meaning !== null && !editing && (
+          <Info topic={t('identities.task.current')} testId="task.identity.info">
+            {meaning}
+          </Info>
+        )}
         {writer && !editing && (
           <div className={TOOLS}>
             <button
@@ -101,11 +107,7 @@ export function TaskIdentity({
           </div>
         )}
       </div>
-      <p
-        className={`${FACT_VALUE} flex flex-wrap items-center gap-x-2`}
-        title={meaning}
-        data-testid="task.identity.value"
-      >
+      <p className={`${FACT_VALUE} flex flex-wrap items-center gap-x-2`} data-testid="task.identity.value">
         {chosen === null && <span data-testid="task.identity.automatic">{t('identities.task.automatic')}</span>}
         {acting !== null ? (
           <IdentityName id={acting} orgName={orgName} />

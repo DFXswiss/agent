@@ -50,6 +50,7 @@
 - `src/agent_guest/toolsready.py` | none - records a fact
 - `src/agent_guest/transcript.py` | AG-04, GU-26
 - `src/agent_guest/waiting.py` | GU-23
+- `src/agent_guest/rules_notice.py` | none - hands the rules of the start to a conversation that began under others, in parts
 - `src/agent_guest/sandbox/__init__.py` | none - empty file
 - `src/agent_guest/sandbox/landlock.py` | none - own kernel enforcement
 - `src/agent_guest/sandbox/probe.py` | none - self-test probe
