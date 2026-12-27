@@ -2401,8 +2401,10 @@ Beside it the task page shows the hold of the urgency rule ([ADR-1148](../adr/11
 "Paused by its urgency “Normal”: the organization's free subscription quota is 4.5% (as of 14:05); the threshold of this urgency is 6%." /
 "Pausiert wegen der Dringlichkeit „Normal“: Das freie Abo-Kontingent der Organisation liegt bei 4,5 % (Stand 14:05); die Schwelle dieser Dringlichkeit ist 6 %."
 A second sentence follows on the same line: "It continues by itself." / "Die Aufgabe geht von selbst weiter."
-Behind the (i) beside the line stands the rule: "The task continues once the figure is at 6% or above and the pause has lasted at least 15 minutes. A higher urgency lifts the pause at once when the figure reaches its threshold; “Urgent” always does." /
-"Die Aufgabe geht weiter, sobald der Wert bei 6 % oder darüber liegt und die Pause mindestens 15 Minuten gedauert hat. Eine höhere Dringlichkeit hebt die Pause sofort auf, wenn der Wert ihre Schwelle erreicht; „Dringend“ immer."
+Behind the (i) beside the line stands the rule: "The task continues once the figure is at 6% or above and the pause has lasted at least 15 minutes.
+A higher urgency lifts the pause at once when the figure reaches its threshold; “Urgent” always does." /
+"Die Aufgabe geht weiter, sobald der Wert bei 6 % oder darüber liegt und die Pause mindestens 15 Minuten gedauert hat.
+Eine höhere Dringlichkeit hebt die Pause sofort auf, wenn der Wert ihre Schwelle erreicht; „Dringend“ immer."
 The hub sends that `session` frame with every hold that begins or ends: it is the moment for a hold the attention record does not show, under an open question (shown above the hold before and after) or for a session held while idle (it stays `suspended`); as the frame's row and newest transition stay the same, the store counts the frames per session (`sessionFrames`).
 The urgency is the word of the ticket field, the figure is the hub's `figure.free_percent` with the time of `figure.measured_at`, and the threshold is the hub's, each formatted by locale.
 The hub's urgency and threshold are the task's current ones, the threshold that decides the release, also after the urgency was lowered or raised during the hold; the line never says that the figure is below the threshold, because a hold stands for its minimum time also at the threshold or above.

@@ -174,7 +174,8 @@ test('the settings of a topic: the workflow, the prefix, the types offered, hidd
   const own = page.getByTestId('topicconfig.types.list.item').filter({ hasText: 'Type 05' });
   await choose(own, 'topicconfig.type.hide');
   await expect(page.getByTestId('topicconfig.notice')).toHaveText('Type 05 is hidden. Tasks that hold it keep it.');
-  expect(await explained(page, 'topicconfig.types.info')).toContain('in this order');
+  // the notice may stand before the list is read again
+  await expect.poll(() => explained(page, 'topicconfig.types.info')).toContain('in this order');
   const stored = (await seed.user.request('GET', `/v1/orgs/${seed.org}/topics/${seed.topic}/types`)) as {
     topic: { listed: boolean; hidden: number };
   };

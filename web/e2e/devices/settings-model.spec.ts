@@ -52,7 +52,7 @@ test('saves the model access from the hub catalog @R-4.2', async ({ page, baseUR
   await page.getByTestId('model.model').selectOption('claude-sonnet-5-5');
   // the subagents' model (ADR-1032): directly under the main agent's, "Like the main agent" by default, the same list
   await expect(page.getByLabel('Main agent')).toHaveValue('claude-sonnet-5-5');
-  const subagents = page.getByLabel('Subagents');
+  const subagents = page.getByLabel('Subagents', { exact: true });
   await expect(subagents).toHaveValue('');
   await expect(subagents.locator('option').first()).toHaveText('Like the main agent');
   expect(await subagents.locator('option').allTextContents()).toEqual([
