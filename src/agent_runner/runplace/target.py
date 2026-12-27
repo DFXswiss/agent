@@ -14,6 +14,9 @@ of its own (`Target.carry`); an attempt the list no longer names (cancelled, los
    in order and written to the run's scratch directory (sealed with the task's key, `bulkio.scratch_dir`), the whole
    checked against `bytes` and `sha256` (`seal.Assembler`); then `S`. An order or part that does not open or verify is
    refused (`X`) and the attempt reported `refused` - nothing ran.
+   A run that asked for **model access** (ADR-2970) then gets its grant (`modelaccess`): the VM's key goes with the
+   report `alive`, the sealed grant comes back in its answer, and only the VM can open it. Without one the run still
+   starts by step 3 and ends `error` before its command, with the reason as its tail.
 3. **Start, exactly once**: `started` with a fresh token; only the hub's `go: true` starts the command
    (`agent_hub.runplace.store`), and a lost answer is asked again with the same token. A `go: false` (the attempt
    ended, or the operation started under another attempt) deletes the VM without running anything.
@@ -57,7 +60,7 @@ from agent_runner.crypto.encoding import b64u_decode, b64u_encode
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.identity import ensure_private_dir
 from agent_runner.operations.extensions import OperationFailed
-from agent_runner.runplace import seal, stream
+from agent_runner.runplace import modelaccess, seal, stream
 from agent_runner.runplace.source import STORED_SECONDS, Keys, _measure
 from agent_runner.sessions.records import LocalSession
 from agent_runner.workvm import lifetime, resultfiles
@@ -96,6 +99,8 @@ class Target:
     connect: stream.Connect | None = None
     """Another way to open a phase's end (tests); the channel's own by default."""
     clock: Callable[[], float] = time.monotonic
+    sleep: Callable[[float], Awaitable[None]] = asyncio.sleep
+    """The wait between two asks for the model access of a run (`_model_access`)."""
     report_seconds: float = REPORT_SECONDS
     pause: float = 1.0
     """Seconds between two looks of a waiting step (a broken stream joined again, the cancel watch)."""
@@ -228,16 +233,17 @@ class Target:
             try:
                 async with bulkio.scratch_dir(self.runs.workvms.deps.scratch, holder.task_id) as scratch:
                     exported = scratch / "export.tar"
-                    cut, received = await self._before_job(placement, order, exported, life)
+                    cut, ready = await self._before_job(vm, placement, order, exported, life)
                     if cut:  # the lifetime ended setup: the VM goes first, the hub hears of it after (ADR-1849)
                         deleted = True
                         await self.runs.workvms.delete(vm, reason="run_ended")
                         await self._report(placement, "refused", reason=lifetime.REASON)
                         return
-                    if received is None:
+                    if ready is None:
                         return
+                    received, access = ready
                     result = await self._run(
-                        vm, holder, order, received, exported=exported, ready_ms=ready_ms, life=life
+                        vm, holder, order, received, exported=exported, ready_ms=ready_ms, life=life, access=access
                     )
                     deleted = True
                     if received.get("files") is not None:
@@ -262,16 +268,17 @@ class Target:
                 await self.runs.workvms.delete(vm, reason="run_ended")
 
     async def _before_job(
-        self, placement: str, order: Mapping[str, Any], exported: Path, life: lifetime.Lifetime | None
-    ) -> tuple[bool, Mapping[str, object] | None]:
-        """`accepted`, the workspace and `started` (module docstring, steps 1 to 3): `(False, the opened order)` once
-        the hub gave `go`, `(False, None)` when it did not. With the hub's lifetime (ADR-1849) the whole phase is setup
-        and ends by `work_until`, as the session's own device ends its setup (`TestRuns._run`): a transfer that hangs or
-        a hub that does not answer never keeps the VM beyond it - `(True, None)`, and the caller deletes the VM before
-        it gives the attempt up `lifetime` (a report the hub records as a refusal, or answers as gone when the start
-        already counted, which its lease then ends): no report to a hub that is away holds the VM."""
+        self, vm: Any, placement: str, order: Mapping[str, Any], exported: Path, life: lifetime.Lifetime | None
+    ) -> tuple[bool, tuple[Mapping[str, object], modelaccess.Access | str | None] | None]:
+        """`accepted`, the workspace, the model access and `started` (module docstring, steps 1 to 3): `(False, (the
+        opened order, its model access))` once the hub gave `go`, `(False, None)` when it did not. With the
+        hub's lifetime (ADR-1849) the whole phase is setup and ends by `work_until`, as the session's own device ends
+        its setup (`TestRuns._run`): a transfer that hangs or a hub that does not answer never keeps the VM beyond it -
+        `(True, None)`, and the caller deletes the VM before it gives the attempt up `lifetime` (a report the hub
+        records as a refusal, or answers as gone when the start already counted, which its lease then ends): no report
+        to a hub that is away holds the VM."""
 
-        async def steps() -> Mapping[str, object] | None:
+        async def steps() -> tuple[Mapping[str, object], modelaccess.Access | str | None] | None:
             accepted = await self._report(placement, "accepted")
             if accepted.get("state") != "accepted":  # ended, refused, lost - or running under an earlier daemon
                 return None
@@ -279,11 +286,12 @@ class Target:
             if received is None:
                 await self._report(placement, "refused", reason="transfer_refused")
                 return None
+            access = await self._model_access(vm, placement) if received.get("model") else None
             started = await self._report(placement, "started", token=secrets.token_hex(16))
             if not started.get("go"):
                 self.log(f"runner.runplace not_started placement_id={placement} state={started.get('state')}")
                 return None
-            return received
+            return received, access
 
         if life is None:
             return False, await steps()
@@ -292,6 +300,18 @@ class Target:
             return False, found
         self.log(f"runner.runplace lifetime_reached placement_id={placement} phase=setup")
         return True, None
+
+    async def _model_access(self, vm: Any, placement: str) -> modelaccess.Access | str:
+        """The sealed grant of a run that asked for model access, or the sentence why there is none (`modelaccess`)."""
+
+        async def report(run_key: str) -> Mapping[str, Any]:
+            return await self._report(placement, "alive", run_key=run_key)
+
+        shell = self.runs.workvms.deps.shell_for(vm)
+        found = await modelaccess.obtain(placement, shell, report, clock=self.clock, sleep=self.sleep)
+        state = "granted" if isinstance(found, modelaccess.Access) else "missing"
+        self.log(f"runner.runplace model_access placement_id={placement} state={state}")
+        return found
 
     def _fields(self, order: Mapping[str, Any]) -> dict[str, object]:
         return seal.placement_fields(
@@ -384,6 +404,7 @@ class Target:
         exported: Path,
         ready_ms: int,
         life: lifetime.Lifetime | None = None,
+        access: modelaccess.Access | str | None = None,
     ) -> dict[str, Any]:
         """The job as on the session's device (module docstring, step 4); the VM goes with `conclude`. With the hub's
         lifetime (ADR-1849) this device ends setup and job by `work_until` and finalizes within its window, as the
@@ -427,6 +448,7 @@ class Target:
             outcome=outcome,
             vault=Items(self.vault_context, vault),
             life=life,
+            relay=access.spec() if isinstance(access, modelaccess.Access) else access,
         )
         try:
             if life is None:

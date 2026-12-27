@@ -1,6 +1,7 @@
 # ADR-538: A runner device is only hardware – every credential function runs centrally
 
 Status: Accepted (2026-12-03; rule E-62 of the owner).
+Amended by [ADR-2970](2970-a-test-run-gets-model-access-through-a-grant-of-its-own.md) (2026-12-26): section 3a - a placed test run gets a grant of its own.
 Supersedes in part ADR-007, ADR-010, ADR-011, ADR-015, ADR-072 §8,
 ADR-051, ADR-052, ADR-053, ADR-065, ADR-070, ADR-077, ADR-079 (c), ADR-074, ADR-075, ADR-078 (§7 and the holder of identity records), ADR-081 §7, ADR-084, ADR-352, ADR-386 §3, ADR-497, ADR-504 §6, ADR-090 §2 and §4, ADR-092, ADR-099,
 ADR-098 (`subscription_login`, §3, §4 and §7), ADR-038 (the initial prompt, the final text and the forwarded reads), ADR-012 (the runner's formal checks), ADR-059, ADR-076 §3, ADR-080 §1 and §3, ADR-085 §4 and §6, ADR-088, ADR-089 (§2, §5 and the consequences), ADR-094 §4, ADR-097, ADR-109 §5, ADR-544 ("Files into the window"), ADR-351 (§5 and the consequences), ADR-390, ADR-552,
@@ -526,6 +527,12 @@ key keeps the old provisioning until its VM is replaced (section 4); the runner'
 guest of this step (`ADR-538-P3-relay`).
 Without an online central executor that announced `central.relay` nothing
 changes.
+
+**Grants of test runs** (added 2026-12-26, [ADR-2970](2970-a-test-run-gets-model-access-through-a-grant-of-its-own.md)).
+Beside the sessions the relay serves placed test runs that asked for model access, each through a grant of its own.
+The hub lists them in `central.relay.runs`, the executor seals to the key the run's VM made and posts to `POST /v1/device/run-relay-grants`, and only the target of the run's attempt gets the ciphertext.
+Such a grant names its models and a token limit, ends with its attempt and at the latest 90 minutes after its issue, and never replaces the grant of a session.
+Unlike a session's token, which only the guest's gateway holds, the token of a run is readable by the root of its VM.
 
 ### 4. Operations and device requests with credentials
 
