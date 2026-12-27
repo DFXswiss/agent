@@ -1,0 +1,2381 @@
+diff --git a/contracts/enums/ui-views.json b/contracts/enums/ui-views.json
+index 5c498fe0e..443c12b64 100644
+--- a/contracts/enums/ui-views.json
++++ b/contracts/enums/ui-views.json
+@@ -167,6 +167,7 @@
+       "/o/:org/open-pulls",
+       "/o/:org/open-pulls/all",
+       "/o/:org/repos/:owner/:name",
++      "/o/:org/repos/:owner/:name/pulls",
+       "/o/:org/repos/:former",
+       "/o/:org/messages",
+       "/o/:org/messages/all",
+diff --git a/docs/platform/hub-call-inventory/routes/GET_o_org_repos_owner_name_pulls.md b/docs/platform/hub-call-inventory/routes/GET_o_org_repos_owner_name_pulls.md
+new file mode 100644
+index 000000000..cdb69b5b3
+--- /dev/null
++++ b/docs/platform/hub-call-inventory/routes/GET_o_org_repos_owner_name_pulls.md
+@@ -0,0 +1,3 @@
++| Method | Path | Auth | Kind | State |
++|---|---|---|---|---|
++| GET | `/o/{org}/repos/{owner}/{name}/pulls` | anon | plain | not measured |
+diff --git a/docs/platform/measurements/response-times.csv b/docs/platform/measurements/response-times.csv
+index c5a80ea43..a2583296d 100644
+--- a/docs/platform/measurements/response-times.csv
++++ b/docs/platform/measurements/response-times.csv
+@@ -141,6 +141,8 @@ GET /o/{org}/repos/{former},0.6,2026-12-26T09:30:36.548Z,
+ 
+ GET /o/{org}/repos/{owner}/{name},0.5,2026-12-26T09:30:36.547Z,
+ 
++GET /o/{org}/repos/{owner}/{name}/pulls,0,0,
++
+ GET /o/{org}/s/{session},0.6,2026-12-26T09:30:36.527Z,
+ 
+ GET /o/{org}/settings/automation,0.6,2026-12-26T09:30:36.521Z,
+diff --git a/docs/platform/spec/06-web.md b/docs/platform/spec/06-web.md
+index 6b5078fd8..4039d5d23 100644
+--- a/docs/platform/spec/06-web.md
++++ b/docs/platform/spec/06-web.md
+@@ -278,8 +278,8 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
+   - List pages: the sub-pages `/all`, `/people` and `/obligations` of the workgroup are the list pages of the one page's lists, whatever the switch says (ADR-1516 section 12)
+     - until the pull request of this area brings them (§12.3c), they lead to the one page with the fragment of their section (`#list`, `#people`, `#obligations`), query kept and each of the two filters it does not carry named as `all`
+   - Right: wg:read
+-- Route: `/o/:org/repos`, `/o/:org/repos/all` and `/o/:org/repos/:owner/:name`
+-  - Screen: the central repository overview: the core repositories with the hub's figures, every one, one repository's pull requests with the user's own ignore list (§5.5b, ADR-1035 section 7, ADR-1137 sections 7 and 9)
++- Route: `/o/:org/repos`, `/o/:org/repos/all`, `/o/:org/repos/:owner/:name` and `/o/:org/repos/:owner/:name/pulls`
++  - Screen: the central repository overview: the core repositories with the hub's figures, every one, one repository with its first ten pull requests and the user's own ignore list, and every pull request of it (§5.5b, ADR-1035 section 7, ADR-1137 sections 7 and 9)
+   - Right: org:member
+ - Route: `/o/:org/repos/:former`
+   - Screen: none: an address of before with one segment (the watched repository `/o/:org/repos/:watch`, the retired manage page `/o/:org/repos/manage`; ADR-1137 section 9) is replaced by `/o/:org/repos`
+@@ -3480,13 +3480,20 @@ read ("not configured" without the hub's GitHub App, "throttled until <time>" wh
+ pull requests the user ignores (left out of every figure), and a table with one row per core repository - open,
+ drafts, conflicts, red CI, ready to merge, open issues, CI of develop / staging / main, the age or the error of the
+ newest read (a readable text per error code) or the reader's state - and the total row with the hub's totals, the one
+-place of the column totals (no figure repeats them); at most ten rows, "Show all" leads to `/o/:org/repos/all`.
++place of the column totals (no figure repeats them).
++The table has at most ten rows, which the hub filters and orders (`show`, `sort` and `limit=10` of the summary), and "Show all {n}" with the hub's `repos_total` leads to `/o/:org/repos/all`, the list page of all of them.
++The chosen figure (`?show=blocked` or `superseded`) stands in the address and goes with that link; every figure stays that of all repositories.
++The search opens the list page with its text (`#q=`, in the fragment, so no address log holds it): the hub takes no search text, and a search among the first ten rows would look like one of all.
++The note of the blocked repositories names at most ten (`blocked_repos`) and with more leads to all of them (`/o/:org/repos/all?show=blocked`); the note of the reader is the hub's (`reader`).
+ A row opens `/o/:org/repos/:owner/:name` (a repository the hub names only by its alias does not link): the repository's
+ facts and its link to GitHub, and its pull requests of `GET /v1/orgs/{org}/pulls?repo=<owner/name>` (number and title
+ linking to GitHub, author, head → base, class, CI, review, the age of the last change, the task linking to its page
+ where the hub names one) with the filters class, author and "without task", which the page sends to the hub
+ (`class`, `author`, `task=none`), and the switch to the release pull requests (`release=1`).
+-The page shows the first ten of them, and "Show all {n}" leads to their list page (§12.3c C3), which keeps the filters and reads the hub's pages after `next` while scrolling.
++The author is typed by name, because the page reads only a part of the pull requests and so cannot offer every author to choose from.
++The page shows the first ten of them (`limit=10`), and "Show all {n}" with the hub's `total` leads to their list page `/o/:org/repos/:owner/:name/pulls` (§12.3c C3), which keeps the filters and reads the hub's pages of 50 after `next` while scrolling.
++The hub counts up to 1,000; above that the link says "Show all, more than 1,000".
++A live frame reads the pages the list holds again and shows them at once, so the reader keeps the place.
+ The user's own ignore list (ADR-1035 amendment 1): "Ignore" and "Unignore" on each pull request
+ (`POST /v1/orgs/{org}/pulls/ignores`, `POST .../ignores/{id}/remove`) and "Show ignored" (`ignored=1`), which lists only
+ the ignored ones.
+diff --git a/src/agent_hub/static_routes.py b/src/agent_hub/static_routes.py
+index 5fad34e45..577378367 100644
+--- a/src/agent_hub/static_routes.py
++++ b/src/agent_hub/static_routes.py
+@@ -130,6 +130,7 @@ SPA_ROUTES = (
+     "/o/{org}/repos",
+     "/o/{org}/repos/all",
+     "/o/{org}/repos/{owner}/{name}",
++    "/o/{org}/repos/{owner}/{name}/pulls",
+     # an address of before (the watched repository, the retired manage page) that the web client leads to `/repos`
+     "/o/{org}/repos/{former}",
+     # the former addresses of the open pull request overview (ADR-1516), which the web client leads to `/pulls`
+diff --git a/tests/platform/hub/core/test_static_headers.py b/tests/platform/hub/core/test_static_headers.py
+index b73ecaec6..be157d36f 100644
+--- a/tests/platform/hub/core/test_static_headers.py
++++ b/tests/platform/hub/core/test_static_headers.py
+@@ -355,6 +355,7 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
+     assert {owner, f"{owner}/tests", f"{owner}/endpoints", f"{owner}/ignored"} <= set(SPA_ROUTES)
+     assert {"/o/{org}/open-pulls", "/o/{org}/open-pulls/all", "/o/{org}/settings/pull-overview"} <= set(SPA_ROUTES)
+     assert {"/o/{org}/repos/{owner}/{name}", "/o/{org}/repos/{former}", "/o/{org}/t/{task}/pulls"} <= set(SPA_ROUTES)
++    assert "/o/{org}/repos/{owner}/{name}/pulls" in SPA_ROUTES
+     assert {"/o/{org}/pulls/obligations", "/o/{org}/w/{wg}/pulls/obligations"} <= set(SPA_ROUTES)
+     assert "/subscriptions/limits/{subscription}" in SPA_ROUTES
+     assert "/offers" in SPA_ROUTES
+diff --git a/web/e2e/volume/repos.spec.ts b/web/e2e/volume/repos.spec.ts
+index 8859e1ce3..d4a925070 100644
+--- a/web/e2e/volume/repos.spec.ts
++++ b/web/e2e/volume/repos.spec.ts
+@@ -2,7 +2,8 @@
+ // keep it). The lane runs no GitHub reader; the seed writes the one core repository of the volume org, `dfxswiss/agent`,
+ // with the pull requests of the big task (`core_pulls` of `scripts/hub_test_volume.py`, TASK-GLANCE), as the pull
+ // reader of ADR-1137 writes them: the landing page and the full list show it beside the org's membership, workgroups
+-// and devices at volume, and the page of one repository shows its open pull requests (`list:repos.pulls`).
++// and devices at volume, the page of one repository shows its first ten open pull requests, and their list page shows
++// all of them (`list:repos.pulls`).
+ // The tests run in this order in the project's one worker.
+ import { orgPath, test } from './fixtures.ts';
+ import { openView } from './views.ts';
+@@ -12,6 +13,7 @@ export const COVERS = [
+   'route:/o/:org/repos/all',
+   'list:repos.all',
+   'route:/o/:org/repos/:owner/:name',
++  'route:/o/:org/repos/:owner/:name/pulls',
+   'list:repos.pulls',
+   'route:/o/:org/repos/:former',
+ ];
+@@ -46,6 +48,15 @@ test('route:/o/:org/repos/:owner/:name', async ({ volume }, info) => {
+     // its open pull requests: the list must show rows
+     ready: (page) => page.getByTestId('repos.pull').first(),
+     primary: (page) => page.getByTestId('repos.repo.release'),
++  });
++});
++
++test('route:/o/:org/repos/:owner/:name/pulls', async ({ volume }, info) => {
++  await openView(volume, info, {
++    id: 'route:/o/:org/repos/:owner/:name/pulls',
++    path: orgPath(volume.data, `/repos/${REPO}/pulls`),
++    ready: (page) => page.getByTestId('repos.pull').first(),
++    primary: (page) => page.getByTestId('repos.repo.all.back'),
+     also: ['list:repos.pulls'],
+   });
+ });
+diff --git a/web/src/core/i18n/lazy/repos.de.json b/web/src/core/i18n/lazy/repos.de.json
+index 53272c398..7e8a5e53c 100644
+--- a/web/src/core/i18n/lazy/repos.de.json
++++ b/web/src/core/i18n/lazy/repos.de.json
+@@ -42,6 +42,11 @@
+   "repo.release": "Release-Pull-Requests",
+   "repo.show-ignored": "Ignorierte zeigen",
+   "repo.empty": "Kein Pull Request passt.",
++  "repo.list": "Offene Pull Requests von {repo}",
++  "repo.show-all.over": "Alle anzeigen, mehr als {count}",
++  "repo.author.field": "Autor (GitHub-Name)",
++  "repo.author.set": "Filtern",
++  "filter.show": "Anzeigen",
+   "filter.class": "Klasse",
+   "filter.author": "Autor",
+   "filter.task": "Task",
+diff --git a/web/src/core/i18n/lazy/repos.en.json b/web/src/core/i18n/lazy/repos.en.json
+index 449def27f..3d713634c 100644
+--- a/web/src/core/i18n/lazy/repos.en.json
++++ b/web/src/core/i18n/lazy/repos.en.json
+@@ -42,6 +42,11 @@
+   "repo.release": "Release pull requests",
+   "repo.show-ignored": "Show ignored",
+   "repo.empty": "No pull request matches.",
++  "repo.list": "Open pull requests of {repo}",
++  "repo.show-all.over": "Show all, more than {count}",
++  "repo.author.field": "Author (GitHub name)",
++  "repo.author.set": "Filter",
++  "filter.show": "Show",
+   "filter.class": "Class",
+   "filter.author": "Author",
+   "filter.task": "Task",
+diff --git a/web/src/core/monitoring/views.ts b/web/src/core/monitoring/views.ts
+index d45c9e55a..d960470db 100644
+--- a/web/src/core/monitoring/views.ts
++++ b/web/src/core/monitoring/views.ts
+@@ -116,6 +116,7 @@ export const VIEW_PATTERNS = {
+     '/o/:org/open-pulls',
+     '/o/:org/open-pulls/all',
+     '/o/:org/repos/:owner/:name',
++    '/o/:org/repos/:owner/:name/pulls',
+     '/o/:org/repos/:former',
+     '/o/:org/messages',
+     '/o/:org/messages/all',
+diff --git a/web/src/core/repos/overview.ts b/web/src/core/repos/overview.ts
+index 0b6efd577..c05a6f006 100644
+--- a/web/src/core/repos/overview.ts
++++ b/web/src/core/repos/overview.ts
+@@ -4,9 +4,11 @@
+ //
+ // - `loadSummary`: `GET /v1/orgs/{org}/pulls/summary` - per core repository and in total the counts, the CI of the
+ //   listed branches, `blocked`, the newest read and the reader's state (`ok`, `throttled` until a time,
+-//   `not_configured`).
++//   `not_configured`). A page that shows only the first repositories asks for them (`SummaryView`,
++//   contracts/changes/LISTS-REPOSITORIES.md): the hub filters and orders, and every figure stays that of all of them.
+ // - `loadPulls`: `GET /v1/orgs/{org}/pulls?repo=…` - one repository's pull requests with the filters the route offers
+-//   (class, author, `task=none`, `release=1`, `ignored=1`), one page of at most 1000, the next one after `next`.
++//   (class, author, `task=none`, `release=1`, `ignored=1`), one page of `limit` (at most 50), the next one after
++//   `next`; the first page names the number of all of them when asked (`total`).
+ // - `ignorePull`, `unignorePull`: the caller's own ignore list (ADR-1035 amendment 1 as ADR-1137 re-keys it):
+ //   `POST /v1/orgs/{org}/pulls/ignores {repo, number}`, `GET …/pulls/ignores` and `POST …/ignores/{id}/remove`.
+ //
+@@ -61,12 +63,38 @@ export interface RepoRow {
+ }
+ 
+ export interface RepoSummary {
++  /** The repositories the read asked for (`SummaryView`), all of them without one. */
+   readonly repos: readonly RepoRow[];
++  /** How many repositories the filter of the read holds before its `limit`; null for a read without one, whose `repos`
++   *  are all of them. */
++  readonly total: number | null;
+   readonly totals: Readonly<Record<Count, number>>;
+   readonly blocked: number;
++  /** The first ten names of the `blocked` repositories, only for a read with a `limit`. */
++  readonly blockedNames: readonly string[];
++  /** The state of the first repository whose reader does not read, null when all do. */
++  readonly reader: Reader | null;
+   readonly ignored: number;
+ }
+ 
++/** What the overview can show alone: the blocked repositories, or those with superseded pull requests. */
++export const SHOWS = ['blocked', 'superseded'] as const;
++export type RepoShow = (typeof SHOWS)[number];
++/** The orders of the summary's repositories: the name or a count, in both directions. */
++export type RepoSortName = 'name' | Exclude<Count, 'superseded' | 'release'>;
++export type RepoSort = `${RepoSortName}_${'asc' | 'desc'}`;
++
++/** What a page shows of the summary's repositories; none of it changes a figure. The text a person searches for is
++ *  none of it: the hub takes none, so it stays in the browser. */
++export interface SummaryView {
++  readonly show?: RepoShow | undefined;
++  /** Only this repository (`owner/name`). */
++  readonly repo?: string | undefined;
++  readonly sort?: RepoSort | undefined;
++  /** At most so many repositories (1 to 50). */
++  readonly limit?: number | undefined;
++}
++
+ export interface RepoTask {
+   readonly id: string;
+   readonly number: number | null;
+@@ -97,6 +125,9 @@ export interface PullPage {
+   readonly pulls: readonly RepoPull[];
+   /** The ID to read the next page after, null at the end. */
+   readonly next: string | null;
++  /** How many pull requests the filters hold, on the first page of a read with `total`: at most `PULLS_COUNTED` + 1,
++   *  which says more than `PULLS_COUNTED`; null on every other page. */
++  readonly total: number | null;
+ }
+ 
+ /** A refused answer: the hub sent something outside the API form. */
+@@ -173,11 +204,40 @@ function row(value: unknown): RepoRow {
+ 
+ const orgPath = (org: string): string => `/v1/orgs/${encodeURIComponent(org)}/pulls`;
+ 
+-/** The summary of `org` (module comment). */
+-export async function loadSummary(context: TasksContext, org: string): Promise<RepoSummary> {
+-  const body = await context.client.request('GET', `${orgPath(org)}/summary`);
++const names = (value: unknown): readonly string[] => {
++  if (!Array.isArray(value) || !value.every((name) => typeof name === 'string')) invalid();
++  return value as readonly string[];
++};
++
++/** The query of the summary for `view` (only what it names). */
++export function summaryParams(view: SummaryView): URLSearchParams {
++  const params = new URLSearchParams();
++  if (view.show !== undefined) params.set('show', view.show);
++  if (view.repo !== undefined) params.set('repo', view.repo);
++  if (view.sort !== undefined) params.set('sort', view.sort);
++  if (view.limit !== undefined) params.set('limit', String(view.limit));
++  return params;
++}
++
++/** The summary of `org` (module comment), its repositories as `view` asks for them. */
++export async function loadSummary(context: TasksContext, org: string, view: SummaryView = {}): Promise<RepoSummary> {
++  const query = summaryParams(view).toString();
++  const body = await context.client.request('GET', `${orgPath(org)}/summary${query === '' ? '' : `?${query}`}`);
+   if (!isRecord(body) || !Array.isArray(body.repos) || !isCount(body.blocked) || !isCount(body.ignored)) invalid();
+-  return { repos: body.repos.map(row), totals: totals(body.totals), blocked: body.blocked, ignored: body.ignored };
++  const repos = body.repos.map(row);
++  const all = { repos, totals: totals(body.totals), blocked: body.blocked, ignored: body.ignored };
++  if (view.limit === undefined) {
++    // every repository is here: the first whose reader does not read names it
++    const held = repos.find((found) => found.reader.state !== 'ok');
++    return { ...all, total: null, blockedNames: [], reader: held?.reader ?? null };
++  }
++  if (!isCount(body.repos_total)) invalid();
++  return {
++    ...all,
++    total: body.repos_total,
++    blockedNames: names(body.blocked_repos),
++    reader: body.reader === null ? null : reader(body.reader),
++  };
+ }
+ 
+ function task(value: unknown): RepoTask | null {
+@@ -222,6 +282,11 @@ function pull(value: unknown): RepoPull {
+   };
+ }
+ 
++/** The most pull requests of one page of the list (`agent_hub.pulls.read.ROWS_MAX`). */
++export const PULL_PAGE = 50;
++/** The hub counts the pull requests of a filter up to here; one more says that there are more. */
++export const PULLS_COUNTED = 1000;
++
+ export interface PullQuery {
+   /** `owner/name` of the repository. */
+   readonly repo: string;
+@@ -235,6 +300,10 @@ export interface PullQuery {
+   readonly ignored?: boolean | undefined;
+   /** The page after this pull request. */
+   readonly after?: string | undefined;
++  /** The pull requests of the page (1 to `PULL_PAGE`). */
++  readonly limit?: number | undefined;
++  /** The number of all of them on the first page, only with `limit`. */
++  readonly total?: boolean | undefined;
+ }
+ 
+ /** The query of `GET /v1/orgs/{org}/pulls` for `query` (only the values the route takes). */
+@@ -246,6 +315,8 @@ export function pullParams(query: PullQuery): URLSearchParams {
+   if (query.release === true) params.set('release', '1');
+   if (query.ignored === true) params.set('ignored', '1');
+   if (query.after !== undefined) params.set('after', query.after);
++  if (query.limit !== undefined) params.set('limit', String(query.limit));
++  if (query.total === true) params.set('total', 'true');
+   return params;
+ }
+ 
+@@ -254,7 +325,9 @@ export async function loadPulls(context: TasksContext, org: string, query: PullQ
+   const body = await context.client.request('GET', `${orgPath(org)}?${pullParams(query).toString()}`);
+   if (!isRecord(body) || !Array.isArray(body.pulls) || typeof body.more !== 'boolean') invalid();
+   const next = body.more && isUuid7(body.next) ? (body.next as string) : null;
+-  return { pulls: body.pulls.map(pull), next };
++  const total = body.total ?? null;
++  if (total !== null && !isCount(total)) invalid();
++  return { pulls: body.pulls.map(pull), next, total };
+ }
+ 
+ /** Puts a pull request on the caller's ignore list; false when it was there already. */
+diff --git a/web/src/ui/screens/repos/RepoListScreen.tsx b/web/src/ui/screens/repos/RepoListScreen.tsx
+new file mode 100644
+index 000000000..6d928baad
+--- /dev/null
++++ b/web/src/ui/screens/repos/RepoListScreen.tsx
+@@ -0,0 +1,59 @@
++// Every pull request of one core repository (06-web.md section 12.3c, C3 and C4): `/o/:org/repos/:owner/:name/pulls`,
++// the list page of the page of that repository (`RepoScreen`), which leads here with its filters. It reads the hub's
++// pages of 50 after `next` while the reader scrolls; the filters stand in the address and are the hub's, the search
++// (`#q=`) looks through the rows read and reads on where none of them matches. A live frame `pulls` of the org reads
++// the pages the list holds again (`usePulls`).
++import '../../../core/i18n/lazy/repos';
++import { useParams } from 'react-router-dom';
++import { addressWith } from '../../../core/calm/query';
++import { FullListPage } from '../../calm/FullListPage';
++import { useI18n } from '../../i18n';
++import { usePulls } from './hooks';
++import { repoPath, Status } from './parts';
++import { type Item, PullLine, Switches, useRepoFilters } from './repoPulls';
++
++function Every({ org, repo }: { readonly org: string; readonly repo: string }) {
++  const { t } = useI18n();
++  const { values, query, filters, custom, set } = useRepoFilters(repo);
++  const { status, loadMore } = usePulls(org, query);
++  const ready = status.kind === 'ready';
++  const items: readonly Item[] = ready ? status.pulls.map((item) => ({ ...item, org })) : [];
++  return (
++    <FullListPage<Item>
++      title={t('repos.repo.list', { repo })}
++      back={{ to: addressWith(repoPath(org, repo), values), label: repo }}
++      listId="repos.pulls"
++      items={items}
++      getKey={(item) => item.id}
++      Row={PullLine}
++      text={(item) => `#${item.number} ${item.title} ${item.author} ${item.head}`}
++      searchLabel={t('repos.repo.search')}
++      filters={filters}
++      custom={custom}
++      ready={ready}
++      hasMore={ready && status.next !== null}
++      loading={ready && status.more}
++      failed={ready && status.failed}
++      onLoadMore={loadMore}
++      intro={
++        <>
++          <Switches query={query} set={set} />
++          {status.kind === 'error' && <Status status={status} />}
++        </>
++      }
++      empty={
++        status.kind === 'error' ? null : (
++          <p className="text-sm text-gray-600" data-testid="repos.repo.all.empty">
++            {status.kind === 'loading' ? t('repos.loading') : t('repos.repo.empty')}
++          </p>
++        )
++      }
++      testId="repos.repo.all"
++    />
++  );
++}
++
++export function RepoListScreen() {
++  const { org, owner, name } = useParams() as { readonly org: string; readonly owner: string; readonly name: string };
++  return <Every org={org} repo={`${owner}/${name}`} />;
++}
+diff --git a/web/src/ui/screens/repos/RepoScreen.tsx b/web/src/ui/screens/repos/RepoScreen.tsx
+index f7c4f47d7..489eef37d 100644
+--- a/web/src/ui/screens/repos/RepoScreen.tsx
++++ b/web/src/ui/screens/repos/RepoScreen.tsx
+@@ -1,272 +1,125 @@
+-// One core repository's pull requests (ADR-1035 section 7 as ADR-1137 section 9 keeps it): `/o/:org/repos/:owner/:name`
+-// - the hub's figures of the repository from the summary, its CI of develop / staging / main, and every open pull
+-// request of `GET /v1/orgs/{org}/pulls?repo=owner/name` with number, title, author, draft, head and base branch,
+-// mergeable, CI, review, the time of its last change and its task where the hub names one; filters by class, author
+-// and "without task" as the route offers them (in the address, sent to the hub); the release pull requests only on
+-// request (`?release=1`); pages of the hub after `next` as the list is scrolled. Every pull request links to GitHub and
+-// its task to the task's page. The user's own ignore list (ADR-1035 amendment 1): "Ignore" and "Unignore" on each pull
+-// request, "Show ignored" (`?ignored=1`) lists only the ignored ones. Live without a reload: every frame `pulls` of the
+-// org reads the page again (`usePulls`, `useSummary`).
++// One core repository (ADR-1035 section 7 as ADR-1137 section 9 keeps it): `/o/:org/repos/:owner/:name` - the hub's
++// figures of the repository from the summary, its CI of develop / staging / main and its first ten open pull requests
++// of `GET /v1/orgs/{org}/pulls?repo=owner/name` with number, title, author, head and base branch, CI, review, the time
++// of the last change and the task where the hub names one. No more are read (06-web.md section 12.3c, C3): with more,
++// one link names the hub's number of all of them and leads to their list page (`RepoListScreen`) with the filters.
++// The filters class, author and "without task" stand in the address and are the hub's, the release pull requests come
++// only on request (`?release=1`). The user's own ignore list (ADR-1035 amendment 1): "Ignore" and "Unignore" on each
++// pull request, "Show ignored" (`?ignored=1`) lists only the ignored ones. Live without a reload: every frame `pulls`
++// of the org reads the page again (`usePulls`, `useSummary`).
+ import '../../../core/i18n/lazy/repos';
+-import { useMemo, useState } from 'react';
+ import { Link, useParams } from 'react-router-dom';
++import { addressWith } from '../../../core/calm/query';
+ import { formatNumber } from '../../../core/i18n';
+-import { CLASSES, ignorePull, type RepoPull, unignorePull } from '../../../core/repos/overview';
+-import { countChange } from '../../../core/store/slices/repos';
+-import { sendErrorCode } from '../../../core/tasks/send';
+-import { FullListPage } from '../../calm/FullListPage';
+-import type { FilterDef } from '../../calm/FilterBar';
+-import { TimeLabel } from '../../calm/TimeLabel';
+-import { useQueryParam } from '../../calm/useQuery';
++import { PULLS_COUNTED, type RepoRow } from '../../../core/repos/overview';
++import { Card } from '../../calm/Card';
++import { FilterBar } from '../../calm/FilterBar';
++import { OVERVIEW_LIMIT, OverviewList } from '../../calm/Overview';
++import { Page, PageHead } from '../../calm/Page';
+ import { useI18n } from '../../i18n';
+-import type { RowProps } from '../../lists/WindowedList';
+-import { useAppEnv } from '../../shell/context';
+-import { useStoredLabel } from '../../work/TaskName';
++import { BUTTON } from '../members/ActionDialog';
+ import { usePulls, useSummary } from './hooks';
+-import { BlockedNote, Branches, CiLabel, ReaderNote, ReadState, repoPath, Status } from './parts';
+-import '../../../core/i18n/lazy/work';
++import { BlockedNote, Branches, ReaderNote, ReadState, repoLabel, repoPath, repoPullsPath, Status } from './parts';
++import { type Item, PullLine, Switches, useRepoFilters } from './repoPulls';
+ 
+-type Item = RepoPull & { readonly org: string };
++const MORE_LINK = 'inline-flex min-h-11 items-center text-sm font-medium text-blue-800 hover:underline md:min-h-8';
+ 
+-/** The task of a pull request by its number - while work management is on, by its key where it has one (ADR-906
+- *  section 2; WM-06). */
+-export function RepoTaskName({ task, number }: { readonly task: string; readonly number: number | null }) {
+-  const { t } = useI18n();
+-  const label = useStoredLabel(task);
+-  if (label?.kind === 'key') return <>{t('work.key.label', { key: label.text })}</>;
+-  return <>{number === null ? t('repos.pull.task.unnumbered') : t('repos.pull.task', { number: String(number) })}</>;
+-}
+-
+-/** "Ignore" or "Unignore" of one pull request; the page reads again after the change. */
+-function IgnoreControl({ item }: { readonly item: Item }) {
+-  const { t, error } = useI18n();
+-  const { app } = useAppEnv();
+-  const [busy, setBusy] = useState(false);
+-  const [failed, setFailed] = useState<string | null>(null);
+-  const change = () => {
+-    setBusy(true);
+-    setFailed(null);
+-    const done = item.ignored
+-      ? unignorePull(app.tasks, item.org, item.id)
+-      : ignorePull(app.tasks, item.org, item.repo, item.number);
+-    done.then(
+-      () => {
+-        setBusy(false);
+-        countChange(app.store, item.org);
+-      },
+-      (failure: unknown) => {
+-        setBusy(false);
+-        setFailed(sendErrorCode(failure));
+-      },
+-    );
+-  };
++/** What the summary says about the repository: the notes, the link to GitHub, the figures, the CI and the read. */
++function Facts({ org, repo, row }: { readonly org: string; readonly repo: string; readonly row: RepoRow }) {
++  const { t, locale } = useI18n();
+   return (
+     <>
+-      <button
+-        type="button"
+-        className="min-h-11 text-sm text-blue-800 underline disabled:text-gray-500"
+-        onClick={change}
+-        disabled={busy}
+-        // every row has this button: its name says which pull request it changes (the visible text comes first)
+-        aria-label={t(item.ignored ? 'repos.pull.unignore.named' : 'repos.pull.ignore.named', {
+-          number: String(item.number),
+-          title: item.title,
+-        })}
+-        data-testid="repos.pull.ignore"
+-        data-ignored={String(item.ignored)}
+-      >
+-        {item.ignored ? t('repos.pull.unignore') : t('repos.pull.ignore')}
+-      </button>
+-      {failed !== null && (
+-        <span role="alert" className="text-red-800" data-testid="repos.pull.ignore.failed" data-code={failed}>
+-          {t('repos.pull.ignore.failed', { error: error(failed).title })}
+-        </span>
+-      )}
+-    </>
+-  );
+-}
+-
+-function PullLine({ item }: RowProps<Item>) {
+-  const { t } = useI18n();
+-  const task = item.task;
+-  return (
+-    <div className="flex flex-col gap-1 py-2" data-testid="repos.pull" data-class={item.cls} data-number={item.number}>
+-      <div className="flex flex-wrap items-baseline gap-2">
+-        <a className="font-medium text-blue-800 underline" href={item.url} target="_blank" rel="noreferrer">
+-          #{item.number} {item.title}
++      <ReaderNote reader={row.reader} />
++      <BlockedNote org={org} names={row.blocked ? [repoLabel(row)] : []} total={row.blocked ? 1 : 0} />
++      <p className="flex flex-wrap gap-4 text-sm text-gray-700" data-testid="repos.repo.facts">
++        <a
++          className="text-blue-800 underline"
++          href={`https://github.com/${repo}`}
++          target="_blank"
++          rel="noreferrer"
++          data-testid="repos.repo.github"
++        >
++          {t('repos.repo.github')}
+         </a>
+-        <span className="rounded bg-gray-100 px-2 text-xs text-gray-800" data-testid="repos.pull.class">
+-          {t(`repos.class.${item.cls}`)}
++        <span>
++          {t('repos.column.open')} {formatNumber(row.counts.open, locale)}
+         </span>
+-        {item.ignored && (
+-          <span className="rounded bg-gray-100 px-2 text-xs text-gray-800" data-testid="repos.pull.ignored">
+-            {t('repos.pull.ignored')}
+-          </span>
+-        )}
+-      </div>
+-      <div className="flex flex-wrap items-center gap-4 text-sm text-gray-700">
+-        <span>{item.author}</span>
+-        <span>{t('repos.pull.branches', { head: item.head, base: item.base })}</span>
+-        <CiLabel state={item.ci} branch="head" />
+-        <span>{t(`repos.pull.review.${item.review}`)}</span>
+-        <TimeLabel at={Date.parse(item.updatedAt)} testId="repos.pull.updated" />
+-        {task === null ? (
+-          <span data-testid="repos.pull.task" data-living="none">
+-            {t('repos.pull.task.none')}
+-          </span>
+-        ) : (
+-          <Link
+-            className="text-blue-800 underline"
+-            to={`/o/${encodeURIComponent(item.org)}/t/${encodeURIComponent(task.id)}`}
+-            data-testid="repos.pull.task"
+-            data-living={String(task.living)}
+-          >
+-            <RepoTaskName task={task.id} number={task.number} />
+-            {!task.living && ` ${t('repos.pull.task.ended')}`}
+-          </Link>
+-        )}
+-        <IgnoreControl item={item} />
+-      </div>
+-    </div>
+-  );
+-}
+-
+-/** A switch of the page in the address (`key=1` on, absent off). */
+-function Toggle({ on, label, onClick, testId }: { on: boolean; label: string; onClick: () => void; testId: string }) {
+-  return (
+-    <button
+-      type="button"
+-      className="min-h-11 text-sm text-blue-800 underline"
+-      aria-pressed={on}
+-      onClick={onClick}
+-      data-testid={testId}
+-    >
+-      {label}
+-    </button>
++        <span>
++          {t('repos.column.issues')}{' '}
++          {row.counts.open_issues === null ? t('repos.ci.absent') : formatNumber(row.counts.open_issues, locale)}
++        </span>
++        <Branches row={row} named />
++        <ReadState row={row} />
++      </p>
++    </>
+   );
+ }
+ 
+ function Repo({ org, repo }: { readonly org: string; readonly repo: string }) {
+   const { t, locale } = useI18n();
+-  const [releaseParam, setRelease] = useQueryParam('release');
+-  const [ignoredParam, setIgnored] = useQueryParam('ignored');
+-  const [cls] = useQueryParam('class');
+-  const [author] = useQueryParam('author');
+-  const [taskParam] = useQueryParam('task');
+-  const release = releaseParam === '1';
+-  const ignored = ignoredParam === '1';
+-  const summary = useSummary(org);
+-  const { status, loadMore } = usePulls(org, {
+-    repo,
+-    cls: cls === '' ? undefined : cls,
+-    author: author === '' ? undefined : author,
+-    withoutTask: taskParam === 'none',
+-    release,
+-    ignored,
+-  });
++  const { values, query, filters, custom, set, reset } = useRepoFilters(repo);
++  // only this repository's row of the summary
++  const summary = useSummary(org, { repo, limit: 1 });
++  const { status } = usePulls(org, { ...query, limit: OVERVIEW_LIMIT, total: true });
+   const row =
+     summary.kind === 'ready'
+       ? (summary.summary.repos.find((item) => item.repo?.toLowerCase() === repo.toLowerCase()) ?? null)
+       : null;
+-  const pulls = useMemo(() => (status.kind === 'ready' ? status.pulls : []), [status]);
+-  const authors = useMemo(
+-    () => [...new Set([...pulls.map((item) => item.author), ...(author === '' ? [] : [author])])].sort(),
+-    [pulls, author],
+-  );
+-  const filters: FilterDef[] = useMemo(
+-    () => [
+-      {
+-        key: 'class',
+-        label: t('repos.filter.class'),
+-        options: CLASSES.filter((name) => name !== 'release').map((name) => ({
+-          value: name,
+-          label: t(`repos.class.${name}`),
+-        })),
+-      },
+-      {
+-        key: 'author',
+-        label: t('repos.filter.author'),
+-        options: authors.map((name) => ({ value: name, label: name })),
+-      },
+-      { key: 'task', label: t('repos.filter.task'), options: [{ value: 'none', label: t('repos.filter.task.none') }] },
+-    ],
+-    [t, authors],
+-  );
+-  const items: Item[] = pulls.map((item) => ({ ...item, org }));
++  const items: readonly Item[] = status.kind === 'ready' ? status.pulls.map((item) => ({ ...item, org })) : [];
++  const total = status.kind === 'ready' ? (status.total ?? 0) : 0;
+   return (
+-    <FullListPage<Item>
+-      title={repo}
+-      back={{ to: repoPath(org), label: t('repos.repo.back') }}
+-      listId="repos.pulls"
+-      items={items}
+-      getKey={(item) => item.id}
+-      Row={PullLine}
+-      text={(item) => `#${item.number} ${item.title} ${item.author} ${item.head}`}
+-      searchLabel={t('repos.repo.search')}
+-      filters={filters}
+-      // the hub filtered by class, author and task already (the address is the query of the read)
+-      matches={() => true}
+-      ready={status.kind === 'ready'}
+-      hasMore={status.kind === 'ready' && status.next !== null}
+-      loading={status.kind === 'ready' && status.more}
+-      failed={status.kind === 'ready' && status.failed}
+-      onLoadMore={loadMore}
+-      intro={
+-        <div className="flex flex-col gap-2">
+-          {row !== null && (
+-            <>
+-              <ReaderNote repos={[row]} />
+-              <BlockedNote repos={[row]} />
+-              <p className="flex flex-wrap gap-4 text-sm text-gray-700" data-testid="repos.repo.facts">
+-                <a
+-                  className="text-blue-800 underline"
+-                  href={`https://github.com/${repo}`}
+-                  target="_blank"
+-                  rel="noreferrer"
+-                  data-testid="repos.repo.github"
+-                >
+-                  {t('repos.repo.github')}
+-                </a>
+-                <span>
+-                  {t('repos.column.open')} {formatNumber(row.counts.open, locale)}
+-                </span>
+-                <span>
+-                  {t('repos.column.issues')}{' '}
+-                  {row.counts.open_issues === null
+-                    ? t('repos.ci.absent')
+-                    : formatNumber(row.counts.open_issues, locale)}
+-                </span>
+-                <Branches row={row} named />
+-                <ReadState row={row} />
+-              </p>
+-            </>
+-          )}
+-          <div className="flex flex-wrap gap-4">
+-            <Toggle
+-              on={release}
+-              label={t('repos.repo.release')}
+-              onClick={() => setRelease(release ? null : '1')}
+-              testId="repos.repo.release"
+-            />
+-            <Toggle
+-              on={ignored}
+-              label={t('repos.repo.show-ignored')}
+-              onClick={() => setIgnored(ignored ? null : '1')}
+-              testId="repos.repo.ignored"
++    <Page
++      head={
++        <PageHead
++          title={repo}
++          testId="repos.repo"
++          tools={
++            <Link className={BUTTON} to={repoPath(org)} data-testid="repos.repo.back">
++              {t('repos.repo.back')}
++            </Link>
++          }
++        />
++      }
++      testId="repos.repo.screen"
++    >
++      {row !== null && <Facts org={org} repo={repo} row={row} />}
++      <Switches query={query} set={set} />
++      <FilterBar filters={filters} values={values} onChange={set} onReset={reset} custom={custom} />
++      <Status status={status} />
++      {status.kind === 'ready' && items.length === 0 && (
++        <p className="text-sm text-gray-600" data-testid="repos.repo.empty">
++          {t('repos.repo.empty')}
++        </p>
++      )}
++      {items.length > 0 && (
++        <Card title={t('repos.repo.list', { repo })} testId="repos.repo.pulls">
++          <div className="border-t border-gray-200">
++            <OverviewList<Item>
++              items={items}
++              getKey={(item) => item.id}
++              Row={PullLine}
++              label={t('repos.repo.list', { repo })}
++              framed={false}
++              testId="repos.repo.rows"
+             />
+           </div>
+-          {status.kind === 'error' && <Status status={status} />}
+-        </div>
+-      }
+-      empty={
+-        status.kind === 'error' ? null : (
+-          <p className="text-sm text-gray-600" data-testid="repos.repo.empty">
+-            {status.kind === 'loading' ? t('repos.loading') : t('repos.repo.empty')}
+-          </p>
+-        )
+-      }
+-      testId="repos.repo"
+-    />
++          {total > OVERVIEW_LIMIT && (
++            <div className="border-t border-gray-200 px-4 py-2">
++              <Link
++                className={MORE_LINK}
++                to={addressWith(repoPullsPath(org, repo), values)}
++                data-testid="repos.repo.show-all"
++                data-total={total}
++              >
++                {total > PULLS_COUNTED
++                  ? t('repos.repo.show-all.over', { count: formatNumber(PULLS_COUNTED, locale) })
++                  : t('calm.overview.show-all', { count: formatNumber(total, locale) })}
++              </Link>
++            </div>
++          )}
++        </Card>
++      )}
++    </Page>
+   );
+ }
+ 
+diff --git a/web/src/ui/screens/repos/ReposScreen.tsx b/web/src/ui/screens/repos/ReposScreen.tsx
+index 1ebda2f66..e8e2b6e2a 100644
+--- a/web/src/ui/screens/repos/ReposScreen.tsx
++++ b/web/src/ui/screens/repos/ReposScreen.tsx
+@@ -1,25 +1,38 @@
+ // The repository overview of an organization (ADR-1035 section 7 as ADR-1137 section 9 keeps it): the landing page
+ // `/o/:org/repos` in the DFX Work design (the prototype's `reposPage`) - the notes of a red develop or staging (it
+-// blocks every merge there) and of a reader that does not read, the search card (it applies while typing), two ring
+-// tiles (the blocked repositories and the superseded pull requests, which no column shows; each filters the table), the
+-// card table with one row per core repository (CI of develop / staging / main as rings, open, ready to merge, red CI,
+-// conflicts, drafts, open issues, the age of the read or the reader's state) and the total row with the hub's totals
+-// (the one place of the column totals: no figure repeats them), at most ten rows with "Show all" to
+-// `/o/:org/repos/all` - and that sub-page with every repository. It reads `GET /v1/orgs/{org}/pulls/summary` (ADR-1137 section 7) and again on every
+-// frame `pulls` of the org (`useSummary`). The page shows the hub's figures as they are and computes none (owner rule
+-// 2026-12-10); the open pull requests the user ignores are left out by the hub, the page names how many.
++// blocks every merge there) and of a reader that does not read, the search card, two ring tiles (the blocked
++// repositories and the superseded pull requests, which no column shows; each filters the table), the card table with
++// one row per core repository (CI of develop / staging / main as rings, open, ready to merge, red CI, conflicts,
++// drafts, open issues, the age of the read or the reader's state) and the total row with the hub's totals (the one
++// place of the column totals: no figure repeats them), at most ten rows - no more are read - with "Show all {n}" to
++// `/o/:org/repos/all`, and that list page with every repository. The tile (`?show=`) stands in the address and goes
++// with that link; the hub filters and orders. The search opens the list page with its text (`#q=`) on Enter: the hub
++// takes no text, and a search among the first ten would look like one of all. The page reads
++// `GET /v1/orgs/{org}/pulls/summary` (ADR-1137 section 7) and again on every frame `pulls` of the org (`useSummary`).
++// It shows the hub's figures as they are and computes none (owner rule 2026-12-10); the open pull requests the user
++// ignores are left out by the hub, the page names how many.
+ import '../../../core/i18n/lazy/repos';
+-import { useMemo, useState } from 'react';
+-import { Link, useParams } from 'react-router-dom';
++import { type FormEvent, useMemo, useState } from 'react';
++import { Link, useNavigate, useParams } from 'react-router-dom';
++import { addressWith, SEARCH_KEY } from '../../../core/calm/query';
+ import { formatNumber } from '../../../core/i18n';
+-import type { RepoRow, RepoSummary } from '../../../core/repos/overview';
++import {
++  type RepoRow,
++  type RepoShow,
++  type RepoSort,
++  type RepoSortName,
++  type RepoSummary,
++  SHOWS,
++} from '../../../core/repos/overview';
+ import { Card } from '../../calm/Card';
++import type { FilterDef } from '../../calm/FilterBar';
+ import { FullListPage } from '../../calm/FullListPage';
+ import { type Figure, Overview, OVERVIEW_LIMIT } from '../../calm/Overview';
+ import { Info } from '../../calm/Info';
+ import { Page, PageHead } from '../../calm/Page';
+-import { ResponsiveTable } from '../../calm/ResponsiveTable';
+-import { useTableSort } from '../../calm/useTableSort';
++import { ResponsiveTable, type TableSort } from '../../calm/ResponsiveTable';
++import { useQueryParam } from '../../calm/useQuery';
++import { nextSort } from '../../calm/useTableSort';
+ import { useI18n } from '../../i18n';
+ import type { RowProps } from '../../lists/WindowedList';
+ import { BUTTON } from '../members/ActionDialog';
+@@ -31,6 +44,7 @@ import {
+   ReadState,
+   repoLabel,
+   repoPath,
++  SHOW_KEY,
+   Status,
+   useColumns,
+   useTotalFooter,
+@@ -45,9 +59,25 @@ const TILE_BUTTON =
+   'after:absolute after:inset-0 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700';
+ const MORE_LINK = 'inline-flex min-h-11 items-center text-sm font-medium text-blue-800 hover:underline md:min-h-8';
+ 
+-/** The tile that filters the table: the repositories blocked by a red develop or staging, or those with superseded
+- *  pull requests. */
+-type RepoTile = 'blocked' | 'superseded';
++/** The orders of the hub by the columns of the table that order it. */
++const SORT_OF: Readonly<Record<string, RepoSortName>> = {
++  repo: 'name',
++  open: 'open',
++  ready: 'merge_ready',
++  red: 'red',
++  conflict: 'conflict',
++  draft: 'draft',
++  issues: 'open_issues',
++};
++
++/** The hub's order for the chosen one of the table, undefined for the order the repositories were listed in. */
++function sortOf(sort: TableSort | undefined): RepoSort | undefined {
++  const name = sort === undefined ? undefined : SORT_OF[sort.column];
++  return name === undefined ? undefined : `${name}_${sort!.direction}`;
++}
++
++/** What the address names to show alone, undefined for every repository. */
++const showOf = (value: string): RepoShow | undefined => SHOWS.find((found) => found === value);
+ 
+ /** The note of the open pull requests the user ignores (left out of every figure, ADR-1035 amendment 1). */
+ function IgnoredNote({ count }: { readonly count: number }) {
+@@ -61,26 +91,31 @@ function IgnoredNote({ count }: { readonly count: number }) {
+ }
+ 
+ /** The search card, the ring tiles and the card table of the repositories (the prototype's `reposPage`). */
+-function Repositories({ org, summary }: { readonly org: string; readonly summary: RepoSummary }) {
++function Repositories({
++  org,
++  summary,
++  sort,
++  onSort,
++}: {
++  readonly org: string;
++  readonly summary: RepoSummary;
++  readonly sort: TableSort | undefined;
++  readonly onSort: (next: TableSort) => void;
++}) {
+   const { t, locale } = useI18n();
++  const navigate = useNavigate();
+   const [query, setQuery] = useState('');
+-  const [tile, setTile] = useState<RepoTile | null>(null);
++  const [showing, setTile] = useQueryParam(SHOW_KEY);
++  const tile = showOf(showing) ?? null;
+   const columns = useColumns(org);
+   const footer = useTotalFooter(summary);
+-  const needle = query.trim().toLowerCase();
+-  const rows = useMemo(
+-    () =>
+-      summary.repos.filter(
+-        (row) =>
+-          (tile !== 'blocked' || row.blocked) &&
+-          (tile !== 'superseded' || (row.counts.superseded ?? 0) > 0) &&
+-          (needle === '' || repoLabel(row).toLowerCase().includes(needle)),
+-      ),
+-    [summary, tile, needle],
+-  );
+-  const sorted = useTableSort(columns, rows, { locale });
+-  const all = `${repoPath(org)}/all`;
+-  const press = (id: RepoTile, value: number) => (
++  const all = addressWith(`${repoPath(org)}/all`, { [SHOW_KEY]: tile });
++  const total = summary.total ?? 0;
++  const search = (event: FormEvent) => {
++    event.preventDefault();
++    navigate(addressWith(all, { [SEARCH_KEY]: query.trim() }));
++  };
++  const press = (id: RepoShow, value: number) => (
+     <button
+       type="button"
+       className={TILE_BUTTON}
+@@ -111,7 +146,7 @@ function Repositories({ org, summary }: { readonly org: string; readonly summary
+   return (
+     <>
+       <Card testId="repos.filters">
+-        <form role="search" className="flex min-w-0 flex-wrap items-end gap-4 p-4" onSubmit={(e) => e.preventDefault()}>
++        <form role="search" className="flex min-w-0 flex-wrap items-end gap-4 p-4" onSubmit={search}>
+           <label className={`${FIELD_LABEL} basis-80 grow`}>
+             {t('repos.all.search')}
+             <input
+@@ -139,33 +174,33 @@ function Repositories({ org, summary }: { readonly org: string; readonly summary
+           <Overview figures={figures} testId="repos.overview" />
+         </div>
+       </Card>
+-      {/* no number beside the title: the rows are narrowed by the chosen tile and the search in the browser, the hub's
+-          figures are the tiles' (rule E-58) */}
++      {/* no number beside the title: the rows are narrowed by the chosen tile, the hub's figures are the tiles'
++          (rule E-58) */}
+       <Card title={t('repos.title')} testId="repos.list">
+         <div className="border-t border-gray-200">
+           <ResponsiveTable<RepoRow>
+             label={t('repos.title')}
+             columns={columns}
+-            rows={sorted.rows}
++            rows={summary.repos}
+             getKey={(row) => row.id}
+             limit={OVERVIEW_LIMIT}
+-            sort={sorted.sort}
+-            onSort={sorted.onSort}
++            sort={sort}
++            onSort={(id) => onSort(nextSort(columns, sort, id))}
+             footer={footer}
+             rowAttributes={(row) => ({ 'data-repo': row.id, 'data-blocked': String(row.blocked) })}
+             empty={t('repos.open.none')}
+             testId="repos.table"
+           />
+         </div>
+-        {summary.repos.length > OVERVIEW_LIMIT && (
++        {total > OVERVIEW_LIMIT && (
+           <div className="border-t border-gray-200 px-4 py-2">
+             <Link
+               className={MORE_LINK}
+               to={all}
+               data-testid="repos.overview.show-all"
+-              data-total={summary.repos.length}
++              data-total={total}
+             >
+-              {t('calm.overview.show-all', { count: formatNumber(summary.repos.length, locale) })}
++              {t('calm.overview.show-all', { count: formatNumber(total, locale) })}
+             </Link>
+           </div>
+         )}
+@@ -176,7 +211,9 @@ function Repositories({ org, summary }: { readonly org: string; readonly summary
+ 
+ function Landing({ org }: { readonly org: string }) {
+   const { t } = useI18n();
+-  const status = useSummary(org);
++  const [showing] = useQueryParam(SHOW_KEY);
++  const [sort, setSort] = useState<TableSort>();
++  const status = useSummary(org, { show: showOf(showing), sort: sortOf(sort), limit: OVERVIEW_LIMIT });
+   const summary = status.kind === 'ready' ? status.summary : null;
+   return (
+     <Page
+@@ -201,15 +238,15 @@ function Landing({ org }: { readonly org: string }) {
+       <Status status={status} />
+       {summary !== null && (
+         <>
+-          <ReaderNote repos={summary.repos} />
+-          <BlockedNote repos={summary.repos} />
++          <ReaderNote reader={summary.reader} />
++          <BlockedNote org={org} names={summary.blockedNames} total={summary.blocked} />
+           <IgnoredNote count={summary.ignored} />
+-          {summary.repos.length === 0 ? (
++          {summary.total === 0 && status.kind === 'ready' && !status.narrowed ? (
+             <p className="text-sm text-gray-600" data-testid="repos.empty">
+               {t('repos.empty')}
+             </p>
+           ) : (
+-            <Repositories org={org} summary={summary} />
++            <Repositories org={org} summary={summary} sort={sort} onSort={setSort} />
+           )}
+         </>
+       )}
+@@ -235,8 +272,8 @@ function RepoLine({ item }: RowProps<RepoRow & { readonly org: string }>) {
+         </Link>
+       )}
+       <span className="text-sm text-gray-700">
+-        {t('repos.column.open')} {count(item.counts.open)} · {t('repos.column.conflict')} {count(item.counts.conflict)}{' '}
+-        · {t('repos.column.red')} {count(item.counts.red)}
++        {t('repos.column.open')} {count(item.counts.open)} · {t('repos.column.conflict')}{' '}
++        {count(item.counts.conflict)} · {t('repos.column.red')} {count(item.counts.red)}
+       </span>
+       <Branches row={item} named />
+       <ReadState row={item} />
+@@ -246,7 +283,19 @@ function RepoLine({ item }: RowProps<RepoRow & { readonly org: string }>) {
+ 
+ function All({ org }: { readonly org: string }) {
+   const { t } = useI18n();
+-  const status = useSummary(org);
++  const [showing] = useQueryParam(SHOW_KEY);
++  // every repository the filter holds: the hub's list of core repositories, which its one statement reads whole
++  const status = useSummary(org, { show: showOf(showing) });
++  const filters = useMemo(
++    (): readonly FilterDef[] => [
++      {
++        key: SHOW_KEY,
++        label: t('repos.filter.show'),
++        options: SHOWS.map((value) => ({ value, label: t(`repos.figure.${value}`) })),
++      },
++    ],
++    [t],
++  );
+   const items = status.kind === 'ready' ? status.summary.repos.map((row) => ({ ...row, org })) : [];
+   return (
+     <FullListPage<RepoRow & { readonly org: string }>
+@@ -258,13 +307,12 @@ function All({ org }: { readonly org: string }) {
+       Row={RepoLine}
+       text={(item) => repoLabel(item)}
+       searchLabel={t('repos.all.search')}
++      filters={filters}
+       ready={status.kind === 'ready'}
+       intro={
++        // no note of the blocked ones here: each row names its red branch, and the filter shows them alone
+         status.kind === 'ready' ? (
+-          <div className="flex flex-col gap-2">
+-            <ReaderNote repos={status.summary.repos} />
+-            <BlockedNote repos={status.summary.repos} />
+-          </div>
++          <ReaderNote reader={status.summary.reader} />
+         ) : (
+           <Status status={status} />
+         )
+@@ -272,7 +320,7 @@ function All({ org }: { readonly org: string }) {
+       empty={
+         status.kind === 'ready' ? (
+           <p className="text-sm text-gray-600" data-testid="repos.empty">
+-            {t('repos.empty')}
++            {t(showOf(showing) === undefined ? 'repos.empty' : 'repos.open.none')}
+           </p>
+         ) : null
+       }
+diff --git a/web/src/ui/screens/repos/hooks.ts b/web/src/ui/screens/repos/hooks.ts
+index 7393909b8..c2f157ceb 100644
+--- a/web/src/ui/screens/repos/hooks.ts
++++ b/web/src/ui/screens/repos/hooks.ts
+@@ -2,7 +2,17 @@
+ // the org's live frame `pulls` arrives (`store/slices/repos.ts`) - the page shows the hub's answer as it is and keeps
+ // none across loads (owner rule 2026-12-10). An answer of a read a newer one replaced is dropped.
+ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+-import { loadPulls, loadSummary, type PullQuery, type RepoPull, type RepoSummary } from '../../../core/repos/overview';
++import {
++  loadPulls,
++  loadSummary,
++  PULL_PAGE,
++  type PullPage,
++  type PullQuery,
++  type RepoPull,
++  type RepoSummary,
++  type SummaryView,
++} from '../../../core/repos/overview';
++import type { TasksContext } from '../../../core/tasks/pull';
+ import { sendErrorCode } from '../../../core/tasks/send';
+ import { useStore } from '../../hooks/useStore';
+ import { useAppEnv } from '../../shell/context';
+@@ -10,7 +20,12 @@ import { useAppEnv } from '../../shell/context';
+ export type SummaryStatus =
+   | { readonly kind: 'loading' }
+   | { readonly kind: 'error'; readonly code: string }
+-  | { readonly kind: 'ready'; readonly summary: RepoSummary };
++  | {
++      readonly kind: 'ready';
++      readonly summary: RepoSummary;
++      /** Whether the read asked for some of the repositories only: none of them is not "no repository at all". */
++      readonly narrowed: boolean;
++    };
+ 
+ /** How often the org's pull requests changed (frames `pulls`): a page reads again when it moves. */
+ export function useChanges(org: string): number {
+@@ -18,16 +33,18 @@ export function useChanges(org: string): number {
+   return useStore((state) => state.repos.changes[org] ?? 0, app.store);
+ }
+ 
+-/** The summary of `org`, read again on every live frame. */
+-export function useSummary(org: string): SummaryStatus {
++/** The summary of `org` with the repositories `view` asks for, read again on every live frame and when `view`
++ *  changes; the answer shown stays until the new one is there. */
++export function useSummary(org: string, view: SummaryView = {}): SummaryStatus {
+   const { app } = useAppEnv();
+   const changes = useChanges(org);
+   const [status, setStatus] = useState<SummaryStatus>({ kind: 'loading' });
++  const { show, repo, sort, limit } = view;
+   const read = useCallback(() => {
+     let current = true;
+-    loadSummary(app.tasks, org).then(
++    loadSummary(app.tasks, org, { show, repo, sort, limit }).then(
+       (summary) => {
+-        if (current) setStatus({ kind: 'ready', summary });
++        if (current) setStatus({ kind: 'ready', summary, narrowed: show !== undefined || repo !== undefined });
+       },
+       (failure: unknown) => {
+         if (current) setStatus({ kind: 'error', code: sendErrorCode(failure) });
+@@ -36,7 +53,7 @@ export function useSummary(org: string): SummaryStatus {
+     return () => {
+       current = false;
+     };
+-  }, [app, org]);
++  }, [app, org, show, repo, sort, limit]);
+   useEffect(() => read(), [read, changes]);
+   return status;
+ }
+@@ -48,6 +65,8 @@ export type PullsStatus =
+       readonly kind: 'ready';
+       readonly pulls: readonly RepoPull[];
+       readonly next: string | null;
++      /** The hub's number of all of them where the page asked for it (`PullPage.total`). */
++      readonly total: number | null;
+       /** A further page is being read. */
+       readonly more: boolean;
+       /** The last read of a further page failed: the pull requests read before it stay. */
+@@ -60,8 +79,29 @@ export interface Pulls {
+   readonly loadMore: () => void;
+ }
+ 
+-/** The pull requests of one repository with `query`'s filters: the first page, read again on every live frame (the
+- *  pages loaded beyond it are dropped then), and further pages on request. */
++/** The first `pages` pages of `query`, read one after the other while `current` holds: the rows of all of them, the
++ *  total of the first and `next` of the last. */
++async function readPages(
++  tasks: TasksContext,
++  org: string,
++  query: PullQuery,
++  pages: number,
++  current: () => boolean,
++): Promise<PullPage> {
++  const first = await loadPulls(tasks, org, query);
++  let pulls = first.pulls;
++  let next = first.next;
++  for (let page = 1; page < pages && next !== null && current(); page += 1) {
++    const further = await loadPulls(tasks, org, { ...query, total: undefined, after: next });
++    pulls = [...pulls, ...further.pulls];
++    next = further.next;
++  }
++  return { pulls, next, total: first.total };
++}
++
++/** The pull requests of one repository with `query`'s filters: the first page of `limit`, and further pages on
++ *  request. A live frame reads as many pages as the list holds and shows them at once, so a reader further down keeps
++ *  the place. */
+ export function usePulls(org: string, query: Omit<PullQuery, 'after'>): Pulls {
+   const { app } = useAppEnv();
+   const changes = useChanges(org);
+@@ -73,7 +113,7 @@ export function usePulls(org: string, query: Omit<PullQuery, 'after'>): Pulls {
+     setStatus(next);
+   }, []);
+   const generation = useRef(0);
+-  const { repo, cls, author, withoutTask, release, ignored } = query;
++  const { repo, cls, author, withoutTask, release, ignored, limit = PULL_PAGE, total } = query;
+   // the filter the page shows now, set when it is committed (before the first page's read starts): a further page
+   // read for another filter is dropped even before that read bumps `generation`
+   const filter = JSON.stringify([org, repo, cls, author, withoutTask, release, ignored]);
+@@ -84,19 +124,25 @@ export function usePulls(org: string, query: Omit<PullQuery, 'after'>): Pulls {
+   // the read whose first page the list shown comes from: while a newer read is on its way the list is of the old
+   // filter or an older frame, and its cursor `next` belongs to that read, so no further page is read for it
+   const listed = useRef(0);
++  // the filter of the list shown: only a read for the same one is as long as that list
++  const held = useRef('');
+   useEffect(() => {
+     const mine = (generation.current += 1);
+-    loadPulls(app.tasks, org, { repo, cls, author, withoutTask, release, ignored }).then(
++    const now = latest.current;
++    const loaded = held.current === filter && now.kind === 'ready' ? now.pulls.length : 0;
++    const asked = { repo, cls, author, withoutTask, release, ignored, limit, total };
++    readPages(app.tasks, org, asked, Math.ceil(loaded / limit), () => generation.current === mine).then(
+       (page) => {
+         if (generation.current !== mine) return;
+         listed.current = mine;
+-        put({ kind: 'ready', pulls: page.pulls, next: page.next, more: false, failed: false });
++        held.current = filter;
++        put({ kind: 'ready', ...page, more: false, failed: false });
+       },
+       (failure: unknown) => {
+         if (generation.current === mine) put({ kind: 'error', code: sendErrorCode(failure) });
+       },
+     );
+-  }, [app, org, repo, cls, author, withoutTask, release, ignored, changes, put]);
++  }, [app, org, repo, cls, author, withoutTask, release, ignored, limit, total, filter, changes, put]);
+   const loadMore = useCallback(() => {
+     const now = latest.current;
+     if (now.kind !== 'ready' || now.next === null || now.more) return;
+@@ -107,15 +153,16 @@ export function usePulls(org: string, query: Omit<PullQuery, 'after'>): Pulls {
+     // a further page lands only on the list it extends: a newer read (a new filter or a live frame) replaces that
+     // list, and the further page is dropped then, in whichever order the answers arrive
+     const extending = () => latest.current === asked && generation.current === mine && shown.current === filter;
+-    loadPulls(app.tasks, org, { repo, cls, author, withoutTask, release, ignored, after: now.next }).then(
++    const further = { repo, cls, author, withoutTask, release, ignored, after: now.next, limit };
++    loadPulls(app.tasks, org, further).then(
+       (page) => {
+         if (!extending()) return;
+-        put({ kind: 'ready', pulls: [...now.pulls, ...page.pulls], next: page.next, more: false, failed: false });
++        put({ ...now, pulls: [...now.pulls, ...page.pulls], next: page.next, more: false, failed: false });
+       },
+       () => {
+         if (extending()) put({ ...now, more: false, failed: true });
+       },
+     );
+-  }, [app, org, repo, cls, author, withoutTask, release, ignored, filter, put]);
++  }, [app, org, repo, cls, author, withoutTask, release, ignored, limit, filter, put]);
+   return { status, loadMore };
+ }
+diff --git a/web/src/ui/screens/repos/parts.tsx b/web/src/ui/screens/repos/parts.tsx
+index 6d81e2065..dfde19502 100644
+--- a/web/src/ui/screens/repos/parts.tsx
++++ b/web/src/ui/screens/repos/parts.tsx
+@@ -2,6 +2,7 @@
+ // a branch, the state of a repository's newest read with the reader's state in plain words, the table of the
+ // repositories and the notes of a red develop or staging and of a reader that does not read.
+ import { Link } from 'react-router-dom';
++import { addressWith } from '../../../core/calm/query';
+ import { formatNumber } from '../../../core/i18n';
+ import {
+   BRANCHES,
+@@ -35,6 +36,12 @@ export function repoPath(org: string, repo?: string): string {
+   return `${base}/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`;
+ }
+ 
++/** The list page of every pull request of `repo`. */
++export const repoPullsPath = (org: string, repo: string): string => `${repoPath(org, repo)}/pulls`;
++
++/** The key of the address for what the overview shows alone (`RepoShow`), on the page and on its list page. */
++export const SHOW_KEY = 'show';
++
+ /** How a row names its repository: `owner/name`, else its alias. */
+ export const repoLabel = (row: Pick<RepoRow, 'repo' | 'alias'>): string => row.repo ?? row.alias ?? '';
+ 
+@@ -245,23 +252,43 @@ export function Status({
+   return null;
+ }
+ 
+-/** The note of the repositories whose `develop` or `staging` is red: it blocks every merge there. */
+-export function BlockedNote({ repos }: { readonly repos: readonly RepoRow[] }) {
+-  const { t } = useI18n();
+-  const blocked = repos.filter((row) => row.blocked).map(repoLabel);
+-  if (blocked.length === 0) return null;
++/** The note of the repositories whose `develop` or `staging` is red: it blocks every merge there. The hub names the
++ *  first ten (`names`) of `total`; with more, the link leads to all of them. */
++export function BlockedNote({
++  org,
++  names,
++  total,
++}: {
++  readonly org: string;
++  readonly names: readonly string[];
++  readonly total: number;
++}) {
++  const { t, locale } = useI18n();
++  if (names.length === 0) return null;
+   return (
+     <p role="alert" className="rounded-lg border border-red-300 bg-red-50 p-4 text-red-900" data-testid="repos.blocked">
+-      {t('repos.blocked', { repos: blocked.join(', ') })}
++      {t('repos.blocked', { repos: names.join(', ') })}
++      {total > names.length && (
++        <>
++          {' '}
++          <Link
++            className="inline-flex min-h-11 items-center underline"
++            to={addressWith(`${repoPath(org)}/all`, { [SHOW_KEY]: 'blocked' })}
++            data-testid="repos.blocked.show-all"
++            data-total={total}
++          >
++            {t('calm.overview.show-all', { count: formatNumber(total, locale) })}
++          </Link>
++        </>
++      )}
+     </p>
+   );
+ }
+ 
+-/** The note of a reader that does not read (one reader for every repository: the first row that says so names it). */
+-export function ReaderNote({ repos }: { readonly repos: readonly RepoRow[] }) {
++/** The note of a reader that does not read (one reader for every repository; null: it reads). */
++export function ReaderNote({ reader }: { readonly reader: Reader | null }) {
+   const { t } = useI18n();
+-  const reader = repos.find((row) => row.reader.state !== 'ok')?.reader;
+-  if (reader === undefined) return null;
++  if (reader === null || reader.state === 'ok') return null;
+   return (
+     <p className="rounded-lg border border-amber-300 bg-amber-50 p-4 text-amber-900" data-testid="repos.reader.note">
+       {t(reader.state === 'not_configured' ? 'repos.reader.note.not_configured' : 'repos.reader.note.throttled')}{' '}
+diff --git a/web/src/ui/screens/repos/repoPulls.tsx b/web/src/ui/screens/repos/repoPulls.tsx
+new file mode 100644
+index 000000000..92407b3e3
+--- /dev/null
++++ b/web/src/ui/screens/repos/repoPulls.tsx
+@@ -0,0 +1,256 @@
++// What the page of one core repository (`RepoScreen`, its first ten pull requests) and the list page of all of them
++// (`RepoListScreen`) share (ADR-1035 section 7 as ADR-1137 section 9 keeps it): one pull request with its task and the
++// user's own "Ignore", the filters of the address, which are the hub's, and the two switches for the release and the
++// ignored pull requests.
++import '../../../core/i18n/lazy/repos';
++import { useMemo, useState } from 'react';
++import { Link } from 'react-router-dom';
++import { CLASSES, ignorePull, type PullQuery, type RepoPull, unignorePull } from '../../../core/repos/overview';
++import { countChange } from '../../../core/store/slices/repos';
++import { sendErrorCode } from '../../../core/tasks/send';
++import type { CustomFilters, FilterDef } from '../../calm/FilterBar';
++import { TimeLabel } from '../../calm/TimeLabel';
++import { useUrlFilters } from '../../calm/useQuery';
++import { useI18n } from '../../i18n';
++import type { RowProps } from '../../lists/WindowedList';
++import { useAppEnv } from '../../shell/context';
++import { useStoredLabel } from '../../work/TaskName';
++import { BUTTON } from '../members/ActionDialog';
++import { CiLabel } from './parts';
++import '../../../core/i18n/lazy/work';
++
++export type Item = RepoPull & { readonly org: string };
++
++/** The task of a pull request by its number - while work management is on, by its key where it has one (ADR-906
++ *  section 2; WM-06). */
++export function RepoTaskName({ task, number }: { readonly task: string; readonly number: number | null }) {
++  const { t } = useI18n();
++  const label = useStoredLabel(task);
++  if (label?.kind === 'key') return <>{t('work.key.label', { key: label.text })}</>;
++  return <>{number === null ? t('repos.pull.task.unnumbered') : t('repos.pull.task', { number: String(number) })}</>;
++}
++
++/** "Ignore" or "Unignore" of one pull request; the page reads again after the change. */
++function IgnoreControl({ item }: { readonly item: Item }) {
++  const { t, error } = useI18n();
++  const { app } = useAppEnv();
++  const [busy, setBusy] = useState(false);
++  const [failed, setFailed] = useState<string | null>(null);
++  const change = () => {
++    setBusy(true);
++    setFailed(null);
++    const done = item.ignored
++      ? unignorePull(app.tasks, item.org, item.id)
++      : ignorePull(app.tasks, item.org, item.repo, item.number);
++    done.then(
++      () => {
++        setBusy(false);
++        countChange(app.store, item.org);
++      },
++      (failure: unknown) => {
++        setBusy(false);
++        setFailed(sendErrorCode(failure));
++      },
++    );
++  };
++  return (
++    <>
++      <button
++        type="button"
++        className="min-h-11 text-sm text-blue-800 underline disabled:text-gray-500"
++        onClick={change}
++        disabled={busy}
++        // every row has this button: its name says which pull request it changes (the visible text comes first)
++        aria-label={t(item.ignored ? 'repos.pull.unignore.named' : 'repos.pull.ignore.named', {
++          number: String(item.number),
++          title: item.title,
++        })}
++        data-testid="repos.pull.ignore"
++        data-ignored={String(item.ignored)}
++      >
++        {item.ignored ? t('repos.pull.unignore') : t('repos.pull.ignore')}
++      </button>
++      {failed !== null && (
++        <span role="alert" className="text-red-800" data-testid="repos.pull.ignore.failed" data-code={failed}>
++          {t('repos.pull.ignore.failed', { error: error(failed).title })}
++        </span>
++      )}
++    </>
++  );
++}
++
++export function PullLine({ item }: RowProps<Item>) {
++  const { t } = useI18n();
++  const task = item.task;
++  return (
++    <div className="flex flex-col gap-1 py-2" data-testid="repos.pull" data-class={item.cls} data-number={item.number}>
++      <div className="flex flex-wrap items-baseline gap-2">
++        <a className="font-medium text-blue-800 underline" href={item.url} target="_blank" rel="noreferrer">
++          #{item.number} {item.title}
++        </a>
++        <span className="rounded bg-gray-100 px-2 text-xs text-gray-800" data-testid="repos.pull.class">
++          {t(`repos.class.${item.cls}`)}
++        </span>
++        {item.ignored && (
++          <span className="rounded bg-gray-100 px-2 text-xs text-gray-800" data-testid="repos.pull.ignored">
++            {t('repos.pull.ignored')}
++          </span>
++        )}
++      </div>
++      <div className="flex flex-wrap items-center gap-4 text-sm text-gray-700">
++        <span>{item.author}</span>
++        <span>{t('repos.pull.branches', { head: item.head, base: item.base })}</span>
++        <CiLabel state={item.ci} branch="head" />
++        <span>{t(`repos.pull.review.${item.review}`)}</span>
++        <TimeLabel at={Date.parse(item.updatedAt)} testId="repos.pull.updated" />
++        {task === null ? (
++          <span data-testid="repos.pull.task" data-living="none">
++            {t('repos.pull.task.none')}
++          </span>
++        ) : (
++          <Link
++            className="text-blue-800 underline"
++            to={`/o/${encodeURIComponent(item.org)}/t/${encodeURIComponent(task.id)}`}
++            data-testid="repos.pull.task"
++            data-living={String(task.living)}
++          >
++            <RepoTaskName task={task.id} number={task.number} />
++            {!task.living && ` ${t('repos.pull.task.ended')}`}
++          </Link>
++        )}
++        <IgnoreControl item={item} />
++      </div>
++    </div>
++  );
++}
++
++/** A switch of the page in the address (`key=1` on, absent off). */
++function Toggle({ on, label, onClick, testId }: { on: boolean; label: string; onClick: () => void; testId: string }) {
++  return (
++    <button
++      type="button"
++      className="min-h-11 text-sm text-blue-800 underline"
++      aria-pressed={on}
++      onClick={onClick}
++      data-testid={testId}
++    >
++      {label}
++    </button>
++  );
++}
++
++/** The keys of the filters in the address: the same on both pages, so the link to the list page takes them along. */
++const FILTER_KEYS = ['class', 'task', 'author'] as const;
++const KEYS: readonly string[] = [...FILTER_KEYS, 'release', 'ignored'];
++/** What "Reset" of the filter bar clears beside the filters of the bar itself. */
++const RESET = { author: null };
++/** The form of an author the hub takes (`agent_hub.pulls.routes.AUTHOR_RE`). */
++const AUTHOR = '[A-Za-z0-9][A-Za-z0-9._\\[\\]\\-]{0,99}';
++
++/** The author to filter by, typed and set with Enter or the button: the hub filters by the whole name, and the page
++ *  cannot offer the names to choose from, because it has read only a part of the pull requests. */
++function AuthorField({ value, onSet }: { readonly value: string; readonly onSet: (author: string) => void }) {
++  const { t } = useI18n();
++  const [typed, setTyped] = useState(value);
++  // the address changed (the chip, "Reset", the way back): the field shows its author
++  const [seen, setSeen] = useState(value);
++  if (seen !== value) {
++    setSeen(value);
++    setTyped(value);
++  }
++  return (
++    <form
++      className="flex min-w-0 flex-wrap items-end gap-2"
++      onSubmit={(event) => {
++        event.preventDefault();
++        onSet(typed.trim());
++      }}
++    >
++      <label className="flex min-w-0 flex-col gap-1 text-xs text-gray-600">
++        {t('repos.repo.author.field')}
++        <input
++          className="min-h-11 min-w-0 rounded border border-gray-300 bg-white px-2 text-base text-gray-900"
++          value={typed}
++          pattern={AUTHOR}
++          autoCapitalize="none"
++          autoComplete="off"
++          spellCheck={false}
++          onChange={(event) => setTyped(event.target.value)}
++          data-testid="repos.repo.author"
++        />
++      </label>
++      <button type="submit" className={BUTTON} data-testid="repos.repo.author.set">
++        {t('repos.repo.author.set')}
++      </button>
++    </form>
++  );
++}
++
++/** The filters of a repository's pull requests as the address holds them: the query of the read, the choices of the
++ *  filter bar and what the bar does with them. */
++export function useRepoFilters(repo: string) {
++  const { t } = useI18n();
++  const { values, set, write } = useUrlFilters(KEYS);
++  const { class: cls = '', author = '', task = '', release = '', ignored = '' } = values;
++  const query: Omit<PullQuery, 'after'> = {
++    repo,
++    cls: cls === '' ? undefined : cls,
++    author: author === '' ? undefined : author,
++    withoutTask: task === 'none',
++    release: release === '1',
++    ignored: ignored === '1',
++  };
++  const filters = useMemo(
++    (): readonly FilterDef[] => [
++      {
++        key: 'class',
++        label: t('repos.filter.class'),
++        options: CLASSES.filter((name) => name !== 'release').map((name) => ({
++          value: name,
++          label: t(`repos.class.${name}`),
++        })),
++      },
++      { key: 'task', label: t('repos.filter.task'), options: [{ value: 'none', label: t('repos.filter.task.none') }] },
++    ],
++    [t],
++  );
++  const custom: CustomFilters & { readonly reset: typeof RESET } = {
++    controls: <AuthorField value={author} onSet={(name) => set('author', name)} />,
++    chips:
++      author === ''
++        ? []
++        : [{ key: 'author', label: t('repos.filter.author'), value: author, onRemove: () => set('author', '') }],
++    reset: RESET,
++  };
++  return {
++    values,
++    query,
++    filters,
++    custom,
++    set,
++    reset: () => write(Object.fromEntries(FILTER_KEYS.map((key) => [key, null]))),
++  };
++}
++
++/** The two switches of the address: the release pull requests alone, and the ones the user ignores. */
++export function Switches({ query, set }: Pick<ReturnType<typeof useRepoFilters>, 'query' | 'set'>) {
++  const { t } = useI18n();
++  const release = query.release === true;
++  const ignored = query.ignored === true;
++  return (
++    <div className="flex flex-wrap gap-4">
++      <Toggle
++        on={release}
++        label={t('repos.repo.release')}
++        onClick={() => set('release', release ? '' : '1')}
++        testId="repos.repo.release"
++      />
++      <Toggle
++        on={ignored}
++        label={t('repos.repo.show-ignored')}
++        onClick={() => set('ignored', ignored ? '' : '1')}
++        testId="repos.repo.ignored"
++      />
++    </div>
++  );
++}
+diff --git a/web/src/ui/screens/repos/routes.tsx b/web/src/ui/screens/repos/routes.tsx
+index 83a86e032..cd80dcaf7 100644
+--- a/web/src/ui/screens/repos/routes.tsx
++++ b/web/src/ui/screens/repos/routes.tsx
+@@ -1,14 +1,16 @@
+ // The repository overview of an organization (ADR-1035 section 7 as ADR-1137 section 9 keeps it): `/o/:org/repos`
+-// (the landing page), `/o/:org/repos/all` (every core repository) and `/o/:org/repos/:owner/:name` (one repository's
+-// pull requests); loaded lazily. No feature switch: the hub's routes of ADR-1137 section 7 have none. The addresses of
+-// before with one segment - the watched repository `/o/:org/repos/:watch` and the retired manage page
+-// `/o/:org/repos/manage` (ADR-1137 section 9) - lead to the landing page (REVIEW.md "Every view in one place").
++// (the landing page), `/o/:org/repos/all` (every core repository), `/o/:org/repos/:owner/:name` (one repository with
++// its first pull requests) and `/o/:org/repos/:owner/:name/pulls` (all of them); loaded lazily. No feature switch:
++// the hub's routes of ADR-1137 section 7 have none. The addresses of before with one segment - the watched
++// repository `/o/:org/repos/:watch` and the retired manage page `/o/:org/repos/manage` (ADR-1137 section 9) - lead
++// to the landing page (REVIEW.md "Every view in one place").
+ import { Navigate, useParams, type RouteObject } from 'react-router-dom';
+ import { lazyScreen } from '../../lazy/screen';
+ 
+ const ReposScreen = lazyScreen(() => import('./ReposScreen'), 'ReposScreen');
+ const AllReposScreen = lazyScreen(() => import('./ReposScreen'), 'AllReposScreen');
+ const RepoScreen = lazyScreen(() => import('./RepoScreen'), 'RepoScreen');
++const RepoListScreen = lazyScreen(() => import('./RepoListScreen'), 'RepoListScreen');
+ 
+ /** An address of before with one segment below `/repos`: replaced by the landing page. */
+ function FormerRepos() {
+@@ -20,5 +22,6 @@ export const routes: RouteObject[] = [
+   { path: '/o/:org/repos', element: <ReposScreen /> },
+   { path: '/o/:org/repos/all', element: <AllReposScreen /> },
+   { path: '/o/:org/repos/:owner/:name', element: <RepoScreen /> },
++  { path: '/o/:org/repos/:owner/:name/pulls', element: <RepoListScreen /> },
+   { path: '/o/:org/repos/:former', element: <FormerRepos /> },
+ ];
+diff --git a/web/tests/core/repos/answers.ts b/web/tests/core/repos/answers.ts
+index bd7f50216..1c8a81bdf 100644
+--- a/web/tests/core/repos/answers.ts
++++ b/web/tests/core/repos/answers.ts
+@@ -41,9 +41,21 @@ export function summaryRepo(extra: Record<string, unknown> = {}): Record<string,
+   };
+ }
+ 
+-/** A summary of `repos`. */
++/** A summary of `repos`, with what the hub adds for a read with `limit`: the number of repositories, the names of the
++ *  blocked ones and the reader that does not read. */
+ export function summary(repos: readonly unknown[], extra: Record<string, unknown> = {}): Record<string, unknown> {
+-  return { repos, totals: COUNTS, blocked: 1, ignored: 0, ...extra };
++  const rows = Array.isArray(repos) ? (repos as readonly Record<string, unknown>[]) : [];
++  const readers = rows.map((row) => row.reader as { readonly state?: string } | null);
++  return {
++    repos,
++    repos_total: rows.length,
++    totals: COUNTS,
++    blocked: 1,
++    blocked_repos: rows.filter((row) => row.blocked === true).map((row) => String(row.repo ?? row.alias)),
++    reader: readers.find((found) => typeof found?.state === 'string' && found.state !== 'ok') ?? null,
++    ignored: 0,
++    ...extra,
++  };
+ }
+ 
+ const review = { count: 0, result: null, head_sha: null, on_head: false };
+diff --git a/web/tests/core/repos/overview.test.ts b/web/tests/core/repos/overview.test.ts
+index 4647e88ec..c9d0cd3c4 100644
+--- a/web/tests/core/repos/overview.test.ts
++++ b/web/tests/core/repos/overview.test.ts
+@@ -4,13 +4,17 @@
+ // form refused, and the live counter of the slice on the frame `pulls`.
+ import { describe, expect, it } from 'vitest';
+ import summaryFixture from '../../../../contracts/fixtures/api/pulls-summary.response/valid/basic.json';
++import previewFixture from '../../../../contracts/fixtures/api/pulls-summary.response/valid/preview.json';
+ import pullsFixture from '../../../../contracts/fixtures/api/pulls.response/valid/basic.json';
++import aboveFixture from '../../../../contracts/fixtures/api/pulls.response/valid/total-above-the-bound.json';
+ import {
+   ignorePull,
+   loadPulls,
+   loadSummary,
+   OverviewError,
++  PULLS_COUNTED,
+   pullParams,
++  summaryParams,
+   unignorePull,
+ } from '../../../src/core/repos/overview';
+ import { countChange, frames } from '../../../src/core/store/slices/repos';
+@@ -37,6 +41,9 @@ describe('the summary', () => {
+     const found = await loadSummary(t.context, t.org);
+     expect(found.blocked).toBe(1);
+     expect(found.ignored).toBe(2);
++    expect(found.total).toBeNull();
++    expect(found.blockedNames).toEqual([]);
++    expect(found.reader).toEqual({ state: 'throttled', resetAt: AT });
+     expect(found.totals).toEqual(COUNTS);
+     expect(found.repos[0]).toEqual({
+       id: REPO,
+@@ -88,6 +95,42 @@ describe('the summary', () => {
+   });
+ });
+ 
++describe('the repositories a page asks for', () => {
++  it('sends the filter, the repository, the order and the limit, and nothing it does not name', async () => {
++    expect(summaryParams({}).toString()).toBe('');
++    const view = { show: 'blocked', repo: 'a/b', sort: 'open_desc', limit: 10 } as const;
++    expect(summaryParams(view).toString()).toBe('show=blocked&repo=a%2Fb&sort=open_desc&limit=10');
++  });
++
++  it('takes the number, the blocked names and the reader of all of them from the hub', async () => {
++    const t = await taskWorld();
++    let extra: Record<string, unknown> = {
++      repos_total: 12,
++      blocked_repos: ['dfxswiss/web'],
++      reader: { state: 'throttled', reconcile_seconds: null, reset_at: AT },
++    };
++    t.client.on(`GET /v1/orgs/${t.org}/pulls/summary`, () => summary([summaryRepo()], extra));
++    expect(await loadSummary(t.context, t.org, { limit: 10 })).toMatchObject({
++      total: 12,
++      blockedNames: ['dfxswiss/web'],
++      reader: { state: 'throttled', resetAt: AT },
++    });
++    expect(t.client.of(`GET /v1/orgs/${t.org}/pulls/summary`)[0]!.target).toMatch(/\/summary\?limit=10$/);
++    extra = {};
++    expect((await loadSummary(t.context, t.org, { limit: 10 })).reader).toBeNull();
++    for (const bad of [{ repos_total: undefined }, { blocked_repos: [7] }, { reader: { state: 'asleep' } }]) {
++      extra = bad;
++      await expect(loadSummary(t.context, t.org, { limit: 10 })).rejects.toBeInstanceOf(OverviewError);
++    }
++  });
++
++  it('takes the contract fixture of a read with a limit', async () => {
++    const t = await taskWorld();
++    t.client.on(`GET /v1/orgs/${t.org}/pulls/summary`, () => previewFixture);
++    expect((await loadSummary(t.context, t.org, { limit: 10 })).total).toBe(previewFixture.repos_total);
++  });
++});
++
+ describe('the pull requests of a repository', () => {
+   it('reads one page with its task, review and link, and the next page after `next`', async () => {
+     const t = await taskWorld();
+@@ -138,7 +181,7 @@ describe('the pull requests of a repository', () => {
+       task: { id: TASK, number: null },
+     });
+     const second = await loadPulls(t.context, t.org, { repo: 'DFXswiss/Backend', after: next });
+-    expect(second).toEqual({ pulls: [expect.objectContaining({ number: 3, task: null })], next: null });
++    expect(second).toEqual({ pulls: [expect.objectContaining({ number: 3, task: null })], next: null, total: null });
+     expect(t.client.of(`GET /v1/orgs/${t.org}/pulls`).map((call) => call.target.split('?')[1])).toEqual([
+       'repo=DFXswiss%2FBackend',
+       `repo=DFXswiss%2FBackend&after=${next}`,
+@@ -157,9 +200,10 @@ describe('the pull requests of a repository', () => {
+       }).toString(),
+     ).toBe('repo=a%2Fb&class=merge_ready&author=someone&task=none&release=1&ignored=1');
+     expect(pullParams({ repo: 'a/b', cls: 'ready', author: '', withoutTask: false }).toString()).toBe('repo=a%2Fb');
++    expect(pullParams({ repo: 'a/b', limit: 10, total: true }).toString()).toBe('repo=a%2Fb&limit=10&total=true');
+   });
+ 
+-  it('takes the contract fixture, a pull request without a task field, and refuses answers outside the form', async () => {
++  it('takes the contract fixture and a pull request without a task field, and refuses other answers', async () => {
+     const t = await taskWorld();
+     const { task: _task, ...older } = pullRow(1);
+     let answer: unknown = pullsFixture;
+@@ -167,6 +211,10 @@ describe('the pull requests of a repository', () => {
+     await expect(loadPulls(t.context, t.org, { repo: 'a/b' })).resolves.toBeDefined();
+     answer = { pulls: [older], more: false, next: null };
+     expect((await loadPulls(t.context, t.org, { repo: 'a/b' })).pulls[0]!.task).toBeNull();
++    expect((await loadPulls(t.context, t.org, { repo: 'a/b' })).total).toBeNull();
++    // the hub counts up to its bound and says with one more that there are more
++    answer = aboveFixture;
++    expect((await loadPulls(t.context, t.org, { repo: 'a/b', limit: 10, total: true })).total).toBe(PULLS_COUNTED + 1);
+     // `more` without `next` ends the paging
+     answer = { pulls: [], more: true, next: null };
+     expect((await loadPulls(t.context, t.org, { repo: 'a/b' })).next).toBeNull();
+@@ -175,6 +223,7 @@ describe('the pull requests of a repository', () => {
+       { pulls: null, more: false, next: null },
+       { pulls: [], next: null },
+       { pulls: ['x'], more: false, next: null },
++      { pulls: [], more: false, next: null, total: -1 },
+       { pulls: [pullRow(1, { id: 'nope' })], more: false, next: null },
+       { pulls: [pullRow(1, { class: 'ready' })], more: false, next: null },
+       { pulls: [pullRow(1, { ci: 'blue' })], more: false, next: null },
+diff --git a/web/tests/scripts/card-counts.test.ts b/web/tests/scripts/card-counts.test.ts
+index 370cfbcce..9d3d5f4c1 100644
+--- a/web/tests/scripts/card-counts.test.ts
++++ b/web/tests/scripts/card-counts.test.ts
+@@ -19,7 +19,7 @@ const UNCOUNTED: readonly (readonly [file: string, marker: string, why: string])
+   ['src/ui/task-tabs/operations/OperationsTab.tsx', 'testId="operations"', 'the operations are read in pages'],
+   ['src/ui/screens/devices/DeviceTable.tsx', 'testId="devices.card"', 'the devices are read in pages'],
+   ['src/ui/screens/devices/DevicesScreen.tsx', "title={t('devices.retired.title')}", 'of the loaded device pages'],
+-  ['src/ui/screens/repos/ReposScreen.tsx', 'testId="repos.list"', 'narrowed by the tile and the search'],
++  ['src/ui/screens/repos/ReposScreen.tsx', 'testId="repos.list"', 'narrowed by the tile'],
+   [
+     'src/ui/screens/open-pulls/OpenPullsScreen.tsx',
+     'testId="open-pulls.repos"',
+diff --git a/web/tests/ui/one-place.test.tsx b/web/tests/ui/one-place.test.tsx
+index daf932795..1c31bc7e2 100644
+--- a/web/tests/ui/one-place.test.tsx
++++ b/web/tests/ui/one-place.test.tsx
+@@ -1064,9 +1064,18 @@ const SUB_PAGES: Readonly<
+     landing: '/deploy/:target/:request',
+     module: 'src/ui/screens/deploy/DeployApprovalScreen.tsx',
+   },
+-  // ADR-1035 section 7 as ADR-1137 section 9 keeps it: every core repository and one repository's pull requests
++  // ADR-1035 section 7 as ADR-1137 section 9 keeps it: every core repository, one repository's first pull requests
++  // and all of them
+   '/o/:org/repos/all': { landing: '/o/:org/repos', module: 'src/ui/screens/repos/ReposScreen.tsx' },
+-  '/o/:org/repos/:owner/:name': { landing: '/o/:org/repos', module: 'src/ui/screens/repos/RepoScreen.tsx' },
++  '/o/:org/repos/:owner/:name': {
++    landing: '/o/:org/repos',
++    module: 'src/ui/screens/repos/RepoScreen.tsx',
++    own: 'the page of one repository: its facts and its first ten pull requests',
++  },
++  '/o/:org/repos/:owner/:name/pulls': {
++    landing: '/o/:org/repos/:owner/:name',
++    module: 'src/ui/screens/repos/RepoListScreen.tsx',
++  },
+   // ADR-1516 as a calm page (owner decision of 2026-12-18), below the one entry "Pull Requests" (owner decision of
+   // 2026-12-19): every repository of the open pull request overview, and one repository's open pull requests
+   '/o/:org/pulls/repos': { landing: '/o/:org/pulls', module: 'src/ui/screens/open-pulls/OpenPullsScreen.tsx' },
+diff --git a/web/tests/ui/repos-hooks.test.tsx b/web/tests/ui/repos-hooks.test.tsx
+index 0e166ff9c..59d4917e3 100644
+--- a/web/tests/ui/repos-hooks.test.tsx
++++ b/web/tests/ui/repos-hooks.test.tsx
+@@ -21,6 +21,7 @@ const summaries: Read<RepoSummary>[] = [];
+ const pages: Read<PullPage>[] = [];
+ 
+ vi.mock('../../src/core/repos/overview', () => ({
++  PULL_PAGE: 50,
+   loadSummary: () =>
+     new Promise<RepoSummary>((resolve, reject) => {
+       summaries.push({ query: null, resolve, reject });
+@@ -31,7 +32,15 @@ vi.mock('../../src/core/repos/overview', () => ({
+     }),
+ }));
+ 
+-const EMPTY: RepoSummary = { repos: [], totals: {} as RepoSummary['totals'], blocked: 0, ignored: 0 };
++const EMPTY: RepoSummary = {
++  repos: [],
++  total: null,
++  totals: {} as RepoSummary['totals'],
++  blocked: 0,
++  blockedNames: [],
++  reader: null,
++  ignored: 0,
++};
+ const OLDER: RepoSummary = { ...EMPTY, blocked: 7 };
+ const pull = (number: number) => ({ id: `p${number}`, number }) as unknown as RepoPull;
+ 
+@@ -45,8 +54,7 @@ function wrapper(t: TaskWorld) {
+ async function settle(work: () => void) {
+   await act(async () => {
+     work();
+-    await Promise.resolve();
+-    await Promise.resolve();
++    for (let turn = 0; turn < 5; turn += 1) await Promise.resolve();
+   });
+ }
+ 
+@@ -62,9 +70,9 @@ describe('the read of the summary', () => {
+     act(() => frames.pulls(t.store, { org_id: t.org }));
+     expect(summaries).toHaveLength(2);
+     await settle(() => summaries[1]!.resolve(EMPTY));
+-    expect(result.current).toEqual({ kind: 'ready', summary: EMPTY });
++    expect(result.current).toEqual({ kind: 'ready', summary: EMPTY, narrowed: false });
+     await settle(() => finish(summaries[0]!));
+-    expect(result.current).toEqual({ kind: 'ready', summary: EMPTY });
++    expect(result.current).toEqual({ kind: 'ready', summary: EMPTY, narrowed: false });
+   });
+ });
+ 
+@@ -74,19 +82,27 @@ describe('the read of the pull requests', () => {
+     const t = await taskWorld();
+     const { result } = renderHook(() => usePulls(t.org, { repo: 'a/b', cls: 'draft' }), { wrapper: wrapper(t) });
+     expect(result.current.status).toEqual({ kind: 'loading' });
+-    await settle(() => pages[0]!.resolve({ pulls: [pull(1)], next: 'p1' }));
+-    expect(result.current.status).toEqual({ kind: 'ready', pulls: [pull(1)], next: 'p1', more: false, failed: false });
++    await settle(() => pages[0]!.resolve({ pulls: [pull(1)], next: 'p1', total: null }));
++    expect(result.current.status).toEqual({
++      kind: 'ready',
++      pulls: [pull(1)],
++      next: 'p1',
++      total: null,
++      more: false,
++      failed: false,
++    });
+     act(() => result.current.loadMore());
+     expect(result.current.status).toMatchObject({ more: true });
+     // a second request while one runs reads nothing
+     act(() => result.current.loadMore());
+     expect(pages).toHaveLength(2);
+     expect(pages[1]!.query).toMatchObject({ repo: 'a/b', cls: 'draft', after: 'p1' });
+-    await settle(() => pages[1]!.resolve({ pulls: [pull(2)], next: null }));
++    await settle(() => pages[1]!.resolve({ pulls: [pull(2)], next: null, total: null }));
+     expect(result.current.status).toEqual({
+       kind: 'ready',
+       pulls: [pull(1), pull(2)],
+       next: null,
++      total: null,
+       more: false,
+       failed: false,
+     });
+@@ -96,22 +112,70 @@ describe('the read of the pull requests', () => {
+     act(() => frames.pulls(t.store, { org_id: t.org }));
+     expect(pages).toHaveLength(3);
+     expect(pages[2]!.query).not.toHaveProperty('after', 'p1');
++    expect(pages.map((page) => (page.query as { limit?: number }).limit)).toEqual([50, 50, 50]);
+     await settle(() => pages[2]!.reject(new Error('unavailable')));
+     expect(result.current.status).toMatchObject({ kind: 'error' });
+   });
+ 
++  it('reads the pages the list holds on a frame and shows them at once, and one page for another filter', async () => {
++    pages.length = 0;
++    const t = await taskWorld();
++    const many = (from: number, count: number) => Array.from({ length: count }, (_, index) => pull(from + index));
++    const { result, rerender } = renderHook(({ cls }) => usePulls(t.org, { repo: 'a/b', cls }), {
++      wrapper: wrapper(t),
++      initialProps: { cls: 'draft' },
++    });
++    await settle(() => pages[0]!.resolve({ pulls: many(1, 50), next: 'p50', total: null }));
++    act(() => result.current.loadMore());
++    await settle(() => pages[1]!.resolve({ pulls: many(51, 50), next: 'p100', total: null }));
++    act(() => frames.pulls(t.store, { org_id: t.org }));
++    expect(pages[2]!.query).toMatchObject({ limit: 50 });
++    expect(pages[2]!.query).not.toHaveProperty('after');
++    await settle(() => pages[2]!.resolve({ pulls: many(1, 50), next: 'p50', total: null }));
++    // the first page alone is not shown: the reader keeps the place until the second is there
++    expect(result.current.status).toMatchObject({ next: 'p100' });
++    expect(pages[3]!.query).toMatchObject({ after: 'p50', limit: 50 });
++    await settle(() => pages[3]!.resolve({ pulls: many(51, 49), next: null, total: null }));
++    expect(result.current.status).toMatchObject({ next: null });
++    expect((result.current.status as { pulls: readonly RepoPull[] }).pulls).toHaveLength(99);
++    rerender({ cls: 'red' });
++    expect(pages[4]!.query).toMatchObject({ cls: 'red', limit: 50 });
++  });
++
++  it('asks for the number of all of them with the first page only', async () => {
++    pages.length = 0;
++    const t = await taskWorld();
++    const { result } = renderHook(() => usePulls(t.org, { repo: 'a/b', limit: 10, total: true }), {
++      wrapper: wrapper(t),
++    });
++    expect(pages[0]!.query).toMatchObject({ limit: 10, total: true });
++    await settle(() => pages[0]!.resolve({ pulls: [pull(1)], next: 'p1', total: 12 }));
++    expect(result.current.status).toMatchObject({ total: 12 });
++    act(() => result.current.loadMore());
++    expect(pages[1]!.query).not.toHaveProperty('total');
++    await settle(() => pages[1]!.resolve({ pulls: [pull(2)], next: null, total: null }));
++    expect(result.current.status).toMatchObject({ total: 12 });
++  });
++
+   it('keeps the pull requests when a further page fails, and reads that page again on request', async () => {
+     pages.length = 0;
+     const t = await taskWorld();
+     const { result } = renderHook(() => usePulls(t.org, { repo: 'a/b' }), { wrapper: wrapper(t) });
+-    await settle(() => pages[0]!.resolve({ pulls: [pull(1)], next: 'p1' }));
++    await settle(() => pages[0]!.resolve({ pulls: [pull(1)], next: 'p1', total: null }));
+     act(() => result.current.loadMore());
+     await settle(() => pages[1]!.reject(new Error('unavailable')));
+-    expect(result.current.status).toEqual({ kind: 'ready', pulls: [pull(1)], next: 'p1', more: false, failed: true });
++    expect(result.current.status).toEqual({
++      kind: 'ready',
++      pulls: [pull(1)],
++      next: 'p1',
++      total: null,
++      more: false,
++      failed: true,
++    });
+     act(() => result.current.loadMore());
+     expect(result.current.status).toMatchObject({ more: true, failed: false });
+     expect(pages[2]!.query).toMatchObject({ after: 'p1' });
+-    await settle(() => pages[2]!.resolve({ pulls: [pull(2)], next: null }));
++    await settle(() => pages[2]!.resolve({ pulls: [pull(2)], next: null, total: null }));
+     expect(result.current.status).toMatchObject({ pulls: [pull(1), pull(2)], failed: false });
+   });
+ 
+@@ -119,12 +183,19 @@ describe('the read of the pull requests', () => {
+     pages.length = 0;
+     const t = await taskWorld();
+     const { result } = renderHook(() => usePulls(t.org, { repo: 'a/b' }), { wrapper: wrapper(t) });
+-    await settle(() => pages[0]!.resolve({ pulls: [pull(1)], next: 'p1' }));
++    await settle(() => pages[0]!.resolve({ pulls: [pull(1)], next: 'p1', total: null }));
+     act(() => result.current.loadMore());
+     act(() => frames.pulls(t.store, { org_id: t.org }));
+-    await settle(() => pages[2]!.resolve({ pulls: [pull(9)], next: null }));
+-    await settle(() => pages[1]!.resolve({ pulls: [pull(2)], next: null }));
+-    expect(result.current.status).toEqual({ kind: 'ready', pulls: [pull(9)], next: null, more: false, failed: false });
++    await settle(() => pages[2]!.resolve({ pulls: [pull(9)], next: null, total: null }));
++    await settle(() => pages[1]!.resolve({ pulls: [pull(2)], next: null, total: null }));
++    expect(result.current.status).toEqual({
++      kind: 'ready',
++      pulls: [pull(9)],
++      next: null,
++      total: null,
++      more: false,
++      failed: false,
++    });
+     await settle(() => pages[1]!.reject(new Error('late')));
+     expect(result.current.status).toMatchObject({ kind: 'ready' });
+   });
+diff --git a/web/tests/ui/repos.test.tsx b/web/tests/ui/repos.test.tsx
+index 76b63fd11..d41c69d67 100644
+--- a/web/tests/ui/repos.test.tsx
++++ b/web/tests/ui/repos.test.tsx
+@@ -5,19 +5,20 @@
+ // tasks and the user's own ignore list; the live reload on the frame `pulls`; failures as readable texts.
+ import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+ import type { ReactNode } from 'react';
+-import { MemoryRouter, Route, Routes } from 'react-router-dom';
++import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
+ import { describe, expect, it } from 'vitest';
+ import { createI18n } from '../../src/core/i18n';
+ import { HubError } from '../../src/core/net/signedFetch';
+ import { frames } from '../../src/core/store/slices/repos';
+ import { I18nProvider } from '../../src/ui/i18n';
++import { RepoListScreen } from '../../src/ui/screens/repos/RepoListScreen';
+ import { RepoScreen } from '../../src/ui/screens/repos/RepoScreen';
+ import { AllReposScreen, ReposScreen } from '../../src/ui/screens/repos/ReposScreen';
+ import { routes } from '../../src/ui/screens/repos/routes';
+ import { nav } from '../../src/ui/screens/repos/nav';
+ import { ReaderLabel, repoLabel } from '../../src/ui/screens/repos/parts';
+ import { AppEnvProvider } from '../../src/ui/shell/context';
+-import { AT, pullRow, summary, summaryRepo, TASK, taskOf, ZERO } from '../core/repos/answers';
++import { AT, COUNTS, pullRow, summary, summaryRepo, TASK, taskOf, ZERO } from '../core/repos/answers';
+ import { type TaskWorld, taskWorld } from '../core/tasks/world';
+ import { appStandIn } from './app-stand-in';
+ import { readOn } from './reach';
+@@ -31,6 +32,12 @@ function wrap(t: TaskWorld, children: ReactNode) {
+   );
+ }
+ 
++/** The address the page stands at. */
++function Address() {
++  const { pathname, search, hash } = useLocation();
++  return <output data-testid="address">{`${pathname}${search}${hash}`}</output>;
++}
++
+ function mount(t: TaskWorld, path: string) {
+   return render(
+     wrap(
+@@ -40,18 +47,49 @@ function mount(t: TaskWorld, path: string) {
+           <Route path="/o/:org/repos" element={<ReposScreen />} />
+           <Route path="/o/:org/repos/all" element={<AllReposScreen />} />
+           <Route path="/o/:org/repos/:owner/:name" element={<RepoScreen />} />
++          <Route path="/o/:org/repos/:owner/:name/pulls" element={<RepoListScreen />} />
+         </Routes>
++        <Address />
+       </MemoryRouter>,
+     ),
+   );
+ }
+ 
++interface Answer {
++  readonly repos: readonly {
++    readonly repo: string | null;
++    readonly alias: string | null;
++    readonly blocked: boolean;
++    readonly counts: Readonly<Record<string, number | null>>;
++  }[];
++}
++
++/** The repositories the query of the summary asks for, as the hub chooses them (`agent_hub.pulls.read.Choice`). */
++function chosen(answer: Answer, query: URLSearchParams): Answer & { readonly repos_total: number } {
++  const show = query.get('show');
++  const repo = query.get('repo')?.toLowerCase();
++  const [, name, way] = /^(.+)_(asc|desc)$/.exec(query.get('sort') ?? '') ?? [];
++  const found = answer.repos.filter(
++    (row) =>
++      (repo === undefined || row.repo === repo) &&
++      (show !== 'blocked' || row.blocked) &&
++      (show !== 'superseded' || row.counts.superseded! > 0),
++  );
++  if (name !== undefined && name !== 'name') {
++    const sign = way === 'desc' ? -1 : 1;
++    found.sort((a, b) => sign * (a.counts[name]! - b.counts[name]!));
++  }
++  return { ...answer, repos: found.slice(0, Number(query.get('limit') ?? found.length)), repos_total: found.length };
++}
++
+ function serveSummary(t: TaskWorld, answer: () => unknown = () => summary([summaryRepo()])) {
+-  const state = { reads: 0, fail: false };
+-  t.client.on(`GET /v1/orgs/${t.org}/pulls/summary`, () => {
++  const state = { reads: 0, fail: false, queries: [] as URLSearchParams[] };
++  t.client.on(`GET /v1/orgs/${t.org}/pulls/summary`, (_body, target) => {
+     state.reads += 1;
++    const query = new URLSearchParams(target.split('?')[1] ?? '');
++    state.queries.push(query);
+     if (state.fail) throw new HubError('unavailable', 503);
+-    return answer();
++    return chosen(answer() as Answer, query);
+   });
+   return state;
+ }
+@@ -75,6 +113,7 @@ function servePulls(t: TaskWorld) {
+       ],
+       more: true,
+       next: '0190f000-0000-7000-8000-0000000b0002',
++      ...(query.get('total') === 'true' && { total: 3 }),
+     };
+   });
+   return queries;
+@@ -109,7 +148,7 @@ describe('the repository overview', () => {
+       .getAllByTestId('repos.ci')
+       .find((cell) => cell.dataset.branch === 'develop')!;
+     expect(within(develop).getByTestId('calm.state')).toHaveAttribute('data-tone', 'bad');
+-    // the tile of the blocked repositories filters the table, the search card too
++    // the tile of the blocked repositories filters the table
+     const repos = () =>
+       within(table)
+         .queryAllByTestId('repos.table.row')
+@@ -122,13 +161,11 @@ describe('the repository overview', () => {
+     // no repository has a superseded pull request
+     fireEvent.click(screen.getByTestId('repos.filter.superseded'));
+     expect(screen.getByTestId('repos.filter.blocked')).toHaveAttribute('aria-pressed', 'false');
+-    expect(repos()).toEqual([]);
++    await waitFor(() => expect(repos()).toEqual([]));
++    // the figures stay those of every repository
++    expect(screen.getByTestId('repos.overview.figure.blocked')).toHaveTextContent('1');
+     fireEvent.click(screen.getByTestId('repos.filter.clear'));
+-    expect(repos()).toEqual(every);
+-    fireEvent.change(screen.getByTestId('repos.filter.search'), { target: { value: 'nothing-matches' } });
+-    expect(repos()).toEqual([]);
+-    expect(screen.getByTestId('repos.table.empty')).toBeInTheDocument();
+-    fireEvent.change(screen.getByTestId('repos.filter.search'), { target: { value: '' } });
++    await waitFor(() => expect(repos()).toEqual(every));
+     const before = state.reads;
+     act(() => frames.pulls(t.store, { org_id: t.org }));
+     await waitFor(() => expect(state.reads).toBe(before + 1));
+@@ -139,6 +176,74 @@ describe('the repository overview', () => {
+     expect(failed).toHaveTextContent('The overview could not be read: Service unavailable');
+   });
+ 
++  it('reads ten repositories in the order of the hub and leads to all of them with its tile', async () => {
++    const t = await taskWorld();
++    const many = Array.from({ length: 14 }, (_, index) =>
++      summaryRepo({
++        id: `0190f000-0000-7000-8000-0000000a1${String(index).padStart(3, '0')}`,
++        repo: `dfxswiss/r${index}`,
++        blocked: index < 12,
++        counts: { ...COUNTS, open: index },
++      }),
++    );
++    const names = many.slice(0, 10).map((row) => row.repo);
++    const state = serveSummary(t, () => summary(many, { blocked: 12, blocked_repos: names }));
++    mount(t, `/o/${t.org}/repos`);
++    const rows = () => screen.queryAllByTestId('repos.row.link').map((row) => row.textContent);
++    await waitFor(() => expect(rows()).toHaveLength(10));
++    expect(state.queries.map(String)).toEqual(['limit=10']);
++    const all = screen.getByTestId('repos.overview.show-all');
++    expect(all).toHaveTextContent('Show all 14');
++    expect(all).toHaveAttribute('href', `/o/${t.org}/repos/all`);
++    // the note names ten of the twelve blocked repositories and leads to the rest
++    expect(screen.getByTestId('repos.blocked')).toHaveTextContent('dfxswiss/r9');
++    expect(screen.getByTestId('repos.blocked')).not.toHaveTextContent('dfxswiss/r10');
++    const blocked = screen.getByTestId('repos.blocked.show-all');
++    expect(blocked).toHaveTextContent('Show all 12');
++    expect(blocked).toHaveAttribute('href', `/o/${t.org}/repos/all?show=blocked`);
++    // the order is the hub's, over all fourteen
++    const header = within(screen.getByTestId('repos.table')).getAllByRole('columnheader');
++    fireEvent.click(within(header.find((cell) => cell.dataset.column === 'open')!).getByRole('button'));
++    await waitFor(() => expect(rows()[0]).toBe('dfxswiss/r13'));
++    expect(state.queries.at(-1)!.toString()).toBe('sort=open_desc&limit=10');
++    fireEvent.click(screen.getByTestId('repos.filter.blocked'));
++    await waitFor(() => expect(screen.getByTestId('repos.overview.show-all')).toHaveTextContent('Show all 12'));
++    expect(state.queries.at(-1)!.toString()).toBe('show=blocked&sort=open_desc&limit=10');
++    expect(screen.getByTestId('repos.overview.show-all')).toHaveAttribute(
++      'href',
++      `/o/${t.org}/repos/all?show=blocked`,
++    );
++    // the search looks through all of them: it opens the list page with its text and the tile
++    const reads = state.reads;
++    fireEvent.change(screen.getByTestId('repos.filter.search'), { target: { value: ' r1 ' } });
++    expect(state.reads).toBe(reads);
++    fireEvent.submit(screen.getByRole('search'));
++    expect(screen.getByTestId('address')).toHaveTextContent(`/o/${t.org}/repos/all?show=blocked#q=r1`);
++    const found = await screen.findAllByTestId('repos.all.row');
++    expect(found.map((row) => within(row).getByRole('link').textContent)).toEqual([
++      'dfxswiss/r1',
++      'dfxswiss/r10',
++      'dfxswiss/r11',
++    ]);
++  });
++
++  it('keeps the tile of the landing page on the list page as a filter of the hub', async () => {
++    const t = await taskWorld();
++    const state = serveSummary(t, () =>
++      summary([
++        summaryRepo(),
++        summaryRepo({ id: '0190f000-0000-7000-8000-00000000a002', repo: 'dfxswiss/web', blocked: false }),
++      ]),
++    );
++    mount(t, `/o/${t.org}/repos/all?show=blocked`);
++    await waitFor(() => expect(screen.getAllByTestId('repos.all.row')).toHaveLength(1));
++    expect(state.queries.map(String)).toEqual(['show=blocked']);
++    fireEvent.change(screen.getByLabelText('Show'), { target: { value: 'superseded' } });
++    expect(await screen.findByTestId('repos.empty')).toHaveTextContent('No repository matches');
++    fireEvent.change(screen.getByLabelText('Show'), { target: { value: '' } });
++    await waitFor(() => expect(screen.getAllByTestId('repos.all.row')).toHaveLength(2));
++  });
++
+   it('says in plain words that the reader is not configured', async () => {
+     const t = await taskWorld();
+     serveSummary(t, () =>
+@@ -180,7 +285,7 @@ describe('the repository overview', () => {
+     expect(screen.queryByTestId('repos.reader.reset')).toBeNull();
+   });
+ 
+-  it('names why a read failed, a repository named only by its alias, one not read yet and the ignored ones', async () => {
++  it('names why a read failed, a repository known only by its alias, one not read yet and ignored ones', async () => {
+     const t = await taskWorld();
+     serveSummary(t, () =>
+       summary(
+@@ -251,14 +356,14 @@ describe('the repository overview', () => {
+ });
+ 
+ describe('a repository', () => {
+-  it('shows its pull requests with tasks and links, its facts, and the next page of the hub', async () => {
++  it('shows its pull requests with tasks and links, and its facts', async () => {
+     const t = await taskWorld();
+-    serveSummary(t);
++    const state = serveSummary(t);
+     const queries = servePulls(t);
+     mount(t, `/o/${t.org}/repos/DFXswiss/Backend`);
+     const rows = await screen.findAllByTestId('repos.pull');
+     expect(rows.map((row) => row.getAttribute('data-number'))).toEqual(['1', '2']);
+-    expect(queries[0]!.toString()).toBe('repo=DFXswiss%2FBackend');
++    expect(queries[0]!.toString()).toBe('repo=DFXswiss%2FBackend&limit=10&total=true');
+     expect(within(rows[0]!).getByRole('link', { name: /#1 Change 1/ })).toHaveAttribute(
+       'href',
+       'https://github.com/dfxswiss/backend/pull/1',
+@@ -269,14 +374,85 @@ describe('a repository', () => {
+     expect(tasks[1]).toHaveTextContent('no task');
+     expect(rows[0]).toHaveTextContent('ready to merge');
+     expect(rows[1]).toHaveTextContent('changes requested');
++    expect(state.queries.map(String)).toEqual(['repo=DFXswiss%2FBackend&limit=1']);
+     const facts = screen.getByTestId('repos.repo.facts');
+     expect(facts).toHaveTextContent('Issues 3');
+     expect(facts).toHaveTextContent('develop red');
+     expect(screen.getByTestId('repos.repo.github')).toHaveAttribute('href', 'https://github.com/DFXswiss/Backend');
+     expect(screen.getByTestId('repos.blocked')).toBeInTheDocument();
+-    readOn('repos.repo.rows');
++    // three are no more than ten: no link to a list page, and no further page is read
++    expect(screen.queryByTestId('repos.repo.show-all')).toBeNull();
++    expect(queries).toHaveLength(1);
++  });
++
++  it('shows ten pull requests and leads with the number of the hub and the filters to all of them', async () => {
++    const t = await taskWorld();
++    serveSummary(t);
++    const queries: string[] = [];
++    let total = 1000;
++    t.client.on(`GET /v1/orgs/${t.org}/pulls`, (_body, target) => {
++      queries.push(target.split('?')[1] ?? '');
++      const pulls = Array.from({ length: 10 }, (_, index) => pullRow(index + 1));
++      return { pulls, more: true, next: pulls[9]!.id, total };
++    });
++    mount(t, `/o/${t.org}/repos/dfxswiss/backend?class=draft&author=other&release=1`);
++    expect(await screen.findAllByTestId('repos.pull')).toHaveLength(10);
++    const all = screen.getByTestId('repos.repo.show-all');
++    expect(all).toHaveTextContent('Show all 1,000');
++    expect(all).toHaveAttribute(
++      'href',
++      `/o/${t.org}/repos/dfxswiss/backend/pulls?class=draft&author=other&release=1`,
++    );
++    // the hub counts up to 1,000: one more says that there are more, never a number that is not true
++    total = 1001;
++    act(() => frames.pulls(t.store, { org_id: t.org }));
++    await waitFor(() =>
++      expect(screen.getByTestId('repos.repo.show-all')).toHaveTextContent('Show all, more than 1,000'),
++    );
++    expect(queries).toEqual(
++      Array(2).fill('repo=dfxswiss%2Fbackend&class=draft&author=other&release=1&limit=10&total=true'),
++    );
++  });
++
++  it('filters by an author typed by name on both pages and clears it with its chip', async () => {
++    for (const page of ['', '/pulls']) {
++      const t = await taskWorld();
++      serveSummary(t);
++      const queries = servePulls(t);
++      const view = mount(t, `/o/${t.org}/repos/dfxswiss/backend${page}?task=none`);
++      await screen.findAllByTestId('repos.pull');
++      fireEvent.click(screen.getByTestId('calm.filter.more'));
++      const field = screen.getByTestId('repos.repo.author');
++      fireEvent.change(field, { target: { value: ' other ' } });
++      expect(queries.at(-1)!.get('author')).toBeNull();
++      fireEvent.submit(field);
++      await waitFor(() => expect(queries.at(-1)!.get('author')).toBe('other'));
++      const chip = screen.getAllByTestId('calm.filter.chip').find((found) => found.dataset.key === 'author')!;
++      fireEvent.click(chip);
++      await waitFor(() => expect(queries.at(-1)!.get('author')).toBeNull());
++      // the field follows the address
++      expect(screen.getByTestId('repos.repo.author')).toHaveValue('');
++      fireEvent.click(screen.getByTestId('calm.filter.reset'));
++      await waitFor(() => expect(queries.at(-1)!.get('task')).toBeNull());
++      view.unmount();
++    }
++  });
++
++  it('lists every pull request on its list page while scrolling and leads back with the filters', async () => {
++    const t = await taskWorld();
++    serveSummary(t);
++    const queries = servePulls(t);
++    mount(t, `/o/${t.org}/repos/dfxswiss/backend/pulls?class=draft`);
++    await screen.findAllByTestId('repos.pull');
++    expect(queries[0]!.toString()).toBe('repo=dfxswiss%2Fbackend&class=draft&limit=50');
++    expect(screen.getByTestId('repos.repo.all.back')).toHaveAttribute(
++      'href',
++      `/o/${t.org}/repos/dfxswiss/backend?class=draft`,
++    );
++    readOn('repos.repo.all.rows');
+     await waitFor(() => expect(screen.getAllByTestId('repos.pull')).toHaveLength(3));
+     expect(queries[1]!.get('after')).toBe('0190f000-0000-7000-8000-0000000b0002');
++    expect(queries[1]!.get('limit')).toBe('50');
+   });
+ 
+   it('sends the filters of the address and the switches for release and ignored pull requests to the hub', async () => {
+@@ -285,7 +461,9 @@ describe('a repository', () => {
+     const queries = servePulls(t);
+     mount(t, `/o/${t.org}/repos/dfxswiss/backend?class=draft&author=other&task=none`);
+     await screen.findAllByTestId('repos.pull');
+-    expect(queries[0]!.toString()).toBe('repo=dfxswiss%2Fbackend&class=draft&author=other&task=none');
++    expect(queries[0]!.toString()).toBe(
++      'repo=dfxswiss%2Fbackend&class=draft&author=other&task=none&limit=10&total=true',
++    );
+     fireEvent.click(screen.getByTestId('repos.repo.release'));
+     await waitFor(() =>
+       expect(screen.getAllByTestId('repos.pull').map((row) => row.dataset.class)).toEqual(['release']),
+@@ -351,7 +529,7 @@ describe('a repository', () => {
+     expect(facts).toHaveTextContent('Issues –');
+   });
+ 
+-  it('keeps the pull requests when a further page fails, and drops the failure of a further page a new first page replaced', async () => {
++  it('keeps the pull requests when a further page fails, and drops that failure with a new first page', async () => {
+     const t = await taskWorld();
+     serveSummary(t);
+     const held: { reject?: () => void } = {};
+@@ -365,17 +543,17 @@ describe('a repository', () => {
+       }
+       return { pulls: [pullRow(1)], more: true, next: '0190f000-0000-7000-8000-0000000b0001' };
+     });
+-    mount(t, `/o/${t.org}/repos/dfxswiss/backend`);
++    mount(t, `/o/${t.org}/repos/dfxswiss/backend/pulls`);
+     await screen.findAllByTestId('repos.pull');
+-    readOn('repos.repo.rows');
+-    expect(await screen.findByTestId('repos.repo.rows.retry')).toBeInTheDocument();
++    readOn('repos.repo.all.rows');
++    expect(await screen.findByTestId('repos.repo.all.rows.retry')).toBeInTheDocument();
+     expect(screen.getAllByTestId('repos.pull').map((row) => row.dataset.number)).toEqual(['1']);
+     expect(screen.queryByTestId('repos.error')).toBeNull();
+     // a live frame reads the first page again; a further page that fails after a newer first page arrived is dropped
+     mode = 'hold';
+     act(() => frames.pulls(t.store, { org_id: t.org }));
+-    await waitFor(() => expect(screen.queryByTestId('repos.repo.rows.retry')).toBeNull());
+-    readOn('repos.repo.rows');
++    await waitFor(() => expect(screen.queryByTestId('repos.repo.all.rows.retry')).toBeNull());
++    readOn('repos.repo.all.rows');
+     await waitFor(() => expect(held.reject).toBeDefined());
+     act(() => frames.pulls(t.store, { org_id: t.org }));
+     await act(async () => {
+@@ -386,7 +564,7 @@ describe('a repository', () => {
+       await new Promise((resolve) => setTimeout(resolve, 0));
+     });
+     expect(screen.queryByTestId('repos.error')).toBeNull();
+-    expect(screen.queryByTestId('repos.repo.rows.retry')).toBeNull();
++    expect(screen.queryByTestId('repos.repo.all.rows.retry')).toBeNull();
+     expect(screen.getAllByTestId('repos.pull').map((row) => row.dataset.number)).toEqual(['1']);
+   });
+ 
+@@ -403,9 +581,9 @@ describe('a repository', () => {
+       if (query.get('ignored') === '1') return { pulls: [pullRow(5, { ignored: true })], more: false, next: null };
+       return { pulls: [pullRow(1)], more: true, next: '0190f000-0000-7000-8000-0000000b0001' };
+     });
+-    mount(t, `/o/${t.org}/repos/dfxswiss/backend`);
++    mount(t, `/o/${t.org}/repos/dfxswiss/backend/pulls`);
+     await screen.findAllByTestId('repos.pull');
+-    readOn('repos.repo.rows');
++    readOn('repos.repo.all.rows');
+     await waitFor(() => expect(held.release).toBeDefined());
+     fireEvent.click(screen.getByTestId('repos.repo.ignored'));
+     await waitFor(() => expect(screen.getAllByTestId('repos.pull').map((row) => row.dataset.number)).toEqual(['5']));
+@@ -437,14 +615,14 @@ describe('a repository', () => {
+         next: '0190f000-0000-7000-8000-0000000b0002',
+       };
+     });
+-    mount(t, `/o/${t.org}/repos/dfxswiss/backend`);
++    mount(t, `/o/${t.org}/repos/dfxswiss/backend/pulls`);
+     await screen.findAllByTestId('repos.pull');
+     // the new filter's first page is still on its way when the reader reaches the end of the old list
+     fireEvent.click(screen.getByTestId('repos.repo.ignored'));
+     await waitFor(() => expect(held.first).toBeDefined());
+     // the old list's cursor belongs to the old filter: in either order of the answers it would mix the two lists
+     await act(async () => {
+-      readOn('repos.repo.rows');
++      readOn('repos.repo.all.rows');
+       await new Promise((resolve) => setTimeout(resolve, 0));
+     });
+     expect(further).toHaveLength(0);
+@@ -461,7 +639,7 @@ describe('a repository', () => {
+     const t = await taskWorld();
+     serveSummary(t);
+     const queries = servePulls(t);
+-    mount(t, `/o/${t.org}/repos/dfxswiss/backend`);
++    mount(t, `/o/${t.org}/repos/dfxswiss/backend/pulls`);
+     await screen.findAllByTestId('repos.pull');
+     const before = queries.length;
+     act(() => frames.pulls(t.store, { org_id: t.org }));
+@@ -469,7 +647,7 @@ describe('a repository', () => {
+     await act(async () => {
+       await new Promise((resolve) => setTimeout(resolve, 0));
+     });
+-    readOn('repos.repo.rows');
++    readOn('repos.repo.all.rows');
+     await waitFor(() => expect(screen.getAllByTestId('repos.pull')).toHaveLength(3));
+     expect(queries.at(-1)!.get('after')).toBe('0190f000-0000-7000-8000-0000000b0002');
+   });
+@@ -572,6 +750,7 @@ describe('the routes and navigation', () => {
+       '/o/:org/repos',
+       '/o/:org/repos/all',
+       '/o/:org/repos/:owner/:name',
++      '/o/:org/repos/:owner/:name/pulls',
+       '/o/:org/repos/:former',
+     ]);
+     expect(routes.every((route) => route.handle === undefined)).toBe(true);
