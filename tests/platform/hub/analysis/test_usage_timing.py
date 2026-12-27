@@ -4,8 +4,10 @@ page with the total, a later page, per task and per session. Every request, the 
 timed around the client's call, which includes the hub's whole answer.
 
 The kept figures (`agent_hub.analysis.figures`) are measured with it, each single statement within the same bound: every
-step of the job's fold, and the writes that leave their changes behind, both spread over `WRITTEN` sessions and
-concentrated on one, while requests and steps of the job run beside them."""
+step of the job's fold, and the writes that change a figure: an update of a counter or of an operation's state and
+the insert of a charge, spread over `WRITTEN` sessions, the updates of a counter also all on one session, and the
+insert of `WRITTEN` new sessions. Every kind but the first run on one session is written while requests run beside
+it. The steps of the job run alone, before and after the writes."""
 
 from __future__ import annotations
 
@@ -61,6 +63,19 @@ JOIN hub.session s ON s.id = {_ID.format(kind="session", number="(1 + mod(i, %(s
 
 _COUNT = "UPDATE hub.usage_counter SET requests = requests + 1, input_tokens = input_tokens + 5 WHERE session_id = %s"
 _SWITCH = "UPDATE hub.operation SET state = CASE state WHEN 'failed' THEN 'succeeded' ELSE 'failed' END WHERE id = %s"
+_CHARGE = """
+INSERT INTO hub.charge (id, org_id, wg_id, task_id, session_id, device_id, origin_seq, kind, at, amount_micro_usd,
+  price_version, quantity)
+SELECT overlay(overlay(md5('charge-' || id) placing '7' from 13 for 1) placing '8' from 17 for 1)::uuid, org_id, wg_id,
+  task_id, id, device_id, ('x' || left(md5(id::text), 13))::bit(52)::bigint, 'tokens', ended_at, 7, 1, '{}'
+FROM hub.session WHERE id = %s
+"""
+_START = """
+INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, depth, state, created_at, ended_at)
+SELECT overlay(overlay(md5('new-' || id) placing '7' from 13 for 1) placing '8' from 17 for 1)::uuid, task_id, org_id,
+  wg_id, owner_id, device_id, 0, 'stopped', created_at, ended_at
+FROM hub.session WHERE id = %s
+"""
 
 
 def _ms(call: Callable[[], Any]) -> float:
@@ -171,17 +186,20 @@ def _beside_writers(reads: Reads, database: HubDatabase, slowest: dict[str, floa
         _Writer(database, [(_COUNT, session) for session in sessions]),
         _Writer(database, [(_SWITCH, operation) for operation in operations]),
         _Writer(database, [(_COUNT, sessions[1])] * WRITTEN),
+        _Writer(database, [(_CHARGE, session) for session in sessions]),
+        _Writer(database, [(_START, session) for session in sessions]),
     ]
     for writer in writers:
         writer.start()
     ask(", beside writers")
     for writer in writers:
         writer.join(120)
-    assert [writer.written for writer in writers] == [WRITTEN] * 3
+    assert [writer.written for writer in writers] == [WRITTEN] * len(writers)
     slowest["a write beside the others"] = max(writer.slowest for writer in writers)
     ask(", changes of many sessions waiting")
     with reads.hub.pool.connection() as connection:
         slowest["a step of the job over many sessions"] = max(_steps(connection))
     total = reads.ok("usage", since=format_time(reads.ago(days=92)))["total"]
     assert total["requests"] == 3 * SESSIONS + 3 * WRITTEN
+    assert total["sessions"] == SESSIONS + WRITTEN
     assert total["operations"] == OPERATIONS

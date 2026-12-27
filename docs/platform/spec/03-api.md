@@ -4054,6 +4054,7 @@ row a reader does not see.
     Since ADR-1191 V51 it also includes the waiting audit rows of `PUT /v1/orgs/{org}/pull-overview` (its `org.pull_overview` and its write log's `request.write` and `request.refused`).
     Since the ADR-063 amendment of 2026-12-25 it also includes those of the write log for the pieces of a checkpoint and of an attachment (`readwait.PIECE_ROUTES`).
     Since ADR-1191 V23 and V66 it also includes those of the write log for a work start and for a placed test run's report and cancel (`readwait.WORK_START_ROUTES`).
+    It also includes those of the write log for a device's asks for the answer of a log query (`readwait.LOKI_ROUTE`).
     Since ADR-2813 it also includes those of `PUT /v1/orgs/{org}/unique-name` (its `org.unique_name` and the same two of its write log).
     `readwait.ROUTES` names every write route whose rows wait there.
     `waiting` is counted up to 10,000 (`readwait.STATUS_LIMIT`) and `more` is true when more wait, so the statement reads at most 10,001 waiting rows however many wait; `oldest_at` is the `at` of the oldest of them: a read's time, or for a repeat row the end of its window.

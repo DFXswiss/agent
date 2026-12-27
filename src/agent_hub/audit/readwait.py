@@ -105,6 +105,11 @@ So do the write log's first rows of the central admission of a VM start and of a
 their own (their records are `hub.work_start` and `hub.run_placement` with their history). Only the row waits here: a
 work start the hub judges still takes the lock for its judgement (`agent_hub.capacity.starts`, "Lock order").
 
+So do the write log's first rows of a device's asks for the answer of a log query (ADR-1191; `LOKI_ROUTE`:
+`POST /v1/device/loki/query`, the check widened in migration
+`20261227042815_audit_wait_loki`). Only the asks wait here: the admission of a query and its outcome write their
+own rows `loki.read` as before.
+
 `status` is what `GET /v1/orgs/{org}/audit/verify` tells of these rows (`agent_hub.audit.verification`): how many wait
 and since when.
 """
@@ -199,6 +204,9 @@ WORK_START_ROUTES = (
 )
 """The central admission of a VM start and the report and cancel of a placed test run, whose write log rows wait here
 (ADR-1191 V23 and V66; migration `20261226103900_audit_wait_work_start`)."""
+LOKI_ROUTE = ("POST", "/v1/device/loki/query")
+"""The route of a log query, whose write log rows - a device's asks for the answer - wait here (ADR-1191,
+`agent_hub.loki.routes`, migration `20261227042815_audit_wait_loki`)."""
 ROUTES = (
     ROUTE,
     HEAD_READ_ROUTE,
@@ -212,6 +220,7 @@ ROUTES = (
     *PIECE_ROUTES,
     *MEASURING_ROUTES,
     *WORK_START_ROUTES,
+    LOKI_ROUTE,
 )
 """Exactly the write routes whose write log rows wait here, method and route template each (their own rows: `ORDERED`
 and `TARGETED`; the routes of a placed CI check write none)."""

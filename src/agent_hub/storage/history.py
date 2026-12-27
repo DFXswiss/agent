@@ -1160,9 +1160,9 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "audit_count": (
             "3c",
-            "the number of audit rows per workgroup, organization, ten minutes and UTC day, action and result with"
-            " their seq range, counted by the job audit.counts; every row is in hub.audit"
-            " (20261226113000_audit_counts)",
+            "the number of audit rows per workgroup, organization, action and result in ten minutes, an hour, a UTC"
+            " day and seven days with their seq range, counted by the job audit.counts; every row is in hub.audit"
+            " (20261226113000_audit_counts, 20261227042009_count_weeks)",
         ),
         "audit_prefix_count": (
             "3c",
@@ -1187,9 +1187,9 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "operation_count": (
             "3c",
-            "the folded number of operations per workgroup, UTC hour and day, type, state and error code, summed from"
-            " operation_count_delta by the job analysis.operation_counts and removed at 0; every operation is in"
-            " hub.operation (20261226160742_operation_counts)",
+            "the folded number of operations per workgroup, UTC hour, day and seven days, type, state and error code,"
+            " from operation_count_delta by the job analysis.operation_counts and removed at 0; every operation is in"
+            " hub.operation (20261226160742_operation_counts, 20261227042009_count_weeks)",
         ),
         "operation_count_delta": (
             "3c",
@@ -1397,7 +1397,7 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         "audit_count_cursor": (
             "cursor",
             "one row, the last audit row the job audit.counts took into audit_count, seeded by its migration and moved"
-            " by its steps (V54, 20261226113000_audit_counts); not exported, so a restored hub counts its audit again",
+            " by its steps (V54, 20261226113000_audit_counts); not exported, a restore counts its audit again",
         ),
         "topic_move_scan": (
             "cursor",

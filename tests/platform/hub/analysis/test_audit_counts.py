@@ -30,8 +30,8 @@ _ACTIONS = ("operation.failed", "operation.accepted", "hook.denied", "read.devic
 _CURSOR = "SELECT seq FROM hub.audit_count_cursor"
 _DERIVED = (
     "SELECT a.wg_id, a.org_id, w.minutes,"
-    " date_bin(make_interval(mins => w.minutes), a.at, timestamptz '2000-01-01 00:00:00+00'),"
-    " a.action, a.result, count(*) FROM hub.audit a CROSS JOIN (VALUES (10), (1440)) w (minutes)"
+    " date_bin(make_interval(mins => w.minutes), a.at, timestamptz '1970-01-01 00:00:00+00'),"
+    " a.action, a.result, count(*) FROM hub.audit a CROSS JOIN (VALUES (10), (60), (1440), (10080)) w (minutes)"
     f" WHERE a.wg_id IS NOT NULL AND a.org_id IS NOT NULL AND {HIDDEN}"
     " GROUP BY 1, 2, 3, 4, 5, 6 ORDER BY 1, 2, 3, 4, 5, 6"
 )
@@ -60,6 +60,8 @@ def _by_prefix(reads: Reads) -> list[tuple[Any, ...]]:
     """The counts per prefix as the counts per action give them."""
     found: Counter[tuple[Any, ...]] = Counter()
     for wg, org, minutes, start, action, _, rows in _rows(reads, _KEPT):
+        if minutes not in (10, 1440):
+            continue
         parts = action.split(".")
         for prefix in ("", *(".".join(parts[: n + 1]) + "." for n in range(len(parts)))):
             found[(wg, org, prefix, minutes, start)] += rows
@@ -71,12 +73,12 @@ def _day(reads: Reads) -> datetime:
 
 
 def _scene(reads: Reads, rows: int = 160) -> list[int]:
-    """Rows over eight days in no order of time, at whole ten minutes and days as well, some of them hidden from every
+    """Rows over 24 days in no order of time, at whole ten minutes and days as well, some of them hidden from every
     list, of another workgroup or of none, or naming the workgroup with another organization or none."""
     chosen = random.Random(54)
     made = []
     for index in range(rows):
-        at = _day(reads) - timedelta(days=8) + timedelta(minutes=10 * chosen.randrange(8 * 144))
+        at = _day(reads) - timedelta(days=24) + timedelta(minutes=10 * chosen.randrange(24 * 144))
         if index % 5:
             at += timedelta(seconds=chosen.random() * 600)
         action, result = chosen.choice(_ACTIONS), chosen.choice(("ok", "failed"))
@@ -93,7 +95,8 @@ def _scene(reads: Reads, rows: int = 160) -> list[int]:
 def _periods(reads: Reads) -> list[tuple[datetime, datetime]]:
     chosen, day = random.Random(1), _day(reads)
     periods = [
-        (day - timedelta(days=8), day),  # whole days
+        (day - timedelta(days=24), day),  # seven days and days
+        (day - timedelta(days=8), day),
         (day - timedelta(days=3, hours=5), day - timedelta(days=1, hours=-7)),  # whole ten minutes
         (day - timedelta(days=2), day - timedelta(days=2, minutes=-10)),  # ten minutes
         (
@@ -108,8 +111,8 @@ def _periods(reads: Reads) -> list[tuple[datetime, datetime]]:
         (_LAST - timedelta(minutes=4), _LAST),
     ]
     for _ in range(15):
-        since = day - timedelta(days=chosen.random() * 8)
-        periods.append((since, since + timedelta(hours=chosen.choice((0.1, 1.1, 5, 30, 60, 150)))))
+        since = day - timedelta(days=chosen.random() * 24)
+        periods.append((since, since + timedelta(hours=chosen.choice((0.1, 1.1, 5, 30, 60, 150, 400)))))
     return periods
 
 
@@ -234,15 +237,17 @@ def test_the_removal_of_audit_rows_leaves_the_counts_equal(reads: Reads, migrate
 
 
 def test_the_migration_counts_the_rows_already_stored(reads: Reads, migrated_db: HubDatabase) -> None:
-    """The back-fill of the migration over an audit with rows gives the counts and the cursor of the folds."""
+    """The back-fill of both migrations over an audit with rows gives the counts and the cursor of the folds."""
     _scene(reads)
     counts.run_fold(reads.hub.app.state.hub)
     every = "SELECT * FROM hub.audit_count ORDER BY 1, 2, 3, 4, 5, 6"
     prefixes = "SELECT * FROM hub.audit_prefix_count ORDER BY 1, 2, 3, 4, 5"
     kept, prefixed, cursor = _rows(reads, every), _rows(reads, prefixes), _rows(reads, _CURSOR)
-    text = default_directory().joinpath("20261226113000_audit_counts.sql").read_text(encoding="utf-8")
-    fills = [part.split(";", 1)[0] for part in text.split("\nINSERT INTO ")[1:]]
-    assert len(fills) == 3
+    fills = []
+    for name in ("20261226113000_audit_counts", "20261227042009_count_weeks"):
+        text = default_directory().joinpath(f"{name}.sql").read_text(encoding="utf-8")
+        fills += [part.split(";", 1)[0] for part in text.split("\nINSERT INTO ")[1:] if part.startswith("hub.audit")]
+    assert len(fills) == 4
     with migrated_db.admin() as admin:
         admin.execute("TRUNCATE hub.audit_count, hub.audit_prefix_count, hub.audit_count_cursor")
         for fill in fills:

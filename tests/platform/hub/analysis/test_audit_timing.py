@@ -2,7 +2,7 @@
 500,000 audit rows of one workgroup with over 400 actions over the longest period of 92 days: a page, a page of a period
 far back, of an action that does not occur or only at the far end, of a group of 282 actions, of a task and a session,
 and the counts of the whole period. Every request is timed around the client's call, which includes the hub's whole
-answer."""
+answer. The counts of the whole period also touch few pages, so they stay fast with empty caches."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ import pytest
 from agent_hub.audit import counts
 from agent_hub.audit.query import encode_before
 from agent_hub.crypto.encoding import format_time
-from tests.platform.hub.analysis.support import Reads
+from tests.platform.hub.analysis.support import Reads, pages_read
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.orgs.support import World
@@ -25,6 +25,9 @@ OF_TASK = 50
 """Every `OF_TASK`th row is of the one task and session: 10,000 rows."""
 CALLS = 20
 BOUND_MS = 100.0
+PAGES = 200
+"""At most this many pages of the counts' index for 92 days: with empty caches each is a read of the disk (ADR-1191).
+The counts of each day alone were 500."""
 _SEED = """
 INSERT INTO hub.audit (seq, at, actor_kind, action, result, org_id, wg_id, task_id, session_id, detail, prev_hash, hash)
 SELECT h.seq + i, date_trunc('milliseconds', %(now)s - (%(rows)s - i) * %(step)s - interval '1 minute'), 'device',
@@ -64,6 +67,11 @@ def test_every_audit_request_stays_within_100_ms_at_volume(
         actions = admin.execute("SELECT count(DISTINCT action) FROM hub.audit_count").fetchone()
     assert actions is not None
     assert actions[0] > 400
+    with reads.hub.pool.connection() as connection:
+        period = (reads.scene.org, reads.wg, reads.ago(days=92), reads.now())
+        touched = pages_read(connection, lambda at: counts.grouped(at, *period, action=None, limit=201))
+    print(f"\ncounts of 92 days: {touched} pages")
+    assert touched <= PAGES
     since = format_time(reads.ago(days=92))
     far = {"since": since, "until": format_time(reads.ago(days=60))}
     calls: dict[str, dict[str, str]] = {
