@@ -64,5 +64,15 @@
       "commit_sha": "2222222222222222222222222222222222222222"
     },
     "status": "succeeded"
+  },
+  {
+    "type": "person.request",
+    "params": {
+      "person": "019a0000-0000-7000-8000-000000000004",
+      "title": "Approve github_delivery_redelivery in prd",
+      "text": "What: approve `github_delivery_redelivery` in prd.\nWhy only you: CONTRIBUTING.md reserves every `prd` value to the release owner.\nCommand: `release approve --switch github_delivery_redelivery`",
+      "reason": "reserved_approval"
+    },
+    "status": "succeeded"
   }
 ]

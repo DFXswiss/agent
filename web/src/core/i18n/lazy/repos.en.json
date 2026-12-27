@@ -41,6 +41,7 @@
   "repo.search": "Search a pull request",
   "repo.release": "Release pull requests",
   "repo.show-ignored": "Show ignored",
+  "repo.loading": "Reading the pull requests…",
   "repo.empty": "No pull request matches.",
   "filter.class": "Class",
   "filter.author": "Author",

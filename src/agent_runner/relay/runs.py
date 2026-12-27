@@ -16,10 +16,15 @@ grants of the sessions (`grants`, `loop`) and never touches them:
 - **The limits** (`Meter`, checked by `server.Relay` before a request is forwarded): only the models the run asked for -
   in the request and in every tool that names one -, no routing field that lets a provider choose another, at most
   `PARALLEL` requests at once, and none once the limit is used up. The limit is judged before a request: the requests
-  under way when it is reached are finished, so a run can pass it by what these use. An answer whose usage cannot be
-  read uses up the rest of the limit.
-- **The usage** (`Runs.flush`): what the answers used becomes the outbox item `run_usage`, one per model and access, in
-  the same transaction as the count of the grant. What was used in the last seconds before the daemon stops is lost.
+  under way when it is reached are finished, so a run can pass it by what these use. A request that was sent and whose
+  usage is not known - no answer, one that broke off or cannot be read, a successful one that never names its output
+  tokens - uses up the rest of the limit (`Call.unread`); the route that only counts tokens (`COUNT_ROUTE`) does not.
+- **The withdrawal** (`Runs.withdrawn`): a run the hub no longer lists, or lists with another access order, loses what
+  the last pass resolved for it before anything of the new pass can fail; `server.Relay` looks at the book again after
+  a request's body and right before it is sent.
+- **The usage** (`Runs.flush`): every request that was sent becomes part of the outbox item `run_usage`, one per model
+  and access, with what its answer said it used, in the same transaction as the count of the grant. What was used in
+  the last seconds before the daemon stops is lost.
 """
 
 from __future__ import annotations
@@ -59,6 +64,10 @@ NOT_LISTED = "model_not_listed"
 USED_UP = "token_limit_reached"
 BUSY = "too_many_requests"
 BODY = "request_body"
+COUNT_ROUTE = "/v1/messages/count_tokens"
+"""The wire's route that only counts the tokens of a request."""
+ERROR = 400
+"""The first status of an error answer."""
 
 COUNTS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "thinking_tokens")
 METERED = {
@@ -247,13 +256,67 @@ def model_in(body: bytes) -> str | None:
     return model
 
 
-def used_of(meter: guest_gateway.UsageMeter, at: str) -> Used:
-    """What one answer used, from the guest gateway's own reading of it."""
-    counts = dict.fromkeys(COUNTS, 0)
-    for name, counter in METERED.items():
-        counts[counter] = meter.tokens.get(name, 0)
-    counts["thinking_tokens"] = meter.thinking
-    return Used(1, counts, meter.cost or 0.0, at)
+@dataclass
+class Reading(guest_gateway.UsageMeter):
+    """The guest gateway's own reading of an answer, which also knows whether the answer said what it used."""
+
+    said: bool = False
+    """The answer named its output tokens: a JSON answer in its `usage`, a stream in the `usage` of a `message_delta`
+    (its `message_start` names only what is known before the answer)."""
+
+    def _message(self, message: object) -> None:
+        super()._message(message)
+        if not self.streaming:
+            self._judge(message)
+
+    def _usage_event(self, event: object) -> None:
+        super()._usage_event(event)
+        if isinstance(event, dict) and event.get("type") == "message_delta":
+            self._judge(event)
+
+    def _judge(self, holder: object) -> None:
+        usage = holder.get("usage") if isinstance(holder, dict) else None
+        value = usage.get("output_tokens") if isinstance(usage, dict) else None
+        if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+            self.said = True
+
+
+@dataclass
+class Call:
+    """One request of a run on its way through the relay (`server.Relay`): what it is counted with at its end, however
+    it ends."""
+
+    access: Access
+    """The access it is sent on; the last look before it is sent names it (`server.Relay._forward_run`)."""
+    free: bool = False
+    """The route counts tokens and uses none (`COUNT_ROUTE`): its answer names no usage, and none is missing."""
+    sent: bool = False
+    """The whole request went to the provider: from here on it may have used tokens, whatever comes back."""
+    status: int | None = None
+    """The status of the provider's answer; None while there is none."""
+    reading: Reading | None = None
+
+    def used(self, at: str) -> Used | None:
+        """What the request used as far as its answer said; None: it never went to the provider."""
+        if not self.sent:
+            return None
+        counts = dict.fromkeys(COUNTS, 0)
+        if self.reading is None:
+            return Used(1, counts, 0.0, at)
+        for name, counter in METERED.items():
+            counts[counter] = self.reading.tokens.get(name, 0)
+        counts["thinking_tokens"] = self.reading.thinking
+        return Used(1, counts, self.reading.cost or 0.0, at)
+
+    @property
+    def unread(self) -> bool:
+        """What the request used is not known: no answer came, a part of it could not be read, or a successful one never
+        said it. An error answer uses nothing."""
+        if not self.sent or self.free:
+            return False
+        if self.status is None or self.reading is None:
+            return True
+        return self.status < ERROR and (self.reading.unread or not self.reading.said)
 
 
 @dataclass(frozen=True, repr=False)
@@ -327,6 +390,14 @@ class Held:
     ended: bool
 
 
+def _access_of(run: Listed) -> tuple[Any, ...]:
+    """What the credential of a run follows from: its session's family and owner, and the access its order names. The
+    order's number, its wait and its cause change no credential."""
+    session, order = run.session, run.session.access or {}
+    named = tuple(order.get(name) for name in ("kind", "source", "subscription_id"))
+    return (session.family, session.owner_id, session.org_id, *named)
+
+
 Resolve = Callable[[books.Listed, str], Awaitable[books.Served]]
 Entries = tuple[dict[bytes, tuple[str, str]], dict[str, books.Served]]
 """What the relay's book takes: the grants by their digest, and what is served by its key."""
@@ -347,6 +418,22 @@ class Runs:
     meters: dict[str, Meter] = field(default_factory=dict)
     unposted: dict[str, Issued] = field(default_factory=dict)
     """The grants the hub has not answered yet, by attempt: posted again with the same ID."""
+    known: dict[str, Listed] = field(default_factory=dict)
+    """The runs as the last whole pass read them, by attempt: what its entries were resolved for (`withdrawn`)."""
+
+    def withdrawn(self, desired: Mapping[str, Any], entries: Entries) -> Entries:
+        """`entries`, the last pass's, without what `desired` takes away (module docstring): a run it no longer lists,
+        or lists with another key, is gone with its grant, and one whose access is another keeps its grant and is
+        served nothing until its new access is resolved. In memory, so nothing here can fail or wait."""
+        now, digests, served = listed(desired), dict(entries[0]), dict(entries[1])
+        for digest, (_grant_id, key) in entries[0].items():
+            placement = key.removeprefix(KEY)
+            run, before = now.get(placement), self.known.get(placement)
+            if run is None or before is None or run.run_key != before.run_key:
+                del digests[digest], served[key]
+            elif _access_of(run) != _access_of(before):
+                served[key] = replace(served[key], injection=None, secret=None, upstream=None, refusal=books.NO_ACCESS)
+        return digests, served
 
     async def run_pass(self, desired: Mapping[str, Any], resolve: Resolve, now: datetime) -> Entries:
         """End, issue and post the grants of the runs the hub lists, and what the book serves of them."""
@@ -370,6 +457,7 @@ class Runs:
             found[1][KEY + placement] = replace(served, seq=None, run=meter, run_access=access)
         live = {placement for placement, grant in held.items() if not grant.ended}
         self.meters = {key: meter for key, meter in self.meters.items() if key in live or not meter.idle}
+        self.known = runs
         return found
 
     async def _settle(self, runs: Mapping[str, Listed], now: datetime) -> dict[str, Held]:

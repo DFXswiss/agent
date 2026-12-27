@@ -111,6 +111,15 @@ VALUES = [
         ["2026-12-23T11:45:00.123456Z", "2026-12-23T11:46:00.000000Z"],
     ),
     ("timestamptz[]", [], []),
+    # the sample times of a packed row of steps, null where a step has none (20261226203500_subscription_course)
+    (
+        "timestamptz[]",
+        [datetime(2026, 12, 26, 20, 35, tzinfo=UTC), None],
+        ["2026-12-26T20:35:00.000000Z", None],
+    ),
+    # whether those samples read their token file (the same)
+    ("bool[]", [True, None, False], [True, None, False]),
+    ("bool[]", [], []),
     # the figures of a subscription's newest sample, null where it gives none (20261224221700_subscription_newest)
     ("float8[]", [42.5, None, 100.0], [42.5, None, 100.0]),
     ("float8[]", [], []),

@@ -52,7 +52,7 @@ from __future__ import annotations
 import time
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -91,6 +91,8 @@ _SERVED_AT: float | None = None
 ATTEMPT_LEASE = timedelta(seconds=90)
 """How long a target has between two reports of an attempt before the hub counts it `lost`: three of the target's
 report intervals (`agent_runner.runplace.target.REPORT_SECONDS`, 30 s)."""
+NO_LEASE = datetime.min.replace(tzinfo=UTC)
+"""A time before the end of every lease (`lease_floor`)."""
 LIVE = ("placed", "accepted", "running")
 ENDED = ("ended", "refused", "lost", "cancelled")
 OUTCOMES = frozenset({"passed", "failed", "error", "timed_out", "cancelled"})
@@ -147,8 +149,14 @@ def lapsed(expires_at: datetime, now: datetime) -> bool:
     """The lease ran out at `now` - and the hub has served without a gap for at least one whole lease, so a hub that was
     away (restarted or only unreachable) judges no target before it could report again (`SERVING_SINCE`). Called only
     while serving a request of placed runs, which it records (`served`)."""
-    since = served(now)
-    return expires_at <= now and now >= since + ATTEMPT_LEASE
+    return expires_at <= lease_floor(now)
+
+
+def lease_floor(now: datetime) -> datetime:
+    """The time after which a lease has to end to count as held at `now`: `now` itself, and before every lease while the
+    hub has not served one whole lease without a gap yet (`lapsed`). A statement that reads many attempts compares
+    their `expires_at` with it (`agent_hub.central.runs`)."""
+    return now if now >= served(now) + ATTEMPT_LEASE else NO_LEASE
 
 
 def new_id() -> UUID:
@@ -233,9 +241,10 @@ def check_operation(
     (nothing about another session's operation is told). Its cores are bound for good to the first ticket that named
     it: a ticket of the same operation with other cores, or of another session, is `409 id_conflict`. The hub cannot
     read the operation's parameters (they are sealed for the task, rule E-62), so the cores the first ticket names are
-    the size every later ticket must repeat. The model access of the first ticket that named one is bound to it the same
-    way (ADR-2970, `agent_hub.runplace.relay.bind`): another `ask` is `409 id_conflict` as well. Two statements over
-    primary and partial indexes."""
+    the size every later ticket must repeat. The model access is bound the same way (ADR-2970,
+    `agent_hub.runplace.relay.bind`): `ask` is what the request names, and it must be the bound one; once another ticket
+    named the operation, that also holds for none, so no later ticket brings model access to a run that asked for none
+    (`check_bound`). Two statements over primary and partial indexes."""
     row = connection.execute(
         "SELECT o.session_id, o.task_id, o.device_id, o.type, o.state, a.models, a.max_tokens FROM hub.operation o"
         " LEFT JOIN hub.run_relay_ask a ON a.operation_id = o.id WHERE o.id = %s",
@@ -265,18 +274,15 @@ def check_bound(
     ask: Ask | None,
 ) -> None:
     """`409 id_conflict` when another ticket than `key` bound the operation to other cores, another session or another
-    model access than `ask` (`check_operation`). A new ticket is checked again right before its row is written, once no
-    other request can write the operation's first ticket (`agent_hub.capacity.starts.opened`). One statement over the
-    index of the tickets' operations."""
+    model access than `ask`, none included (`check_operation`). A new ticket is checked again right before its row is
+    written, once no other request can write the operation's first ticket (`agent_hub.capacity.starts.opened`). One
+    statement over the index of the tickets' operations."""
     other = connection.execute(
         f"SELECT w.cpus, w.session_id, {ASK_SQL} FROM hub.work_start w WHERE w.operation_id = %s"
         " AND NOT (w.session_id = %s AND w.ticket = %s AND w.caller = %s AND w.kind = %s) ORDER BY w.seq LIMIT 1",
         (operation_id, *key),
     ).fetchone()
-    if other is None:
-        return
-    bound = ask_of(other[2])
-    if other[0] != cpus or other[1] != session_id or (bound is not None and bound != ask):
+    if other is not None and (other[0] != cpus or other[1] != session_id or ask_of(other[2]) != ask):
         raise HubError("id_conflict")
 
 

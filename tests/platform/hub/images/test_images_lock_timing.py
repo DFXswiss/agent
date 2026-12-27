@@ -15,7 +15,7 @@ The call is `PUT /v1/platform/devices/{device}/pause` of a platform operator on 
 the estate's workgroup, so the pass never ranks it), closing and opening the device by turns: each appends its audit
 row (`device.pause`, `device.resume`) in the request's transaction under the audit lock (`append_audit`). It is timed
 at the hub (`Timer`, around the app's whole ASGI stack, ADR-1191 section 2), `CALLS` times, after `WARM` calls without
-a pass. Asserted: every call below `BOUND`, every pass placed its first build (a later one waits for the next pass when
+a pass. Asserted: every call below `BOUND`, every pass placed its first build (the second waits for a later pass when
 the call holds the lock just then), and every statement below 100 ms (the statement budget,
 `tests/platform/hub/statement_budget.py`, which fails the test on any slower one, also the call's wait for the lock).
 Printed: every call's time and, per pass, its span under the lock from the moment the call waits to the commit of the
@@ -29,6 +29,8 @@ from __future__ import annotations
 
 import threading
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import Any
@@ -36,6 +38,7 @@ from typing import Any
 import psycopg
 import pytest
 
+from agent_hub.db.pool import transaction
 from agent_hub.http import limits, timing
 from agent_hub.images import jobs, store
 from agent_hub.scheduler import occupancy
@@ -78,15 +81,14 @@ class Held:
 class Holding:
     """The hooks of the pass: once it took the placement's lock for its first build (`occupancy.try_lock`), the first
     notes the backend and the pass's statements so far, signals the scene and waits until the scene saw the call wait
-    behind it; the second notes the end of that build's transaction, when the step of the next one begins
-    (`store.place_pass`)."""
+    behind it; the second notes the end of that build's transaction right after its commit, before the pass borrows a
+    connection for the next build (`jobs.transaction`)."""
 
     def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
         self.current: Held | None = None
         self.real = occupancy.try_lock
-        self.real_step = store.place_pass
         monkeypatch.setattr(occupancy, "try_lock", self.hooked)
-        monkeypatch.setattr(store, "place_pass", self.step)
+        monkeypatch.setattr(jobs, "transaction", self.transaction)
 
     def hooked(self, connection: Any) -> bool:
         taken = self.real(connection)
@@ -102,7 +104,10 @@ class Holding:
         held.resumed = time.perf_counter()
         return taken
 
-    def step(self, connection: Any, **values: Any) -> int | None:
+    @contextmanager
+    def transaction(self, pool: Any) -> Iterator[Any]:
+        with transaction(pool) as connection:
+            yield connection
         held = self.current
         if held is not None and held.pid and not held.committed:
             owner = timing.CURRENT.get()
@@ -110,7 +115,6 @@ class Holding:
             held.committed = time.perf_counter()
             held.statements = owner.statements - held.statements_at
             held.seconds = owner.statement_seconds - held.seconds_at
-        return self.real_step(connection, **values)
 
 
 def _pass(bench: Bench, held: Held) -> None:

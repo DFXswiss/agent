@@ -609,18 +609,24 @@ def test_a_first_poll_overtaken_by_the_binding_of_its_model_access_goes_on(
 
 @pytest.mark.parametrize("lock_held", [True, False])
 @pytest.mark.parametrize("ticket", [1, 2])
-@pytest.mark.parametrize("other", [None, OTHER_ASK], ids=["none", "limit"])
+@pytest.mark.parametrize("asks", [(ASK, None), (ASK, OTHER_ASK), (None, ASK)], ids=["none", "limit", "added"])
 def test_a_first_poll_overtaken_by_the_binding_of_another_model_access_is_refused(
-    scene: Moves, monkeypatch: pytest.MonkeyPatch, other: dict[str, Any] | None, ticket: int, lock_held: bool
+    scene: Moves,
+    monkeypatch: pytest.MonkeyPatch,
+    asks: tuple[dict[str, Any] | None, dict[str, Any] | None],
+    ticket: int,
+    lock_held: bool,
 ) -> None:
-    first = asking(scene)
+    """The first ticket binds its operation, also to no model access at all: no ticket after it brings another one."""
+    first = asking(scene, asks[0])
     found = Start(scene, "run", first.session, ticket)
-    found.operation, found.model = first.operation, other
+    found.operation, found.model = first.operation, asks[1]
     with held(scene) if lock_held else nullcontext():
         overtaken(scene, monkeypatch, first)
         assert found.post().status_code == 409
+        assert found.post().status_code == 409  # and again, now that the first ticket is there from the start
     assert tickets(scene) == [(f"{1:016x}", 1)]
-    assert [row[3] for row in bound(scene)] == [ASK["max_tokens"]]
+    assert [row[3] for row in bound(scene)] == ([] if asks[0] is None else [ASK["max_tokens"]])
 
 
 def test_a_ticket_closed_meanwhile_is_left_to_its_next_poll(scene: Moves) -> None:

@@ -836,9 +836,10 @@ def _dispatch_run(  # noqa: PLR0911, PLR0912 - closed, duplicate, placed, waitin
     operation another ticket carries answers that one's attempt with `duplicate` (`_carried`), and every other open
     ticket is judged by `_admit_run`. Nothing of this grants the caller a VM outside a placement.
 
-    A run that asks for model access (ADR-2970) is judged against the access of its session with its first ticket
-    (`first_access`) and bound to the operation; from then on every poll must name the same models and limit (`same`,
-    `409 id_conflict`), so neither a later ticket nor a changed poll widens it."""
+    A run that asks for model access (ADR-2970) is judged against the access of its session with the operation's first
+    ticket (`first_access`) and bound to the operation; from then on every poll must name the same models and limit
+    (`same`, `409 id_conflict`), so neither a later ticket nor a changed poll widens it. A first ticket without model
+    access binds as well: no later one adds it (`runplace.check_bound`)."""
     assert req.operation_id is not None
     runplace.served(now)  # a request of placed runs reached the hub: no lease lapses within one lease of a gap
     runplace.check_operation(

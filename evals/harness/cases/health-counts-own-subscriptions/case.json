@@ -1,6 +1,6 @@
 {
   "id": "health-counts-own-subscriptions",
-  "title": "The health route counts only the organization's own subscriptions",
+  "title": "Health route of waiting subscriptions: count only the organization's own subscriptions",
   "role": "main",
   "kind": "bug_fix",
   "source": {
