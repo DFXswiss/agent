@@ -373,6 +373,9 @@ class FakeHelper:
             return self.world.first_look
         if list(argv) == unsaved.outside_argv():
             return self.world.outside
+        if "sha256sum" in argv:
+            self.world.left_asked.append([part for part in argv if part.startswith("/workspace/")])
+            return self.world.left
         assert list(argv[:3]) == ["sudo", "-n", jobs.HELPER]
         command, args = argv[3], list(argv[4:])
         self.world.shell_calls.append((vm.id, command))
@@ -722,6 +725,10 @@ class World:
     fails, so every stopped VM counts as holding unsaved work and stays."""
     first_look: ShellResult = field(default_factory=lambda: ShellResult(0, b"", False))
     """What the look for running jobs and `.git` directories answers (`unsaved.first_argv`)."""
+    left: ShellResult = field(default_factory=lambda: ShellResult(0, b"", False))
+    """What the listing of mirrored files the pack left out answers (`unsaved.left_argv`)."""
+    left_asked: list[list[str]] = field(default_factory=list)
+    """The paths of each such listing."""
     checkpointed: bool = True
     """`Deps.checkpointed`: the newest checkpoint of the asked sessions is complete."""
     checkpoint_asked: list[list[str]] = field(default_factory=list)

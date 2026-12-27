@@ -111,7 +111,7 @@ def unlimited(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.mark.timing
-def test_the_reviews_of_a_head_under_load(
+def test_every_read_of_the_reviews_of_a_head_stays_within_the_bound(
     ops: Ops,  # noqa: F811
     core_org: CoreOrg,  # noqa: F811
     monkeypatch: pytest.MonkeyPatch,
@@ -179,7 +179,7 @@ def test_the_statements_of_the_reads_are_served_by_their_indexes(
 
 
 @pytest.mark.timing
-def test_the_state_of_a_core_pull_request_under_load(
+def test_every_read_of_the_state_of_a_core_pull_request_stays_within_the_bound(
     ops: Ops,  # noqa: F811
     core_org: CoreOrg,  # noqa: F811
     monkeypatch: pytest.MonkeyPatch,

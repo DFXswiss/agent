@@ -223,7 +223,7 @@ A third exception ([ADR-1316](../adr/1316-hub-work-runs-only-on-the-hub.md) D-2)
 | Operation formal checks on plaintext parameters (repo allow-list, branch rules, paths, sizes, secret patterns) | ✔ only for `loki.query`, again (ADR-775, `agent_hub.loki.params`) | ✔ | – | – |
 | Operation rights (actor is writer, type allowed, limits such as subagent depth/count) | ✔ | ✔ (pre-check) | – | – |
 | Duplicate detection | ✔ on opaque dedupe tag (authoritative, cross-device) | computes tag | – | – |
-| Execution of GitHub operations with the user's token | – | ✔ (host, REST only) | – | – |
+| Execution of GitHub operations with the user's token | – | ✔ (host, REST and Git over HTTPS) | – | – |
 | Start of subagent sessions | decides (limits) | ✔ starts | ✔ creates sandbox | – |
 | Encryption / decryption | – | ✔ | – | ✔ |
 
