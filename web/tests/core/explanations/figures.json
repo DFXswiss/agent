@@ -65,6 +65,7 @@
     "consumption.decision.waits.subscription": "state",
     "consumption.equivalent.egress-scope": "state",
     "consumption.equivalent.unpriced": "state",
+    "consumption.jobs.value": "state",
     "consumption.machines.cut": "state",
     "consumption.machines.evicted": "state",
     "consumption.runtime.machines-unknown": "error",

@@ -129,7 +129,7 @@ def test_task_usage(tool: Tool, hub: HubFake, account: User) -> None:
     assert (found["summary"]["test_runs"], shown["invalid"]) == (1, 2)
     assert (found["jobs"], found["jobs_note"]) == ([], None)
     # a job stored before work VMs stopped being logged (ADR-3022), with the note that no later one is listed
-    stored = {"workvm_id": "wvm-0a1b2c3d", "job_id": "j-000000000001", "kind": "exec", "command": "npm"}
+    stored: dict[str, Any] = {"workvm_id": "wvm-0a1b2c3d", "job_id": "j-000000000001", "kind": "exec", "command": "npm"}
     stored |= {"state": "exited", "exit_code": 0, "started_at": at(90), "ended_at": at(80), "duration_ms": 10_000}
     device_event(hub, account, device, "workvm.run", {**stored, "output_bytes": 0}, **place)
     device_event(hub, account, device, "workvm.run", {"job_id": "x"}, **place)
