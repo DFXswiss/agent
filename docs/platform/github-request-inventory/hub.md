@@ -346,7 +346,8 @@ Notes:
     A row whose build of its head waits for the merge without a hold counts busy (#2598), so a retarget is read within a minute; it adds no request beyond the 360 an hour.
 16. The builds outside the core list (#2558): the reader's pass builds the facts of at most `outside_merge.PER_PASS` 1 pull request outside the core list, and at most `outside_merge.HOUR_MAX` 30 in any hour of the hub process.
     Only a row whose last read of H-97 names it open, no draft, green and mergeable, with a clean Review 1 and Review 2 record of its head, is built, again only once the row changed or its build is older than `hubfacts.MAX_AGE_S` 600 s.
-    A row never built goes first, then the oldest build; a build held for good (its head asked already, `held:release_base`, `held:person`, and since #2687 `held:stage`) is built again only once the row changed, and a row out of scope spends no build (#2598).
+    A row never built goes first, then the oldest build; a build held for good (`held:release_base`, `held:person`, since #2687 `held:stage`, and since #3178 `held:asked`), or one whose merge request waits, runs or merged, is built again only once the row changed, and a row out of scope spends no build (#2598).
+    Since #3178 a head whose request ended without the merge is built again for its age until nothing is open any more, within the same 30 builds an hour.
     Each build is the requests of H-14 to H-56 of one build of a core pull request, mostly conditional, so they add at most 30 builds an hour to B.
     Amended on 2026-12-26 (#3032): these builds share `hubfacts.SETTLED` with those of note 7, so a rebuild of a head that did not move sends none of its counted reads of commits and comparisons.
     `tests/platform/hub/contexts/test_merge_outside_hub.py` holds the hour's bound.

@@ -79,7 +79,7 @@ hub/contexts: device records and occupancy,2026-12-26T20:32:51Z,161.152,4,pass,
 
 hub/contexts: hub bookings and outcomes,2026-12-25T04:19:35Z,109.909,4,pass,
 
-hub/contexts: merge obligations,2026-12-27T03:19:49Z,319.610,2,pass,
+hub/contexts: merge obligations,2026-12-27T05:19:04Z,367.046,2,pass,
 
 hub/contexts: pull request links and people,2026-12-26T11:57:58Z,387.933,2,pass,
 
@@ -107,7 +107,7 @@ hub/devices,2026-12-27T05:53:35Z,336.373,8,fail,2027-01-10T00:00:00Z
 
 hub/early stop,2026-12-27T08:17:55Z,259.836,4,pass,
 
-hub/evaluation and glance,2026-12-27T06:14:57Z,93.021,4,fail,2027-01-10T00:00:00Z
+hub/evaluation and glance,2026-12-27T08:54:09Z,98.286,2,pass,
 
 hub/failover,2026-12-27T08:14:35Z,129.487,2,pass,
 
