@@ -11,8 +11,8 @@ over RFB on the VM's loopback only:
 
 The runner reaches the helper over the slot's `limactl shell` like `workvm-browser`, and treats every answer as
 untrusted (bounded output, closed answer). The password is never logged and never written outside the VM's
-`/run`. A login container on the central executor's host has a helper with the same three commands (`login/image/vnc.sh`),
-reached with `docker exec` (`login.container.login_screen`).
+`/run`. A login container on the central executor's host has a helper with the same three commands
+(`login/image/vnc.sh`), reached with `docker exec` (`login.container.login_screen`).
 """
 
 from __future__ import annotations

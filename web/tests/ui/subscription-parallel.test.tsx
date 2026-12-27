@@ -159,8 +159,10 @@ describe('adding one subscription on a parallel device', () => {
     expect(await screen.findByTestId('browser.takeover.ended')).toHaveTextContent(
       'Connection ended: the login no longer needs the screen.',
     );
-    expect(screen.queryByTestId('claude.verify')).toBeNull();
+    // the two requests are read apart from each other
+    await waitFor(() => expect(screen.queryByTestId('claude.verify')).toBeNull());
     expect(screen.queryByTestId('browser.takeover.start')).toBeNull();
+    expect(screen.getByTestId('browser.takeover.ended')).toBeVisible();
     noPassword();
   });
 
