@@ -123,6 +123,7 @@
       "candidates": [
         {
           "source": "shared",
+          "provider": "openai",
           "subscription_id": "01930060-0000-7000-8000-000000000060",
           "eligible": true,
           "reason": null,
@@ -134,6 +135,7 @@
         },
         {
           "source": "shared",
+          "provider": null,
           "eligible": true,
           "reason": null,
           "free_percent": null,
