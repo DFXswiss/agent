@@ -607,8 +607,8 @@ const KEPT: Readonly<Record<string, { readonly modules: readonly string[]; reado
   Subscription: {
     modules: ['src/ui/settings/sections/model-quotas/index.tsx'],
     reason:
-      'the pool of operator subscriptions the active organization may draw on, for every member; the overview ' +
-      '`/subscriptions` lists the token files only for a holder of the role `operator`, as the subscriptions they ' +
+      'the pool of operator subscriptions the active organization may draw on, for every member; the list ' +
+      '`/subscriptions/all` holds the token files only for a holder of the role `operator`, as the subscriptions they ' +
       "keep across their organizations (the pool's subscription records it shows every member, ADR-703; token files " +
       'have no record ID)',
   },
@@ -633,17 +633,29 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
   '/subscriptions': [
     // "AI subscriptions" in the head of the card "Model availability" of the start page (the prototype's Home)
     'src/ui/screens/home/ModelAvailability.tsx',
-    'src/ui/settings/sections/model-quotas/index.tsx',
     'src/ui/screens/subscriptions/SubscriptionUsageScreen.tsx',
     // the way back of the list of the organizations' subscriptions that wait for an admin
     'src/ui/screens/subscriptions/OrgSubscriptionsScreen.tsx',
     // a notification that names no subscription
     'src/ui/screens/notifications/useOpen.ts',
-    // why a session runs on its subscription: the line names the chosen one and counts the others, whose list is
-    // "My subscriptions" (ADR-818 section 8)
-    'src/ui/screens/session/SessionAccess.tsx',
     // the account menu of the header (the DFX Work design's shell): "AI subscriptions"
     'src/ui/shell/AccountMenu.tsx',
+  ],
+  // the one list of the single subscriptions (ADR-796 section 13). The links of the overview and of a notification
+  // with a subscription build their query inside the address, which this check does not read
+  '/subscriptions/all': [
+    // "Needs a decision": the user's own subscriptions that need them
+    'src/ui/screens/home/HomeScreen.tsx',
+    // why a session runs on its subscription: the line names the chosen one and counts the others, whose list this is
+    // (ADR-818 section 8)
+    'src/ui/screens/session/SessionAccess.tsx',
+    // "Model access and quotas" of an organization: the subscriptions with what is left
+    'src/ui/settings/sections/model-quotas/index.tsx',
+    // the way back of the refusals and limits of one subscription
+    'src/ui/screens/subscriptions/SubscriptionLimitsScreen.tsx',
+    // the login of a row, on the list itself (`loginPath`)
+    'src/ui/screens/subscriptions/SubscriptionsAllScreen.tsx',
+    'src/ui/subscriptions/ProviderList.tsx',
   ],
   '/subscriptions/usage': [
     'src/ui/screens/subscriptions/SubscriptionsScreen.tsx',

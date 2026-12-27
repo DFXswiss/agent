@@ -1,6 +1,7 @@
 // What the overview `/subscriptions` reads: the hub's figures alone (`useSummary`) and the hub's number of the
-// subscriptions of the organizations that wait for the reader as their admin. Neither the list of the subscriptions (`GET /v1/me/subscriptions`) nor any
-// record is read or opened: those belong to the list, `/subscriptions/all` (`useSubscriptionsRead`).
+// subscriptions of the organizations that wait for the reader as their admin. Neither the list of the subscriptions
+// (`GET /v1/me/subscriptions`) nor any record is read or opened: those belong to the list, `/subscriptions/all`
+// (`useSubscriptionsRead`).
 //
 // One exception: for the holder of the role `operator` with a granted organization the hub matches a token file to the
 // record of its name by the keys of the sealed names (`summaryTarget`). Without them such a file would count twice, so

@@ -14,9 +14,11 @@
 //   and provider, the orders of "Sort by" that follow a figure (`orders`), the preview of the next 7 days with its
 //   milestones and per line the subscriptions that do not recover without an action (`held`), and the course of the
 //   range (`history`);
-// - once for both variants the keys of the subscriptions that ask the user to act (`owner_requests`, `Summary.asking`):
-//   the figure "Action needed" and the list "Waiting for your login or check" show exactly the ones of them the page
-//   lists (`waiting` of `overview-view.ts`);
+// - once for both variants the keys of the subscriptions that ask the user to act (`owner_requests`, `Summary.asking`)
+//   and their number (`Summary.requests`): the overview's "Action needed" is that number as the hub counts it, and the
+//   list `/subscriptions/all?waiting=1` shows exactly the rows of these keys (`waiting` of `overview-view.ts`);
+// - how many subscriptions a variant and each total holds, how many of them ask and how many a headline leaves out per
+//   reason (SUB-OVERVIEW-COUNTS), null from an older hub: the browser counts none in their place;
 // - the token files of the holder of the platform role `operator` (KOR-50) come with their entry of `GET
 //   /v1/orgs/{org}/quotas` (`operatorSubscription`); a record the hub matched to a file of its name carries the file's
 //   reading in the summary.
