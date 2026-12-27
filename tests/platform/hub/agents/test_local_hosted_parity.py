@@ -92,7 +92,7 @@ TOOL_GAPS: dict[tuple[str, ...], str] = {
 (passkey remove, agents confirm and revoke, credentials rotate, vault confirm, decide, send and vm, mailbox write) run
 in a session since G1 was closed behind the switch: their hub route decides, as for a local agent. `recovery new` draws
 a new code each run and shows it on the agent's terminal, so the person's confirmation of one exact request cannot
-bind it and the person would never see the code; `vnc` takes over a screen with the user's own identity (ADR-106).
+bind it and the person would never see the code; `vnc` opens the viewer on the person's computer (ADR-106).
 The organization's KAS login never reaches a session (ADR-418 as amended on 2026-12-23, the owner's order): `credentials
 show-kas` and `delete-kas` read or remove it, `reveal-kas` shows its password to the person only and `move-kas` opens
 the person's own KAS record with the person's own key; the hub refuses its routes to an agent paired to a session
@@ -137,8 +137,8 @@ LOCAL_OPTION_CLASSES: dict[tuple[str, ...], dict[str, str]] = {
 """Each option of `relay.LOCAL_OPTIONS`: `local` (this computer's `gh` login or a key file of this computer; the
 platform action itself, connecting with a token on stdin, stays with both) or an open gap. `org catch-up --trust` runs
 in a session since G1 was closed behind the switch: the hub decides the trust entry with the person's confirmation for
-both sides (`agent_hub.orgs.routes.post_log`). The subscription options stay: the tool itself refuses them to every
-agent without the user's own identity (`vnc.human_only`), no hub route decides them."""
+both sides (`agent_hub.orgs.routes.post_log`). The subscription options stay: `--vnc` opens the viewer on the
+person's computer, and the tool refuses `--click` and `--from-kas` to every agent without the user's own identity."""
 
 PATH_OPTION_REASON = "a path of this computer; the platform actions with a file reach both sides (ADR-1750 gap G2)"
 

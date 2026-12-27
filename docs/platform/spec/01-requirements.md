@@ -1471,9 +1471,10 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
   - Where: [ADR-101](../adr/101-agent-vault.md), built as stage S1 of [ADR-904](../adr/904-hosted-session-with-the-owners-full-capabilities.md)
 - ID: E-39
   - Ref: [E-39](../KONZEPT.md#e-39)
-  - Rule (short): A check for humans (picture puzzle, Cloudflare, captcha) is never circumvented and does not just end the work: the platform pauses and opens the owner a remote control of the sandbox (live picture with click and input relay, like VNC) on agent.dfx.swiss; only the human's own identity may click, never an agent.
+  - Rule (short): A check for humans (picture puzzle, Cloudflare, captcha) is never circumvented and does not just end the work: the platform pauses and opens the owner a remote control of the sandbox (live picture with click and input relay, like VNC) on agent.dfx.swiss; a check for humans is answered by the person.
+    Changed on 2026-12-27: the person's paired agent opens the screen for its user completely, connected (ADR-106 §3b).
   - Status: teils
-  - Where: KOR-73 (subscription logins: live picture with clicks); [ADR-106](../adr/106-vnc-when-a-human-is-needed.md) (a real VNC connection to login and browser sandboxes for the owner's own identity, opened by the agent tool); remote control on agent.dfx.swiss to follow
+  - Where: KOR-73 (subscription logins: live picture with clicks); [ADR-106](../adr/106-vnc-when-a-human-is-needed.md) (a real VNC connection to login and browser sandboxes for the owner, opened by the owner's agent); remote control on agent.dfx.swiss to follow
 - ID: E-40
   - Ref: [E-40](../KONZEPT.md#e-40)
   - Rule (short): A signed-in browser stays signed in and unlocked across reloads, closed and reopened tabs and browser restarts until the user signs out; the sign-in renews itself while the browser is used; selectable, on by default.

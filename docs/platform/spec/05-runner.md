@@ -4716,8 +4716,7 @@ Hermetic tests only (login-CLI double
 
 Root `{kind: "login"|"session"|"mac", id}`, slot `id`, no follow-ups (`vnc/requests.py`).
 With the kind `session` it may name the `browser_id` the person saw (the web always does): another open browser of the session is then `failed no_screen`.
-A request of the owner's agent is
-`failed forbidden` (`runner.vnc refused reason=agent`); no screen of the owner under the target (a login's offered
+The owner and an active agent of the owner get the same answer (ADR-106 §3b; the log line `runner.vnc offered` says `by=person` or `by=agent`); no screen of the owner under the target (a login's offered
 check, the open platform browser of a session whose task owner the requester is, or the assigned dedicated Mac of such
 a session, 17-dedicated-mac.md §3) is `failed no_screen`.
 Otherwise:
