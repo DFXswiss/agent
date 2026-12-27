@@ -13,5 +13,6 @@ No new route, no new audit action, no new error code.
 - The next attempt of a chosen child starts from its entry of the device state, which names its program, so its parent's device may take it once it announced `subagent.beside` (ADR-2928) and runs that program.
 - The bound of the announcement: with `child.program` a fully configured central executor announces 62 tokens, within the 64 the hub keeps (`agent_hub.device.features.MAX_FEATURES`).
   A hub still on 60 cuts `vnc` and `wait.self_pull` of such an executor: it offers no screen of a login there and sends it every hint.
+- One raise file, `runner_raises/PR-3388.json` in `agent_runner` and the same bytes in `agent_hub`, kind `rule` (ADR-1299, amendment of 2026-12-22); `MINIMUM` stays as it is (ADR-1932).
 - `GET /v1/device/state`, `sessions[].program`: the same schema, moved to `api/objects.json#/$defs/session_program`.
 - Fixtures: `api/device-operations.response/valid/subagent-program.json`, `invalid/child-program-without-decision.json`.
