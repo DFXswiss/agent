@@ -353,7 +353,7 @@ The review does not change files.
   A required merge queue would also block a person's direct merge into `develop`.
   `platform-pr-check` and `platform-static` still name the event `merge_group`; each first step accepts only a branch `gh-readonly-queue/develop/...`, compared with case, and the canceller leaves those branches alone, but GitHub sends no such event while no ruleset requires a queue.
 - **Merge** needs every check of the head green - none failed, cancelled or missing - and a Review 2 without any defect.
-  The exception is a pull request into `develop` of this repository, which Review 2 no longer holds: [ADR-1153, amendment of 2026-12-24](docs/platform/adr/1153-a-merge-never-waives-review-2-or-its-fixes.md#amendment-2026-12-24-merges-into-develop-of-dfxswissagent) states what such a merge needs and what follows it.
+  The exception is a pull request into `develop` of this repository, which does not wait for Review 2, but which a merge blocker any review recorded at the head holds: [ADR-1153, amendment of 2026-12-24](docs/platform/adr/1153-a-merge-never-waives-review-2-or-its-fixes.md#amendment-2026-12-24-merges-into-develop-of-dfxswissagent) states what such a merge needs and what follows it.
   A heavy suite that did not run is no missing check: it runs only by hand.
   A release needs no heavy run on its head either, but the one into `main` needs fresh results of the heavy tests ([ADR-2559](docs/platform/adr/2559-releases-need-fresh-results-of-the-heavy-tests.md); section "Heavy test suites (manual start only)").
   `github.merge` and auto-merge enforce the light checks on exactly the merged head, whatever the workgroup's merge criteria say ([ADR-1153](docs/platform/adr/1153-a-merge-never-waives-review-2-or-its-fixes.md) decision 10).
@@ -418,9 +418,10 @@ The review does not change files.
   While the hub's switch `hub_self_merge` is on, a pull request into `develop` that a task of an admin of the organization created is taken out of draft and merged by the hub at once when its conditions hold at its head, and nobody asks it to.
   Every other pull request waits `not_admin`: a person merges it, or an admin's merge order covers it.
   The class of the next rule then holds no merge back and stays information; while the switch is off, the next rules hold as written.
-  Into `develop` of this repository the hub then asks for Review 1 and the green checks only, and Review 2 follows the merge (the exception of **Merge** above).
+  Into `develop` of this repository the hub then asks for Review 1 and the green checks only, and Review 2 may follow the merge (the exception of **Merge** above).
   The hub does so also while a session of the task still works, and for a later head of the pull request as well.
-  The session runs Review 2 of the same head all the same and repairs its findings in one follow-up pull request.
+  A merge blocker any review has recorded at the head holds every merge of the hub (ADR-1153, amendment of 2026-12-27).
+  The session runs Review 2 of the same head all the same and repairs what it finds after the merge in one follow-up pull request.
   A finished pull request that must stay open is set to `off`; a draft alone holds nothing once both reviews are recorded, also while a session still works on it.
 - **Auto-merge only for changes that alter nothing in production** ([ADR-1276](docs/platform/adr/1276-auto-merge-only-for-changes-that-alter-nothing-in-production.md)): auto-merge is only for tests, for features behind a switch that is off in production, and for bug fixes.
   Bug fixes and features behind a feature switch are merged directly as well, not only pull requests of tests ([correction of ADR-1276](docs/platform/adr/1276-auto-merge-only-for-changes-that-alter-nothing-in-production.md#correction-of-2026-12-16-bug-fixes-and-switched-features-merge-too)).
@@ -559,6 +560,8 @@ This rule ([KONZEPT E-87](docs/platform/KONZEPT.md#e-87), [ADR-1191](docs/platfo
 - The rule for the measured response times is in [`images/harness/topics/tests.md`](https://github.com/DFXswiss/agent/blob/develop/images/harness/topics/tests.md); this repository adds only these commands and one exception, for the values measured in production:
   - The list is [`docs/platform/measurements/response-times.csv`](docs/platform/measurements/response-times.csv); after adding or removing a route, `python3 scripts/response_times.py --routes` adds or removes its row.
     [Its notes](docs/platform/measurements/response-times.md) name the rows whose time or value is less exact than the others.
+  - A log of the hub fed into `python3 scripts/response_times.py` decides an endpoint by its slowest request, never by its newest one alone, and a log with a request over 100 ms never takes an ignore back.
+    `request-counts.csv` beside the list keeps the requests of the last fed log of more than one and how many were over 100 ms (a single request writes no count); the notes name the command and the window of 24 hours a feed needs.
   - `python scripts/response_times_touched.py --list` names the endpoints a change touches; `platform-pr-check` runs it without `--list` as the check.
   - `python scripts/measure_response_time.py "<endpoint>"` measures one endpoint with a PostgreSQL of its own (`apt-get install -y postgresql`) and prints the line that `python3 scripts/response_times.py` enters.
     An endpoint that no test gets a successful answer from has one line in [`tests/platform/hub/calls/lines.py`](tests/platform/hub/calls/lines.py) with its role, path values, query and body, and no test of its own.
@@ -663,7 +666,7 @@ A person runs the test, with `make platform-volume` or this workflow, before a m
 
 ## Heavy test suites (manual start only)
 
-Only light checks run automatically ([ADR-902](docs/platform/adr/902-no-ci-before-review-1.md), the CI start rule above): `platform-static` and `platform-pr-check`, on a pull request only once a Review 1 comment names its current head (a draft also needs the label `ci`), on a push to develop, staging or main,
+Only light checks run automatically ([ADR-902](docs/platform/adr/902-no-ci-before-review-1.md), the CI start rule above): `platform-static` and `platform-pr-check`, on a pull request only once a Review 1 comment names its current head (a draft also needs the label `ci`, except where the review records decide), on a push to develop, staging or main,
 whose run of the head's commit is the bot-opened release pull request's ([ADR-957](docs/platform/adr/957-fewer-ci-runs-per-head.md)).
 `platform-pr-check` and `platform-static` also name the event of the merge queue of `develop` ([ADR-1458](docs/platform/adr/1458-a-merge-queue-checks-every-merge-into-develop.md), [ADR-1921](docs/platform/adr/1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md)), which is not applied (the correction of ADR-1921), so no such run starts.
 Both light jobs, `check` and `static`, are required before every merge the platform makes into `develop`, as the release gate requires them before the merge into `main` ([ADR-1921](docs/platform/adr/1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md)); no ruleset of `develop` requires them, so GitHub does not block a person's merge by hand on them.

@@ -601,6 +601,25 @@ def test_a_rotation_of_more_records_uploads_them_in_parts(account: Account, monk
     assert all(account.hub.records[rid]["header"]["epoch"] == 2 for rid in ids)
 
 
+@pytest.mark.parametrize("room", [0, -1], ids=["exactly_the_bound", "one_character_more"])
+def test_a_rotation_with_much_ciphertext_uploads_it_in_parts(
+    account: Account, monkeypatch: pytest.MonkeyPatch, room: int
+) -> None:
+    """Few records whose ciphertext together passes `PART_BYTES` go in parts as well: the hub takes no more of it in one
+    request. Exactly the bound still goes in one."""
+    ids = [account.own(f"{n}@example.com") for n in range(3)]
+    args = SimpleNamespace(org=account.org, domain="example.com", dry_run=False, job=None, back=False)
+    orgsubs.transfer(account, args, None)  # type: ignore[arg-type]
+    total = sum(len(account.hub.records[rid]["ct"]) for rid in ids)  # as long again under the next key
+    monkeypatch.setattr(orgsubs, "PART_BYTES", total + room)
+    account.hub.calls.clear()
+    assert _rotate(account) == {"org_id": account.org, "epoch": 2, "records": 3}
+    assert [len(part) for _rotation, part in account.hub.parts] == ([2, 1] if room else [])
+    rotated = [path for method, path in account.hub.calls if method == "POST" and path.endswith("/credentials/rotate")]
+    assert len(rotated) == (0 if room else 1)
+    assert all(account.hub.records[rid]["header"]["epoch"] == 2 for rid in ids)
+
+
 def test_a_part_keeps_to_the_size_of_a_request() -> None:
     records = [{"ct": "x" * size} for size in (10, 10, 25, 5, 40, 1)]
     before, orgsubs.PART_BYTES = orgsubs.PART_BYTES, 30

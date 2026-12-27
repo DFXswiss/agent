@@ -19,20 +19,35 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+from agent_hub.db.kept import Read
 from agent_hub.device.state import OMIT, Section, StateRequest
 from agent_hub.models import dfx
 
 API = 5
 
 
+def _platform(request: StateRequest) -> bool:
+    """The device's kind from the request's one read of its row (`StateRequest.device`, as `dfx.platform_device`)."""
+    found = request.device()
+    return found is not None and found.kind == dfx.PLATFORM
+
+
+def lists(request: StateRequest) -> tuple[Read, ...]:
+    """The read of `dfx_key_held`, for the devices that have the field."""
+    return () if _platform(request) else (dfx.held_read(request.device_id),)
+
+
 def provide(request: StateRequest) -> Mapping[str, Any]:
     connection, device, now = request.connection, request.device_id, request.now
     elected = dfx.issuer(connection, now, request.config.device_online_seconds)
     keys = dfx.issuer_state(connection, now, request.config.dfx_key_headroom_usd) if elected == device else OMIT
-    # the device's kind from the request's one read of its row (`StateRequest.device`, as `dfx.platform_device`)
-    found = request.device()
-    held = OMIT if found is not None and found.kind == dfx.PLATFORM else dfx.held(connection, device)
+    held = OMIT if _platform(request) else dfx.held(connection, device)
     return {"model_fallback": {"api": API}, "dfx_keys": keys, "dfx_key_held": held}
 
 
-SECTION = Section(("model_fallback", "dfx_keys", "dfx_key_held"), provide)
+def ahead(request: StateRequest) -> tuple[Read, ...]:
+    """The read of the elected issuer."""
+    return (dfx.issuer_read(request.now, request.config.device_online_seconds),)
+
+
+SECTION = Section(("model_fallback", "dfx_keys", "dfx_key_held"), provide, lists, ahead)

@@ -54,6 +54,8 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.crypto.ids import uuid7
+from agent_hub.db import kept
+from agent_hub.db.kept import Read
 from agent_hub.device.features import SUBAGENT_RETRY, announced
 from agent_hub.errors import HubError
 from agent_hub.outbox.base import ItemContext
@@ -214,16 +216,21 @@ LISTING_WAITS_SQL = _LISTING_COLUMNS + WAITS_SQL + _LISTING_FROM
 """`LISTING_SQL` with `WAITS_SQL` as its eleventh column, while `child_anywhere` is on."""
 
 
+def listing_read(device_id: UUID, now: datetime) -> Read:
+    """The read of `listing`."""
+    return Read(
+        LISTING_WAITS_SQL if load.child_anywhere() else LISTING_SQL,
+        {"instruct": INSTRUCT, "max": LIST_MAX, "since": now - RECENT, "until": UNTIL, "device": device_id},
+    )
+
+
 def listing(connection: Connection, device_id: UUID, now: datetime) -> list[dict[str, Any]]:
     """`remote_children` of the device (module docstring, `LISTING_SQL`), oldest first. Only while the hub switch
     `child_anywhere` is on does the statement read the reason of a first child that waits since its registration
     (`LISTING_WAITS_SQL`); off, it is `LISTING_SQL`, and such a child left from a time the switch was on is listed
     without `reason` until the sweep ends it (`agent_hub.scheduler.reschedule`)."""
     anywhere = load.child_anywhere()
-    rows = connection.execute(
-        LISTING_WAITS_SQL if anywhere else LISTING_SQL,
-        {"instruct": INSTRUCT, "max": LIST_MAX, "since": now - RECENT, "until": UNTIL, "device": device_id},
-    ).fetchall()
+    rows = kept.rows(connection, listing_read(device_id, now))
     retries = bool(rows) and announced(connection, device_id, SUBAGENT_RETRY)
     found = []
     for row in rows:
