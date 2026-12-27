@@ -6,7 +6,7 @@
 // list of its links, `/o/:org/t/:task/links` (ADR-455 section 4, calm pages C4), and those of its waiting instructions,
 // `/o/:org/t/:task/queue` (ADR-083 section 3), its operations, `/o/:org/t/:task/operations`, its sessions,
 // `/o/:org/t/:task/sessions`, and its costs per session and per person, `/o/:org/t/:task/charges` and
-// `/o/:org/t/:task/charges/people`, belong to every hub.
+// `/o/:org/t/:task/charges/people`, and its history, `/o/:org/t/:task/history`, belong to every hub.
 import type { RouteObject } from 'react-router-dom';
 import { TODOS_ROUTE, WORK_ROUTE } from '../../../core/work/features';
 import { lazyScreen } from '../../lazy/screen';
@@ -19,6 +19,7 @@ const OperationsScreen = lazyScreen(() => import('./OperationsScreen'), 'Operati
 const SessionsScreen = lazyScreen(() => import('./SessionsScreen'), 'SessionsScreen');
 const ChargesScreen = lazyScreen(() => import('./ChargesScreen'), 'ChargesScreen');
 const ChargesPeopleScreen = lazyScreen(() => import('./ChargesScreen'), 'ChargesPeopleScreen');
+const HistoryScreen = lazyScreen(() => import('./HistoryScreen'), 'HistoryScreen');
 const ChildrenScreen = lazyScreen(() => import('./work/ChildrenScreen'), 'ChildrenScreen');
 const WatchersScreen = lazyScreen(() => import('./work/WatchersScreen'), 'WatchersScreen');
 const WorkLogsScreen = lazyScreen(() => import('./work/WorkLogsScreen'), 'WorkLogsScreen');
@@ -34,6 +35,7 @@ export const routes: RouteObject[] = [
   { path: '/o/:org/t/:task/sessions', element: <SessionsScreen /> },
   { path: '/o/:org/t/:task/charges', element: <ChargesScreen /> },
   { path: '/o/:org/t/:task/charges/people', element: <ChargesPeopleScreen /> },
+  { path: '/o/:org/t/:task/history', element: <HistoryScreen /> },
   { path: '/o/:org/t/:task/children', element: <ChildrenScreen />, handle: WORK_ROUTE },
   // the full lists of the watchers and of the work logs of a task (WM-17, calm pages C4), routes of the feature
   { path: '/o/:org/t/:task/watchers', element: <WatchersScreen />, handle: WORK_ROUTE },

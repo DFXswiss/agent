@@ -16,6 +16,7 @@ export const COVERS = [
   'route:/o/:org/t/:task/operations',
   'route:/o/:org/t/:task/sessions',
   'tab:history',
+  'route:/o/:org/t/:task/history',
   'list:task.history',
   'tab:sessions',
   'list:task.sessions',
@@ -105,21 +106,30 @@ test('route:/o/:org/t/:task/sessions', async ({ volume }, info) => {
   });
 });
 
-// the history of the task (ADR-455 §1): its own audit actions and its task.meta / task.fields events, oldest first
+// the history of the task (ADR-455 §1): its own audit actions and its task.meta / task.fields events, the ten newest
 test('tab:history', async ({ volume }, info) => {
   await openView(volume, info, {
     id: 'tab:history',
     path: tab(orgPath(volume.data, `/t/${volume.data.big_task}`), 'history'),
     ready: (page) => page.getByTestId('task.history.entry').first(),
     primary: (page) => page.getByTestId('task.tabs.history'),
+  });
+});
+
+// every entry of the history: the list page behind "Show all" of the ten of the tab
+test('route:/o/:org/t/:task/history', async ({ volume }, info) => {
+  await openView(volume, info, {
+    id: 'route:/o/:org/t/:task/history',
+    path: orgPath(volume.data, `/t/${volume.data.big_task}/history`),
+    ready: (page) => page.getByTestId('task.history.page.rows').getByTestId('task.history.entry').first(),
+    primary: (page) => page.getByTestId('task.history.page.back'),
     also: ['list:task.history'],
   });
 });
 
-// the history reads downwards, the newest change last: with more than a window of entries it still opens at its head, on
-// a desktop in its frame (review of pull request 2819). The data set gives the task few changes, so the answer of the
-// hub's audit is made here
-test('tab:history opens at its head', async ({ volume }) => {
+// with more than a window of entries the full list opens at its head, the newest change. The data set gives the task few
+// changes, so the answer of the hub's audit is made here
+test('route:/o/:org/t/:task/history opens at its head', async ({ volume }) => {
   const { org, wg, big_task: task } = volume.data;
   const rows = Array.from({ length: 180 }, (_, index) => ({
     seq: 1000 - index,
@@ -140,10 +150,10 @@ test('tab:history opens at its head', async ({ volume }) => {
   }));
   const audit = (url: URL) => url.pathname === `/v1/orgs/${org}/audit`;
   await volume.page.route(audit, (route) => route.fulfill({ json: { rows, next_before: null, actors: {} } }));
-  await volume.open(tab(orgPath(volume.data, `/t/${task}`), 'history'));
+  await volume.open(orgPath(volume.data, `/t/${task}/history`));
   await opensAtItsHead(
-    volume.page.getByTestId('task.history.list'),
-    volume.page.getByTestId('task.history').getByRole('heading').first(),
+    volume.page.getByTestId('task.history.page.rows'),
+    volume.page.getByTestId('task.history.page.title'),
   );
   await volume.page.unroute(audit);
 });

@@ -16,6 +16,7 @@ import { expect, type Locator, type Page } from '@playwright/test';
 import { test } from '../fixtures/test.ts';
 import { TASK_PATH } from '../helpers/director.ts';
 import { layoutProblems } from '../helpers/layout-checks.ts';
+import { navigateInApp } from '../helpers/navigate.ts';
 import { closeMoreFilters, freshUser, openMoreFilters } from '../helpers/tasks.ts';
 import { openPage } from '../helpers/nav.ts';
 
@@ -202,14 +203,17 @@ test('defines fields, labels and links, shows the history and the table of the l
   await expect(page.getByTestId('task.links.item')).toHaveAttribute('data-side', 'blocked-by');
   await expect(page.getByTestId('task.links.item')).toHaveAttribute('data-task', logs);
 
-  // the history of "Rotate the keys": captured, the fields, the label and the link, oldest first, by the person
+  // the history of "Rotate the keys": captured, the fields, the label and the link, newest first, by the person: the
+  // tab shows the ten newest entries, the full list every one
   await page.getByTestId('task.tabs.history').click();
-  const history = page.getByTestId('task.history.entry');
-  await expect(history.first()).toHaveAttribute('data-field', 'captured');
+  await expect(page.getByTestId('task.history.entry').first()).toBeVisible();
+  await navigateInApp(page, `${new URL(page.url()).pathname}/history`);
+  const history = page.getByTestId('task.history.page.rows').getByTestId('task.history.entry');
+  await expect(history.last()).toHaveAttribute('data-field', 'captured');
   await expect(page.getByTestId('task.history.what').filter({ hasText: 'ID: – → SEC-001' })).toHaveCount(1);
   await expect(page.getByTestId('task.history.what').filter({ hasText: 'Labels: – → Backend' })).toHaveCount(1);
   await expect(page.locator('[data-testid="task.history.entry"][data-field="linked"]')).toHaveCount(1);
-  await expect(history.first().getByTestId('task.history.who')).toHaveText('Ada Lovelace');
+  await expect(history.last().getByTestId('task.history.who')).toHaveText('Ada Lovelace');
   await fits(page);
 
   // the dashboard filters by label
@@ -605,6 +609,8 @@ test('edits custom cells, filters a range and a date, groups by label and person
   await expect(field(page, 'Phase').getByTestId('task.custom.hint')).toHaveText('archived option');
   // the history: the status, the link added and removed, the label
   await page.getByTestId('task.tabs.history').click();
+  await expect(page.getByTestId('task.history.entry').first()).toBeVisible();
+  await navigateInApp(page, `${new URL(page.url()).pathname}/history`);
   const what = page.getByTestId('task.history.what');
   await expect(what.filter({ hasText: 'Ticket status: To do → Begun' })).toHaveCount(1);
   await expect(what.filter({ hasText: 'Added the link: is blocked by' })).toHaveCount(1);

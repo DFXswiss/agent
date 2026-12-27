@@ -234,6 +234,9 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 - Route: `/o/:org/t/:task/charges/people`
   - Screen: the full list of the charges of the task per person (§5.2c, ADR-796)
   - Right: task:read
+- Route: `/o/:org/t/:task/history`
+  - Screen: the full list of the history of the task (§5.2d, ADR-796)
+  - Right: task:read
 - Route: `/o/:org/s/:session`
   - Layout (DFX Work design, §12.3a): the whole content column; the head with the task's title, below it the session's name ("Main session", "Subagent 1.2 · started by subagent 1") and on its right the session's state ring and the row menu of the head with "Make this session an orchestrator";
     then the cards "Sessions", "Overview" (the facts as tiles: state, where it runs - the device, quiet below it its VM and whether the hub reaches the device -, the model's name with its ID quiet below it, tokens, cost, and the work VM time of the session with the task's quiet below it - the session's runtime while the task had no work VM), "Subscriptions" beside "Work VM",
@@ -3105,12 +3108,14 @@ The hub names the number of neither, so the links name none.
 
 ### 5.2d History (`/o/:org/t/:task?tab=history`, tab History, ADR-455 §1)
 
-Who changed which field of the task when, old → new, oldest first (`ui/task-tabs/history/`, `core/tasks/history.ts`).
-The tab is the design's card "History" with a capped card table (its first ten entries, the others on its list page, §12.3c C3): When (the kit's relative time with the exact local time on demand), Who and Change, the change in bold as the table's title column.
+Who changed which field of the task when, old → new, newest first (`ui/task-tabs/history/`, `core/tasks/history.ts`).
+The tab is the design's card "History" with a card table of the ten newest entries (§12.3c C3); with more, "Show all" leads to `/o/:org/t/:task/history`, every entry with a search over who and what.
+The columns of both: When (the kit's relative time with the exact local time on demand), Who and Change, the change in bold as the table's title column.
 On a phone the time and who stand on one line and the change below.
 Not a store of its own: the join of the task's audit rows (`GET /v1/orgs/{org}/audit?task=`, paged back to the start, at most 20 pages of 200 rows) and its verified `task.meta` and `task.fields` events (`GET /v1/scopes/{wg}/events?kinds=task.meta,task.fields&task=`, at most 20 pages).
 When a source has more pages than are read, the tab names it and how far it read: "Only the newest N audit rows of this task were read …" and/or "Only the newest N sealed field events of this task were read …".
 On the list page the entries are a windowed list (list `task.history`, ADR-086).
+The value before a change comes from the entries before it, so the tab reads both sources as far as the list page does; the hub has no answer with a page and a total of the joined history, so the link names no number.
 A refused audit read (for example `403`) is the reason with "Try again".
 Entries: created, captured or imported (`task.create`, with the initial status – to do when captured, else in progress – and the initial urgency, person and topic of a newer hub; an older task shows them as "not recorded").
 Further entries: status, urgency, person and topic (`task.fields` rows: the new value, the old one is the previous value), closed (the status becomes completed unless it was already), reopened (a status leaving completed), links added and removed (`task.link`, `task.unlink`).

@@ -68,7 +68,7 @@ export function ChargesTab({ orgId, taskId }: TaskTabProps) {
   const pages = `/o/${encodeURIComponent(orgId)}/t/${encodeURIComponent(taskId)}/charges`;
   return (
     <div className="flex min-w-0 flex-col gap-6" data-testid="charges.tab">
-      {/* the design's card "Costs": "Reload" in its head, the total as a quiet line below it, the sessions as its rows */}
+      {/* the design's card "Costs": "Reload" in its head, the total as a quiet line below it, then the sessions */}
       <Card
         title={t('billing.tab')}
         titleId={`${orgId}-charges`}

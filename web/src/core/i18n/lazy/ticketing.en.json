@@ -1,6 +1,8 @@
 {
   "history.tab": "History",
   "history.heading": "History",
+  "history.page.title": "History of {task}",
+  "history.page.search": "Search the history",
   "history.loading": "Loading the history …",
   "history.failed": "The history could not be read: {reason}",
   "history.retry": "Try again",

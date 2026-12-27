@@ -1,5 +1,6 @@
 // ADR-455 section 1 in jsdom: the task tab "History" (HistoryTab.tsx, its registration in index.tsx) – the join of the
-// task's audit rows and its sealed events, the actors, every kind of value, a failed and a partial reading.
+// task's audit rows and its sealed events, the actors, every kind of value, a failed and a partial reading - with its
+// ten newest entries, and the full list behind "Show all" (HistoryScreen.tsx), which shows every one of them.
 import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { signCert } from '../../src/core/crypto/agent';
@@ -9,6 +10,7 @@ import { type EventEntry, MAX_EVENTS, putEvents } from '../../src/core/store/sli
 import { historyKey, HISTORY_KINDS, HISTORY_PAGES } from '../../src/core/tasks/history';
 import { setLog } from '../../src/core/store/slices/orgs';
 import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
+import { HistoryScreen } from '../../src/ui/screens/task/HistoryScreen';
 import { tab } from '../../src/ui/task-tabs/history';
 import { HistoryTab } from '../../src/ui/task-tabs/history/HistoryTab';
 import { actor } from '../core/log/world';
@@ -21,8 +23,19 @@ import {
   TOPIC as WORK_TOPIC,
 } from '../core/work/fixtures';
 import { taskRow, type TaskWorld } from '../core/tasks/world';
-import { reach } from './reach';
-import { defs, entry, label, mount, OTHER, STRANGER, TASK, THIRD, ticketWorld, TOPIC } from './ticketing-kit';
+import {
+  defs,
+  entry,
+  label,
+  mount,
+  mountPath,
+  OTHER,
+  STRANGER,
+  TASK,
+  THIRD,
+  ticketWorld,
+  TOPIC,
+} from './ticketing-kit';
 
 const STRANGER_ID = '0190f000-0000-7000-8000-0000000000ee';
 const FOURTH = '0190f000-0000-7000-8000-000000000104';
@@ -74,8 +87,19 @@ async function world() {
   return t;
 }
 
-const what = () => screen.getAllByTestId('task.history.what').map((node) => node.textContent);
-const who = () => screen.getAllByTestId('task.history.who').map((node) => node.textContent);
+/** The changes and who made them, in the order they happened (the list shows the newest first). */
+const what = () =>
+  screen
+    .getAllByTestId('task.history.what')
+    .map((node) => node.textContent)
+    .reverse();
+const who = () =>
+  screen
+    .getAllByTestId('task.history.who')
+    .map((node) => node.textContent)
+    .reverse();
+const showAll = (t: TaskWorld) =>
+  mountPath(t, '/o/:org/t/:task/history', <HistoryScreen />, `/o/${t.org}/t/${TASK}/history`);
 
 describe('the history tab', () => {
   it('is registered as a task tab', () => {
@@ -119,11 +143,11 @@ describe('the history tab', () => {
       sealed(t, 12, 12, 'task.fields', { values: {}, labels: [] }),
       { ...sealed(t, 13, 13, 'task.meta', null), status: 'locked' },
     ]);
-    mount(t, <HistoryTab orgId={t.org} taskId={TASK} />);
+    // the full list: every entry, and no line beside them
+    showAll(t);
     expect(screen.getByTestId('task.history.loading')).toBeInTheDocument();
-    expect(screen.getByTestId('task.history.body')).toHaveAttribute('aria-busy', 'true');
-    await waitFor(() => expect(screen.getByTestId('task.history.list')).toBeInTheDocument());
-    expect(screen.getByTestId('task.history.body')).toHaveAttribute('aria-busy', 'false');
+    await waitFor(() => expect(screen.getAllByTestId('task.history.entry')).toHaveLength(22));
+    expect(screen.queryByTestId('task.history.page.intro')).toBeNull();
     // only the task's own audit actions are read
     expect(t.client.of(`GET /v1/orgs/${t.org}/audit`)[0]!.target).toContain('action=task');
     expect(screen.queryByTestId('task.history.partial')).toBeNull();
@@ -160,9 +184,9 @@ describe('the history tab', () => {
     // an author the directory does not name
     expect(who()[13]).toBe('Name not known yet');
     expect(screen.getAllByTestId('task.history.by-agent')).toHaveLength(2);
-    expect(screen.getAllByTestId('task.history.entry')[0]).toHaveAttribute('data-source', 'audit');
+    expect(screen.getAllByTestId('task.history.entry').at(-1)).toHaveAttribute('data-source', 'audit');
     // the kit's relative time, the exact time on demand; the change in bold as the design's title column
-    expect(screen.getAllByTestId('task.history.time')[0]!.querySelector('time')).toHaveAttribute(
+    expect(screen.getAllByTestId('task.history.time').at(-1)!.querySelector('time')).toHaveAttribute(
       'dateTime',
       '2026-11-21T12:00:01.000Z',
     );
@@ -178,7 +202,10 @@ describe('the history tab', () => {
     let rows = [row(t, 1, 'task.create', { captured: true })];
     t.client.on(`GET /v1/orgs/${t.org}/audit`, () => ({ rows: [...rows].reverse(), next_before: null, actors: {} }));
     mount(t, <HistoryTab orgId={t.org} taskId={TASK} />);
+    expect(screen.getByTestId('task.history.body')).toHaveAttribute('aria-busy', 'true');
     await waitFor(() => expect(what()).toEqual(['Captured the task', 'Ticket status: – → To do']));
+    expect(screen.getByTestId('task.history.body')).toHaveAttribute('aria-busy', 'false');
+    expect(screen.queryByTestId('task.history.overview.show-all')).toBeNull();
     const reads = t.client.of(`GET /v1/orgs/${t.org}/audit`).length;
     // the task is closed elsewhere: its row arrives live, the audit is read again
     rows = [...rows, row(t, 2, 'task.close', {})];
@@ -357,7 +384,7 @@ describe('the history tab', () => {
     expect(screen.queryByTestId('task.history.empty')).toBeNull();
   });
 
-  it('opens at its head with more than 100 entries, and brings older ones only when the reader comes back', async () => {
+  it('shows the ten newest entries with one link to the full list, which searches who and what', async () => {
     const t = await world();
     const rows = Array.from({ length: 130 }, (_, index) =>
       row(
@@ -371,14 +398,24 @@ describe('the history tab', () => {
     t.client.on(`GET /v1/orgs/${t.org}/audit`, () => ({ rows, next_before: null, actors: {} }));
     t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_before: null }));
     mount(t, <HistoryTab orgId={t.org} taskId={TASK} />);
-    await waitFor(() => expect(screen.getAllByTestId('task.history.entry')).toHaveLength(100));
-    const older = () => screen.getByTestId('task.history.list.older');
-    // the older end stands in view below the head of the card when the tab opens
-    reach(older());
-    expect(screen.getAllByTestId('task.history.entry')).toHaveLength(100);
-    reach(older(), false);
-    reach(older());
-    expect(screen.getAllByTestId('task.history.entry')).toHaveLength(130);
+    await waitFor(() => expect(screen.getAllByTestId('task.history.entry')).toHaveLength(10));
+    // the newest change first; the hub names no size of the history, so the link names none
+    expect(screen.getAllByTestId('task.history.what')[0]).toHaveTextContent('Urgency: Low → High');
+    expect(screen.getAllByTestId('task.history.time')[0]!.querySelector('time')).toHaveAttribute(
+      'dateTime',
+      rows[0]!.at,
+    );
+    const all = screen.getByTestId('task.history.overview.show-all');
+    expect(all).toHaveTextContent(/^Show all$/);
+    expect(all).toHaveAttribute('href', `/o/${t.org}/t/${TASK}/history`);
+    cleanup();
+    showAll(t);
+    await waitFor(() => expect(screen.getAllByTestId('task.history.entry').length).toBeGreaterThan(10));
+    expect(screen.getByTestId('task.history.page.back')).toHaveAttribute('href', `/o/${t.org}/t/${TASK}?tab=history`);
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search the history' }), {
+      target: { value: 'not recorded' },
+    });
+    await waitFor(() => expect(what()).toEqual(['Urgency: not recorded → Low']));
   });
 
   it('reads at most HISTORY_PAGES audit pages and says how far it read back', async () => {
@@ -394,7 +431,7 @@ describe('the history tab', () => {
     });
     // the events are complete: the notice comes from the audit bound alone
     t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_before: null }));
-    mount(t, <HistoryTab orgId={t.org} taskId={TASK} />);
+    showAll(t);
     const read = HISTORY_PAGES * perPage;
     const partial = await screen.findByTestId('task.history.partial');
     expect(screen.getAllByTestId('task.history.partial')).toHaveLength(1);
@@ -409,10 +446,11 @@ describe('the history tab', () => {
     expect(cursors).toEqual([null, ...Array.from({ length: HISTORY_PAGES - 1 }, (_, index) => `c${index + 1}`)]);
     await act(async () => undefined);
     expect(t.client.of(`GET /v1/orgs/${t.org}/audit`)).toHaveLength(HISTORY_PAGES);
-    // the entries are the rows read, oldest first: the oldest read starts from "not recorded"
-    expect(screen.getAllByTestId('task.history.entry')).toHaveLength(read);
-    expect(what()[0]).toBe('Urgency: not recorded → Low');
+    // the entries are the rows read: the oldest one starts from "not recorded"
+    expect(screen.getByTestId('task.history.page.count')).toHaveTextContent(String(read));
     expect(what().at(-1)).toBe('Urgency: Low → High');
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'not recorded' } });
+    await waitFor(() => expect(what()).toEqual(['Urgency: not recorded → Low']));
   });
 
   it('keeps the shown history when the store is full of other titles, and lets it go when the tab is closed', async () => {

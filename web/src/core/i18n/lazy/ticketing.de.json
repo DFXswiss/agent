@@ -1,6 +1,8 @@
 {
   "history.tab": "Verlauf",
   "history.heading": "Verlauf",
+  "history.page.title": "Verlauf von {task}",
+  "history.page.search": "Verlauf durchsuchen",
   "history.loading": "Verlauf wird geladen …",
   "history.failed": "Der Verlauf konnte nicht gelesen werden: {reason}",
   "history.retry": "Erneut versuchen",

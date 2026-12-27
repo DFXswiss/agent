@@ -100,7 +100,11 @@ describe('the full list of the charges of a task per session', () => {
 });
 
 describe('the charges of a task per person', () => {
-  const people = (t: World) => [person(t.me.id), ...Array.from({ length: 10 }, (_, n) => person(`u${n}`)), person(null)];
+  const people = (t: World) => [
+    person(t.me.id),
+    ...Array.from({ length: 10 }, (_, n) => person(`u${n}`)),
+    person(null),
+  ];
 
   it('shows the first ten in the tab with one link to all', async () => {
     const t = await world();

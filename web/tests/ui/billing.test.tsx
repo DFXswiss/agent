@@ -13,7 +13,6 @@ import { tab } from '../../src/ui/task-tabs/charges';
 import { BILLING, SHOWN, totals } from '../core/billing/world';
 import { credWorld } from '../core/credentials/world';
 import { mount } from './chat-world';
-import { readOn } from './reach';
 
 afterEach(() => {
   vi.useRealTimers();
