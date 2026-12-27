@@ -386,7 +386,8 @@ describe('loadSubscriptions', () => {
       [id(2), 'openai', 'record', 'Out', null, 'not_logged_in', { pool: false, orgs: [] }],
       [id(3), 'openai', 'record', 'Zed', 'second@example.com', 'logged_in', { pool: false, orgs: [] }],
     ]);
-    expect([...writable.keys()]).toEqual([id(1), id(2)]);
+    // by ID: the records are opened side by side, so the order of the entries says nothing
+    expect([...writable.keys()].sort()).toEqual([id(1), id(2)]);
     expect(writable.get(id(1))).toEqual({ version: 1, sig: stored.sig });
   });
 
