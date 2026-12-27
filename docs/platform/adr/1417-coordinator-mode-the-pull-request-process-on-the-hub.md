@@ -516,7 +516,7 @@ Everything below holds only while the switch `hub_leads_pulls` (`src/agent_hub/f
 - **Every open pull request of a task.**
   Before each pass, `coordinator.sweep` switches the mode on for the responsible task of every open pull request in a listed, coordinated core repository (`agent_hub.coordinator.enrol`; `hub.core_pull.responsible_task`, [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) section 6).
   The record names the way `hub` and the task's owner as its chooser, and the audit row `task.mode_on` has the hub as its actor.
-  A task whose mode a person switched off stays off, and so does a task with the mode `monitor` or a pull request that waits for a person by its label `waits-for:<login>`.
+  A task whose mode a person switched off stays off, and so does a task with the mode `monitor` or a pull request the hub keeps as waiting for a person (ADR-1517, amendment of 2026-12-27).
   The task of a running review of a release takes no working mode at all ([pull request records](../pull-request-records.md), "How a release is recorded").
   A device reads the way `inherited` for it, because an older device does not know the value `hub`.
 - **Review 1 of a finished head at once.**
@@ -565,7 +565,7 @@ When that session stopped before its first push, no job came, and the early-stop
   The first push with a change ends both, and the machine goes on.
   The machine still gives such a head no job, and it is still no hand-back.
   This amends the addenda "The hand-back" and "No job for a head without change", which left such a task to the mode.
-- **A conflict the machine gives no job for** is ordered by auto-fix (ADR-1088) as before the hub led: a pull request held by its label `waits-for:<login>`, and a head on which the machine asked the person with `no_push` or `rounds` (`store.leading`, `machine.asks_on`) - unless that conflict was ordered on this head before (addendum "The hub leads every pull request").
+- **A conflict the machine gives no job for** is ordered by auto-fix (ADR-1088) as before the hub led: a pull request the hub keeps as waiting for a person, and a head on which the machine asked the person with `no_push` or `rounds` (`store.leading`, `machine.asks_on`) - unless that conflict was ordered on this head before (addendum "The hub leads every pull request").
 - None of it reads the switch `hub_leads_pulls` but the last point, so it also holds for the modes that stay on after the switch goes off.
 
 ## Addendum 2026-12-26: Work for another pull request holds no job
@@ -647,7 +647,9 @@ The hub never starts the light checks of a fork's head, since its workflow files
   It has no limit and leads to no job: the page of the pull request and the audit row name it, and nobody is asked.
 - The hub does not move the change into a branch of the repository by itself.
   `CONTRIBUTING.md` leaves that to a person with write access, and a rule of security is not loosened for a report.
-- Once the light checks have a run on the head, the step goes on as for every other pull request.
+- Once the light checks have a run on the head, the step goes on as for every other pull request, and its limit of six hours begins then.
+- The driver state keeps the wait (`fork_wait`): a pass whose facts cannot be read names that reason, but neither ends the wait nor asks.
+  A state stored before that field has the wait when it names `fork_head` in `checks`.
 
 ## Addendum 2026-12-27: A session leaves the mode on
 

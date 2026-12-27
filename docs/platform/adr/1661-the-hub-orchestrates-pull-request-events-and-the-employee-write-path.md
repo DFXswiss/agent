@@ -62,7 +62,7 @@ What exists already and stays the base of this part:
 `agent_hub.prflow.triggers.TRIGGERS` lists every kind of GitHub input that starts, permits or holds something today, each with the places that act on it and whether it acts today (`acts_today`).
 
 - Comment commands: `/agent-ci run <head> [<check> ...]` of the CI controller, and every other slash command.
-- Labels: `ci` (the CI gate of ADR-902 and ADR-1145) and `waits-for:<login>` (ADR-1517).
+- Labels: `ci` (the CI gate of ADR-902 and ADR-1145); a label `waits-for:<login>` triggers nothing (ADR-1517, amendment of 2026-12-27).
 - Evidence markers: `A38-REVIEW:v1`, `DFX-LOCAL-CI:v1`, `A38-RELEASE-RECORD:v1`, `A38-VISUAL-REVIEW:v1`.
 - Bot records of the guard: `PR-GUARD:A38:v1`, `PR-GUARD:LIFECYCLE:v1`, `PR-GUARD:CI-AUTH:v1`, and the reporting records `PR-GUARD:APPROVAL:v1`, `PR-GUARD:CI-CANCEL:v1`, `PR-GUARD:CI-MANUAL:v1` and `PR-GUARD:CI-RESULT:v1` (section 8).
 - Commit markers: `[skip ci]` and its variants, and the trailer `skip-checks: true`.
@@ -111,6 +111,7 @@ The workflow files of the other core repositories are not scanned here; part 5 c
 - `ci_cancel` cancels the runs of a head the pull request left, and of a closed or merged pull request; never the push runs of a chain branch.
 - `draft_hold` returns a Ready pull request with a hold to draft.
 - `status` writes the explanation on the context `agent/hub` whenever it differs from the one the head shows, so an explanation that comes back is written again.
+  An explanation about a person or an account instead of the code (`live.INTERNAL`, `held:...`) is written as `not_merged_yet`; the reason stands only on agent.dfx.swiss (ADR-1517 section 8).
 - `ready` never follows a recorded `ready` on the same head, so a view that has not caught up gets no second one, and a person who returns the pull request to draft is not overridden.
 - `draft_hold` follows a recorded `draft_hold` on the same head only once a view of the head showed its draft (changed by section 8), while a hold that clears makes the pull request Ready again.
 - `review_1`, `review_2` and `fix_review` order the review runs and their fixes, as the coordinator's jobs do today.
@@ -431,9 +432,13 @@ The clean Review 1 record of DFXswiss/agent#3218 came at 09:57:34Z while the hub
 The start of the light checks was refused before any request, counted as carried out and had one key for good; that repository gets no recovery (`light.manual_retry`), so the head stood until a person started the checks at 12:43Z.
 
 - `prflow.dispatch` holds a start as `held:throttled` while the provider waits out a rate limit, without a record, and tries it again every pass.
-- A start refused before its first request is recorded as `refused:unsent_<code>`.
-  It, a `stale` one and one held until `store.LIVE_WINDOW` ended are not carried out (`store.read_done`).
+- A start refused before its first request for a reason that passes by itself (`ready_writer.TRANSIENT`: a rate limit, no token, no connection) is recorded as `refused:unsent_<code>`.
+  A lasting refusal, such as `not_found` or `cross_tenant`, is recorded as `refused:<code>` and uses the start up although nothing was sent: another attempt would be refused as well.
+  An unsent start, a `stale` one and one held until `store.LIVE_WINDOW` ended are not carried out (`store.read_done`).
 - The planner then records the next start under a new key while the head still wants it (`plan.standing_key`), after the waits of `plan.unsent_wait` and with the limit `plan.TRIES` of every other write.
+- `prflow.dispatch` claims nothing in the last minute of a start's hour and judges each start at its own time, as the live job does, so a start and its successor never both run.
+  Both jobs read the time once more right before the claim is written, since the checks before it can take long.
+  The claim is recorded at that time, so the planner's wait for a run begins with it.
 - This is no retry of CI: no run of the head was ever asked for.
   A start of which one request was sent, or that GitHub answered, is never sent again this way, so no head gets two starts.
 - "No CI before Review 1" stays as it is: every start is judged anew against the record of exactly its head.

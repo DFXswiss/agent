@@ -408,13 +408,15 @@ def _commit(root: Path, files: dict[str, str | None]) -> None:
 V7 = f"{additions.DIRECTORY}/V7.md"
 V7_OLD = f"{additions.DIRECTORY}/V7.PR1.md"
 V7_OWN = f"{additions.DIRECTORY}/V7.PR2.md"
+NO_ENTRIES = (f"{additions.DIRECTORY}/README.md", f"{additions.DIRECTORY}/{inventory.ROUTES}/GET_x.md")
+"""Files of the inventory on `develop` that are no entry and may get longer."""
 
 
 @pytest.fixture
 def base(tmp_path: Path) -> Path:
     """`develop` before the rule (its tag `before`) and with it, and the branch `own` from there."""
     _git(tmp_path, "init", "-q", "-b", "develop")
-    _commit(tmp_path, {V7: "# V7\n\n- a\n- b\n", V7_OLD: "# V7.PR1\n\n- c\n"})
+    _commit(tmp_path, {V7: "# V7\n\n- a\n- b\n", V7_OLD: "# V7.PR1\n\n- c\n", **dict.fromkeys(NO_ENTRIES, "- a\n")})
     _git(tmp_path, "tag", "before")
     _commit(tmp_path, {additions.SCRIPT: "x\n"})
     _git(tmp_path, "update-ref", "refs/remotes/origin/develop", "HEAD")
@@ -432,7 +434,7 @@ def base(tmp_path: Path) -> Path:
         ({V7: "# V7\n\n- a\n"}, 0),
         ({V7: "# V7\n\n- a\n- b\n- c\n", V7_OLD: None}, 0),  # folded into the entry
         ({f"{additions.DIRECTORY}/V8.md": "# V8\n\n- a\n"}, 0),
-        ({f"{additions.DIRECTORY}/README.md": "# x\n\n- a\n"}, 0),
+        *(({name: "- a\n- b\n"}, 0) for name in NO_ENTRIES),
     ],
 )
 def test_an_existing_entry_does_not_get_longer(
@@ -480,6 +482,13 @@ def test_a_branch_from_before_the_rule_is_exempt(base: Path, capsys: pytest.Capt
     _git(base, "update-ref", "-d", "refs/remotes/origin/develop")
     assert additions.main(base) == 2
     assert "Inventory entries: not judged: " in capsys.readouterr().err
+
+
+def test_a_branch_without_a_common_commit_is_exempt(base: Path) -> None:
+    """Its first commit has no parent, so there is no commit it began at and no merge base to count from."""
+    _git(base, "checkout", "-q", "--orphan", "alone")
+    _commit(base, {V7: "# V7\n\n- a\n- b\n- d\n"})
+    assert additions.main(base) == 0
 
 
 def test_the_guard_reads_the_files_of_the_inventory() -> None:

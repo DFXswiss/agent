@@ -73,7 +73,8 @@ step names its own reason again once the turn ended. A new job or step clears it
 (`agent_hub.prflow.plan`: its workflow files would run with this repository's secrets), so waiting `CHECKS_WAIT` for
 them and then giving the job `ask` ends nothing: every commit of the session stays in the fork. While a light workflow
 of such a head has no run, `checks` names `fork_head`, without a limit and without a job; the page of the pull request
-says so.
+says so. The state keeps that wait (`State.fork_wait`), so a pass whose facts cannot be read neither ends it nor asks.
+Once every light workflow has a run, the wait for the checks and its `CHECKS_WAIT` begin then, not with the step.
 
 **A review that runs or ended** (test (a) of 2026-12-23, task #2633 on DFXswiss/agent#2204): the hub reads the task's
 subagent sessions (`Facts.helpers_read`); while the hub leads only the reviews of this pull request and the state
@@ -192,7 +193,7 @@ decision is the one above):
 - A red check of the head ends the wait for Review 2 also without the light checks on push (`_light_red`).
 - A light run that only its time limit ended (`Facts.timed_out`) is started once more by the hub after a clean Review 1
   (`agent_hub.prflow.plan`): the machine waits `RERUN_WAIT` for it before it orders a fix (`State.limited`).
-- A pull request that waits for a person by its label (`Facts.held`) gets no new job.
+- A pull request the hub keeps as waiting for a person (`Facts.held`) gets no new job.
 - Every wait has a named reason (`_named`): the turn, a review, a fix, the person, Ready, the merge. A wait without one
   is an error after `SILENT_AFTER` (`SILENT`, `State.silent_since`), which `store.step` logs and audits.
 - A late start is an error (`_lateness`, addendum of 2026-12-26): a head without its review job that waits only for the
@@ -286,8 +287,8 @@ every decision): `quick_running` - the job `quick_checks` of before ADR-3486 (on
 subagent that writes the head before its first job or, also without `leads`, work on it after a fix job's `FIX_WAIT`
 (`_unpushed`); `fix_running` - a delivered fix or conflict job whose new head has not come; and only for a `hand_back`:
 `other_job` - another pull request of the task has the task's one job (`store._one_job`); `person_asked` - the machine
-asked the person; `person_wait` - the label `waits-for:<login>`; `ready_pending`, `merge_pending` - a finished head that
-is still a draft, or not merged yet; `change_unread` - the reader has not counted the head's changed files;
+asked the person; `person_wait` - the wait for a person the hub keeps; `ready_pending`, `merge_pending` - a finished
+head that is still a draft, or not merged yet; `change_unread` - the reader has not counted the head's changed files;
 `carry_pending` - the judgement of a carry-over or the scope; `review2_unread` - the model of the head's Review 2 is not
 read; `silent` - no reason for `SILENT_AFTER`, an error."""
 SILENT_AFTER = timedelta(minutes=2)
@@ -681,7 +682,7 @@ class Facts:
     """When the newest operation of the task on this pull request ended (`store.work_on`; only one that ended within
     `DELIVERY_BOUND`), read only while the hub leads."""
     held: bool = False
-    """The pull request waits for a person by its label `waits-for:<login>` (ADR-1517), read only while the hub
+    """The pull request waits for a person (`agent_hub.personwaits`, ADR-1517), read only while the hub
     leads."""
     timed_out: tuple[int, ...] = ()
     """The red check runs of the head that only their time limit ended, when no other check of it is red
@@ -1050,6 +1051,9 @@ class State:
     late: str | None = None
     """The start is late (module docstring, "A late start is an error"): its cause, one of `LATE_CAUSES`; None while it
     is not."""
+    fork_wait: bool = False
+    """`checks` waits for light checks the hub never starts (module docstring, "A branch in a fork"), whatever
+    `wait_reason` a later pass named; a run of them or a new head clears it."""
 
     @property
     def waiting(self) -> bool:
@@ -1092,6 +1096,7 @@ class State:
             **({"conflict_given": True} if self.conflict_given else {}),
             **({"late_since": format_time(self.late_since)} if self.late_since is not None else {}),
             **({"late": self.late} if self.late is not None else {}),
+            **({"fork_wait": True} if self.fork_wait else {}),
             "step": self.step,
             "at": format_time(now),
             "repo": self.repo,
@@ -1146,6 +1151,9 @@ class State:
             conflict_given=value.get("conflict_given") is True,
             late_since=None if value.get("late_since") is None else parse_time(value["late_since"]),
             late=value.get("late"),
+            # a state stored before the field has the wait where `checks` names it
+            fork_wait=value.get("fork_wait") is True
+            or (value["step"] == CHECKS and value.get("wait_reason") == FORK_HEAD),
             step=value["step"],
             repo=value["repo"],
             number=value["number"],
@@ -1251,7 +1259,7 @@ def _decide(facts: Facts | None, state: State, now: datetime, make_id: MakeId, w
     if state.waiting and _overtakes(facts, state):
         return _head(facts, _withdrawn(state), now, make_id)  # the conflict never waits behind the head's own job
     if state.waiting or (facts.leads and facts.held):
-        return state  # a pull request that waits for a person by its label gets no new job (`_named` says so)
+        return state  # a pull request that waits for a person by the hub's row gets no new job (`_named` says so)
     if not (facts.turn_ended or _urgent(facts, state)) or (state.step == ASKED and not _asked_out(facts, state)):
         return state
     return _head(facts, state, now, make_id)
@@ -1974,9 +1982,20 @@ def _checks(facts: Facts, state: State, now: datetime, make_id: MakeId, reviews:
         return replace(closing, closed_head=True)
     if facts.ci == "failure":
         return _red(facts, state, now, make_id)
-    if state.step != CHECKS:
+    return _checking(facts, state, now, make_id)
+
+
+def _checking(facts: Facts, state: State, now: datetime, make_id: MakeId) -> State:
+    """The wait for the checks of the head, at most `CHECKS_WAIT`; none of that limit on a fork's head whose light
+    checks nobody started (module docstring, "A branch in a fork")."""
+    entered = state.step != CHECKS
+    if entered:
         state = _step(state, CHECKS, now)
-    elif facts.wait[0] != FORK_HEAD:  # there it has nothing to wait for or repair: no limit and no job
+    if facts.wait[0] == FORK_HEAD:
+        state = replace(state, fork_wait=True)
+    elif state.fork_wait and facts.wait[0] in (CHECKS_PENDING, CHECKS_HELD, LIGHT_MISSING):
+        state = replace(state, fork_wait=False, since=now)  # a run appeared: the wait for the checks starts now
+    elif not (entered or state.fork_wait):
         state = _waited(state, now, CHECKS_WAIT, CHECKS_REASON, make_id)
     return _waiting(state, facts.wait) if state.step == CHECKS else state
 

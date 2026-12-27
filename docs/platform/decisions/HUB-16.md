@@ -19,7 +19,7 @@ Decisions taken where `08-monitoring.md` sections 4, 6 and 7, `03-api.md` sectio
    The pass locks the cursor row (`FOR UPDATE`), so passes of several hub processes are
    serialised; the cursor moves to the start of the pass's statement, never to a time it has not seen.
 3. **Aggregates.**
-   Gauges (`cpu_ratio`, memory, disk, `free_vm_slots`, `free_mem_bytes`): average and maximum of the
+   Gauges (`cpu_ratio`, memory, disk, `free_mem_bytes`; no longer `free_vm_slots`, `contracts/changes/VM-SLOTS.md`): average and maximum of the
    non-null values; integer averages are rounded (PostgreSQL `round`, half away from zero).
    Counters
    (`net_rx_bytes`, `net_tx_bytes`) and `uptime_seconds`: newest non-null value of the bucket.

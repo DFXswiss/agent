@@ -43,9 +43,10 @@ def manual_retry(repo: str) -> bool:
     return repo.lower() == "dfxswiss/agent"
 
 
-PLATFORM: frozenset[str] = frozenset({"dfxswiss/backend"})
-"""The repositories whose light checks the platform runs itself (lower case): the light checks of `.agent/ci.json` on
-the base (for DFXswiss/backend `agent/format`, `agent/checks` and their aggregate `agent/ci`), which the CI controller
+PLATFORM: Mapping[str, tuple[str, ...]] = MappingProxyType({"dfxswiss/backend": ("checks", "format")})
+"""The repositories whose light checks the platform runs itself (lower case) and the names of those checks: the light
+checks of `.agent/ci.json` on the base (for DFXswiss/backend the statuses `agent/format`, `agent/checks` and their
+aggregate `agent/ci`), by which the hub orders a start the controller owes (`agent_hub.cistart.jobs`). The CI controller
 holds until the clean Review 1 record of the head and then starts (`agent_runner.ci.controller`, `_review1` answers
 `BY_RECORD`). No runner takes the GitHub Actions jobs of DFXswiss/backend any more, so the light workflows its trusted
 `.github/pr-guard.json` names would only queue: the hub dispatches, recovers and re-runs no GitHub workflow of such a
