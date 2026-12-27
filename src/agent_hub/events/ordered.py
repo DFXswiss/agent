@@ -112,11 +112,23 @@ def parsed(text: str, forms: Sequence[type[Scalar]]) -> Key:
 
 
 def page[T](
-    rows: Sequence[T], key: Callable[[T], Key], forms: Sequence[type[Scalar]], *, before: str | None, limit: int
+    rows: Sequence[T],
+    key: Callable[[T], Key],
+    forms: Sequence[type[Scalar]],
+    *,
+    before: str | None,
+    limit: int,
+    descending: bool = False,
 ) -> Page[T]:
-    """One page of `rows`, which may come in any order (module docstring); `forms` names the types of `key`."""
+    """One page of `rows`, which may come in any order (module docstring); `forms` names the types of `key`. With
+    `descending` the keys go down, for an order whose texts cannot be negated."""
     after = None if before is None else parsed(before, forms)
-    placed = sorted(((key(row), place) for place, row in enumerate(rows)), key=lambda item: item[0])
-    behind = placed if after is None else [item for item in placed if item[0] > after]
+    placed = sorted(((key(row), place) for place, row in enumerate(rows)), key=lambda item: item[0], reverse=descending)
+    if after is None:
+        behind = placed
+    elif descending:
+        behind = [item for item in placed if item[0] < after]
+    else:
+        behind = [item for item in placed if item[0] > after]
     kept, more = paging.cut(behind, limit)
     return Page([rows[place] for _, place in kept], cursor(kept[-1][0]) if more else None, len(rows))

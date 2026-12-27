@@ -10,11 +10,13 @@ from datetime import timedelta
 from typing import Any
 
 import pytest
+from psycopg.types.json import Jsonb
 
 from agent_hub.capacity import starts
+from agent_hub.events import ordered, paging
 from agent_hub.health import restarts
 from agent_hub.monitoring import read
-from agent_hub.platform import fleet, routes
+from agent_hub.platform import fleet, fleet_pages, routes
 from agent_hub.sessions import work_cap
 from tests.platform.hub.fleet_beat import built
 from tests.platform.hub.monitoring.support import Watch
@@ -22,6 +24,7 @@ from tests.platform.hub.monitoring.test_fleet import CI_WVM, WVM, admin, scene
 from tests.platform.hub.monitoring.test_stream import MEMORY
 from tests.platform.hub.walking import refused, walk
 
+PATH = "/v1/platform/fleet"
 ENTITY = "vm-5a5a5a5a"
 """A workgroup VM's samples (a work VM's need its session); the database writes both kinds by the same SQL."""
 FULL: dict[str, Any] = {
@@ -431,3 +434,170 @@ def test_the_fleet_is_read_by_pages(watch: Watch) -> None:
     assert refused(reader, path, part="vms", device="x") == ["/device"]
     assert refused(reader, path, part="vms", before="x") == ["/before"]
     assert watch.member.browser.get(path, params={"limit": "1"}).status_code in (403, 404)
+
+
+def _pages(reader: Any, **params: str) -> list[dict[str, Any]]:
+    """Every device of the pages of `params`, two at a time, each once and as many as the total says."""
+    listed, totals = walk(reader, PATH, "devices", limit=2, part="devices", **params)
+    assert totals <= {len(listed)}
+    assert len({item["device_id"] for item in listed}) == len(listed)
+    return listed
+
+
+def test_the_devices_are_filtered_and_sorted(watch: Watch) -> None:
+    """Each filter and order of `part=devices` against the same devices of the whole answer; a value in both
+    directions, and devices of one value the newest first."""
+    reader = admin(watch).browser
+    scene(watch)
+    watch.desk.execute("UPDATE hub.device SET name_hint = 'Mac mini M4' WHERE id = %s", watch.own.id)
+    built(reader)
+    whole = reader.get(PATH).json()["devices"]
+    newest = sorted(whole, key=lambda item: item["device_id"], reverse=True)
+
+    def ids(items: list[dict[str, Any]]) -> list[str]:
+        return [item["device_id"] for item in items]
+
+    kept = {
+        ("presence", "online"): lambda item: item["online"],
+        ("presence", "offline"): lambda item: not item["online"],
+        ("presence", "paused"): lambda item: item["pause"] is not None,
+        ("kind", "org"): lambda item: item["kind"] == "org",
+        ("kind", "platform"): lambda item: item["kind"] == "platform",
+        ("attention", "1"): fleet_pages.needs_attention,
+        ("device", watch.own.id): lambda item: item["device_id"] == watch.own.id,
+        ("q", "MINI m"): lambda item: item["device_id"] == watch.own.id,
+        ("q", watch.shared.id[-12:]): lambda item: item["device_id"].endswith(watch.shared.id[-12:]),
+    }
+    for (name, value), keep in kept.items():
+        assert ids(_pages(reader, **{name: value})) == ids([item for item in newest if keep(item)]), (name, value)
+    for sort, (value, _) in fleet_pages.SORTS.items():
+        for direction in ("asc", "desc"):
+            expected = sorted(newest, key=value, reverse=direction == "desc")
+            assert ids(_pages(reader, sort=sort, dir=direction)) == ids(expected), (sort, direction)
+        assert ids(_pages(reader, sort=sort)) == ids(sorted(newest, key=value))
+
+
+def test_a_parameter_of_another_part_is_refused(watch: Watch) -> None:
+    reader = admin(watch).browser
+    built(reader)
+    own = watch.own.id
+    wrong: list[tuple[dict[str, str], str]] = [
+        ({"sort": "name"}, "/sort"),
+        ({"limit": "5", "q": "mini"}, "/q"),
+        ({"part": "devices", "group": "work"}, "/group"),
+        ({"part": "devices", "dir": "asc"}, "/dir"),
+        ({"part": "devices", "sort": "label"}, "/sort"),
+        ({"part": "devices", "kind": "ci"}, "/kind"),
+        ({"part": "devices", "attention": "0"}, "/attention"),
+        ({"part": "devices", "q": " "}, "/q"),
+        ({"part": "devices", "q": "x" * 101}, "/q"),
+        ({"part": "vms", "presence": "online"}, "/presence"),
+        ({"part": "vms", "group": "none"}, "/group"),
+        ({"part": "vms", "state": "Running"}, "/state"),
+        ({"part": "summary", "limit": "5"}, "/limit"),
+        ({"part": "queue"}, "/device"),
+        ({"part": "queue", "device": own, "kind": "org"}, "/kind"),
+    ]
+    for params, pointer in wrong:
+        assert refused(reader, PATH, **params) == [pointer], params
+    # the cursor of another order is none of this one
+    walked = reader.get(PATH, params={"part": "devices", "limit": "1"}).json()["next_before"]
+    assert walked is not None
+    assert refused(reader, PATH, part="devices", sort="name", before=walked) == ["/before"]
+
+
+def test_the_vms_are_filtered_and_come_by_kind(watch: Watch) -> None:
+    reader = admin(watch).browser
+    scene(watch)
+    built(reader)
+    vms = reader.get(PATH).json()["vms"]
+    order = sorted(vms, key=lambda vm: (fleet.KIND_ORDER[vm["kind"]], vm["vm_id"]))
+    listed, _ = walk(reader, PATH, "vms", limit=2, part="vms")
+    assert [vm["vm_id"] for vm in listed] == [vm["vm_id"] for vm in order]
+    choices = [("group", vm["group"]) for vm in vms] + [("state", vm["state"]) for vm in vms]
+    for name, value in sorted(set(choices)):
+        found, totals = walk(reader, PATH, "vms", limit=1, part="vms", device=watch.own.id, **{name: value})
+        expected = [vm for vm in order if vm["device_id"] == watch.own.id and vm[name] == value]
+        assert ([vm["vm_id"] for vm in found], totals) == ([vm["vm_id"] for vm in expected], {len(expected)})
+    found, _ = walk(reader, PATH, "vms", limit=1, part="vms", q=WVM.upper())
+    assert [vm["vm_id"] for vm in found] == [WVM]
+
+
+def test_the_summary_holds_the_figures_alone(watch: Watch) -> None:
+    reader = admin(watch).browser
+    scene(watch)
+    built(reader)
+    whole = reader.get(PATH).json()
+    found = reader.get(PATH, params={"part": "summary"}).json()
+    assert not {"devices", "vms", "orgs", "ci_pulls", "images"} & set(found)
+    for name in ("summary", "hardware_total", "work_state", "assignment_cap", "hub_starts"):
+        assert found[name] == whole[name], name
+    low = sum(1 for item in whole["devices"] if item["capacity_low"])
+    assert (found["devices_total"], found["vms_total"], found["low_total"]) == (2, len(whole["vms"]), low)
+
+
+def test_the_starts_that_wait_on_a_device_are_read_by_pages(watch: Watch) -> None:
+    """`part=queue`: the longest waiting first, also several of one moment, by `kind`; no report and an unknown or
+    removed device give none; only a platform admin reads them, no admin of the device's organization."""
+    reader = admin(watch).browser
+    own = watch.own.id
+    path = {"part": "queue", "device": own}
+    empty = {"part": "queue", "queue": None, "entries": [], "next_before": None, "total": 0}
+    assert reader.get(PATH, params=path).json() == empty
+    times = ("2026-12-27T10:00:02.000Z", "2026-12-27T10:00:01.000Z", "2026-12-27T10:00:02.000Z")
+    entries = [
+        {"kind": kind, "task_id": None, "memory_mib": 2048, "cpus": 1, "since": at, "reason": "cpu", "hold": False}
+        for at in times
+        for kind in ("work", "ci", "work")
+    ]
+    counts = {"session": 0, "work": 150, "ci": 3}
+    watch.desk.execute(
+        "INSERT INTO hub.device_vm_queue (device_id, ts, counts, entries) VALUES (%s, %s, %s, %s)",
+        own,
+        watch.now() - timedelta(seconds=read.STALE_SECONDS + 1),
+        Jsonb(counts),
+        Jsonb(entries),
+    )
+    first = reader.get(PATH, params=path).json()
+    assert (first["queue"]["counts"], first["queue"]["stale"], first["total"]) == (counts, True, 9)
+    listed, totals = walk(reader, PATH, "entries", limit=2, **path)
+    assert ([item["since"] for item in listed], totals) == (sorted(item["since"] for item in entries), {9})
+    texts = [sorted(json.dumps(item, sort_keys=True) for item in items) for items in (listed, entries)]
+    assert texts[0] == texts[1]
+    assert walk(reader, PATH, "entries", limit=1, kind="ci", **path)[1] == {3}
+    for user in (watch.admin, watch.member):
+        for params in (path, {"part": "summary"}, {"part": "devices"}, {"part": "vms", "device": own}):
+            assert user.browser.get(PATH, params=params).status_code == 403
+    watch.desk.execute("UPDATE hub.device SET state = 'removed' WHERE id = %s", own)
+    assert reader.get(PATH, params=path).json() == empty
+
+
+def test_an_answer_is_cut_into_its_rows_whatever_its_texts_hold() -> None:
+    """The marks between the rows cut nothing inside a text, and an answer of another form is read whole."""
+    text = '"],"vms":[{"vm_id":"x"},{"device_id":"y"}],"orgs":[],"summary":'
+    device = {"device_id": "019b0000-0000-7000-8000-000000000001", "name_hint": text}
+    vm = {"vm_id": "vm-1", "device_id": device["device_id"], "kind": "work", "state": "running", "session_id": None}
+    org = {"org_id": "019c0000-0000-7000-8000-000000000001", "private": False, "owner_id": None}
+    body = {"devices": [device], "vms": [vm, {**vm, "vm_id": "vm-2"}], "orgs": [org], "summary": {"note": text}}
+    figures = {"hardware_total": {"devices": 1}}
+    for answer in (
+        fleet.encode({**body, **figures}),
+        json.dumps({**figures, **body}).encode(),  # with spaces and in another order
+    ):
+        index = fleet_pages.Index(answer)
+        assert [index.devices[0], index.vms[0], index.vms[1]] == [device, *body["vms"]]
+        assert ({key: json.loads(value) for key, value in index.orgs.items()}, index.rest["summary"]) == (
+            {org["org_id"]: org},
+            {"note": text},
+        )
+    bare = fleet.encode({"devices": [], "vms": [], "orgs": [], "summary": {}, "hardware_total": {"devices": 0}})
+    assert (len(fleet_pages.Index(bare).devices), len(fleet_pages.Index(bare).vms)) == (0, 0)
+
+
+def test_the_names_are_ordered_by_their_numbers_and_fit_a_cursor() -> None:
+    def place(name: str) -> Any:
+        return fleet_pages.SORTS["name"][0]({"host_name": name})
+
+    assert place("DFX2") < place("dfx10") < place("dfx10a")
+    for name in ("é" * 100, "\U0001f600" * 100, '"' * 100, "1 " * 50, "x" * 100):
+        assert len(ordered.cursor((*place(name), 2**128))) <= paging.CURSOR_MAX

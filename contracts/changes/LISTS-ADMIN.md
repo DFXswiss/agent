@@ -24,7 +24,9 @@ A request without the new parameters gets the answer of before; only the monitor
 - `api/subscriptions-summary.request.json`: optional `limit`, `sort` (`least_free`, `usable_again`) and, with `variant`, `before`; the response: `subscriptions_total` and `next_before` of a variant, `subscriptions_total` of each total of `sections` and `orgs_total` of the urgency holds.
   With `part` (`owner_requests`, `urgency_holds`, `parts`, `subscriptions`), `section` and `provider` the answer is one page of that list: `part`, `entries`, `next_before` and `total`, both variants null; it is ordered and fetched as every summary is (`order`).
 - `api/subscription-limits.request.json`: optional `limit`; the response: with it `total`.
-- `api/platform-fleet.request.json`: optional `limit`, `part` (`devices`, `vms`), `before` and `device`; the response: `devices_total`, `vms_total` and `vms_total` of a device, or the page of the part.
+- `api/platform-fleet.request.json`: optional `limit`, `part` (`devices`, `vms`, `queue`, `summary`), `before`, `device`, `presence`, `kind`, `attention`, `sort`, `dir`, `q`, `group` and `state`; the response: `devices_total`, `vms_total` and `vms_total` of a device, or the page of the part.
+  `part=summary` is the figures without a list, with `low_total`, the devices low on capacity.
+  `part=queue` with `device` is the starts that wait on that device for a VM (`queue`, `entries`), which no answer gave before.
 - `api/monitoring-overview.response.json`: `vms_total` and `sessions_total` of a device, `sessions_total` of a VM and `workvms_total` of a session.
 - `api/monitoring-overview.request.json`: `part=device` with `device` and `part=vm` with `vm`: one page of the VMs on a device or of the sessions on a VM with their work VMs, as `part=unassigned`.
 - `api/org-audit.response.json`: `total` on a page of the rows of one task, also with `action`.
@@ -41,6 +43,9 @@ A request without the new parameters gets the answer of before; only the monitor
 - The lists inside a row of the usage end at `limit`, and their numbers say how many there are; the people of a subscription and the sessions of a person on it have pages of their own (`subscription`, `user`).
 
 - `need`, `state`, `sort`, `provider` and `via` go with `limit` or `part` only, and a total counts the rows they leave.
+- `sort=name` and `q` of the platform's devices know the host name and the hardware name, never a label: labels are sealed.
+- `images` in an answer to `limit` or `part=vms` holds only the images of its VMs, and `assignment.image` is the place in that list.
+- `total` of `part=queue` counts the starts the device named, at most its 100 oldest; `queue.counts` counts all that wait.
 - A page of subscriptions by `attention` or `waiting` follows the need of now: a row can change its place between two pages.
 
 ## Compatibility

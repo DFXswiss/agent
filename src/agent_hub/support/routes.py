@@ -166,10 +166,12 @@ def _part(connection: Any, org: UUID, part: str, wanted: _Wanted) -> tuple[list[
     statement, the total counted over at most `RELEASES_TOTAL_MAX` + 1 rows (ADR-1191)."""
     shown, limit = _PARTS[part], wanted.page.limit
     columns, key = ", ".join(shown.columns), shown.columns[0]
+    named = ", ".join(f"r.{column}" for column in shown.columns)
     behind = "" if wanted.after is None else f" AND {shown.behind}"
     found = connection.execute(
-        f"SELECT c.total, r.* FROM (SELECT count(*) AS total FROM (SELECT 1 FROM {shown.source} LIMIT %(bound)s) AS x)"
-        f" AS c LEFT JOIN LATERAL (SELECT {columns}, row_number() OVER (ORDER BY {shown.order}) AS place"
+        f"SELECT c.total, {named} FROM (SELECT count(*) AS total FROM"
+        f" (SELECT 1 FROM {shown.source} LIMIT %(bound)s) AS x) AS c"
+        f" LEFT JOIN LATERAL (SELECT {columns}, row_number() OVER (ORDER BY {shown.order}) AS place"
         f" FROM {shown.source}{behind} ORDER BY {shown.order} LIMIT %(limit)s) AS r ON true ORDER BY r.place",
         {
             "org": org,
@@ -181,7 +183,7 @@ def _part(connection: Any, org: UUID, part: str, wanted: _Wanted) -> tuple[list[
         },
     ).fetchall()
     # an empty page is the total alone
-    rows, more = paging.cut([row[1:-1] for row in found if row[1] is not None], limit)
+    rows, more = paging.cut([row[1:] for row in found if row[1] is not None], limit)
     following = None
     if more:
         last = str(rows[-1][shown.columns.index(key)])

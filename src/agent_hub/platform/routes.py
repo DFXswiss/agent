@@ -336,18 +336,21 @@ def _finished(shared: bytes, pulls: bytes, now: datetime, built_at: datetime, ou
 def _fleet_page(
     copies: fleet_store.Copies,
     stored: fleet_store.Stored,
-    asked: tuple[ordered.Wanted, str | None],
+    asked: fleet_pages.Asked,
     now: datetime,
     outdated: bool,
 ) -> bytes:
     """The part of the stored answer a request asks for (`fleet_pages.cut`), with the last members of `_finished`; a
-    page of `part` names no `hub_starts`."""
-    found = fleet_pages.cut(copies.index(stored.answer), *asked)
-    pulls = fleet_pages.pulls(stored.pulls, found["vms"])
-    if asked[0].part is None:
-        return _finished(_json(found), pulls, now, stored.built_at, outdated)
-    stand = {"built_at": format_time(stored.built_at), "outdated": outdated}
-    return _json({**found, fleet.CI_PULLS: json.loads(pulls), **stand})
+    page of `part` names no `hub_starts` (the figures of `part=summary` do) and `ci_pulls` only beside VMs."""
+    found = fleet_pages.cut(copies.index(stored.answer), asked)
+    part = asked.page.part
+    if part is None:
+        return _finished(_json(found), fleet_pages.pulls(stored.pulls, found["vms"]), now, stored.built_at, outdated)
+    if part == fleet_pages.VMS:
+        found[fleet.CI_PULLS] = json.loads(fleet_pages.pulls(stored.pulls, found["vms"]))
+    if part == fleet_pages.SUMMARY:
+        found["hub_starts"] = restarts.STATE.served(now)
+    return _json({**found, "built_at": format_time(stored.built_at), "outdated": outdated})
 
 
 @router.get("/v1/platform/fleet", auth="browser", right="platform:admin", read_resource="platform.fleet")
@@ -360,6 +363,14 @@ async def get_fleet(
     before: str | None = None,
     limit: str | None = None,
     device: str | None = None,
+    presence: str | None = None,
+    kind: str | None = None,
+    attention: str | None = None,
+    sort: str | None = None,
+    direction: Annotated[str | None, Query(alias="dir")] = None,
+    q: str | None = None,
+    group: str | None = None,
+    state: str | None = None,
 ) -> Response:
     """Every caller's right is checked on its own, in the statement that reads the stored answer
     (`fleet_store.read`): the hub builds the answer outside the request and stores it with the time it was built for
@@ -377,9 +388,26 @@ async def get_fleet(
     the reader's orgs read in the same statement): never to another platform admin. The process keeps the bytes of the
     answer it read last, and the statement sends them again only for a newer answer (`fleet_store.Copies`).
 
-    With `limit`, `part` or `device` a part of the same stored answer (`fleet_pages`)."""
+    With `limit` or `part` a part of the same stored answer (`fleet_pages`); `part=queue` reads the device's own report
+    instead, with the same right."""
     user = user_of(principal)
-    asked = fleet_pages.asked(part=part, before=before, limit=limit, device=device)
+    asked = fleet_pages.asked(
+        part=part,
+        before=before,
+        limit=limit,
+        device=device,
+        presence=presence,
+        kind=kind,
+        attention=attention,
+        sort=sort,
+        dir=direction,
+        q=q,
+        group=group,
+        state=state,
+    )
+    if asked is not None and asked.page.part == fleet_pages.QUEUE:
+        queue = await asyncio.to_thread(fleet_pages.queue, context.pool, user, asked, context.clock())
+        return Response(_json(queue), media_type="application/json")
     copies = fleet_store.copies_of(request.app.state)
     stored = await asyncio.to_thread(fleet_store.read, context.pool, user, copies)
     builds = fleet_builds(request.app.state, context)

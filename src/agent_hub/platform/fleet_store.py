@@ -190,11 +190,12 @@ class Copies:
         self._lock = threading.Lock()
 
     def index(self, answer: bytes) -> fleet_pages.Index:
-        """`answer` (`Stored.answer`) read from its JSON for the pages, once per answer: requests that come together
-        wait for the one that reads it instead of reading it as well."""
+        """`answer` (`Stored.answer`) cut into its rows for the pages, once per answer: requests that come together
+        wait for the one that cuts it instead of cutting it as well."""
         with self._lock:
             if self._index is None or self._index.answer is not answer:
-                self._index = fleet_pages.Index(answer)
+                with collector.PAUSE:
+                    self._index = fleet_pages.Index(answer)
             return self._index
 
     def marked(self, copy: Copy, marks: fleet.Marks) -> bytes:

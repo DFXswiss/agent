@@ -1,0 +1,10 @@
+{
+  "part": "devices",
+  "presence": "online",
+  "kind": "org",
+  "attention": "1",
+  "sort": "cpu",
+  "dir": "desc",
+  "q": "mini",
+  "limit": "10"
+}

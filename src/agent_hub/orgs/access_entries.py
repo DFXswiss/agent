@@ -134,8 +134,9 @@ def _rows(
     """At most `limit` + 1 rows of the list behind the place `after`, and the number of all its rows."""
     side, order = ("<", " DESC") if kind == SESSION else (">", "")
     behind = "" if after is None else f" WHERE place {side} %(after)s"
+    named = ", ".join(f"r.{column}" for column in _COLUMNS[kind].split(", "))
     found = connection.execute(
-        f"{_LISTS[kind]} SELECT c.total, r.* FROM (SELECT count(*) AS total FROM listed) AS c LEFT JOIN"
+        f"{_LISTS[kind]} SELECT c.total, {named} FROM (SELECT count(*) AS total FROM listed) AS c LEFT JOIN"
         f" (SELECT {_COLUMNS[kind]} FROM listed{behind} ORDER BY place{order} LIMIT %(limit)s) AS r ON true"
         f" ORDER BY r.place{order}",
         {"user": user, "now": now, "after": after, "limit": limit + 1},

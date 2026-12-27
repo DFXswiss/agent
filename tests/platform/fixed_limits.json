@@ -3282,6 +3282,12 @@
   },
   "src/agent_hub/events/ordered.py": {
    "limit": "page"
+  },
+  "src/agent_hub/orgs/member_count.py": {
+   "TOTAL_MAX": "page"
+  },
+  "src/agent_hub/platform/fleet_pages.py": {
+   "SEARCH_MAX": "size"
   }
  },
  "slices": {
@@ -4534,7 +4540,8 @@
    "/properties/devices/maxItems": "page",
    "/properties/images/maxItems": "page",
    "/properties/orgs/maxItems": "page",
-   "/properties/vms/maxItems": "page"
+   "/properties/vms/maxItems": "page",
+   "/properties/entries/maxItems": "page"
   },
   "contracts/api/platform-github-capacity-breakdown.response.json": {
    "/$defs/part/properties/callers/maxItems": "page",
@@ -4606,7 +4613,8 @@
   "contracts/api/subscriptions-list.response.json": {
    "/properties/own_addresses/maxItems": "open",
    "/properties/shared/maxItems": "answer",
-   "/properties/subscriptions/maxItems": "open"
+   "/properties/subscriptions/maxItems": "open",
+   "/properties/groups/maxItems": "answer"
   },
   "contracts/api/subscriptions-summary.response.json": {
    "/$defs/group/properties/subscriptions/maxItems": "open",
@@ -4633,7 +4641,8 @@
    "/$defs/preview/properties/lines/items/properties/held/items/properties/subscriptions/maxItems": "answer",
    "/properties/owner_requests/properties/subscriptions/maxItems": "answer",
    "/properties/history_page/properties/counted/maximum": "integer",
-   "/properties/history_page/properties/total/maximum": "integer"
+   "/properties/history_page/properties/total/maximum": "integer",
+   "/properties/entries/maxItems": "page"
   },
   "contracts/api/subscriptions-usage-hours.response.json": {
    "/$defs/line/properties/tokens/maxItems": "page",
@@ -4653,7 +4662,8 @@
    "/$defs/quota_percent/oneOf/0/maximum": "answer",
    "/$defs/subscription_usage/properties/people/maxItems": "answer",
    "/properties/people/maxItems": "answer",
-   "/properties/subscriptions/maxItems": "answer"
+   "/properties/subscriptions/maxItems": "answer",
+   "/properties/sessions/maxItems": "page"
   },
   "contracts/api/support-releases.response.json": {
    "/properties/releases/maxItems": "page",
@@ -6713,6 +6723,15 @@
   },
   "contracts/api/me-passkeys.response.json": {
    "/properties/passkeys/maxItems": "page"
+  },
+  "contracts/api/org-access-entries.response.json": {
+   "/properties/entries/maxItems": "page",
+   "/properties/restricted/maxItems": "answer"
+  },
+  "contracts/api/org-members-count.response.json": {
+   "/properties/admins/anyOf/0/maximum": "page",
+   "/properties/members/anyOf/0/maximum": "page",
+   "/properties/total/maximum": "page"
   }
  }
 }
