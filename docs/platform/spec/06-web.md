@@ -6962,10 +6962,12 @@ package that converts it ([calm-pages-work-packages.md](../calm-pages-work-packa
 The list only shrinks: a
 listed route that passes fails the run and is removed in the change that made it pass, and no entry is added.
 The unit test `web/tests/core/explanations.test.ts` guards C15 on the catalogs of the client in German and English, the error catalog left out, without opening a page.
-It fails on a sentence of `web/src/ui/` that stands in no catalog.
-It also fails on a catalog text that may explain something (a sentence of six words or more, or any text of ten words or more), that is not only behind the i symbol and that the data file of its area (`web/tests/core/explanations/<area>.json`) does not name.
-Each entry of these files names why its text is visible; `open` marks an explanation that still has to move, and the number of these only goes down.
-Whether the named reason is right is for the review to judge.
+It fails on a text written in `web/src/ui/` instead of a catalog, from six words on and with a sentence mark (`.`, `!` or `?`), except where no person reads it, such as an error for the console, a list of classes or a pattern.
+It also fails on a catalog text that may explain something, that is not only behind the i symbol and that the data file of its area (`web/tests/core/explanations/<area>.json`) does not name.
+A catalog text may explain something from six words on when it has a sentence mark, and from ten words on without one; the words of the whole text count, not those of one sentence.
+Each entry of these files names why its text is visible; `open` marks an explanation that still has to move.
+The file holds the exact number of its `open` entries, so a change of it stands in the diff.
+Whether the named reason is right and that this number does not rise is for the review to judge.
 Reviews
 check the rule for every change of the web client (REVIEW.md "Calm pages").
 A change that converts a page lists every
