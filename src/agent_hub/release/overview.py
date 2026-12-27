@@ -37,6 +37,7 @@ import psycopg
 from agent_hub import github_access
 from agent_hub.automerge.hubfacts import AppRead
 from agent_hub.crypto.encoding import format_time
+from agent_hub.db import advisory
 from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
 from agent_hub.features import MERGE_REQUESTS
@@ -444,8 +445,10 @@ def collect(context: Any) -> int:
             run = PROCESS.loop.run_until_complete
             read = run_pass(context.pool, context.clock, app, permitted, run)
             rules.run_pass(context.pool, context.clock, app.guard, AppRead(app, context.clock), permitted, run=run)
-        finally:
-            connection.execute("SELECT pg_advisory_unlock(%s)", (LOCK_KEY,))
+        finally:  # a failed unlock closes the connection, so the lock never stays on a pooled one
+            advisory.unlock(
+                connection, "SELECT pg_advisory_unlock(%s)", (LOCK_KEY,), key=LOCK_KEY, owner="release.overview"
+            )
     if read:
         LOG.info("release.overview read=%d", read)
     return read

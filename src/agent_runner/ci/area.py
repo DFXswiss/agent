@@ -58,9 +58,11 @@ runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080)
   of a check apply and the VM is billed to that session; the archive goes to the file the order's upload takes.
 
 - **measuring** (`measure`, ADR-2852, called by `agent_runner.ci.measuring`, not over the socket): the VM of a
-  measuring run, run like a check the hub placed here (steps 1 to 5 above, the VM downloads the commit itself), with one
-  difference: the command is the platform's fixed program (`measuring_program`), written with its order into
-  `MEASURING_DIR` before the job starts, and the file it leaves there is the result (`Check.report`).
+  measuring run, run like a check the hub placed here (steps 1 to 5 above), with two differences: the area asks for the
+  download links once the VM is there (`Check.sources`), since they hold for some minutes only, and the VM downloads the
+  commit and the repositories beside it itself, each of those into a new directory at the root; and the command is the
+  platform's fixed program (`measuring_program`), written with its order into `MEASURING_DIR` before the job starts, and
+  the file it leaves there is the result (`Check.report`).
 
 - **app**: the controller reads its app's slug from GitHub (`GET /app` with the app's JWT) and names it every tick;
   the area keeps `<slug>[bot]` in memory, so after a restart of the runner the merge gate refuses until the next tick
@@ -222,6 +224,8 @@ MEASURING_PROGRAM = Path(__file__).with_name("measuring_program.py")
 MEASURING_COMMAND = (
     f"exec python3 -I {MEASURING_DIR}/program.py {MEASURING_DIR}/order.json {WORKSPACE} {MEASURING_DIR}/report.json"
 )
+BESIDE_SCRIPT = 'umask 022 && exec mkdir -- "$1"'
+"""The directory of a repository beside the measured one: a new one, so no name from the hub fills one of the VM's."""
 PUT_SCRIPT = 'umask 077 && mkdir -p "$(dirname "$1")" && exec cat > "$1"'
 REPORT_MAX = 4 * 1024**2
 """The most bytes of a report: 200 rows with a line of 4 KiB each and their names."""
@@ -313,6 +317,8 @@ SCHEDULE_REASON = re.compile(r"[a-z][a-z0-9_]{0,39}")
 """A reason of the hub's retry schedule, exactly the contract's pattern (`ci_retry.reasons` of
 `contracts/api/device-state.response.json`): `schedule_of` refuses a schedule only for a reason the hub could not
 have sent, never for one it may send (a digit)."""
+Source = tuple[str | None, str]
+"""What the VM of a measuring run downloads: a directory at the root, None for `WORKSPACE`, and the link."""
 TIME = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z")
 """The contracts' time (`crypto.encoding.format_time`)."""
 
@@ -583,6 +589,8 @@ class Check:
     fetch: str | None = None
     """A check the hub placed on this device (ML-20, `Area.placed_check`): the head's short-lived codeload link, which
     its CI VM downloads itself (`FETCH_SCRIPT`)."""
+    sources: Callable[[], Awaitable[list[Source] | None]] | None = None
+    """A measuring run: asks for the links the VM downloads, once it is there; None: there are none."""
     files: tuple[tuple[str, bytes], ...] = ()
     """A measuring run (`Area.measure`): the files written into `MEASURING_DIR` before the job starts."""
     report: bytes | None = None
@@ -980,8 +988,16 @@ class Area:
         self.log(f"runner.ci central_build_started check_id={found.check_id} task_id={owner.task_id}")
         return await self._to_end(found)
 
-    async def measure(self, owner: Owner, url: str, *, cpus: int, timeout_seconds: int, order: bytes) -> Check:
-        """A VM of a measuring run (module docstring, **measuring**): the commit of `url`, downloaded by the VM itself,
+    async def measure(
+        self,
+        owner: Owner,
+        sources: Callable[[], Awaitable[list[Source] | None]],
+        *,
+        cpus: int,
+        timeout_seconds: int,
+        order: bytes,
+    ) -> Check:
+        """A VM of a measuring run (module docstring, **measuring**): what `sources` names, downloaded by the VM itself,
         and the platform's program with `order`. Runs to its end and answers the ended check; the VM is deleted on
         every path, as for `build_head`."""
         program = await bulkio.run(MEASURING_PROGRAM.read_bytes)
@@ -992,7 +1008,7 @@ class Area:
             Spec("measuring", MEASURING_COMMAND, ".", cpus, timeout_seconds),
             None,
             hub_placed=True,
-            fetch=url,
+            sources=sources,
             files=(("program.py", program), ("order.json", order)),
         )
         self.checks[found.check_id] = found
@@ -1259,16 +1275,28 @@ class Area:
             await asyncio.shield(asyncio.ensure_future(self._finish(vm, found, life)))
 
     async def _filled(self, shell: jobs.Shell, found: Check) -> bool:
-        """The commit unpacked in the VM and a measuring run's files beside it; False ended the check."""
-        if found.fetch is not None:  # placed here (ML-20): the VM downloads the head itself, the link on stdin
-            argv = ["sudo", "-n", "/bin/sh", "-c", FETCH_SCRIPT, "sh", WORKSPACE, str(ARCHIVE_MAX), str(FETCH_SECONDS)]
-            stdin: bytes | Path | None = (found.fetch + "\n").encode("ascii")
-        else:
-            argv, stdin = ["sudo", "-n", "/bin/sh", "-c", UNPACK_SCRIPT, "sh", WORKSPACE], found.archive
-        steps = [(argv, stdin)]
-        for name, content in found.files:
-            steps.append((["sudo", "-n", "/bin/sh", "-c", PUT_SCRIPT, "sh", f"{MEASURING_DIR}/{name}"], content))
-        for argv, stdin in steps:
+        """The commit unpacked in the VM, and a measuring run's files and repositories beside it; False ended the
+        check."""
+        sources: list[Source] | None = None
+        if found.sources is not None:
+            sources = await found.sources()
+            if not sources:
+                found.end("error", reason="no_source")
+                return False
+        elif found.fetch is not None:  # placed here (ML-20): the VM downloads the head itself
+            sources = [(None, found.fetch)]
+        steps: list[tuple[str, list[str], bytes | Path | None]] = []
+        for folder, url in sources or ():
+            if folder is not None:
+                steps.append((BESIDE_SCRIPT, [f"/{folder}"], None))
+            to = WORKSPACE if folder is None else f"/{folder}"
+            # the link on stdin
+            steps.append((FETCH_SCRIPT, [to, str(ARCHIVE_MAX), str(FETCH_SECONDS)], (url + "\n").encode("ascii")))
+        if sources is None:
+            steps.append((UNPACK_SCRIPT, [WORKSPACE], found.archive))
+        steps += [(PUT_SCRIPT, [f"{MEASURING_DIR}/{name}"], content) for name, content in found.files]
+        for script, values, stdin in steps:
+            argv = ["sudo", "-n", "/bin/sh", "-c", script, "sh", *values]
             try:
                 done = await shell(argv, stdin=stdin, timeout=SYNC_TIMEOUT, limit=4096)
             except WorkVmError:
