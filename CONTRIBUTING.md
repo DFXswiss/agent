@@ -224,7 +224,8 @@ The review does not change files.
   The scripts keep these lines.
   `github.merge_base` merges a list by its rows itself ([ADR-3037](docs/platform/adr/3037-the-platform-merges-the-generated-lists-by-their-rows.md)).
   A conflict it leaves, or one of `git merge`, is resolved by the script of the list: `python3 scripts/last_test_results.py --resolve` or `python3 scripts/response_times.py --resolve`.
-  The script keeps the newer run or measurement of each row and takes rows from before the column `ignored_until` ([ADR-2777](docs/platform/adr/2777-a-row-of-the-two-lists-can-be-ignored-until-a-time.md)) as well.
+  The script of the test runs keeps a row as the side that changed it has it, and the newer run when both sides did; the one of the response times keeps the newer measurement.
+  Both take rows from before the column `ignored_until` ([ADR-2777](docs/platform/adr/2777-a-row-of-the-two-lists-can-be-ignored-until-a-time.md)) as well.
   It cannot tell a value measured in production, so whoever resolves `response-times.csv` checks those rows by the exception named below.
   That the static script of the issue coordinator still runs the whole `pytest` before Ready for review is no instruction to a session ([docs/issue-coordinator.md](docs/issue-coordinator.md)).
   Model lanes never execute tests themselves.

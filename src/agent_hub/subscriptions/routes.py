@@ -262,7 +262,7 @@ async def get_subscriptions_usage_hours(
     since: str | None = None,
     until: str | None = None,
     minute: str | None = None,
-) -> dict[str, Any]:
+) -> Response:
     user = user_id(principal)
     query = hours.checked(since, until, minute, context.clock())
 
@@ -270,7 +270,7 @@ async def get_subscriptions_usage_hours(
         platform = platform_state(connection, context.config.platform_root_key)
         return hours.answer(connection, user, query, platform)
 
-    return await _in_transaction(context, work)
+    return await _encoded(await _in_transaction(context, work))
 
 
 @router.get(
@@ -288,17 +288,17 @@ async def get_workspace_usage_hours(
     since: str | None = None,
     until: str | None = None,
     minute: str | None = None,
-) -> dict[str, Any]:
+) -> Response:
     """The token use per hour of the workspace `org` (`tokens.answer`, ADR-896 section 8): every active member reads
     it; anybody else gets `404 not_found`, as for an unknown organization."""
     user, found = user_id(principal), path_id(org)
     query = hours.checked(since, until, minute, context.clock())
 
-    def work(connection: Any) -> dict[str, Any]:
+    def work(connection: Any) -> bytes:
         rights.require(connection, user, rights.ORG_MEMBER, org_id=found)
         return tokens.answer(connection, found, query)
 
-    return await _in_transaction(context, work)
+    return Response(await _in_transaction(context, work), media_type="application/json")
 
 
 @router.get("/v1/me/subscriptions/summary", auth="browser", right="user", read_resource="me.subscriptions.summary")

@@ -156,6 +156,8 @@ class MergeResult:
     bytes: int
     deleted: int
     skipped: int
+    kept: frozenset[str] = field(default=frozenset(), compare=False)
+    """The workspace's files the pack does not hold and the merge did not drop."""
 
 
 # -- paths ---------------------------------------------------------------------------------------------------------
@@ -796,4 +798,5 @@ def merge_from_vm(
         bytes=sum(pack.files[item][0] for item in changed),
         deleted=deleted,
         skipped=pack.skipped,
+        kept=frozenset(kept),
     )

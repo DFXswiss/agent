@@ -65,6 +65,7 @@ from agent_hub.errors import HubError
 from agent_hub.features import Switches
 from agent_hub.http.writelog import UNAUDITED
 from agent_hub.models import access
+from agent_hub.platform import fleet_store
 from agent_hub.registry import KEY_RESOLVERS, merge_mappings
 from agent_hub.scheduler import load as scheduler_load
 from agent_hub.scheduler import occupancy as scheduler_occupancy
@@ -596,6 +597,16 @@ def images_switch_unbound() -> Iterator[None]:
     scheduler_occupancy._bound["central_images"] = before
 
 
+@pytest.fixture(autouse=True)
+def fleet_read_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The builder of the platform overview's stored answer (`agent_hub.platform.fleet_store`) builds for a read and
+    ends, keeping the answer current for no span after it (`KEEP_SECONDS` 0): a test that reads the fleet - its own
+    checks, or the statement budget and timing tests of other areas through `tests/platform/hub/fleet_beat.py` - leaves
+    no builder that builds every `REFRESH_SECONDS` beside its later work. The tests of the span name their own
+    (`tests/platform/hub/monitoring/test_fleet.py`)."""
+    monkeypatch.setattr(fleet_store, "KEEP_SECONDS", 0.0)
+
+
 @pytest.fixture
 def switches() -> Switches | None:
     """The feature switches of the test hub. None: those of the test feature file for the test hub's environment
@@ -1026,10 +1037,9 @@ def placed_after_the_answer(response: httpx.Response) -> None:
 
 
 class _Inline:
-    """The notification worker of `agent_hub.models.pending`, `agent_hub.usage.frames` and
-    `agent_hub.release.review_close` in a test: queued work runs at once, on the thread that sent the signal, with the
-    test hub's context - after the commit of the call that left it, as the worker runs it, so the call's caller reads
-    the decisions, the frames and the closed task when the call returned."""
+    """The notification worker of `agent_hub.models.pending` and `agent_hub.usage.frames` in a test: queued work runs
+    at once, on the thread that sent the signal, with the test hub's context - after the commit of the call that left
+    it, as the worker runs it, so the call's caller reads the decisions and the frames when the call returned."""
 
     def __init__(self, context: Any) -> None:
         self.context = context
@@ -1042,10 +1052,9 @@ class _Inline:
 def _worker_of_the_areas(worker: Any) -> Iterator[None]:
     """`worker` as the notification worker of the areas that leave work for after an answer, until the block ends."""
     from agent_hub.models import pending  # noqa: PLC0415 - imported with the app's areas
-    from agent_hub.release import review_close  # noqa: PLC0415 - imported with the app's areas
     from agent_hub.usage import frames  # noqa: PLC0415 - imported with the app's areas
 
-    areas = (pending, frames, review_close)
+    areas = (pending, frames)
     kept = [getattr(area, "worker") for area in areas]  # noqa: B009 - the modules' worker, swapped for the test
     for area in areas:
         setattr(area, "worker", worker)  # noqa: B010

@@ -327,6 +327,9 @@ describe('MailboxesSection', () => {
     });
     const card = await screen.findByTestId(`mbcard.${A}`);
     expect(within(card).getByTestId('mbcard.provider')).toHaveTextContent('Signs in at its provider');
+    fireEvent.click(within(card).getByTestId('mbcard.provider.info'));
+    expect(screen.getByTestId('mbcard.provider.info.text')).toHaveTextContent('run this command of the agent tool');
+    fireEvent.click(screen.getByTestId('mbcard.provider.info.close'));
     expect(within(card).queryByTestId('mbcard.primary')).toBeNull();
     // the command is not shown in the open (calm pages C9/C11): the copy control holds it with this mailbox's ID
     expect(card).not.toHaveTextContent('agent-platform');
