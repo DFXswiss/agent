@@ -440,7 +440,4 @@ def test_a_withdrawn_implicit_start_is_cancelled_and_frees_its_place(world: Worl
     assert [line for line in world.logs if "withdrawn" in line] == [
         f"runner.workvm withdrawn task_id={TASK} requests=0 starts=1"
     ]
-    assert any(
-        kind == "workvm.state" and body["state"] == "deleted" and body["reason"] == "session_ended"
-        for _identity, kind, body in world.events
-    )
+    assert any("implicit_start_failed" in line and "error=cancelled" in line for line in world.logs)
