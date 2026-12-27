@@ -13,7 +13,7 @@ from typing import Any
 from agent_runner.crypto.encoding import b64u_encode
 from agent_runner.crypto.ids import uuid7
 from agent_runner.github import signing, watch
-from agent_runner.prompts.resume import RESUMED
+from agent_runner.prompts.resume import PLATFORM_WAKE, RESUMED
 
 from ..operations.kit import TASK, WG
 from .conftest import REPO
@@ -51,7 +51,8 @@ class Deliverer:
     def resumer(self) -> Deliverer:
         return self
 
-    async def resume(self, session: Any) -> str:
+    async def wake(self, session: Any, amend: Any = None, reason: str | None = None) -> str:
+        assert reason == PLATFORM_WAKE  # a resume without it never leaves `resuming` (ADR-1495 section 7, addendum)
         self.resumed.append(session.id)
         return self.answer
 
