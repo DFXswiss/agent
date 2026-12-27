@@ -95,9 +95,9 @@ GitHub (`store.AGAIN`); `prflow.live` repeats it only where that can do no harm.
   was shown or lost - an expired one after `LIVE_WINDOW` -, so a head never has two under way.
 
 A marked start (`hub_starts`) keeps its plain key, and only one that surely never left the hub - expired without a run,
-`stale` or unsent - gets another attempt, with the same waits and `TRIES`, whether or not `Done.live`: it was not carried
-out (`store.read_done`), so neither `ci_recover` nor the question of `ci_lost` follows it. What may have reached GitHub
-is spent as before.
+`stale` or unsent - gets another attempt, with the same waits and `TRIES`, whether or not `Done.live`: it was not
+carried out (`store.read_done`), so neither `ci_recover` nor the question of `ci_lost` follows it. What may have reached
+GitHub is spent as before.
 
 A GitHub write (`WRITES`) beyond the pass's `budget` is not planned but deferred (`Plan.deferred`), so a rate-limited
 pass never half-applies a transition: cancellation and holds come first, the status last.

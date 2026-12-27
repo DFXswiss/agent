@@ -69,9 +69,10 @@ read (`Facts.wait`), else `light_missing`, `checks_held` or `checks_pending`; in
 step names its own reason again once the turn ended. A new job or step clears it; a new reason or code is a new state.
 
 **A branch in a fork** (#2927 of DFXswiss/agent, 2026-12-27): the hub starts no light checks for a fork's head
-(`agent_hub.prflow.plan`: its workflow files would run with this repository's secrets), so waiting `CHECKS_WAIT` for them
-and then giving the job `ask` ends nothing: every commit of the session stays in the fork. While a light workflow of such
-a head has no run, `checks` names `fork_head`, without a limit and without a job; the page of the pull request says so.
+(`agent_hub.prflow.plan`: its workflow files would run with this repository's secrets), so waiting `CHECKS_WAIT` for
+them and then giving the job `ask` ends nothing: every commit of the session stays in the fork. While a light workflow
+of such a head has no run, `checks` names `fork_head`, without a limit and without a job; the page of the pull request
+says so.
 
 **A review that runs or ended** (test (a) of 2026-12-23, task #2633 on DFXswiss/agent#2204): the hub reads the task's
 subagent sessions (`Facts.helpers_read`); while the hub leads only the reviews of this pull request and the state
@@ -321,8 +322,8 @@ auto-merge's read reasons of facts it cannot decide on (`store.start_reason_of`)
 head still run or have not started; `checks_held` - no check of the head is red, yet the checks are not green (a failed
 A38 verdict status, a skipped or neutral run, the gate's hold), so nothing turns green by itself; `light_missing` - a
 light workflow the lifecycle requires has no run on the head; `fork_head` - the same for a branch in a fork, whose light
-checks the hub never starts (module docstring, "A branch in a fork"); `auto_fix` - auto-fix (ADR-1088) orders the fix of the
-conflict; `conflict_list` - the hub's list of the files of both sides is not built yet (ADR-1469); `rerun_pending` -
+checks the hub never starts (module docstring, "A branch in a fork"); `auto_fix` - auto-fix (ADR-1088) orders the fix of
+the conflict; `conflict_list` - the hub's list of the files of both sides is not built yet (ADR-1469); `rerun_pending` -
 the re-run of the job `rerun` has not shown yet (ADR-1467); `turn_open` - the session's turn runs, so the machine
 decides nothing (point 3) and the reason of the wait before it may no longer hold; `no_change_yet` - the head adds
 nothing to its base (module docstring, "A head without change"), so `observe` waits for the session's first change;
