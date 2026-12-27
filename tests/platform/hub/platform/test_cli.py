@@ -29,6 +29,7 @@ from agent_hub.platform import cli
 from agent_hub.scheduler import waiting as scheduler_waiting
 from agent_hub.users import identity as users_identity
 from tests.platform.hub.conftest import (
+    CURRENT_RUNNER_FEATURES,
     FixedClock,
     HubDatabase,
     HubHarness,
@@ -610,15 +611,15 @@ def _waiting_task(hub: HubHarness, org: str, reason: str) -> str:
 
 
 def _own_device(hub: HubHarness, org: str) -> None:
-    """An active device of the organization's own."""
+    """An active device of the organization's own, with the features a runner of this release announces."""
     device = str(uuid_v7())
     with hub.pool.connection() as connection, connection.transaction():
         connection.execute("INSERT INTO hub.principal (id, kind, created_at) VALUES (%s, 'device', now())", (device,))
         connection.execute(
             "INSERT INTO hub.device (id, kind, kem_pub, sig_pub, owner_org, state, enrolled_at, agent_version, os,"
-            " arch, capacity, updated_at) VALUES (%s, 'org', %s, %s, %s, 'active', now(), '0.1.0', 'macos', 'arm64',"
-            " '{}', now())",
-            (device, b"k" * 32, b"s" * 32, org),
+            " arch, capacity, updated_at, features) VALUES (%s, 'org', %s, %s, %s, 'active', now(), '0.1.0', 'macos',"
+            " 'arm64', '{}', now(), %s)",
+            (device, b"k" * 32, b"s" * 32, org, CURRENT_RUNNER_FEATURES),
         )
         connection.execute(
             "INSERT INTO hub.org_member (org_id, principal_id, kind, role, joined_seq)"
