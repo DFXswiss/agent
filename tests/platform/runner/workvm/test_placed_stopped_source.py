@@ -1,0 +1,398 @@
+"""A placed work VM that is stopped keeps its disk on its target, and its session's device starts it again there (ML-18,
+`agent_runner.workvm.placed_source`, "Stop"), on a real runner store.
+
+`Keeping` stands for a hub that knows `stop` and `resume`; `HubSide` of `test_placed_source.py` is one that does not.
+The target's side is `test_placed_stopped_target.py`.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Mapping
+from datetime import datetime, timedelta
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from agent_runner.operations.extensions import OperationFailed
+from agent_runner.sync.http import HubRefusal
+from agent_runner.workvm import manager as manager_module
+from agent_runner.workvm import placed_source, records, remote
+from agent_runner.workvm.manager import NOT_THERE, WorkVms
+
+from .kit import SESSION, START, World, session
+from .test_placed_source import ID, OTHER, HubSide, answer, recorded, rows, wire, world
+from .test_remote_calls_stream import PLACEMENT, B
+
+__all__ = ["world"]
+
+RUN = {"cpus": 4, "command": "true", "sync": "none", "wait_seconds": 0}
+KEPT = ("stopped", None, PLACEMENT, True)
+SILENT = ConnectionError("no hub")
+
+
+class Keeping(HubSide):
+    """A hub that keeps the disk of a stopped placement: `told` are the actions it got, `words` its next answers to one
+    of them (a body, or the error the hub client raises), else it does what it is told."""
+
+    def __init__(self, *answers: Any, standing: Any = None, **words: list[Any]) -> None:
+        super().__init__(*answers, standing=standing)
+        self.told: list[str] = []
+        self.words = words
+
+    async def post(self, path: str, body: Mapping[str, Any]) -> Mapping[str, Any]:
+        action = body.get("action")
+        if action is None or self.refusal is not None:
+            return await super().post(path, body)
+        assert body == {"placement_id": PLACEMENT, "action": action}
+        self.told.append(action)
+        if self.words.get(action):
+            word: Any = self.words[action].pop(0)
+            if isinstance(word, Exception):
+                raise word
+            return dict(word)
+        state = "stopped" if action == "stop" else "placed"
+        self.standing = answer("stopped" if action == "stop" else "running")
+        return {"state": state, "kept_until": "2026-12-28T12:00:00.000Z", "reason": None}
+
+
+async def stopped_at(vms: WorkVms) -> datetime | None:
+    found = await records.get(vms.deps.db, ID)
+    assert found is not None
+    return found.stopped_at
+
+
+def test_a_stopped_vm_keeps_its_disk_and_runs_again_at_the_next_call(world: World) -> None:
+    """The hub is told `stop`, never an end; the next call starts the same VM under a fresh key, once for calls side by
+    side."""
+
+    async def body(vms: WorkVms) -> Keeping:
+        hub = Keeping()
+        placed = wire(world, vms, hub)
+        vm = await recorded(vms)
+        before = await records.remote_key(vms.deps.db, ID)
+        assert await vms.stop(vm, reason="credit_exhausted")
+        assert not await vms.stop(vm, reason="credit_exhausted")
+        assert rows(world) == [KEPT]
+        assert await stopped_at(vms) == world.now
+        assert hub.told == ["stop"]
+        await asyncio.gather(*(vms.call(None, session(), "workvm_exec", RUN) for _ in range(2)))
+        assert hub.told == ["stop", "resume"]
+        assert rows(world) == [("running", None, PLACEMENT, True)]
+        assert await stopped_at(vms) is None
+        assert await records.remote_key(vms.deps.db, ID) != before
+        assert placed.known == {ID}
+        return hub
+
+    assert world.run(body).cancelled == []
+    assert world.calls == []  # nothing of it runs on this device
+
+
+def test_an_idle_vm_and_one_of_a_paused_session_are_stopped(world: World) -> None:
+    async def body(vms: WorkVms) -> None:
+        hub = Keeping()
+        placed = wire(world, vms, hub)
+        vm = await recorded(vms)
+        placed.known.add(ID)
+        assert await vms.pause(session(), reason="session_paused") == [ID]
+        assert rows(world) == [KEPT]
+        made = await vms.request(session(), {"cpus": 4})
+        assert (made["workvm_id"], made["created"]) == (ID, False)
+        world.now += timedelta(seconds=world.settings.idle_seconds + 1)
+        assert await placed._idle(vms, vm)
+        assert rows(world) == [KEPT]
+        assert (hub.told, hub.cancelled) == (["stop", "resume", "stop"], [])
+
+    world.run(body)
+
+
+@pytest.mark.parametrize(
+    ("word", "standing"),
+    [
+        (HubRefusal(503, "unavailable"), None),
+        (SILENT, None),
+        ({"state": "stopped", "reason": "device_offline"}, None),
+        ({"state": "placed", "reason": None}, answer("stopped", reason="workvm_unavailable")),
+        ({"state": "placed", "reason": None}, answer("accepted")),
+    ],
+    ids=["refused", "silent", "offline", "no-room", "too-long"],
+)
+def test_a_vm_that_does_not_start_again_stays_stopped_and_says_so(
+    world: World, monkeypatch: pytest.MonkeyPatch, word: Any, standing: Any
+) -> None:
+    """Never a new VM with an empty disk: the call fails, retryable, and the time of the first stop stays."""
+
+    async def body(vms: WorkVms) -> None:
+        hub = Keeping(resume=[word])
+        wire(world, vms, hub)
+        await vms.stop(await recorded(vms), reason="credit_exhausted")
+        first = await stopped_at(vms)
+        world.now += timedelta(minutes=5)
+        if standing is not None:
+            hub.standing = standing
+        if standing == answer("accepted"):
+            monkeypatch.setattr(placed_source, "RESUME_SECONDS", 0.0)
+        with pytest.raises(OperationFailed) as caught:
+            await vms.request(session(), {"cpus": 4})
+        assert (caught.value.code, caught.value.retryable, caught.value.message) == (
+            "workvm_unavailable",
+            True,
+            NOT_THERE,
+        )
+        assert rows(world) == [KEPT]
+        assert await stopped_at(vms) == first
+        assert hub.told == ["stop", "resume", "stop"]  # nobody waits for that start any more
+        assert (await vms.request(session(), {"cpus": 4}))["workvm_id"] == ID
+        assert hub.cancelled == []
+
+    world.run(body)
+
+
+def test_a_resume_whose_end_the_hub_does_not_hear_is_stopped_by_the_pass(world: World) -> None:
+    async def body(vms: WorkVms) -> None:
+        hub = Keeping(resume=[SILENT])
+        placed = wire(world, vms, hub)
+        await vms.stop(await recorded(vms), reason="credit_exhausted")
+        hub.words["stop"] = [SILENT]
+        with pytest.raises(OperationFailed) as caught:
+            await vms.request(session(), {"cpus": 4})
+        assert caught.value.message == NOT_THERE
+        assert rows(world)[0][0] == "stopping"
+        assert await placed.settle(vms) == []
+        assert rows(world) == [KEPT]
+
+    world.run(body)
+
+
+def test_a_vm_whose_kept_disk_is_gone_is_replaced_by_a_new_one(world: World) -> None:
+    """As a stopped VM of this device after its keep time: the caller gets a new VM."""
+
+    async def body(vms: WorkVms) -> Keeping:
+        over = {"state": "ended", "reason": "keep_expired"}
+        hub = Keeping(resume=[over])
+        wire(world, vms, hub)
+        await vms.stop(await recorded(vms), reason="credit_exhausted")
+        hub.words["stop"] = [over]
+        hub.answers = [answer("placed", OTHER), answer("running", OTHER)]
+        made = await vms.request(session(), {"cpus": 4})
+        assert made["created"] is True
+        assert made["workvm_id"] != ID
+        return hub
+
+    world.run(body)
+    assert set(rows(world)) == {("deleted", "idle", PLACEMENT, False), ("running", None, OTHER, True)}
+
+
+def test_a_vm_that_went_while_its_resume_waited_is_not_asked_for(world: World) -> None:
+    async def body(vms: WorkVms) -> None:
+        hub = Keeping()
+        wire(world, vms, hub)
+        vm = await recorded(vms, state="stopped", stopped_at=START)
+        assert await vms.delete(vm, reason="released")
+        assert await vms._resume(vm, SESSION) is None
+        assert (hub.told, hub.cancelled) == ([], [(PLACEMENT, "released")])
+
+    world.run(body)
+
+
+def test_a_cancelled_call_leaves_its_vm_stopped(world: World) -> None:
+    async def body(vms: WorkVms) -> None:
+        hub = Keeping()
+        wire(world, vms, hub)
+        await vms.stop(await recorded(vms), reason="credit_exhausted")
+        entered = asyncio.Event()
+
+        async def hang() -> None:
+            entered.set()
+            await asyncio.Event().wait()
+
+        hub.on_poll = {len(hub.asked) + 1: hang}
+        pending = asyncio.create_task(vms.request(session(), {"cpus": 4}))
+        await entered.wait()
+        assert rows(world)[0][0] == "starting"
+        pending.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await pending
+        assert rows(world) == [KEPT]
+        assert hub.told == ["stop", "resume", "stop"]
+
+    world.run(body)
+
+
+@pytest.mark.parametrize("silence", [HubRefusal(503, "unavailable"), SILENT], ids=["refused", "silent"])
+def test_a_stop_the_hub_did_not_hear_is_told_again(world: World, silence: Exception) -> None:
+    """By the pass or by the next call; until then nothing runs there and no VM is made anew."""
+
+    async def body(vms: WorkVms) -> None:
+        hub = Keeping(stop=[silence] * 3)
+        placed = wire(world, vms, hub)
+        assert not await vms.stop(await recorded(vms), reason="credit_exhausted")
+        assert rows(world) == [("stopping", None, PLACEMENT, True)]
+        assert await placed.settle(vms) == []
+        with pytest.raises(OperationFailed) as caught:
+            await vms.request(session(), {"cpus": 4})
+        assert caught.value.message == NOT_THERE
+        assert rows(world) == [("stopping", None, PLACEMENT, True)]
+        assert (await vms.request(session(), {"cpus": 4}))["workvm_id"] == ID
+        assert hub.told == ["stop"] * 4 + ["resume"]
+        assert hub.cancelled == []
+
+    world.run(body)
+
+
+@pytest.mark.parametrize(
+    "left", [{"state": "stopping"}, {"state": "starting", "stopped_at": START}], ids=["stop", "resume"]
+)
+def test_what_a_crash_cut_off_is_stopped_after_the_restart(world: World, left: dict[str, Any]) -> None:
+    """The row was written before the hub was asked, so whatever the hub did, the disk is kept and nothing runs."""
+
+    async def body(vms: WorkVms) -> None:
+        hub = Keeping()
+        placed = wire(world, vms, hub)
+        world.now += timedelta(hours=1)
+        await recorded(vms, **left)
+        assert await placed.settle(vms) == []
+        assert rows(world) == [KEPT]
+        assert await stopped_at(vms) == left.get("stopped_at", world.now)
+        assert (hub.told, hub.cancelled) == (["stop"], [])
+
+    world.run(body)
+
+
+@pytest.mark.parametrize(
+    ("standing", "told", "row"),
+    [
+        (answer("stopped"), [], KEPT),
+        ("closed", [], KEPT),
+        (answer("running"), ["stop"], KEPT),
+        (answer("ended", reason="keep_expired"), ["stop"], ("deleted", "idle", PLACEMENT, False)),
+        (answer("ended", reason="ended"), ["stop"], ("deleted", "failed", PLACEMENT, False)),
+    ],
+    ids=["stopped", "no-word", "runs", "expired", "disk-gone"],
+)
+def test_the_pass_follows_the_hubs_word_on_a_stopped_vm(
+    world: World, standing: Any, told: list[str], row: tuple[Any, ...]
+) -> None:
+    async def body(vms: WorkVms) -> None:
+        hub = Keeping(standing=standing)
+        if row[0] == "deleted":
+            hub.words["stop"] = [{"state": "ended", "reason": standing["reason"]}]
+        placed = wire(world, vms, hub)
+        await recorded(vms, state="stopped", stopped_at=START)
+        assert await placed.settle(vms) == ([ID] if row[0] == "deleted" else [])
+        assert hub.told == told
+        assert rows(world) == [row]
+
+    world.run(body)
+
+
+def test_the_pass_leaves_a_vm_that_changed_while_it_waited(world: World) -> None:
+    async def body(vms: WorkVms) -> None:
+        hub = Keeping(standing=answer("ended"))
+        placed = wire(world, vms, hub)
+        await recorded(vms)
+        assert not await placed._kept(vms, ID)
+        assert hub.told == []
+
+    world.run(body)
+
+
+@pytest.mark.parametrize("status", [400, 404])
+def test_a_hub_that_keeps_no_disk_gets_the_end_of_the_vm(world: World, status: int) -> None:
+    """An older hub refuses the unknown body, one that does not hold the placement does not know it: the stop ends the
+    VM with its own reason, as before the disk was kept."""
+
+    async def body(vms: WorkVms) -> Keeping:
+        hub = Keeping(stop=[HubRefusal(status, "request_invalid")])
+        wire(world, vms, hub)
+        assert await vms.stop(await recorded(vms), reason="credit_exhausted")
+        return hub
+
+    assert world.run(body).cancelled == [(PLACEMENT, "stopped")]
+    assert rows(world) == [("deleted", "credit_exhausted", PLACEMENT, False)]
+
+
+def test_a_release_of_a_stopped_vm_ends_its_placement(world: World) -> None:
+    async def body(vms: WorkVms) -> Keeping:
+        hub = Keeping()
+        wire(world, vms, hub)
+        await vms.stop(await recorded(vms), reason="credit_exhausted")
+        await vms.release(session(), {})
+        return hub
+
+    assert world.run(body).cancelled == [(PLACEMENT, "released")]
+    assert rows(world) == [("deleted", "released", PLACEMENT, False)]
+
+
+def test_the_vm_of_a_test_run_ends_with_its_stop(world: World) -> None:
+    """As on this device; one in use stays for an idle stop."""
+
+    async def body(vms: WorkVms) -> Keeping:
+        hub = Keeping()
+        wire(world, vms, hub)
+        vm = await recorded(vms, scope="run", session_id=SESSION)
+        vms.calls[ID] = 1
+        assert not await vms.stop(vm, reason="idle")
+        vms.calls[ID] = 0
+        assert await vms.stop(vm, reason="credit_exhausted")
+        assert not await vms.stop(vm, reason="credit_exhausted")
+        return hub
+
+    hub = world.run(body)
+    assert (hub.told, hub.cancelled) == ([], [(PLACEMENT, "stopped")])
+
+
+def test_a_call_that_begins_during_an_idle_stop_keeps_the_vm(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def body(vms: WorkVms) -> None:
+        hub = Keeping()
+        wire(world, vms, hub)
+        vm = await recorded(vms)
+        update = records.update
+
+        async def raced(db: Any, workvm_id: str, **changes: Any) -> Any:
+            if changes.get("state") == "stopping":
+                vms.calls[workvm_id] = 1
+            return await update(db, workvm_id, **changes)
+
+        monkeypatch.setattr(manager_module.records, "update", raced)
+        world.now += timedelta(seconds=world.settings.idle_seconds + 1)
+        assert not await vms.stop(vm, reason="idle")
+        assert hub.told == []
+        assert rows(world) == [("running", None, PLACEMENT, True)]
+
+    world.run(body)
+
+
+def test_a_call_from_before_a_stop_never_repeats_itself_after_the_resume(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`RemoteShell` opens the stream again for a call whose stream broke. After a stop it must not: the command would
+    run a second time in the VM that runs again."""
+
+    async def body(vms: WorkVms) -> None:
+        placed = wire(world, vms, Keeping())
+        vm = await recorded(vms)
+
+        async def linked(_vm: Any) -> Any:
+            return SimpleNamespace(opener=lambda: "stream")
+
+        monkeypatch.setattr(placed, "_connect", linked)
+        old: Any = await placed.shell(vm).connect()
+        assert old.opener() == "stream"
+        assert await placed.stop(vm, "idle") == "stopped"
+        new: Any = await placed.shell(vm).connect()
+        assert new.opener() == "stream"
+        with pytest.raises(remote.LinkBroken):
+            old.opener()
+
+    world.run(body)
+
+
+def test_a_word_that_is_no_state_of_a_kept_disk_changes_nothing(world: World) -> None:
+    async def body(vms: WorkVms) -> None:
+        wire(world, vms, Keeping(stop=[{"state": "running", "target": B}]))
+        assert not await vms.stop(await recorded(vms), reason="credit_exhausted")
+        assert rows(world) == [("stopping", None, PLACEMENT, True)]
+
+    world.run(body)

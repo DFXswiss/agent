@@ -264,6 +264,8 @@ TABLES = {
         "remote_target",
         "remote_ticket",
         "remote_key",
+        # 20261227194730_workvm_kept_placement (ML-18): the hub's placement of a work VM this device runs for it
+        "placement",
     ],
     "workvm_mirror": ["workvm_id", "session_id", "root", "manifest", "updated_at"],
     "workvm_image": ["name", "state", "built_at"],
