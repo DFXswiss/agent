@@ -307,8 +307,9 @@ def _skip_cell(row: Sequence[Any] | None, now: datetime) -> Cell:
     if ended is None or ended < started_at:
         state = "running" if now - started_at < skips.GIVE_UP else "failed"
     else:
-        state = "failed" if failed_at is not None else "none" if not count else "waiting" if newer else "current"
-    return {"state": state, "count": count, "read_at": _time(read_at)}
+        state = "failed" if failed_at is not None else "waiting" if newer else "current" if count else "none"
+    # no marker found is no 0 while a newer read is still to say whether there is one
+    return {"state": state, "count": count if count or state == "none" else None, "read_at": _time(read_at)}
 
 
 def _joined(cells: Sequence[Cell]) -> Cell:

@@ -44,7 +44,7 @@ Status: Accepted (2026-12-27), on the owner's order of 2026-12-27.
     Each number has its state and the time it was read: `current`, `running`, `waiting` (a newer state follows), `failed`, `unread`, or `none`.
     `none` says "none kept here": the repository has neither the list nor, for the tests, any marker.
     A repository that keeps the list and ignores nothing shows 0.
-    The number of the markers waits as soon as the branch has a newer head than the one read.
+    The number of the markers waits as soon as the branch has a newer head than the one read, also where that read found none; then no number stands there, never a 0.
     The rows of a list whose file was removed count nowhere in the table and in `state=skipped`.
 11. **Each number opens its entries.**
     The measurements open the list of endpoints with `state=ignored`.
