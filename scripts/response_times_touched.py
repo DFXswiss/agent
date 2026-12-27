@@ -259,7 +259,7 @@ def entered(root: Path, base: str, names: Iterable[str]) -> dict[str, Any]:
     ask = asked(root)
     found: dict[str, Any] = {}
     added = times.branch_entries(ask, root, file, times.with_entries, start=base, base=base)
-    of_base = functools.partial(times.ran_at, ask, file, times.entries.TIMES, base)
+    of_base = functools.partial(times.held_by, ask, file, times.entries.TIMES, base)
     for name, values in times.runs_in(times.entries.TIMES, added, of_base):
         row = times.row_of((name, *values))
         if name in names and row is not None and times.newer(row, found.get(name)):
@@ -291,7 +291,7 @@ def renewed(root: Path, base: str, names: Iterable[str]) -> dict[str, Any]:
     if not found:
         return result
     first = min(row.measured_at for rows in found.values() for row in rows)  # no older commit holds one of them
-    held = rows_at(root, commits(f"--since={first.isoformat()}", base)).values()
+    held = rows_at(root, commits(times.since(first), base)).values()
     for name, rows in found.items():
         of_base = {row.measured_at for old in held if (row := old.get(name)) is not None}
         mine = [row for row in rows if row.measured_at not in of_base]

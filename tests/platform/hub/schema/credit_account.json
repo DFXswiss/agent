@@ -13,7 +13,7 @@
   "notes": {
     "triggers": [
       "when a balance changed by hand filled used up credit up again (agent_hub.scheduler.delivery._PAID_SINCE,",
-      "migration 20261227164500_credit_account_refilled)"
+      "migrations 20261227164500_credit_account_refilled and 20261227193500_credit_account_refilled_at)"
     ]
   }
 }

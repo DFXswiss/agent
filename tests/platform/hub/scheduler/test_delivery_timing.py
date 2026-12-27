@@ -3,12 +3,12 @@ that wait too long (`delivery.measure`) and those delivered late since the last 
 answer within 100 ms each at a volume like production's, all their statements together, each single call. So does the
 statement that stores the steps with `ready_since` (`sessions.transitions`), for one session and for `CROWD` at once.
 
-The estate is that of the scheduler's timing test (100,000 tasks, 520,000 main sessions on 300 devices); `CROWD` resting
-sessions of it stand on one connected device, more than the largest device held on 2026-12-26 (128), every second one
-suspended for model quota, each with `STEPS` transitions, so the statement reads the newest of many. Every step to
-`working` names since when its session could have taken a prompt, as the hub stores it. For `delivered` every one of
-them took a turn up just before, after a long rest, and `LONG` of them have the longest history of production (933
-steps on 2026-12-25).
+The estate is that of the scheduler's timing test (100,000 tasks, 520,000 main sessions on 300 devices); `CROWD`
+resting sessions of it stand on one connected device, more than the largest device held on 2026-12-26 (128), every
+second one suspended for model quota with platform access, each with `STEPS` transitions, so the statement reads the
+newest of many. Every step to `working` names since when its session could have taken a prompt, as the hub stores it.
+For `delivered` every one of them took a turn up just before, after a long rest, and `LONG` of them have the longest
+history of production (933 steps on 2026-12-25).
 
 Two calls that store such steps are measured as a whole at the hub (ADR-1191 section 2, `HubTime`), each call for
 another session with such a history: `POST /v1/device/outbox` with a paused session's step to `resuming`, which reads
@@ -74,7 +74,7 @@ def _stored(desk: Desk, owner: psycopg.Connection[Any], crowd: list[UUID]) -> di
     statement = transitions._STORE_ALL.format(ready=delivery.ready_since_sql())
     figures = {}
     with desk.hub.pool.connection() as connection:
-        for name, count in (("one step after 933", 1), (f"{CROWD} steps at once", CROWD)):
+        for name, count in ((f"one step after {LONG_STEPS + 1}", 1), (f"{CROWD} steps at once", CROWD)):
             states = ["resuming" if place % 2 == 0 else "working" for place in range(count)]
             values = (crowd[:count], states, [None] * count, [now] * count, [now] * count, [None] * count)
 
@@ -148,7 +148,8 @@ def test_the_late_prompts_are_measured_within_100_ms_at_production_volume(
     assert len(crowd) == CROWD
     owner.execute("UPDATE hub.session SET device_id = %s WHERE id = ANY(%s)", (device, crowd))
     owner.execute(
-        "UPDATE hub.session SET state = 'suspended', state_reason = 'model_quota_exhausted' WHERE id = ANY(%s)",
+        "UPDATE hub.session SET state = 'suspended', state_reason = 'model_quota_exhausted', model_access = 'platform'"
+        " WHERE id = ANY(%s)",
         (crowd[::2],),
     )
     owner.execute(
@@ -162,7 +163,9 @@ def test_the_late_prompts_are_measured_within_100_ms_at_production_volume(
     assert desk.prompt(desk.scene.writer, task).status_code == 200
     # suspended for a model quota that is back: the credit of its organization is asked as well
     owner.execute(
-        "UPDATE hub.session SET state = 'suspended', state_reason = 'model_quota_exhausted' WHERE id = %s", (session,)
+        "UPDATE hub.session SET state = 'suspended', state_reason = 'model_quota_exhausted', model_access = 'platform'"
+        " WHERE id = %s",
+        (session,),
     )
     desk.hub.clock.advance(60)
     desk.online(desk.scene.device)

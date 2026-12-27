@@ -995,6 +995,7 @@ Only
 the release pull requests and the pushes of `develop`, `staging` and `main` run them without it: a release pull request
 `develop` -> `staging` or `staging` -> `main` ([ADR-758](../adr/758-three-environments-each-follows-its-branch.md)) of
 this repository takes both from the push run of its head's commit, which runs on every commit of `develop` and `staging`, also while the pull request is a draft or has a merge conflict, since the light jobs check no draft and no label ([ADR-957](../adr/957-fewer-ci-runs-per-head.md)).
+One more kind is added since 2026-12-27: a pull request no task leads gets them from the hub without a review ([ADR-1921, amendment of 2026-12-27](../adr/1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md#amendment-of-2026-12-27-red-light-checks-show-before-staging)).
 A pull request becomes ready on the light checks alone.
 Before every merge of the release pull request `staging` ->
 `main` the heavy tests have fresh results and every endpoint a fresh response time in the two lists at its head, together with a release review and the Cloudflare security review
@@ -1131,7 +1132,7 @@ pull request (`scripts/agent_ci_check.py`, [ADR-817](../adr/817-ci-never-queues-
     and posts the commit status `heavy results check` on that head, which no ruleset requires
 - Workflow: `platform-release-gate.yml` (`release gate`)
   - Trigger: the release pull request `staging` -> `main` (opened, reopened, new head) and a person's re-run, nothing else ([ADR-1065](../adr/1065-a38-test-and-review-protocol.md) section 13)
-  - Jobs: `gate` judges the light checks, the items `heavy results` (the same script at the head of that pull request) and `response times` (`scripts/response_times_check.py` at that head) and the two review records, and posts the status `release gate`, which `docs/platform/runbooks/ci-rules/main.json` requires for `main`; it starts no suite and no measurement
+  - Jobs: `gate` judges the light checks, the items `heavy results` (the same script at the head of that pull request) and `response times` (`scripts/response_times_check.py` at that head) and the two review records, and posts the status `release gate`, which the hub's merge into `main` waits for and no ruleset requires; it starts no suite and no measurement
     A suite with an aggregator (`test.yml`, `platform-runner.yml`, `platform-web-e2e.yml`) ends with the job `cancelled`, which runs in every dispatched run and, when the run was cancelled before the aggregator started, posts `error` (`cancelled`) for the suite's status ([ADR-2111](../adr/2111-dispatched-runs-report-a-commit-status.md), amendment of 2026-12-23).
 - Workflow: `platform-release-source.yml`
   - Trigger: every PR to `staging` or `main` (opened, reopened, new head, edited; not ready for review), and the dispatch of `auto-release-pr.yaml` on the head branch of each release pull request it opens, with the input `pr`, since GitHub holds the `pull_request` run of a pull request the workflow token opened ([ADR-943](../adr/943-release-pull-request-within-seconds.md), addendum)

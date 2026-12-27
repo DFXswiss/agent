@@ -235,7 +235,7 @@
 - since WP-00 (2026-12-21, #1966): the hub sends `decisions.idle.workvm_s`; `WORKVM_IDLE_SECONDS` is not read.
 
 ### WV-15  Idle stop and deletion of stopped VMs
-- where: `src/agent_runner/workvm/manager.py` `WorkVms.idle_pass` (2723), `WorkVms._idle_one` (2745), `WorkVms._expired`, `WorkVms.stop` (2509)
+- where: `src/agent_runner/workvm/manager.py` `WorkVms.idle_pass` (2723), `WorkVms._idle_one` (2745), `WorkVms._expired` (3958), `WorkVms.stop` (2509)
 - names: `agent_runner.workvm.manager:WorkVms.idle_pass`, `agent_runner.workvm.manager:WorkVms._idle_one`, `agent_runner.workvm.manager:Settings.idle_seconds`, `agent_runner.workvm.manager:Settings.keep_stopped_seconds`, `agent_runner.config:Config.workvm_idle_seconds`, `agent_runner.config:Config.workvm_keep_stopped_seconds`, `agent_runner.workvm.manager:WorkVms.last_call`
 - kind: threshold, schedule, local-state
 - decides: stops a VM after `WORKVM_IDLE_SECONDS` (600) without a call or job and deletes a stopped VM with its disk after `WORKVM_KEEP_STOPPED_SECONDS` (86400).

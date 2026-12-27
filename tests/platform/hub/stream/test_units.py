@@ -7,9 +7,11 @@ from __future__ import annotations
 import asyncio
 import contextvars
 import json
+import threading
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import replace
 from typing import Any, cast
 
 import httpx
@@ -17,6 +19,8 @@ import pytest
 from fastapi import FastAPI
 from websockets.exceptions import InvalidStatus
 
+from agent_hub.auth.keys import ANONYMOUS, ResolvedKey
+from agent_hub.errors import HubError
 from agent_hub.events import notify
 from agent_hub.events.notify import Appended
 from agent_hub.stream import bus as bus_module
@@ -27,6 +31,7 @@ from agent_hub.stream.publish import Audience, MemoryPublisher, Published, curre
 from agent_hub.stream.service import StreamService, close_streams, service_of
 from agent_hub.stream.sse import BrowserStream, LiveEvent, Opening, StreamQuery
 from agent_hub.stream.ws import DeviceSocket
+from agent_hub.vnc.relay import TUNNELS
 from tests.platform.hub.conftest import FIXED_NOW, HubHarness
 from tests.platform.hub.events.support import Scene
 from tests.platform.hub.stream.support import LiveHub, Refused, browser_key, wait_for
@@ -233,6 +238,50 @@ def test_the_events_of_a_failed_batch_are_sent_again_first(monkeypatch: pytest.M
     assert waits == [0.2, 0.3, 0.2]
 
 
+def test_a_revocation_outlives_failed_batches_also_after_the_queue_overflowed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A `close_keys` frame is sent again like an event notification, also one that joins a batch kept from before the
+    queue gave way to a gap; at the stop it goes out on its own channel."""
+    sent: list[list[tuple[str, str]]] = []
+    waits: list[float] = []
+    revoked = bus_module.encode("me", Published(Audience("user", USER), "close_keys", {"key_ids": ["a key"]}))
+    keys, gap = (bus_module.STREAM_CHANNEL, revoked), (notify.CHANNEL, bus_module.GAP)
+
+    class Pool:
+        @contextmanager
+        def connection(self) -> Iterator[Any]:
+            if len(waits) < 2:
+                raise RuntimeError("no connection")
+            yield self
+
+        def execute(self, _query: str, params: tuple[list[str], list[str]]) -> None:
+            sent.append(list(zip(*params, strict=True)))
+            bus._queue.put(None)
+
+    monkeypatch.setattr(bus_module, "QUEUE_MAX", 3)
+    bus = Bus({}, cast(Any, Pool()), "me", on_event=print, on_message=print, on_gap=print)
+
+    def wait(delay: float) -> bool:
+        waits.append(delay)
+        if len(waits) == 1:
+            bus.send_events(["the second", "the third", "the fourth", "the fifth"])  # more than may wait
+            bus.send(revoked)
+        return False
+
+    monkeypatch.setattr(bus._stop, "wait", wait)
+    bus.send_events(["the first"])
+    bus._send_loop()
+    assert sent == [[(notify.CHANNEL, "the first"), gap, keys]]
+    assert len(waits) == 2  # the batch with the gap and the revocation failed once more in between
+    waits.clear()
+    apart: list[Any] = []
+    monkeypatch.setattr(bus._stop, "wait", lambda _delay: True)
+    monkeypatch.setattr(bus, "_send_apart", apart.append)
+    bus.send(revoked)
+    bus._queue.put(None)
+    bus._send_loop()
+    assert apart == [[keys]]
+
+
 def test_a_message_of_this_process_is_skipped_before_it_is_parsed() -> None:
     """The listener skips a message this process sent (it delivered it at once) by the start `encode` gives it, before
     parsing it; one of this instance in another form is still skipped after parsing, and one of another instance is
@@ -372,6 +421,79 @@ def test_the_listener_restores_the_order_of_a_scope(hub: HubHarness, monkeypatch
     service._orgs = frozenset()
     assert arrive(4) == []
     assert service._places == {}
+
+
+def test_gaps_during_a_check_of_the_keys_lead_to_one_more_check(
+    hub: HubHarness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """However many gaps there are, one check of the open keys runs at a time, and the last one starts after the last
+    gap, also while lookups fail; a hub that stops ends the repetition."""
+    service = StreamService(hub.app.state.hub)
+    monkeypatch.setattr(service_module, "KEYS_RETRY_SECONDS", 0.01)
+    monkeypatch.setattr(TUNNELS, "gap_at", None)  # the gaps of this test end with it
+    going, asked, release = [0], [0], threading.Event()
+    failures = [RuntimeError("no connection")]
+
+    def look_up(_context: Any, _keys: Any) -> set[str]:
+        asked[0] += 1
+        going[0] += 1
+        try:
+            assert going[0] == 1
+            assert release.wait(10)
+            if failures:
+                raise failures.pop()
+            return set()
+        finally:
+            going[0] -= 1
+
+    monkeypatch.setattr(service_module, "ended_keys", look_up)
+
+    async def ended(tasks: int) -> None:
+        assert len(service._tasks) == tasks
+        await asyncio.wait_for(asyncio.gather(*service._tasks), 10)
+
+    async def main() -> None:
+        service._gap()
+        while not asked[0]:
+            await asyncio.sleep(0.005)
+        for _ in range(5):
+            service._gap()
+        release.set()
+        await ended(1)
+        assert asked[0] == 2  # the failed one, and one for the five gaps during it
+        service._gap()  # a gap after the check: a new one
+        await ended(1)
+        assert asked[0] == 3
+        failures.extend(RuntimeError("no connection") for _ in range(1000))
+        service._gap()
+        while asked[0] < 6:
+            await asyncio.sleep(0.005)
+        service.closing = True
+        await ended(1)
+        assert failures
+
+    asyncio.run(main())
+    assert not service._keys_checking
+
+
+def test_only_a_refusal_of_the_key_itself_ends_what_it_opened(hub: HubHarness) -> None:
+    """A key counts as ended when its resolver does not know it, or refuses it as revoked or expired; another error is
+    no answer about the key, so the lookup fails and is repeated."""
+
+    def resolve(_context: Any, key: str) -> Any:
+        if key == "agent.unknown":
+            return None
+        if key == "agent.valid":
+            return ResolvedKey(ANONYMOUS, lambda _signature, _text: True)
+        if key == "agent.refused":
+            return ResolvedKey(ANONYMOUS, lambda _signature, _text: True, refusal="key_revoked")
+        raise HubError(key.removeprefix("agent."))
+
+    context = replace(hub.app.state.hub, resolvers={"agent.": resolve})
+    keys = [f"agent.{name}" for name in ("unknown", "valid", "refused", "key_revoked", "session_expired")]
+    assert service_module.ended_keys(context, [*keys, "other"]) == {*keys, "other"} - {"agent.valid"}
+    with pytest.raises(HubError):
+        service_module.ended_keys(context, ["agent.unavailable"])
 
 
 def test_a_scope_resync_reaches_the_streams_that_read_the_scope(hub: HubHarness) -> None:

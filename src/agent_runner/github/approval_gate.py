@@ -48,8 +48,8 @@ repository's trusted `one_review_authors` waive it, no blocking second run, no o
 waived by the owner's line (`review2_waiver`: a comment of a listed account whose first line starts with the prefix
 and names the head commit, at least its first `SHA_MIN` digits). Any failure to read the guard's facts is a reason,
 never a pass. The files and the reviews are read by pull request, not by commit, so the facts count only when the guard
-judged the same head and the pull request still has it after every read (`HeadMoved` otherwise: nothing is published
-or released, and the next round judges the new head).
+judged the same head and the pull request still has it and the same base after every read (`HeadMoved` otherwise:
+nothing is published or released, and the next round judges the pull request as it is then).
 
 **Dismissal**: a check run belongs to one commit. A new head has no `agent/approval` until the gate judged it, so a
 push takes the approval away at once, without any request. A verdict that changes on the same head (a check turned
@@ -87,10 +87,11 @@ reasons of its review evaluation of the comments (`_without_reviews`); the rest 
 local CI report to Review 1 takes the time of the clean, counting Review 1 record of the head instead of the first
 defect-free Review 1 comment's (`Reviews.review1_at`, the guard's `review_at`): without such a record no report counts
 (`a38_guard.REVIEW1_UNRECORDED`, fail closed). While the hub answers that the comments decide, everything is read as
-above. Where Review 2 follows the hub's merge (`review_records.follows` for every pull request of the repository and
-base, `Reviews.follows` for the read one; named by the hub from its setting only while its switch `hub_self_merge` is
-on; ADR-1153, amendments of 2026-12-24, 2026-12-26 and 2026-12-27), a missing Review 2 holds no merge there; a Review 2
-record of the head with a merge blocker holds it as everywhere.
+above. Where Review 2 follows the hub's merge (`Reviews.follows`, the hub's answer for the read pull request and its
+base; from a hub that takes no such question `review_records.follows`, the repositories and bases of the last device
+state; named by the hub from its setting only while its switch `hub_self_merge` is on; ADR-1153, amendments of
+2026-12-24, 2026-12-26 and 2026-12-27), a missing Review 2 holds no merge there; a Review 2 record of the head with a
+merge blocker holds it as everywhere.
 """
 
 from __future__ import annotations
@@ -156,8 +157,9 @@ UNREADABLE = "the facts of the head could not be read"
 RECORD1_MISSING = "no clean Review 1 record of the head"
 RECORD2_NOT_CLEAN = "the Review 2 record of the head is not clean or not of the model the rules name"
 RECORDS_UNREAD = "review records unreadable"
-ReviewFacts = Callable[[str, str, int], Awaitable[review_records.Reviews]]
-"""Reads the hub's review facts of `(repository, head, number)` (`review_records.read` with the runner's context)."""
+ReviewFacts = Callable[[str, str, int, str], Awaitable[review_records.Reviews]]
+"""Reads the hub's review facts of `(repository, head, number, base)` (`review_records.read` with the runner's
+context)."""
 
 
 def record_reasons(found: review_records.Reviews, *, after: bool = False) -> tuple[str, ...]:
@@ -210,8 +212,8 @@ class Facts:
 
 
 class HeadMoved(Exception):
-    """The head of the pull request moved while its facts were read: nothing is judged on mixed facts, the pull
-    request is judged again in the next round."""
+    """The head or the base of the pull request moved while its facts were read: nothing is judged on mixed facts, the
+    pull request is judged again in the next round."""
 
 
 @dataclass(frozen=True)
@@ -498,16 +500,18 @@ async def _review_facts(
     inline: bool,
     named: Mapping[str, Any],
     reviews: ReviewFacts | None,
-    after: bool = False,
+    base: str,
 ) -> tuple[tuple[str, ...], bool, str | None]:
     """The reasons of the review rule, the owner's waiver and, while the review records decided (module docstring,
     "What it judges" and "Review records"), the time of the clean, counting Review 1 record of the head
     (`Reviews.review1_at`, '' without one; None while the comments decide) of `pull` (`(repo, number, head)`);
-    `HeadMoved` when the guard judged another head. `after`: Review 2 follows the hub's merge (`record_reasons`)."""
+    `HeadMoved` when the guard judged another head. Whether Review 2 follows the hub's merge into `base`
+    (`record_reasons`) is the hub's answer just read; the last device state says it only where that answer does not."""
     repo, number, head_sha = pull
-    found = review_records.COMMENTS if reviews is None else await reviews(repo, head_sha, number)
+    found = review_records.COMMENTS if reviews is None else await reviews(repo, head_sha, number, base)
     if found.records:
-        reasons, waiver = await _record_review(client, rule, pull, found, after=after or found.follows)
+        after = review_records.follows(repo, base) if found.follows is None else found.follows
+        reasons, waiver = await _record_review(client, rule, pull, found, after=after)
         return reasons, waiver, found.review1_at()
     api = GateApi(client, asyncio.get_running_loop())
     try:
@@ -820,17 +824,17 @@ async def read_facts(
     if base_rule is not None and base_rule.reviews == "a38":
         ci_changed = await changes_ci(client, repo, number)
         pull = (repo, number, head_sha)
-        after = review_records.follows(repo, base_ref)
         reasons, waiver, review_at = await _review_facts(
-            client, rule, pull, inline=inline, named=named, reviews=reviews, after=after
+            client, rule, pull, inline=inline, named=named, reviews=reviews, base=base_ref
         )
     if review_at is not None:  # the review records decide: the guard orders the report after their Review 1
         named = {**named, "records": True, "review_at": review_at}
     a38 = await _assessed(client, repo, number, head_sha, covered, context=context, **named) if inline else ()
     # every later read (files, reviews) names the pull request, not the commit: the facts belong to `head_sha` only
-    # while it is still the head after all of them
+    # while it is still the head after all of them, and to `base_ref` only while it is still the base: its rule, its
+    # required checks and whether Review 2 follows the merge were read for that base
     again = ops.obj((await client.request("GET", f"/repos/{repo}/pulls/{number}")).data)
-    if ops.obj(again.get("head")).get("sha") != head_sha:
+    if ops.obj(again.get("head")).get("sha") != head_sha or ops.obj(again.get("base")).get("ref") != base_ref:
         raise HeadMoved
     mergeable = data.get("mergeable")
     state = checks_state(runs, statuses)

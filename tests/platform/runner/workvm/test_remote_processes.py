@@ -1,5 +1,6 @@
 """The long-lived processes of a placed work VM (ML-18, `agent_runner.workvm.remote`, "Long-lived processes"): the
-browser's screencast and the relay of a job's SSH agent run through `RemoteShell.spawn` as through the VM's own shell.
+browser's screencast, the relay of a job's SSH agent and the connection to the browser's screen run through
+`RemoteShell.spawn` as through the VM's own shell.
 
 The VM's processes are real ones (`agent_runner.spawner`, a small Python program each) behind the stream stand-in of
 `test_remote_shell.py`; a scripted end sends what a real one never does. Held here: both ways at once with a half close
@@ -24,6 +25,7 @@ import pytest
 
 from agent_runner import spawner
 from agent_runner.vaultuse import ssh
+from agent_runner.vnc import screen
 from agent_runner.workvm import browser_helper, jobs, remote, sshagent
 from agent_runner.workvm.browser_live import spawn_process
 from tests.platform.runner.workvm.test_remote_shell import JOBS, Hub, SimVm, placed, seal, sealed_scratch
@@ -33,6 +35,7 @@ from tests.platform.runner.workvm.test_sshagent import IDENTITIES, SESSION, VM, 
 
 STREAM = browser_helper.stream_argv()
 AGENT = jobs.agent_argv(JOBS[0])
+SCREEN = screen.argv("connect")
 ECHO = """
 import sys
 total = 0
@@ -99,7 +102,7 @@ async def drive(process: Any, data: bytes) -> tuple[bytes, int]:
     return output, await process.wait()
 
 
-@pytest.mark.parametrize("argv", [STREAM, AGENT], ids=["screencast", "agent"])
+@pytest.mark.parametrize("argv", [STREAM, AGENT, SCREEN], ids=["screencast", "agent", "screen"])
 def test_a_process_talks_both_ways_like_a_local_one(tmp_path: Path, argv: list[str]) -> None:
     """One MiB each way, several windows long: the same bytes in the same order, the half close and the exit code as
     from a local process; one start with the argv given, records of one fragment each, nothing in the clear."""
@@ -428,7 +431,7 @@ def test_late_records_of_a_process_that_ended_are_counted(
 # -- what does not start -----------------------------------------------------------------------------------------------
 
 
-def test_the_source_starts_only_the_two_shapes(tmp_path: Path) -> None:
+def test_the_source_starts_only_the_listed_shapes(tmp_path: Path) -> None:
     async def body() -> None:
         shell, hub = scene(tmp_path, Program(ECHO))
         for argv in (
@@ -437,13 +440,15 @@ def test_the_source_starts_only_the_two_shapes(tmp_path: Path) -> None:
             [*AGENT, "more"],
             ["sudo", "-n", jobs.HELPER, "agent", "not-a-job"],
             [*STREAM[:-1], "99999"],
+            screen.argv("start"),
+            [*SCREEN, "more"],
         ):
             with pytest.raises(remote.SpawnFailed, match="call_refused"):
                 await shell.spawn(argv)
         assert hub.streams == 0
 
     asyncio.run(body())
-    assert (remote.classify_process(AGENT), remote.classify_process(STREAM)) == remote.PROCESSES
+    assert tuple(remote.classify_process(argv) for argv in (AGENT, STREAM, SCREEN)) == remote.PROCESSES
 
 
 async def served(server: remote.RemoteServer, blobs: Sequence[bytes]) -> list[tuple[bytes, dict[str, Any]]]:
@@ -470,7 +475,7 @@ async def served(server: remote.RemoteServer, blobs: Sequence[bytes]) -> list[tu
 CALL = "ab" * 16
 
 
-def test_the_target_starts_only_the_two_shapes(tmp_path: Path) -> None:
+def test_the_target_starts_only_the_listed_shapes(tmp_path: Path) -> None:
     """The zero trust of the target: an argv that is not the one of the kind it names, or no list of texts, or a target
     without `spawn` is refused before anything starts."""
 
@@ -518,25 +523,81 @@ def test_a_process_that_cannot_start_and_one_beyond_the_bound_fail_at_once(
 
 
 def test_a_start_that_takes_too_long_is_given_up_and_ended(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The source gives up after `START_SECONDS`; the process that starts later all the same is ended by the
-    `call.end` the source sent."""
+    """The source gives up after `START_SECONDS`; the `call.end` it sends cancels the start on the target, and the
+    stream stays good for the next one."""
     monkeypatch.setattr(remote, "START_SECONDS", 0.1)
-    program = Program(DEAF)
+    program = Program(ECHO)
 
     async def body() -> None:
-        going = asyncio.Event()
+        cancelled: list[bool] = []
 
-        async def late(argv: Sequence[str]) -> Any:
-            await going.wait()
-            return await program(argv)
+        async def late(_argv: Sequence[str]) -> Any:
+            try:
+                await asyncio.Event().wait()
+            finally:
+                cancelled.append(True)
 
         shell, hub = scene(tmp_path, late)
         with pytest.raises(remote.SpawnFailed, match="timeout"):
             await shell.spawn(AGENT)
-        going.set()
-        await until(lambda: bool(program.processes) and hub.server.processes == 0)
-        assert program.processes[0].returncode is not None
+        await until(lambda: hub.server.processes == 0)
+        assert cancelled == [True]
+        monkeypatch.setattr(remote, "START_SECONDS", 10.0)
+        hub.server.spawn = program
+        assert await drive(await shell.spawn(AGENT), b"x") == (b"xtotal 1", 3)
+        assert hub.streams == 1
         await shell.close()
+
+    asyncio.run(body())
+
+
+def test_a_process_whose_stream_has_ended_is_not_started(tmp_path: Path) -> None:
+    """The stream ended between the `call.open` and the start: nothing starts in the VM."""
+
+    async def body() -> None:
+        program = Program(DEAF)
+        server = remote.RemoteServer(SimVm(tmp_path / "vm"), seal(), scratch=tmp_path / "kept", spawn=program)
+        sent: list[int] = []
+
+        async def put(_call: str, number: int, _plain: bytes) -> None:
+            sent.append(number)
+
+        served = server._opened({"call": CALL, "kind": "agent", "argv": AGENT}, put, lambda _done: None)
+        served.stop()
+        await until(lambda: not server._served_tasks)
+        assert (program.argvs, server.processes, sent) == ([], 0, [0])
+
+    asyncio.run(body())
+
+
+def test_a_process_that_starts_after_its_placement_ended_is_ended(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A start that goes on although it was cancelled holds the end of the placement no longer than `END_SECONDS`, and
+    the process it brings ends."""
+    monkeypatch.setattr(remote, "END_SECONDS", 0.1)
+
+    async def body() -> None:
+        program, going, begun = Program(DEAF), asyncio.Event(), asyncio.Event()
+
+        async def stubborn(argv: Sequence[str]) -> Any:
+            begun.set()
+            with contextlib.suppress(asyncio.CancelledError):
+                await asyncio.Event().wait()
+            await going.wait()
+            return await program(argv)
+
+        async def put(_call: str, _number: int, _plain: bytes) -> None:
+            """The stream has gone."""
+
+        server = remote.RemoteServer(SimVm(tmp_path / "vm"), seal(), scratch=tmp_path / "kept", spawn=stubborn)
+        served = server._opened({"call": CALL, "kind": "agent", "argv": AGENT}, put, lambda _done: None)
+        await asyncio.wait_for(begun.wait(), 10.0)
+        served.stop()
+        await asyncio.wait_for(server.close(), 10.0)
+        assert (program.processes, server.processes) == ([], 0)
+        going.set()
+        await until(lambda: bool(program.processes) and program.processes[0].returncode is not None)
 
     asyncio.run(body())
 
@@ -609,8 +670,9 @@ def test_the_target_ends_a_stream_that_breaks_the_rules(tmp_path: Path, records:
         for kind, header, content, number in [opening, *records]:
             named = {"call": CALL, **header}
             to_target.put_nowait(remote.sealed(server.seal, "source", number, kind, named, body=content))
+            await until(lambda: bool(program.processes))  # a stream that ended before would start none
         await asyncio.wait_for(serving, 10.0)  # the target left the stream by itself
-        await until(lambda: bool(program.processes) and server.processes == 0)
+        await until(lambda: server.processes == 0)
         assert program.processes[0].returncode is not None
 
     asyncio.run(body())

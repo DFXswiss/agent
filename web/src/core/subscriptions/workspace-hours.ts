@@ -17,10 +17,10 @@ import {
   hoursWindow,
   type HoursWindow,
   preparedOf,
-  requestHours,
   zoneMinute,
   type ZoneOffset,
 } from './hours';
+import { ordered } from './orders';
 import type { HistoryRange } from './summary';
 
 /** The access kinds of the hub (`agent_hub.subscriptions.tokens.ACCESS`), in its order. */
@@ -77,9 +77,9 @@ export interface WorkspacePart {
   readonly tokens: readonly number[];
 }
 
-/** The target of the read of `window` for the organization `org` (`partial`: `hoursQuery`). */
-export const workspaceHoursTarget = (org: string, window: HoursWindow, partial = true): string =>
-  `/v1/orgs/${encodeURIComponent(org)}/usage/hours?${hoursQuery(window, partial)}`;
+/** The target of the read of `window` for the organization `org`. */
+export const workspaceHoursTarget = (org: string, window: HoursWindow): string =>
+  `/v1/orgs/${encodeURIComponent(org)}/usage/hours?${hoursQuery(window)}`;
 
 const isCount = (value: unknown): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
@@ -144,16 +144,18 @@ export function parseWorkspaceHours(body: unknown): WorkspaceHours {
   };
 }
 
-/** The hours of the organization `org` for `range` up to `now` in the hours of the viewer's zone. */
+/** The hours of the organization `org` for `range` up to `now` in the hours of the viewer's zone; ordered and `live` as
+ *  `loadHours`. */
 export async function loadWorkspaceHours(
   context: RequestsContext,
   org: string,
   range: HistoryRange,
   now: number,
+  live: () => boolean = () => true,
   offset: ZoneOffset = browserOffset,
 ): Promise<WorkspaceHours> {
   const window = hoursWindow(range, now, zoneMinute(now, offset));
-  return parseWorkspaceHours(await requestHours(context, (partial) => workspaceHoursTarget(org, window, partial)));
+  return parseWorkspaceHours(await ordered(context, workspaceHoursTarget(org, window), live));
 }
 
 /** The key of a series (its metric): the split and the line's key. */
