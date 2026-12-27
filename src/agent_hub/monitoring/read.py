@@ -739,8 +739,7 @@ def _workvms_json(
     for workvm_id, device_id, session_id in workvms:
         latest = samples[workvm_id]  # the work VM was found by a sample within the grace
         if latest["state"] == ENDED:
-            # its runner confirmed its deletion (module docstring), also when its `deleted` sample committed after
-            # the list was read (each statement sees its own snapshot)
+            # its runner confirmed its deletion (module docstring)
             continue
         task_id, wg_id = of_session[session_id]
         old = is_old(latest)
@@ -1010,6 +1009,10 @@ def unassigned(connection: Connection, org: UUID, user: UUID, now: datetime, pag
                 "limit": CHILDREN_MAX + 1,
             }
             children = [_session_row(row) for row in connection.execute(_CHILD_SESSIONS_SQL, values).fetchall()]
+        on_vm: dict[str, int] = dict(Counter(str(session[4]) for session in children))
+        if len(children) > CHILDREN_MAX:  # cut: the number of the sessions of each VM from the counts, as `org_view`
+            counts = {**params, "vms": [vm[0] for vm in vms]}
+            on_vm = {str(vm): int(number) for vm, number in connection.execute(_VM_SESSIONS_SQL, counts)}
         sessions = [*children[:CHILDREN_MAX], *loose]
         workvms = _workvms_of(connection, sessions, now)
         vm_latest = latest_samples(connection, "vm", (vm[0] for vm in vms))
@@ -1020,7 +1023,7 @@ def unassigned(connection: Connection, org: UUID, user: UUID, now: datetime, pag
     shown = _workvms_json(workvms, sessions, workvm_latest, is_old)
     return {
         "devices": [],
-        "vms": [_vm_json(vm, vm_latest, is_old) for vm in vms],
+        "vms": [{**_vm_json(vm, vm_latest, is_old), "sessions_total": on_vm.get(vm[0], 0)} for vm in vms],
         "sessions": _with_workvms(
             [_session_json(session, session_latest, usage, is_old) for session in sessions], shown
         ),

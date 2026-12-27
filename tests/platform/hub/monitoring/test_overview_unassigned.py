@@ -18,7 +18,7 @@ from agent_hub.events import paging
 from agent_hub.monitoring import capacity, read, routes
 from agent_hub.workgroups import read as workgroups_read
 from tests.platform.hub.monitoring.support import Watch
-from tests.platform.hub.monitoring.test_overview import USAGE, add_usage, overview
+from tests.platform.hub.monitoring.test_overview import USAGE, add_usage, by, overview
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.walking import walk
 
@@ -148,6 +148,9 @@ def test_the_sessions_on_the_vms_of_a_page_are_cut_and_said(watch: Watch, monkey
     body = page(watch, watch.admin, limit="1")
     assert [item["session_id"] for item in body["sessions"]] == scene.on_vm[:1]
     assert body["truncated"] is True
+    # the number of the VM's sessions counts those the cap cut as well
+    vm = by(overview(watch, watch.admin)["vms"], "vm_id")[scene.vms[0]]
+    assert body["vms"][0]["sessions_total"] == vm["sessions_total"] > 1
 
 
 def test_a_member_sees_only_the_entries_of_readable_workgroups(watch: Watch) -> None:

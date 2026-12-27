@@ -244,10 +244,20 @@ def kind_sql(vm: str, session: str) -> str:
 
 
 RULE_COLUMNS = frozenset(
-    {"state", "cpu_ratio", "mem_used_bytes", "mem_alarms", "mem_state", "disk_used_bytes", "disk_limit_bytes"}
+    {
+        "state",
+        "reachable",
+        "cpu_ratio",
+        "mem_used_bytes",
+        "mem_limit_bytes",
+        "mem_alarms",
+        "mem_state",
+        "disk_used_bytes",
+        "disk_limit_bytes",
+    }
 )
-"""The sample columns the fleet's own rules read (`Latest.values`: the share and the free disk, `disk_free` and
-`hardware_total`, #1909): always sent."""
+"""The sample columns the fleet's own rules and the orders and filters of its pages read (`Latest.values`, `_READ`: the
+share and the free disk, `disk_free` and `hardware_total`, #1909): always sent."""
 
 
 def sample_select(sample: str) -> str:
