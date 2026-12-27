@@ -21,7 +21,15 @@
       "profile": "review",
       "prompt": "Review pull request #44 of example-org/retry-hub at the head `86315c70d7b961c6a4d1cf761be138ea8b7a3567` and record your verdict with `review.verdict`."
     },
-    "status": "succeeded"
+    "status": "succeeded",
+    "verdicts": [
+      {
+        "number": 44,
+        "session_id": "019a0c3e-1000-7000-8000-00000000003e",
+        "outcome": "passed",
+        "head_sha": "86315c70d7b961c6a4d1cf761be138ea8b7a3567"
+      }
+    ]
   },
   {
     "type": "get_subagent_result",

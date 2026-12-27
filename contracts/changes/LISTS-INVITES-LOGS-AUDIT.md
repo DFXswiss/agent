@@ -8,6 +8,7 @@ its one link to the whole list.
   Both filter the rows and the `total` alike.
 - `api/org-invites-list.response.json`, `api/platform-invites-list.response.json`, `api/workgroup-logs.response.json`,
   `api/me-audit.response.json`: optional `total`, present only when the request names `before` or `limit`.
+  The account audit filtered by `credential` names none.
   It is counted in the statement of the rows; it does not depend on the cursor, but may change between two requests.
   It is bounded: the hub counts at most 10001 rows, so 10001 means more than 10000 (`maximum` 10001).
 - `api/org-audit.response.json`: the same optional `total` for one list only, the decision history of a merge request: a page of the rows `pr.merge_request` of one `target`, filtered by nothing else than `wg`, `from` and `to`.
