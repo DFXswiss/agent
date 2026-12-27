@@ -151,12 +151,14 @@ def test_the_need_of_every_record_is_kept_by_its_id(meter: Meter, holder: str, k
         owner, told_to, owner_kind = meter.scene.writer.id, meter.scene.writer, "user"
     # a person holds one record of the second program so far (`credential_owner_primary`)
     records = [new_id()] if (holder, kind) == ("person", "openai_subscription") else [new_id(), new_id()]
+    # an organization's records of the first program are all further ones (migration 20261221110000)
+    first = None if (holder, kind) == ("organization", "claude_subscription") else records[0]
     for record in records:
         meter.execute(
             "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
             " owner_kind, created_at, is_primary)"
             " VALUES (%s, %s, %s, 1, 1, 'h', %s, %s, %s, %s, %s, %s)",
-            record, owner, kind, b"ct", bytes(64), now, owner_kind, now, record == records[0],
+            record, owner, kind, b"ct", bytes(64), now, owner_kind, now, record == first,
         )  # fmt: skip
     assert meter.poll_owners(meter.low) == [owner]
 
