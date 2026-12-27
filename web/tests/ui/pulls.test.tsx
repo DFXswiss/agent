@@ -29,7 +29,8 @@ import { useStore } from '../../src/ui/hooks/useStore';
 import { I18nProvider } from '../../src/ui/i18n';
 import { LINE_MAX, PullLine } from '../../src/ui/screens/home/PullLine';
 import { nav } from '../../src/ui/screens/pulls/nav';
-import { PULLS_MAX_ROWS, PullsAllScreen } from '../../src/ui/screens/pulls/PullsAllScreen';
+import { PULLS_MAX_ROWS } from '../../src/ui/pulls/LinkList';
+import { PullsAllScreen } from '../../src/ui/screens/pulls/PullsAllScreen';
 import { PullsObligationsScreen } from '../../src/ui/screens/pulls/PullsObligationsScreen';
 import { PullsPeopleScreen } from '../../src/ui/screens/pulls/PullsPeopleScreen';
 import { PullsScreen } from '../../src/ui/screens/pulls/PullsScreen';
@@ -1025,6 +1026,26 @@ describe('task tab', () => {
     menu(fixable);
     expect(within(fixable).getByTestId('pulls.fix')).toBeInTheDocument();
   });
+
+  it('renders at most PULLS_MAX_ROWS rows of the tab, as the full list does (KOR-35)', async () => {
+    const t = await taskWorld();
+    base(t, [taskRow(t, { task_id: TASK }) as TaskRow]);
+    const items: Record<string, unknown>[] = [];
+    for (let number = 1; number <= PULLS_MAX_ROWS + 50; number += 1)
+      items.push({ ...(await sealedRow(t, { task: TASK, ref: ref(number) })), watch: kept('clean') });
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items, next_cursor: null }));
+    mount(t, [{ path: '/o/:org/t/:task', element: <PullsTab orgId={t.org} taskId={TASK} /> }], `/o/${t.org}/t/${TASK}`);
+    await waitFor(() => expect(screen.getAllByTestId('pulls.item').length).toBeGreaterThan(0));
+    let moves = 0;
+    while (screen.queryByTestId('pulls.list.older') !== null && moves < 10) {
+      readOn('pulls.list');
+      moves += 1;
+      expect(screen.getAllByTestId('pulls.item').length).toBeLessThanOrEqual(PULLS_MAX_ROWS);
+    }
+    expect(moves).toBeGreaterThan(0);
+    expect(screen.getByTestId('pulls.list')).toHaveAttribute('data-shown', String(PULLS_MAX_ROWS));
+    // 150 sealed links and a window of 100 rendered rows per move take longer than the default bound in jsdom
+  }, 30_000);
 
   it('shows the empty text of a task and no form to a reader', async () => {
     const t = await taskWorld({ member: true });

@@ -208,6 +208,50 @@ describe('the pages of GET entries', () => {
     expect(read.entries).toHaveLength(mailbox.MAX_PAGES);
   });
 
+  it('reads from the newest entry back until its caller has enough, and answers in the order of seq', async () => {
+    const targets: string[] = [];
+    const client = {
+      request: async (_method: string, target: string) => {
+        targets.push(target);
+        const before = Math.min(Number(new URLSearchParams(target.split('?')[1]).get('before')), 8);
+        const entries = [item(before - 1), item(before - 2)];
+        return { entries, more: before > 3, next: before - 2 };
+      },
+    };
+    const some = await mailbox.readNewest({ client }, TARGET, 10, (read) => read.length >= 4);
+    expect(some.cut).toBe(false);
+    expect(some.entries.map((entry) => entry.seq)).toEqual([4, 5, 6, 7]);
+    expect(targets).toEqual([
+      `/v1/deploy-targets/${TARGET}/entries?before=${Number.MAX_SAFE_INTEGER}&limit=10`,
+      `/v1/deploy-targets/${TARGET}/entries?before=6&limit=10`,
+    ]);
+    // never enough: the first entry ends the read
+    const all = await mailbox.readNewest({ client: ending(5) }, TARGET, 10, () => false);
+    expect(all.entries.map((entry) => entry.seq)).toEqual([1, 2, 3, 4, 5]);
+    expect(all.cut).toBe(false);
+    // and the most pages one read follows, which says so
+    const long = await mailbox.readNewest({ client: ending(1000) }, TARGET, 10, () => false);
+    expect(long.entries).toHaveLength(mailbox.MAX_PAGES);
+    expect(long.cut).toBe(true);
+  });
+
+  /** A mailbox of `last` entries that answers one entry per page, the newest first. */
+  const ending = (last: number) => ({
+    request: async (_method: string, target: string) => {
+      const before = Number(new URLSearchParams(target.split('?')[1]).get('before'));
+      const seq = Math.min(before, last + 1) - 1;
+      return { entries: [item(seq)], more: seq > 1, next: seq };
+    },
+  });
+
+  it.each([
+    ['a seq not below before', { entries: [item(9)], more: false, next: 9 }],
+    ['ascending entries', { entries: [item(3), item(4)], more: false, next: 4 }],
+    ['a seq below the first', { entries: [item(0)], more: false, next: 0 }],
+  ])('refuses a page read backward with %s', async (_name, answer) => {
+    expect(await failure(() => mailbox.pageOf(answer, 9, true))).toBe('unavailable');
+  });
+
   it.each([
     ['no object', []],
     ['other keys', { entries: [], more: false }],

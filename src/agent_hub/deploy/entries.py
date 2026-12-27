@@ -8,7 +8,7 @@ least 48 bytes, and for a proposal a `not_after` after the hub's time and at mos
 the row lock of the target gives it the next `seq` of the target (1, 2, 3 … without gaps) and stores its canonical
 JSON. An entry whose `id` the target already holds with the same canonical bytes answers its `seq` again (`200`, an
 idempotent repeat); with other bytes `409 event_conflict`. `page` answers the entries with `seq > after` in ascending
-order, at most `limit`.
+order or those with `seq < before` in descending order, at most `limit`.
 
 **Device authentication** (`authenticate`, section 3.6), in this order: the three headers (`401 signature_missing`)
 and the forms of the headers and of the request line (`400 header_invalid`, as `mailbox.device_request_text` refuses
@@ -317,15 +317,21 @@ def append(
     return Appended(seq, True, tuple(notified))
 
 
-def page(context: HubContext, target: Target, *, after: int, limit: int) -> bytes:
+PAGE_AFTER = (
+    "SELECT seq, entry, received_at FROM hub.deploy_entry WHERE target_id = %s AND seq > %s ORDER BY seq LIMIT %s"
+)
+PAGE_BEFORE = (
+    "SELECT seq, entry, received_at FROM hub.deploy_entry WHERE target_id = %s AND seq < %s ORDER BY seq DESC LIMIT %s"
+)
+"""One page of a target's entries on the primary key `(target_id, seq)`, read forward or backward."""
+
+
+def page(context: HubContext, target: Target, *, start: int, limit: int, newest: bool = False) -> bytes:
     """The answer of `GET .../entries` as JSON bytes: `{"entries": [...], "more": <bool>, "next": <seq>}`, each entry
-    `{"entry": <entry>, "received": "<hub time>", "seq": <seq>}` with the stored canonical JSON as it is."""
+    `{"entry": <entry>, "received": "<hub time>", "seq": <seq>}` with the stored canonical JSON as it is: the entries
+    after `start` in ascending order, or with `newest` those before it, the newest first."""
     with transaction(context.pool) as connection:
-        rows = connection.execute(
-            "SELECT seq, entry, received_at FROM hub.deploy_entry WHERE target_id = %s AND seq > %s"
-            " ORDER BY seq LIMIT %s",
-            (target.id, after, limit + 1),
-        ).fetchall()
+        rows = connection.execute(PAGE_BEFORE if newest else PAGE_AFTER, (target.id, start, limit + 1)).fetchall()
     shown = rows[:limit]
     items = [
         '{"entry":'
@@ -337,6 +343,6 @@ def page(context: HubContext, target: Target, *, after: int, limit: int) -> byte
         + "}"
         for row in shown
     ]
-    following = int(shown[-1][0]) if shown else after
+    following = int(shown[-1][0]) if shown else start
     more = "true" if len(rows) > limit else "false"
     return ('{"entries":[' + ",".join(items) + '],"more":' + more + ',"next":' + str(following) + "}").encode("ascii")

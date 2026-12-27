@@ -3773,6 +3773,7 @@ Until the setting names a task no run can start, and the page says so.
 - **Volume** (ADR-086 §1): the landing page and the task's tab show the first ten rows, and "Show all {n}" leads to the list page (§12.3c C3).
   The rows of the list pages are windowed lists (lists `pulls` and `task.pulls`, rows added per move; only rendered rows read their state) over the hub's cursor pages, read while scrolling.
   A list page renders at most 100 rows (`.../pulls/all` for the workgroup's), since a pull request row is heavy (`PULLS_MAX_ROWS`, ADR-086 §1 "Weight, not only rows"): 175 rows measured 6 515 elements, over the page budget of 6 000 (KOR-35).
+  The task's tab "Pull requests" has the same window: 200 of its rows measured 7 436 elements.
   On the one page `/o/:org/pulls` this list and every other one has at most ten rows (§12.3c C3).
   A situation-view entry names at most 3 links of its task and counts the rest of the hub's `pr_links`
   with a link to the task's tab; the task choice of "Paste a pull-request address" offers the first page of the workgroup's tasks (50).

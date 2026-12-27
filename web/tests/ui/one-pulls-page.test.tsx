@@ -13,7 +13,7 @@ import { addLink, figuresKey, isPersonListOf, linkList, listKey, personListKey }
 import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
 import { featureOn, PULLS_ONE_PAGE } from '../../src/core/work/features';
 import { ONE_PAGE_MAX_ROWS, onePageAddress, sectionOf } from '../../src/ui/screens/open-pulls/onePage';
-import { PULLS_MAX_ROWS } from '../../src/ui/screens/pulls/PullsAllScreen';
+import { PULLS_MAX_ROWS } from '../../src/ui/pulls/LinkList';
 import { routes as entryRoutes } from '../../src/ui/screens/open-pulls/routes';
 import { routes as workgroupRoutes } from '../../src/ui/screens/pulls/routes';
 import { setQueue } from '../../src/core/store/slices/jobs';

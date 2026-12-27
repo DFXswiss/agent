@@ -32,6 +32,7 @@ import {
   loadApproval,
   offered,
   type Place,
+  readOn,
   REQUIRED,
   type Refusal,
   sign,
@@ -39,7 +40,7 @@ import {
   unsignedKeys,
   validAddress,
 } from '../../../core/deploy/approval';
-import { readEntries } from '../../../core/deploy/mailbox';
+import type { Mailbox } from '../../../core/deploy/mailbox';
 import { commitUrl, compareUrl, imageOf } from '../../../core/deploy/request';
 import { formatNumber } from '../../../core/i18n';
 import { HubError } from '../../../core/net/signedFetch';
@@ -85,6 +86,8 @@ type Load =
       readonly kind: 'ready';
       readonly place: Place;
       readonly view: ApprovalView;
+      /** The entries `view` was made of; a recount reads only what came after them. */
+      readonly mailbox: Mailbox;
       /** The first ten keys, or every key on the sub-page. */
       readonly keys: readonly ApprovalKey[];
       /** Whether the hub has further keys behind these. */
@@ -182,7 +185,7 @@ function Approval({
         loadApproval(app.tasks, targetId, requestId, origin),
         loadKeys(progress),
       ]);
-      return { kind: 'ready', place: found.place, view: found.view, keys, more, signInUnusable, rpId };
+      return { kind: 'ready', ...found, keys, more, signInUnusable, rpId };
     };
     read().then(
       (next) => live && setLoad(next),
@@ -193,11 +196,12 @@ function Approval({
     };
   }, [app, targetId, requestId, origin, attempt, loadKeys]);
 
-  /** Reads the mailbox again and recounts, keeping the page (after a signature). */
+  /** Reads what the mailbox took since and recounts, keeping the page (after a signature). */
   const recount = async (ready: Extract<Load, { kind: 'ready' }>) => {
-    const { entries, cut } = await readEntries(app.tasks, ready.view.target.id);
+    const mailbox = await readOn(app.tasks, ready.view.target.id, ready.mailbox);
+    const { entries, cut } = mailbox;
     const view = await assemble(ready.view.target, entries, requestId, app.tasks.now(), origin, cut);
-    setLoad({ ...ready, view });
+    setLoad({ ...ready, view, mailbox });
     return view;
   };
 

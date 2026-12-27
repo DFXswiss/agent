@@ -27,7 +27,7 @@ import type { FilterDef } from '../../calm/FilterBar';
 import { useQueryParam } from '../../calm/useQuery';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
-import { type LinkEntry, LinkError, linkKey, LinkRow, LinkState, useLinks } from '../../pulls/LinkList';
+import { type LinkEntry, LinkError, linkKey, LinkRow, LinkState, PULLS_MAX_ROWS, useLinks } from '../../pulls/LinkList';
 import { PullHead } from '../../pulls/PullRow';
 import { useAppEnv } from '../../shell/context';
 import { Unlocking } from '../../unlock/Unlocking';
@@ -36,12 +36,6 @@ import { personName } from '../../names/names';
 import { useDirectory, useOrgView } from '../tasks/hooks';
 import { usePeople } from '../tasks/tickets';
 import { Levels, type PullsScope, ScopeGate, useLocked } from './parts';
-
-/** The most rows the full list renders: four of its pages of 25. A pull request row is a heavy row (its name and title,
- *  the actions, the state words, the task, person and age, the verdict, the auto-merge and auto-fix lines and
- *  "Details"), so the list sets its window from that weight, below the 200 of a table (ADR-086 section 1, "Weight, not
- *  only rows"; 06-web.md: heavy rows fewer): 175 rows measured 6 515 elements, over the page budget of 6 000 (KOR-35). */
-export const PULLS_MAX_ROWS = 100;
 
 export function PullsAllScreen() {
   return <ScopeGate>{(scope) => <All key={scope.wg} scope={scope} />}</ScopeGate>;

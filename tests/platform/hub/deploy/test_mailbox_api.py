@@ -69,6 +69,17 @@ def test_the_device_and_a_member_fill_and_read_the_mailbox(bench: Bench) -> None
     # a member reads the same page with a session
     member = scene.reader.browser.get(f"/v1/deploy-targets/{target}/entries", params={"after": "1"})
     assert [item["seq"] for item in member.json()["entries"]] == [2, 3]
+    # newest first: `before` and limit, `next` the lowest seq returned
+    path = f"/v1/deploy-targets/{target}/entries"
+    newest = scene.reader.browser.get(path, params={"before": str(2**53 - 1), "limit": "2"}).json()
+    assert ([item["seq"] for item in newest["entries"]], newest["more"], newest["next"]) == ([3, 2], True, 2)
+    assert newest["entries"][1]["entry"] == signature
+    oldest = scene.reader.browser.get(path, params={"before": "2", "limit": "2"}).json()
+    assert ([item["seq"] for item in oldest["entries"]], oldest["more"], oldest["next"]) == ([1], False, 1)
+    none = scene.reader.browser.get(path, params={"before": "1"}).json()
+    assert (none["entries"], none["more"], none["next"]) == ([], False, 1)
+    both = scene.reader.browser.get(path, params={"before": "3", "after": "1"})
+    assert _error(both) == (400, "request_invalid")
 
     audit = [row[5] for row in bench.desk.audit("deploy.entry")]
     request = mailbox.request_id(text)

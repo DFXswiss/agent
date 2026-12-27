@@ -7,8 +7,11 @@ import { describe, expect, it, vi } from 'vitest';
 import { x25519KeyPair } from '../../../src/core/crypto/keys';
 import {
   assemble,
+  covers,
   loadApproval,
   offered,
+  PROPOSAL_AHEAD_MS,
+  readOn,
   sign,
   store,
   unsignedKeys,
@@ -275,7 +278,29 @@ describe('the request of the page', () => {
     expect(offered(found)).toBe(true);
   });
 
-  it('refuses while the read of the mailbox stopped before its newest entries', async () => {
+  it('has read enough once it holds the proposal, a status and every entry since the request can be proposed', () => {
+    const id = 'c'.repeat(64);
+    const at = (minutes: number) =>
+      new Date(Date.parse('2026-12-20T09:00:00Z') - PROPOSAL_AHEAD_MS + minutes * 60_000).toISOString();
+    const entry = (kind: string, meta: object, received: string, seq: number): Listed => ({
+      seq,
+      received,
+      entry: { header: { kind, meta } },
+    });
+    const own = entry('proposal', { request: id, not_after: '2026-12-20T09:00:00Z' }, at(5), 9);
+    const status = entry('status', { deployed: '' }, at(1), 8);
+    const older = entry('signature', { request: 'd'.repeat(64) }, at(-1), 7);
+    expect(covers(id)([own, status, older])).toBe(true);
+    // the oldest entry read is one of the time the request can have been proposed in
+    expect(covers(id)([own, status])).toBe(false);
+    expect(covers(id)([own, older])).toBe(false);
+    expect(covers(id)([status, older])).toBe(false);
+    expect(covers('e'.repeat(64))([own, status, older])).toBe(false);
+    const timeless = entry('proposal', { request: id, not_after: 'x' }, at(5), 9);
+    expect(covers(id)([timeless, status, older])).toBe(false);
+  });
+
+  it('refuses while the read of the mailbox stopped before it had everything of the request', async () => {
     const made = await world();
     await made.put(made.text);
     const found = await assemble(made.target, made.box.entries, made.id, NOW, ORIGIN, true);
@@ -533,6 +558,21 @@ describe('loading the page from the hub and the verified log', () => {
     expect(place).toEqual({ org: made.t.org, wg: made.t.wg });
     expect(made.t.context.refreshLog).toHaveBeenCalledWith(OTHER);
     expect(offered(view)).toBe(true);
+  });
+
+  it('reads on from the last entry it knows, from the first of an empty mailbox, and stays cut', async () => {
+    const made = await stored();
+    const { mailbox: held } = await made.load();
+    expect(held.entries.map((item) => item.seq)).toEqual([1]);
+    made.hub.append(made.target.id, { any: 'entry' });
+    const on = await readOn(made.t.context, made.target.id, held);
+    expect(on.entries.map((item) => item.seq)).toEqual([1, 2]);
+    expect(on.cut).toBe(false);
+    const empty = await readOn(made.t.context, made.target.id, { entries: [], cut: true });
+    expect(empty.entries.map((item) => item.seq)).toEqual([1, 2]);
+    expect(empty.cut).toBe(true);
+    const reads = made.t.client.of(`${made.route}/entries`).map((call) => call.target.split('?')[1]);
+    expect(reads.slice(-2)).toEqual(['after=1&limit=10', 'after=0&limit=10']);
   });
 
   it('reads the mailbox side by side with the target, not after it', async () => {
