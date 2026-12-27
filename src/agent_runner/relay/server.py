@@ -352,9 +352,7 @@ class Relay:
             return False
         return True
 
-    def _head(
-        self, handler: BaseHTTPRequestHandler, upstream: http.client.HTTPResponse, record: str | None
-    ) -> None:
+    def _head(self, handler: BaseHTTPRequestHandler, upstream: http.client.HTTPResponse, record: str | None) -> None:
         """The status and the headers of the answer, and the subscription record that served it."""
         handler.send_response(upstream.status)
         for name, value in upstream.getheaders():

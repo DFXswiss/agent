@@ -3643,7 +3643,8 @@ On a platform device whose hub names `relay` in `central.functions` (a valid cen
   issues the grants the hub lists (`POST /v1/device/relay-grants`) - for a session listed without a grant or with one
   it does not hold -, ends those of sessions no longer listed to it and changes nothing while the desired state
   carries no list, resolves the credential of each session's current access order in every pass (after each desired
-  state and every 30 s, never inside a request), checks the grant of every request, injects the credential per family, streams the answer unchanged - for a subscription with the header `x-agent-subscription-id`, the record whose credential served the request (`relay.server`; one a provider sends is dropped, and the gateway never passes it on) -, and reports `access_observation`, `access_refused` and the
+  state and every 30 s, never inside a request), checks the grant of every request, injects the credential per family,
+  streams the answer unchanged - for a subscription with the header `x-agent-subscription-id`, the record whose credential served the request (`relay.server`; one a provider sends is dropped, and the gateway never passes it on) -, and reports `access_observation`, `access_refused` and the
   windows of the answers (`quota`) to the hub; its own refusals (an unknown or ended grant, a route, no access) are no
   observation.
   At most 256 connections at once (one more is answered `503`), every socket operation of a client
