@@ -2410,8 +2410,8 @@ def register(tree: Tree) -> None:
     sub.add_argument(
         "--file",
         required=True,
-        help="a JSON list of entries (name, note, email, mailbox, orgs, account); an entry with orgs or account needs "
-        "email unless its mailbox names one",
+        help="a JSON list of entries (name, note, email, mailbox, orgs, account); email is the address the login signs "
+        "in with, the subscription carries the one the login names",
     )
     sub.add_argument("--device", help="the platform device (default: an online one that can do it)")
     sub.add_argument("--wait", type=int, default=DEFAULT_WAIT_S, help="seconds to follow the logins (0-600)")

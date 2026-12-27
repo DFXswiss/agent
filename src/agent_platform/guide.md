@@ -2756,8 +2756,8 @@ Where no login names the account, a pasted or setup token, name it with `--email
 anything is sent (`email_required`).
 A subscription from before whose account nobody names is in no list once its device reported it; its owner is notified.
 Until then it shows its ID as `title` and is `login_needed`: the login (`next`) stores the address.
-One whose login never completed, or ended for good without an address, is in no list and the platform removes it: add it
-again.
+One whose login never completed is in no list and the platform removes it: add it again.
+One whose login completed and has ended since is never removed: the next login brings it back with its name and use.
 `address_required` is the hub's refusal of a write without it, and `address_key_missing` says that the current member key
 of an organization is not here yet, so its members could not read the address.
 `subscriptions addresses` is needed only when a member key changed and no device of the platform stores the addresses

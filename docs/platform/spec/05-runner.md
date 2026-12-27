@@ -4072,9 +4072,10 @@ platform budget counts the pending cost (§10.2), every pending item besides the
 - Addresses (`quota/addresses.py`, ADR-1892 §6d and §6e): a login stores its address with the record (§11.8); at the start of a round, before the readings, the device writes what is still due.
   That is the address sealed for each organization the hub names due under the newest `OK` it holds, and for the record's owner (`owner_due`) under the `CK` epoch of the record.
   It asks the hub when it holds a new version of a record and every 900 s.
-  The address is the one the record names, for the second program the one of its access token first; a record of the first program without one is asked for at the provider's profile endpoint, at most once per version and 24 h.
+  The address is the one the record names, for the second program the one of its access token first; where it names none, the owner's address the hub holds under an older epoch is opened with that epoch's `CK` and sealed again;
+  a record of the first program without either is asked for at the provider's profile endpoint, at most once per version and 24 h.
   An address the record names is stored whatever became of its login.
-  When nothing names an address, nothing is written: the log names the record (`address_unknown id=…`), and a record the hub marks `owner_due` is reported with the need `address_unknown`, or `login_incomplete` once its login has ended for good (§10.6a).
+  When nothing names an address, nothing is written: the log names the record (`address_unknown id=…`), and a record the hub holds no address of is reported with the need `address_unknown` (§10.6a).
   The provider names no address only when it answers so: `401`/`403` (no right to the profile) or a profile without one; a transport error, `429`, `5xx` or a malformed document is no answer.
   A record version is measured only after the round that judged it, so a new version of a record nobody names sends no reading without its need.
   While the hub or the provider gives no answer about such a version it stays unread and is asked about with the next round; every other record is read.
@@ -4190,11 +4191,9 @@ from the usage endpoint's answer (`quota/need.py`):
   It names the `version` of the record the device opened, and no other cause does: the hub removes nothing while another version is stored, whatever the device's clock says.
   The version and the judged body are of one cached row, read once: a login stored before the report leaves the older number in it, so the report changes nothing.
   Without a known version there is no such report.
-  - Either its login never completed: the opened record holds no login and nothing a login left (no `relogin`, `expires_at`, `scopes`, plan or account, and no kind of a pasted token), and it is older than 30 minutes, so no login that could fill it still runs.
+  - Its login never completed: the opened record holds no login and nothing a login left (no `relogin`, `expires_at`, `scopes`, plan or account, and no kind of a pasted token), and it is older than 30 minutes, so no login that could fill it still runs.
     A record logged out by its owner keeps what its login left, so it is never one.
-  - Or its login has ended for good and nobody names its address (as `address_unknown`): the renewal was refused (`relogin`), or `expires_at` of a token nothing renews has passed.
-  - It is reported on proof alone.
-    No proof is: a provider or hub without an answer, a refused access token by itself (the provider refuses profile and usage also to setup tokens that work), a token the usage endpoint just took, a renewal the hub has not confirmed, a login the platform is at work on (no blocker), a record that does not open, and a version the address round has not judged.
+  - A login that completed and has ended since - its renewal refused, its token over - is never one, also when nobody names its address: the record keeps its name, use and history and waits for its owner's login.
 - **blocker** - what stops the platform: none (the platform logs it in again itself, §11.7), `mailbox_missing`,
   `human_check`, `login_failed` (the platform's last own login of this record version), `manual` (the primary record, `address_unknown` and `login_incomplete`:
   its owner logs it in).

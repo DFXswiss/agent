@@ -35,8 +35,8 @@ owner that is due:
   blocker: "manual"}` - its owner logs it in; `need.Watch` keeps since when it cannot be measured (monitoring).
   A record whose token needs nothing and whose address nobody names carries `address_unknown` (`need.with_address`);
   one without a token is reported `unavailable` with it, before its failure `no_login`. A record whose login never
-  completed, or ended for good without an address, carries `login_incomplete` instead. A version the address round has
-  not judged yet is measured after the next one (`need.waits`).
+  completed carries `login_incomplete` instead. A version the address round has not judged yet is measured after the
+  next one (`need.waits`).
 """
 
 from __future__ import annotations
@@ -359,9 +359,9 @@ class SubscriptionPoller:
         if known is None:
             return
         opened, record_id, found = known
-        record, token = (owner, record_id, opened), need.judge_primary(found, now, refused=False)
-        wanted = need.with_address(self.context, self.desired, record, token, found=found, now=now)
-        if wanted is not None and wanted != token:
+        record = (owner, record_id, opened)
+        wanted = need.with_address(self.context, self.desired, record, None, found=found, now=now)
+        if wanted is not None:
             item = {"owner_id": owner, "unavailable": True, "fetched_at": time_text(now), "need": wanted.body()}
             await self.enqueue(item)
             self.line(f"need owner={owner} cause={wanted.cause} blocker={wanted.blocker}")
@@ -379,7 +379,7 @@ class SubscriptionPoller:
         wanted = need.judge_primary(found, now, refused=refused)
         need.watch_for(self.context, "primary").mark(record_id, wanted, now, measured=not refused)
         record = (owner, record_id, opened)
-        wanted = need.with_address(self.context, self.desired, record, wanted, found=found, now=now, alive=not refused)
+        wanted = need.with_address(self.context, self.desired, record, wanted, found=found, now=now)
         if wanted is None:
             return item
         self.line(f"need owner={owner} cause={wanted.cause} blocker={wanted.blocker}")

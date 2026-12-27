@@ -3,12 +3,13 @@ completed, and a record from before whose account nobody can name. No list, coun
 
 The hub opens no record, so the device that measures its owner says what it is (`agent_runner.quota.need`):
 
-- `INCOMPLETE`: the record holds no login, or its login has ended and neither the record nor the provider names its
-  account. Nothing of it can be used or shown, so the job `subscriptions.unfinished` removes it (`remove`), with the
-  audit row of every removal of a record (`credential.delete`, the hub as actor). The report names the version
-  of the record the device opened and counts for that version alone, never by a time: a login stored meanwhile stays.
-- `ADDRESS_UNKNOWN`: the login works, but nobody names its account. The record stays and serves its sessions; its owner
-  is told to log it in again (`subscription.attention`), and that login stores the address.
+- `INCOMPLETE`: the login of the record never completed - it holds none, and nothing one left. Nothing of it can be
+  used or shown, so the job `subscriptions.unfinished` removes it (`remove`), with the audit row of every removal of a
+  record (`credential.delete`, the hub as actor). The report names the version of the record the device opened and
+  counts for that version alone, never by a time: a login stored meanwhile stays.
+- `ADDRESS_UNKNOWN`: nobody names the account of the record. It stays, and a login that works serves its sessions; its
+  owner is told to log it in again (`subscription.attention`), and that login stores the address. One whose login has
+  ended keeps the need of its token instead and is never removed either.
 
 `UNFINISHED` is the rule as an SQL condition over a record `c`. A record from before that has no address yet and needs a
 person is out of every list at once, before its device had its first round: with the address of its body stored it is

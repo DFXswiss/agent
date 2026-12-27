@@ -1227,7 +1227,7 @@ def test_an_unknown_address_of_an_organizations_record_is_reported_by_its_id(sto
 
 
 @pytest.mark.parametrize(
-    ("dead", "unnamed", "told"), [(False, True, UNKNOWN), (True, True, INCOMPLETE), (True, False, None)]
+    ("dead", "unnamed", "told"), [(False, True, UNKNOWN), (True, True, UNKNOWN), (True, False, None)]
 )
 def test_of_a_persons_login_only_a_missing_address_is_reported(
     store_dsn: str, dead: bool, unnamed: bool, told: dict[str, Any] | None
@@ -1247,35 +1247,32 @@ def test_of_a_persons_login_only_a_missing_address_is_reported(
     run(store_dsn, body)
 
 
-def test_a_refused_login_nobody_names_is_incomplete_unless_a_renewal_waits_for_the_hub(
-    store_dsn: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A renewal this device holds and the hub has not confirmed may still bring the login back."""
-
+def test_a_refused_login_nobody_names_keeps_its_need_and_its_record(store_dsn: str) -> None:
     async def body(env: Env, endpoint: Endpoint, hub: SubscriptionHub) -> None:
         dead = hub.add(DEAD, owner=ORG_A, kind=KIND, primary=True)
-        renewing = hub.add(DEAD, owner=ORG_A, kind=KIND)
-        need.unnamed(env.context)[ORG_A] = {dead: 1, renewing: 1}
+        need.unnamed(env.context)[ORG_A] = {dead: 1}
         found = renewer(env, endpoint)
         await found.tick(BY_ID, NOW)
-        refused = {"cause": "renewal_failed", "blocker": "manual"}
-        assert dict(await needs(env)) == {dead: refused, renewing: refused}
+        await found.tick(addressed(ORG_A), NOW + 1)
+        await found._report(ORG_A, [dead], NOW + 10 * need.LOGIN_S, tokens=True)
+        assert await needs(env) == [(dead, {"cause": "renewal_failed", "blocker": "manual"})]
 
-        async def waiting(_context: Any) -> list[Any]:
-            return [SimpleNamespace(id=renewing)]
+    run_org(store_dsn, body)
 
-        found.desired = addressed(ORG_A)
-        with monkeypatch.context() as patched:
-            patched.setattr(program_renewal, "pending_further", waiting)
-            await found._report(ORG_A, [dead, renewing], NOW + 1, tokens=True)
-        assert (await needs(env))[2:] == [(dead, INCOMPLETE)]
-        await found._report(ORG_A, [dead, renewing], NOW + 2, tokens=True)
-        assert (await needs(env))[3:] == [(renewing, INCOMPLETE)]
-        # a login stored between the judgement and the report: the version named is still the judged one
-        hub.add(org_login("new", LATER), owner=ORG_A, kind=KIND, version=2, record_id=renewing)
+
+def test_the_version_named_is_the_judged_one(store_dsn: str) -> None:
+    """A login stored between the judgement and the report never names its own version."""
+
+    async def body(env: Env, endpoint: Endpoint, hub: SubscriptionHub) -> None:
+        record = hub.add({"kind": "oauth_login", "name": "Seat"}, owner=ORG_A, kind=KIND)
+        found = renewer(env, endpoint)
+        await found.tick(addressed(ORG_A), NOW)
+        since = found.facts[record][1].empty_since
+        assert since is not None
+        hub.add(org_login("new", LATER), owner=ORG_A, kind=KIND, version=2, record_id=record)
         found.sent.clear()
-        await found._report(ORG_A, [renewing], NOW + 3, tokens=True)
-        assert (await needs(env))[4:] == [(renewing, INCOMPLETE)]
+        await found._report(ORG_A, [record], since + need.LOGIN_S, tokens=True)
+        assert (await needs(env))[-1] == (record, INCOMPLETE)
 
     run_org(store_dsn, body)
 

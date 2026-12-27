@@ -72,7 +72,7 @@ logs it in. The item is `quota {owner_id, subscription_id, unavailable: true, fe
 need changes and for each new version while there is one, and once without `need` when the record needs nothing (also
 at first sight after a start of the daemon), which clears it at the hub. A record whose token needs nothing and whose
 address nobody names is reported the same way with `address_unknown` (`need.with_address`, ADR-1892 section 6e), and one
-whose login never completed, or ended for good without an address, with `login_incomplete` instead of any other cause;
+whose login never completed with `login_incomplete` instead of any other cause;
 so is a person's primary record, for which nothing else is reported here. A version the address round has not judged yet
 is reported after the next one (`need.waits`).
 
@@ -393,24 +393,14 @@ class ProgramRenewer:
 
     async def _report(self, owner: str, records: list[str], now: float, *, tokens: bool) -> None:
         """Report what each record needs (module docstring); `tokens`: also what its token needs (an organization)."""
-        first = await pending(self.context, owner)
-        renewing = {item.id for item in [*await pending_further(self.context), *([] if first is None else [first])]}
         for record_id in records:
             known = self.facts.get(record_id)
             if known is None or need.waits(self.context, self.desired, (owner, record_id, known[0])):
                 continue
-            version, token = known[0], need.judge_primary(known[1], now, refused=False)
-            wanted = need.with_address(
-                self.context,
-                self.desired,
-                (owner, record_id, version),
-                token,
-                found=known[1],
-                now=now,
-                alive=record_id in renewing,
-            )
-            if token is not None and wanted == token and not tokens:
-                wanted = None  # what the token of a person's record needs is not reported here
+            version, found = known
+            token = need.judge_primary(found, now, refused=False) if tokens else None
+            record = (owner, record_id, version)
+            wanted = need.with_address(self.context, self.desired, record, token, found=found, now=now)
             before = self.sent.get(record_id)
             if before is not None and before[1] == wanted and (wanted is None or before[0] == version):
                 continue

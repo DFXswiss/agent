@@ -18,11 +18,12 @@ record has its address when it is first listed:
   another version of which was stored meanwhile, is written with the next round;
 - **the address** is the one the record names (`email`), for the second program the one its access token names first
   (`subaddress.token_address`). A record of the first program from before without one is asked for at the provider's
-  profile endpoint with its own token (`account.read_address`). When that names none either, nothing is written and the
+  profile endpoint with its own token (`account.read_address`). The address the hub already holds for the owner under
+  an older epoch is opened with that epoch's key and sealed again (`_stored`): a rotated key never makes a record
+  nameless, whatever became of its login. When nothing names one, nothing is written and the
   record is logged by its ID (`address_unknown id=…`), at most once per version and `ABSENT_S`: its owner logs it
-  in again. While the hub marks such a record (`owner_due`), the readings report it with the need `address_unknown`, or
-  `login_incomplete` once its login has ended for good (`need.unnamed`, `need.with_address`). An address the record
-  names is stored whatever became of its login;
+  in again. While the hub holds no address of such a record, the readings report it with the need `address_unknown`
+  (`need.unnamed`, `need.with_address`). An address the record names is stored whatever became of its login;
 - **before the reading**: the versions this round judged are kept (`need.judged`), and a version it has not judged is
   read only after the next round (`need.waits`). When the hub or the provider gives no answer about a new version of a
   record nobody named before, that version stays unjudged and is asked about with the next round; every other record is
@@ -41,7 +42,14 @@ from typing import Any
 from agent_runner.credentials import cache, subscriptions
 from agent_runner.credentials.addresses import MAX_WRITE, TARGET
 from agent_runner.credentials.subscriptions import KIND, PROGRAM_KIND, Subscription
-from agent_runner.crypto.subaddress import is_address, seal_address, seal_owner_address, token_address
+from agent_runner.crypto.errors import CryptoError
+from agent_runner.crypto.subaddress import (
+    is_address,
+    open_owner_address,
+    seal_address,
+    seal_owner_address,
+    token_address,
+)
 from agent_runner.orgs import keys
 from agent_runner.orgs.db import session as store_session
 from agent_runner.quota import need, outcome
@@ -142,29 +150,50 @@ class AddressWriter:
             record_id = wire.uuid_text(data.get("id"), "addresses")
             due = [wire.uuid_text(org, "addresses") for org in wire.array(data.get("due"), "addresses")]
             own = data.get("owner_due") is True
-            item = held.get(record_id)
+            item, kept = held.get(record_id), data.get("address")
             if item is None or not (due or own):
                 continue
             try:
-                await self._write(sync, item, due, now, own=own)
+                email = await self._address(item, now, kept)
+                if email is not None:
+                    await self._write(sync, item, due, email, own=own)
             except (HubRefusal, HubTransportError, cache.CredentialUnavailable) as exc:
                 self.owners[item.owner].versions = {}  # asked again with the next round
                 self.line(f"address_failed id={record_id} error={type(exc).__name__}")
-            if own and self.absent.get(item.id, (0, 0.0))[0] == item.version:
+            if own and kept is None and self.absent.get(item.id, (0, 0.0))[0] == item.version:
                 unnamed[item.id] = item.version
         return unnamed
 
-    async def _address(self, item: Subscription, now: float) -> str | None:
-        """The record's address; None while the provider gives no answer, and for a record that names none (logged once
-        per version and `ABSENT_S`, module docstring)."""
+    async def _stored(self, item: Subscription, kept: object) -> str | None:
+        """The owner's address the hub holds (`address` of its list), opened with the key of the epoch it was sealed
+        under; None without one, and for one this device cannot open. A login replaces it with the record, so it
+        always names the account of the stored record."""
+        if not isinstance(kept, Mapping):
+            return None
+        epoch, sealed = kept.get("epoch"), kept.get("sealed")
+        if not isinstance(epoch, int) or isinstance(epoch, bool):
+            return None
+        try:
+            key = await cache._key(self.context, item.owner, epoch)
+            return open_owner_address(key, owner_id=item.owner, epoch=epoch, record_id=item.id, sealed=sealed)
+        except (cache.CredentialUnavailable, CryptoError) as exc:
+            self.line(f"address_unopened id={item.id} error={type(exc).__name__}")
+            return None
+
+    async def _address(self, item: Subscription, now: float, kept: object) -> str | None:
+        """The record's address (`kept`: the one the hub holds, `_stored`); None while the provider gives no answer, and
+        for a record that names none (logged once per version and `ABSENT_S`, module docstring)."""
+        async with subscriptions.opened(self.context, item) as body:
+            token, email = body.get("token"), body.get("email")
+        named = token_address(token) if item.kind == PROGRAM_KIND else None
+        if named is not None or is_address(email):
+            return named or str(email)
+        stored = await self._stored(item, kept)
+        if stored is not None:
+            return stored
         waits = self.absent.get(item.id)
         if waits is not None and waits[0] == item.version and now < waits[1]:
             return None
-        async with subscriptions.opened(self.context, item) as body:
-            token, kept = body.get("token"), body.get("email")
-        named = token_address(token) if item.kind == PROGRAM_KIND else None
-        if named is not None or is_address(kept):
-            return named or str(kept)
         known, found = True, None
         if item.kind != PROGRAM_KIND and isinstance(token, str) and token:
             known, found = await read_address(self.client, self.usage_url, token)
@@ -205,10 +234,8 @@ class AddressWriter:
         text = seal_owner_address(key, owner_id=item.owner, epoch=item.epoch, record_id=item.id, email=email)
         return {"address": {"epoch": item.epoch, "sealed": text}}
 
-    async def _write(self, sync: Any, item: Subscription, due: list[str], now: float, *, own: bool) -> None:
-        email = await self._address(item, now)
-        if email is None:
-            return
+    async def _write(self, sync: Any, item: Subscription, due: list[str], email: str, *, own: bool) -> None:
+        """Seal `email` for the owner (`own`) and each organization due, and write it."""
         first = await self._own(item, email) if own else {}
         items: list[dict[str, Any]] = []
         async with store_session(self.context.pool) as conn:

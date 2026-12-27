@@ -17,7 +17,7 @@ import pytest
 from agent_runner.credentials import subscriptions
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.log import vectors as v
-from agent_runner.crypto.subaddress import PROFILE_CLAIM, open_address, open_owner_address
+from agent_runner.crypto.subaddress import PROFILE_CLAIM, open_address, open_owner_address, seal_owner_address
 from agent_runner.encoding import b64u_encode
 from agent_runner.orgs.db import session
 from agent_runner.orgs.keys import store_scope_key
@@ -41,6 +41,8 @@ class AddressHub:
         self.hub, self.asked, self.puts = hub, 0, []  # type: ignore[var-annotated]
         self.due: dict[str, list[str]] = {}
         self.owner_due: set[str] = set()
+        self.kept: dict[str, dict[str, Any]] = {}
+        """Record ID -> the owner's address the hub holds."""
         self.refusals: list[tuple[int, dict[str, Any]]] = []
         original = hub.hub.route
 
@@ -69,7 +71,7 @@ class AddressHub:
                 "id": record_id,
                 "kind": item.record["header"]["kind"],
                 "version": item.record["header"]["version"],
-                "address": None,
+                "address": self.kept.get(record_id),
                 "owner_due": record_id in self.owner_due,
                 "sealed": [],
                 "due": self.due.get(record_id, [ORG_A]),
@@ -98,7 +100,7 @@ class AddressHub:
             (
                 record_id,
                 open_owner_address(
-                    ck(),
+                    ck(epoch=body["address"]["epoch"]),
                     owner_id=ALICE,
                     epoch=body["address"]["epoch"],
                     record_id=record_id,
@@ -334,6 +336,42 @@ def test_the_address_a_record_names_is_stored_although_its_login_has_ended(
         assert (need.unnamed(env.context), seen) == ({ALICE: {}}, [])
 
     run(store_dsn, body)
+
+
+@pytest.mark.parametrize("held", [True, False])
+@pytest.mark.parametrize(
+    ("kind", "fields"),
+    [
+        (KIND, {"email": None, "kind": "setup_token", "token": "works"}),
+        (KIND, {"email": None, "kind": "oauth_login", "relogin": "renewal_refused"}),
+        (PROGRAM_KIND, {"account_id": "a", "kind": "oauth_login", "relogin": "renewal_refused"}),
+    ],
+)
+def test_a_rotated_key_never_makes_a_record_nameless(
+    store_dsn: str, kind: str, fields: dict[str, Any], held: bool
+) -> None:
+    """The address the hub holds under the older epoch is sealed again, for the owner and for an organization due;
+    `held`: this device still has that epoch's key. Without it nothing is written, and the owner is not told that the
+    account is unknown."""
+
+    async def body(env: Env, hub: SubscriptionHub, routes: AddressHub, writer: Any, _seen: list[Any]) -> None:
+        record = hub.add(fields, owner=ALICE, kind=kind, version=2, epoch=2)
+        sealed = seal_owner_address(
+            ck() if held else ck(epoch=3), owner_id=ALICE, epoch=1, record_id=record, email="seat@example.com"
+        )
+        routes.kept[record] = {"epoch": 1, "sealed": sealed}
+        routes.owner_due.add(record)
+        await env.add_ck(epoch=2)
+        await synced(env, kind)
+        await writer.tick(DESIRED, [ALICE], NOW)
+        written = [(record, "seat@example.com")] if held else []
+        assert (routes.own(), routes.named()) == (written, written)
+        assert [body["address"]["epoch"] for _id, body in routes.puts] == ([2] if held else [])
+        assert need.unnamed(env.context) == {ALICE: {}}
+        assert (f"address_unopened id={record} error=CryptoError" in env.log()) is not held
+        assert "seat@example.com" not in env.log()
+
+    run(store_dsn, body, httpx.Response(403))
 
 
 def test_a_record_of_the_second_program_nobody_names_is_reported(store_dsn: str) -> None:

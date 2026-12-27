@@ -20,13 +20,11 @@ state carries `subscriptions.api >= API`) and keeps them for the monitoring (`Wa
     token needs nothing (`with_address`), goes only to a hub that takes it (`takes_address`), and never starts a login
     of the platform or an alert of the monitoring: the record may well be measurable;
   - `login_incomplete` (ADR-1892 section 6e, `with_address`; `manual`): the record is no subscription - its login never
-    completed (`unfinished`), or it has ended for good (`ended`) and nobody names its account (as `address_unknown`).
-    **The hub removes such a record** while the version the need names, the one this device opened, is still the stored
-    one, so it is reported on proof alone and before every other cause; it goes only to a hub that takes it, like
-    `address_unknown`. No proof is: a provider or a hub without an answer, a refusal of the access token (the provider
-    refuses the profile and the usage also to setup tokens that work), a login the platform is at work on (no blocker,
-    or a renewal the hub has not confirmed), a record that does not open, and one the address round has not judged yet
-    (`waits`).
+    completed (`unfinished`). **The hub removes such a record** while the version the need names, the one this device
+    opened, is still the stored one, so it is reported on proof alone and before every other cause; it goes only to a
+    hub that takes it, like `address_unknown`. A login that completed and has ended since is never one, whatever its
+    age and whoever names its account: its record keeps its name, use and history, and its owner's next login brings
+    it back.
 - **blocker** (what stops the platform; `None`: the platform renews the login itself, `login.unattended`):
   - `mailbox_missing`: the record holds no mailbox (and the owner has no single one), so the platform cannot sign in
     by itself;
@@ -187,15 +185,6 @@ def unfinished(found: Facts, now: float) -> bool:
     return found.empty_since is not None and now >= found.empty_since + LOGIN_S
 
 
-def ended(found: Facts, now: float) -> bool:
-    """The record's login has ended for good: the provider refused its renewal, or its access token ended and nothing
-    renews it. A renewable login has not ended before its renewal was refused (`renewal`), and a refused access token
-    alone proves nothing (module docstring)."""
-    if not found.token:
-        return found.relogin
-    return not found.renewable and found.expires is not None and now >= found.expires
-
-
 UNNAMED, JUDGED = "subscription_unnamed", "subscription_judged"
 Versions = dict[str, dict[str, int]]
 """Owner -> record ID -> version."""
@@ -236,19 +225,15 @@ def with_address(
     *,
     found: Facts,
     now: float,
-    alive: bool = False,
 ) -> Need | None:
     """The need of `record` (owner, ID, version) with the facts `found`, given what its token needs (`wanted`), towards
-    a hub that takes it (module docstring): `login_incomplete`, else `wanted`, else `address_unknown`. `alive`: the
-    login has not ended whatever the record says - the provider just answered its token, or this device holds a renewal
-    of it the hub has not confirmed."""
+    a hub that takes it (module docstring): `login_incomplete`, else `wanted`, else `address_unknown`."""
     if not takes_address(desired):
         return wanted
     owner, record_id, version = record
-    nameless = unnamed(context).get(owner, {}).get(record_id) == version
-    at_work = wanted is not None and wanted.blocker is None
-    if unfinished(found, now) or (nameless and ended(found, now) and not (alive or at_work)):
+    if unfinished(found, now):
         return Need(LOGIN_INCOMPLETE, "manual", version)
+    nameless = unnamed(context).get(owner, {}).get(record_id) == version
     return wanted if wanted is not None or not nameless else Need(ADDRESS_UNKNOWN, "manual")
 
 

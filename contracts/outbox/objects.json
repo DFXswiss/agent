@@ -651,7 +651,7 @@
     },
     "quota_need": {
       "type": "object",
-      "description": "SUB-NEED (05-runner.md section 10.6a): what the subscription needs before it can be measured again, only towards a hub with subscriptions.api >= 4; absent: nothing (the hub clears a stored need). cause: why it is or soon will be not measurable; blocker: what stops the platform, null while the platform logs it in again by itself; address_unknown (ADR-1892 section 6e): neither the record nor the provider names the account's address of a record from before, so its owner logs it in again; login_incomplete (section 6e): the record holds no login, or its login has ended and nobody names its account, so the hub removes the record when version, the version of the record the device opened, is still the stored one (required with this cause, absent with every other) - both only towards a hub with subscriptions.addresses",
+      "description": "SUB-NEED (05-runner.md section 10.6a): what the subscription needs before it can be measured again, only towards a hub with subscriptions.api >= 4; absent: nothing (the hub clears a stored need). cause: why it is or soon will be not measurable; blocker: what stops the platform, null while the platform logs it in again by itself; address_unknown (ADR-1892 section 6e): neither the record nor the provider names the account's address of a record from before, so its owner logs it in again; login_incomplete (section 6e): the login of the record never completed, so the hub removes the record when version, the version of the record the device opened, is still the stored one (required with this cause, absent with every other) - both only towards a hub with subscriptions.addresses",
       "properties": {
         "cause": {
           "type": "string",

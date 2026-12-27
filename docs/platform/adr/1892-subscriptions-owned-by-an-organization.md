@@ -382,9 +382,14 @@ This section replaces every sentence of sections 6c and 6d that names a missing 
 - Every record from before starts with the mark, also one whose addresses are stored for organizations, because only a holder of the owner's key can seal `address`; the measuring device does so for every marked record in its first round.
   Where the record names no address the device asks the provider with the record's own login.
 - A marked record without an address whose login needs a person is in no list, count or figure from the start of the new hub; the address its body names brings it back with the device's first round.
-- When neither the record nor the provider names an address, the login decides:
-  - it still works: the record stays and serves its sessions, its owner is told to log it in again (`need`, cause `address_unknown`, blocker `manual`), and it is listed once that login stored the address;
-  - it has ended, or the record never held one: the login never completed or can no longer be used, so the record is no subscription (`login_incomplete`), and the job `subscriptions.unfinished` removes it within seconds, with the audit row `credential.delete` of the hub.
+- When neither the record nor the provider names an address, the record stays with its name, use and history, and its owner is told to log it in again: with the need of its token when its login has ended, else with the cause `address_unknown` (blocker `manual`).
+  A login that works keeps serving its sessions; the record is listed once the next login stored the address.
+- An address sealed under an older epoch of the owner's key is opened with that epoch's key and sealed again, so a rotation never makes a record nameless, whatever became of its login.
+
+**A login that never completed.**
+
+- A record that holds no login and nothing a login left, older than any login that could still fill it, is no subscription (`login_incomplete`), and the job `subscriptions.unfinished` removes it within seconds, with the audit row `credential.delete` of the hub.
+- A login that completed is never one, also after it ended or was refused: nothing it left is ever removed by the platform.
 - `login_incomplete` holds for every record, not only a marked one, and names the version of the record the device opened: the hub compares versions, never times, so a login stored meanwhile stays.
   A provider that does not answer, or a record the device cannot open, is never a reason to remove one.
 - The job `subscriptions.addresses` logs the ID of each record that still has no address and their count, never an address.
@@ -395,6 +400,7 @@ This section replaces every sentence of sections 6c and 6d that names a missing 
 - An address the hub can read: it would end KM-36, by which the hub never sees the address.
 - A login that is stored first and gets its address by the measuring device: that is the gap this section removes.
 - Keeping a record whose login never completed as "login needed": it would be a subscription nobody can name.
+- Removing a record whose login completed and has ended while nobody names its account: it would cost its owner the name, use and history that one login brings back.
 
 ### 6f. Amended 2026-12-27 (third amendment): a refused reading is a need, not a missing measurement
 
