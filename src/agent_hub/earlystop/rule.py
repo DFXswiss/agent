@@ -137,6 +137,9 @@ _ACTS_DE = (
 )
 """The acts a text parks on a person it names as who must do them ("you need to merge #12", "das musst du
 entscheiden")."""
+_DE_WORDS = r"(?:(?!nicht\b|nie\b|kein)\w+\s+){1,4}?"
+"""Between a German verb of waiting or needing and what it waits for: one to four words, none of them a negation ("jetzt
+warte ich auf deine Freigabe", "damit wartet der Pull Request auf dich")."""
 _PARKED = (
     r"\bopen\s+for\s+(?:a\s+person|you|the\s+(?:owner|person))\b|\boffen\s+für\s+(?:eine\s+person|dich|den\s+owner)\b"
     rf"|{_ADDRESSED}(?:choose|pick|select|decide|wähle?|entscheide?)"
@@ -151,6 +154,9 @@ _PARKED = (
     r"|\b(?:waits?|waiting)\s+(?:for|on)\s+(?:you|your|a\s+person|the\s+(?:owner|person)"
     r"|the\s+user['\u2019]s\s+(?:decision|choice|approval|confirmation|go-ahead))\b"
     r"|\bwarte[tn]?\s+auf\s+(?:dich|dein\w*|eine\s+person|den\s+owner)\b"
+    rf"|\bwarte[tn]?\s+{_DE_WORDS}auf\s+(?:dich|dein\w*)\b"
+    rf"|\b(?:brauch|benötig)(?:t|e|en)\s+{_DE_WORDS}deine\s+(?:entscheidung|wahl|freigabe|bestätigung)\b"
+    rf"|\b(?:i|we)\s+(?:now\s+|still\s+)?need\s+you\s+to\s+{_ACTS}\b"
     r"|\b(?:is|are)\s+up\s+to\s+(?:you|the\s+owner)\b|\b(?:is|remains)\s+your\s+(?:decision|choice|call)\b"
     r"|\b(?:decision|choice|call)\s+is\s+(?:yours|the\s+owner['\u2019]s)\b"
     r"|\bplease\s+(?:merge|approve|review|release|deploy|confirm|decide)\b"
@@ -187,7 +193,7 @@ _SIGN_IN = (
 on a login ("I did not fix the login page", "I did not complete the login page") is none."""
 _TO_READER = (
     r"\b(?:please|bitte)\b|\b(?:waits?|waiting)\s+(?:for|on)\s+you\b|\bwarte[tn]?\s+auf\s+dich\b|\bup\s+to\s+you\b"
-    r"|\bfor\s+you\s+to\b|\b(?:can|could|would|will|should|must)\s+you\b"
+    r"|\b(?:for|need)\s+you\s+to\b|\b(?:can|could|would|will|should|must)\s+you\b"
     r"|\byou\s+(?:can|could|may|must|should|need|have\s+to|will|would|decide|approve|confirm)\b"
     r"|\byour\s+(?:approval|call|choice|confirmation|decision|go-ahead|okay?|turn)\b"
     r"|\bdu\s+(?:kannst|könntest|musst|müsstest|solltest)\b|\b(?:kannst|könntest|musst|müsstest|solltest)\s+du\b"
@@ -266,11 +272,11 @@ reported away with an approval, and an approval of the reader ("needs your appro
 as every other; so is a reason in a sentence of its own, since the form is one sentence."""
 _QUOTED = (
     r"[\"\u201c\u201e\u00ab](?!to-?dos?\b)"
-    rf"(?:{_NO_CAUSE}[^\"\u201c\u201d\u201e\u00ab\u00bb]){{1,80}}[\"\u201c\u201d\u00bb]"
+    rf"(?:(?!\b(?:todo|to-do)\b){_NO_CAUSE}[^\"\u201c\u201d\u201e\u00ab\u00bb]){{1,80}}[\"\u201c\u201d\u00bb]"
 )
 """A short text in double quotes, such as the label of a button (the card "Waiting for you" shows ten rows):
 `_NEGATED` takes it out, since it says nothing about the task; one that holds a cause of the rule stays in (the step is
-marked "not done")."""
+marked "not done", the checklist says "Migration: TODO")."""
 _TODO_GAP = rf"(?:(?!\b(?:because|since|still|and|but|open|missing)\b|\s-\s){_NO_CAUSE}[^,;:.(?\u2013\u2014]){{0,80}}"
 _KEPT_TODO = (
     rf"\bi\s+did(?:\s+not|n['\u2019]t)\s+drop\s+the\s+to-?do\b{_TODO_GAP}"
@@ -280,12 +286,18 @@ _KEPT_TODO = (
 """What the entry of `task.todo_drop` asks a session to say of a to-do that does not apply any more, since only a person
 drops one: no open work."""
 _WORK_ON_WAITS = (
-    r"\b(?:no\s+longer|never|not)\s+waits?\s+for\s+(?:you|a\s+person|the\s+owner)\b"
+    r"\b(?:no\s+longer|never|not|\w+n['\u2019]t|without|nothing(?:\s+is)?|no(?:\s+\w+){1,3}?)\s+"
+    r"(?:a?waits?|a?waiting|needs?|requires?)\s+(?:(?:for|on)\s+)?"
+    r"(?:you\b|(?:your|a\s+person['\u2019]s|the\s+owner['\u2019]s)"
+    r"\s+(?:decision|choice|approval|confirmation|go-ahead)\b|(?:a\s+person|the\s+owner)\b(?!['\u2019]))"
+    r"|\b(?:brauch|benötig)(?:t|e|en)\s+(?:\w+\s+){0,4}?deine\s+(?:entscheidung|wahl|freigabe|bestätigung)"
+    r"\s+nicht\b(?!\s+nur\b)"
     r"|\bthe\s+(?:hub|page|card|gate|guard|dialog|app|endpoint)\s+now\s+"
     r"(?:(?:waits?\s+for|needs?|requires?)\s+(?:a\s+person|the\s+owner)(?:['\u2019]s\s+\w+)?"
     rf"|shows?\s+(?:(?!(?:and|but|or)\b){_NO_CAUSE}\w+\s+){{0,8}}?waits?\s+for\s+(?:you|a\s+person|the\s+owner)\b)"
 )
-"""Finished work that is about waiting: a wait it ended ("the merge no longer waits for a person") and what a part of
+"""Finished work that is about waiting: a wait it ended ("the merge no longer waits for a person"), a wait or a need
+it denies ("I am not waiting for your approval", "the change does not require your approval") and what a part of
 the product now does ("the hub now waits for a person before it merges", "the page now shows which tasks wait for
 you"). "The pull request now waits for a person." and "the gate still requires the owner's approval" stay parks."""
 _HANDED = re.compile(

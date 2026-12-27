@@ -1456,6 +1456,10 @@ def test_a_start_that_fails_otherwise_is_told_to_the_task_with_its_code(monkeypa
     other: list[dict[str, Any]] = []
     assert asyncio.run(automerge.dispatch(env, TARGET, ORDER, START, other)) is False
     assert other == [{**expected, "code": "GitHub unreachable"}]
+    unreachable = automerge.tell_text(other[0], REPO, 5)
+    assert unreachable is not None
+    assert "failed (GitHub unreachable)" in unreachable
+    assert "one possible cause, not a known one" in unreachable  # the hub knows only the code
     missing = dispatcher(monkeypatch)
     missing.client.routes[("GET", f"/repos/{REPO}/pulls/5")] = GitHubError("not_found", status=404)
     gone: list[dict[str, Any]] = []

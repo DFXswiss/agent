@@ -28,8 +28,9 @@ Pre-check (after the identity resolution of ADR-078; no dedupe slot - every call
    `workspace_dirty`, push first); anything else is `workspace_dirty` naming up to 20 paths. Where the directory holds
    git's modes (`checkout.modes_kept`, HOT-62), a `chmod` not committed yet is a change as well: against the head a
    file whose mode differs from the head's, against the remembered state its digest, which then names the execute bits
-   (`merge_prep.digest`). The message tells the session to commit and push, and to discard only its own
-   changes the task no longer needs (ADR-084 as amended by #3282: no session waits for an approval). The data notes
+   (`merge_prep.digest`). The message tells the session to commit and push, and to discard only after it
+   compared the whole directory with the branch and pushed to a branch of its own whatever it did not write or still
+   needs (ADR-084 as amended by #3282: no session waits for an approval). The data notes
    whether the guest keeps file modes (`modes`, as for `github.checkout`).
 
 A failure of one of the four requests of steps 1 and 2 (the repository, the pull request, the base tip, the compare),

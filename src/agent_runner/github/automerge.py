@@ -669,8 +669,9 @@ TELL_TEXTS: Mapping[str, str] = {
         "The hub had the light checks of pull request {repo}#{number} at head {head} started, but the start with the"
         " workgroup's merge account failed ({code}), so they did not start and the hub does not start them again for"
         " this head. Bring the base in with github.merge_base, or commit with allow_empty: true when it answers"
-        " up_to_date, and push the new head, so the hub starts them again. When that fails too, the merge account"
-        " lacks `Actions: write`: say so in your answer; ask nobody."
+        " up_to_date, and push the new head, so the hub starts them again. When the start fails again, finish"
+        " everything else and say in your answer that the light checks could not be started, with the code. A merge"
+        " account without `Actions: write` is one possible cause, not a known one. Ask nobody."
     ),
     NOT_READY: (
         "Pull request {repo}#{number} is finished at head {head}, but the hub's own marking of the draft ready for"

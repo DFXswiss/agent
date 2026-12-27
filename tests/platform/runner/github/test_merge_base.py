@@ -215,7 +215,7 @@ def test_workspace_protection(store_dsn: str, start_github: Any, tmp_path: Path)
         assert "README.md" in message
         assert "extra.txt" in message
         assert "discard: true" in message
-        # ADR-084 as amended by #3282: a session drops only its own work it no longer needs, and asks nobody for it
+        # ADR-084 as amended by #3282: a session first pushes what it did not write or still needs, and asks nobody
         assert "also changes not named here" in message
         assert "person" not in message
         assert (root / "README.md").read_text() == "mine\n"  # nothing replaced

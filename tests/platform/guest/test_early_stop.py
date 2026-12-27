@@ -228,6 +228,16 @@ def cause(text: str) -> str | None:
         ("I did not drop the to-do 42: the migration is not finished.", "open"),
         ("The to-do 42: I will check whether it does not apply any more.", "announced"),
         ("The to-do 42 is not implemented, but the other does not apply any more.", "open"),
+        ('The checklist still says "Migration: TODO".', "open"),
+        ('The file says "parser: to-do, later".', "open"),
+        ("I am waiting for your approval.", "open"),
+        ("The change requires your approval.", "open"),
+        ("The change does not require your approval, but the merge needs your approval.", "open"),
+        ("Jetzt warte ich auf deine Freigabe.", "open"),
+        ("Damit wartet der Pull Request auf deine Freigabe.", "open"),
+        ("Für den Merge brauche ich deine Freigabe.", "open"),
+        ("Ich habe es nicht gemergt, weil es eine Freigabe braucht, also warte ich auf dich.", "open"),
+        ("I did not merge it, because the merge needs a person's approval, so I need you to approve it.", "open"),
     ],
 )
 def test_an_early_stop_is_found_with_its_kind(text: str, kind: str) -> None:
@@ -400,6 +410,16 @@ def test_a_partial_result_worded_otherwise_is_read_as_finished_as_on_develop(tex
         "I did not send the mail to you, because the owner must confirm it.",
         "I did not log in, because the owner must approve the sign-in on their phone.",
         "I could not complete the sign-in, because a person must confirm the second factor.",
+        # a wait or a need the text denies
+        "I am not waiting for your approval.",
+        "I'm not waiting for you.",
+        "The change does not require your approval.",
+        "This doesn't need the owner's approval.",
+        "Nothing is waiting for you.",
+        "No pull request waits for you.",
+        "I merged it without waiting for your approval.",
+        "Ich warte nicht auf deine Freigabe.",
+        "Für den Merge brauche ich deine Freigabe nicht.",
     ],
 )
 def test_a_finished_turn_is_no_early_stop(text: str) -> None:

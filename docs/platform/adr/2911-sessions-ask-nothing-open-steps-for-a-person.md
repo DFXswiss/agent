@@ -41,7 +41,7 @@ It amends [ADR-076](076-situation-view-and-attention-categories.md) section 3 (n
    An unclear method, two orders that contradict each other and a missing preference are no exception: the session decides by decision 2 and the newest order.
 4. **The protections stay, and no session goes around one.**
    - the merge grants and the release route into `main` (ADR-1905);
-   - the refusal `workspace_dirty` of `github.merge_base` ([ADR-084](084-fix-conflicts-by-merge-commit.md)): `discard: true` only for changes of the session itself it no longer needs;
+   - the refusal `workspace_dirty` of `github.merge_base` ([ADR-084](084-fix-conflicts-by-merge-commit.md)): `discard: true` only after the session compared the whole directory with the branch and pushed to a branch of its own whatever it did not write or still needs;
    - the owner's own confirmation of `mail.send`, `telegram.send` and `host.*`;
    - the passkey of a production deploy ([ADR-849](849-deploy-approval-by-link-confirmed-with-a-passkey.md)).
 5. **What a protection makes impossible is reported, not handed over.**
