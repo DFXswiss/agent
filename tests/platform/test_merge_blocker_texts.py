@@ -17,7 +17,6 @@ TOOL_ONLY = {
     "frozen",
     "not_found",
     "not_draft",
-    "led_by_other",
 }
 
 

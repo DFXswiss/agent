@@ -14,7 +14,6 @@ Status: Accepted (2026-12-27).
 - [ADR-2944](2944-session-rules-are-a-core-with-a-reference-on-demand.md) moved the entries out of the core without a change of meaning.
   They still repeated the parameters that `get_reference` lists beside them, the fields of the answer and the codes a refusal explains by itself.
 - Rules on the owner's laptop, mail and Telegram, Cloudflare and production data stood in several entries, so a correction had to reach each copy.
-- Two entries described refusals no code of the platform gives (`head_conflicts_with_base`).
 - The rules grew because each incident added a sentence and nothing ever asked for one to go.
 
 ## Decision
