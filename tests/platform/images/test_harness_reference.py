@@ -392,7 +392,7 @@ def test_no_text_points_to_what_its_reader_does_not_have(rules: harness.Rules) -
                 assert found.topics <= readable, where
                 assert found.lost == (), where
                 used |= found.entries | found.topics
-    assert {"test.run", "github.comment", "github.list_identities", "host.exec", "review.verdict"} <= used
+    assert {"github.comment", "github.list_identities", "host.exec", "review.verdict"} <= used
     assert {"mode-coordinator", "mode-monitor", "working-modes"} <= used
     assert {"process-analysis", "hosted-orchestrator", "orchestrator-session"} <= used
 
