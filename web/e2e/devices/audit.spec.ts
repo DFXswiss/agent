@@ -21,8 +21,16 @@ test('the task tab shows the task rows and links the referenced events @R-7.6', 
   await expect(page).toHaveURL(/\?tab=audit$/);
   const rows = page.getByTestId('audit.row');
   await expect(rows).toHaveCount(100);
+  await expect(page.getByTestId('audit.rows.below')).toHaveCount(0);
   await page.getByTestId('audit.more').click();
-  await expect.poll(() => rows.count()).toBeGreaterThan(110);
+  // the page renders two pages of rows at most (`MAX_ROWS` of AuditView): the rows read beyond them wait below the
+  // window, which moves on to them
+  const below = page.getByTestId('audit.rows.below');
+  await expect(below).toBeVisible();
+  expect(Number(/\d+/.exec((await below.textContent())!)![0])).toBeGreaterThan(10);
+  await below.click();
+  await expect(page.getByTestId('audit.rows.above')).toBeVisible();
+  await expect(rows).toHaveCount(100);
   await expect(page.getByTestId('audit.filter.task')).toHaveCount(0);
   const links = await rows
     .getByTestId('audit.row.task')

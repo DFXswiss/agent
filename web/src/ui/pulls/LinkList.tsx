@@ -58,13 +58,7 @@ export interface Links {
  * unlocked: no key of its current epoch, ADR-058 section 2) nothing is read, since no body could be opened; the first
  * page is read once `read` turns true.
  */
-export function useLinks(
-  org: string,
-  wg: string,
-  task: string | null,
-  read = true,
-  obligations = false,
-): Links {
+export function useLinks(org: string, wg: string, task: string | null, read = true, obligations = false): Links {
   const { app } = useAppEnv();
   const key = obligations ? obligationsKey(wg) : listKey(wg, task);
   const list = useStore((state) => linkList(state.pulls, key), app.store);

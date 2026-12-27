@@ -315,12 +315,7 @@ export async function openLink(
  *  PR-LIST-OPEN: the hub lists only those it keeps as open, the counted link of each pull request (PR-LINK-SAME), so
  *  the view reads one page instead of every link the workgroup ever had), or with `obligations` the workgroup's links whose merge obligation is open
  *  (`state=obligation`, ADR-1153: merged, review or fix pending). */
-function listQuery(
-  task: string | null,
-  cursor: string | null,
-  limit: number,
-  obligations = false,
-): string {
+function listQuery(task: string | null, cursor: string | null, limit: number, obligations = false): string {
   const params = new URLSearchParams();
   if (task !== null) params.set('task', task);
   else params.set('state', obligations ? 'obligation' : 'open');

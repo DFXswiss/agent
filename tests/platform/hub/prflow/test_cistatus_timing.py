@@ -2,13 +2,17 @@
 single call, on a real PostgreSQL, at a volume above the core repositories' real one.
 
 Seeded: `PULLS` open pull requests with their kept facts, a stored entry, `STARTS` recorded starts each with a claim and
-an outcome, `RUNS` runs of the mirror and two review records on every head; `CLOSED` closed ones alike; `KEPT`
-entries of heads left behind, of which `LEFT` still say that they run. Measured, each call and never an average: a page
-of the heads (`_HEADS`) from the start and from the middle, the heads left behind (`_LEFT`), the runs of a page of heads
-(`_RUNS`), and the store of a posted and of a failed entry (`_POSTED`, `_FAILED`)."""
+an outcome, `RUNS` runs of the mirror, two review records on every head and two tasks, one in the mode `coordinator`
+that keeps the state of `OTHERS` more pull requests and as many hand-backs; `CLOSED` closed ones alike but
+for the tasks; `KEPT` entries of heads left behind, of which `LEFT` still say that they run.
+
+Measured, each call and never an average: a page of the
+heads (`_HEADS`) from the start and from the middle, who leads a page (`_LEADS`), the heads left behind (`_LEFT`), the
+runs of a page of heads (`_RUNS`), and the store of a posted and of a failed entry (`_POSTED`, `_FAILED`)."""
 
 from __future__ import annotations
 
+import json
 import time
 from collections.abc import Callable
 from datetime import timedelta
@@ -18,6 +22,8 @@ from uuid import UUID
 import psycopg
 import pytest
 
+from agent_hub.coordinator import machine
+from agent_hub.coordinator import store as coordinator
 from agent_hub.crypto.ids import uuid7
 from agent_hub.mergepolicy import inputs
 from agent_hub.prflow import cistatus, store
@@ -32,6 +38,8 @@ STARTS = 3
 RUNS = 4
 KEPT = 50_000
 LEFT = 500
+OTHERS = 25
+"""More pull requests than any task had open at once on 2026-12-26 (21, read from the audit)."""
 ORG = UUID("01930000-0000-7000-8000-000000000005")
 FULL_NAME = "invented-org/invented-volume"
 SHA = "lpad(to_hex(n), 40, '0')"
@@ -43,6 +51,9 @@ SEEDED = (
     "hub.core_pull_intent",
     "hub.core_pull_intent_run",
     "hub.core_head_light",
+    "hub.core_pull_task",
+    "hub.task",
+    "hub.task_mode",
     "hub.pull_record",
     "hub.core_review",
     "hub.gh_repo",
@@ -132,6 +143,31 @@ def _seed(owner: psycopg.Connection[Any], clock: FixedClock) -> UUID:
         " FROM generate_series(1, %s::integer) AS n",
         (repo, ORG, KEPT - LEFT, now, KEPT),
     )
+    # a task in the mode on each open pull request, whose driver state keeps `OTHERS` more pull requests beside it, and
+    # a second task that only opened it
+    task = "('01930000-0000-7000-900' || k || '-' || lpad(to_hex(n), 12, '0'))::uuid"
+    pulls = " FROM generate_series(1, %s::integer) AS n, generate_series(1, 2) AS k"
+    owner.execute(
+        "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)"
+        f" SELECT {task}, %s, %s, %s, 'idle', %s, %s, %s" + pulls,
+        (ORG, uuid7(), uuid7(), now, now, now, PULLS),
+    )
+    owner.execute(
+        "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, operation_id, role, source, at)"
+        f" SELECT gen_random_uuid(), %s, %s, n, {task}, gen_random_uuid(), 'created', 'operation', %s" + pulls,
+        (ORG, repo, now, PULLS),
+    )
+    state = machine.State(step=machine.OBSERVE, repo=FULL_NAME, since=now, wait_reason=machine.WORK_RUNNING).json(now)
+    others = {f"{FULL_NAME}#{PULLS + CLOSED + n}": {**state, "number": PULLS + CLOSED + n} for n in range(OTHERS)}
+    # and as many it handed back, each named by its place alone (`coordinator.store.handed_back`)
+    others |= {f"{coordinator.HANDED}1:{n}": {**state, "repo": None, "number": None} for n in range(OTHERS)}
+    owner.execute(
+        "INSERT INTO hub.task_mode (task_id, mode, version, state, chosen_by, way, changed_at, driver_state)"
+        f" SELECT {task}, 'coordinator', 1, 'on', %s, 'web', %s, jsonb_build_object('others', %s::jsonb ||"
+        " jsonb_build_object(%s || '#' || n, %s::jsonb || jsonb_build_object('number', n, 'head', " + SHA + ")))"
+        " FROM generate_series(1, %s::integer) AS n, generate_series(1, 1) AS k",
+        (uuid7(), now, json.dumps(others), FULL_NAME, json.dumps(state), PULLS),
+    )
     return repo
 
 
@@ -168,6 +204,12 @@ def test_every_statement_of_the_job_stays_within_100_ms(
         assert all(row[17] is not None and row[20] is not None and row[21] == "success" for row in rows)
         assert all(row[27] == [".github/workflows/ci.yml"] for row in rows)
         _each_call(f"heads, {label}", lambda params=params: fetched(cistatus._HEADS, params))  # type: ignore[misc]
+
+    leads = {"repos": [repo] * cistatus.PAGE, "numbers": list(range(1, cistatus.PAGE + 1))}
+    rows = fetched(cistatus._LEADS, leads)
+    assert len(rows) == cistatus.PAGE
+    assert all(row[3:8] == (True, "on", f"{row[1]:040x}", machine.OBSERVE, machine.WORK_RUNNING) for row in rows)
+    _each_call("who leads a page", lambda: fetched(cistatus._LEADS, leads))
 
     left = {"since": now - cistatus.FOLLOW, "limit": cistatus.PAGE}
     assert len(fetched(cistatus._LEFT, left)) == cistatus.PAGE

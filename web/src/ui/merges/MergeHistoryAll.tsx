@@ -50,8 +50,7 @@ function Transitions({ place }: { readonly place: PullPlace | null }) {
       ? async (before, first) => {
           const { pull, org, wg } = place;
           // every later page belongs to the merge of the first one, also when a new merge began meanwhile
-          const request =
-            first === null ? await newestRequest(app.tasks, wg, pull.repo, pull.number) : first.request;
+          const request = first === null ? await newestRequest(app.tasks, wg, pull.repo, pull.number) : first.request;
           if (request === null) return { request, history: null, next: null };
           const history = await loadHistory(app.tasks, org, wg, request, PAGE_ROWS, before);
           return { request, history, next: history.kind === 'events' ? history.next : null };

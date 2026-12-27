@@ -41,6 +41,8 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub.subscriptions.shared import SERVING_KIND
+
 Connection = psycopg.Connection[Any]
 
 HOUR = timedelta(hours=1)
@@ -119,22 +121,23 @@ SUBSCRIPTION_USAGE = Source(
     ),
     oldest=f"SELECT id FROM hub.subscription_usage_late ORDER BY id LIMIT {LATE_ROWS}",
     drop="DELETE FROM hub.subscription_usage_late WHERE id = ANY(%(ids)s)",
-    # only a record of this kind has such rows (`agent_hub.subscriptions.outbox`): its oldest slot by the primary key
+    # only a subscription that serves sessions has such rows (`agent_hub.subscriptions.outbox`): its oldest slot by the
+    # primary key
     first=(
         "SELECT min(m.slot) FROM hub.credential c CROSS JOIN LATERAL (SELECT u.slot FROM hub.subscription_usage u"
-        " WHERE u.credential_id = c.id ORDER BY u.slot LIMIT 1) m WHERE c.kind = 'claude_subscription'"
+        " WHERE u.credential_id = c.id ORDER BY u.slot LIMIT 1) m WHERE " + SERVING_KIND
     ),
     before=(
         "SELECT max(m.slot) FROM hub.credential c CROSS JOIN LATERAL (SELECT u.slot FROM hub.subscription_usage u"
         " WHERE u.credential_id = c.id AND u.slot < %(hour)s ORDER BY u.slot DESC LIMIT 1) m"
-        " WHERE c.kind = 'claude_subscription'"
+        " WHERE " + SERVING_KIND
     ),
     days=(
         Days("hub.subscription_usage_org_day", ("credential_id", "org_id")),
         Days("hub.subscription_usage_person_day", ("user_id", "credential_id", "org_id")),
     ),
     held=(
-        "SELECT c.id FROM hub.credential c WHERE c.kind = 'claude_subscription' AND EXISTS (SELECT 1"
+        f"SELECT c.id FROM hub.credential c WHERE {SERVING_KIND} AND EXISTS (SELECT 1"
         " FROM hub.subscription_usage u WHERE u.credential_id = c.id AND u.slot >= %(hour)s AND u.slot < %(next)s)"
     ),
     late_held="SELECT DISTINCT l.credential_id FROM hub.subscription_usage_late l WHERE l.id = ANY(%(ids)s)",
@@ -331,8 +334,7 @@ LATE_READ = 1000
 second."""
 BOUNDED = (
     "f AS MATERIALIZED (SELECT coalesce(min(folded_from), '-infinity'::timestamptz) AS lo,"
-    " coalesce(min(folded_to), '-infinity'::timestamptz) AS hi,"
-    " coalesce(min(fill_to), '-infinity'::timestamptz) AS goal FROM hub.usage_day_fill WHERE source = '{source}'),"
+    " coalesce(min(folded_to), '-infinity'::timestamptz) AS hi FROM hub.usage_day_fill WHERE source = '{source}'),"
     " r AS MATERIALIZED (SELECT v.begins, greatest(v.begins, v.newest - interval"
     f" '{RAW_HOURS} hours') AS lo, v.hi FROM f CROSS JOIN LATERAL (VALUES"
     " (greatest(f.hi, %(since)s::timestamptz), %(newest)s::timestamptz, %(cut)s::timestamptz),"
@@ -347,13 +349,14 @@ and a row's differences come one after the other, so no hour falls below zero. W
 WHOLE = (
     "ARRAY[(NOT EXISTS (SELECT 1 FROM r WHERE r.lo > r.begins)"
     " AND NOT EXISTS (SELECT 1 FROM hub.{source}_late u WHERE u.id > (SELECT max(l.id) FROM l))"
-    " AND (SELECT greatest(f.goal, %(since)s::timestamptz) >= least(f.lo, %(cut)s::timestamptz)"
-    " AND NOT coalesce({first} < least(f.goal, %(cut)s::timestamptz), false) FROM f))::int::bigint]"
+    " AND (SELECT NOT coalesce({first} < least(f.lo, %(cut)s::timestamptz), false) FROM f))::int::bigint]"
 )
-"""Whether a bounded read holds every slot of the span, of the same moment as its figures: 1, or 0 while hours after the
-summed ones, late rows, hours of the past the job has left or slots older than that past are left out (`BOUNDED`), which
-ends by itself. `first`: the asker's first slot of the span, by an index, which tells whether there is one of the last
-kind: most spans begin before the use does, and nothing is missing there."""
+"""Whether a bounded read holds every slot of the span that counts in the answer, of the same moment as its figures: 1,
+or 0 while hours after the summed ones, late rows or slots of the past that is not summed are left out (`BOUNDED`),
+which ends by itself. `first`: the first slot of the span that counts in the answer, by an index: only such a slot
+before the summed hours is missing, whether the job knows of it yet or not. How far back the job has still to sum
+(`fill_to`) says nothing here, as any organization's use moves it (ADR-896 section 2). The other two are states of the
+job for the whole hub and name no use: that it is late, and that more than `LATE_READ` late rows wait."""
 IN_DAYS = "d.minute = %(minute)s AND d.day BETWEEN %(first_day)s AND %(last_day)s"
 """The day rows `d` that hold hours of the span."""
 DAY_AT = "(d.day - %(first_day)s::date) * 24 - %(shift)s"

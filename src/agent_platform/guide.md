@@ -1046,7 +1046,7 @@ agent-platform task prompt --task <task_id> --cancel <event_id>  # withdraw your
 agent-platform session show --session <session_id>             # also which Claude subscriptions served it (subscriptions) and why it runs on its subscription (subscriptions.decision: quote its text and figures, never compute one)
 agent-platform session interrupt --session <session_id>        # stop the current turn
 agent-platform session stop --session <session_id>
-agent-platform session workvm --session <session_id>          # its work VMs as measured: start, runtime, CPU, memory
+agent-platform session workvm --session <session_id>          # its work VMs as measured: start, runtime, CPU, memory (runtime.partial: at least)
 agent-platform session mac --session <session_id>             # its dedicated Macs: waiting, assigned (box), released
 agent-platform wg mac-booking --wg <wg_id>                    # the workgroup's booked Mac (24 h minimum); --book, --assign, --end
 agent-platform wg mac-booking --wg <wg_id> --book <session_id> --hours 48  # a member books it for an agent, 24 to 168 hours
@@ -1256,6 +1256,7 @@ Sessions run lint, formatting and tests of public and private repositories as te
 fresh VM), never in the work VM; the required checks of a public repository's pull request run on GitHub Actions
 (ADR-552).
 A test run, a check of `.agent/ci.json` and a central build rule may ask for at most 5280 seconds (`timeout_seconds`): their VM lives 90 minutes from its start, the last 2 minutes kept for the output and the deletion, so a larger value is refused with a message that names the limit, never cut (ADR-1849).
+The one exception is `.agent/ci.json`: a value from 5281 to 21600, the maximum before that limit, is read as 5280.
 While the switch `test_run_files` is on, a run can hand over named result files (`files`) and a later run of the same task gets them (`files_from`), for example to combine the coverage of a split suite; the files stay sealed on the session's device and the operation's result shows their counts (ADR-2488).
 A test run can name models and a token limit (`model`): its VM then gets model access of its own for the lifetime of the run, and without that access the run ends `error` before its command starts (ADR-2970).
 What a pull request tests and measures says [`images/harness/topics/tests.md`](https://github.com/DFXswiss/agent/blob/develop/images/harness/topics/tests.md).
@@ -1520,7 +1521,9 @@ of it.
 Nothing merges while the
 workgroup's switch is off or names no merge account (`wg auto-merge`, a company account of the organization, set by
 its admins).
-It never merges into `staging` or `main` - people merge the releases - and never a pull request that
+It never merges into `staging` or `main` by itself: an agent merges a release into `staging` with
+`merge request --release`, and only a person merges one into `main`.
+It never merges a pull request that
 changes a protected path (every file below `.github/`, the guard and its configuration, the hub's CI configuration
 `.agent/ci.json`, and the code that decides and carries out the merges with its documents and contracts): those stay
 with a person.
@@ -1895,6 +1898,7 @@ agent-platform github webhook list                        # every GitHub webhook
 agent-platform github webhook retire --id <hook_id>       # end a GitHub webhook at once (operators)
 agent-platform github capacity --hours 24                 # GitHub use per credential and hour against its limit, the margin (admins)
 agent-platform github capacity --identity installation:31 # one credential by endpoint, caller, task and cache savings per hour (admins)
+agent-platform github quota --range 24h                  # the share of the hourly GitHub quota left over time, per App and account (admins)
 ```
 
 **GitHub with an existing token.**
@@ -2572,8 +2576,9 @@ agent-platform quotas                                            # unreadable_si
 agent-platform quotas [--org <org_id>]                           # with --org: own and the organization's subscriptions, DFX access, release
 agent-platform subscriptions summary                             # HOW MUCH IS LEFT: the figures of the page "My subscriptions"
 agent-platform subscriptions summary --fable --sort least-free   # only Fable; sorted: name (default), least-free, usable-again
-agent-platform subscriptions list                                # every Claude subscription: status, use, readings; `summary` lines
+agent-platform subscriptions list                                # HOW MANY, OF WHICH PROVIDER: every subscription with `provider`, status, use, readings; `providers` counts; `summary` lines
 agent-platform subscriptions usage --period week                # per subscription: who used how much of it in the window
+agent-platform subscriptions usage --period week --subscription <subscription_id>  # one subscription with every session of each person
 agent-platform subscriptions usage --period week --task <task_id>  # only that task's sessions (or --session <session_id>)
 agent-platform subscriptions history --range 7d [--fable] [--preview]   # "net free" per category over time, the next 7 days (per line its points, milestones, held)
 agent-platform subscriptions limits --id <subscription_id>       # every limit the hub made of a refusal or hold-back, the answer (401, 403, 429 ...), what ended it
@@ -2724,7 +2729,7 @@ platform counted before the lists are cut.
 Each device's `active` and the summary's `active_sessions` and `active_vms` count only the work its VMs carry now (a fresh sample, an agent VM with an occupying session or a running work VM); pool, stopped, set-aside and stale VMs count in `group_counts` and `vms` only, and `paused` counts the paused devices.
 It also names the hub time the answer was built for (`built_at`) and whether it is `outdated` (built more than 5 s before the read, as after a pause in reading); while it is outdated, or the hub has not stored an answer yet (`unavailable` with `retry_after`), the command reads again after a second, at most five times, and then prints the last answer with its `outdated` (or the refusal).
 
-Claude subscriptions (rule E-31): each subscription has its own login on a platform device, is measured and renewed
+Subscriptions (rule E-31): each subscription has its own login on a platform device, is measured and renewed
 there and never comes to a computer of your user.
 `subscriptions add` answers the authorization link in `next`: your
 user opens it, approves and gives you the code, which you send with `claude login --request <request_id> --code`
@@ -2737,6 +2742,10 @@ subscriptions of other owners your user's sessions may use, grouped by organizat
 operator's pool last; one another member shared with an organization names its owner (`owner_id`, `owner`: the
 member name in that organization).
 You cannot change them.
+Every entry names its `provider`: `claude` (Claude) or `openai` (ChatGPT).
+`providers` counts the entries per provider, at the top for your user's own `subscriptions` and in each group of `shared` for that organization, so "how many ChatGPT subscriptions does the organization hold" is `providers.openai` of its group.
+The counts in `summary` are per category of the page and hold more than one list of the answer; `summary_counts` says what they count.
+An admin sees the same per organization with `subscriptions org --org <org_id>`.
 The primary one (`own sessions`, written by `claude login` and `claude
 connect`) serves your user's own sessions.
 `status` per subscription: `logged_in`, `not_logged_in` (then `next` names the login command),
@@ -2939,14 +2948,18 @@ and peak cores) and `memory` (mean and peak bytes, GiB-hours), null when never m
 each with `name` where you may read it, `own`, ID, first and last use, requests, tokens and `token_share`; `now` the
 one in use or `none` beside `access`; `unattributed_tokens`), as `session show` does (ADR-103 section 5).
 `subscriptions
-usage` lists per person every session (`by_session`: session, task, `title` where you read the task, first and last
-use, requests, tokens); `--session` and `--task` keep only those.
-`runtime` adds the work VM and dedicated Mac runtime from their sealed events.
+usage --subscription <subscription_id>` lists per person every session of that subscription (`by_session`: session, task,
+`title` where you read the task, first and last use, requests, tokens); `--session` and `--task` keep only those, on
+every subscription.
+Without one of the three `by_session` is null and only the number of `sessions` is given.
+`runtime` adds the measured runtime of the work VMs and that of the dedicated Macs from their sealed events.
 `machines`
-lists every test run and work VM job (`test_runs`, `jobs`: requested at, `waiting_ms` for the VM apart from `run_ms`,
-`result` - `lost` when its VM was lost or released -, the reserved size `cpus`/`memory_mib`, null for a Mac) and their
-`summary` (counts by result, summed waiting and run times; `unmeasured`: the test runs and the work VMs without a
-measured row - the use inside them is not measured).
+lists every test run (`test_runs`: requested at, `waiting_ms` for the VM apart from `run_ms`, `result` - `lost` when
+its VM was lost -, the reserved size `cpus`/`memory_mib`) and the `summary` (counts by result, summed waiting and run
+times; `unmeasured`: the test runs - the use inside them is not measured).
+`machines.jobs` holds the commands of work VMs and Macs stored before these stopped being logged (ADR-3022), each with
+its machine, start, `run_ms` and `result` (`unended`: its end and run time are not known), summed as `jobs`, `job_results` and
+`job_run_ms`; an event of them that could not be read counts in `locked`, `invalid` or `unverified` alone: they end with that release, as `jobs_note` says, so never read them as all the task ran.
 The reserved capacity is the hub's: the `vcpu` and `memory`
 quantities of `total.equivalent.resources` (vCPU-hours and GiB-hours), a reservation, never use - the web shows them
 once, in the equivalent.

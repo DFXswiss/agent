@@ -5,7 +5,7 @@
 // tasks and the user's own ignore list; the live reload on the frame `pulls`; failures as readable texts.
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
+import { Link, matchRoutes, MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
 import { createI18n } from '../../src/core/i18n';
 import { HubError } from '../../src/core/net/signedFetch';
@@ -209,10 +209,7 @@ describe('the repository overview', () => {
     fireEvent.click(screen.getByTestId('repos.filter.blocked'));
     await waitFor(() => expect(screen.getByTestId('repos.overview.show-all')).toHaveTextContent('Show all 12'));
     expect(state.queries.at(-1)!.toString()).toBe('show=blocked&sort=open_desc&limit=10');
-    expect(screen.getByTestId('repos.overview.show-all')).toHaveAttribute(
-      'href',
-      `/o/${t.org}/repos/all?show=blocked`,
-    );
+    expect(screen.getByTestId('repos.overview.show-all')).toHaveAttribute('href', `/o/${t.org}/repos/all?show=blocked`);
     // the search looks through all of them: it opens the list page with its text and the tile
     const reads = state.reads;
     fireEvent.change(screen.getByTestId('repos.filter.search'), { target: { value: ' r1 ' } });
@@ -399,10 +396,7 @@ describe('a repository', () => {
     expect(await screen.findAllByTestId('repos.pull')).toHaveLength(10);
     const all = screen.getByTestId('repos.repo.show-all');
     expect(all).toHaveTextContent('Show all 1,000');
-    expect(all).toHaveAttribute(
-      'href',
-      `/o/${t.org}/repos/dfxswiss/backend/pulls?class=draft&author=other&release=1`,
-    );
+    expect(all).toHaveAttribute('href', `/o/${t.org}/repos/dfxswiss/backend/pulls?class=draft&author=other&release=1`);
     // the hub counts up to 1,000: one more says that there are more, never a number that is not true
     total = 1001;
     act(() => frames.pulls(t.store, { org_id: t.org }));
@@ -844,12 +838,30 @@ describe('the routes and navigation', () => {
     expect(routes.map((route) => route.path)).toEqual([
       '/o/:org/repos',
       '/o/:org/repos/all',
+      '/o/:org/repos/measuring',
+      '/o/:org/repos/measuring/runs/all',
       '/o/:org/repos/:owner/:name',
       '/o/:org/repos/:owner/:name/pulls',
       '/o/:org/repos/:former',
     ]);
     expect(routes.every((route) => route.handle === undefined)).toBe(true);
     expect(nav[0]).not.toHaveProperty('hidden');
+  });
+
+  it('lead from the overview to the measuring runs of the same organization', async () => {
+    const t = await taskWorld();
+    serveSummary(t);
+    mount(t, `/o/${t.org}/repos`);
+    const link = await screen.findByRole('link', { name: 'Measuring runs' });
+    expect(link).toHaveAttribute('href', `/o/${t.org}/repos/measuring`);
+  });
+
+  it('leave every address of two segments to the repository of that name', () => {
+    const paths = routes.map((each) => ({ path: each.path! }));
+    const route = (path: string) => matchRoutes(paths, `/o/org/repos/${path}`)?.at(-1)?.route.path;
+    expect(route('measuring/all')).toBe('/o/:org/repos/:owner/:name');
+    expect(route('measuring/runs/all')).toBe('/o/:org/repos/measuring/runs/all');
+    expect(route('measuring')).toBe('/o/:org/repos/measuring');
   });
 
   it('name a row without repository and alias with nothing, and show no reader state while it reads', () => {

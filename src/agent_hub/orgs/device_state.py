@@ -12,7 +12,9 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from typing import Any
+from uuid import UUID
 
+from agent_hub.db.kept import Read
 from agent_hub.device.state import OMIT, Section, StateRequest
 from agent_hub.orgs import unique_name
 
@@ -21,8 +23,17 @@ FIELD = "org_names"
 
 def provide(request: StateRequest) -> Mapping[str, Any]:
     """The names of the organizations the device reads (module docstring)."""
-    found = unique_name.named(request.connection, [item.org.id for item in request.view.orgs if item.reads_org])
-    return {FIELD: found or OMIT}
+    return {FIELD: unique_name.named(request.connection, _read_by(request)) or OMIT}
 
 
-SECTION = Section(fields=(FIELD,), provide=provide)
+def _read_by(request: StateRequest) -> list[UUID]:
+    return [item.org.id for item in request.view.orgs if item.reads_org]
+
+
+def ahead(request: StateRequest) -> tuple[Read, ...]:
+    """The read of the names, for a device that reads an organization."""
+    orgs = _read_by(request)
+    return (unique_name.named_read(orgs),) if orgs else ()
+
+
+SECTION = Section(fields=(FIELD,), provide=provide, ahead=ahead)

@@ -4,9 +4,10 @@
 // other authors, as the hub answers them (`GET /v1/orgs/{org}/pulls/open-all`, `core/repos/openAll.ts`).
 //
 // - The section `#open` holds two previews: the feature pull requests, and below them under a heading of their own the
-//   release pull requests, which a person merges. Each states the hub's total of the whole list with the chosen filters
-//   (counted in the same statement as its page), shows its first ten rows - no more are read - and leads with "Show all
-//   {n}" to its list page (`EveryOpenScreen`), which takes the chosen person, age, filters and order along.
+//   release pull requests, which the hub never merges by itself. Each states the hub's total of the whole list with
+//   the chosen filters (counted in the same statement as its page), shows its first ten rows - no more are read - and
+//   leads with "Show all {n}" to its list page (`EveryOpenScreen`), which takes the chosen person, age, filters and
+//   order along.
 // - The filters are the hub's and stand in the address, so a link and a reload show the same view: the repository of
 //   the setting (`orepo`), the state (`ostate`), the age (`oage`) and, while no person is chosen at the top of the
 //   page, the pull requests without a responsible task (`otask=none`); the order (`osort`): newest, oldest, last change

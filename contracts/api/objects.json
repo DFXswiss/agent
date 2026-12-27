@@ -690,6 +690,31 @@
       ],
       "description": "ADR-1027: an agent program of the hub's one table"
     },
+    "session_binding": {
+      "type": "object",
+      "required": [
+        "family",
+        "model_id"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "family": {
+          "$ref": "#/$defs/provider_family"
+        },
+        "model_id": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/model_id"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the model the session was started on; null: the family's default model"
+        }
+      },
+      "description": "ADR-791 as amended by ADR-1027: the provider family and model a session is bound to for its whole lifetime, as a session row names them; `openrouter` for a session bound to DFX access, else the family of the session's own combination, else of its task's. The device state keeps the two families of common.json#/$defs/model_family"
+    },
     "provider_family": {
       "type": "string",
       "enum": [
@@ -1748,7 +1773,7 @@
         "binding": {
           "anyOf": [
             {
-              "$ref": "../common.json#/$defs/model_binding"
+              "$ref": "#/$defs/session_binding"
             },
             {
               "type": "null"
@@ -5638,6 +5663,10 @@
         "id": {
           "$ref": "../common.json#/$defs/uuid"
         },
+        "provider": {
+          "$ref": "#/$defs/provider_family",
+          "description": "ADR-1882 (amendment of 2026-12-27): the provider family of the record's agent program: `claude` for a claude_subscription, `openai` for an openai_subscription; absent from an older hub"
+        },
         "owner_id": {
           "$ref": "../common.json#/$defs/uuid"
         },
@@ -5894,6 +5923,10 @@
       "properties": {
         "id": {
           "$ref": "../common.json#/$defs/uuid"
+        },
+        "provider": {
+          "$ref": "#/$defs/provider_family",
+          "description": "ADR-1882 (amendment of 2026-12-27): the provider family of the record's agent program: `claude` for a claude_subscription, `openai` for an openai_subscription; absent from an older hub"
         },
         "owner_id": {
           "$ref": "../common.json#/$defs/uuid"

@@ -562,7 +562,7 @@ describe('situation view', () => {
     expect(entry).toHaveTextContent('Check needed – pass the check now');
     expect(within(entry).getByTestId('subscriptions.need.action')).toHaveAttribute(
       'href',
-      `/subscriptions?login=${SUB}`,
+      `/subscriptions/all?login=${SUB}`,
     );
     await waitFor(() => expect(tile()).toHaveAttribute('data-count', '1'));
     expect(within(group).queryByTestId('attention.empty')).toBeNull();
@@ -757,6 +757,10 @@ describe('situation view', () => {
           need: { cause: 'token_expired', blocker: 'human_check', since: at(ids.indexOf(id) + 1) },
         })),
       }));
+      // the figures of the hub name every one of them as asking (`owner_requests`), in the order of the list
+      const listed = [...ids].reverse();
+      const rows = listed.map((id) => hubRow(id, { measured_at: at(1), unreadable: true }));
+      w.client.on(HUB_SUMMARY, () => asked(T0, listed, variant(T0, rows)));
       for (const id of ids) {
         const sealed = await storedRecord(
           w as unknown as CredWorld,
@@ -790,7 +794,7 @@ describe('situation view', () => {
     const all = screen.getByTestId('home.situation.subscriptions');
     expect(within(many.group).queryByTestId('attention.subscriptions.all')).toBeNull();
     expect(all).toHaveTextContent(/^Show all 5 subscriptions that need you$/);
-    expect(all).toHaveAttribute('href', '/subscriptions');
+    expect(all).toHaveAttribute('href', '/subscriptions/all?waiting=1');
     expect(all).toHaveAttribute('data-total', '5');
     expect(within(many.group).queryByTestId('attention.empty')).toBeNull();
     // the tile keeps counting the tasks and the subscriptions

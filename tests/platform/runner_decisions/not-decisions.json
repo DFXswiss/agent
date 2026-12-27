@@ -167,6 +167,9 @@
       "RUNNER_SLOW_ANSWER_S": "transport",
       "UNJUDGED_KEEP_S": "transport"
     },
+    "agent_runner.ci.definition": {
+      "TIMEOUT_FORMER_MAX": "format"
+    },
     "agent_runner.ci.github": {
       "AppGitHub.gate_due.read": "format",
       "GATE_RUN_CREATED_S": "transport"
@@ -632,6 +635,7 @@
     },
     "agent_runner.workvm.testrun": {
       "ANSWER_MARGIN": "transport",
+      "CHECKPOINT_SECONDS": "bound",
       "POLL_SECONDS": "transport",
       "SETTLED_SECONDS": "transport"
     },

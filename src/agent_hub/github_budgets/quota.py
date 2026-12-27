@@ -1,0 +1,311 @@
+"""The GitHub quota over time: the share of the hourly `core` quota left, one line per identity (ADR-1914).
+
+`GET /v1/platform/github-quota?range=<id>` answers the chart "GitHub quota" of the organization's page: per GitHub
+identity the platform uses (an App installation, an App's own bucket, an account, a token) the lowest share of its
+hourly quota that was left in each step of the window, in percent.
+
+**The window** is the one of `RANGES` that ends with the step holding the hub's clock (`monitoring.read.range_window`).
+Ranges up to a day are read from the minutes (`hub.github_budget_count`), longer ones from the hours
+(`hub.github_budget_hour`).
+
+**A step's value** is the lowest share left that a word of GitHub named in it, so a quota that was used up for one
+minute of a six-hour step reads as 0. Three rules keep it honest:
+
+- Only an hour that holds a word whose window touched it (`limit_live`) has a value; without one the step is null - no
+  request told the platform the quota in that time -, never 0 and never 100.
+- A minute never shows more used than its hour: an idle executor keeps reporting the word of a window that ended, which
+  the minutes keep and the hours do not (`store.touches`).
+- An identity without any minute in the window - the hub's own clients, which `store.record_hub` counts per hour only -
+  takes the value of the hour in every step of it.
+
+**The current figure** (`now`) is the executors' merged view (`store.views`): the remaining of the live window and its
+reset; null while no executor has a live word. `scarcest` names the identity with the smallest current share.
+
+**Held requests** (`held`) are the requests the platform kept back for the quota in the window, all lanes; over the
+hours the first and the last one count whole.
+
+**The names** (`names`): an installation is named by its App's slug and the GitHub account it is installed on, an
+account by its login, both from what the hub holds already (`hub.github_app`, `hub.gh_repo`, `hub.gh_pull`); what the
+hub cannot name stays null and the client writes the kind with the ID. Nothing is read at GitHub.
+
+Every statement reaches its rows through a primary key per identity, so the read of 90 days costs the hours of `core`
+and not those of every resource (ADR-1191: the request and each statement within 100 ms).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from agent_hub.dfx_app import identity as dfx_app
+from agent_hub.github_budgets import store
+from agent_hub.monitoring.read import range_window
+
+RESOURCE = "core"
+HOUR_S = 3600
+RANGES = {
+    "1h": (3600, 60),
+    "5h": (18_000, 300),
+    "24h": (86_400, 300),
+    "7d": (604_800, 3600),
+    "30d": (2_592_000, 7200),
+    "90d": (7_776_000, 21_600),
+}
+"""The ranges of the section "Model availability": id -> (length, step) in seconds. A step below an hour reads the
+minutes, the others the hours; at most `MAX_STEPS` steps."""
+MAX_STEPS = 360
+MAX_IDENTITIES = 50
+"""The identities one answer lists at most (production uses about a dozen)."""
+
+IDENTITIES = (
+    "WITH RECURSIVE found(identity) AS ("
+    " (SELECT identity FROM hub.github_budget_hour ORDER BY identity LIMIT 1)"
+    " UNION ALL"
+    " SELECT (SELECT h.identity FROM hub.github_budget_hour h WHERE h.identity > found.identity"
+    " ORDER BY h.identity LIMIT 1) FROM found WHERE found.identity IS NOT NULL)"
+    " SELECT identity FROM found WHERE identity IS NOT NULL AND EXISTS (SELECT 1 FROM hub.github_budget_hour h"
+    " WHERE h.identity = found.identity AND h.resource = %s AND h.hour >= %s AND h.hour < %s) LIMIT %s"
+)
+"""The identities with an hour of the resource in the window: one probe of the primary key per identity ever seen, never
+a scan of the hours."""
+
+_HELD = "{0}.held_write + {0}.held_read + {0}.held_background"
+_LEFT = "GREATEST(LEAST({0}, 1), 0)"
+
+HOURS = (
+    "SELECT n.position, floor(extract(epoch FROM h.hour - %s) / %s)::int AS step,"
+    " min(" + _LEFT.format("h.remaining_min::float8 / h.rate_limit") + ") FILTER (WHERE h.limit_live),"
+    " sum(" + _HELD.format("h") + ")::bigint"
+    " FROM unnest(%s::text[]) WITH ORDINALITY AS n(identity, position)"
+    " JOIN hub.github_budget_hour h ON h.identity = n.identity AND h.resource = %s AND h.hour >= %s AND h.hour < %s"
+    " GROUP BY 1, 2"
+)
+"""Per identity and step the lowest share left of its hours and their held requests, by the primary key."""
+
+MINUTES = (
+    "SELECT n.position, floor(extract(epoch FROM c.minute - %s) / %s)::int AS step,"
+    # a minute shows no more used than the word its hour keeps (module docstring)
+    " min("
+    + _LEFT.format("1 - LEAST(c.rate_limit - c.remaining_min, h.rate_limit - h.remaining_min)::float8 / c.rate_limit")
+    + ") FILTER (WHERE h.limit_live),"
+    " sum(" + _HELD.format("c") + ")::bigint"
+    " FROM unnest(%s::text[]) WITH ORDINALITY AS n(identity, position)"
+    " JOIN hub.github_budget_count c ON c.identity = n.identity AND c.resource = %s"
+    " AND c.minute >= %s AND c.minute < %s"
+    " LEFT JOIN hub.github_budget_hour h ON h.identity = c.identity AND h.resource = c.resource"
+    " AND h.hour = date_trunc('hour', c.minute, 'UTC')"
+    " GROUP BY 1, 2"
+)
+"""As `HOURS`, from the minutes, each beside its hour."""
+
+APPS = (
+    "SELECT a.slug, a.app_id, i.installation_id, i.account_id FROM hub.github_app a"
+    " LEFT JOIN LATERAL ("
+    " SELECT a.installation_id, a.account_id"
+    " UNION ALL SELECT a.head_read_installation_id, a.head_read_account_id"
+    " UNION ALL SELECT (f ->> 'installation_id')::bigint, (f ->> 'account_id')::bigint"
+    " FROM jsonb_array_elements(a.further_installations) f) i ON true"
+    " WHERE a.app_id = ANY(%s::bigint[]) OR i.installation_id = ANY(%s::bigint[])"
+)
+"""The Apps and installations of the organizations' company records (one row per App) that the window names."""
+
+LOGINS = (
+    "SELECT n.id, COALESCE("
+    "(SELECT r.owner_login FROM hub.gh_repo r WHERE r.owner_id = n.id ORDER BY r.as_of DESC LIMIT 1),"
+    " (SELECT p.author_login FROM hub.gh_pull p WHERE p.author_id = n.id ORDER BY p.id DESC LIMIT 1))"
+    " FROM unnest(%s::bigint[]) AS n(id)"
+)
+"""The login of a GitHub account: as the owner of a repository of the mirror, else as the author of its newest pull
+request (`gh_pull_author`)."""
+
+
+@dataclass(frozen=True)
+class Name:
+    """What the hub knows an identity by: `kind` (`installation`, `app`, `account`, `key`), the App's slug and the
+    login of the GitHub account, each null when unknown."""
+
+    kind: str
+    app: str | None = None
+    account: str | None = None
+
+
+@dataclass(frozen=True)
+class Now:
+    """The live window of an identity: GitHub's limit, what is left of it, the share in percent and the reset."""
+
+    limit: int
+    remaining: int
+    percent: float
+    reset: datetime
+
+
+@dataclass(frozen=True)
+class Line:
+    """One identity: its name, its current figure, its held requests and its value per step in percent."""
+
+    identity: str
+    name: Name
+    now: Now | None
+    held: int
+    values: list[float | None]
+
+
+@dataclass(frozen=True)
+class Quota:
+    """The answer of the route (module docstring)."""
+
+    start: datetime
+    end: datetime
+    step: int
+    lines: list[Line]
+
+    @property
+    def times(self) -> list[int]:
+        """The start of every step in Unix seconds."""
+        begun = int(self.start.timestamp())
+        return list(range(begun, int(self.end.timestamp()), self.step))
+
+    @property
+    def held(self) -> int:
+        return sum(line.held for line in self.lines)
+
+    @property
+    def scarcest(self) -> str | None:
+        """The identity with the smallest current share, the first of equal ones; null while none has a live word."""
+        live = [(line.now.percent, line.identity) for line in self.lines if line.now is not None]
+        return min(live, key=lambda found: found[0])[1] if live else None
+
+
+def percent(share: float) -> float:
+    """A share in percent with one decimal; one that is not used up never reads as 0, so 0 always means none left."""
+    found = round(share * 100, 1)
+    return 0.1 if found == 0 and share > 0 else found
+
+
+def names(connection: Any, identities: Iterable[str]) -> dict[str, Name]:
+    """The name of each identity (module docstring), at most two statements."""
+    listed = list(identities)
+    numbers: dict[str, list[int]] = {"installation": [], "app": [], "account": []}
+    for identity in listed:
+        kind, _, number = identity.partition(":")
+        if kind in numbers and int(number) < 2**63:
+            numbers[kind].append(int(number))
+    slugs: dict[int, str] = {}
+    installed: dict[int, tuple[str, int | None]] = {}
+    if numbers["app"] or numbers["installation"]:
+        own = dfx_app.load()
+        slugs[own.app_id] = own.slug
+        rows = connection.execute(APPS, (numbers["app"], numbers["installation"])).fetchall()
+        for slug, app_id, installation, account in rows:
+            slugs[int(app_id)] = str(slug)
+            if installation is not None:
+                installed[int(installation)] = (str(slug), None if account is None else int(account))
+    accounts = {*numbers["account"], *(account for _slug, account in installed.values() if account is not None)}
+    logins: dict[int, str | None] = {}
+    if accounts:
+        logins = {int(row[0]): row[1] for row in connection.execute(LOGINS, (sorted(accounts),)).fetchall()}
+    found: dict[str, Name] = {}
+    for identity in listed:
+        kind, _, number = identity.partition(":")
+        if kind == "installation":
+            app, account = installed.get(int(number), (None, None))
+            found[identity] = Name(kind, app, None if account is None else logins.get(account))
+        elif kind == "app":
+            found[identity] = Name(kind, slugs.get(int(number)))
+        elif kind == "account":
+            found[identity] = Name(kind, account=logins.get(int(number)))
+        else:
+            found[identity] = Name(kind)
+    return found
+
+
+_ORDER = {"installation": 0, "app": 1, "account": 2, "key": 3}
+
+
+def _order(line: Line) -> tuple[int, str, str, str]:
+    """Installations, Apps, accounts, tokens, each by name: a line keeps its place and colour from read to read."""
+    return (_ORDER[line.name.kind], line.name.account or "~", line.name.app or "~", line.identity)
+
+
+@dataclass
+class _Steps:
+    """The shares and the held requests of one identity by step."""
+
+    shares: dict[int, float]
+    held: int = 0
+
+
+def _steps(
+    connection: Any, statement: str, identities: Sequence[str], *, start: datetime, end: datetime, step: int
+) -> dict[str, _Steps]:
+    found: dict[str, _Steps] = {}
+    rows = connection.execute(statement, (start, step, list(identities), RESOURCE, start, end)).fetchall()
+    for position, index, share, held in rows:
+        steps = found.setdefault(identities[int(position) - 1], _Steps({}))
+        steps.held += int(held)
+        if share is not None:
+            steps.shares[int(index)] = float(share)
+    return found
+
+
+def _by_minutes(
+    connection: Any, identities: Sequence[str], start: datetime, end: datetime, step: int
+) -> dict[str, _Steps]:
+    """The steps of a range below an hour's step: from the minutes, and from the hours for an identity without any."""
+    found = _steps(connection, MINUTES, identities, start=start, end=end, step=step)
+    rest = [identity for identity in identities if identity not in found]
+    if not rest:
+        return found
+    begun = _hour(start)
+    for identity, hours in _steps(connection, HOURS, rest, start=begun, end=end, step=HOUR_S).items():
+        shares: dict[int, float] = {}
+        for index in range(int((end - start).total_seconds()) // step):
+            at = start + timedelta(seconds=index * step)
+            share = hours.shares.get(int((at - begun).total_seconds()) // HOUR_S)
+            if share is not None:
+                shares[index] = share
+        found[identity] = _Steps(shares, hours.held)
+    return found
+
+
+def _hour(at: datetime) -> datetime:
+    return at.replace(minute=0, second=0, microsecond=0)
+
+
+def _now(connection: Any, now: datetime, identities: Iterable[str]) -> Mapping[str, Now]:
+    views = store.views(connection, now, [(identity, RESOURCE) for identity in identities])
+    return {
+        found.identity: Now(
+            found.limit,
+            found.remaining,
+            percent(max(min(found.remaining / found.limit, 1.0), 0.0)),
+            datetime.fromtimestamp(found.reset, UTC),
+        )
+        for found in views
+    }
+
+
+def read(connection: Any, range_id: str, now: datetime) -> Quota:
+    """The quota of every identity with a word of GitHub or a held request in the range (module docstring)."""
+    start, end, step = range_window(range_id, now, RANGES)
+    rows = connection.execute(IDENTITIES, (RESOURCE, _hour(start), end, MAX_IDENTITIES)).fetchall()
+    identities = [str(row[0]) for row in rows]
+    if not identities:
+        return Quota(start, end, step, [])
+    if step < HOUR_S:
+        found = _by_minutes(connection, identities, start, end, step)
+    else:
+        found = _steps(connection, HOURS, identities, start=start, end=end, step=step)
+    shown = [
+        identity for identity in identities if identity in found and (found[identity].shares or found[identity].held)
+    ]
+    named, current = names(connection, shown), _now(connection, now, shown)
+    count = int((end - start).total_seconds()) // step
+    lines = []
+    for identity in shown:
+        shares = found[identity].shares
+        values = [percent(shares[index]) if index in shares else None for index in range(count)]
+        lines.append(Line(identity, named[identity], current.get(identity), found[identity].held, values))
+    return Quota(start, end, step, sorted(lines, key=_order))

@@ -599,11 +599,7 @@ describe('calls', () => {
     await expect(cancelRequest(context(client), WG, ID)).rejects.toThrow('unavailable');
     client.on(`POST /v1/workgroups/${WG}/merge-grants/${ID}/revoke`, () => grant({ id: PERSON }));
     await expect(revokeGrant(context(client), WG, ID)).rejects.toThrow('unavailable');
-    for (const answer of [
-      {},
-      { grants: 'x', cut: false },
-      { grants: [grant({ release: true })], cut: false },
-    ]) {
+    for (const answer of [{}, { grants: 'x', cut: false }, { grants: [grant({ release: true })], cut: false }]) {
       client.on(`GET /v1/workgroups/${WG}/merge-grants`, () => answer);
       await expect(listGrants(context(client), WG, ALL)).rejects.toThrow('unavailable');
     }

@@ -242,10 +242,7 @@ describe('the one page "Pull Requests" (switch on)', () => {
     switches(t, true);
     const { router } = mount(t, ROUTES, `/o/${t.org}/w/${t.wg}/pulls?state=conflict#list`);
     await waitFor(() => expect(router.state.location.pathname).toBe(`/o/${t.org}/pulls`));
-    expect([router.state.location.search, router.state.location.hash]).toEqual([
-      `?state=conflict&wg=${t.wg}`,
-      '#list',
-    ]);
+    expect([router.state.location.search, router.state.location.hash]).toEqual([`?state=conflict&wg=${t.wg}`, '#list']);
     cleanup();
     // the default workgroup's addresses lead to its own, query and fragment kept
     const cases: [string, string, string][] = [

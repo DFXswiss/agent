@@ -53,7 +53,7 @@ from agent_hub.log.platform import PlatformState
 from agent_hub.subscriptions import usagedays
 from agent_hub.subscriptions import verdict as verdict_rule
 from agent_hub.subscriptions.shared import usable_by
-from agent_hub.subscriptions.store import owner_records
+from agent_hub.subscriptions.store import family_records, owner_records
 
 Connection = psycopg.Connection[Any]
 HOUR = timedelta(hours=1)
@@ -104,11 +104,18 @@ _DAYS = (
     + " UNION ALL "
 )
 _FIRST = (
-    "(SELECT min(s.slot) FROM (SELECT o.slot FROM unnest(%(listed)s::uuid[]) AS c(id) CROSS JOIN LATERAL"
+    "(SELECT min(s.slot) FROM (SELECT o.slot FROM unnest(%(own)s::uuid[]) AS c(id) CROSS JOIN LATERAL"
     " (SELECT u.slot FROM hub.subscription_usage u WHERE u.credential_id = c.id AND u.slot >= %(since)s"
-    " ORDER BY u.slot LIMIT 1) o UNION ALL (SELECT u.slot FROM hub.subscription_usage u WHERE u.user_id = %(caller)s"
+    " ORDER BY u.slot LIMIT 1) o UNION ALL SELECT o.slot FROM seen CROSS JOIN LATERAL"
+    " (SELECT u.slot FROM hub.subscription_usage u WHERE u.org_id = seen.org AND u.credential_id = seen.id"
+    " AND u.slot >= %(since)s ORDER BY u.slot LIMIT 1) o UNION ALL"
+    " (SELECT u.slot FROM hub.subscription_usage u WHERE u.user_id = %(caller)s"
     " AND u.slot >= %(since)s ORDER BY u.slot LIMIT 1)) s)"
 )
+"""The first slot of the span that counts in the answer: of the rows `_single` counts and no other, so nothing tells of
+use the asker does not see (ADR-896 section 2). The caller's records, the workspace's by the same pairs `seen` as the
+sums, the caller's rows on every record; each by one look into an index (`subscription_usage_org_credential` for a
+pair), so other organizations' rows of a shared record are not even read."""
 _SOURCE = usagedays.SUBSCRIPTION_USAGE.name
 HOURS = (
     f"WITH {usagedays.RANGES.format(source=_SOURCE)},"
@@ -199,6 +206,8 @@ def listed(connection: Connection, caller: UUID, platform: PlatformState | None)
         else VIEW
         for identity in stored
     }
+    # the caller's own subscription of a further agent program serves the caller's sessions without a release
+    own.update((record.identity.id, WORKSPACE) for record in family_records(connection, caller))
     shared = {item.id: item.workspace() for item in usable_by(connection, caller, platform)}
     return Listed(own, shared)
 

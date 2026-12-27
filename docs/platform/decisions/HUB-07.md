@@ -44,13 +44,19 @@ ADR-013, ADR-016 and ADR-027 were silent or ambiguous.
 ## Bus between processes
 
 5. **Events through `hub_events`, everything else through `hub_stream`.**
-   Events are announced by HUB-06 inside the
-   storing transaction on `hub_events` (identifiers only).
+   The bus of the process that stored an event announces it on `hub_events` (identifiers only) right after the commit
+   (HUB-06, decision 14).
    Every process - the storing one included - reads the
    committed event once from `hub.event` when it has a stream of that org open and offers it to its streams; the
    `event`/`terminal` frames that `announce` publishes in-process are ignored by the live service.
-   One source keeps
-   the commit order and needs no de-duplication between a local and a remote path.
+   One source
+   needs no de-duplication between a local and a remote path.
+   The notifications of one scope may overtake each other, and a process that dies between a commit and its notification
+   sends none, so the listener orders by `scope_seq` (since #3300): it keeps its place in every scope, reads what lies
+   between that place and the event it learns of, ignores what it has passed, and sends the streams of the scope
+   `resync {buffer_overflow}` for an event before the first one it saw or more than 100 events ahead.
+   Of what lies between, the database leaves out an event of a watched kind whose session no local stream watches, so
+   its content is not read there either (13-work-vm.md, 13.6).
    All other frames and hints are
    delivered locally at once and sent as JSON on `hub_stream` (`{"i","a","f","d","w"}`); a process skips its own
    messages by its instance ID.

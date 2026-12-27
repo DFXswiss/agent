@@ -14,7 +14,8 @@ An event begins its pass at once (`agent_hub.jobs.wake`); its interval is only t
   one budget, and while the guard holds the reader this job builds nothing, too.
 - It asks for the repositories the reader reads (`Reader.permitted`), and does nothing before the reader has its client.
 - A build the budget refuses ends the pass; the pull requests stay due.
-- It builds nothing while less than `RESERVE` of the window's quota is left: the installation's quota is the one the
+- It builds nothing while less than `RESERVE` is left in any live window of the installation: of either REST budget
+  (`core`, two by endpoint family, ADR-1914) or of GraphQL (`RateGuard.left_below`): these budgets are the ones the
   sessions' operations spend as well, and the reader builds these pull requests in its pass all the same. On 2026-12-26
   from 23:00 to 23:17 UTC the job alone sent 4,681 counted requests of the 7,850 of the hour, and the quota had been
   spent before the end of every hour since the job's release at 19:28 UTC.
@@ -41,7 +42,7 @@ GATHER_SECONDS = 0.2
 
 
 RESERVE = 0.5
-"""The share of the window's quota the job leaves to everything else (module docstring)."""
+"""The share of each quota the job leaves to everything else (module docstring)."""
 
 
 class _Lane:

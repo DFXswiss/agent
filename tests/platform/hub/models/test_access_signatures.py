@@ -116,7 +116,8 @@ def test_the_job_runs_before_the_first_request_and_every_hour_and_never_stops_th
     _records(keys, 2)
     [job] = [job for job in jobs.JOBS if job.name == "subscriptions.warm_signatures"]
     # a job `at_start`: `JobRunner.prepare` runs it before the hub serves (ADR-1882, "Built: a limit per program")
-    assert (job.at_start, job.interval_seconds, job.initial_delay_seconds) == (True, 3600.0, 0.0)
+    # and its first pass beside the requests comes 5 s later or more
+    assert (job.at_start, job.interval_seconds, job.initial_delay_seconds) == (True, 3600.0, 5.0)
     assert job.run(keys.hub.app.state.hub) == 2
     assert len(checks) == 2
     # a pass that cannot read its page is logged and raises nothing, so `prepare` does not fail the start for it

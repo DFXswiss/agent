@@ -119,8 +119,9 @@ SPA_ROUTES = (
     "/o/{org}/messages/{member}/all",
     "/o/{org}/workgroups",
     "/o/{org}/pulls",
-    # the one entry "Pull Requests" (ADR-1516 section 5): every repository of the overview and one repository's
+    # every open pull request of the core repositories, the list page behind the ten of `/pulls` (06-web.md 12.3c)
     "/o/{org}/pulls/open",
+    # the one entry "Pull Requests" (ADR-1516 section 5): every repository of the overview and one repository's
     "/o/{org}/pulls/repos",
     "/o/{org}/pulls/repos/{owner}/{name}",
     "/o/{org}/pulls/all",
@@ -134,6 +135,9 @@ SPA_ROUTES = (
     "/o/{org}/w/{wg}/pulls/release-keys",
     "/o/{org}/repos",
     "/o/{org}/repos/all",
+    # the measuring runs of develop and the list of every one of them (ADR-2852)
+    "/o/{org}/repos/measuring",
+    "/o/{org}/repos/measuring/runs/all",
     "/o/{org}/repos/{owner}/{name}",
     "/o/{org}/repos/{owner}/{name}/pulls",
     # an address of before (the watched repository, the retired manage page) that the web client leads to `/repos`
@@ -198,6 +202,8 @@ SPA_ROUTES = (
     "/settings/connections/vault",
     "/subscriptions",
     "/subscriptions/all",
+    # the organizations' subscriptions that need an admin (ADR-1892); the web client hides it while the feature is off
+    "/subscriptions/orgs",
     "/subscriptions/limits/{subscription}",
     "/subscriptions/usage",
     "/subscriptions/usage/people",

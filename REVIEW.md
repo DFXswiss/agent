@@ -119,6 +119,7 @@ Neither, and so no finding or a `hint`, is each of these:
 How a review reads an ignored row of the two lists ([ADR-2777](docs/platform/adr/2777-a-row-of-the-two-lists-can-be-ignored-until-a-time.md)):
 
 - A row of `docs/platform/test-results.csv` or `docs/platform/measurements/response-times.csv` whose `ignored_until` lies ahead, at most 30 days, is no finding, whatever it says, and no pull request waits for it.
+  A row stands in the CSV file or in an entry of the folder beside it, and the newest run counts ([ADR-3245](docs/platform/adr/3245-two-branches-never-conflict-in-a-result-list.md)).
 - A failure the pull request causes itself and ignores is a `merge_blocker` with the harm `regression`.
 - A row the pull request ignores without naming its time, its evidence and who repairs it in the text is a `task_todo`.
 
@@ -244,7 +245,7 @@ For a change of the web client each of these is a defect:
 - Detail is open by default (charts, explanations, per-item breakdowns), or a deep link that worked before no longer
   opens its target (C6).
   Exception by the owner's decision of 2026-12-11: on "My subscriptions" (`/subscriptions`)
-  the two charts stand open at the top and the list is closed instead (ADR-796 section 8); that is no defect.
+  the two charts stand open (ADR-796 section 8) and the list is a page of its own, `/subscriptions/all` (ADR-796 section 13); that is no defect.
   The same exception holds for the chart "Net free over time" on the start page `/o/:org` while the feature switch `start_net_free` is on, by the owner's order of 2026-12-14 ([ADR-1189](docs/platform/adr/1189-start-page-net-free.md) section 1, ADR-796 section 9; the exception is recorded at [KONZEPT E-61](docs/platform/KONZEPT.md#e-61)); that is no defect.
   It holds for both charts of the subscriptions on the start page whatever that switch, and the page may be higher than C2 allows for them (ADR-1189 section 11).
   The same holds, by the owner's order of 2026-12-15, for the device charts on that start page while the feature switch `start_device_capacity` is on ([ADR-1291](docs/platform/adr/1291-device-capacity-on-the-start-page.md) section 6, ADR-796 section 9).

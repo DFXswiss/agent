@@ -11,6 +11,7 @@
 // `GET /v1/orgs/{org}/pulls/summary` (ADR-1137 section 7) and again on every frame `pulls` of the org (`useSummary`).
 // It shows the hub's figures as they are and computes none (owner rule 2026-12-10); the open pull requests the user
 // ignores are left out by the hub, the page names how many.
+import '../../../core/i18n/lazy/measuring';
 import '../../../core/i18n/lazy/repos';
 import { type FormEvent, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
@@ -40,6 +41,7 @@ import { useSummary } from './hooks';
 import {
   BlockedNote,
   Branches,
+  measuringPath,
   ReaderNote,
   ReadState,
   repoLabel,
@@ -194,12 +196,7 @@ function Repositories({
         </div>
         {total > OVERVIEW_LIMIT && (
           <div className="border-t border-gray-200 px-4 py-2">
-            <Link
-              className={MORE_LINK}
-              to={all}
-              data-testid="repos.overview.show-all"
-              data-total={total}
-            >
+            <Link className={MORE_LINK} to={all} data-testid="repos.overview.show-all" data-total={total}>
               {t('calm.overview.show-all', { count: formatNumber(total, locale) })}
             </Link>
           </div>
@@ -227,9 +224,14 @@ function Landing({ org }: { readonly org: string }) {
           title={t('repos.title')}
           testId="repos"
           tools={
-            <Link className={BUTTON} to={`${repoPath(org)}/all`} data-testid="repos.all.open">
-              {t('repos.all.open')}
-            </Link>
+            <>
+              <Link className={BUTTON} to={measuringPath(org)} data-testid="repos.measuring.open">
+                {t('measuring.title')}
+              </Link>
+              <Link className={BUTTON} to={`${repoPath(org)}/all`} data-testid="repos.all.open">
+                {t('repos.all.open')}
+              </Link>
+            </>
           }
         />
       }
@@ -272,8 +274,8 @@ function RepoLine({ item }: RowProps<RepoRow & { readonly org: string }>) {
         </Link>
       )}
       <span className="text-sm text-gray-700">
-        {t('repos.column.open')} {count(item.counts.open)} · {t('repos.column.conflict')}{' '}
-        {count(item.counts.conflict)} · {t('repos.column.red')} {count(item.counts.red)}
+        {t('repos.column.open')} {count(item.counts.open)} · {t('repos.column.conflict')} {count(item.counts.conflict)}{' '}
+        · {t('repos.column.red')} {count(item.counts.red)}
       </span>
       <Branches row={item} named />
       <ReadState row={item} />
@@ -311,11 +313,7 @@ function All({ org }: { readonly org: string }) {
       ready={status.kind === 'ready'}
       intro={
         // no note of the blocked ones here: each row names its red branch, and the filter shows them alone
-        status.kind === 'ready' ? (
-          <ReaderNote reader={status.summary.reader} />
-        ) : (
-          <Status status={status} />
-        )
+        status.kind === 'ready' ? <ReaderNote reader={status.summary.reader} /> : <Status status={status} />
       }
       empty={
         status.kind === 'ready' ? (

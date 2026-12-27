@@ -84,9 +84,7 @@ function NodeRow({ item }: RowProps<AgentNode>) {
           {t('mainagent.tree.identity')} <IdentityName id={identity} orgName={orgName} />
         </span>
       )}
-      {node.depth > 0 && origin !== null && (
-        <Purpose wg={row.wg_id} operation={origin} child={session.session_id} />
-      )}
+      {node.depth > 0 && origin !== null && <Purpose wg={row.wg_id} operation={origin} child={session.session_id} />}
     </div>
   );
 }

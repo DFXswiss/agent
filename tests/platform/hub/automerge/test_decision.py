@@ -12,6 +12,7 @@ import secrets
 import uuid
 from pathlib import Path
 from typing import Any
+from uuid import UUID
 
 import psycopg
 import pytest
@@ -19,9 +20,12 @@ from psycopg.types.json import Jsonb
 
 from agent_hub.automerge import metrics, store
 from agent_hub.automerge.rules.policy import GATE_WORK_MINIMUM
+from agent_hub.contexts import store as pr_links
 from agent_hub.crypto.ids import uuid7
+from agent_hub.device.access import device_view
 from agent_hub.operations import readying
 from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR
+from agent_hub.sessions.effects import Effects
 from tests.platform.hub.agents.support import stored_agent
 from tests.platform.hub.automerge.support import device_attempt, hub_key, kept_facts, sha_of, translate
 from tests.platform.hub.contexts.support import NO_AUTO_MERGE, NOT_CONTRACT, Checkpoints, error
@@ -34,11 +38,11 @@ from tests.platform.hub.contexts.test_pr_watch import (
     item,
     links,
     report,
-    scene,
     watched,
 )
 from tests.platform.hub.kept import history
 from tests.platform.hub.orgs.support import new_id
+from tests.platform.hub.seeding import storing
 from tests.platform.hub.tasks.support import audit_rows
 
 PINNED_PROTECTED_PATHS = (
@@ -263,12 +267,41 @@ def assignment(checkpoints: Checkpoints) -> Any:
     return clear_heads(found.get("auto_merge"))
 
 
+def linked(checkpoints: Checkpoints) -> tuple[str, str]:
+    """`scene` of the watch's tests - a task with a working session on the device and a device link of it - with the
+    link stored by the function of its route, but as a test's own data (`storing`, F-PR2306)."""
+    checkpoints_wg[0] = str(checkpoints.outbox.desk.wg)
+    task, session = checkpoints.outbox.session()
+    hub, device, effects = checkpoints.outbox.desk.hub, UUID(checkpoints.outbox.device.id), Effects()
+    with storing(hub.pool) as connection:
+        replayed = pr_links.link_pr(
+            connection,
+            device_view(connection, device, hub.config.platform_root_key),
+            device,
+            session_id=session,
+            epoch=1,
+            tag=TAG,
+            sealed=sealed(task, f"device:{session}"),
+            now=hub.clock(),
+            effects=effects,
+        )
+    effects.flush()
+    assert not replayed
+    return task, session
+
+
 def ready(checkpoints: Checkpoints) -> tuple[str, str, str]:
-    """A watched link set `on` in a workgroup switched on with a merge account: `(task, session, identity)`."""
-    task, session = scene(checkpoints)
+    """A watched link set `on` in a workgroup switched on with a merge account: `(task, session, identity)`. All three
+    are stored with the functions of their routes (`linked`, `switch`, `setting`), but as a test's own data (`storing`,
+    F-PR2306): nearly every test here starts with them, and only the tests of the routes request them."""
+    task, session = linked(checkpoints)
     identity = company(checkpoints)
-    assert switch(checkpoints, identity=identity)[0] == 200
-    assert setting(checkpoints)[0] == 200
+    hub, scene_ = checkpoints.outbox.desk.hub, checkpoints.scene
+    wg, admin, writer = UUID(scene_.wg), UUID(scene_.admin.id), UUID(scene_.writer.id)
+    with storing(hub.pool) as connection:
+        store.set_release(connection, admin, wg, enabled=True, identity_id=UUID(identity), now=hub.clock())
+    with storing(hub.pool) as connection:
+        store.set_link(connection, writer, wg, 1, TAG, setting="on", conditions=None, now=hub.clock())
     return task, session, identity
 
 
@@ -319,7 +352,7 @@ def test_every_link_is_a_candidate_by_default(checkpoints: Checkpoints) -> None:
     person is needed - only the merge account of ADR-695 D4. Red on the old state: without a row the workgroup switch
     was off, and a link nobody set was a candidate only for a head in a class of its repository."""
     desk = checkpoints.outbox.desk
-    task, _session = scene(checkpoints)
+    task, _session = linked(checkpoints)
     # nobody did anything: the switch is on without a row, the workgroup names no merge account - shown, never assigned
     status, body = error(checkpoints.scene.reader.browser.get(release_path(checkpoints)))
     assert (status, body) == (200, {"enabled": True, "identity_id": None, "set_by": None, "set_at": None})
@@ -374,7 +407,7 @@ def test_a_merge_account_must_stay_a_company_record_enabled_for_the_workgroup(ch
 
 def test_only_an_admin_of_the_organization_switches_the_workgroup(checkpoints: Checkpoints) -> None:
     scene_, desk = checkpoints.scene, checkpoints.outbox.desk
-    scene(checkpoints)
+    linked(checkpoints)
     identity = company(checkpoints)
     for actor in (scene_.writer, scene_.reader):
         assert switch(checkpoints, identity=identity, actor=actor)[0] == 403
@@ -412,7 +445,7 @@ def test_only_an_admin_of_the_organization_switches_the_workgroup(checkpoints: C
 def test_the_shown_default_put_without_a_row_writes_and_audits_nothing(checkpoints: Checkpoints) -> None:
     """03-api.md: the same values again change nothing - also the default shown without a row (on, no account)."""
     desk = checkpoints.outbox.desk
-    scene(checkpoints)
+    linked(checkpoints)
     default = {"enabled": True, "identity_id": None, "set_by": None, "set_at": None}
     assert switch(checkpoints, identity=None) == (200, default)
     assert desk.rows("SELECT count(*) FROM hub.auto_merge_release") == [(0,)]
@@ -425,7 +458,7 @@ def test_the_shown_default_put_without_a_row_writes_and_audits_nothing(checkpoin
 
 def test_a_person_sets_the_link(checkpoints: Checkpoints) -> None:
     scene_, desk = checkpoints.scene, checkpoints.outbox.desk
-    task, _session = scene(checkpoints)
+    task, _session = linked(checkpoints)
     conditions = {"github_approvals": 1, "checks": ["e2e", "lint"], "quiet_minutes": 30}
     status, body = setting(checkpoints, "on", conditions)
     assert (status, body) == (
@@ -636,7 +669,7 @@ def test_a_merge_after_a_head_in_no_class_keeps_no_class_reason(checkpoints: Che
 
 def test_off_on_the_pull_request_wins_over_the_mode_and_the_class(checkpoints: Checkpoints) -> None:
     """ADR-1276 section 1: a link set `off` is no candidate, whatever its task's mode or its class say."""
-    task, _session = scene(checkpoints)
+    task, _session = linked(checkpoints)
     identity = company(checkpoints)
     assert switch(checkpoints, identity=identity)[0] == 200
     mode(checkpoints, task)
@@ -1297,7 +1330,7 @@ task's mode switched off does not since the owner decision of 2026-12-14
 
 def wanted_by_the_mode(checkpoints: Checkpoints) -> tuple[str, str, str]:
     """A watched link `inherit` whose task's mode is on, in a workgroup switched on with a merge account."""
-    task, session = scene(checkpoints)
+    task, session = linked(checkpoints)
     identity = company(checkpoints)
     assert switch(checkpoints, identity=identity)[0] == 200
     mode(checkpoints, task)
@@ -1670,7 +1703,7 @@ def test_the_metric_counts_each_event() -> None:
 
 def test_a_state_row_names_its_attempt(checkpoints: Checkpoints) -> None:
     """The schema keeps the decision consistent: `merging` exactly with an attempt and its keys."""
-    scene(checkpoints)
+    linked(checkpoints)
     desk = checkpoints.outbox.desk
     with pytest.raises(psycopg.errors.CheckViolation, match="auto_merge_state_attempt"):
         desk.execute(
@@ -1686,7 +1719,7 @@ def test_only_a_merging_state_row_is_restarted(checkpoints: Checkpoints, state: 
     """Defect 2 of Review 2 on 5c16404: the CHECK `auto_merge_state_restarted` (hub migration
     `20261212055535_auto_merge_restarted`) refuses `restarted` on a row that is not `merging`; a `merging` one takes
     it."""
-    scene(checkpoints)
+    linked(checkpoints)
     desk = checkpoints.outbox.desk
     insert = (
         "INSERT INTO hub.auto_merge_state (wg_id, epoch, tag, state, head_key, facts_key, attempt, refusals,"
@@ -1799,7 +1832,7 @@ THIRD_HEAD = "J" * 42 + "A"
 
 def by_default(checkpoints: Checkpoints) -> tuple[str, str, str]:
     """A watched link nobody set, its task's mode off, in a workgroup that names a merge account - nothing else."""
-    task, session = scene(checkpoints)
+    task, session = linked(checkpoints)
     identity = company(checkpoints)
     assert switch(checkpoints, identity=identity)[0] == 200
     return task, session, identity
@@ -2363,7 +2396,7 @@ def test_an_attempt_ordered_by_an_older_hub_is_named_by_its_id_only(checkpoints:
 def test_the_schema_keeps_only_a_known_method(checkpoints: Checkpoints) -> None:
     """The check names the methods only: the previous hub code moves a row out of `merging` without clearing `method`,
     which it does not know, so after a rollback a `waiting` row with a method must still be written."""
-    scene(checkpoints)
+    linked(checkpoints)
     desk = checkpoints.outbox.desk
     insert = (
         "INSERT INTO hub.auto_merge_state (wg_id, epoch, tag, state, head_key, facts_key, attempt, refusals,"

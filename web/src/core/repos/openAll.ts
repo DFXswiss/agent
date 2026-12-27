@@ -156,11 +156,7 @@ function pull(value: unknown): OpenAllPull {
 
 /** The query of one page: only the filters that are set, the default order left out; `limit` the rows of the page
  *  (null: the hub's `OPEN_ALL_PAGE`). */
-export function openAllQuery(
-  query: OpenAllQuery,
-  after: string | null,
-  limit: number | null = null,
-): URLSearchParams {
+export function openAllQuery(query: OpenAllQuery, after: string | null, limit: number | null = null): URLSearchParams {
   const found = new URLSearchParams();
   if (query.kind !== 'feature') found.set('kind', query.kind);
   for (const name of ['repo', 'state', 'age'] as const) {

@@ -42,6 +42,11 @@ export const repoPullsPath = (org: string, repo: string): string => `${repoPath(
 /** The key of the address for what the overview shows alone (`RepoShow`), on the page and on its list page. */
 export const SHOW_KEY = 'show';
 
+/** The page of the measuring runs (ADR-2852). */
+export function measuringPath(org: string): string {
+  return `/o/${encodeURIComponent(org)}/repos/measuring`;
+}
+
 /** How a row names its repository: `owner/name`, else its alias. */
 export const repoLabel = (row: Pick<RepoRow, 'repo' | 'alias'>): string => row.repo ?? row.alias ?? '';
 

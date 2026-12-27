@@ -648,11 +648,11 @@ describe('merge by the hub: states and lists', () => {
     serveEmpty(t);
     t.client.on(`GET ${requestsPath(t)}`, () => ({ requests: [request(t, { state: 'refused' })], cut: false }));
     const rows = Array.from({ length: 10 }, (_, index) =>
-      auditRow(
-        REQUEST_ID,
-        index === 0 ? { event: 'refused', state: 'refused' } : {},
-        { at: `2026-12-18T17:00:${String(20 - index)}.000Z`, actor_kind: 'user', actor_id: stranger },
-      ),
+      auditRow(REQUEST_ID, index === 0 ? { event: 'refused', state: 'refused' } : {}, {
+        at: `2026-12-18T17:00:${String(20 - index)}.000Z`,
+        actor_kind: 'user',
+        actor_id: stranger,
+      }),
     );
     t.client.on(auditPath(t), () => ({ rows }));
     renderSection(t);

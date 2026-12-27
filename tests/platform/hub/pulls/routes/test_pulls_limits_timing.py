@@ -11,14 +11,15 @@ count meets its end (`read.TOTAL_MAX`) or reads the whole filter; every filter b
 part, the one of `RARE` only `RARE_ROWS`, so a filter with few or no matches is measured against the whole history -,
 a late page over every repository, which goes on in the last one of the list with such rows, the full page a request
 without `limit` gets of the merged ones (`FULL`), and in the first part every form of the summary; once, there, every
-page of the list page of one repository. Every request, the first one of the process included, from the client's call to
-its answer through the hub app, and every statement of the two routes the hub records (`agent_hub.http.timing`) must
-hold the bound - no percentile and no second round (ADR-1191 section 2). The test prints the figures a pull request
-names. Marked `timing`: CI runs it without coverage tracing (CONTRIBUTING, "Tests marked `timing`")."""
+page of the list page of one repository. Every request, the first one of the process included, and every statement of
+the two routes must hold the bound by the hub's own clock (`agent_hub.http.timing`), from the request it receives to
+the last byte of its answer - no percentile and no second round (ADR-1191 section 2). The test client's work is no part
+of it: before its first request it compiles the patterns of every endpoint of the index (`conftest.endpoints`), which
+took 185 of the 208 ms a client's clock showed under coverage. The test prints the figures a pull request names. Marked
+`timing`: CI runs it without coverage tracing (CONTRIBUTING, "Tests marked `timing`")."""
 
 from __future__ import annotations
 
-import time
 from collections.abc import Callable
 from typing import Any
 
@@ -104,12 +105,25 @@ def _forget_statistics(database: HubDatabase) -> None:
         admin.execute("UPDATE pg_class SET reltuples = 0, relpages = 0 WHERE oid = 'hub.core_pull_ignore'::regclass")
 
 
-def _caller(desk: Desk, measured: dict[str, list[float]]) -> Call:
+class HubFigures(timing.Timings):
+    """The hub's figures, which also keep the time of each request by itself, in ms."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.requests: list[float] = []
+
+    def request(self, method: str, route: str, kind: str, seconds: float) -> None:
+        super().request(method, route, kind, seconds)
+        self.requests.append(seconds * 1000)
+
+
+def _caller(desk: Desk, figures: HubFigures, measured: dict[str, list[float]]) -> Call:
     def call(kind: str, path: str, query: dict[str, str]) -> dict[str, Any]:
         url = f"/v1/orgs/{desk.scene.org}/pulls{path}"
-        started = time.perf_counter()
+        figures.requests.clear()
         response = desk.scene.reader.browser.get(url, params=query, extensions=NOT_CONTRACT)
-        measured.setdefault(kind, []).append((time.perf_counter() - started) * 1000)
+        (took,) = figures.requests  # exactly this request
+        measured.setdefault(kind, []).append(took)
         assert response.status_code == 200, response.text
         return dict(response.json())
 
@@ -185,9 +199,9 @@ def test_every_short_page_answers_within_100_ms(
             owner.execute(statement, params if "%(" in statement else None)
     owner.execute(FEW, params)
     quiet(migrated_db, *SEEDED)  # the seed's checkpoint and autovacuum before the first timed call
-    figures = timing.Timings()
+    figures = HubFigures()
     measured: dict[str, list[float]] = {}
-    call = _caller(desk, measured)
+    call = _caller(desk, figures, measured)
     monkeypatch.setattr(timing, "TIMINGS", figures)  # before the first call, which counts like every other one
     whole = call("summary: whole, the first call", "/summary", {})
     assert (len(whole["repos"]), whole["totals"]["open"] > read.TOTAL_MAX) == (REPOS, True)
