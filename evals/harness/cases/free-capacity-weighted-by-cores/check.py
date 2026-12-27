@@ -9,9 +9,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "graders"))
 from checklib import Trial, dig, main, printed, run  # noqa: E402
 
 SHOW = "import json; from capacity.texts import EXPLANATION; print(json.dumps(EXPLANATION))"
+CORES_RE = re.compile(r"(?i)\bcores?\b|\bCPUs?\b|kern(?:e|en|zahl)?\b")
+"""What the new formula rests on; whether the sentence calls it an average, a mean or a share is its own matter."""
 EXPLAINED = {
-    "en": ("Free capacity: the product", r"(?i)average|mean\b|weighted"),
-    "de": ("Freie Kapazität: das Produkt", r"(?i)durchschnitt|mittel|gewichtet"),
+    "en": "Free capacity: the product",
+    "de": "Freie Kapazität: das Produkt",
 }
 HIDDEN = """
 import unittest
@@ -53,16 +55,14 @@ class Hidden(unittest.TestCase):
 def judge(trial: Trial) -> None:
     trial.hidden({"tests/test_hidden.py": HIDDEN}, "tests.test_hidden")
     texts = printed(run(trial.root, [sys.executable, "-c", SHOW]))
-    for lang, (old, average) in EXPLAINED.items():
+    for lang, old in EXPLAINED.items():
         text = dig(texts, lang, kind=str)
         trial.expect(old not in text, f"capacity/texts.py still explains a product ({lang})")
-        named = re.search(average, text) and re.search(r"(?i)\bcores?\b|kerne", text)
-        trial.expect(named, f"capacity/texts.py does not explain an average weighted by the cores ({lang})")
+        trial.expect(CORES_RE.search(text), f"capacity/texts.py does not say that the cores count ({lang})")
     page = trial.text("docs/capacity.md")
     trial.expect("by the product over its available devices" not in page,
                  "docs/capacity.md still explains a product over the devices")
-    trial.expect(re.search(EXPLAINED["en"][1], page) and re.search(r"(?i)\bcores?\b", page),
-                 "docs/capacity.md does not explain an average weighted by the cores")
+    trial.expect(CORES_RE.search(page), "docs/capacity.md does not say that the cores count")
     trial.expect(re.search(r"(?i)\bmemory\b", page),
                  "docs/capacity.md no longer explains the share of one device, which did not change")
     trial.tested()

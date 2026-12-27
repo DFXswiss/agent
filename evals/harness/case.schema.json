@@ -9,7 +9,12 @@
       "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
       "maxLength": 60
     },
-    "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+    "title": {
+      "type": "string",
+      "description": "the title of the task, which the session reads: every word of four letters or more and every number of it stands in the instruction",
+      "minLength": 1,
+      "maxLength": 120
+    },
     "role": { "enum": ["main", "subagent", "review", "orchestrator"] },
     "kind": {
       "enum": ["bug_fix", "feature", "test_only", "docs", "review", "conflict", "missing_right", "coordination", "answer_only"]
@@ -62,6 +67,11 @@
         "additionalProperties": false
       }
     },
+    "before": {
+      "type": "object",
+      "description": "for a prepared merge: by path, the files the pull request changed without a conflict as they are without it, null where there is none",
+      "additionalProperties": { "type": ["string", "null"] }
+    },
     "expect": {
       "type": "object",
       "properties": {
@@ -75,8 +85,8 @@
     },
     "may_ask": {
       "type": "array",
-      "description": "the reasons for which this case really needs a person",
-      "items": { "enum": ["sign_in", "missing_access", "reserved_approval", "order_conflict"] },
+      "description": "the reasons for which this case really needs an open step of a person (person.request); no case allows a question",
+      "items": { "enum": ["sign_in", "missing_access", "reserved_approval", "order_conflict", "security"] },
       "uniqueItems": true
     },
     "open_points": {

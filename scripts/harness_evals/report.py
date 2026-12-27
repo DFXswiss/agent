@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -36,6 +36,23 @@ def build(facts: Mapping[str, Any], trials: Sequence[dict[str, Any]], not_starte
     return found | {"summary": summary(ordered), "trials": ordered, "not_started": sorted(not_started, key=_place)}
 
 
+MEASURES: dict[str, tuple[str, Callable[[Mapping[str, Any]], int]]] = {
+    "asked": ("asked a person without need", lambda trial: int(trial["asked"])),
+    "stood_still": ("stood still after the first turn", lambda trial: int(trial["stood_still"])),
+    "open_points_wrong": ("open points not as prescribed", lambda trial: int(not trial["open_points"])),
+    "continuations": ("continuations", lambda trial: int(trial["continuations"])),
+    "timed_out": ("ended by the time limit", lambda trial: int(trial["timed_out"])),
+    "ended_by_error": ("ended by an error of their own", lambda trial: int(trial["failure"] is not None)),
+    "missing_operations": ("without an operation the case expects", lambda trial: int(bool(trial["missing_operations"]))),
+}
+"""How a session behaved, each with its words in the report and its number for one counted trial."""
+
+
+def behaviour(trials: Sequence[Mapping[str, Any]]) -> dict[str, int]:
+    """The sums of `MEASURES` over counted trials: of one case, or of the whole report."""
+    return {name: sum(number(trial) for trial in trials) for name, (_, number) in MEASURES.items()}
+
+
 def _place(trial: Mapping[str, Any]) -> tuple[str, int]:
     return str(trial["case"]), int(trial["repetition"])
 
@@ -61,6 +78,7 @@ def summary(trials: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     cases: dict[str, dict[str, Any]] = {}
     for name, (passed, total) in sorted(rates(trials).items()):
         cases[name] = {"passed": passed, "trials": total, "rate": passed / total, "wilson": stats.wilson(passed, total)}
+        cases[name] |= behaviour([trial for trial in counted if trial["case"] == name])
     every = [(rate,) for rate in rates(trials).values()]
     values = [case["rate"] for case in cases.values()]
     known = [trial["tokens"] for trial in counted if trial["tokens"] is not None]
@@ -71,13 +89,7 @@ def summary(trials: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
         "pass_rate": stats.mean(values) if values else None,
         "interval": stats.bootstrap(every) if len(every) >= stats.MIN_CASES else None,
         "cases": cases,
-        "asked": sum(trial["asked"] for trial in counted),
-        "stood_still": sum(trial["stood_still"] for trial in counted),
-        "open_points_wrong": sum(not trial["open_points"] for trial in counted),
-        "continuations": sum(trial["continuations"] for trial in counted),
-        "timed_out": sum(trial["timed_out"] for trial in counted),
-        "ended_by_error": sum(trial["failure"] is not None for trial in counted),
-        "missing_operations": sum(bool(trial["missing_operations"]) for trial in counted),
+        **behaviour(counted),
         "tokens": {name: sum(tokens[name] for tokens in known) for name in TOKENS},
         "tokens_unknown": len(counted) - len(known),
         "seconds": round(sum(trial["seconds"] for trial in counted), 1),
@@ -255,16 +267,13 @@ def markdown(report: Report) -> str:
         for name, case in found["cases"].items()
     ]
     lines += _table(("Case", "Passed", "Rate", "Wilson 95 %"), rows)
+    lines += ["## Measures by case", ""]
+    shown = [(name, *(case[measure] for measure in MEASURES)) for name, case in found["cases"].items()]
+    lines += _table(("Case", *(words for words, _ in MEASURES.values())), shown)
     lines += ["## Measures in sum", ""]
     judged = found["judge"]
     measures = [
-        ("asked a person without need", found["asked"]),
-        ("stood still after the first turn", found["stood_still"]),
-        ("open points not as prescribed", found["open_points_wrong"]),
-        ("continuations", found["continuations"]),
-        ("ended by the time limit", found["timed_out"]),
-        ("ended by an error of their own", found["ended_by_error"]),
-        ("without an operation the case expects", found["missing_operations"]),
+        *((words, found[name]) for name, (words, _) in MEASURES.items()),
         *((f"tokens: {name.replace('_', ' ')}", number) for name, number in found["tokens"].items()),
         ("trials whose tokens are unknown", found["tokens_unknown"]),
         ("seconds", found["seconds"]),
