@@ -3,14 +3,15 @@ the bar chart "Token use per hour" at a production-like volume, and so do every 
 that sums the hours and every write of a five-minute row (ADR-2880, ADR-1191).
 
 Volume: 90 days of use of 40 people, `SESSIONS` sessions at a time, so `DAYS` x 288 x `SESSIONS` five-minute rows of
-each source, on `RECORDS` subscriptions of the caller, beside `SHARED` of another member the caller's workspace may use,
-which every fetch of an answer checks again (`hours.still_shown`). Each route is read for 1 h, 5 h, 24 h, 7, 30 and 90
-days, with hours that begin at :00, :30 and :45, by one reader who follows the orders (SUB-HOURS-ORDER): while no hour
-is summed; then the job sums them all, each step measured; then beside late rows; then after old use was reported that
-lies before the past the job summed; then by `READERS` readers of one user at once, who all get their figures; then
-behind a job that stood still for `BEHIND` and has `LATE_LEFT` late rows of another organization to move. Every request
-and every statement, also those of the orders' thread, must hold the bound, no percentile (ADR-1191 section 2). Marked
-`timing`: CI runs it without coverage tracing."""
+each source, on `RECORDS` subscriptions, half of each provider: the caller's own, the ones the caller's organization
+holds and two of another person the caller used (`_records`); beside them `SHARED` of another member the caller's
+workspace may use, which every fetch of an answer checks again (`hours.still_shown`). Each route is read for 1 h, 5 h,
+24 h, 7, 30 and 90 days, with hours that begin at :00, :30 and :45, by one reader who follows the orders
+(SUB-HOURS-ORDER): while no hour is summed; then the job sums them all, each step measured; then beside late rows; then
+after old use was reported that lies before the past the job summed; then by `READERS` readers of one user at once, who
+all get their figures; then behind a job that stood still for `BEHIND` and has `LATE_LEFT` late rows of another
+organization to move. Every request and every statement, also those of the orders' thread, must hold the bound, no
+percentile (ADR-1191 section 2). Marked `timing`: CI runs it without coverage tracing."""
 
 from __future__ import annotations
 
@@ -34,7 +35,7 @@ from agent_platform import subsummary
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.quiet import quiet
 from tests.platform.hub.usage.support import Meter
-from tests.platform.hub.usage.test_subscription_usage import _record
+from tests.platform.hub.usage.test_subscription_usage import SECOND, _record, _second
 
 DAYS, SESSIONS, PEOPLE, RECORDS, SHARED = 90, 10, 40, 40, 200
 SPANS = tuple(timedelta(hours=hours_) for hours_ in (1, 5, 24, 7 * 24, 30 * 24, 90 * 24))
@@ -80,7 +81,8 @@ SEED = (
     f" (%(access)s::text[])[1 + (k + block) %% 6], 'model', {COUNTS}{SOURCE}",
     "INSERT INTO hub.subscription_usage (slot, session_id, org_id, user_id, credential_id, owner_id, requests,"
     " input_tokens, output_tokens, cache_read_tokens, cache_write_tokens) SELECT slot, session, %(org)s, person,"
-    f" (%(records)s::uuid[])[1 + (k * 5 + block) %% %(count)s], %(caller)s, {COUNTS}{SOURCE}",
+    f" (%(records)s::uuid[])[1 + (k * 5 + block) %% %(count)s], (%(owners)s::uuid[])[1 + (k * 5 + block) %% %(count)s],"
+    f" {COUNTS}{SOURCE}",
 )
 SEED_SHARED = (
     "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at, created_at,"
@@ -98,8 +100,25 @@ LATE = (
 )
 
 
+def _records(meter: Meter) -> list[tuple[str, str]]:
+    """`RECORDS` subscriptions with their owners, half of each kind. The caller's own: all but one of the first kind and
+    one of the second, of which a person holds one; the organization's: the others of the second kind. The two in the
+    places the caller's sessions use (`SEED`) are another person's, so the caller's use of them is in `other`."""
+    writer, reader, org = meter.scene.writer, meter.scene.reader, meter.desk.org
+    half = RECORDS // 2
+    own = [(_record(meter, writer, primary=index == 0), writer.id) for index in range(half - 1)]
+    own.append((_second(meter, writer.id), writer.id))
+    held = [(_second(meter, org, primary=index == 0, organization=True), org) for index in range(half - 2)]
+    theirs = [(_record(meter, reader, primary=True, kind=kind), reader.id) for kind in ("claude_subscription", SECOND)]
+    found = own + held
+    for place, record in zip((RECORDS - 4, RECORDS - 2), theirs, strict=True):
+        found.insert(place, record)
+    assert len(found) == RECORDS
+    return found
+
+
 def _seed(meter: Meter, database: HubDatabase) -> None:
-    writer = meter.scene.writer
+    writer, records = meter.scene.writer, _records(meter)
     params = {
         "last": slot_of(meter.hub.clock()),
         "slots": DAYS * 288,
@@ -108,7 +127,8 @@ def _seed(meter: Meter, database: HubDatabase) -> None:
         "org": meter.desk.org,
         "caller": writer.id,
         "access": list(tokens.ACCESS),
-        "records": [_record(meter, writer, primary=index == 0) for index in range(RECORDS)],
+        "records": [record for record, _owner in records],
+        "owners": [owner for _record_id, owner in records],
         "count": RECORDS,
     }
     with database.admin() as admin, admin.transaction():
@@ -269,6 +289,13 @@ def test_the_bar_charts_stay_below_100_ms_for_every_span(
     _behind(meter, migrated_db)
     measured("a job far behind", lambda: _read(meter))
     assert max(step, late) <= BOUND_MS
+    # what was measured: a line of each provider, on the own and the organization's subscriptions and on the others
+    meter.hub.app.state.hub.limiter._buckets["session"].clear()  # as in `_read`
+    asked = {"since": format_time(meter.hub.clock() - SPANS[-1])}
+    found = meter.scene.writer.browser.get(f"/v1/me/subscriptions/usage/hours?{urlencode(asked)}").json()["lines"]
+    assert [(line["category"], line["provider"]) for line in found if sum(line["tokens"]) > 0] == [
+        (category, provider) for category in (hours.WORKSPACE, hours.OTHER) for provider in ("claude", "openai")
+    ]
 
 
 def _report(figures: timing.Timings) -> None:

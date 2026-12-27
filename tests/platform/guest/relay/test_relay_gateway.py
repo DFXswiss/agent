@@ -17,6 +17,7 @@ import sys
 import threading
 import time
 from collections.abc import Iterator
+from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
@@ -25,7 +26,7 @@ import pytest
 from agent_guest import relay_gateway
 from agent_guest.api_routes import model as model_routes
 from agent_guest.apisock import ApiSockError, AuthLimited
-from agent_guest.gateway_credentials import Credential, parse_credential
+from agent_guest.gateway_credentials import SUBSCRIPTION_HEADER, Credential, parse_credential
 from agent_guest.routing import Request, Response, json_response
 from agent_guest.state import Session
 from agent_guest.wires import wire_for
@@ -99,6 +100,8 @@ class Relayed:
         self.raw: list[list[tuple[str, str]]] = []
         """Every header line of each request, also a name sent twice."""
         self.answer = b'data: {"type":"response.completed"}\n\n'
+        self.served_by: str | None = None
+        """The subscription record the answer names (``SUBSCRIPTION_HEADER``)."""
         self.broken: bytes | None = None
         """Set: the double reads the request, writes these bytes (none, or no HTTP status line) and closes the
         connection without an HTTP answer - the connect succeeded, the request breaks after it."""
@@ -118,6 +121,8 @@ class Relayed:
                 self.send_header("Content-Type", "text/event-stream")
                 self.send_header("Content-Length", str(len(answer)))
                 self.send_header("x-request-id", "req_1")
+                if owner.served_by is not None:
+                    self.send_header(SUBSCRIPTION_HEADER, owner.served_by)
                 self.end_headers()
                 self.wfile.write(answer)
 
@@ -584,6 +589,54 @@ def test_the_relay_form_of_the_second_program_journals_the_usage_of_each_request
     while found.slots.given < 1 and time.monotonic() < deadline:
         time.sleep(0.01)
     assert (found.slots.taken, found.slots.given, found.slots.free) == (1, 1, 4)  # the slot was taken and came back
+
+
+SERVED_A = "01a269d0-0000-7000-8000-0000000000a1"
+SERVED_B = "01a269d0-0000-7000-8000-0000000000b2"
+ABSENT = "absent"
+
+
+@pytest.mark.parametrize(
+    ("form", "own", "named", "expected"),
+    [
+        ("direct", SERVED_A, None, SERVED_A),
+        ("direct", SERVED_A, SERVED_B, SERVED_A),  # a provider names no record of ours
+        ("direct", None, SERVED_B, None),  # an access without a record
+        ("direct", ABSENT, SERVED_B, ABSENT),  # an older runner, or one that does not know the record
+        ("relay", ABSENT, SERVED_B, SERVED_B),  # the relay follows the session's order under one grant
+        ("relay", ABSENT, "none", None),  # the relay says that the access has none
+        ("relay", ABSENT, None, ABSENT),  # an older relay
+        ("relay", ABSENT, "sub-1", ABSENT),
+    ],
+)
+def test_the_usage_names_the_subscription_that_served_the_request(
+    *,
+    api_port: int,
+    session: Session,
+    context: Any,
+    relayed: Relayed,
+    monkeypatch: pytest.MonkeyPatch,
+    form: str,
+    own: str | None,
+    named: str | None,
+    expected: str | None,
+) -> None:
+    """The direct form names the record of its provisioning, the relay form the one the relay's answer names; the
+    header is the platform's own and never reaches the program."""
+    relayed.served_by = named
+    if form == "direct":
+        known = own != ABSENT
+        credential = replace(
+            direct(relayed.port, "subscription"), subscription_id=own if known else None, names_subscription=known
+        )
+    else:
+        credential = provisioning(relayed.port, "openai-responses")
+    gateway(monkeypatch, credential)
+    status, headers, _raw = post_full(api_port, OPENAI, RESPONSES, SENT)
+    assert status == 200
+    assert SUBSCRIPTION_HEADER not in {name.lower() for name, _value in headers}
+    [(_sid, body)] = usage_records(context)
+    assert body.get("subscription_id", ABSENT) == expected
 
 
 def test_the_relay_form_of_the_relay_only_program_journals_no_usage_known_gap(

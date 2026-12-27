@@ -166,6 +166,9 @@ def test_the_access_kind_of_an_item(
     expected: str,
 ) -> None:
     assert tokens.access_of(record, origin, session_access, cost_basis) == expected
+    # the runner cannot name the subscription that served it: no kind is derived from what the session runs on now
+    kept = record is not None and any(record)
+    assert tokens.access_of(record, origin, session_access, cost_basis, True) == (expected if kept else "unknown")
 
 
 # ------------------------------------------------------------------------------------------------- the recording
@@ -191,8 +194,11 @@ def test_every_usage_item_is_recorded_whatever_served_it(meter: Meter) -> None:
     _push(meter, session, elsewhere, triggered_by=reader.id, access_origin="platform", model="m-1")
     _push(meter, session, None, access_origin="operator", model="m-2")  # a token file of the operator
     _push(meter, session, None, triggered_by=meter.scene.stranger.id)  # no prompt of the stranger: the owner's
+    # ADR-103 section 1: the runner cannot say which subscription served it, so the session's access now says nothing
+    _push(meter, session, None, access_origin="own", model="m-3", subscription_unknown=True)
     one = (1, 100, 20, 1000, 30, 1500)
     assert _recorded(meter) == {
+        (writer.id, "unknown", "m-3"): one,
         (writer.id, "own_subscription", "m-1"): (2, 200, 40, 2000, 60, 3000),
         (reader.id, "shared", "m-1"): one,
         (writer.id, "pool", "m-1"): one,
