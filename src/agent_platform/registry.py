@@ -98,6 +98,7 @@ from agent_platform import (
     wgsettings,
     whiteboards,
     window,
+    workflowruns,
     workflows,
     worklogs,
     workvm,
@@ -145,6 +146,7 @@ MODULES: tuple[Callable[[Any], None], ...] = (
     automerge.register,
     mergerequests.register,
     prmerge.register,  # after `pulls`: `pr merge` joins its group
+    workflowruns.register,
     cistart.register,  # after `pulls`: `pr ci-start` joins its group
     prassign.register,
     prwho.register,

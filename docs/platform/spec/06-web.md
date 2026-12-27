@@ -273,7 +273,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Screen: the merged pull requests of the workgroup whose reviews or fixes are pending, with search (§5.6, ADR-1153 decision 8)
   - Right: wg:read (fix: wg:write)
 - Route: `/o/:org/w/:wg/pulls/release-keys`
-  - Screen: every key the person can approve a production release with, the sign-in passkeys first, each with its kind, fingerprint and allowed-signers line, with search (§5.6, ADR-1821 section 2); "Use key {n} for approvals" chooses the key the approval pages offer first
+  - Screen: every key the person can approve a production release with, the sign-in passkeys first, each with its kind, fingerprint and allowed-signers line, with search and two orders (§5.6, ADR-1821 section 2); "Use this key for approvals" chooses the key the approval pages offer first
   - Right: wg:read (the keys are the person's own, `GET /v1/me/approval-passkeys`)
 - Route: `/o/:org/pulls/all`, `/o/:org/pulls/people` and `/o/:org/pulls/obligations`
   - Screen: none: the default workgroup's addresses of before are replaced by the same page of the default workgroup (`/o/:org/w/:wg/pulls/all`, `/people`, `/obligations`), query and fragment kept (ADR-1516 section 6)
@@ -3677,13 +3677,19 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
   The rows stand in the order "needs action first": a kept conflict, then past the bound, a stopped auto-merge, a link without a known state, the clean ones and the ended ones, the hub's order (newest first) within each; the order reads only the hub's fields, so it never moves while the rows read their state.
   "Merged, reviews or fixes pending" stands below the list and leads to the sub-page `.../pulls/obligations` (ADR-1153 decision 8): a merged pull request is no open one, so the open list never holds it, and that sub-page reads the hub's own list of the links whose merge obligation is open (`GET …/pr-links?state=obligation`).
   That sub-page shows each row with its words "Merged, review pending" or "Merged, fix pending" and a search over `owner/name#n`; further pages come while scrolling.
-  The approval keys of a production release stand in the dialog of the card "Production release" and in the release pull request (ADR-1821 section 2): "Details for an operator" shows the first ten, the sign-in passkeys first; these pages and the approval page of a deploy request read no more than ten (`limit=10`) and take the number of all from the hub's `total`.
-  With more than ten keys, "Show all {n}" leads to the sub-page `.../pulls/release-keys` (`ReleaseKeysScreen`, list `release.keys`, C3/C4) with every key and a search over number and fingerprint.
+  The approval keys of a production release stand in the dialog of the card "Production release" and in the release pull request (ADR-1821 section 2): "Details for an operator" shows the first ten, the sign-in passkeys first; these pages and the approval page of a deploy request read no more than ten (`limit=10`).
+  While the hub has a further page, "Show all" without a number leads to the sub-page `.../pulls/release-keys` (`ReleaseKeysScreen`, list `release.keys`, C3/C4); the hub names no number of all keys, which would cost work that grows with them (03-api.md section 4.1b).
+  That sub-page and the one of a deploy request show every key with a search over the fingerprint and the orders "Sign-in passkeys first" (the hub's order) and "By fingerprint" (`?sort=fingerprint`).
+  A key is named by its kind and its fingerprint on every page, never by a number: the order follows the last use of a passkey, so a number would change.
   The hub stores no fingerprint, so the browser computes and searches it and needs every key: the page reads them one page of 100 after the other, the exception of §12.4 for a list the hub cannot search; one page holds the keys of nearly every person.
-  What an operator does with a line stands behind the (i) of "Details for an operator" and of that sub-page's heading (C15).
-  Its quiet button "Use key {n} for approvals" on each row chooses that key: the release section and the approval page of a deploy request then read with `first=<credential ID>` and offer it before the others, so a key beyond the first ten approves as well.
-  The choice and the key's number in the full list are kept in the memory of the tab only and end with a reload or the sign-out (`core/store/slices/approvalKey.ts`); the way back leads to the page the person came from when the link carried it.
-  On the approval page of a deploy request the same link leads to that page's own sub-page `/deploy/:target/:request/keys`, which shows the allowed-signers line of every key as well and signs with any of them; a key that signs there is the chosen one from then on.
+  While a further page follows, this list and that of the deploy request say how many keys they have read so far; without a key that can approve, both say why with the sentence of the approval pages.
+  What an operator does with a line stands behind the (i) of "Details for an operator", of that sub-page's heading and, on the approval page of a deploy request, beside its link "Show the allowlist lines of your keys" (C15).
+  Its quiet button "Use this key for approvals" on each row chooses that key: the release section and the approval page of a deploy request then read with `first=<credential ID>` and offer it before the others, so a key beyond the first ten approves as well.
+  While the person has more than one key, the release section names the key its button asks for, for the first approval and for "Approve again" alike, and links the button to that name (`aria-describedby`), as the approval page of a deploy request does; it offers "Use another key" only while there is another one to approve with.
+  The choice is kept in the memory of the tab only and ends with a reload or the sign-out (`core/store/slices/approvalKey.ts`); the way back leads to the page the person came from when the link carried it.
+  On the approval page of a deploy request the same link leads to that page's own sub-page `/deploy/:target/:request/keys`, which shows the allowed-signers line of every key as well and signs with any of them.
+  A key that signs there is the chosen one once the mailbox holds its signature; a cancelled, refused or failed step leaves the earlier choice as it is.
+  That approval page lists each key once: its "Approval keys" links to the sub-page for the allowed-signers lines instead of listing the keys again.
   "Who worked on a pull request?" stands below the list, closed until asked for (C6).
   While the workgroup is being unlocked for the user (ADR-058 §2) both pages show that line in place of the list and offer no "Link a pull request", because a link is sealed with the key of the current epoch.
   The full list `.../pulls/all` is the sub-page shell (`FullListPage`) with the same rows, a search over `owner/name#n`, four filters and three orders; further pages come while scrolling.
@@ -3849,6 +3855,7 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
   The page of every pull request asks each organization of the user for them with `GET /v1/orgs/{org}/release-reviews`, whether a task links the pull request or not: the automation opens a release without a task, and only this answer says that it is one.
   An organization that answers `404` shows nothing and is not asked again until the page is opened anew, and several that keep the release are told apart by their name.
   The hub derives each state for exactly the present head: not started, running, passed, not passed, not finished, or outdated (a result exists only for an older head); the page counts nothing itself and refuses an answer of another form as a whole.
+  The result may be of a review another release pull request with the same head has; its task and its report are linked all the same.
   A row shows the state in words with its ring, the number of blocking findings, the time, the older head of an outdated result, and the links to the task and the report; a finding itself is never shown.
   The link to the report is the line `Report: <URL>` of the record's sealed text (`core/records/sealed.ts` `readReleaseTexts`), only for a GitHub address and only for a user whose browser opens that text; otherwise the row has no such link.
   The button stands only where the hub offers the start (a live release grant, a state that can start, a workgroup to start in, and a known commit of `main`).
@@ -4274,6 +4281,11 @@ The measured values open by themselves only for the warnings of the host beside 
   which evicts old entries; an event of these pages whose header names no device writes nothing at all.
   `agent-platform device list` does the same for an admin (all pages of the profile events, the same rule), and
   `device add --this-computer` names the new device after its Mac right away under the same rule.
+  Since ADR-3033 the label written is "<host name> · <hardware>" when the hub names the host name of a platform device (`host_name`), the host name alone without a hardware name, and the hardware name alone while no host name is known or the two together exceed the label limit.
+  It is written only while the device has no label: directly before each write the client reads every page of the profile events again and writes only while no event names the device; a rename in the short moment between that read and the write is not excluded, as with the first label before.
+  A label that exists is never replaced, also one that is only the hardware name (an earlier proposal): this list and the fleet page (§7.6) name a platform device whose label is missing or exactly its hardware name by its host name instead, without any write.
+  A computer without a model proposes its host name as its hardware name: when the hardware name is the host name (equal but for case and surrounding space, or the full host name whose first label it is) the first label is the host name alone, and the fleet page shows the name once and not again as hardware.
+  The client also runs it when an admin opens `/platform/fleet` (once per org and sign-in, a failure at the next open), and `agent-platform device list` does the same.
 
 ### 7.4 Platform invitations (`/platform/invites`, `platform:inviter`)
 
@@ -4357,6 +4369,8 @@ all still shown, in these places:
   The name column shows only the device's own name: a label that also writes hardware (the hardware name, a Mac's hardware name in any case, a chip or a size such as "96 GB" or "28 cores") is shown without it, for example "dfx02" for "dfx02 Mac Studio M3 Ultra" or "dfx256" for "Mac mini M4 Pro (dfx256)" (`shortLabel`).
   The whole label stays the title of the name's link, a term of the search of the full list and a value "Label" on the device's page.
   A label that is nothing but hardware, and the hardware name of a device without a label, stay whole, and a name that more than one listed device shows gets its number as before.
+  Since ADR-3033 a platform device whose label is missing or nothing but hardware is named by the host name the hub serves (`host_name`), so devices of one model read apart without a number; a hardware-only label then stays the title of the link and the value "Label" on the device's page, and the hardware name a value of its own there.
+  The search and the order by name use the shown name; "· no. n" remains only for names that are truly equal.
   Only a hardware name in the form a Mac reports it (`<type> [<model>] [<chip> [<variant>]]`, for example "Mac Studio M3 Ultra") is split; any other name stands whole in the column of the model where the shown name does not already say it, and is never guessed apart.
   The CPU cores are the logical CPUs the runner reports (`capacity.cpus`), the total memory is `capacity.memory_total_mib`, and the total disk is `disk_limit_bytes` of the newest device sample, the size of the volume that holds the VMs.
   These totals stand apart from the bars of the use, and a value the device did not report is a dash.

@@ -40,7 +40,7 @@ import {
 import { type DeviceFeatureDifference, isDeviceFeatureDifference } from '../org/feature-difference';
 import { type DeviceRunnerVersion, isDeviceRunnerVersion } from '../org/runner-version';
 import { type DeviceStartFailures, isDeviceStartFailures } from '../org/start-failures';
-import { withNameHint } from '../org/name-hint';
+import { withHostName, withNameHint } from '../org/name-hint';
 import { type DeviceRetirement, isDeviceRetirement } from '../org/retirement';
 import { isRecord } from '../registry';
 import { QUEUE_KINDS, QUEUE_REASONS, type QueueKind, type QueueReason } from './vm-queue';
@@ -79,6 +79,8 @@ export interface FleetDevice extends CapacityFigures {
   /** What the hub found short (`capacityReasons`, CAPACITY-STATE; null from an older hub). */
   readonly capacity_reasons: readonly CapacityReason[] | null;
   readonly name_hint?: string;
+  /** The host name of a platform device (ADR-3033), absent while the hub knows none. */
+  readonly host_name?: string;
   readonly latest: MetricSample | null;
   readonly stale: boolean;
   /** CPU in use as a share of the device's CPUs (the hub's), null without both or above 100 %. */
@@ -487,6 +489,7 @@ function device(item: unknown): FleetDevice | null {
     ...figures,
     capacity_reasons: capacityReasons(item.capacity_reasons),
     ...withNameHint(item.name_hint),
+    ...withHostName(item.host_name),
     latest,
     stale: item.stale === true || latest === null,
     cpu_share: item.cpu_share,

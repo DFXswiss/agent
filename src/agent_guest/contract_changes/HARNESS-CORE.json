@@ -1,0 +1,4 @@
+{
+  "summary": "The session rules are a small core per role with the operation types and the topics a session may read; the guest renders no list of its tools, and the runner adds short lines to the context of such a guest (ADR-2944). No contract file changes.",
+  "parts": []
+}

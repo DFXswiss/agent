@@ -62,6 +62,7 @@ Builds on [ADR-089](089-sessions-read-like-their-human.md) (sessions read like t
   rights profile is `analysis` (§2) – its subagents carry the profile's name but get no brief.
   The prompt a client
   sends is one fixed sentence with scope and period (§6) – the same in the web and the agent tool.
+  Since #3125 the brief is the block "You are the process analysis of this task" of `RULES.md` and the topic `process-analysis` ([ADR-2944](2944-session-rules-are-a-core-with-a-reference-on-demand.md)).
 - The rest is an ordinary task (§2 point 5): chat, follow-up prompts, close, costs, attention.
 
 ### 2. Read only, technically enforced: the built-in profile `analysis`

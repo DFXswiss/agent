@@ -67,6 +67,7 @@ import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { meOrgs } from '../../../core/account/session';
 import { SEARCH_KEY, searchMatches } from '../../../core/calm/query';
 import { freshness, netRates } from '../../../core/monitoring/overview';
+import { labelUnnamedDevicesOnce } from '../../../core/org/device-names';
 import { DEVICE_PROFILE, memoryFigures } from '../../../core/org/devices';
 import type { MeetsMinimum } from '../../../core/org/runner-version';
 import {
@@ -101,6 +102,7 @@ import {
   fleetCounts,
   groupNeedsAttention,
   type Hardware,
+  hardwareHint,
   hardwareOf,
   hardwareTotals,
   type HardwareTotals,
@@ -175,13 +177,19 @@ const MAIN = PAGE;
 const LINK = 'inline-flex min-h-11 min-w-0 items-center font-medium text-blue-800 underline [overflow-wrap:anywhere]';
 const FLEET = '/platform/fleet';
 
-/** Verifies the log of one of the admin's orgs and reads its names once (renders nothing). */
+/** Verifies the log of one of the admin's orgs, reads its names once and labels its devices without a label once
+ *  (`device-names.ts`, ADR-3033; a static import of this lazy screen, since the release build admits no unchecked
+ *  `import()`; a failure is tried at the next open) (renders nothing). */
 function NameSource({ org }: { readonly org: string }) {
   const { app } = useAppEnv();
   const verified = useStore((state) => orgEntry(state.orgs, org).log !== null, app.store);
   useEffect(() => {
-    if (!verified) app.tasks.refreshLog(org).catch(() => false);
-    else pullOnce(app.tasks, org, org, { kinds: NAME_KINDS }).catch(() => 0);
+    if (!verified) {
+      app.tasks.refreshLog(org).catch(() => false);
+      return;
+    }
+    pullOnce(app.tasks, org, org, { kinds: NAME_KINDS }).catch(() => 0);
+    void labelUnnamedDevicesOnce(app.tasks, org);
   }, [app, org, verified]);
   return null;
 }
@@ -533,8 +541,9 @@ function useDeviceItems(fleet: Fleet | null, names: KnownNames): readonly Device
         shown.number === null
           ? base
           : t('platform-fleet.device.name-number', { name: base, number: units.number(shown.number) });
-      const hardware = hardwareOf(device.name_hint);
-      const hint = device.name_hint?.trim() ?? '';
+      // a hardware name that is only the host name (ADR-3033) is no hardware: the name stands once
+      const hardware = hardwareOf(hardwareHint(device));
+      const hint = hardwareHint(device)?.trim() ?? '';
       const rawHardware = hardware === null && hint !== '' && shown.source !== 'hint' ? hint : null;
       return { device, name, shown, hardware, rawHardware, totals: hardwareTotals(device) };
     });
@@ -2320,10 +2329,11 @@ function DeviceDetail({
             <Metric label={t('platform-fleet.col.vms')} testId="platform-fleet.device.inventory">
               <VmTotal device={device} groups={false} />
             </Metric>
-            {/* the hardware name the runner proposed, beside a label only: without a label it is the page's title */}
-            {shown.source === 'label' && device.name_hint !== undefined && (
+            {/* the hardware name the runner proposed, beside a label or a host name: alone it is the page's title, and
+                one that is only the host name is no hardware (`hardwareHint`) */}
+            {shown.source !== 'hint' && hardwareHint(device) !== undefined && (
               <Metric label={t('platform-fleet.hardware')} testId="platform-fleet.device.hardware">
-                {device.name_hint}
+                {hardwareHint(device)}
               </Metric>
             )}
             {/* the whole label where the title shows it without the hardware it also writes (`shortLabel`) */}

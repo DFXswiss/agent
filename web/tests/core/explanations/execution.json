@@ -139,7 +139,6 @@
     "deploy.image.warning": "warning",
     "deploy.invalid.text": "error",
     "deploy.key.signed": "state",
-    "deploy.keys.all.empty": "empty",
     "deploy.notice.cancelled": "state",
     "deploy.notice.signed": "state",
     "deploy.notice.unclear": "state",
