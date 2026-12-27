@@ -223,6 +223,8 @@ request (spec 16 §18.1 step 3): a change of the file on `develop` counts only o
 Put a valid
 `.agent/ci.json` on the base branch before the first release pull request; while it has none, no check runs
 (`ci.head_without_checks`) and a gated `github.merge` refuses.
+A `timeout_seconds` from 5281 to 21600 that `main` still holds from before the limit of 5280 is read as 5280, with the log line `ci.definition_deprecated` ([ADR-1849](../adr/1849-a-test-or-ci-vm-lives-at-most-90-minutes.md), addendum of 2026-12-27).
+A controller from before that addendum fails the release pull request with `timeout_seconds above 5280` until it is updated (section 6); the updated controller checks the same head again without a push.
 
 When no release pull request of the pair is open and the head branch is ahead, the controller opens one through the
 app within one poll interval: title `Release: <head> -> <base>`, author the app's bot, the commit count and the

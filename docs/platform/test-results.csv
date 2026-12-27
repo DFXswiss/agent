@@ -35,7 +35,7 @@ hub/autofix,2026-12-26T23:47:23Z,151.511,4,fail,2027-01-10T00:00:00Z
 
 hub/automation,2026-12-25T00:17:37Z,125.786,4,pass,
 
-hub/automerge,2026-12-27T09:07:59Z,343.147,2,pass,
+hub/automerge,2026-12-27T10:26:21Z,452.364,4,fail,2027-01-03T00:00:00Z
 
 hub/automerge: decided and handover reports,2026-12-25T02:23:28Z,126.377,4,pass,
 
@@ -301,7 +301,7 @@ runner/basics,2026-12-27T07:31:58Z,56.991,4,pass,
 
 runner/central,2026-12-26T22:09:33Z,40.715,2,pass,
 
-runner/ci,2026-12-27T08:03:27Z,74.081,4,pass,
+runner/ci,2026-12-27T10:16:20Z,142.355,4,pass,
 
 runner/contexts,2026-12-27T07:33:39Z,107.206,4,pass,
 
