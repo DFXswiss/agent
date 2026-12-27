@@ -132,12 +132,13 @@ A turn the platform starts itself (`platform_prompt`) is no input of a person.
       - `done/pull_held`: another condition of the decision is open, for example a frozen organization or a quiet time of the link;
       - `done/pull_undecided`: the hub has no decision for its head yet.
       The distance from the merge is the order `PULL_LACKS` of `agent_hub.attention.derive`: draft, conflict, checks red, review with defects, review missing, checks missing, checks running, person, held, undecided, unread, merge by the hub, merge by a person.
-      A refresh of a record reads at most 500 open links of its task, the newest first; the job `attention.recheck` reads every link, page by page.
-      Until its first read a task with more is at best `done/pull_unread`; after it a refresh keeps what the job found.
+      A refresh of a record reads at most ten pages of the open links of its task, a little over 500, the newest first; the job `attention.recheck` reads every link, page by page.
+      A task with more is at best `done/pull_unread` until the job read it, also after each further turn of work; otherwise a refresh keeps what the job found.
       A pull request of a repository the hub does not list is read from its review records (`hub.pull_record_pull`) while the hub keeps those, and from GitHub's state where the hub reads it.
       The task waits for its user only with `needs_decision/merge`; every `done/pull_*` record lies in the overview `no_agent`, asks nobody and sends no `task.attention`.
       A push to the base makes the hub decide again although the pull request did not change: for at most ten minutes after the newest change of its row, a record keeps `merge` instead of `done/pull_undecided` when the hub decided on this head before and the pull request was linked before the record was written, so a later pull request never takes it.
       `pull_hub_merge` stays likewise for a task with one open link.
+      Outside the core repositories no reason is kept: until the hub read GitHub's merge state again, the record names `done/pull_undecided`.
       What the row itself says is missing, a label that names a person as well, is named at once.
       A check of GitHub's merge commit that is newer than the facts of the decision and did not pass ends the decision.
       The row and the decision change without an event of the task, so the job `attention.recheck` compares them with the stored records every minute.

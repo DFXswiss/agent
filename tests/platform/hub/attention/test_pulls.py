@@ -152,6 +152,8 @@ def _outside(**fields: Any) -> dict[str, Any]:
         (_outside(hold="held:pr_text"), "pull_held"),
         (_outside(hold="held:not_admin"), "merge"),
         (_outside(request="queued"), "pull_hub_merge"),
+        # its own merge happened: nobody waits for a person's until the hub reads it at GitHub
+        (_outside(request="merged"), "pull_hub_merge"),
         (_outside(request="refused"), "merge"),
     ],
 )
@@ -304,6 +306,29 @@ class Pulls:
             Jsonb({"head": head, "stage": "feature", "authorization": "person_order", "rules": rules}),
             self.repo(),
             number,
+        )
+
+    def merge_check(self) -> None:
+        """A check of GitHub's merge commit of pull request 1 that runs, read now."""
+        now = self.situation.hub.clock()
+        self.desk.execute(
+            "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read,"
+            " merge_sha, built_at, source_read_at) VALUES (%s, 1, %s, %s, 'develop', '{}', true, %s, %s, %s)",
+            self.repo(),
+            self.desk.org,
+            HEAD,
+            MERGED_HEAD,
+            now,
+            now,
+        )
+        self.desk.execute(
+            "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, name, status, conclusion, github_id,"
+            " read_at) VALUES (%s, %s, %s, %s, 'check_run', 'tests', 'in_progress', NULL, 9, %s)",
+            uuid7(),
+            self.desk.org,
+            self.repo(),
+            MERGED_HEAD,
+            now,
         )
 
     def account(self) -> str:
@@ -464,26 +489,8 @@ def test_a_check_of_the_merge_commit_that_is_newer_than_the_decision(kept: Pulls
     kept.pull(1)
     kept.decide(1, "person")
     assert kept.kind() == WAITS
-    kept.desk.execute(
-        "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, merge_sha,"
-        " built_at, source_read_at) VALUES (%s, 1, %s, %s, 'develop', '{}', true, %s, %s, %s)",
-        kept.repo(),
-        kept.desk.org,
-        HEAD,
-        MERGED_HEAD,
-        kept.situation.hub.clock(),
-        kept.situation.hub.clock(),
-    )
     kept.situation.hub.clock.advance(5)
-    kept.desk.execute(
-        "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, name, status, conclusion, github_id, read_at)"
-        " VALUES (%s, %s, %s, %s, 'check_run', 'tests', 'in_progress', NULL, 9, %s)",
-        uuid7(),
-        kept.desk.org,
-        kept.repo(),
-        MERGED_HEAD,
-        kept.situation.hub.clock(),
-    )
+    kept.merge_check()
     assert kept.kind() == ("done", "pull_checks_running")
     kept.desk.execute("UPDATE hub.core_check SET status = 'completed', conclusion = 'failure'")
     assert kept.kind() == ("done", "pull_checks_red")
@@ -497,6 +504,27 @@ def test_the_decision_tells_a_failed_a_running_and_a_missing_check_apart(kept: P
     for word, reason in (("failure", "red"), ("pending", "running"), ("missing", "missing")):
         kept.decide(1, "wait", "migrations", words={"migrations": word})
         assert kept.kind() == ("done", f"pull_checks_{reason}")
+
+
+@pytest.mark.parametrize("code", ["checks", "checks_without_ci"])
+def test_a_light_check_that_is_missing_or_runs_is_no_failed_one(kept: Pulls, code: str) -> None:
+    """The hub's gate keeps the word `failure` for the checks also while a light check did not start or runs
+    (`hubfacts._gate_holds`): only a check that failed at the head or at GitHub's merge commit is named red."""
+    kept.pull(1, ci="none", review1_on_head=False, review1_head_sha=OLD_HEAD)
+    kept.decide(1, "wait", "review1", code, words={code: "failure"})
+    assert kept.kind() == ("done", "pull_review_missing")
+    for ci, reason in (("none", "missing"), ("success", "missing"), ("pending", "running"), ("failure", "red")):
+        kept.change(1, ci=ci, review1_on_head=True, review1_head_sha=HEAD)
+        kept.decide(1, "wait", code, words={code: "failure"})
+        assert kept.kind() == ("done", f"pull_checks_{reason}")
+    # a check of the merge commit the decision knows already: red only while it is one that failed
+    kept.change(1, ci="success")
+    kept.merge_check()
+    kept.desk.execute("UPDATE hub.core_check SET status = 'completed', conclusion = 'failure'")
+    kept.decide(1, "wait", code, words={code: "failure"})
+    assert kept.kind() == ("done", "pull_checks_red")
+    kept.desk.execute("UPDATE hub.core_check SET conclusion = 'success'")
+    assert kept.kind() == ("done", "pull_checks_missing")
 
 
 def test_a_pull_request_only_a_person_can_merge_waits_for_the_merge(kept: Pulls) -> None:
@@ -730,6 +758,7 @@ def test_a_merge_order_of_a_person_lets_the_hub_merge(kept: Pulls) -> None:
     assert kept.kind() == ("done", "pull_hub_merge")
     # the hub decides again after a push to the base: the task's one link keeps its reason
     kept.change(1, mergeable_current=False)
+    assert kept.kind() == ("done", "pull_hub_merge")
     kept.decide(1, "unknown", "facts")
     assert kept.kind() == ("done", "pull_hub_merge")
     kept.decide(1, "person")
@@ -860,7 +889,8 @@ def test_the_statement_of_the_job_answers_within_the_bound(kept: Pulls) -> None:
         tasks.append(UUID(str(kept.task)))
         for number in range(place * 100 + 1, place * 100 + pulls.LINKS + 2):
             kept.pull(number)
-            kept.decide(number, "person")
+            # an open rule on the checks: the statement also looks for a failed check of the merge commit
+            kept.decide(number, "wait", "checks", words={"checks": "failure"})
     now = kept.situation.hub.clock()
     kept.desk.execute(
         "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, merge_sha,"
@@ -878,7 +908,7 @@ def test_the_statement_of_the_job_answers_within_the_bound(kept: Pulls) -> None:
             found = pulls.lacks_sent(connection, tasks, now, every=True)
             pages = found()
             slowest = max(slowest, time.perf_counter() - started)
-            assert pages == dict.fromkeys(tasks, "merge")
+            assert pages == dict.fromkeys(tasks, "pull_checks_missing")
     print(f"ADR-1191 lacks_sent ({jobs.PULLED} tasks, {pulls.LINKS} links each): {slowest * 1000:.2f} ms")
     assert slowest < 0.1
 

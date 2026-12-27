@@ -14,7 +14,8 @@ state the link's own read stored counts only while its newest read did not fail 
 3. `pull_conflict`: GitHub's last answer for exactly this head is a conflict (also while a push to the base makes the
    hub ask again);
 4. `pull_checks_red`: a check of the head or of GitHub's merge commit failed, also the judgement of its migrations (the
-   word the decision keeps beside its rule, `agent_hub.mergepolicy.tree.WORDS`);
+   word the decision keeps beside its rule, `agent_hub.mergepolicy.tree.WORDS`; the one of the checks proves no failed
+   check by itself, `GATED`);
 5. ready, when the hub's decision for exactly the current head and state of the row names no open condition, or only
    ones that keep the hub from merging and no person (`BY_A_PERSON`) - or, in a repository the hub only reads
    (`coordinated` false) and never decides, when the stored `merge_ready` holds, nobody requests changes and no label
@@ -50,13 +51,15 @@ request changed. A record that says `merge` therefore keeps it instead of `pull_
 changed at most `SETTLES` ago, the hub decided on exactly this head before and the link is older than the record:
 `merge` says that every pull request the task had then was finished, so it never stands for a later one.
 `pull_hub_merge` stays likewise, but only for the task's one link. So the status does not flip and nobody is notified
-twice; whatever the row itself says is missing is named at once.
+twice; whatever the row itself says is missing is named at once. Outside the core repositories nothing is kept: the hub
+reads GitHub's merge state there with its own next read, and until then `pull_undecided` is true.
 
 `furthest(...)` names one code for several pull requests: the one furthest from its merge, in the order of
 `derive.PULL_LACKS`. A statement reads `LINKS` links of each task, the newest first, and goes on after the last one it
 read (`_START`). A refresh of a record reads at most `PAGES` of them. For a task with still more it keeps what the
 record said when that is further from the merge, and the minute job (`agent_hub.attention.jobs`), which reads every link
-(`every`), corrects it; before the job's first read such a task is at best `pull_unread`.
+(`every`), corrects it. While the record names no pull request - before the job's first read, and again after a turn of
+work - such a task is at best `pull_unread`.
 """
 
 from __future__ import annotations
@@ -82,6 +85,10 @@ READY = ("merge", "person")
 CLEAN, DEFECTS = "no_defect", "defects"
 REVIEW_CODES = frozenset({"review1", "review2", "release_reviews", "merge_blockers", "changes_requested"})
 CHECK_CODES = frozenset({"checks", "checks_without_ci", "named_checks", "release_gate", "migrations"})
+GATED = frozenset({"checks", "checks_without_ci"})
+"""The rules whose word is `failure` also while a light check is missing or runs (`agent_hub.automerge.hubfacts`,
+`_gate_holds`): it says that a check failed only beside a failed check of GitHub's merge commit; the state of the head's
+own checks is `Pull.ci`."""
 OPEN_CODES = frozenset({"not_mergeable", "draft", "closed", "facts", "assessment_unavailable"})
 """Codes that say the hub waits for GitHub's state or for its own next pass, not for a condition of its own."""
 BY_A_PERSON = frozenset({"protected_path", "fork", "base_not_allowed"})
@@ -213,8 +220,8 @@ def lack(pull: Pull) -> str:
 
 def _outside_merge(pull: Outside) -> str:
     """Who merges a pull request outside the core repositories whose reviews, checks and merge state are clean."""
-    if pull.request in ("queued", "running"):
-        return HUB_MERGE
+    if pull.request in ("queued", "running", "merged"):
+        return HUB_MERGE  # also until the hub reads that its own merge happened
     if pull.request is not None or pull.hold in OUTSIDE_PERSON:
         return MERGE[1]  # the hub asked and did not merge it, or leaves it to a person
     return UNDECIDED if pull.hold is None or not pull.hold.startswith("held:") else "pull_held"
@@ -257,7 +264,8 @@ def _settled(code: str, row: Mapping[str, Any], *, alone: bool) -> str:
         return code
     if row["stored"] == MERGE[1]:
         return MERGE[1]
-    hub = row["stored"] == HUB_MERGE and alone and row["account"] and row["last_verdict"] != "person"
+    person = row["last_verdict"] == "person" and not row["ordered"]
+    hub = row["stored"] == HUB_MERGE and alone and row["account"] and not person
     return HUB_MERGE if hub else code
 
 
@@ -311,6 +319,11 @@ def _columns() -> dict[str, str]:
         " ON c.repo_id = f.repo_id AND c.head_sha = f.merge_sha WHERE f.repo_id = p.repo_id AND f.number = p.number"
         " AND f.head_sha = p.head_sha AND f.merge_sha <> p.head_sha AND c.kind IN ('check_run', 'status')"
         " AND c.read_at > d.facts_built_at AND coalesce(c.conclusion, '') NOT IN ('success', 'neutral', 'skipped'))",
+        # whether one of them failed, of whatever age, only where the decision names its rule on the checks (`GATED`)
+        "merge_failed": "CASE WHEN d.blockers && ARRAY['checks', 'checks_without_ci']::text[] THEN EXISTS (SELECT 1"
+        " FROM hub.core_pull_facts f JOIN hub.core_check c ON c.repo_id = f.repo_id AND c.head_sha = f.merge_sha"
+        " WHERE f.repo_id = p.repo_id AND f.number = p.number AND f.head_sha = p.head_sha AND f.merge_sha <> p.head_sha"
+        " AND c.kind IN ('check_run', 'status') AND c.conclusion = ANY(%(failure)s)) END",
         # the hub merges for a workgroup with a valid merge account (`agent_hub.automerge.store`, `Link.blocker`)
         "account": f"p.id IS NOT NULL AND NOT {off_at('o', 'p.repo_id', 'p.number')}"
         " AND EXISTS (SELECT 1 FROM hub.auto_merge_release w JOIN hub.credential c ON c.id = w.identity_id"
@@ -405,7 +418,11 @@ def _pull(row: Mapping[str, Any]) -> Pull:
         waits=holds.waits_for(row["labels"] or ()),
         verdict=row["verdict"] if decided else None,
         codes=codes,
-        words=frozenset(str(word) for code, _outcome, word in rules if code in codes & CHECK_CODES),
+        words=frozenset(
+            str(word)
+            for code, _outcome, word in rules
+            if code in codes & CHECK_CODES and (word != "failure" or code not in GATED or row["merge_failed"])
+        ),
         hub_merges=_hub_merges(row),
         attempt=_attempt(row["attempt"]),
         review2_after=selfmerge.review2_after(str(row["repo"]), str(row["base"])),
