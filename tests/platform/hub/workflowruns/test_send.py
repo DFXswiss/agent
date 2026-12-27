@@ -176,6 +176,33 @@ def test_the_target_is_read_once_more_after_the_claim(estate: Estate, change: st
     assert (len(provider.clients), provider.calls) == (1, [])
 
 
+@pytest.mark.parametrize("claimed", [False, True])
+@pytest.mark.parametrize("projected", [False, True])
+def test_a_push_that_arrives_before_the_call_holds_it(estate: Estate, claimed: bool, projected: bool) -> None:
+    """Red before: until the pull request itself was delivered or read, the push did not count at the claim or after
+    it. Once the reader confirmed the reviewed head, it starts."""
+    writer, workflow = estate.scene.writer, "visual-update.yml"
+
+    class Late(Provider):
+        def role(self, role: str) -> Any:
+            if claimed and not self.clients:
+                assert estate.stored() == [("claimed", None)]
+                estate.push("e" * 40, projected=projected)
+            return super().role(role)
+
+    provider = Late()
+    estate.pull(7)
+    assert estate.start(writer, workflow, "feature", repo=APP)[0] == 200
+    if not claimed:
+        estate.push("e" * 40, projected=projected)
+    assert estate.sweep(sender(estate, provider)) == {"refused": 1}
+    assert estate.stored() == [("refused", "head_unknown")]
+    assert (len(provider.clients), provider.calls) == (int(claimed), [])
+    estate.read(7)
+    assert estate.start(writer, workflow, "feature", repo=APP)[0] == 200
+    assert estate.sweep(sender(estate, Provider())) == {"sent": 1}
+
+
 def test_a_branch_that_moved_since_the_request_is_started_at_its_new_head(estate: Estate) -> None:
     made = estate.start(estate.scene.admin)[1]["id"]
     estate.desk.execute("UPDATE hub.core_branch SET head_sha = %s", "e" * 40)

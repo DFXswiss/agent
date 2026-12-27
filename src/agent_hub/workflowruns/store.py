@@ -388,6 +388,6 @@ def overview(
             for entry in catalog.of_repo(found.name)
         ],
         "runs": [_listed(row, found) for row in rows[:SHOWN]],
-        "current": slots.known(connection, found, now, enabled=mirror),
+        "current": slots.known(connection, found, now, enabled=mirror, branch=branch),
         "cut": len(rows) > SHOWN,
     }

@@ -14,7 +14,8 @@ The estate is `support.Estate` with
 - `PULLS` pull requests of `AGENT` in the reader's and the mirror's table, every tenth open, each linked to a task, and
   `LINKS` links of the one a start names;
 - `TAKEN` deliveries the projector took and `WAITING` it has not, just under `target.AHEAD`, which every read of the
-  mirror's state looks through;
+  mirror's state looks through; `LATE` of the taken ones and all waiting ones arrived since the pull request was read,
+  every 30th a push of `AGENT` with a body of 20 kB, all of which a start on its branch reads;
 - `REQUESTS` ended requests of the organization, every fourth on develop, and `RECENT` refused ones on develop within
   the last two hours, which the slot's read must pass over.
 
@@ -50,6 +51,7 @@ from .support import AGENT, APP, FORK, GITHUB, LEAD, SUITE, Estate
 
 RUNS, STALE, FORKS, OTHERS, REQUESTS, RECENT = 300_000, 5_000, 5_000, 100_000, 100_000, 500
 REASONS, REPOSITORIES, PULLS, LINKS, TAKEN, WAITING = 20_000, 2_000, 10_000, 50, 50_000, target.AHEAD - 1
+LATE = 1_500
 PULL = 7
 """The pull request a start names, on the branch `feature`."""
 CALLS = 100
@@ -88,10 +90,15 @@ SELECT gen_random_uuid(), %(org)s, %(repo)s, CASE WHEN n > %(pulls)s THEN {PULL}
   %(now)s - n * interval '1 second' FROM generate_series(1, %(pulls)s + %(links)s) n;
 INSERT INTO hub.github_delivery_raw (seq, delivery_id, hook_id, event, action, owner, repository, headers, body, size,
   digest, received_at)
-SELECT n, 'volume-' || n, gen_random_uuid(), CASE WHEN n %% 3 = 0 THEN 'pull_request' ELSE 'check_run' END, 'completed',
-  'dfxswiss', CASE WHEN n %% 3 = 0 THEN '{APP}' ELSE '{AGENT}' END, '{{}}', '\\x7b7d', 2, sha256('\\x7b7d'),
-  CASE WHEN n > %(taken)s THEN %(now)s + interval '1 day' ELSE %(now)s - interval '1 hour' END
-  FROM generate_series(1, %(taken)s + %(waiting)s) n;
+SELECT n, 'volume-' || n, gen_random_uuid(), CASE WHEN n %% 3 = 0 THEN 'pull_request' WHEN n %% 30 = 1 THEN 'push'
+  ELSE 'check_run' END, 'completed', 'dfxswiss', CASE WHEN n %% 3 = 0 THEN '{APP}' ELSE '{AGENT}' END, '{{}}', b.body,
+  octet_length(b.body), sha256('a'),
+  CASE WHEN n > %(taken)s - %(late)s THEN %(now)s + interval '1 day' ELSE %(now)s - interval '1 hour' END
+  FROM generate_series(1, %(taken)s + %(waiting)s) n,
+  LATERAL (SELECT CASE WHEN n %% 30 = 1 THEN
+  convert_to(json_build_object('ref', 'refs/heads/other-' || n, 'after', '{LEAD}',
+  'text', repeat(md5(n::text), 625))::text, 'UTF8')
+  ELSE '\\x7b7d'::bytea END) b (body);
 UPDATE hub.gh_position SET seq = %(taken)s, checks_since = 0, checks_through = %(taken)s WHERE name = 'projector';
 {RUN} SELECT 1000000 + n, 'dfxswiss', %(agent)s, lpad(to_hex(n), 40, '0'), 1, '.github/workflows/{SUITE}', 'completed',
   'failure', '{{}}', %(now)s - interval '1 hour' - n * interval '10 seconds',
@@ -148,7 +155,7 @@ def prepare(
     values |= {"task": task, "repo": repo}
     counts = {"runs": RUNS, "stale": STALE, "forks": FORKS, "others": OTHERS, "requests": REQUESTS, "recent": RECENT}
     counts |= {"reasons": REASONS, "repositories": REPOSITORIES, "pulls": PULLS, "links": LINKS}
-    counts |= {"taken": TAKEN, "waiting": WAITING}
+    counts |= {"taken": TAKEN, "waiting": WAITING, "late": LATE}
     for statement in VOLUME.split(";\n"):
         owner.execute(statement, values | counts)
     quiet(database, *SEEDED)
@@ -184,13 +191,12 @@ def prepare(
         estate.hub.clock.advance(1)
         assert ok(admin.browser.get(f"/v1/orgs/{estate.org}/workflow-run-requests/{shown}"))["run"]["id"] == made
 
-    def listed(**query: str) -> Any:
+    def listed(current: bool, **query: str) -> Any:
         def call() -> None:
             estate.hub.clock.advance(1)
             path = f"/v1/orgs/{estate.org}/workflow-runs"
             body = ok(admin.browser.get(path, params={"repo": AGENT, **query}, extensions=NOT_CONTRACT))
-            # not current: a failed delivery of a run of any branch may hide one of the list
-            assert (len(body["runs"]), body["cut"], body["current"]) == (store.SHOWN, True, False)
+            assert (len(body["runs"]), body["cut"], body["current"]) == (store.SHOWN, True, current)
 
         return call
 
@@ -204,8 +210,9 @@ def prepare(
         f"POST {path}-requests (run_active)": refused,
         f"POST {path}-requests (rerun)": reran,
         f"GET {path}-requests/{{request}}": request,
-        f"GET {path}s": listed(),
-        f"GET {path}s (branch)": listed(branch="develop"),
+        # a failed delivery of a run of another branch may hide one of the whole list, none of develop's
+        f"GET {path}s": listed(False),
+        f"GET {path}s (branch)": listed(True, branch="develop"),
     }
     bench.resets = dict.fromkeys(bench.routes, lambda: owner.execute(FREE))
     return bench
@@ -238,11 +245,16 @@ def statements(estate: Estate, owner: psycopg.Connection[Any], now: datetime) ->
     repo = repo_id(estate.checkpoints, name=AGENT)
     pull = {**of, "branch": "feature", "repo": repo, "name": AGENT, "limit": target.PULLS_MAX}
     mirrored = {**pull, "ahead": target.AHEAD, "now": now, "late": now - timedelta(seconds=ci.LAG_SECONDS)}
+    kept = "SELECT read_at FROM hub.core_pull WHERE repo_id = %s AND number = %s"
+    read = owner.execute(kept, (repo, PULL)).fetchone()
+    assert read is not None
+    pushes = {"since": read[0], "look": target.LOOK, "name": AGENT, "bytes": target.PUSH_BYTES}
     return {
         "POSITION": (ci.POSITION, None),
         "REPOSITORY": (target.REPOSITORY, (estate.org, AGENT)),
         "BRANCH": (target.BRANCH, (repo, "develop")),
         **{f"PULLS records={records}": (sql, mirrored) for records, sql in target.PULLS.items()},
+        "PUSHES": (target.PUSHES, pushes),
         "NUMBERS": (target.NUMBERS, pull),
         "WORKGROUPS": (target.WORKGROUPS, (repo, PULL, target.WORKGROUPS_MAX)),
         "STARTED": (

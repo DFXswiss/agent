@@ -5,6 +5,7 @@ reaches GitHub."""
 from __future__ import annotations
 
 import itertools
+import json
 from collections.abc import Callable
 from datetime import timedelta
 from types import SimpleNamespace
@@ -100,17 +101,39 @@ class Estate:
             self.review(number, name=name)
         return task
 
-    def delivery(self, event: str, *, name: str = APP, ago: float = 0.0) -> None:
+    def delivery(self, event: str, *, name: str = APP, ago: float = 0.0, body: bytes = b"{}") -> None:
         """A stored delivery of `event` of the repository, `ago` seconds old, that the projector has not taken yet."""
         self.desk.execute(
             "INSERT INTO hub.github_delivery_raw (seq, delivery_id, hook_id, event, action, owner, repository, headers,"
             " body, size, digest, received_at) SELECT GREATEST(p.seq, COALESCE((SELECT max(seq) FROM"
             " hub.github_delivery_raw), 0)) + 1, gen_random_uuid()::text, gen_random_uuid(), %s, 'synchronize',"
-            " 'dfxswiss', %s, '{}', '\\x7b7d', 2, sha256('\\x7b7d'), %s FROM hub.gh_position p"
+            " 'dfxswiss', %s, '{}', %s, %s, sha256('a'), %s FROM hub.gh_position p"
             " WHERE p.name = 'projector'",
             event,
             name,
+            body,
+            len(body),
             self.hub.clock() - timedelta(seconds=ago),
+        )
+
+    def push(self, after: str, *, ref: str = "refs/heads/feature", name: str = APP, projected: bool = False) -> None:
+        """A push delivered now that left `ref` at `after`, taken by the projector already when `projected`."""
+        self.delivery("push", name=name, body=json.dumps({"ref": ref, "after": after}).encode())
+        if projected:
+            self.desk.execute(
+                "UPDATE hub.gh_position SET seq = (SELECT max(seq) FROM hub.github_delivery_raw)"
+                " WHERE name = 'projector'"
+            )
+
+    def read(self, number: int, *, by: str = "read") -> None:
+        """Pull request `number` as kept, named by GitHub now: to the reader (`read`), or in a `delivery`."""
+        self.hub.clock.advance(1)
+        self.desk.execute(
+            "UPDATE hub.core_pull SET read_at = %s, written_by = %s, delivery_seq = %s WHERE number = %s",
+            self.hub.clock(),
+            by,
+            1 if by == "delivery" else None,
+            number,
         )
 
     def review(self, number: int, *, name: str = APP) -> None:

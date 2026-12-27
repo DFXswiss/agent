@@ -21,6 +21,7 @@ Every refusal uses an existing code; a `409 conflict` names its `detail.reason`,
 - The target's right: org:admin for develop, staging and main; for the branch of an open pull request org:admin, or wg:write in a workgroup of a task the pull request is linked to.
 - On the branch of a pull request every start and re-run also needs the clean Review 1 of its current head (`review1_missing`), at the request and again right before the hub sends it: GitHub runs the workflow file of the branch, which the branch may have changed.
   The review counts only while the hub's pull reader and its mirror name the same open pull request at the same head and both are current: else `not_the_head`, `no_open_pull` or `head_unknown`.
+  A push of the branch to another commit whose delivery the hub received holds the branch as `head_unknown` until the pull reader read GitHub after it and still names the reviewed head.
   A push the hub does not know yet at the last check is not covered (ADR-1259).
 - A re-run keeps the inputs of its run: of a workflow that takes inputs only a run no dispatch made, or one the hub itself started, runs again (else `inputs_unknown`).
 - An orchestrator's start or re-run on the branch of a pull request that another orchestrator of the user leads is `409 conflict` `led_by_other` ([ORCHESTRATOR-CLAIM](ORCHESTRATOR-CLAIM.md)), and a stored request ends `refused` with it when the lead changed before it is sent; develop, staging and main have no lead.

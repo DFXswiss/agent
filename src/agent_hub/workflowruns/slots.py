@@ -12,8 +12,9 @@ sees the first. The slot is held by
 - a kept run of a heavy workflow of the list, or of one that only a person starts (`catalog.BY_HAND`), on that branch
   that has not ended at its newest attempt (`RUNS`), whoever started it. A fork's run holds none (`head_repository_id`).
   A kept run whose branch or its repository the hub does not know (NULL, as in a row written before it kept them) holds
-  every slot it may take. A run GitHub last named more than `ENDED_AFTER` ago holds none: its end was lost, and nobody
-  would be able to start.
+  every slot it may take. One whose workflow file the hub does not know leaves the slot unknown (`runs_unknown`) until
+  the hub knows the file or the run ended. A run GitHub last named more than `ENDED_AFTER` ago holds none: its end was
+  lost, and nobody would be able to start.
 
 A light check has no slot, but the same light workflow twice on one branch only cancels itself, so its own unfinished
 run or request is in the way in the same way.
@@ -80,15 +81,17 @@ REQUESTS_SINCE = timedelta(hours=2)
 """How far back `REQUESTS` reads: a request waits at most `store.OPEN_FOR` and holds the slot `UNSEEN` after its
 claim."""
 RUNS = (
-    "SELECT w.id FROM hub.gh_workflow_run w WHERE w.repository_id = %(github)s AND w.owner = %(owner)s"
-    " AND w.status <> 'completed' AND w.as_of > %(since)s AND w.workflow_file = ANY(%(files)s)"
+    "SELECT w.id, w.workflow_file IS NULL FROM hub.gh_workflow_run w WHERE w.repository_id = %(github)s"
+    " AND w.owner = %(owner)s AND w.status <> 'completed' AND w.as_of > %(since)s"
+    " AND (w.workflow_file = ANY(%(files)s) OR w.workflow_file IS NULL)"
     " AND (w.head_branch = %(branch)s OR w.head_branch IS NULL)"
     " AND (w.head_repository_id = %(github)s OR w.head_repository_id IS NULL)"
     " AND NOT EXISTS (SELECT 1 FROM hub.gh_workflow_run n WHERE n.id = w.id AND n.owner = w.owner"
-    " AND n.attempt > w.attempt) ORDER BY w.as_of, w.id LIMIT 1"
+    " AND n.attempt > w.attempt) ORDER BY w.workflow_file IS NULL, w.as_of, w.id LIMIT 1"
 )
-"""An unfinished run that holds the slot, the one GitHub named longest ago. In the order of the partial index of the
-unfinished runs (`gh_workflow_run_open`): by the ID alone, `LIMIT 1` made the planner walk the whole primary key."""
+"""An unfinished run that holds the slot, the one GitHub named longest ago, or without one a run whose workflow file the
+hub does not know, which may hold it. Never ordered by the ID alone: `LIMIT 1` then made the planner walk the whole
+primary key instead of the partial index of the unfinished runs (`gh_workflow_run_open`)."""
 UNSETTLED = (
     "SELECT EXISTS (SELECT 1 FROM hub.gh_sync_reason s WHERE s.kind = 'repository' AND s.object_id = %(github)s"
     " AND (s.owner = %(owner)s OR s.owner IS NULL) AND s.closed_at IS NULL)"
@@ -234,6 +237,8 @@ def take(
             "files": [PATH + file for file in files],
         },
     ).fetchone()
+    if running is not None and running[1]:
+        raise Refused("runs_unknown")
     if running is not None:
         raise Refused("run_active", run_id=int(running[0]))
     if not known(connection, found, now, enabled=enabled, branch=branch):

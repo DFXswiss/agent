@@ -296,6 +296,84 @@ def test_a_late_projector_holds_every_branch_of_a_pull_request(estate: Estate) -
     assert estate.start(estate.scene.writer, "visual-update.yml", "feature", repo=APP) == refusal("head_unknown")
 
 
+MOVED, VISUAL = "e" * 40, "visual-update.yml"
+
+
+@pytest.mark.parametrize("projected", [False, True])
+def test_a_delivered_push_holds_its_branch_until_the_reader_confirms_the_head(estate: Estate, projected: bool) -> None:
+    """Red before: both witnesses still named the reviewed head after the push, so the branch started at its new one."""
+    writer = estate.scene.writer
+    estate.pull(7)
+    run = estate.run(name=APP, file=VISUAL, branch="feature", head=HEAD, event="push")
+    estate.desk.execute("UPDATE hub.core_repo SET reconciled_at = %s", estate.hub.clock())
+    estate.push(MOVED, projected=projected)
+    assert estate.start(writer, VISUAL, "feature", repo=APP) == refusal("head_unknown")
+    assert estate.rerun(writer, run, repo=APP) == refusal("head_unknown")
+    estate.read(7, by="delivery")  # GitHub may have sent it before the push
+    assert estate.start(writer, VISUAL, "feature", repo=APP) == refusal("head_unknown")
+    assert estate.stored() == []
+    estate.read(7)
+    assert estate.start(writer, VISUAL, "feature", repo=APP)[0] == 200
+
+
+def test_a_comparison_of_the_whole_repository_confirms_the_head_too(estate: Estate) -> None:
+    estate.pull(7)
+    estate.push(MOVED)
+    estate.hub.clock.advance(1)
+    estate.desk.execute("UPDATE hub.core_repo SET reconciled_at = %s", estate.hub.clock())
+    assert estate.start(estate.scene.writer, VISUAL, "feature", repo=APP)[0] == 200
+
+
+def test_only_a_push_of_the_branch_to_another_commit_holds_it(estate: Estate) -> None:
+    writer = estate.scene.writer
+    estate.pull(7)
+    estate.push(HEAD)
+    estate.push(MOVED, ref="refs/heads/other")
+    estate.push(MOVED, ref="refs/tags/feature")
+    estate.push(MOVED, name=AGENT)
+    assert estate.start(writer, VISUAL, "feature", repo=APP)[0] == 200
+    estate.desk.execute("DELETE FROM hub.workflow_run_request")
+
+    def held() -> bool:
+        found = estate.start(writer, VISUAL, "feature", repo=APP) == refusal("head_unknown")
+        estate.read(7)
+        return found
+
+    estate.push("0" * 40)  # the branch was deleted
+    assert held()
+    estate.push(MOVED)
+    estate.push(HEAD)  # GitHub may deliver the two out of order
+    assert held()
+    for body in (b"{}", b"no json"):
+        estate.delivery("push", body=body)
+        assert held()
+    assert not held()
+
+
+@pytest.mark.parametrize("bound", ["LOOK", "PUSH_BYTES"])
+def test_more_pushes_than_are_read_hold_the_branch(
+    estate: Estate, monkeypatch: pytest.MonkeyPatch, bound: str
+) -> None:
+    estate.pull(7)
+    estate.push(MOVED, ref="refs/heads/other")
+    monkeypatch.setattr(target, bound, 1)
+    assert estate.start(estate.scene.writer, VISUAL, "feature", repo=APP) == refusal("head_unknown")
+
+
+def test_forks_never_hide_a_pull_request_of_the_repository_itself(estate: Estate) -> None:
+    """Red before: the limit counted the forks' pull requests first, so the second one of the repository was cut."""
+    writer = estate.scene.writer
+    for number in range(1, target.PULLS_MAX + 1):
+        estate.pull(number, head_repository=FORK, reviewed=False)
+    assert estate.start(writer, VISUAL, "feature", repo=APP) == refusal("fork_head")
+    estate.pull(20)
+    status, body = estate.start(writer, VISUAL, "feature", repo=APP)
+    assert (status, body.get("number")) == (200, 20), body
+    estate.desk.execute("DELETE FROM hub.workflow_run_request")
+    estate.pull(21)
+    assert estate.start(writer, VISUAL, "feature", repo=APP) == refusal("several_pulls")
+
+
 # --- a re-run ---
 
 
@@ -394,6 +472,26 @@ def test_only_what_may_still_run_holds_a_branch(estate: Estate) -> None:
     assert estate.start(admin)[0] == 200
     unnamed = estate.run(branch=None, status="queued")  # kept before the hub kept the branch: it may be any
     assert estate.start(admin, branch="main") == refusal("run_active", run_id=unnamed)
+
+
+def test_a_run_of_an_unknown_workflow_leaves_its_branch_unknown(estate: Estate) -> None:
+    """Red before: a run whose workflow file the hub does not know held no slot, though it may be a heavy one."""
+    admin = estate.scene.admin
+    run = estate.run(file=None, status="in_progress")
+    assert estate.start(admin) == refusal("runs_unknown")
+    assert estate.start(admin, branch="staging")[0] == 200
+    heavy = estate.run(file="test.yml", status="queued", ago=timedelta(minutes=1))
+    assert estate.start(admin) == refusal("run_active", run_id=heavy)  # a known one is named first
+    classified = "UPDATE hub.gh_workflow_run SET workflow_file = '.github/workflows/platform-static.yml' WHERE id = %s"
+    ended = "UPDATE hub.gh_workflow_run SET status = 'completed', conclusion = 'success' WHERE id = %s"
+    estate.desk.execute(ended, heavy)
+    assert estate.start(admin) == refusal("runs_unknown")
+    estate.desk.execute(classified, run)
+    assert estate.start(admin)[0] == 200
+    other = estate.run(file=None, branch="main", status="queued")
+    assert estate.start(admin, branch="main") == refusal("runs_unknown")
+    estate.desk.execute(ended, other)
+    assert estate.start(admin, branch="main")[0] == 200
 
 
 def test_a_forks_run_on_a_branch_of_the_same_name_is_not_the_repositorys(estate: Estate) -> None:
@@ -552,6 +650,8 @@ def test_nothing_starts_while_a_delivery_of_a_run_of_the_branch_is_unsettled(est
     for attempt in (1, 2, None):  # the kept attempt, one the mirror lacks, one the delivery did not name readably
         unsettled("workflow_run", reason_object(elsewhere, attempt), "failed")
         assert (answers("develop"), answers("main")) == (200, "runs_unknown"), attempt
+        shown = [estate.overview(admin, branch=branch)[1]["current"] for branch in ("develop", "main")]
+        assert shown == [True, False], attempt
     unsettled("workflow_run", unkept, "tie")
     assert answers("develop") == 200
     unsettled("workflow_run", unkept, "failed", slots.ENDED_AFTER)

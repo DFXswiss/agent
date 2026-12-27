@@ -925,7 +925,7 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ("hub_refused", "runs_unknown"): (
         "The hub's copy of this repository's runs is not whole and current now, so it cannot tell whether one is going "
         "on; nothing was started. Ask again later: `current` of `agent-platform workflow-run list --repo "
-        "<owner>/<name>` turns true once it can."
+        "<owner>/<name> --branch <branch>` is true once it can, and no unfinished run there lacks its `workflow`."
     ),
     ("hub_refused", "inputs_unknown"): (
         "A re-run keeps the inputs its run was started with, and the hub cannot tell that they are the permitted ones; "

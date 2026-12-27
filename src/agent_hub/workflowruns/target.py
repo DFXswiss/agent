@@ -16,8 +16,11 @@ facts once more right before the write (`sender`).
 - The review counts only for a head both witnesses of the hub name now (`Open.doubt`), the pull reader
   (`hub.core_pull`) and the mirror of GitHub's deliveries (`hub.gh_pull`): a pull request the mirror holds as ended is
   `no_open_pull`, one it holds at another head `not_the_head`, and while either witness is not current (`CURRENT`)
-  `head_unknown`. A push whose delivery reaches the hub only after the last read is not seen: the write names the
-  branch, so GitHub then runs the new commit (ADR-1259).
+  `head_unknown`.
+- A delivered push of the branch to any other commit moves the branch before either witness says so. It holds the branch
+  as `head_unknown` from its arrival, projected or not, until the pull reader read GitHub after it and still names the
+  reviewed head (`_pushed`). A push whose delivery reaches the hub only after the last read is not seen: the write names
+  the branch, so GitHub then runs the new commit (ADR-1259).
 
 Whether another orchestrator of the user leads the pull request is judged before the request, for every guarded write
 alike (`agent_hub.orchestration.gate`); `pulls_of` names it the pull request a request acts on.
@@ -35,6 +38,7 @@ import psycopg
 
 from agent_hub.errors import HubError
 from agent_hub.ghmirror.ci import LAG_SECONDS
+from agent_hub.ghmirror.projector import payload_of
 from agent_hub.orgs import rights
 from agent_hub.pulls import review_source
 
@@ -66,6 +70,9 @@ CURRENT = (
 """Whether the mirror's pull requests of the repository are current: no rebuild, no stored delivery waiting longer than
 `ci.LAG_SECONDS` for the projector and none of a pull request of the repository waiting at all, and no open reason of
 the repository - the rules `agent_hub.ghmirror.sessionread` answers a session's reads by."""
+CONFIRMED = "GREATEST(CASE WHEN p.written_by <> 'delivery' THEN p.read_at END, r.reconciled_at)"
+"""When the newest read of GitHub that names the row's head began: the reader's own read of the pull request, or its
+comparison of the whole repository. A delivery is none: GitHub may send an older one after a push."""
 PULLS = {
     records: CURRENT
     + "SELECT p.number, p.head_sha, p.base, g.head_repository_id, p.review1_result = 'no_defect' AND "
@@ -73,16 +80,33 @@ PULLS = {
     + ", g.state, g.head_sha, g.head_ref = p.head AND (SELECT mirror.current FROM mirror)"
     " AND NOT EXISTS (SELECT 1 FROM hub.gh_sync_reason m WHERE m.kind = 'pull' AND m.object_id = g.id"
     " AND m.owner = g.owner AND m.closed_at IS NULL) AND r.reader = 'ok' AND r.read_error IS NULL"
-    " AND GREATEST(p.read_at, r.reconciled_at) >= %(now)s::timestamptz - 2 * make_interval(secs => r.reconcile_seconds)"
+    f" AND {CONFIRMED} >= %(now)s::timestamptz - 2 * make_interval(secs => r.reconcile_seconds), {CONFIRMED}"
     " FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
     " LEFT JOIN hub.gh_pull g ON g.repository_id = %(github)s AND g.number = p.number"
     " AND g.owner = %(owner)s WHERE p.repo_id = %(repo)s AND p.state = 'open' AND p.head = %(branch)s"
-    " ORDER BY p.number LIMIT %(limit)s"
+    " ORDER BY (g.head_repository_id <> %(github)s) IS TRUE, p.number LIMIT %(limit)s"
     for records in (False, True)
 }
 """The open pull requests of a head branch as `Open`, one statement and so one state of both witnesses. The reader is
 current while it reads the repository and read the pull request, or compared the whole repository with GitHub, within
-its last two reconciliations: a delivery that was lost shows there."""
+its last two reconciliations: a delivery that was lost shows there. Those known to lie in a fork come last, so the limit
+never cuts one of the repository itself for them."""
+PUSHES = (
+    "WITH late AS MATERIALIZED (SELECT w.seq, w.event, w.repository, w.size FROM hub.github_delivery_raw w"
+    " WHERE w.received_at >= %(since)s ORDER BY w.received_at DESC LIMIT %(look)s),"
+    " pushes AS (SELECT l.seq, sum(l.size) OVER () AS bytes FROM late l WHERE l.event = 'push'"
+    " AND l.repository = %(name)s)"
+    " SELECT (SELECT count(*) FROM late) >= %(look)s, p.seq, CASE WHEN p.bytes <= %(bytes)s THEN"
+    " (SELECT w.body FROM hub.github_delivery_raw w WHERE w.seq = p.seq) END"
+    " FROM (SELECT 1) o LEFT JOIN pushes p ON true"
+)
+"""The pushes of the repository that arrived since a time, as stored: whether more deliveries arrived than are looked
+through, and each push with its body, NULL when the bodies together are larger than `PUSH_BYTES`."""
+LOOK = 5000
+"""The deliveries looked through at most. The time is at most two reconciliations back (`PULLS`), so ten minutes, in
+which about 1,100 arrive at the measured peak (`agent_hub.ghmirror.projector.PASS_LIMIT`)."""
+PUSH_BYTES = 2 * 1024 * 1024
+"""The bodies of pushes read at most, so that the request stays within its 100 ms."""
 NUMBERS = (
     "SELECT p.number FROM hub.core_pull p LEFT JOIN hub.gh_pull g ON g.repository_id = %(github)s"
     " AND g.number = p.number AND g.owner = %(owner)s WHERE p.repo_id = %(repo)s AND p.state = 'open'"
@@ -147,9 +171,11 @@ class Open(NamedTuple):
     state: str | None
     mirrored_head: str | None
     current: bool | None
+    confirmed: datetime | None
 
     def doubt(self) -> str | None:
-        """Why no workflow runs on its branch now, None for a reviewed head both witnesses name (module docstring)."""
+        """Why no workflow runs on its branch now, None for a reviewed head both witnesses name; `_doubt` adds the
+        pushes."""
         ordered = (
             ("head_unknown", self.head_repository is None or not self.current),
             ("no_open_pull", self.state != "open"),
@@ -235,13 +261,39 @@ def _only(connection: Connection, found: Repository, branch: str, *, records: bo
     return own[0]
 
 
+def _pushed(connection: Connection, found: Repository, branch: str, pull: Open) -> bool:
+    """Whether a push of `branch` to another commit than the head of `pull` arrived since the reader last confirmed that
+    head, or may have: a push that cannot be read, or more than is looked through, counts as one. A push to the head
+    itself after another one confirms nothing, since GitHub may deliver them out of order; the next read does."""
+    if pull.confirmed is None:
+        return True
+    values = {"since": pull.confirmed, "look": LOOK, "name": found.name, "bytes": PUSH_BYTES}
+    for full, seq, body in connection.execute(PUSHES, values).fetchall():
+        if full:
+            return True
+        if seq is None:
+            continue
+        payload = None if body is None else payload_of(bytes(body))
+        ref = None if payload is None else payload.get("ref")
+        if payload is None or not isinstance(ref, str):
+            return True
+        if ref == f"refs/heads/{branch}" and payload.get("after") != pull.head_sha:
+            return True
+    return False
+
+
+def _doubt(connection: Connection, found: Repository, branch: str, pull: Open) -> str | None:
+    """Why no workflow runs on `branch` now, by the pull request's rows and the pushes that arrived after them."""
+    return pull.doubt() or ("head_unknown" if _pushed(connection, found, branch, pull) else None)
+
+
 def _pull(
     connection: Connection, user: UUID, org: UUID, found: Repository, branch: str, *, records: bool, now: datetime
 ) -> Target:
     pull = _only(connection, found, branch, records=records, now=now)
     if not _writes(connection, user, org, found, pull.number):
         raise HubError("forbidden", detail={"reason": "wg_write"})
-    doubt = pull.doubt()
+    doubt = _doubt(connection, found, branch, pull)
     if doubt is not None:
         raise Refused(doubt)
     return Target(found, branch, pull.head_sha, pull.number, pull.base)
@@ -258,7 +310,9 @@ def moved(connection: Connection, aim: Target, *, records: bool, now: datetime) 
         return refusal.reason
     if pull.number != aim.number:
         return "no_open_pull"
-    return "not_the_head" if pull.head_sha != aim.head_sha else pull.doubt()
+    if pull.head_sha != aim.head_sha:
+        return "not_the_head"
+    return _doubt(connection, aim.repository, aim.branch, pull)
 
 
 def check(
