@@ -163,6 +163,35 @@ def test_a_record_that_does_not_open_at_once_leaves_no_failure_behind(store_dsn:
     run(store_dsn, body)
 
 
+@pytest.mark.parametrize("read", ["the_new_one", "still_the_former"])
+def test_a_record_the_hub_names_the_primary_one_is_read_as_such(store_dsn: str, read: str) -> None:
+    """This device caches the former primary record of the organization, the order names its new one. The primary record
+    is read again and opens; when that read still gives the former one, nothing opens - never another record."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        former = hub.add(login("former"), owner=ORG_A, kind=PROGRAM_KIND, primary=True)
+        assert await token_of(env, former) == "former"
+        wanted = hub.add(login("new"), owner=ORG_A, kind=PROGRAM_KIND, primary=True)
+        if read == "still_the_former":
+            env.hub.records[(ORG_A, PROGRAM_KIND)] = hub.served[former].record
+        before = len(gets(env))
+        if read == "the_new_one":
+            assert await token_of(env, wanted) == "new"
+        else:
+            with pytest.raises(CredentialUnavailable) as refused:
+                await token_of(env, wanted)
+            assert refused.value.reason == "invalid"
+        assert gets(env)[before:] == [
+            f"/v1/device/subscriptions/{wanted}",
+            f"/v1/device/credentials/{ORG_A}/{PROGRAM_KIND}",
+        ]
+        [(_owner, _kind, _version, record)] = await env.cache_rows()
+        assert record["header"]["id"] == (wanted if read == "the_new_one" else former)
+        assert await by_id(env) == []
+
+    run(store_dsn, body)
+
+
 @pytest.mark.parametrize("case", ["primary_lost", "further_lost", "further_refused"])
 def test_a_record_that_cannot_be_read_from_the_hub_is_unreadable(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch, case: str
