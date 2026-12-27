@@ -1142,6 +1142,8 @@ Inside a platform session the hub refuses the switch (`mode_needs_instruction`):
 `task.mode` with a quote of the person's instruction switches a mode on.
 Your user's hosted orchestrator is the exception (ADR-1528): it acts for its user and switches a mode on with `task
 mode on` when its user asks for it, recorded as chosen by the user (`tool`).
+An agent inside a platform session never switches `coordinator` off while the task has an open pull request
+(`mode_stays_on`): it works on with the mode; your user, you and the hosted orchestrator still switch it off.
 Modes have no settings yet.
 In a chat program
 the tool `set_task_mode` (`task_id`, `mode`, `on`) does the same as `task mode on|off`.
@@ -1836,12 +1838,11 @@ agent-platform device unassign --wg <wg_id> --device <device_id> # changes the k
 ```
 
 Each device's `hub` part carries the hub's figures of its capacity, the same the web shows: `capacity_low` with
-`capacity_reasons` (`memory`, `promised`, `queued`, or `slots` for an older runner judged by its VM slots),
-`memory_use` (used of the RAM above the reserve, its share, `short` - the really free memory or the slots short -, and `low_below_mib`, the free RAM under which it is short), `load`
+`capacity_reasons` (`memory`, `promised`, `queued`, or `unreported` for a device that reports no free memory),
+`memory_use` (used of the RAM above the reserve, its share, `short` - the really free memory is short -, and `low_below_mib`, the free RAM under which it is short) and `load`
 (the device's load score: `score_pct`, the larger of `cpu_pct` and `memory_pct` - the CPU use and the RAM use of the
 whole device in percent -, `measured_at` and `fresh`; null for a device that never reported a measurement; a score
-that is not `fresh` is older than 30 seconds, and the hub places no new session on such a device) and
-`session_limit` (sessions per VM of an older runner, null without a limit).
+that is not `fresh` is older than 30 seconds, and the hub places no new session on such a device).
 Read them; do not work them out from
 `capacity`.
 A new session goes to the eligible device with the fewest active and reserved work units, counted across every
@@ -1898,6 +1899,7 @@ agent-platform github webhook list                        # every GitHub webhook
 agent-platform github webhook retire --id <hook_id>       # end a GitHub webhook at once (operators)
 agent-platform github capacity --hours 24                 # GitHub use per credential and hour against its limit, the margin (admins)
 agent-platform github capacity --identity installation:31 # one credential by endpoint, caller, task and cache savings per hour (admins)
+agent-platform github quota --range 24h                  # the share of the hourly GitHub quota left over time, per App and account (admins)
 ```
 
 **GitHub with an existing token.**

@@ -1,5 +1,5 @@
-// The names of the organizations an active admin chooses among on the subscription pages (the KAS login, the
-// organization's subscriptions, the target of a move): read once for all of them, so a search reaches every one.
+// The names of the organizations a choice offers (the subscription pages, the KAS login, the header's switcher, the
+// settings' organization): read once for all of them, so a search reaches every one.
 import { useEffect, useMemo } from 'react';
 import { orgEntry } from '../../core/store/slices/orgs';
 import { adminOrgIds } from '../../core/subscriptions/orgs';
@@ -19,16 +19,16 @@ export function useAdminOrgs(): readonly string[] {
 }
 
 /** Each of `orgs` with its name as the store's directories hold it (`selectDirectory`, '' while it is not known), in
- *  their order, as a stable value - for every one of them, not only the rows shown: the profiles of all of them are
- *  pulled once, as the task dashboard names all organizations (`useDirectories`), so a search reaches every one. */
+ *  their order, as a stable value - for every one of them, not only the rows shown: the profiles of each are pulled once
+ *  when its log is verified, so a search reaches every one. */
 export function useOrgNames(orgs: readonly string[]): readonly (readonly [string, string])[] {
   const { app } = useAppEnv();
-  const key = orgs.join(',');
+  const ready = useStore((state) => orgs.filter((org) => orgEntry(state.orgs, org).log !== null).join(','), app.store);
   useEffect(() => {
-    for (const org of key === '' ? [] : key.split(',')) {
+    for (const org of ready === '' ? [] : ready.split(',')) {
       pullOnce(app.tasks, org, org, { kinds: PROFILE_KINDS }).catch(() => 0);
     }
-  }, [app, key]);
+  }, [app, ready]);
   const joined = useStore(
     (state) => JSON.stringify(orgs.map((org) => [org, selectDirectory(org)(state).orgName ?? ''])),
     app.store,

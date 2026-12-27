@@ -164,6 +164,7 @@ Hits that reach no GitHub host and have no row:
 - `images/provision/install.sh`, its other `fetch` calls: the Node download site, the Node and Python package registries, a model file host and a cloud storage host.
 - `curl` in `images/workvm/*.sh` probes and in `deploy/monitoring/test-stack/provision.sh`: connection checks against a public trace address and the local stack.
 - `curl` in the two `agent-core` workflows: the identity token of the run and an endpoint of the operator, not GitHub's API.
+- `scripts/release/runner_update.py`, `install_python` through `_fetch`: the pinned Python build of the update service from its publisher's server `releases.astral.sh`; the word `github` in its address is a directory there.
 - `scripts/macos-package/lock.json` also names a Python build and a VM tool on `github.com`; no script of this part downloads them, `src/agent_runner/install/build.py` reads the file and belongs to the runner part.
 - `ghcr.io` and `codeload`: no hit outside tests.
 

@@ -140,6 +140,11 @@ def _id(name: str, value: str | None) -> UUID | None:
         raise _invalid(name) from None
 
 
+def _repo(value: str | None) -> str | None:
+    """The query `repo`: an `owner/name` in any case, or an alias."""
+    return None if value is None else cast(str, _match("repo", value, REPO_RE, ALIAS_RE)).lower()
+
+
 def _limit(value: str | None, maximum: int) -> int | None:
     """`limit` of the query, the rows of the answer from 1 to `maximum`, else `400 request_invalid` at `/limit`; None
     without it: the read's own page."""
@@ -220,14 +225,30 @@ def _audit(connection: Any, *, user: UUID, action: str, org: UUID, row: ignores.
 
 
 @router.get("/v1/orgs/{org}/pulls/summary", auth="browser", right="org:member", read_resource="org.pulls_summary")
-async def get_summary(context: Context, principal: CurrentPrincipal, org: str) -> dict[str, Any]:
+async def get_summary(
+    context: Context,
+    principal: CurrentPrincipal,
+    org: str,
+    *,
+    show: str | None = None,
+    repo: str | None = None,
+    sort: str | None = None,
+    limit: str | None = None,
+) -> dict[str, Any]:
+    """The query parameters pick the repositories (`read.Choice`, contracts/changes/LISTS-REPOSITORIES.md)."""
+    choice = read.Choice(
+        show=_choice("show", show, read.SHOWS),
+        repo=_repo(repo),
+        sort=_choice("sort", sort, read.SORTS),
+        limit=_limit(limit, read.ROWS_MAX),
+    )
     decides = context.config.features.enabled(features.RECORDS_DECIDE)
     return await _read(
         context,
         principal,
         org,
         "summary",
-        lambda connection, org_id, user: read.summary(connection, org_id, user, records=decides),
+        lambda connection, org_id, user: read.summary(connection, org_id, user, records=decides, choice=choice),
     )
 
 
@@ -248,9 +269,11 @@ async def get_pulls(
     ignored: str | None = None,
     counted_as: str | None = None,
     after: str | None = None,
+    limit: str | None = None,
+    total: str | None = None,
 ) -> dict[str, Any]:
     found = read.Filter(
-        repo=None if repo is None else cast(str, _match("repo", repo, REPO_RE, ALIAS_RE)).lower(),
+        repo=_repo(repo),
         state=_choice("state", state, STATES) or "open",
         pull_class=_choice("class", pull_class, read.CLASSES),
         mergeable=_choice("mergeable", mergeable, MERGEABLE),
@@ -266,13 +289,19 @@ async def get_pulls(
     # word for these would only contradict it
     if counted_as is not None and (repo is None or any(value is not None for value in (state, release, ignored))):
         raise _invalid("counted_as")
+    rows, counted = _limit(limit, read.ROWS_MAX), _choice("total", total, ("true",)) is not None
+    if counted and rows is None:
+        raise _invalid("total")  # a count goes only with a short page (`read.ROWS_MAX`)
     decides = context.config.features.enabled(features.RECORDS_DECIDE)
     return await _read(
         context,
         principal,
         org,
         "pulls",
-        lambda connection, org_id, user: read.pulls(connection, org_id, user, found, records=decides),
+        lambda connection, org_id, user: read.pulls(
+            connection, org_id, user, found, records=decides, limit=rows or read.PULLS_MAX, total=counted
+        ),
+        one_state=counted,  # the page and its total from one snapshot
     )
 
 
@@ -579,9 +608,11 @@ async def get_github_entries(
         list=_choice("list", list_name, lists.LISTS),
         repo=None if repo is None else cast(str, _match("repo", repo, NAME_RE)).lower(),
         branch=_choice("branch", branch, lists.BRANCHES) or "develop",
-        state=_choice("state", state, owner_page.FILTERS),
+        state=_choice("state", state, (*owner_page.FILTERS, owner_page.SKIPPED)),
         after=int(_match("after", after, POSITION_RE) or 0),
     )
+    if wanted.state == owner_page.SKIPPED and (wanted.list == lists.TIMES or wanted.branch != "develop"):
+        raise _invalid("state")
     found, now = _owner(owner), context.clock()
     decides = context.config.features.enabled(features.RECORDS_DECIDE)
     return await _read(

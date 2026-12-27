@@ -66,6 +66,7 @@ from agent_hub.config import GITHUB_APP_ID, GITHUB_APP_INSTALLATION_ID, GITHUB_A
 from agent_hub.github_access import NOT_FOUND, _minted, repo_of_path, repo_of_variables
 from agent_hub.github_budgets import hub_meter
 from agent_hub.http import timing
+from agent_hub.pulls import etag_figures
 
 API_URL = "https://api.github.com"
 API_VERSION = "2022-11-28"
@@ -555,9 +556,12 @@ class KeptAnswers(Mapping[EtagKey, tuple[str, Any, str]]):
     """The ETag cache of one client (`GitHubApp.rest`, `agent_hub.dfx_app.reader_app.ReaderApp.rest`): the ETag, JSON
     and `Link` header of each REST address kept, the least recently used first, bounded by the number of addresses and
     by the bytes of their answers (`keep`, its only way in); `bytes` is the sum the bound counts. Every cache of the
-    process is listed for the line `hub.memory` (`kept_totals`)."""
+    process is listed for the line `hub.memory` (`kept_totals`). The cache of a client also counts what its limits drop
+    and which reads that costs under the name `client` (`agent_hub.pulls.etag_figures`); None counts nothing."""
 
-    def __init__(self) -> None:
+    def __init__(self, client: str | None = None) -> None:
+        self.client = client
+        self._dropped = etag_figures.Dropped()
         self._entries: OrderedDict[EtagKey, tuple[str, Any, str]] = OrderedDict()
         self._sizes: dict[EtagKey, int] = {}
         self.bytes = 0
@@ -587,12 +591,32 @@ class KeptAnswers(Mapping[EtagKey, tuple[str, Any, str]]):
         `ETAGS_MAX_ANSWER_BYTES` is not kept, and replaces nothing but the older answer of its own address."""
         self._forget(key)
         if size > ETAGS_MAX_ANSWER_BYTES:
+            self._count_drop(key, etag_figures.ANSWER)
             return
+        self._dropped.discard(key)
         self._entries[key] = value
         self._sizes[key] = size
         self.bytes += size
         while self._entries and (len(self._entries) > max_count or self.bytes > max_bytes):
-            self._forget(next(iter(self._entries)))
+            reason = etag_figures.COUNT if len(self._entries) > max_count else etag_figures.BYTES
+            oldest = next(iter(self._entries))
+            self._forget(oldest)
+            self._count_drop(oldest, reason)
+
+    def _count_drop(self, key: EtagKey, reason: str) -> None:
+        if self.client is not None:
+            self._dropped.add(key, reason)
+            etag_figures.COUNTS[self.client].drop(reason)
+
+    def dropped(self, key: EtagKey) -> str | None:
+        """Why a limit dropped the answer of `key`, None while it is kept or was never dropped."""
+        return self._dropped.reason(key)
+
+    def missed(self, reason: str | None) -> None:
+        """Count an answered request that carried no ETag because of a drop for `reason` (`dropped`, asked before the
+        request, since a read beside it may keep the address meanwhile); nothing for None."""
+        if self.client is not None and reason is not None:
+            etag_figures.COUNTS[self.client].miss(reason)
 
     def _forget(self, key: EtagKey) -> None:
         if self._entries.pop(key, None) is not None:
@@ -615,6 +639,29 @@ def kept_totals() -> tuple[int, int]:
     with _KEPT_LOCK:
         caches = list(_KEPT.values())
     return sum(len(cache) for cache in caches), sum(cache.bytes for cache in caches)
+
+
+def kept_by_client() -> dict[str, tuple[int, int]]:
+    """The addresses and bytes the ETag caches of each named client keep now (`etag_figures.lines`), read like
+    `kept_totals`."""
+    with _KEPT_LOCK:
+        caches = list(_KEPT.values())
+    found: dict[str, tuple[int, int]] = {}
+    for cache in caches:
+        if cache.client is not None:
+            answers, held = found.get(cache.client, (0, 0))
+            found[cache.client] = (answers + len(cache), held + cache.bytes)
+    return found
+
+
+def named[AppT](app: AppT, client: str) -> AppT:
+    """`app` with its ETag cache counted under `client` (`etag_figures.CLIENTS`), said by the job that makes the client;
+    None and a stand-in without a cache pass as they are."""
+    if client not in etag_figures.CLIENTS:
+        raise ValueError(f"unknown client {client!r}")
+    if isinstance(app, GitHubApp):
+        app.etags.client = client
+    return app
 
 
 class GitHubApp:
@@ -654,7 +701,7 @@ class GitHubApp:
         self.meter_identity = hub_meter.identity_of(app.installation_id)
         """The installation as the hub's meter names it (`agent_hub.github_budgets.hub_meter`, ADR-1914 section 2a):
         every answer and every hold of this client is measured there, in the lane `read`."""
-        self.etags = KeptAnswers()
+        self.etags = KeptAnswers(etag_figures.OTHER)
         """The ETag, JSON and `Link` header of the REST addresses read (`rest`), the least recently used first."""
 
     def __repr__(self) -> str:
@@ -883,6 +930,7 @@ class GitHubApp:
         self._admitted()
         key = (path, tuple(sorted((name, str(value)) for name, value in (params or {}).items())))
         kept = self.etags.get(key) if keep else None
+        dropped = self.etags.dropped(key) if keep else None
         status, headers, body = await self._send(
             path,
             f"Bearer {token}",
@@ -893,6 +941,7 @@ class GitHubApp:
             identity=getattr(self, "meter_identity", None),
         )
         self._observe(headers, status=status)
+        self.etags.missed(dropped)
         if status == 304 and kept is not None:
             self.etags.move_to_end(key)
             return RestAnswer(kept[1], kept[2], cached=True)

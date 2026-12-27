@@ -51,8 +51,8 @@ def test_a_vm_manager_runs_its_vms_without_vm_size(harness: Harness, tmp_path: P
         return report, held
 
     report, held = harness.run(body)
-    # the heartbeat goes on: no slots in a size of the device's own and no pool cores while the hub names no size
-    assert (report["vm_slots_total"], report["vm_slots_free"]) == (0, 0)
+    # the heartbeat goes on, without pool cores while the hub names no size
+    assert report["pool_ready"] == 0
     assert "vm_pool_cpus" not in report
     # the pool fills nothing and gives nothing back
     assert held == (0, True, 0, 0)

@@ -130,13 +130,16 @@ _DISK_RESTORED = (
 `capacity.move`), for the due poll after them."""
 _SEVERAL = (
     "UPDATE hub.device SET features = array_remove(features, 'capacity.move'), capacity = capacity ||"
-    " jsonb_build_object('disk_container_free_mib', 10485760, 'disk_container_growth_mib', 0) WHERE id = %(caller)s"
+    " jsonb_build_object('disk_container_free_mib', 10485760, 'disk_container_growth_mib', 0,"
+    " 'memory_free_mib', 4000000) WHERE id = %(caller)s"
 )
 """ML-15: the caller reports its measured disk (10 TiB free, nothing growing) beside its free RAM, so it may hold
-several grants (`starts.several`), and takes part in no move: every start of the path stays on it."""
+several grants (`starts.several`), and takes part in no move: every start of the path stays on it. Its RAM holds the
+session VMs its main sessions, placed a moment ago without a VM, wait for (ADR-3028)."""
 _ONE_AT_A_TIME = (
     "UPDATE hub.device SET features = array_append(array_remove(features, 'capacity.move'), 'capacity.move'),"
-    " capacity = capacity - 'disk_container_free_mib' - 'disk_container_growth_mib' WHERE id = %(caller)s"
+    " capacity = (capacity - 'disk_container_free_mib' - 'disk_container_growth_mib')"
+    " || jsonb_build_object('memory_free_mib', 1000000) WHERE id = %(caller)s"
 )
 """The caller as before `_SEVERAL`, for the due poll after it."""
 _ROLLOUT = (
@@ -169,8 +172,6 @@ keep no target and nothing would be weighed."""
 ROOMY = {
     "vm_memory_budget_mib": 1_048_576,
     "vm_memory_used_mib": 8192,
-    "vm_slots_total": 128,
-    "vm_slots_free": 127,
     "pool_ready": 2,
     "memory_free_mib": 1_000_000,
 }
@@ -592,7 +593,7 @@ def _reservations(hub: Any) -> None:
     assert "Seq Scan on vm" not in plan, plan
     assert "vm_device_counted" in plan, plan  # the live VMs created or taken since the measurement, by their index
     assert "vm_device_stopped" in plan, plan  # the restarts by the device's stopped VMs
-    assert "session_device_awaited" in plan, plan  # the sessions placed lately without a VM, by their index
+    assert "session_vm_awaited" in plan, plan  # the sessions placed lately without a VM, by their index
     assert "JIT" not in plan, plan  # no compilation in the request path (ADR-1191)
     assert cost < jit_above, plan  # nor on a server built with it, where the test's server is not
     assert "Seq Scan on work_start" not in plan, plan

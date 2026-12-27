@@ -17,7 +17,8 @@ on by itself. Catalogue v1 has no settings, so there is no `--mode-setting` yet.
 
 The hub's refusals become clear next steps (`refusal`): `mode_needs_instruction` (an agent inside a platform session
 switches a mode on only with the operation `task.mode` and a quote of the instruction), `mode_needs` (with `missing`,
-the modes the refusal's `detail.modes` names as off) and, for `task mode`, `not_found` with the reason `mode_or_task`.
+the modes the refusal's `detail.modes` names as off), `mode_stays_on` (such an agent switches the coordinator off while
+the task has an open pull request) and, for `task mode`, `not_found` with the reason `mode_or_task`.
 """
 
 from __future__ import annotations
@@ -35,7 +36,7 @@ from agent_platform.hub import segment
 
 NAME_RE = re.compile(r"[a-z][a-z0-9_]{0,31}")
 MAX_MODES = 64
-MODE_REFUSALS = ("mode_needs_instruction", "mode_needs")
+MODE_REFUSALS = ("mode_needs_instruction", "mode_needs", "mode_stays_on")
 
 
 def mode_name(text: str) -> str:

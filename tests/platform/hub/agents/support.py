@@ -23,6 +23,7 @@ from agent_hub.crypto.encoding import b64u_encode
 from agent_hub.crypto.keys import Identity
 from agent_hub.features import Switches
 from tests.platform.hub.conftest import HubHarness, SignedClient, SigningKey, uuid7
+from tests.platform.hub.seeding import storing
 
 STEP_CONFIRMATION_OFF = pytest.mark.parametrize(
     "switches",
@@ -74,7 +75,7 @@ def new_agent(hub: HubHarness) -> TestAgent:
 
 
 def ensure_user(hub: HubHarness, user_id: uuid.UUID) -> None:
-    with hub.pool.connection() as connection:
+    with storing(hub.pool) as connection:
         connection.execute(
             "INSERT INTO hub.principal (id, kind, created_at) VALUES (%s, 'user', %s) ON CONFLICT DO NOTHING",
             (user_id, hub.clock()),
@@ -98,7 +99,7 @@ def stored_agent(
     agent.user_id = user
     claim_hash = agent_format.claim_hash(claim or secrets.token_bytes(32))
     sealed = secrets.token_bytes(140) if state in ("confirmed", "active") else None
-    with hub.pool.connection() as connection:
+    with storing(hub.pool) as connection:
         connection.execute(
             "INSERT INTO hub.agent (id, user_id, kem_pub, sig_pub, state, bundle_ct, label_ct, claim_hash, created_at,"
             " expires_at, confirmed_at, claimed_at, revoked_at)"
@@ -200,7 +201,7 @@ def user_with_identity(hub: HubHarness) -> tuple[uuid.UUID, Identity]:
     """A user with a passkey session and a registered identity."""
     user, identity = uuid7(hub.clock()), Identity.generate()
     hub.keys.session(user)
-    with hub.pool.connection() as connection:
+    with storing(hub.pool) as connection:
         connection.execute(
             "INSERT INTO hub.user_identity (user_id, kem_pub, sig_pub, recovery_id, created_at)"
             " VALUES (%s, %s, %s, %s, %s)",
@@ -214,7 +215,7 @@ def gesture_client(
 ) -> SignedClient:
     """A browser session of `user_id` created `age` seconds ago by a login ceremony tagged with `pairing_id`."""
     key = hub.keys.session(user_id)
-    with hub.pool.connection() as connection:
+    with storing(hub.pool) as connection:
         connection.execute(
             "UPDATE hub.browser_session SET pairing_id = %s, created_at = %s WHERE key_id = %s",
             (pairing_id, hub.clock() - timedelta(seconds=age), key.key_id),
