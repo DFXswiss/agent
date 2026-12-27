@@ -444,7 +444,7 @@ def test_a_task_named_after_a_long_overrun_keeps_only_a_near_time_for_a_newer_ru
 ) -> None:
     """The long line of the overrun stays beside the one with the task, whose reason is the later one. A task takes over
     no time further ahead than one it may set itself: that would ignore any later failure for up to 30 days."""
-    assert entries.TASK_AHEAD == timedelta(days=results.IGNORE_DAYS)
+    assert timedelta(days=results.IGNORE_DAYS) == entries.TASK_AHEAD
     until = f"{at(12) + timedelta(days=days):%Y-%m-%dT%H:%M:%SZ}"
     made = Tests(tmp_path)
     made.renew("a", 10, bad=True)
