@@ -79,3 +79,28 @@ The hub pull request that brings a part writes it into `spec/03-api.md` and `con
 - `roles` holds one to three of `owner` (created the task: `owner_id`), `person` (`assignee_id`) and `starter` (`triggered_by` of at least one session of the task).
 - Order: the owner, then the person, then the starters by `user_id`.
 - The web answers this today from the sessions it holds, at most 100 of a task, so it misses starters of a larger task.
+
+## 7. One milestone
+
+- Route: `GET /v1/orgs/{org}/milestones/{milestone}?limit` (exists; `limit` is new, 1 to 50)
+- Right of all four routes: the right of today's route; every row and every number is of what this reader may see.
+- Without `limit` the answer stays as it is today, for the agent tool.
+- With `limit`: `prs`, `tasks` and `items` hold at most that many rows each, the first of today's orders.
+  Pull requests not merged come first (closed, missing, open), then merged, each by `added_at`, then ID.
+  Tasks are by `added_at`, then ID; items by `position`, then ID.
+- With `limit`: `missing.prs` and `missing.items` hold at most that many IDs each, the first of today's orders.
+- New with `limit`: `missing_items`, the item rows of `missing.items` in the same order.
+  A missing pull request needs no row of its own: the not merged ones come first, so it is among `prs`.
+- New with `limit`: `total: {prs, tasks, items, missing_prs, missing_items}`, the numbers of all of these rows, before the cut.
+- With `limit`: `item_texts` holds the texts of `items` and of `missing_items`, no others.
+- `milestone` with its `figures`, `hidden` and `profiles` stay as they are.
+- New route: `GET /v1/orgs/{org}/milestones/{milestone}/prs?missing&limit&cursor`
+- Answer: `{prs: [row], next_cursor, total}`, the rows and the order of `prs` above.
+- New route: `GET /v1/orgs/{org}/milestones/{milestone}/tasks?limit&cursor`
+- Answer: `{tasks: [row], next_cursor, total}`
+- New route: `GET /v1/orgs/{org}/milestones/{milestone}/items?missing&limit&cursor`
+- Answer: `{items: [row], next_cursor, total, item_texts}`, the texts of the items of this page.
+- `missing=true` keeps only the pull requests not merged, or the items not done; `total` counts only these.
+- `limit` is 1 to 50 and 50 by default; `cursor` is the opaque `next_cursor` of the page before, as in the list of the milestones, and null ends the list.
+- A pull request can change its place between two pages (it is merged); the web drops a row it already holds.
+- The web reads every page of `prs` once when a person adds a pull request: only the browser can compare repository and number, which are sealed.

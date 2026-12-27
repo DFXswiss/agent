@@ -493,7 +493,8 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Screen: the organization's list of repositories of the open pull request overview, one `owner/name` per line (ADR-1516 section 1)
   - Right: org:member (edit: admin)
 - Route: `/o/:org/milestones`, `…/all`, `…/new`, `…/:milestone`, `…/:milestone/edit`, `…/:milestone/prs`, `…/:milestone/tasks`, `…/:milestone/items`
-  - Screen: milestones: the overview, the full list, the form, one milestone and the full lists of its three sections (ADR-1049 §9; hidden while the feature `milestones` is off)
+  - Screen: milestones: the overview, the full list, the form, one milestone and the full lists of its three sections (ADR-1049 §9; hidden while the feature `milestones` is off).
+    The page of one milestone reads and shows at most ten rows of each section and of "What is missing", with the hub's numbers on the ways to the lists; `?missing=1` on `…/prs` and `…/items` lists only what is missing.
   - Right: org:member (a workgroup milestone: wg:read)
 - Route: `/platform/invites`
   - Screen: platform invitations (§7.4)

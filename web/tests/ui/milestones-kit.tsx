@@ -6,6 +6,7 @@ import type { PlatformConfig } from '../../src/core/config/check';
 import { setConfig } from '../../src/core/store/slices/config';
 import { routes } from '../../src/ui/screens/milestones/routes';
 import older from '../../../contracts/fixtures/api/config.response/valid/basic.json';
+import type { showAnswer } from '../core/milestones/fixtures';
 import { taskWorld, type TaskWorld, type WorldOptions } from '../core/tasks/world';
 import { mount } from './chat-world';
 
@@ -54,3 +55,27 @@ export async function retryLoadError(testId: string, code: string): Promise<void
 
 export const listPath = (t: TaskWorld) => `/v1/orgs/${t.org}/milestones`;
 export const onePath = (t: TaskWorld, id: string) => `${listPath(t)}/${id}`;
+
+/** An answer of `showAnswer`, also with other rows, texts or profiles. */
+export type ShowAnswer = Pick<Awaited<ReturnType<typeof showAnswer>>, 'milestone'> & {
+  readonly prs: readonly { readonly state: string }[];
+  readonly tasks: readonly unknown[];
+  readonly items: readonly { readonly done: boolean }[];
+  readonly item_texts?: unknown;
+};
+
+/** The hub serves the milestone `id` with `answer`, and the whole lists of its pull requests, tasks and items. */
+export function serve(t: TaskWorld, id: string, answer: ShowAnswer) {
+  t.client.on(`GET ${onePath(t, id)}`, () => answer);
+  const { prs, tasks, items, item_texts } = answer;
+  const missing = (target: string) => target.includes('missing=true');
+  t.client.on(`GET ${onePath(t, id)}/prs`, (_body, target) => {
+    const rows = missing(target) ? prs.filter((row) => row.state !== 'merged') : prs;
+    return { prs: rows, next_cursor: null, total: rows.length };
+  });
+  t.client.on(`GET ${onePath(t, id)}/tasks`, () => ({ tasks, next_cursor: null, total: tasks.length }));
+  t.client.on(`GET ${onePath(t, id)}/items`, (_body, target) => {
+    const rows = missing(target) ? items.filter((row) => !row.done) : items;
+    return { items: rows, next_cursor: null, total: rows.length, item_texts };
+  });
+}
