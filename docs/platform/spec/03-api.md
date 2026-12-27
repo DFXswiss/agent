@@ -4296,6 +4296,7 @@ it and the charges whose `at` lies in it.
 The whole UTC days of the span come from sums the hub keeps of these rows ([ADR-1010](../adr/1010-cost-monitoring.md) section 4a); the figures are the same.
 Both limits (92 days, hour buckets up to 7 days) measure the span as asked,
 before the widening; `to` before `from` is `400` (`/to`).
+The `from` and `to` of an answer are accepted when they are asked again, also when the widening made that span up to an hour longer than the limit.
 A `day` bucket holds the hours whose start lies in that
 calendar day of `tz` (a zone with a half-hour offset shifts its days by that half hour).
 `series.buckets` names every

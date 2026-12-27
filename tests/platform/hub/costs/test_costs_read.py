@@ -29,8 +29,8 @@ from tests.platform.hub.orgs.support import new_id
 
 WEEK_AND_A_MILLISECOND = {
     "period": "range",
-    "from": "2026-11-01T00:00:00.000Z",
-    "to": "2026-11-08T00:00:00.001Z",
+    "from": "2026-11-01T00:30:00.000Z",
+    "to": "2026-11-08T00:30:00.001Z",
     "bucket": "hour",
 }
 TOKENS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens")

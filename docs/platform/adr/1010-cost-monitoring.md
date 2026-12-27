@@ -294,6 +294,7 @@ An organization whose costs are read while it is `building` goes first: the hub'
 
 **A deviation and its repair.**
 Once a day the job compares every day's sums of an organization with its hour rows, one day per transaction.
+It takes every day with an hour row or with a row in any of the kept tables, so a wrong row that stands in one of them alone is found as well.
 A difference is written to the hub's log (`costs.day_drift` with the day and the number of rows), counted in `hub.cost_day_org.drifts` with its time in `drift_at`, and repaired by summing that day again.
 To build an organization's sums anew by hand, set its row to `building` with `cursor_day` null ([runbook](../runbooks/export-restore.md) section 4); its requests read the hour rows until the job is through.
 A restore writes no difference, because it may write the hour rows before the market prices: it marks the organization `building` as the migration does, and no export carries the kept tables.
@@ -310,7 +311,8 @@ Without an assignee on any task, and with the opener kept (section 3), these req
 
 With sessions of eight hours (6,900 tasks) the overview with every person and task takes 33 ms instead of 172.
 Of 5,040 requests four took longer than 100 ms, the slowest 134 ms, and so did three of 5,040 runs of a statement of 47 ms that reads no table, measured in turn with them (slowest 107 ms).
-The outliers are the machine's: another process had the only core, or the same work needed up to four times its processor time; no lock, checkpoint, garbage collection or changed plan was behind one of them ([F-PR2839](../hub-call-inventory/F-PR2839.md)).
+The cause of these single slow requests is not proven, and they are not repaired ([V-PR2839](../hub-call-inventory/V-PR2839.md)).
+What was seen beside the four points to the machine: three waited 42 to 78 ms for the only core, and the fourth needed 1.6 times its usual processor time ([F-PR2839](../hub-call-inventory/F-PR2839.md)).
 A `usage` item writes 0.10 instead of 0.055 ms (median, one hour row), a `runtime` item with its four rows 0.18 instead of 0.12 ms.
 
 ### 5. The answers
@@ -325,6 +327,7 @@ READ`); the clients compute nothing (CONTRIBUTING "The frontend shows what the d
 - **The span** is half open, `[from, to)`, with `from` widened down to its UTC hour: the hour rows whose hour starts in
   it and the charges whose `at` lies in it.
   At most 92 days; hour buckets for at most 7 days; both measured as asked.
+  The span an answer names is accepted when it is asked again, although the widening may have made it up to an hour longer than the limit: it is the same span, so it sums nothing more.
   The buckets are the hours, or the calendar days of the caller's `tz` (a day holds the hours whose start lies in it).
   `today` is exactly the caller's day: where its midnight lies inside a UTC hour (a half-hour zone) that hour belongs
   to the day before, so the span starts with the next whole hour (and is empty until then) - one day bucket, today's.

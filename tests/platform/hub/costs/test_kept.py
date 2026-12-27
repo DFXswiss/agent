@@ -370,6 +370,37 @@ def test_a_wrong_sum_is_found_logged_counted_and_repaired(
     _compared(ai, monkeypatch, people, _spans(ai)[:1])
 
 
+@pytest.mark.parametrize("state", [kept.READY, kept.BUILDING])
+def test_a_wrong_row_alone_on_its_day_is_found_in_every_kept_table(
+    ai: Value, admin: Admin, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, state: str
+) -> None:
+    """A day without an hour row on which one kept table alone holds a row, one such day per table: the check and the
+    backfill take each of these days, and the answers are those of the hour rows again."""
+    session = ai.costs.session()[1]
+    hour = ai.hour() - 2 * DAY
+    ai.tokens(session, hour, 10, 7, "m")
+    _run(ai)
+    days = [hour.date() - (place + 1) * DAY for place in range(len(SUMS))]
+    for day, table in zip(days, SUMS, strict=True):
+        added = admin.execute(
+            f"INSERT INTO hub.{table} SELECT (jsonb_populate_record(k, jsonb_build_object('day', %s::date))).*"
+            f" FROM hub.{table} k",
+            (day,),
+        ).rowcount
+        assert added == 1, table
+    admin.execute("UPDATE hub.cost_day_org SET state = %s, checked_at = NULL, cursor_day = NULL", (state,))
+    with caplog.at_level(logging.WARNING, logger=kept.LOG.name):
+        _run(ai)
+    found = [record.getMessage() for record in caplog.records if record.name == kept.LOG.name]
+    logged = [f"costs.day_drift day={day} rows=1" for day in sorted(days)] if state == kept.READY else []
+    assert found == logged
+    assert _state(admin, ai.org) == ("ready", None, len(logged))
+    _compared(ai, monkeypatch, [ai.scene.writer.id], _spans(ai)[:1])
+    admin.execute("UPDATE hub.cost_day_org SET checked_at = NULL")
+    _run(ai)
+    assert _state(admin, ai.org) == ("ready", None, len(logged))
+
+
 def test_what_a_read_takes_from_the_sums(ai: Value, admin: Admin) -> None:
     """An organization without a row had no hour row when the triggers came: its sums are complete. Hour buckets, a span
     without a whole UTC day and an organization that is `building` read the hour rows."""

@@ -163,6 +163,44 @@ def test_the_pages_of_a_person_are_the_whole_lists_in_every_order(spent: Costs) 
             assert _walk(ask, part, part, **{name: sort}) == whole, (part, sort)
 
 
+@pytest.mark.parametrize(("days", "bucket"), [(92, "day"), (7, "hour")])
+def test_the_pages_of_the_longest_span_go_on_with_the_span_the_first_one_named(
+    spent: Costs, days: int, bucket: str
+) -> None:
+    """A span of exactly the limit that starts at half past: the first page names it from the full hour on, half an hour
+    longer than the limit, and every further page asks for that span (03-api.md section 4.11b)."""
+    ai = Value(spent)
+    end = ai.hour() + H + H / 2
+    asked = {"period": "range", "bucket": bucket, "to": format_time(end)}
+    asked["from"] = format_time(end - timedelta(days=days))
+    named = {**asked, "from": format_time(end - H / 2 - timedelta(days=days))}
+    person = partial(spent.person, spent.scene.writer.id)
+    lists: list[tuple[Callable[..., dict[str, Any]], str, str]] = [
+        (spent.overview, pages.PEOPLE, "by_person"),
+        (spent.overview, pages.TASKS, "top_tasks"),
+        (spent.overview, pages.MODELS, "models"),
+        (person, pages.TASKS, "tasks"),
+        (person, pages.MODELS, "models"),
+        (ai.read, pages.PEOPLE, "people"),
+        (ai.read, pages.TASKS, "tasks"),
+        (ai.read, pages.MODELS, "models"),
+    ]
+    for read_list, part, field in lists:
+        span = dict(asked)
+
+        def ask(
+            read_list: Callable[..., dict[str, Any]] = read_list, span: dict[str, str] = span, **params: str
+        ) -> dict[str, Any]:
+            body = read_list(**span, **params)
+            span.update({"from": body["from"], "to": body["to"]})
+            return body
+
+        whole = read_list(**asked)[field]
+        assert len(whole) > 2, field
+        assert _walk(ask, part, field) == whole, field
+        assert span == named
+
+
 @pytest.fixture
 def valued(ai: Value) -> tuple[Value, dict[str, str]]:
     """Five tasks of five people with tokens of five models, ties on every value, and four subscriptions, of which two

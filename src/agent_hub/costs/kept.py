@@ -501,11 +501,15 @@ _CLEAR = tuple(
     " WHERE org_id = %(org)s AND day = %(day)s"
     for table, (_key, columns, _where) in _SUMS.items()
 )
+_NEXT_KEPT = ", ".join(
+    f"(SELECT min(k.day) FROM hub.{table} k WHERE k.org_id = %(org)s AND k.day >= %(day)s)" for table in _SUMS
+)
 _NEXT_DAY = (
     "SELECT least((SELECT min(c.hour) FROM hub.cost_hour c WHERE c.org_id = %(org)s AND c.hour >= %(from)s),"
-    " (SELECT min(k.day) FROM hub.cost_day k WHERE k.org_id = %(org)s AND k.day >= %(day)s)::timestamp"
-    " AT TIME ZONE 'UTC')"
+    f" least({_NEXT_KEPT})::timestamp AT TIME ZONE 'UTC')"
 )
+"""The next day with an hour row or a row of any kept table: a wrong row that stands in one of them alone is found too.
+One probe of an index that starts with the organization and the time per table, however many rows they hold."""
 _TAKE = (
     "SELECT org_id, state, cursor_day FROM hub.cost_day_org"
     " WHERE state = 'building' OR cursor_day IS NOT NULL OR checked_at IS NULL OR checked_at < %s"
@@ -530,7 +534,8 @@ def fold(connection: Connection) -> int:
 
 
 def _day_from(connection: Connection, org: UUID, start: datetime) -> date | None:
-    """The first UTC day from `start` on with an hour row or a kept sum of the organization, None without one."""
+    """The first UTC day from `start` on with an hour row or a row of any kept table of the organization, None without
+    one."""
     found = connection.execute(_NEXT_DAY, {"org": org, "from": start, "day": start.date()}).fetchone()
     return None if found is None or found[0] is None else found[0].astimezone(UTC).date()
 
