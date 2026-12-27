@@ -9,8 +9,10 @@ the scripts of the lists resolve such a conflict (`resolved` in `scripts/last_te
 `scripts/response_times.py`; `tests/platform/runner/github/test_merge_lists.py` holds both to the same result):
 
 - a row only one side has stays, and a row that one side removed and the other left as it was is gone;
-- of a test on both sides the newer run stays; a failed run of the same start goes before one that did not fail, and a
-  time in the future, from a wrong clock, never hides a real one;
+- of a test only one side changed, that side stays, also when it set the row back to an older run;
+- of a test both sides changed the newer run stays, and a failed run of the same start goes before one that did not
+  fail;
+- a run with a time in the future, from a wrong clock, gives way to a real one of the other side unless it failed;
 - of an endpoint the measurement of the side that measured it stays. When both sides did, the merge does not decide it:
   a value measured in production goes before a newer one of a test, and no row says where it was measured;
 - `ignored_until` follows the row: a good result that replaces another one brings its own, else the side that changed
@@ -85,12 +87,22 @@ def _test_valid(row: Row) -> bool:
     return _timed(last_run, SECOND) and _number(seconds) and result in ("pass", "fail", "")
 
 
-def _test_wins(ours: Row, _old: Row | None, theirs: Row, now: datetime) -> bool:
-    """Times of one form compare as text, and `NEVER` comes before all of them."""
+def _test_wins(ours: Row, old: Row | None, theirs: Row, now: datetime) -> bool:
+    """`ours_stays` of `scripts/last_test_results.py`. Times of one form compare as text, and `NEVER` comes before all
+    of them."""
+    clock = now.strftime("%Y-%m-%dT%H:%M:%SZ")
+    ahead = [row[0] > clock and row[3] != "fail" for row in (ours, theirs)]
+    if ahead[0] != ahead[1] and NEVER not in (ours[0], theirs[0]):
+        return ahead[1]
+    mine, held = ours[:-1], theirs[:-1]
+    before = None if old is None else old[:-1]
+    if held in (mine, before):
+        return True
+    if mine == before:
+        return False
     if ours[0] == theirs[0] and theirs[3] == "fail" and ours[3] != "fail":
         return False
-    ahead = theirs[0] > now.strftime("%Y-%m-%dT%H:%M:%SZ") and theirs[3] != "fail"
-    return ahead or ours[0] >= theirs[0]
+    return ours[0] >= theirs[0]
 
 
 def _time_valid(row: Row) -> bool:
