@@ -83,7 +83,7 @@ Since rule [E-96](KONZEPT.md#e-96) (2026-12-22) what a package of this inventory
 | low | 92 | 24 | 92 | 208 |
 | total | 424 | 69 | 110 | 603 |
 
-603 items in 1043 modules; 530 modules decide nothing (their line in the module table names why).
+603 items in 1049 modules; 536 modules decide nothing (their line in the module table names why).
 The figures were counted again from the summary and the module table on 2026-12-21, when the four items RG-01 to RG-04 (the GitHub gates, [additions-github-gates.md](runner-logic-inventory/additions-github-gates.md), ADR-1932) were added; their line numbers refer to b4a8ee6, and six module lines that had called them "decides no work" name them now.
 The item AP-01 (the admission of an admin's private organization's order, [additions-admin-private.md](runner-logic-inventory/additions-admin-private.md), ADR-1907) has the verdict `stays`; its line numbers refer to the head of #1907 that adds it, and the four modules it names had a line already.
 AP-01 also names `src/agent_runner/model/ordered.py` (`_program_org`, `_served_opened`): the session's device opens an organization's subscription of the second program and admits the record of an organization the private organization is served for by the same check; its module line names AP-01 beside MQ-33.
@@ -111,6 +111,7 @@ On 2026-12-26 the item WV-52 (low, stays) and the module line of `src/agent_runn
 On 2026-12-27 #3146 added the module line of `src/agent_runner/workvm/runkeep.py` (#3021), which names no item, and #3209 counted the module table again, with module lines no count above included: 1041 module lines, of which 528 name no item.
 On 2026-12-27 #3228 added the module lines of `src/agent_runner/operations/pull_note.py` and `src/agent_runner/queries/notes.py` (#2925), neither of which names an item, and removed the second line of `src/agent_runner/workvm/runkeep.py`: 603 items, 1042 module lines, of which 529 name no item.
 On 2026-12-27 #3351 added the module line of `src/agent_runner/runplace/shutdown.py`, which names no item: 603 items, 1043 module lines, of which 530 name no item.
+On 2026-12-27 #3422 added the module line of `src/agent_runner/github/rights.py` (#3069), which names no item, and counted the module table again, with module lines no count above included: 603 items, 1049 module lines, of which 536 name no item.
 The items of the handover of test runs and CI checks (EA-01 to EA-04) and of the log upload (CT-11) are removed with their code:
 the hub stores no copy of code (owner decision of 2026-12-12, ADR-631 and ADR-080, addenda).
 Their modules (`src/agent_runner/handover/`, `src/agent_runner/contexts/logs.py`) are gone and have no line in the module table.
@@ -5796,6 +5797,8 @@ covers that.
   - Items: RG-02
 - Module: `src/agent_runner/github/revoke.py`
   - Items: GB-34
+- Module: `src/agent_runner/github/rights.py`
+  - Items: none - names the reads GitHub proved for a token with the age of the proof, and the digest of what an operation reads; the hub decides whether that is enough for an answer from its mirror (`agent_hub.ghmirror.sessionread`, ADR-2032 S9)
 - Module: `src/agent_runner/github/selection.py`
   - Items: GB-35
 - Module: `src/agent_runner/github/signing.py`

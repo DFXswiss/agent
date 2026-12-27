@@ -35,13 +35,16 @@ as `prflow.live` carries out its writes (its lock class `live.LOCK`, its rows `l
    `draft_hold`: a draft already), is `stale`; for a `ready` the hub's facts of exactly that head
    (`facts.FactsAssessor`) are asked again and must still allow Ready (`readying.refusal_of`: no person's hold - for a
    session's intent read for the account the session acts as, `detail.actor` -, Review 1 and a clean Review 2) - a
-   refusal is `stale`; no fresh facts, a hold that did not read yet, no node ID, no writer of the organization or one
-   that cannot say yet whether it reaches the repository (`live.OrgWriters.decides`) leave it for the next pass. A
-   `draft_hold` is `stale` when the reader saw a draft change of the pull request at or after the intent was recorded,
-   or when the new head got its own clean reviews, and it waits without the facts of exactly the current head;
-   it is written back only when the kept timeline names the coordinator role's App within the readied Ready's own write
-   and no other hub Ready after its claim (`_reviewed`, `_hub_wrote`: a person's, a session's or another hub Ready is
-   never undone, also when GitHub answered the readied Ready with the newer head).
+   refusal is `stale`; auto-merge's own Ready is `stale` as well once the pull request comes from no admin of the
+   organization any more and no merge order covers it (`_by_admin`: a role that was taken or an order that ended after
+   the intent was recorded; a session's Ready never depended on either); no fresh facts, a hold that did not read
+   yet, no node ID, no writer of the organization or one that cannot say yet whether it reaches the repository
+   (`live.OrgWriters.decides`) leave it for the next pass. A `draft_hold` is `stale` when the reader saw a draft change
+   of the pull request at or after the intent was recorded, or when the new head got its own clean reviews, and it
+   waits without the facts of exactly the current head; it is written back only when the kept timeline names the
+   coordinator role's App within the readied Ready's own write and no other hub Ready after its claim (`_reviewed`,
+   `_hub_wrote`: a person's, a session's or another hub Ready is never undone, also when GitHub answered the readied
+   Ready with the newer head).
    Then it is claimed.
 2. Outside every transaction the organization's writer writes it (`Writer.write` of a `live.Write` with the node ID in
    its detail): no call holds a row or a lock a request waits for (ADR-1191 section 3).
@@ -136,6 +139,22 @@ def _own(row: Sequence[Any]) -> int | None:
     detail = row[6]
     found = detail.get("actor") if isinstance(detail, dict) else None
     return found if isinstance(found, int) and not isinstance(found, bool) else None
+
+
+def _by_itself(row: Sequence[Any]) -> bool:
+    """The intent is a Ready the hub decided by itself (auto-merge's, `readying.ordered`), not a session's request."""
+    detail = row[6]
+    return row[4] == READY and isinstance(detail, dict) and detail.get("origin") == "auto_merge"
+
+
+def _by_admin(connection: Any, row: Sequence[Any]) -> bool:
+    """Whether the hub may still take the pull request out of draft by itself (`conditions.NOT_ADMIN`): it comes from
+    an admin (`agent_hub.automerge.admins.CORE`) or an open merge order covers it (`orders.COVERS_PULL`)."""
+    from agent_hub.automerge import admins, orders  # noqa: PLC0415 - `automerge` imports this package
+
+    asked = f"SELECT {admins.CORE} OR {orders.COVERS_PULL} FROM hub.core_pull p WHERE p.repo_id = %s AND p.number = %s"
+    found = connection.execute(asked, (row[1], int(row[2]))).fetchone()
+    return found is not None and found[0] is True
 
 
 def _refusal_of(connection: Any, pull: store.Pull, own: int | None = None) -> str | None:
@@ -379,7 +398,10 @@ def _reviewed(connection: Any, pull: store.Pull, row: Sequence[Any]) -> str | No
 def _decided(connection: Any, pull: store.Pull, row: Sequence[Any], writers: live.OrgWriters) -> str | None:
     """The revalidation of an intent the reader's row allows (steps 0 and 1): the node ID the reader keeps; `DEFERRED`
     while the facts, the node ID or the organization's writer (`OrgWriters.decides`) are missing for now; `stale` when
-    the facts refuse a Ready or no longer call for its compensation (`_reviewed`)."""
+    the facts refuse a Ready or no longer call for its compensation (`_reviewed`), and for auto-merge's own Ready of a
+    pull request the hub may no longer take out of draft by itself (`_by_admin`)."""
+    if _by_itself(row) and not _by_admin(connection, row):
+        return "stale"
     refused = _refusal_of(connection, pull, _own(row)) if row[4] == READY else _reviewed(connection, pull, row)
     if refused is not None:
         return refused

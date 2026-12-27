@@ -68,6 +68,8 @@ STATUSES = frozenset({*EDITS, *NEW_STATUSES, "unchanged"})
 """What GitHub says of a file of a pull request; a record of a migration without one of them is not judged (`judge`)."""
 TREE_TYPES = ("blob", "tree", "commit")
 """The types of a git tree's entries; an entry of another one is not judged (`_listing`)."""
+LISTED_TYPES = ("file", "dir", "symlink", "submodule")
+"""The types of the entries of GitHub's contents answer of a directory; an entry of another one is not judged either."""
 SYMLINK = "120000"
 """The mode of a symbolic link in a git tree: no file, as GitHub's contents answer names it."""
 MAX_NEW = 500
@@ -273,15 +275,20 @@ def _only_requirements(item: Mapping[str, Any]) -> bool:
     return item.get(REQUIREMENTS_ONLY) is True or requirements_only(item)
 
 
+def _named(value: object) -> bool:
+    """Whether GitHub's answer names the part: a text that is not empty."""
+    return isinstance(value, str) and value != ""
+
+
 def changes_of(files: Iterable[Mapping[str, Any]]) -> list[Change]:
     """GitHub's files of a pull request (`GET .../pulls/{n}/files`) as the judgement reads them; a record without a
-    path raises, since it may be a migration."""
+    path, or a renamed one without the path it had, raises, since it may be a migration."""
     found: list[Change] = []
     for item in files:
         path, status, previous, sha = (item.get(name) for name in ("filename", "status", "previous_filename", "sha"))
-        if not isinstance(path, str):
+        if not isinstance(path, str) or not path or (status == "renamed" and not _named(previous)):
             raise GitHubAppError("invalid_answer")
-        previous, sha = (value if isinstance(value, str) else None for value in (previous, sha))
+        previous, sha = (value if _named(value) else None for value in (previous, sha))
         count = item.get("changes")
         kept = type(count) is int and count == 0
         found.append(Change(path, str(status), previous, sha, kept, _only_requirements(item)))
@@ -410,11 +417,11 @@ def judged(
 
 
 def _whole(entries: object, *names: str) -> list[dict[str, str]]:
-    """The entries of a directory or a tree, each with every one of `names` as a text; an entry that misses one may be
-    a migration, so it raises instead of being left out."""
+    """The entries of a directory or a tree, each with every one of `names` as a text that is not empty; an entry that
+    misses one may be a migration, so it raises instead of being left out."""
     if not isinstance(entries, list):
         raise GitHubAppError("invalid_answer")
-    if not all(isinstance(item, dict) and all(isinstance(item.get(name), str) for name in names) for item in entries):
+    if not all(isinstance(item, dict) and all(_named(item.get(name)) for name in names) for item in entries):
         raise GitHubAppError("invalid_answer")
     return entries
 
@@ -431,6 +438,8 @@ async def _listing(read: FreshRead, repo: str, ref: str, directory: str) -> set[
             return set()
         raise
     listed = _whole(entries, "name", "type", "sha")
+    if any(item["type"] not in LISTED_TYPES for item in listed):
+        raise GitHubAppError("invalid_answer")
     found = [item for item in listed if item["name"] == name]
     if not found or found[0]["type"] != "dir":
         return None if not found and len(listed) >= MAX_LISTED else set()
