@@ -788,6 +788,22 @@ describe('a conversation', () => {
     expect(screen.queryByTestId('direct.not-member')).toBeNull();
   });
 
+  it('waits while the signed-in user is not known yet and reads the conversation once they are', async () => {
+    const w = await setup();
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    conversations(w, []);
+    await bobThread(w);
+    act(() => w.store.update('me', (me) => ({ ...me, userId: null })));
+    open(w, `/o/${w.org}/messages/${w.bob.id}/all`);
+    expect(screen.getByTestId('direct.loading')).toBeInTheDocument();
+    expect(w.client.of('GET /v1/direct-messages')).toHaveLength(0);
+    act(() => w.store.update('me', (me) => ({ ...me, userId: w.ada.id })));
+    // whose own message is then "You"
+    const senders = (await screen.findAllByTestId('direct.message.from')).map((node) => node.textContent);
+    expect(senders).toContain('You');
+    expect(screen.queryByTestId('direct.loading')).toBeNull();
+  });
+
   it('shows a failure of the conversation with "Try again"', async () => {
     const w = await setup();
     conversations(w, []);
