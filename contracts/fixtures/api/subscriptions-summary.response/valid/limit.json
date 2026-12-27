@@ -263,7 +263,7 @@
             "unverifiable": 1,
             "usable": 2,
             "view_only": 0,
-            "subscriptions_total": 6
+            "total": 6
           }
         ],
         "headline": {
@@ -308,7 +308,7 @@
         "unverifiable": 1,
         "usable": 2,
         "view_only": 0,
-        "subscriptions_total": 6
+        "total": 6
       },
       {
         "category": "view",
@@ -334,7 +334,7 @@
             "unverifiable": 0,
             "usable": 0,
             "view_only": 1,
-            "subscriptions_total": 1
+            "total": 1
           }
         ],
         "headline": {
@@ -354,7 +354,7 @@
         "unverifiable": 0,
         "usable": 0,
         "view_only": 1,
-        "subscriptions_total": 1
+        "total": 1
       }
     ],
     "subscriptions": [
@@ -594,7 +594,7 @@
         "verdict": "verified"
       }
     ],
-    "subscriptions_total": 30,
+    "total": 30,
     "next_before": "WzEsMl0"
   },
   "general": {
@@ -860,7 +860,7 @@
             "unverifiable": 1,
             "usable": 2,
             "view_only": 0,
-            "subscriptions_total": 6
+            "total": 6
           }
         ],
         "headline": {
@@ -905,7 +905,7 @@
         "unverifiable": 1,
         "usable": 2,
         "view_only": 0,
-        "subscriptions_total": 6
+        "total": 6
       },
       {
         "category": "view",
@@ -931,7 +931,7 @@
             "unverifiable": 0,
             "usable": 0,
             "view_only": 1,
-            "subscriptions_total": 1
+            "total": 1
           }
         ],
         "headline": {
@@ -951,7 +951,7 @@
         "unverifiable": 0,
         "usable": 0,
         "view_only": 1,
-        "subscriptions_total": 1
+        "total": 1
       }
     ],
     "subscriptions": [
@@ -1183,7 +1183,7 @@
         "verdict": "verified"
       }
     ],
-    "subscriptions_total": 30,
+    "total": 30,
     "next_before": "WzEsMl0"
   }
 }

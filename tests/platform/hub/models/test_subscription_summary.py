@@ -649,13 +649,13 @@ def test_the_subscriptions_of_a_variant_are_read_by_pages(keys: Keys, sort: str)
         for mine, all_of in zip(page["sections"], whole["sections"], strict=True):
             for part, every in zip([mine, *mine["groups"]], [all_of, *all_of["groups"]], strict=True):
                 assert part["subscriptions"] == _by_figure(every["subscriptions"])[:2]
-                assert part["subscriptions_total"] == len(every["subscriptions"])
+                assert part["total"] == len(every["subscriptions"])
             assert (mine["usable"], mine["counted"], mine["headline"]) == (
                 all_of["usable"],
                 all_of["counted"],
                 all_of["headline"],
             )
-        assert (page["subscriptions_total"], page["preview"]) == (len(ranks), whole["preview"])
+        assert (page["total"], page["preview"]) == (len(ranks), whole["preview"])
         seen += found
         assert len(seen) <= len(ranks)
     assert sorted(seen) == sorted(ranks)

@@ -590,7 +590,7 @@
         "verdict": "verified"
       }
     ],
-    "subscriptions_total": -1,
+    "total": -1,
     "next_before": "WzEsMl0"
   },
   "general": {
@@ -1175,7 +1175,7 @@
         "verdict": "verified"
       }
     ],
-    "subscriptions_total": -1,
+    "total": -1,
     "next_before": "WzEsMl0"
   }
 }

@@ -88,7 +88,7 @@ left for Fable counts). With `variant` (SUB-VARIANT) only the one asked for is c
 page shows one at a time (06-web.md section 12.2a). Times are those of the hub's clock (`at`).
 
 With `limit` (1 to 200), `sort` (`least_free`, the default, or `usable_again`) or `before` each variant lists only the
-subscriptions of one page in that order (`_listed`), with `subscriptions_total` and `next_before`; every figure stays
+subscriptions of one page in that order (`_listed`), with `next_before`; every figure, `total` too, stays
 the one of all of them. A cursor holds the figures of one variant, so `before` goes only with `variant`.
 With `part` the answer is one page of one list instead (`PARTS`, `part_page`), made from the same rows.
 
@@ -1547,9 +1547,8 @@ def _part_place(item: dict[str, Any]) -> tuple[int, float, str]:
 
 def _listed(whole: dict[str, Any], rows: Sequence[Row], now: int, page: Page) -> dict[str, Any]:
     """The lists of a variant for the subscriptions of one page: `subscriptions` in the order asked for, with
-    `next_before` and `subscriptions_total`, in `orders` only the ranks of these subscriptions, and in every total of
-    `sections` its first `limit` parts (`_part_place`) with `subscriptions_total`; every figure as in the whole
-    answer."""
+    `next_before`, in `orders` only the ranks of these subscriptions, and in every total of
+    `sections` its first `limit` parts (`_part_place`); every figure, `total` too, as in the whole answer."""
     values = {row.key: value[page.sort] for row, value in zip(rows, _rank_values(rows, now), strict=True)}
     found = paging.page(
         whole["subscriptions"], lambda item: _place(values, item["key"]), PLACE, before=page.before, limit=page.limit
@@ -1561,13 +1560,11 @@ def _listed(whole: dict[str, Any], rows: Sequence[Row], now: int, page: Page) ->
         shown = {
             **part,
             "subscriptions": sorted(parts, key=_part_place)[: page.limit],
-            "subscriptions_total": len(parts),
         }
         return {**shown, "groups": [cut(group) for group in part["groups"]]} if "groups" in part else shown
 
     return {
         "subscriptions": found.rows,
-        "subscriptions_total": found.total,
         "next_before": found.next_before,
         "orders": {name: [item for item in ranks if item["key"] in kept] for name, ranks in whole["orders"].items()},
         "sections": [cut(section) for section in whole["sections"]],

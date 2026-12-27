@@ -625,11 +625,6 @@
             "additionalProperties": false
           },
           "maxItems": 6201
-        },
-        "subscriptions_total": {
-          "type": "integer",
-          "minimum": 0,
-          "description": "only with `limit`: every part of this total, exact; `subscriptions` then names the first ones, the least free first and what is left out last"
         }
       },
       "required": [
@@ -760,11 +755,6 @@
           },
           "minItems": 1,
           "maxItems": 8
-        },
-        "subscriptions_total": {
-          "type": "integer",
-          "minimum": 0,
-          "description": "only with `limit`: every part of this total, exact; `subscriptions` then names the first ones, the least free first and what is left out last"
         }
       },
       "required": [
@@ -939,11 +929,6 @@
               "type": "null"
             }
           ]
-        },
-        "subscriptions_total": {
-          "type": "integer",
-          "minimum": 0,
-          "description": "only for a page: every subscription of the variant, exact"
         },
         "next_before": {
           "$ref": "../common.json#/$defs/next_before",
