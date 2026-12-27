@@ -943,9 +943,9 @@ EXCLUDED: Mapping[str, str] = {
     ),
     "org_member_span_fill": (
         "the hub-wide cursor of the one-time fill of the membership spans (migration 20261215074814_org_member_span),"
-        " with the IDs of other orgs it could not fill yet: no org's data; the job's first pass writes its row (no row:"
-        " the fill has not started), so a restore starts without one and the hub's first start fills again, which"
-        " writes the span rows the restore holds already"
+        " with the IDs of other orgs it could not fill yet: no org's data; on a hub without an org the migration"
+        " 20261227003000_org_member_span_fill_seed seeds its finished row (`EXCLUDED_SEEDED`), so a restore target"
+        " holds it and the hub fills nothing: the restore checks the span rows it wrote against the log"
     ),
     "org_access_totals": (
         "the totals of an organization's accounts and access the job orgs.access_totals counts (migration"
@@ -1066,13 +1066,16 @@ EXCLUDED_APPEND_ONLY: frozenset[str] = frozenset(
 """The tables of `EXCLUDED` the writer may only append to (no UPDATE or DELETE grant, E-66): like an append-only rule's
 table they cannot change, so `rebuild` neither locks nor digests them."""
 
-EXCLUDED_SEEDED: frozenset[str] = frozenset({"github_delivery_relay", "gh_position", "subscription_step_fill"})
+EXCLUDED_SEEDED: frozenset[str] = frozenset(
+    {"github_delivery_relay", "gh_position", "subscription_step_fill", "org_member_span_fill"}
+)
 """The tables of `EXCLUDED` a migration seeds (`20261221213000_github_delivery_raw`: the relay's position at 0;
 `20261222201947_github_mirror`: the positions of the mirror's projector and comparison;
-`20261224093006_subscription_step_fill`: the backfill's cursor at its start): a
+`20261224093006_subscription_step_fill`: the backfill's cursor at its start;
+`20261227003000_org_member_span_fill_seed`: the finished cursor of the fill of the membership spans): a
 restore target holds that row from its migration, so the restore's emptiness check passes them over, and the row stays
 as seeded - no export carries `github_delivery_raw` either, so a restored hub's relay starts at 0 against an empty
-table, and a restored hub's backfill runs again."""
+table, and a restored hub's backfill of the step tables runs again."""
 
 RULE_BY_TABLE: Mapping[str, TableRule] = {rule.table: rule for rule in RULES}
 
