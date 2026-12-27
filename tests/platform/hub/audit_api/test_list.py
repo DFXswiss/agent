@@ -285,9 +285,12 @@ def test_a_history_too_long_to_count_names_no_total(watch: Watch, monkeypatch: p
 
 
 def test_the_total_of_a_history_reads_its_index_alone(watch: Watch, owner: psycopg.Connection[Any]) -> None:
-    """The count never reads a row from the table, whatever the reader and the filters (`history_count`)."""
+    """The count never reads a row from the table, whatever the reader and the filters (`history_count`). The history is
+    a fifth of the audit: in a table of a few pages that holds nothing else, reading all of it is the cheapest plan."""
     for _ in range(300):
         add(watch, HISTORY, watch.admin, wg=watch.mine.default_wg)
+        for _ in range(4):
+            add(watch, "operation.accepted", watch.admin)
     owner.execute("VACUUM ANALYZE hub.audit")
     org, start = UUID(watch.mine.id), format_time(watch.now() - timedelta(days=1))
     for member in (None, UUID(watch.member.id)):

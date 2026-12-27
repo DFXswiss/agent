@@ -105,7 +105,7 @@ class Estate:
         self.founder = self.draft.founder
         self.heavy, self.medium, self.sparse, self.nobody = (world.user() for _ in range(4))
         self.reader = world.user()
-        world.join(self.draft, self.reader, wgs={self.draft.default_wg: "read"})
+        world.join(self.draft, self.reader)  # a member reads the default workgroup
         agent = stored_agent(world.hub, UUID(self.heavy.id)).agent_id
         now, org = world.hub.clock(), self.draft.id
         owner.execute(
@@ -228,7 +228,9 @@ def _history(estate: Estate, measure: Measure) -> None:
     first = measure(estate.founder, path, "rows", 10, many, limit="10", **asked)
     measure(estate.founder, path, "rows", 200, many, limit="200", before=first["next_before"], **asked)
     first = measure(estate.reader, path, "rows", 10, many, limit="10", **asked)
-    measure(estate.reader, path, "rows", 200, many, limit="200", before=first["next_before"], **asked)
+    # a page reads `TARGET_SCAN` rows of the target at most, and the reader may read every other one of them
+    half = audit_query.TARGET_SCAN // 2
+    measure(estate.reader, path, "rows", half, many, limit="200", before=first["next_before"], **asked)
     measure(estate.founder, path, "rows", 10, many, limit="10", wg=estate.draft.default_wg, **asked)
     since = {"from": format_time(estate.world.hub.clock() - timedelta(seconds=50_000))}
     measure(estate.reader, path, "rows", 10, None, limit="10", **asked, **since)

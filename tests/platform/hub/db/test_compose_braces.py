@@ -126,6 +126,9 @@ OTHER_BRACES = {
     # commit (ADR-1661, #2801)
     "20261226095416_github_mirror_run_origin": "'^[a-z][a-z0-9_]{0,63}$'",
     "20261226095417_core_branch_linear": "'^([0-9a-f]{40}|[0-9a-f]{64})$'",
+    # the routes whose totals and pages the indexes serve, named in their comments (ADR-1191, #2850)
+    "20261226220602_invite_org_kind_index": "`GET /v1/orgs/{org}/invites`",
+    "20261226220603_audit_merge_history": "`GET /v1/orgs/{org}/audit`",
 }
 """Later migrations with a brace the old way read as a placeholder as well, and the text `compose` keeps."""
 REFUSED_THE_OLD_WAY = (*QUANTIFIED, *OTHER_BRACES)
