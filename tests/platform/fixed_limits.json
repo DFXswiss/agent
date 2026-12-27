@@ -210,9 +210,6 @@
    "MAX_EVENTS_BYTES": "size",
    "WINDOW_LIMIT": "page"
   },
-  "src/agent_hub/measuring/publish.py": {
-   "GIVE_UP": "time"
-  },
   "src/agent_hub/measuring/text.py": {
    "MAX_NAME": "size",
    "MAX_ROWS": "answer"
