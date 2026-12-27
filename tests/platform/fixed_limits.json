@@ -16,8 +16,7 @@
  },
  "constants": {
   "src/agent_hub/jobs/runner.py": {
-   "JOB_WORKERS_MAX": "rate",
-   "OFFSET_MAX_SECONDS": "time"
+   "JOB_WORKERS_MAX": "rate"
   },
   "src/agent_hub/capacity/held.py": {
    "MESSAGE_MAX": "size"
@@ -1204,6 +1203,7 @@
    "COMMAND_MAX": "size",
    "MAX_BYTES": "size",
    "MAX_CHECKS": "answer",
+   "TIMEOUT_FORMER_MAX": "time",
    "TIMEOUT_MAX": "time"
   },
   "src/agent_runner/ci/github.py": {
@@ -2785,6 +2785,18 @@
    "ANSWER_MAX": "size",
    "NUMBERS_MAX": "size"
   },
+  "src/agent_hub/automerge/mirrored.py": {
+   "DRAFTS_MAX": "size",
+   "PAGES_MAX": "size"
+  },
+  "src/agent_hub/automerge/unchanged.py": {
+   "SEEN_MAX": "size"
+  },
+  "src/agent_hub/automerge/standing.py": {
+   "ANSWERS_MAX": "size",
+   "ANSWERS_MAX_BYTES": "size",
+   "BRANCHES_MAX": "size"
+  },
   "src/agent_hub/automerge/hubfacts.py": {
    "MAX_AGE_S": "time",
    "MAX_APPROVALS": "external",
@@ -2819,6 +2831,7 @@
    "COMMAND_MAX": "size",
    "MAX_BYTES": "size",
    "MAX_CHECKS": "answer",
+   "TIMEOUT_FORMER_MAX": "time",
    "TIMEOUT_MAX": "time"
   },
   "src/agent_hub/automerge/rules/guard_config.py": {
@@ -3269,7 +3282,6 @@
   },
   "src/agent_hub/prflow/cistatus.py": {
    "_CODE.sub('_', error.code.lower())[:40]": "size",
-   "_reason(head, now)[:140]": "external",
    "said[:140]": "external"
   },
   "src/agent_hub/prflow/dispatch.py": {
@@ -3944,7 +3956,10 @@
    "/oneOf/1/properties/run_placements/maxItems": "answer",
    "/oneOf/1/properties/work_placements/maxItems": "answer",
    "/oneOf/1/properties/moved_target_rule_version/maximum": "integer",
-   "/oneOf/1/properties/early_stop_rule_version/maximum": "integer"
+   "/oneOf/1/properties/early_stop_rule_version/maximum": "integer",
+   "/oneOf/1/properties/vm_images/properties/builds/maxItems": "answer",
+   "/oneOf/1/properties/vm_images/properties/images/maxItems": "answer",
+   "/oneOf/1/properties/vm_images/properties/stores/maxItems": "answer"
   },
   "contracts/api/device-work-start.response.json": {
    "/oneOf/3/properties/poll_after_ms/maximum": "time",

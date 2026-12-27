@@ -164,9 +164,10 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
     }
 
 
-SECTION = Section(
-    ("limits", "remote_children", "refused_children"),
-    provide,
-    lists=lambda r: (remote.listing_read(r.device_id, r.now),),
-    ahead=_ahead,
-)
+def lists(request: StateRequest) -> tuple[Read, ...]:
+    """The reads of `remote_children` and `refused_children`, for a device that gets no `refused_children` as well
+    (`Section.lists`)."""
+    return remote.listing_read(request.device_id, request.now), remote.refused_read(request.device_id)
+
+
+SECTION = Section(("limits", "remote_children", "refused_children"), provide, lists, _ahead)
