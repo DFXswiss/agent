@@ -294,8 +294,8 @@ def test_a_shared_subscription_with_its_reading_state_and_the_callers_use(meter:
     ]
     assert row["tasks"][0]["last_used_at"] > row["tasks"][1]["last_used_at"]
     # the last use is the end of the newest slot, as `last_at` of the usage overview's `by_session` says it
-    overview = writer.browser.get("/v1/me/subscriptions/usage", params={"period": "week"}).json()
-    [entry] = [item for item in overview["subscriptions"] if item["subscription_id"] == shared]
+    asked = {"period": "week", "subscription": shared}
+    [entry] = writer.browser.get("/v1/me/subscriptions/usage", params=asked).json()["subscriptions"]
     # a subscription of the writer's workspace (ADR-896): the overview lists the reader's use as well
     assert {person["user_id"] for person in entry["people"]} == {writer.id, reader.id}
     [mine] = [person for person in entry["people"] if person["user_id"] == writer.id]

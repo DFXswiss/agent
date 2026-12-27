@@ -2574,6 +2574,7 @@ agent-platform subscriptions summary                             # HOW MUCH IS L
 agent-platform subscriptions summary --fable --sort least-free   # only Fable; sorted: name (default), least-free, usable-again
 agent-platform subscriptions list                                # HOW MANY, OF WHICH PROVIDER: every subscription with `provider`, status, use, readings; `providers` counts; `summary` lines
 agent-platform subscriptions usage --period week                # per subscription: who used how much of it in the window
+agent-platform subscriptions usage --period week --subscription <subscription_id>  # one subscription with every session of each person
 agent-platform subscriptions usage --period week --task <task_id>  # only that task's sessions (or --session <session_id>)
 agent-platform subscriptions history --range 7d [--fable] [--preview]   # "net free" per category over time, the next 7 days (per line its points, milestones, held)
 agent-platform subscriptions limits --id <subscription_id>       # every limit the hub made of a refusal or hold-back, the answer (401, 403, 429 ...), what ended it
@@ -2943,8 +2944,10 @@ and peak cores) and `memory` (mean and peak bytes, GiB-hours), null when never m
 each with `name` where you may read it, `own`, ID, first and last use, requests, tokens and `token_share`; `now` the
 one in use or `none` beside `access`; `unattributed_tokens`), as `session show` does (ADR-103 section 5).
 `subscriptions
-usage` lists per person every session (`by_session`: session, task, `title` where you read the task, first and last
-use, requests, tokens); `--session` and `--task` keep only those.
+usage --subscription <subscription_id>` lists per person every session of that subscription (`by_session`: session, task,
+`title` where you read the task, first and last use, requests, tokens); `--session` and `--task` keep only those, on
+every subscription.
+Without one of the three `by_session` is null and only the number of `sessions` is given.
 `runtime` adds the work VM and dedicated Mac runtime from their sealed events.
 `machines`
 lists every test run and work VM job (`test_runs`, `jobs`: requested at, `waiting_ms` for the VM apart from `run_ms`,

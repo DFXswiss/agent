@@ -173,7 +173,7 @@
         },
         "by_session": {
           "type": "array",
-          "description": "the sessions that used the subscription in the span, the latest use first (ADR-103 section 5)",
+          "description": "the sessions that used the subscription in the span, the latest use first (ADR-103 section 5); only for a request with `subscription`, `session` or `task` (ADR-103 section 8), always from an older hub",
           "items": { "$ref": "#/$defs/session_use" },
           "minItems": 0,
           "maxItems": 500

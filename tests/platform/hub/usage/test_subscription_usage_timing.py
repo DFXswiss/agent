@@ -1,13 +1,12 @@
 """U-HUB-usage (timing, rule E-87, ADR-1191): `GET /v1/me/subscriptions/usage` reads the use of its subscriptions in
-one statement per `usage.USES_AT_ONCE` of them instead of about six per subscription, and answers 400 subscriptions
-within 100 ms on every request.
+one statement per `usage.USES_AT_ONCE` of them instead of about six per subscription, and answers every request within
+100 ms.
 
-Two shapes, each measured at the hub (`AtHub`). A shape of `KNOWN_OVER` is a known violation: measured and printed in
-every run like the other, its statements judged, the time of its requests not yet:
+Two shapes, each measured at the hub (`AtHub`) for every subscription, for one with its sessions and for the sessions
+of one task on every subscription (ADR-103 section 8):
 
 - `week`: 82 subscriptions with 75,073 five-minute rows of the last seven days, as production held them on 2026-12-25
-  (docs/platform/hub-call-inventory/V10.md), in sessions of nine slots over 40 people:
-  8,342 sessions, each an item of the answer.
+  (docs/platform/hub-call-inventory/V10.md), in 8,342 sessions of nine slots over 40 people.
 - `many`: 400 subscriptions - 100 own ones, 200 of the workspace, 100 others the caller used - with 24 slots of two
   people each."""
 
@@ -15,6 +14,7 @@ from __future__ import annotations
 
 import secrets
 from datetime import timedelta
+from functools import partial
 from typing import Any
 
 import pytest
@@ -31,9 +31,8 @@ from tests.platform.hub.usage.support import Meter
 
 ROUTE = "/v1/me/subscriptions/usage"
 CALLS = 40
-KNOWN_OVER = {"week": "V-PR3222"}
-"""The shapes whose requests are still over the bound, with their entry in docs/platform/hub-call-inventory: an open
-defect, not solved."""
+OF_TASK = 200
+"""The sessions of one task, on as many subscriptions."""
 WEEK = 7 * 24 * 12
 """The five-minute slots of a week."""
 _SESSIONS = (
@@ -70,10 +69,12 @@ def _records(meter: Meter, connection: Any, owner: Actor, count: int, *, shared:
 
 
 def _use(meter: Meter, connection: Any, uses: list[tuple[str, str, int]], slots: int) -> int:
-    """One session per use (its subscription, its person, how many slots ago it ended), `slots` rows each."""
-    task, _ = meter.session("subscription")
+    """One session per use (its subscription, its person, how many slots ago it ended), `slots` rows each, in tasks of
+    `OF_TASK` sessions."""
     now, sessions = meter.hub.clock(), [new_id() for _ in uses]
-    connection.execute(_SESSIONS, {"now": now, "sessions": sessions, "task": task})
+    for start in range(0, len(sessions), OF_TASK):
+        task, _ = meter.session("subscription")
+        connection.execute(_SESSIONS, {"now": now, "sessions": sessions[start : start + OF_TASK], "task": task})
     return int(
         connection.execute(
             _USAGE,
@@ -115,31 +116,42 @@ def test_the_use_of_many_subscriptions_is_read_in_a_few_statements_and_answered_
     meter: Meter, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch, shape: str
 ) -> None:
     subscriptions, rows = seed(meter, migrated_db, shape)
-    quiet(migrated_db, "hub.credential", "hub.subscription_usage", "hub.subscription_use", "hub.session")
+    tables = ("credential", "subscription_usage", "subscription_usage_hour", "subscription_use", "session")
+    quiet(migrated_db, *(f"hub.{table}" for table in tables))
     at_hub = AtHub(meter, monkeypatch)
     writer = meter.scene.writer
-    times, longest, statements = [], 0.0, 0
-    for _ in range(CALLS):
-        held = timing.Timings()
-        monkeypatch.setattr(timing, "TIMINGS", held)
-        meter.hub.app.state.hub.limiter._buckets["session"].clear()
-
-        def call() -> None:
-            answer = writer.browser.get(f"{ROUTE}?period=week")
-            assert answer.status_code == 200, answer.text
-            assert len(answer.json()["subscriptions"]) == subscriptions
-
-        times.append(at_hub.once(call))
-        found = held.snapshot().statements
-        statements = max(statements, sum(item.count for item in found))
-        longest = max([longest, *(item.largest for item in found)])
-    figures = (
-        f"E-87 GET {ROUTE} ({shape}: {subscriptions} subscriptions, {rows} rows): slowest {max(times) * 1000:.1f} ms,"
-        f" median {sorted(times)[CALLS // 2] * 1000:.1f} ms, longest statement {longest * 1000:.1f} ms,"
-        f" {statements} statements"
+    # the subscription with the most sessions, and a task whose sessions used many subscriptions
+    [(busiest,)] = meter.rows(
+        "SELECT credential_id::text FROM hub.subscription_usage GROUP BY 1"
+        " ORDER BY count(DISTINCT session_id) DESC, 1 LIMIT 1"
     )
-    known = KNOWN_OVER.get(shape)
-    print("\n" + figures + ("" if known is None else f" - known violation {known}"))
-    assert statements < subscriptions, figures
-    assert longest < BOUND, figures
-    assert known is not None or max(times) < BOUND, figures
+    [(task,)] = meter.rows("SELECT task_id::text FROM hub.session GROUP BY 1 ORDER BY count(*) DESC, 1 LIMIT 1")
+    over = []
+    for asked, query in (("all", ""), ("one", f"&subscription={busiest}"), ("task", f"&task={task}")):
+        times, longest, statements, listed, size = [], 0.0, 0, 0, 0
+        for _ in range(CALLS):
+            held = timing.Timings()
+            monkeypatch.setattr(timing, "TIMINGS", held)
+            meter.hub.app.state.hub.limiter._buckets["session"].clear()
+            answers: list[Any] = []
+            read = partial(writer.browser.get, f"{ROUTE}?period=week{query}")
+            times.append(at_hub.once(lambda read=read, answers=answers: answers.append(read())))
+            [answer] = answers
+            assert answer.status_code == 200, answer.text
+            entries = answer.json()["subscriptions"]
+            assert len(entries) == {"all": subscriptions, "one": 1}.get(asked, len(entries))
+            uses = [person.get("by_session", []) for entry in entries for person in entry["people"]]
+            listed, size = sum(len(found) for found in uses), len(answer.content)
+            assert (listed == 0) is (asked == "all")
+            found = held.snapshot().statements
+            statements = max(statements, sum(item.count for item in found))
+            longest = max([longest, *(item.largest for item in found)])
+        figures = (
+            f"E-87 GET {ROUTE} ({shape}, {asked}: {subscriptions} subscriptions, {rows} rows, {listed} sessions listed,"
+            f" {size} bytes): slowest {max(times) * 1000:.1f} ms, median {sorted(times)[CALLS // 2] * 1000:.1f} ms,"
+            f" longest statement {longest * 1000:.1f} ms, {statements} statements"
+        )
+        print("\n" + figures)
+        if statements >= subscriptions or longest >= BOUND or max(times) >= BOUND:
+            over.append(figures)
+    assert over == []

@@ -221,8 +221,9 @@ def test_a_member_sees_the_whole_use_of_the_workspace(meter: Meter) -> None:
     assert sorted((p["user_id"], p["token_share"]) for p in theirs["people"]) == sorted(
         [(writer.id, 0.5), (reader.id, 0.5)]
     )
-    # every person's sessions as well
-    assert {p["user_id"]: [row["session_id"] for row in p["by_session"]] for p in theirs["people"]} == {
+    # every person's sessions as well, when asked for this subscription
+    [asked] = _usage(writer, f"period=week&subscription={shared}")["subscriptions"]
+    assert {p["user_id"]: [row["session_id"] for row in p["by_session"]] for p in asked["people"]} == {
         writer.id: [session],
         reader.id: [session],
     }

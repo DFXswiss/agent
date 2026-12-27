@@ -107,9 +107,11 @@ measure only). The token is created on the device and never printed here.
   use; any other subscription of another owner lists only the caller's row; a further one is named by its
   `label` as `shared` of `list` names those, without `owner_id` (ADR-703), another person's primary one by `owner_id`.
   `dfx_access` names the command with the consumption per person through DFX access (`billing`, ADR-083). Per person
-  `by_session` (ADR-103 section 5): every session with its task, first and last use, requests and tokens, and the
-  task's `title` where the user reads its workgroup (`readable`; opened like `task list`), else null; `--session` and
-  `--task` keep only the use of that session or of that task's sessions (the figures stay those of the whole span).
+  `by_session` (ADR-103 sections 5 and 8), only with `--subscription` (that subscription alone), `--session` or
+  `--task`, else null with the reason in `by_session` of the answer: every session with its task, first and last use,
+  requests and tokens, and the task's `title` where the user reads its workgroup (`readable`; opened like `task
+  list`), else null; `--session` and `--task` keep only the use of that session or of that task's sessions (the
+  figures stay those of the whole span).
   `people` (the owner's decision of 2026-12-11): every person across the subscriptions, the most consumed first, as
   the hub sends it - `quota_percent` (in percent of one subscription's quota, `unit` says how), `quota_share`,
   `token_share`, the sums, `sessions` and the `subscriptions` the person used -, with `name` and `you` as above;
@@ -2112,6 +2114,34 @@ def _titles(account: Account, entries: list[dict[str, Any]]) -> dict[str, str | 
     return found
 
 
+SESSIONS_NOTE = (
+    "not listed for every subscription at once: name one with --subscription <subscription_id>, or use --session or"
+    " --task"
+)
+"""Why `by_session` of a person is null (ADR-103 section 8)."""
+
+
+def _usage_answer(account: Account, query: dict[str, str]) -> dict[str, Any]:
+    """The hub's answer. A hub before SUB-USAGE-SESSIONS refuses the unknown query parameter `subscription` without a
+    pointer (03-api.md section 1); it is asked once more without it, and the entry is taken from its full answer. Its
+    `people` count every subscription, so they are left out: the entry names its own."""
+    path = "/v1/me/subscriptions/usage?"
+    try:
+        return account.call("GET", path + urlencode(query))
+    except PlatformError as error:
+        refused = error.fields.get("hub_error") == "request_invalid" and not error.detail
+        if "subscription" not in query or not refused:
+            raise
+    wanted = query["subscription"]
+    answer = account.call("GET", path + urlencode({k: v for k, v in query.items() if k != "subscription"}))
+    rows = [
+        row
+        for row in rows_of(answer, "subscriptions")
+        if not isinstance(row, dict) or row.get("subscription_id") == wanted
+    ]
+    return {**answer, "subscriptions": rows, "people": [], "people_total": None}
+
+
 def usage_overview(
     account: Account,
     period: str,
@@ -2120,10 +2150,11 @@ def usage_overview(
     *,
     session: str | None = None,
     task: str | None = None,
+    subscription: str | None = None,
 ) -> dict[str, Any]:
     """`subscriptions usage` (module docstring): the hub's figures, each own subscription named as in `list` (one
-    that does not verify with its `status`, `code` and `next` from `list`), and per person the sessions with the
-    title of every task the user reads."""
+    that does not verify with its `status`, `code` and `next` from `list`), and with `subscription`, `session` or
+    `task` per person the sessions with the title of every task the user reads."""
     if period not in USAGE_PERIODS or (period != "range" and (since or until)) or (period == "range" and not since):
         raise PlatformError("invalid_argument", reason="period")
     query = {"period": period}
@@ -2132,10 +2163,10 @@ def usage_overview(
             if not TIME_RE.fullmatch(value):
                 raise PlatformError("invalid_argument", reason=name)
             query[name] = value
-    for name, value in (("session", session), ("task", task)):
+    for name, value in (("session", session), ("task", task), ("subscription", subscription)):
         if value is not None:
             query[name] = uuid_argument(value)
-    answer = account.call("GET", f"/v1/me/subscriptions/usage?{urlencode(query)}")
+    answer = _usage_answer(account, query)
     entries = [_usage_entry(item) for item in rows_of(answer, "subscriptions")]
     names = OwnNames(account)
     people_names = PeopleNames(account)
@@ -2149,7 +2180,10 @@ def usage_overview(
                 "name": people_names.get(person["user_id"]),
                 "you": person["user_id"] == account.user_id,
                 # a task the user reads with the link of its page (`agent_platform.weblinks`), else null
-                "by_session": [
+                # null: the hub lists no sessions for this request (`SESSIONS_NOTE`)
+                "by_session": None
+                if "by_session" not in person
+                else [
                     {
                         **row,
                         "title": titles.get(row["task_id"]) if row["readable"] else None,
@@ -2157,7 +2191,7 @@ def usage_overview(
                         if row["readable"]
                         else None,
                     }
-                    for row in person.get("by_session", [])
+                    for row in person["by_session"]
                 ],
             }
             for person in entry["people"]
@@ -2173,7 +2207,7 @@ def usage_overview(
     # per person across subscriptions, the most consumed first (the owner's decision of 2026-12-11), as the hub sends it
     overall = [
         {**person, "name": people_names.get(person["user_id"]), "you": person["user_id"] == account.user_id}
-        for person in answer.get("people", [])
+        for person in answer.get("people") or []
         if isinstance(person, dict) and isinstance(person.get("user_id"), str)
     ]
     result: dict[str, Any] = {
@@ -2185,6 +2219,8 @@ def usage_overview(
         "unit": UNIT_NOTE,
         "dfx_access": "agent-platform billing --org <org_id>",
     }
+    if any("by_session" not in person for entry in entries for person in entry["people"]):
+        result["by_session"] = SESSIONS_NOTE
     for name in ("since", "until"):
         if isinstance(answer.get(name), str):
             result[name] = answer[name]
@@ -2192,7 +2228,15 @@ def usage_overview(
 
 
 def _usage(account: Account, args: Any, _context: Context) -> dict[str, Any]:
-    return usage_overview(account, args.period, args.since, args.until, session=args.session, task=args.task)
+    return usage_overview(
+        account,
+        args.period,
+        args.since,
+        args.until,
+        session=args.session,
+        task=args.task,
+        subscription=args.subscription,
+    )
 
 
 def _login_options(sub: Any) -> None:
@@ -2222,15 +2266,16 @@ def _register_usage(tree: Tree, group: Any) -> None:
         "usage",
         _usage,
         "who used how much of which subscription: tokens, sessions and the estimated share of the quota per person,"
-        " and per person each session",
+        " and with --subscription, --session or --task per person each session",
         example="agent-platform subscriptions usage --period week",
         words="verbrauch kollegen wer wieviel tokens guthaben anteil geschätzt fenster woche zeitraum person sitzung"
         " usage colleagues who how much tokens share estimated window week period person session",
-        then="agent-platform session show --session <session_id>",
+        then="agent-platform subscriptions usage --period week --subscription <subscription_id>",
     )
     sub.add_argument("--period", default="five_hour", help="five_hour (default), week or range")
     sub.add_argument("--since", help="with --period range: start (2026-11-01T00:00:00.000Z)")
     sub.add_argument("--until", help="with --period range: end (default now)")
+    sub.add_argument("--subscription", help="only this subscription, with every session of each person")
     sub.add_argument(
         "--session", help="only the use of this session (people: only the subscriptions each person is kept on)"
     )

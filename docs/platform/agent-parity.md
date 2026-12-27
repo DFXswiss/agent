@@ -254,7 +254,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
     the owner's decision of 2026-12-11, ADR-103 §7: the landing page opens with the figures of the people and the ten people who consumed most, one row each, in percent of one subscription's quota, the subscriptions a person used on request;
     the page of a subscription lists its people – tokens, share of the tokens and the estimated share of the quota per person, the tokens by kind and the sessions with their task on request – for the 5-hour window, the week or a chosen span;
     the owner sees everybody, a member of a workspace everybody of the member's organizations on the workspace's subscriptions with the total (ADR-896, rule E-75), everybody else their own use; the link to the usage through DFX access per person on the page "Credit and usage", ADR-642; ADR-103)
-  - Command: `subscriptions usage --period --since --until --session --task` (every session per person; the people across subscriptions with their total and the unit; DFX access: `billing --org`)
+  - Command: `subscriptions usage --period --since --until --subscription --session --task` (with one of the last three every session per person; the people across subscriptions with their total and the unit; DFX access: `billing --org`)
   - State: done
 - Action: subscriptions-summary
   - Screen: screens/subscriptions, the one place of the subscriptions (ADR-642): every figure of the page – per category and provider the number of subscriptions, "usable now:
