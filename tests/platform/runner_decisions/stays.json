@@ -280,6 +280,7 @@
       "WATCH_SECONDS": "WV-21"
     },
     "agent_runner.workvm.manager": {
+      "END_AGAIN_SECONDS": "WV-20",
       "FLUSH_SECONDS": "WV-20",
       "HELD_SECONDS": "WV-20",
       "LOCK_SECONDS": "WV-20",

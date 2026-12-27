@@ -148,25 +148,25 @@ def test_the_answer_is_the_same_before_during_and_after_the_back_fill(meter: Met
     assert used.equal(end)
 
 
-def test_the_back_fill_sums_the_first_programs_subscriptions_alone(
+def test_the_back_fill_sums_the_subscriptions_that_serve_sessions_alone(
     meter: Meter, used: Used, migrated_db: HubDatabase
 ) -> None:
-    """The one writer of the five-minute rows (`subscriptions.outbox`) stores them for `claude_subscription` alone, so
-    the back-fill looks up no other kind; every record of that kind is summed, also one nobody shares."""
+    """The one writer of the five-minute rows (`subscriptions.outbox`) stores them for the subscriptions that serve
+    sessions alone (`shared.SERVING_KIND`), so the back-fill looks up no other kind; every such record is summed, of
+    either program, also one nobody shares."""
     used.history()
-    alone, other = _record(meter, used.writer, primary=False), _record(meter, used.writer, primary=False)
-    for record, tokens in ((alone, 21), (other, 22)):
+    alone, second, other = (_record(meter, used.writer, primary=False) for _ in range(3))
+    for record, tokens in ((alone, 21), (second, 23), (other, 22)):
         values = (record, used.writer.id, used.writer.id, *used.values(used.writer, 3, tokens)[3:])
         meter.execute(WRITE, *values)
     meter.execute("DELETE FROM hub.subscription_usage_hour")
     # a row of another kind, which no hub writes: the superuser makes one
     with migrated_db.admin() as connection:
-        connection.execute(
-            "UPDATE hub.credential SET kind = 'openai_subscription', is_primary = true WHERE id = %s", (other,)
-        )
+        for record, kind in ((second, "openai_subscription"), (other, "openai_api_key")):
+            connection.execute("UPDATE hub.credential SET kind = %s, is_primary = true WHERE id = %s", (kind, record))
     assert jobs.fill_usage_hours(_context(meter)) == 8 * 24
     summed = {row[0]: row[6] for row in meter.rows(HOURS, EVER)}
-    assert (set(summed), summed[alone]) == ({used.record, alone}, 21)
+    assert (set(summed), summed[alone], summed[second]) == ({used.record, alone, second}, 21, 23)
 
 
 def test_an_hour_a_writer_holds_is_left_for_the_next_pass(meter: Meter, used: Used) -> None:
