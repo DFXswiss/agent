@@ -29,7 +29,7 @@ hub/attention,2026-12-26T20:52:51Z,107.194,4,pass,
 
 hub/audit,2026-12-26T20:41:39Z,130.500,4,pass,
 
-hub/auth,2026-12-26T15:46:57Z,135.891,1,pass,
+hub/auth,2026-12-27T01:53:36Z,185.037,2,fail,2027-01-10T00:00:00Z
 
 hub/autofix,2026-12-26T21:25:01Z,115.988,2,pass,
 
@@ -227,7 +227,7 @@ hub/telegram and telemetry,2026-12-25T19:35:36Z,79.670,2,pass,
 
 hub/urgency,2026-12-25T04:06:39Z,176.324,4,pass,
 
-hub/usage,2026-12-26T19:36:01Z,120.859,2,fail,2027-01-10T00:00:00Z
+hub/usage,2026-12-27T01:51:15Z,209.135,2,fail,2027-01-10T00:00:00Z
 
 hub/watchers and whiteboards,2026-12-26T19:12:51Z,92.997,2,pass,
 
@@ -401,13 +401,13 @@ tool/sessions,2026-12-26T21:51:01Z,168.153,2,pass,
 
 tool/setup,2026-12-25T00:03:43Z,156.046,4,pass,
 
-tool/subscriptions,2026-12-26T22:20:08Z,344.193,2,pass,
+tool/subscriptions,2026-12-27T01:56:04Z,351.603,2,pass,
 
 tool/tasks,2026-12-26T18:26:34Z,102.667,4,pass,
 
 tool/telegram and vault,2026-12-26T17:41:34Z,152.673,4,pass,
 
-tool/work management,2026-12-26T12:08:56Z,151.815,4,pass,
+tool/work management,2026-12-27T01:59:19Z,159.608,2,pass,
 
 web build and scripts,2026-12-24T15:57:14Z,22.345,4,pass,
 
@@ -417,7 +417,7 @@ web core/agents and chat,2026-12-26T22:24:18Z,8.767,4,pass,
 
 web core/basics,2026-12-26T20:43:13Z,6.293,4,pass,
 
-web core/costs and subscriptions,2026-12-26T14:33:59Z,4.406,2,pass,
+web core/costs and subscriptions,2026-12-27T02:01:00Z,15.852,2,pass,
 
 web core/crypto and log,2026-12-26T18:47:33Z,24.127,4,pass,
 
@@ -499,11 +499,11 @@ web e2e/work management,2026-12-26T14:10:28Z,415.893,4,fail,2027-01-24T00:00:00Z
 
 web ui/agents and chat,2026-12-24T15:58:45Z,31.184,4,pass,
 
-web ui/basics,2026-12-26T20:44:05Z,115.283,4,pass,
+web ui/basics,2026-12-27T02:01:38Z,120.555,2,pass,
 
 web ui/calm pages and shell,2026-12-26T20:45:21Z,5.937,4,pass,
 
-web ui/costs and subscriptions,2026-12-26T15:31:46Z,41.923,1,pass,
+web ui/costs and subscriptions,2026-12-27T02:05:11Z,52.908,2,pass,
 
 web ui/monitoring and devices,2026-12-25T12:21:57Z,12.310,4,pass,
 

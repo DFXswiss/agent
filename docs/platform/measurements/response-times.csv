@@ -741,7 +741,7 @@ GET /v1/me/quotas,3.4,2026-12-26T10:59:10.492Z,
 
 POST /v1/me/recovery/begin,2.9,2026-12-26T10:58:50.544Z,
 
-DELETE /v1/me/registration,13.7,2026-12-25T05:58:56.046Z,
+DELETE /v1/me/registration,17.9,2026-12-27T02:07:26.888Z,
 
 PUT /v1/me/settings,9.1,2026-12-26T11:00:00.018Z,
 
@@ -1203,7 +1203,7 @@ GET /v1/sessions/{session}/terminal/{request},11.8,2026-12-26T10:20:09.135Z,
 
 GET /v1/stream,5.7,2026-12-26T11:10:32.194Z,
 
-DELETE /v1/subscriptions/{id},14.7,2026-12-25T05:15:29.860Z,
+DELETE /v1/subscriptions/{id},19.7,2026-12-27T02:06:36.204Z,
 
 GET /v1/subscriptions/{id},1.8,2026-12-26T11:02:59.771Z,
 
