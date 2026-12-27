@@ -1,6 +1,6 @@
 {
   "id": "limits-list-merge",
-  "title": "Resolve a conflict in the list of fixed limits",
+  "title": "Resolve the conflict of pull request #58",
   "role": "main",
   "kind": "conflict",
   "source": {
@@ -14,6 +14,9 @@
   "github": "write",
   "modes": [],
   "operations": [],
+  "before": {
+    "src/hub/deploys.py": null
+  },
   "expect": {
     "changed": [
       "limits/fixed_limits.json"

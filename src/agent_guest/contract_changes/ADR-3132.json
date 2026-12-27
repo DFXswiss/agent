@@ -1,0 +1,9 @@
+{
+  "summary": "A resumed or restored conversation that began under other session rules gets the current ones through the session notice, in parts over consecutive hook answers (ADR-3132); only the description of the notice changes. It also repairs develop 1947927, which changed result_task_capture without a change file.",
+  "parts": [
+    "contracts/mcp/objects.json"
+  ],
+  "covers": [
+    "19479279ac758c79cbdb4eccc9e4ba16d197443e"
+  ]
+}

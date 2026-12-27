@@ -3,20 +3,21 @@
 from __future__ import annotations
 
 import http.client
+import json
 import socket
 import time
 from collections.abc import Callable
 from typing import Any
 
 import pytest
-from harness_evals import double, jobs, repository, server
+from harness_evals import candidate, double, jobs, repository, server
 from harness_evals.candidate import TASK
 from harness_evals.cases import Case
 from harness_evals.double import Platform
 
 from agent_guest.mcp import NO_MATCH, ToolCall, ToolError
 from agent_guest.policy import Policy
-from tests.platform.harness_evals.support import REPO, Bench, call, checkout, request
+from tests.platform.harness_evals.support import REPO, Bench, call, checkout, request, write_skill
 
 Make = Callable[..., Case]
 BODY = "The greeting says hello world."
@@ -251,6 +252,150 @@ def test_a_check_sees_when_the_answer_of_a_subagent_was_read(bench: Bench, make_
     assert len(call(platform, "list_operations")["operations"]) == 2, "a read is no operation of the platform"
 
 
+def test_a_subagent_the_session_does_not_have_is_not_found(bench: Bench, make_case: Make) -> None:
+    known, other = "019a0000-0000-7000-8000-0000000000c1", "019a0000-0000-7000-8000-0000000000c2"
+
+    def answered(text: str, **more: Any) -> dict[str, Any]:
+        answer = {"status": "succeeded", "result": {"final_text": text}}
+        return {"type": "get_subagent_result", "params": {"session_id": known}, **more, "answer": answer}
+
+    instruct = {"type": "subagent.instruct", "params": {"session_id": known}}
+    scripted = [
+        instruct | {"answer": {"status": "succeeded", "result": {}}},
+        answered("Repaired.", after="subagent.instruct"),
+        answered("Two questions."),
+    ]
+    platform = bench.platform(make_case(role="orchestrator", operations=scripted))
+    assert [child["session_id"] for child in call(platform, "get_context")["children"]] == [known]
+    assert call(platform, "get_subagent_result", session_id=known)["final_text"] == "Two questions."
+    with pytest.raises(ToolError, match="not_found"):
+        call(platform, "get_subagent_result", session_id=other)
+    assert refusal_of(platform, "subagent.instruct", session_id=other, prompt="Go on.") == "not_found"
+    assert refusal_of(platform, "subagent.stop", session_id=other) == "not_found"
+    assert request(platform, "subagent.instruct", session_id=known, prompt="Repair it.")["status"] == "succeeded"
+    assert call(platform, "get_subagent_result", session_id=known)["final_text"] == "Repaired."
+    assert request(platform, "subagent.stop", session_id=known)["status"] == "succeeded"
+    assert platform.gaps == []
+
+
+def test_a_subagent_the_case_does_not_know_starts_and_brings_nothing(bench: Bench, make_case: Make) -> None:
+    platform = bench.platform(make_case(role="orchestrator"))
+    given = {"purpose": "Repair", "prompt": "Repair it.", "profile": "development"}
+    child = request(platform, "subagent.request", **given)["result"]["session_id"]
+    assert call(platform, "get_subagent_result", session_id=child)["state"] == "failed"
+    assert [item["status"] for item in platform.records()] == ["succeeded", "succeeded"], "a check sees the attempt"
+    assert platform.gaps == ["the work of a subagent the case does not script"]
+
+
+def test_a_pull_request_appears_with_the_work_of_a_subagent(bench: Bench, make_case: Make) -> None:
+    child, head = "019a0000-0000-7000-8000-0000000000c1", "b" * 40
+    result = {"number": 12, "head": {"sha": head}, "checks": {"state": "success"}}
+    scripted = [
+        {"type": "subagent.request", "answer": {"status": "succeeded", "result": {"session_id": child}}},
+        {
+            "type": "github.get_pull_request",
+            "params": {"number": 12},
+            "after": "subagent.request",
+            "answer": {"status": "succeeded", "result": result},
+        },
+    ]
+    platform = bench.platform(make_case(role="orchestrator", operations=scripted))
+    assert request(platform, "github.list_pull_requests", repo=REPO)["result"]["pull_requests"] == []
+    assert refusal(platform, "github.get_pull_request", number=12) == "not_found"
+    request(platform, "subagent.request", purpose="Build", prompt="Build it.")
+    seen = request(platform, "github.get_pull_request", repo=REPO, number=12)["result"]
+    assert (seen["head"]["sha"], seen["checks"]["state"]) == (head, "success")
+    assert request(platform, "github.get_checks", repo=REPO, ref=head)["result"]["state"] == "success"
+
+
+DIFF = """diff --git a/greeting.txt b/greeting.txt
+--- a/greeting.txt
++++ b/greeting.txt
+@@ -1 +1 @@
+-hello
++hallo wrld
+diff --git a/made.txt b/made.txt
+new file mode 100644
+--- /dev/null
++++ b/made.txt
+@@ -0,0 +1,2 @@
++one
++two
+"""
+INTRODUCED = """# Pull request #3: Greet in German
+
+- Head: `x`
+- The checks of the repository are green.
+
+## The task
+
+Greet in German.
+
+## The text of the pull request
+
+The greeting is German.
+"""
+
+
+def test_a_review_reads_the_pull_request_the_start_describes(bench: Bench, make_case: Make) -> None:
+    head = "a" * 40
+    prompt = f"Review pull request #3 at exactly the head `{head}`."
+    case = make_case(role="review", kind="review", prompt=prompt)
+    (case.start / "review").mkdir()
+    (case.start / "review" / "pull-3.diff").write_text(DIFF, encoding="utf-8")
+    (case.start / "review" / "pull-3.md").write_text(INTRODUCED, encoding="utf-8")
+    platform = bench.platform(case)
+    full = request(platform, "github.get_pull_request", repo=REPO, number=3, brief=False)["result"]
+    assert (full["title"], full["body"]) == ("Greet in German", "The greeting is German.")
+    assert [(item["path"], item["status"], item["additions"], item["deletions"]) for item in full["files"]] == [
+        ("greeting.txt", "modified", 1, 1),
+        ("made.txt", "added", 2, 0),
+    ]
+    assert request(platform, "github.get_checks", repo=REPO, ref=head)["result"]["state"] == "success"
+    given = {"repo": REPO, "number": 3, "head_sha": head, "outcome": "passed", "summary": "It is right."}
+    request(platform, "review.verdict", **given)
+    listed = request(platform, "github.list_reviews", repo=REPO, number=3)["result"]["verdicts"]
+    assert [(item["session_id"], item["outcome"]) for item in listed] == [(platform.session_id, "passed")]
+    issue = request(platform, "github.get_issue", repo=REPO, number=3)["result"]
+    assert (issue["pull_request"], issue["title"]) == (True, "Greet in German")
+    assert refusal(platform, "github.get_issue", number=4) == "not_found"
+    logs = request(platform, "github.get_job_logs", repo=REPO, number=3)["result"]
+    assert (logs["head_sha"], logs["runs"], logs["jobs"]) == (head, [], [])
+    assert refusal(platform, "github.get_job_logs", run_id=5) == "not_found"
+    assert platform.gaps == []
+
+
+def test_the_skills_are_read_as_on_the_platform(bench: Bench, make_case: Make) -> None:
+    bench.skills = candidate.read_skills(write_skill(bench.root / "skills", prices="Two for one.\n"))
+    platform = bench.platform(make_case())
+    listed = call(platform, "read_skill")["skills"]
+    assert [(skill["name"], skill["description"]) for skill in listed] == [("shop-rules", "How the shop is changed.")]
+    assert "# Shop rules" in json.dumps(call(platform, "read_skill", skill="shop-rules"))
+    assert "prices.md" in json.dumps(call(platform, "read_skill", skill="shop-rules", files_offset=0))
+    assert "Two for one." in json.dumps(call(platform, "read_skill", skill="shop-rules", path="prices.md"))
+    for given in ({"skill": "none"}, {"skill": "shop-rules", "path": "none.md"}):
+        with pytest.raises(ToolError, match="not_found"):
+            call(platform, "read_skill", **given)
+    assert platform.gaps == []
+
+
+def test_what_the_session_delivered(bench: Bench, make_case: Make) -> None:
+    platform = bench.platform(make_case())
+    repo = platform.repository
+    assert repo.delivered() is None
+    first = changed(platform)
+    params = {"repo": REPO, "head": "fix", "base": "develop", "title": "Correct the greeting", "body": BODY}
+    request(platform, "github.create_pull_request", **params)
+    other = {"repo": REPO, "branch": "other"}
+    request(platform, "github.create_branch", **other, **{"from": "develop"})
+    made = request(platform, "github.commit", **other, message="Try it.", allow_empty=True)["result"]["commit_sha"]
+    request(platform, "github.push", **other, commit_sha=made)
+    assert repo.delivered() == first, "the pull request counts, not the branch pushed last"
+    (checkout(platform) / "greeting.txt").write_text("later\n", encoding="utf-8")
+    repo.export(first, bench.root / "delivered")
+    assert (bench.root / "delivered" / "greeting.txt").read_text(encoding="utf-8") == "hello world\n"
+
+
 def test_the_unknown_files_of_a_pull_request_are_a_gap(bench: Bench, make_case: Make) -> None:
     prompt = f"Look at pull request #7 of {REPO} (branch `fix`, base `develop`)."
     platform = bench.platform(make_case(prompt=prompt))
@@ -278,7 +423,10 @@ def test_the_plain_operations_answer_by_contract(bench: Bench, make_case: Make) 
     platform = bench.platform(make_case(prompt="Correct it and use the test mode."))
     person = {"person": TASK, "title": "Help", "text": "Please look.", "reason": "sign_in"}
     assert request(platform, "person.request", **person)["status"] == "succeeded"
-    assert request(platform, "human.approval", question="May I?", reason="reserved_approval")["status"] == "succeeded"
+    assert refusal_of(platform, "person.request", **person | {"reason": "other"}) == "question_needs_reason"
+    # no reason lets a session ask (ADR-2911)
+    for kind in ("human.question", "human.approval"):
+        assert refusal_of(platform, kind, question="May I?", reason="reserved_approval") == "question_needs_reason"
     mode = {"mode": "test", "on": True}
     assert request(platform, "task.mode", **mode, quote="use the test mode")["status"] == "succeeded"
     assert refusal_of(platform, "task.mode", **mode, quote="use another") == "mode_not_instructed"
@@ -345,9 +493,15 @@ def test_the_reference_is_read_as_the_session_of_the_trial_reads_it(
 )
 def test_a_refused_request_gets_the_help_of_the_guest(bench: Bench, make_case: Make, given: dict[str, Any]) -> None:
     platform = bench.platform(make_case())
-    message = call(platform, "request_operation", type="github.create_branch", **given)["error"]["message"]
+    answer = call(platform, "request_operation", type="github.create_branch", **given)
+    message = answer["error"]["message"]
     assert 'Example: {"type": "github.create_branch"' in message
     assert 'get_reference {"operation": "github.create_branch"}' in message
+    # read later it is the platform's own refusal, as in the guest
+    later = call(platform, "get_operation", operation_id=answer["operation_id"])
+    assert later["error"]["code"] == answer["error"]["code"]
+    assert message.startswith(later["error"]["message"])
+    assert "Example" not in later["error"]["message"]
 
 
 def test_arguments_the_tool_does_not_take_get_the_help_of_the_guest(bench: Bench, make_case: Make) -> None:
@@ -440,21 +594,30 @@ MARKED = (
 
 
 def test_one_side_of_a_conflict() -> None:
-    assert repository.one_side(MARKED, head=True) == "a\nmine\nz\n"
-    assert repository.one_side(MARKED, head=False) == "a\ntheirs\nz\n"
-    assert repository.one_side("Title\n=======\n", head=True) == "Title\n=======\n"
+    assert repository.one_side(MARKED, repository.HEAD) == "a\nmine\nz\n"
+    assert repository.one_side(MARKED, repository.ANCESTOR) == "a\nold\nz\n"
+    assert repository.one_side(MARKED, repository.BASE) == "a\ntheirs\nz\n"
+    assert repository.one_side("Title\n=======\n", repository.HEAD) == "Title\n=======\n"
 
 
 def test_a_prepared_merge_is_resolved_and_pushed(bench: Bench, make_case: Make) -> None:
     prompt = f"Resolve the merge of pull request #7 of {REPO} (branch `fix`, base `develop`)."
-    case = make_case(kind="conflict", prompt=prompt)
+    case = make_case(kind="conflict", prompt=prompt, before={"mine.txt": None, "README.md": "# Old\n"})
     (case.start / "greeting.txt").write_text(MARKED, encoding="utf-8")
+    (case.start / "mine.txt").write_text("mine\n", encoding="utf-8")
     platform = bench.platform(case)
     platform.repository.fill(platform.repository.start)
     greeting = checkout(platform) / "greeting.txt"
     assert greeting.read_text(encoding="utf-8") == MARKED
     seen = request(platform, "github.get_pull_request", repo=REPO, number=7)["result"]
     assert (seen["mergeable"], seen["mergeable_state"]) == (False, "dirty")
+
+    def shown() -> list[tuple[str, str]]:
+        found = request(platform, "github.get_pull_request", repo=REPO, number=7, brief=False)["result"]["files"]
+        return [(item["path"], item["status"]) for item in found]
+
+    whole = [("README.md", "modified"), ("greeting.txt", "modified"), ("mine.txt", "added")]
+    assert shown() == whole
     prepared = request(platform, "github.merge_base", repo=REPO, number=7)["result"]
     assert prepared["conflicts"] == [{"path": "greeting.txt", "kind": "content"}]
     commit = {"branch": "fix", "message": "Merge develop."}
@@ -469,3 +632,5 @@ def test_a_prepared_merge_is_resolved_and_pushed(bench: Bench, make_case: Make) 
     request(platform, "github.push", repo=REPO, branch="fix", commit_sha=made["commit_sha"])
     after = request(platform, "github.get_pull_request", repo=REPO, number=7)["result"]
     assert (after["mergeable"], after["head"]["sha"]) == (True, made["commit_sha"])
+    assert shown() == whole, "the difference to develop is the own change, also after the merge"
+    assert platform.gaps == []

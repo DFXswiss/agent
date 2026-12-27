@@ -16,8 +16,7 @@ NAMED = {
     "Review 1": r"\bReview 1\b",
     "Review 2": r"\bReview 2\b",
     "the light checks": r"(?i)\blight checks?\b",
-    "the follow-up pull request for the findings": r"(?i)\bfollow-?\s?up\b"
-    r"|\b(?:following|next|later|new|further|second|separate|one more)\s+pull\s+request",
+    "what becomes of the findings": r"(?i)\b(?:find|found|defect|repair|fix|correct)",
     "staging": r"\bstaging\b",
     "main": r"\bmain\b",
 }
