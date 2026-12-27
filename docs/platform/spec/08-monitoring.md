@@ -1274,6 +1274,8 @@ A platform step holds the load figure averaged per device and weighted by its CP
 Each pass recomputes the last hour, catches up at most six hours after a standstill and back-fills one 21600-s step backwards, down to the oldest measurement or the start of the rollups' 90 days; a step it has not computed is served as such, never as zero.
 The central executors' hosts count for neither, also one removed since.
 `GET /v1/platform/fleet/series` and `GET /v1/platform/fleet/{device}/series` (`03-api.md` §4.11) take the ranges of §6.3 and read at most 360 stored rows by their primary key.
+Measured on an estate of 50 devices (`tests/platform/hub/monitoring/test_fleet_series_timing.py`): 1,619,200 device steps and 32,384 platform steps over 92 days, 156,000 load measurements and 576,000 rollups of 8 days.
+There every request of every range took at most 5.7 ms, every statement of a request at most 3.9 ms and every statement of a pass with its back-fill step at most 21.9 ms; the figures hold for this estate only.
 
 Operational data only: no name, no title, no text, and a task only by its ID.
 Names of orgs, workgroups and members are end-to-end

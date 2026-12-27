@@ -698,7 +698,8 @@ describe('platform overview: the landing page', () => {
     fireEvent.change(screen.getByLabelText('State'), { target: { value: 'paused' } });
     expect(screen.queryAllByTestId('platform-fleet.device')).toHaveLength(0);
     fireEvent.change(screen.getByLabelText('State'), { target: { value: '' } });
-    fireEvent.click(screen.getByTestId('calm.filter.more'));
+    // the search, the state and the kind are three controls: all fit, so no "More filters" (`VISIBLE_CONTROLS`)
+    expect(screen.queryByTestId('calm.filter.more')).toBeNull();
     fireEvent.change(screen.getByLabelText('Kind'), { target: { value: 'org' } });
     expect(devices().map((row) => row.dataset.kind)).toEqual(['org']);
     fireEvent.change(screen.getByLabelText('Kind'), { target: { value: '' } });

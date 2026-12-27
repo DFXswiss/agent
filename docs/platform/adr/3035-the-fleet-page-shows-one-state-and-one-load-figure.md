@@ -46,6 +46,9 @@ It builds on [ADR-2928](2928-a-device-takes-work-by-what-its-disk-really-holds.m
 7. **Rights.**
    Both series need `platform:admin` and are audited as `read.platform.fleet_series` and `read.platform.fleet_device_series`.
    Every request and every statement stays within 100 ms.
+   Measured by `tests/platform/hub/monitoring/test_fleet_series_timing.py` (test run `tr-20b049cb8c1f`, twice) on 50 devices with 92 days of stored steps (1,619,200 device steps, 32,384 platform steps), 156,000 load measurements and 8 days of 5-minute rollups (576,000 rows).
+   The slowest of 20 requests per range took 5.6 ms for the platform's series and 5.7 ms for a device's, their slowest statements 1.3 ms and 3.9 ms; the slowest statement of one pass of the job with its back-fill step took 21.9 ms.
+   The figures hold for this estate only; a larger one was not measured.
 
 ## Consequences
 

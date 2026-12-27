@@ -287,6 +287,8 @@ describe('parseFleet', () => {
       active_sessions: 2,
       test_vms: { ci: 0, test_run: 0 },
       active_test_vms: { ci: 0, test_run: 0 },
+      // ADR-3035: the fixture predates the devices per state, which a hub without them leaves out
+      states: null,
     });
     // the agent VM with its two sessions is the device's active work; the pool, stopped, set aside and stale work VM
     // are inventory only
