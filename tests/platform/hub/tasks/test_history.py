@@ -14,7 +14,7 @@ from tests.platform.hub.conftest import HubHarness
 from tests.platform.hub.events.support import Json
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.tasks.support import Desk
-from tests.platform.hub.tasks.test_tickets import _capture, _history
+from tests.platform.hub.tasks.test_tickets import _capture, _history, _link, _second_wg
 
 PARTS = ("history", "people", "charges/people", "consumption/sessions", "consumption/workvms")
 
@@ -142,6 +142,58 @@ def test_a_value_set_too_far_back_is_absent(desk: Desk, changed: str, monkeypatc
     older = _get(desk.scene.reader, f"/v1/tasks/{changed}/history", limit="1", before=page["next_before"])
     assert older["entries"][0]["row"]["action"] == "task.close"
     assert older["entries"][0]["old"] == {}
+
+
+def _links_of(rows: list[Json]) -> list[tuple[str, str]]:
+    """The action and the other task of each link row of a history."""
+    audited = [entry["row"] for entry in rows if entry["source"] == "audit"]
+    return [
+        (row["action"], row["detail"]["other_task_id"])
+        for row in audited
+        if row["action"] in ("task.link", "task.unlink")
+    ]
+
+
+@pytest.mark.parametrize("limit", [1, 2, 200])
+def test_a_link_to_a_task_the_reader_does_not_read_is_in_no_row_total_or_cursor(
+    desk: Desk, changed: str, limit: int
+) -> None:
+    """Links to a task of a workgroup only the admin reads, made, removed and made again: the reader's history is the
+    one without them on every page, the admin sees each of their rows, and both see the link to a task both read."""
+    admin, reader, clock = desk.scene.admin, desk.scene.reader, desk.hub.clock
+    path = f"/v1/tasks/{changed}/history"
+    secret = _capture(desk, admin, wg=_second_wg(desk))
+    shared = _capture(desk)
+    first = new_id()
+    clock.advance(1)
+    assert _link(admin, changed, secret, link=first).status_code == 200
+    clock.advance(1)
+    assert _link(admin, changed, shared).status_code == 200
+    clock.advance(1)
+    assert admin.browser.delete(f"/v1/tasks/{changed}/links/{first}").status_code == 200
+    clock.advance(1)
+    assert _link(admin, changed, secret).status_code == 200
+    everything, _sizes = _walk(admin, path, "entries", limit)
+    assert _links_of(everything) == [
+        ("task.link", secret),
+        ("task.unlink", secret),
+        ("task.link", shared),
+        ("task.link", secret),
+    ]
+    seen, _sizes = _walk(reader, path, "entries", limit)
+    assert _links_of(seen) == [("task.link", shared)]
+    assert seen == [entry for entry in everything if secret not in str(entry)]
+
+
+def test_a_link_to_a_task_that_is_gone_is_in_nobody_s_history(desk: Desk, changed: str) -> None:
+    """Who read it cannot be told any more, so its rows are hidden: rows and total are those from before the link."""
+    admin, path = desk.scene.admin, f"/v1/tasks/{changed}/history"
+    before = _get(admin, path)
+    other = _capture(desk)
+    assert _link(admin, changed, other).status_code == 200
+    assert _get(admin, path)["total"] == before["total"] + 1
+    desk.execute("DELETE FROM hub.task WHERE id = %s", other)
+    assert _get(admin, path) == before
 
 
 def test_the_people_of_a_task_with_their_roles(desk: Desk) -> None:

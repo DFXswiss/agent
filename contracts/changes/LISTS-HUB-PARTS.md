@@ -22,11 +22,12 @@ A request without the new parameters gets the answer of before; a page that exis
 - Every `total` is counted up to 10001, which means that many or more, and comes from the same snapshot of the database as its page.
 - A page of the history, or of the whiteboards with `events=true`, holds at most 1 MiB of stored events beyond its first entry: a page shorter than `limit` is not the last one, only `next_before` null is.
 - `limit` alone leaves `people` of the charges whole, because clients of today send `limit` and show every person.
+- The history neither lists nor counts a link to a task the caller does not read, so two readers of one task may get different rows and totals.
 - A value the audit never recorded is absent from `old`; null is a recorded empty value.
 
 ## Compatibility
 - An older client works with a newer hub: it sends none of the parameters and ignores the new fields.
-- An older hub answers the new routes with `404` and ignores the new parameters; the web client ships with its hub.
+- An older hub answers the new routes with `404` and refuses the new parameters with `400 request_invalid`; the web client ships with its hub.
 
 ## Fixtures
 - Request and response of `task-history`, `task-people`, `task-charges-people`, `task-consumption-sessions` and `task-consumption-workvms`, and the five audit details.

@@ -3,7 +3,9 @@
 An entry is one stored record of a change, of one of two sources the client used to join itself:
 
 - **audit** (`a<seq>`): an audit row of the task with one of the actions `ACTIONS`; a `task.fields` row only when it
-  names one of `FIELDS`. `row` is the row as `GET /v1/orgs/{org}/audit` answers it, `old` the values before it.
+  names one of `FIELDS`. `row` is the row as `GET /v1/orgs/{org}/audit` answers it, `old` the values before it. A
+  `task.link` or `task.unlink` row stands only for who reads the other task, as `GET /v1/tasks/{task}/links` lists the
+  links: the rows of every other one, a deleted task included, are neither listed nor counted (`_hidden`).
 - **event** (`e<scope_seq>`): a stored event of the kinds `KINDS`, which the hub cannot open. `previous` is the event of
   the same kind before it, null for the first: the client opens both and names what changed.
 
@@ -12,7 +14,8 @@ the last entry; a new entry never moves another. A page has at most `limit` entr
 bytes of events beyond its first entry, so it may end early; `next_before` then goes on behind it.
 
 **Total.** Both sources are counted from the partial indexes `audit_task_history` and `event_task_history`, whose
-conditions are exactly these, up to `TOTAL_MAX` + 1, which says "more than `TOTAL_MAX`".
+conditions are exactly these, up to `TOTAL_MAX` + 1, which says "more than `TOTAL_MAX`"; the hidden link rows are taken
+off, and the audit rows are counted that much further for it.
 
 **Old values.** The audit row of a change names only the new value, so `old` is what the rows before it (by `seq`) last
 said, by the rules of the reports' projection (`agent_hub.reports.projection.changed`): `task.create` starts a captured
@@ -40,6 +43,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.events import paging
 from agent_hub.events.read import stored_json
 from agent_hub.events.totals import TOTAL_MAX
+from agent_hub.orgs import rights
 
 Connection = psycopg.Connection[Any]
 KINDS = ("task.meta", "task.fields")
@@ -63,13 +67,20 @@ _ROW = (
 """The condition of the index `audit_task_history`: a field changed to none is there with the value null of JSON."""
 _EVENT = "e.task_id = %(task)s AND e.scope_id = %(scope)s AND e.kind IN ('task.meta', 'task.fields')"
 _TOTAL = (
-    f"SELECT (SELECT count(*) FROM (SELECT 1 FROM hub.audit a WHERE {_ROW} LIMIT %(bound)s) c)"
+    f"SELECT (SELECT count(*) FROM (SELECT 1 FROM hub.audit a WHERE {_ROW} LIMIT %(audit_bound)s) c)"
     f" + (SELECT count(*) FROM (SELECT 1 FROM hub.event e WHERE {_EVENT} LIMIT %(bound)s) c)"
 )
 _AUDIT_PAGE = (
     f"SELECT {audit.COLUMNS} FROM hub.audit a WHERE {_ROW} AND (a.at, a.seq) < (%(at)s, %(audit_below)s)"
+    " AND coalesce(a.detail ->> 'other_task_id', '') <> ALL(%(hidden)s::text[])"
     " ORDER BY a.at DESC, a.seq DESC LIMIT %(limit)s"
 )
+_LINKED = (
+    "SELECT a.detail ->> 'other_task_id', t.wg_id, count(*) FROM hub.audit a"
+    " LEFT JOIN hub.task t ON t.id = (a.detail ->> 'other_task_id')::uuid"
+    " WHERE a.task_id = %(task)s AND a.action IN ('task.link', 'task.unlink') GROUP BY 1, 2"
+)
+"""The other tasks the link rows of the task name, each with its workgroup (null when it is gone) and its rows."""
 _BYTES = "{0}.size + octet_length({0}.header_text) + 64"
 _EVENT_PAGE = (
     f"SELECT e.received_at, e.scope_seq, {_BYTES.format('e')} AS bytes, p.scope_seq, coalesce(p.bytes, 0)"
@@ -170,9 +181,23 @@ def _old_values(connection: Connection, task: UUID, rows: Sequence[tuple[Any, ..
     return found
 
 
-def page(connection: Connection, task: UUID, scope: UUID, window: paging.Window) -> dict[str, Any]:
-    """One page of the history of a task of the workgroup `scope` (module docstring)."""
-    values: dict[str, Any] = {"task": task, "scope": scope, "bound": TOTAL_MAX + 1, "limit": window.limit + 1}
+def _hidden(connection: Connection, task: UUID, user: UUID) -> dict[str, int]:
+    """The other tasks of the link rows that `user` does not read, each with the number of its rows."""
+    linked = connection.execute(_LINKED, {"task": task}).fetchall()
+    readable = {
+        wg: rights.can(connection, user, rights.TASK_READ, wg_id=wg)
+        for wg in {wg for _other, wg, _rows in linked if wg is not None}
+    }
+    return {other: int(rows) for other, wg, rows in linked if not readable.get(wg, False)}
+
+
+def page(connection: Connection, task: UUID, scope: UUID, user: UUID, window: paging.Window) -> dict[str, Any]:
+    """One page of the history of a task of the workgroup `scope` as `user`, who reads it, may see it (module
+    docstring)."""
+    hidden = _hidden(connection, task, user)
+    unseen = sum(hidden.values())
+    values: dict[str, Any] = {"task": task, "scope": scope, "hidden": list(hidden), "limit": window.limit + 1}
+    values.update(bound=TOTAL_MAX + 1, audit_bound=TOTAL_MAX + 1 + unseen)
     # a statement without FROM always answers a row
     counted = cast(tuple[Any, ...], connection.execute(_TOTAL, values).fetchone())
     at: datetime | str = "infinity"
@@ -221,5 +246,5 @@ def page(connection: Connection, task: UUID, scope: UUID, window: paging.Window)
     return {
         "entries": entries,
         "next_before": paging.encode_cursor(kept[-1][0], entries[-1]["id"]) if more else None,
-        "total": min(int(counted[0]), TOTAL_MAX + 1),
+        "total": min(int(counted[0]) - unseen, TOTAL_MAX + 1),
     }

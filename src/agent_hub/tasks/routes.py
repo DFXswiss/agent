@@ -1060,7 +1060,7 @@ async def get_task_history(
     user, task_id = cast(UUID, principal.principal_id), path_id(task)
     window = paging.page(before, limit, history.entry_key)
     return await asyncio.to_thread(
-        _part, context, user, task_id, lambda connection, wg: history.page(connection, task_id, wg, window)
+        _part, context, user, task_id, lambda connection, wg: history.page(connection, task_id, wg, user, window)
     )
 
 

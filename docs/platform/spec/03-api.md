@@ -1220,6 +1220,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
     - An audit row is `{id:"a<seq>",at,source:"audit",row,old}`, `row` as `GET /v1/orgs/{org}/audit` answers it without `actors`: `task.create`, `task.close`, `task.link`, `task.unlink`, and `task.fields` when it names `status`, `status_id`, `urgency`, `assignee_id` or `topic_id`.
       `old` holds the values before the row of those fields it changes, `status` and `status_id` both when it changes one of them; `task.close` changes `status`.
       Null is a recorded empty value; a field is absent when no earlier row names it or the row that does lies more than 2000 rows back.
+      A `task.link` or `task.unlink` row whose other task the caller does not read, or which is gone, is neither listed nor counted, as in `GET /v1/tasks/{task}/links`.
     - A sealed event is `{id:"e<scope_seq>",at,source:"event",event,previous}` of the kinds `task.meta` and `task.fields`, `at` its `received_at` and `previous` the stored event of the same kind and task before it, null for the first.
       The hub opens neither: the client compares the two.
     `total` counts entries up to 10001 (that many or more).
