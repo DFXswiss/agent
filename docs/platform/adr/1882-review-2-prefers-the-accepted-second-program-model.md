@@ -828,7 +828,7 @@ A list that holds subscriptions of both programs must say which entry is which; 
    Every entry names its provider family in `provider`, the field and the values `GET /v1/me/subscriptions/summary` and `shared` of `GET /v1/me/subscriptions` had already: `claude` for a `claude_subscription` record, `openai` for an `openai_subscription` record.
    The record's `kind` is not used: a client would need the hub's table from kind to family, and a shared entry names no kind.
 2. **The routes.**
-   New are the own rows of `GET /v1/me/subscriptions`, `GET /v1/me/subscriptions/usage`, both lists of `GET /v1/orgs/{org}/subscriptions` and `GET /v1/device/subscriptions` ([SUB-PROVIDER](../../../contracts/changes/SUB-PROVIDER.md)).
+   New are the own rows of `GET /v1/me/subscriptions`, `GET /v1/me/subscriptions/usage`, both lists of `GET /v1/orgs/{org}/subscriptions` and `GET /v1/device/subscriptions` (`contracts/changes/SUB-PROVIDER.md`).
    The provider is derived from the kind of the row the hub reads anyway, so no route has a further statement or a lookup per entry.
    It is named for another owner's subscription too; nothing else of the record is.
    The use is kept for records of the first program only (`agent_hub.subscriptions.outbox`), so the usage route names `claude` in every entry until the use of the second program is kept per subscription as well.
