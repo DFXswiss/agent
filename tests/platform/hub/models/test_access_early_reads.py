@@ -24,7 +24,7 @@ from agent_hub.scheduler import settings
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.models.candidate_support import key_of, owners, seed
 from tests.platform.hub.models.support import Keys
-from tests.platform.hub.models.test_access import T0, _decide, _further, _session, _settings
+from tests.platform.hub.models.test_access import T0, _candidates, _decide, _further, _session, _settings
 from tests.platform.hub.models.test_access_candidate_rows_timing import ROOM
 from tests.platform.hub.models.test_pinned import _desk, _obeying
 
@@ -101,6 +101,48 @@ def test_a_session_keeps_a_subscription_that_changed_its_owner(keys: Keys) -> No
     second = _decide(keys, _session(keys), T0 + timedelta(seconds=6))
     assert second is not None
     assert second.key == record
+
+
+def test_a_report_during_a_new_verdict_never_lets_an_expired_subscription_serve(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The device reports an unreadable quota and the expired token at once, after the decision asked early and before
+    it judges a row that does not hold: the new reading goes with the new mark, never with the early answer."""
+    admin = keys.bill.scene.admin
+    expired, other = _further(keys, admin.id, 100), _further(keys, admin.id, 50)
+    session = _session(keys)
+    _settings(keys, "subscription")
+    _build(keys)
+    keys.execute("UPDATE hub.access_candidate SET mac = sha256(mac) WHERE credential_id = %s", expired)
+    judged: list[int] = []
+    real = candidate_rows._judge
+
+    def reported_first(connection: Any, org: UUID, releases: list[Any], **options: Any) -> Any:
+        at = keys.hub.clock() + timedelta(seconds=1)
+        judged.append(len(releases))
+        keys.execute(
+            "UPDATE hub.subscription_quota SET windows = NULL, unreadable = true, fetched_at = %s"
+            " WHERE credential_id = %s",
+            at,
+            expired,
+        )
+        keys.execute(
+            "INSERT INTO hub.subscription_need (credential_id, owner_id, cause, fetched_at, since, device_id)"
+            " VALUES (%s, %s, 'token_expired', %s, %s, %s)",
+            expired,
+            admin.id,
+            at,
+            at,
+            keys.device.id,
+        )
+        return real(connection, org, releases, **options)
+
+    monkeypatch.setattr(candidate_rows, "_judge", reported_first)
+    order = _decide(keys, session, T0, True)
+    assert judged == [1]
+    assert order is not None
+    assert order.key == other
+    assert _candidates(keys, session)[expired]["reason"] == access.TOKEN
 
 
 def _statements(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, tuple[int, ...]]]:

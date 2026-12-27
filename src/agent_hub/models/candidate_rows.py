@@ -49,7 +49,7 @@ import json
 import logging
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import AbstractContextManager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from functools import lru_cache
 from typing import Any
@@ -283,12 +283,15 @@ def known(connection: Connection) -> list[tuple[UUID, bool]]:
 class Prepared:
     """What `read` gives the decision of an organization: the releases, newest change first, each with its record's
     verdict (`verdicts`, in the same order), the newest readings by record (`store.readings_of`) and the records whose
-    token needs a login (`stale`, the keys as text)."""
+    token needs a login (`stale`, the keys as text). `stands`: every row and the list itself held, so the releases and
+    readings are the ones of `READ` alone, and what was asked right after it (`read` with `ahead`) goes with them; no
+    part of what the list says, so two results are equal without it."""
 
     releases: list[Release]
     verdicts: list[str]
     readings: dict[UUID, dict[str, Any]]
     stale: set[str]
+    stands: bool = field(default=False, compare=False)
 
 
 def _part(value: bytes) -> bytes:
@@ -439,9 +442,11 @@ def read(
     `needs` false leaves the need marks to the caller (`admin_read` reads them once for every list it merges).
     `ahead` gets the records of the rows and their owners before a row is checked: what the caller asks the database
     for them it sends then, and the statement of the need marks is sent as well, so within a pipeline
-    (`agent_hub.operations.register`) the database answers while the MACs are checked here (ADR-1191). The rows may
-    not be the releases (a row whose release is gone, a release without a row): the caller compares them with the
-    releases, as the need marks are read again for other ones."""
+    (`agent_hub.operations.register`) the database answers while the MACs are checked here (ADR-1191). These answers
+    count only when every row and the list hold (`Prepared.stands`). Else the releases, and the readings of the ones
+    judged anew, are read after them: a report of a quota that commits in between moves a reading and its need mark
+    together, and the new reading with the old mark would let an expired subscription serve. So the need marks are
+    read again then, and the caller asks again as well."""
     if key is None:
         return current(connection, org, platform)
     mode = platform is not None
@@ -483,8 +488,8 @@ def read(
         else:
             connection.execute(INCOMPLETE, (org, mode))
     ids = [release.id for release in releases]
-    stale = marks() if ids == order else _needs(connection, ids) if needs else set()
-    return Prepared(releases, verdicts, readings, stale)
+    stale = marks() if not moved else _needs(connection, ids) if needs else set()
+    return Prepared(releases, verdicts, readings, stale, stands=not moved)
 
 
 def admin_read(

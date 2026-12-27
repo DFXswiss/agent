@@ -95,17 +95,60 @@ def test_a_request_takes_the_prepared_plans(ops: Ops) -> None:
     assert [text[:200] for text in sorted(prepared - used - decision)] == []
 
 
+def _database_error(connection: psycopg.Connection[Any], *_args: Any) -> None:
+    connection.execute("SELECT 1 / 0")
+
+
+def _other_error(connection: psycopg.Connection[Any], *_args: Any) -> None:
+    connection.execute("SELECT 1")
+    raise ValueError("a value no line may hold")
+
+
+@pytest.mark.parametrize(
+    ("failing", "named"), [(_database_error, "DivisionByZero:22012"), (_other_error, "ValueError:-")]
+)
 def test_a_failure_leaves_the_connection_usable(
-    migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    migrated_db: HubDatabase,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    failing: Any,
+    named: str,
 ) -> None:
-    def failing(connection: psycopg.Connection[Any], *_args: Any) -> None:
-        connection.execute("SELECT 1 / 0")
+    """Whatever fails, the connection is lent idle, and one line names the error by its class alone."""
 
     monkeypatch.setattr(placement, "rehearse", failing)
     with caplog.at_level(logging.WARNING, logger="agent_hub.db"), psycopg.connect(migrated_db.writer_url) as connection:
         pool_module.configure_warm(connection)
         assert connection.info.transaction_status == psycopg.pq.TransactionStatus.IDLE
         assert planned(connection) == {}
-    assert [item.getMessage() for item in caplog.records] == [
-        "rehearsal of a registration's reads failed: DivisionByZero:22012"
-    ]
+    assert [item.getMessage() for item in caplog.records] == [f"rehearsal of a registration's reads failed: {named}"]
+
+
+def test_a_connection_that_breaks_is_given_up_and_replaced(
+    migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A broken connection is never lent: the error reaches the pool, which opens another one and prepares it."""
+    broken: list[psycopg.Connection[Any]] = []
+    real = placement.rehearse
+
+    def losing(connection: psycopg.Connection[Any], *args: Any) -> None:
+        if not broken:
+            broken.append(connection)
+            connection.close()
+            raise psycopg.OperationalError("the connection broke")
+        real(connection, *args)
+
+    monkeypatch.setattr(placement, "rehearse", losing)
+    with psycopg.connect(migrated_db.writer_url) as connection, pytest.raises(psycopg.OperationalError):
+        pool_module.configure_warm(connection)
+    broken.clear()
+    with caplog.at_level(logging.WARNING, logger="agent_hub.db"):
+        pool = pool_module.open_served_pool(parse_connection_string(migrated_db.writer_url), timeout=30)
+        try:
+            pool.wait(30)
+            with pool.lane(10) as connections:
+                assert broken[0] not in connections
+                assert all(len(planned(connection)) >= READS for connection in connections)
+        finally:
+            pool.close()
+    assert "rehearsal of a registration's reads failed" not in caplog.text

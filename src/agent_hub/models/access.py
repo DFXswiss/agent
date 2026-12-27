@@ -698,20 +698,18 @@ class Asked:
     """What a decision asks the database about the records of the organization's prepared list, sent as soon as their
     IDs are known (`candidate_rows.read` with `ahead`) and read when it is needed: within a pipeline
     (`agent_hub.operations.register`) the database answers while the hub checks the MACs of the list, and the decision
-    waits once instead of once per statement (ADR-1191). Each answer is read once and remembered (`_remembered`)."""
+    waits once instead of once per statement (ADR-1191). Each answer is read once and remembered (`_remembered`). They
+    are used only while the whole list held (`candidate_rows.Prepared.stands`)."""
 
     session: UUID
     device: UUID
-    records: list[UUID]
-    owners: list[UUID]
-    """The owners the rows of `records` name, in the same order."""
     keys: list[str]
-    """The access keys of `records`, in the same order."""
+    """The access keys of the records, in the order of the list."""
     active: Callable[[], dict[str, list[limits.Limit]]]
     """`limits.active` of the keys."""
     eligible: Callable[[], set[UUID]]
     """`released_owners` of the owners of the records for `device`."""
-    limited: Callable[[], dict[str, datetime]]
+    refused: Callable[[], dict[str, datetime]]
     """`limits.rate_limited` of the keys for `session`."""
     unproven: Callable[[], dict[str, datetime]]
     """`limits.probation` of the keys."""
@@ -734,7 +732,7 @@ class OrgReads:
     readings: dict[UUID, dict[str, Any]]
     asked: Asked | None = None
     """What was asked for exactly these records besides (`Asked`), for the session and device the reads were made for;
-    None when they were judged in the request or are not the ones of the prepared list."""
+    None when a part of the prepared list did not hold."""
 
 
 @dataclass(frozen=True)
@@ -911,9 +909,8 @@ def _org_reads(connection: Connection, scope: Scope) -> OrgReads:
             key,
             ahead=lambda records, owners: asked.append(_ask(connection, scope, records, owners)),
         )
-    # only for exactly these records of exactly these owners: a row can still name the owner before a transfer
-    wanted = ([release.id for release in prepared.releases], [release.owner for release in prepared.releases])
-    sent = next((found for found in asked if (found.records, found.owners) == wanted), None)
+    # only while the whole list held: what was read again since (a release, an owner, a reading) needs newer answers
+    sent = asked[0] if asked and prepared.stands else None
     keys = [str(release.id) for release in prepared.releases] if sent is None else sent.keys
     active = limits.active(connection, keys, scope.now) if sent is None else sent.active()
     return OrgReads(prepared.releases, keys, prepared.verdicts, active, prepared.stale, prepared.readings, sent)
@@ -937,8 +934,6 @@ def _ask(connection: Connection, scope: Scope, records: list[UUID], owners: list
     return Asked(
         scope.session,
         scope.device,
-        records,
-        owners,
         keys,
         _remembered(limits.active_sent(connection, keys, scope.now)),
         _remembered(released_owners_sent(connection, scope.device, owners)),
@@ -1322,7 +1317,7 @@ def _marked(
         ("probation", tuple(sorted(set(keys))), scope.now),
         lambda: limits.probation(connection, others, scope.now) | ({} if asked is None else asked.unproven()),
     )
-    return refused() | (asked.limited() if own and asked is not None else {}), unproven
+    return refused() | (asked.refused() if own and asked is not None else {}), unproven
 
 
 def _lock_placements(connection: Connection, shared: dict[Any, Any] | None) -> None:
