@@ -83,7 +83,7 @@ Since rule [E-96](KONZEPT.md#e-96) (2026-12-22) what a package of this inventory
 | low | 92 | 24 | 92 | 208 |
 | total | 424 | 69 | 110 | 603 |
 
-603 items in 1033 modules; 521 modules decide nothing (their line in the module table names why).
+603 items in 1039 modules; 526 modules decide nothing (their line in the module table names why).
 The figures were counted again from the summary and the module table on 2026-12-21, when the four items RG-01 to RG-04 (the GitHub gates, [additions-github-gates.md](runner-logic-inventory/additions-github-gates.md), ADR-1932) were added; their line numbers refer to b4a8ee6, and six module lines that had called them "decides no work" name them now.
 The item AP-01 (the admission of an admin's private organization's order, [additions-admin-private.md](runner-logic-inventory/additions-admin-private.md), ADR-1907) has the verdict `stays`; its line numbers refer to the head of #1907 that adds it, and the four modules it names had a line already.
 AP-01 also names `src/agent_runner/model/ordered.py` (`_program_org`, `_served_opened`): the session's device opens an organization's subscription of the second program and admits the record of an organization the private organization is served for by the same check; its module line names AP-01 beside MQ-33.
@@ -5137,6 +5137,8 @@ covers that.
   - Items: none - reads the usage of a Responses answer for the journal; decides nothing
 - Module: `src/agent_guest/routing.py`
   - Items: GU-14
+- Module: `src/agent_guest/rules_notice.py`
+  - Items: none - hands the rules of the start to a conversation that began under others, in parts
 - Module: `src/agent_guest/run_timeout.py`
   - Items: none - holds the hub's most a test run may ask for (`run_lifetime.TIMEOUT_MAX_SECONDS`, ADR-1849) and its refusal sentence, kept equal to it by a test; decides nothing
 - Module: `src/agent_guest/sandbox/__init__.py`
@@ -5302,6 +5304,10 @@ covers that.
   - Items: none - local socket transport
 - Module: `src/agent_runner/ci/links.py`
   - Items: MQ-04
+- Module: `src/agent_runner/ci/measuring.py`
+  - Items: none - starts and reports the VMs of the measuring runs the hub placed on this device (ADR-2852); the hub decides them
+- Module: `src/agent_runner/ci/measuring_program.py`
+  - Items: none - the program inside such a VM: runs the repository's own commands and passes their lines on; runs in the VM, not in the runner
 - Module: `src/agent_runner/ci/migrations.py`
   - Items: MQ-14
 - Module: `src/agent_runner/ci/placed.py`
@@ -6878,6 +6884,8 @@ covers that.
   - `COLLECT_SECONDS` (transport): how long the VM may take to hand the files over, as the workspace mirror's transfer; a lifetime of the hub cuts it
   - `ENTRY_BYTES`, `LIST_BYTES`, `ROW_BYTES`, `PATH_MAX` (format): what a file and the names of a run may take in the tar and in `run.json`, so an untrusted VM or device never decides what the daemon holds
   - `LISTED`, `LISTED_BYTES` (format): how many names a result lists; its counts are complete
+- Module: `src/agent_runner/workvm/runkeep.py`
+  - Items: none - keeps the sealed files of a test run while its operation is open (WV-23 decides)
 - Module: `src/agent_runner/workvm/service.py`
   - Items: WV-02, WV-10, WV-17, WV-18, WV-20, WV-22, WV-27, WV-28, WV-29, WV-49
 - Module: `src/agent_runner/workvm/session_request.py`

@@ -74,6 +74,9 @@
     "agent_guest.mcp_tools._forward.__init__": {
       "WORKVM_MARGIN_SECONDS": "transport"
     },
+    "agent_guest.mcp_tools.get_reference": {
+      "READER_SECONDS": "transport"
+    },
     "agent_guest.mcp_tools.request_operation": {
       "STEP_SECONDS": "transport"
     },
@@ -101,6 +104,9 @@
     },
     "agent_guest.run_timeout": {
       "MAX_SECONDS": "format"
+    },
+    "agent_guest.rules_notice": {
+      "OUT_SECONDS": "transport"
     },
     "agent_guest.schema": {
       "_Walk.choice": "format"
@@ -167,6 +173,13 @@
     },
     "agent_runner.ci.link": {
       "CALL_TIMEOUT": "transport"
+    },
+    "agent_runner.ci.measuring": {
+      "RETRY_S": "transport"
+    },
+    "agent_runner.ci.measuring_program": {
+      "BOUND_MS": "format",
+      "RESERVE_S": "transport"
     },
     "agent_runner.ci.placed": {
       "CLAIM_RETRY_S": "transport"
@@ -635,6 +648,9 @@
     },
     "agent_guest.codex_runtime": {
       "MCP_STARTUP_SECONDS": "transport"
+    },
+    "agent_guest.hook_addons.notice": {
+      "TOLD_SECONDS": "transport"
     },
     "agent_guest.relay_gateway": {
       "CONNECT_TIMEOUT": "transport",
