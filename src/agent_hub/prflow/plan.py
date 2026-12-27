@@ -30,7 +30,8 @@ them:
   having judged the hold; never while the facts do not say who did, or miss an event.
 - `status`: the hub's explaining status `CONTEXT` on the head, with the planner's explanation, whenever it differs
   from the one the head carries (`Done.status`); its attempt counts the head's statuses, so an explanation that
-  returns to an earlier text is a new record, and an unchanged one none. While the hub writes it (`Done.live`), an
+  returns to an earlier text is a new record, and an unchanged one none - unless a newer status may have reached GitHub
+  (`Done.status_unknown`), after the waits and within the bounds below. While the hub writes it (`Done.live`), an
   explanation the head already carries is not replaced by `assessment_pending` - facts that are read again would write
   it twice each time -, and a head gets at most `STATUS_LIMIT` statuses, those that never left the hub not counted:
   GitHub keeps 1000 per commit and context.
@@ -79,11 +80,14 @@ them:
 While the hub writes (`Done.live`), the writes of `prflow.live` (`CARRIED`) have keys of their own (`standing_key`), so
 one recorded in the shadow never stands for one, and a write that was lost - it expired without a run, was `stale`, or
 never left the hub (`Done.unsent`) - gets the next attempt while it is still wanted. A write that was sent, or whose
-sending is not disproved, is never lost. What bounds the attempts:
+sending is not disproved, is lost only when it failed for a reason that passes by itself, such as a server error of
+GitHub (`store.AGAIN`); `prflow.live` repeats it only where that can do no harm. What bounds the attempts:
 
 - An attempt that never left the hub uses up none of them, so an outage of any length loses no write; the next one of
   the kind waits longer each time instead, `UNSENT_WAIT` doubled up to `UNSENT_WAIT_MAX` after the last (`Done.waits`):
   about 48 records a day of one kind of a head.
+- A write that may have reached GitHub gets at most `AGAIN_TRIES` further attempts in a row, after the same waits; the
+  last one is spent, whatever became of it, and what follows a write that did not help follows it.
 - The other lost attempts of `ci_dispatch`, `ci_recover`, `ci_cancel` and `ci_approve` end after `TRIES`, those of a
   `ci_rerun` after `RERUN_TRIES`, after which the red head is fixed.
 - Each `status` and `draft_hold` has an attempt of its own (`Done.status_writes`, `Done.transitions`), which `TRIES`
@@ -152,10 +156,13 @@ TRIES = 24
 that expired. Not for a `status` or a `draft_hold` (module docstring)."""
 RERUN_TRIES = 3
 """As `TRIES` for a re-run, after which the planner orders the fix instead."""
+AGAIN_TRIES = 3
+"""The most further attempts in a row of one kind on a head after a write that may have reached GitHub and failed for a
+reason that passes by itself (`store.AGAIN`); the one after them is spent."""
 UNSENT_WAIT = timedelta(minutes=1)
 UNSENT_WAIT_MAX = timedelta(minutes=30)
-"""How long after an attempt that never left the hub the next one of its kind and head waits: doubled with each such
-attempt in a row, at most the second (`unsent_wait`)."""
+"""How long after an attempt that never left the hub, or that is repeated (`AGAIN_TRIES`), the next one of its kind and
+head waits: doubled with each such attempt in a row, at most the second (`unsent_wait`)."""
 RECORDS = "records"
 """The mark of the start of the light checks while the review records decide: a component of the attempt of
 `ci_dispatch`, `ci_recover` and the `ask` of `ci_lost`, and the detail of the two writes (module docstring)."""
@@ -269,19 +276,22 @@ class Done:
     nothing: a person who returns a pull request to draft restricts, and the hub never overrides a restriction."""
     status: str | None = None
     """The explanation the newest `status` intent of the view's head carried."""
+    status_unknown: bool = False
+    """A newer `status` than that one may have reached GitHub (`store.AGAIN`) and is repeated: the head may show either,
+    so `status` is written again when it is wanted (`_status_wanted`)."""
     status_writes: int = 0
     """How many `status` intents the view's head got: the attempt of the next one, so an explanation that returns to
     an earlier text is written again."""
     live: bool = False
     """The hub carries out the writes planned now (`live.WRITER`), so its statuses are bounded (`_status_wanted`)."""
     lost: frozenset[str] = frozenset()
-    """The keys of the writes that never reached GitHub while the hub writes (`live`): expired without a run, `stale` or
-    provably not sent (`store.read_done`)."""
+    """The keys of the writes that get another attempt while the hub writes (`live`): expired without a run, `stale`,
+    provably not sent, or one of the few that failed for a reason that passes by itself (`store.read_done`)."""
     unsent: frozenset[str] = frozenset()
     """The keys of `lost` that provably never left the hub; they use up no attempt (`standing_key`)."""
     waits: Mapping[tuple[str, str], datetime] = field(default_factory=dict)
-    """Until when the next attempt of a kind on a head waits, `(head, kind)`, after the last ones never left the hub
-    (`unsent_wait`)."""
+    """Until when the next attempt of a kind on a head waits, `(head, kind)`, after the last ones never left the hub or
+    are repeated (`unsent_wait`)."""
     status_unsent: int = 0
     """How many of `status_writes` never left the hub: GitHub has none of them (`STATUS_LIMIT`)."""
     records: bool = False
@@ -415,7 +425,7 @@ def plan(
 
 def _status_wanted(explanation: str, done: Done) -> bool:
     """The head is to carry `explanation` (module docstring, `status`)."""
-    if explanation == done.status:
+    if explanation == done.status and not done.status_unknown:
         return False
     if not done.live:
         return True

@@ -9,7 +9,8 @@ Seeded (defaults, `AGENT_HUB_READY_VOLUME_ROWS` sets `ROWS`): `ROWS` links (`hub
 workgroups of `PER_WG` -, `TIES` of the involvements tied to pull requests (`hub.core_pull_task`), and `INTENTS` intents
 (`hub.core_pull_intent`) of the coordinated repository within the last hour - `HEAD_INTENTS` `ready` of mode `hub`
 for the measured pull request's head, every `HUB_EVERY`-th one a `ready` of mode `hub` of another head, the others
-`live` statuses -, six in seven of them run (`hub.core_pull_intent_run`), and `FACTS` kept facts of other pull requests
+`live` statuses -, six in seven of them run (`hub.core_pull_intent_run`), every seventh of the measured head ended
+without leaving the hub (`refused:unsent_timeout`), and `FACTS` kept facts of other pull requests
 of the repository (`hub.core_pull_facts`) beside the fresh facts of the measured one, which the real assessor reads
 (`prflow.facts.FactsAssessor`, Review 1 of #1939: no replaced assessor, so its statement `facts._FACTS` is measured).
 Since Review 1 of c1d150c also the reader's rows and change feed and the links' auto-merge states (`feed`): `PULLS`
@@ -156,6 +157,12 @@ def volume(ops: Ops, repo: UUID, wg: str, other: str, other_session: str) -> Non
         " SELECT md5('run-' || n)::uuid, %s, md5('key-' || n) || md5('key2-' || n), 'done', now()"
         " FROM generate_series(1, %s) AS n WHERE n %% 7 <> 0",
         ops.desk.org, INTENTS,
+    )  # fmt: skip
+    execute(
+        "INSERT INTO hub.core_pull_intent_run (id, org_id, key, outcome, ran_at)"
+        " SELECT md5('lost-' || n || o)::uuid, %s, md5('key-' || n) || md5('key2-' || n), o, now()"
+        " FROM generate_series(7, %s, 7) AS n, unnest(ARRAY['claimed', 'refused:unsent_timeout']) AS o",
+        ops.desk.org, HEAD_INTENTS,
     )  # fmt: skip
     feed(ops, repo)
     for table in SEEDED:

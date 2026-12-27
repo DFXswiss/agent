@@ -107,6 +107,10 @@ They do not remove the task.
 The sentence is a
 reminder, not proof that the lane obeyed it.
 
+Where review records decide, the hub compares a later head that only takes
+`develop` in with the reviewed head and carries the clean record over
+([A review carried over to a later head](../../../../docs/platform/pull-request-records.md)):
+review such a head only when its page names the review as lapsed.
 Where the reviews are comments, a later head that only merged the base or only
 changed Markdown since the last reviewed head gets one reduced pass instead of
 two full runs

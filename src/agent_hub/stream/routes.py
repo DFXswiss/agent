@@ -29,6 +29,8 @@ from agent_hub.device import runner_version
 from agent_hub.device.access import device_view
 from agent_hub.device.features import HEADER as FEATURES_HEADER
 from agent_hub.device.features import parse_features
+from agent_hub.device.host_name import HEADER as HOST_HEADER
+from agent_hub.device.host_name import parse_host
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.device.name_hint import HEADER as NAME_HEADER
 from agent_hub.device.name_hint import parse_name
@@ -116,13 +118,17 @@ async def device_ws(websocket: WebSocket, principal: ActiveDevice) -> None:
         return
     features = parse_features(websocket.headers.get(FEATURES_HEADER))
     name = parse_name(websocket.headers.get(NAME_HEADER))
+    # ADR-3033: the device's own name, kept for a platform device only (`agent_hub.device.host_name`)
+    host = parse_host(websocket.headers.get(HOST_HEADER))
     # KONZEPT E-89: the runner version of this connection; a runner that names none is older than the rule. Beside it
     # the commit of its release (ADR-075 addendum 12)
     runner = runner_version.Reported(
         runner_version.parse(websocket.headers.get(runner_version.HEADER)),
         runner_version.parse_commit(websocket.headers.get(runner_version.COMMIT_HEADER)),
     )
-    await service.run_device(websocket, cast(UUID, principal.principal_id), features, name=name, runner=runner)
+    await service.run_device(
+        websocket, cast(UUID, principal.principal_id), features, name=name, host=host, runner=runner
+    )
 
 
 class LiveRequest(BaseModel):
