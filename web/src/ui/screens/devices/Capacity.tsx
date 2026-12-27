@@ -36,7 +36,7 @@ export function Bar(props: {
 }) {
   const { testId, text, share, short, now, max } = props;
   const stale = props.stale === true;
-  const part = Number.isFinite(share) ? Math.min(1, Math.max(0, share)) : 0;
+  const part = Math.min(1, Math.max(0, share));
   const fill = stale ? 'bg-gray-400' : short ? 'bg-red-700' : 'bg-blue-700';
   return (
     <div

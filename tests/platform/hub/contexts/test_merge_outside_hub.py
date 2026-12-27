@@ -318,6 +318,58 @@ def test_a_task_of_an_admin_that_only_pushed_to_it_does_not_make_it_an_admins(
     assert asked(ops) == []
 
 
+def _beside(ops: Ops, *, admin: bool) -> None:
+    """A second creation of the pull request on another link that a member named by hand, of a task of an admin or of a
+    person who is none."""
+    task, person, other = new_id(), new_id(), tag("beside")
+    ops.desk.execute(
+        "INSERT INTO hub.org_member (org_id, principal_id, kind, role, joined_seq) VALUES (%s, %s, 'user', %s, 0)",
+        ops.desk.org,
+        person,
+        "admin" if admin else "member",
+    )
+    ops.desk.execute(
+        "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)"
+        " VALUES (%s, %s, %s, %s, 'working', now(), now(), now())",
+        task,
+        ops.desk.org,
+        ops.scene.wg,
+        person,
+    )
+    ops.desk.execute(
+        "INSERT INTO hub.pr_involvement (id, wg_id, epoch, tag, task_id, session_id, role, sealed, at, created_at)"
+        " SELECT %s, wg_id, epoch, %s, %s, %s, role, sealed, at, created_at FROM hub.pr_involvement"
+        " WHERE role = 'created' LIMIT 1",
+        new_id(),
+        other,
+        task,
+        new_id(),
+    )
+    ops.desk.execute(
+        "INSERT INTO hub.pr_link_pull (wg_id, epoch, tag, org_id, repo, number, source, named_by, named_at)"
+        " SELECT wg_id, epoch, %s, org_id, repo, number, 'member', %s, named_at FROM hub.pr_link_pull LIMIT 1",
+        other,
+        person,
+    )
+
+
+def test_a_name_a_member_gave_a_link_by_hand_proves_no_admins_creation(ops: Ops) -> None:
+    """Review 1 of #2786: a member may name any pull request on an admin's link (`agent-platform pr name`), so only a
+    name a device wrote proves whose it is. A member's name still counts against an admin."""
+    ready(ops)
+    ops.desk.execute("UPDATE hub.pr_link_pull SET source = 'member'")
+    assert merged(ops) == {"not_admin": 1}
+    assert asked(ops) == []
+    assert marks(ops) == [(None, "held:not_admin")]
+
+
+@pytest.mark.parametrize(("admin", "outcome"), [(True, "asked"), (False, "not_admin")])
+def test_a_members_name_beside_a_devices_only_counts_against_an_admin(ops: Ops, admin: bool, outcome: str) -> None:
+    ready(ops)
+    _beside(ops, admin=admin)
+    assert merged(ops) == {outcome: 1}
+
+
 def test_the_executor_assesses_a_request_of_the_origin_on_the_row(ops: Ops) -> None:
     ready(ops)
     now = ops.hub.clock()

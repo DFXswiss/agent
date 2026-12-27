@@ -123,6 +123,69 @@ def test_the_hub_places_a_start_this_device_cannot_take(world: World, reason: st
     assert manager_module.VOLUME_POLL not in world.sleeps  # the hub is asked before any wait for the volume
 
 
+def unready_after_a_look(monkeypatch: pytest.MonkeyPatch, world: World, vms: WorkVms, reason: str) -> None:
+    """The device can take a start at the first look (`WorkVms._availability`) and lacks `reason` from then on."""
+    look = vms._availability
+
+    async def once() -> tuple[str | None, str | None]:
+        found = await look()
+        lack(world, reason)
+        if reason == "image":
+            async with vms.deps.db.connection() as conn:
+                await conn.execute("DELETE FROM runner.workvm_image")
+        return found
+
+    monkeypatch.setattr(vms, "_availability", once)
+
+
+@pytest.mark.parametrize("placed", [True, False], ids=["peer-has-room", "no-peer"])
+@REASONS
+def test_a_device_that_becomes_unready_between_its_two_looks_asks_the_hub_before_it_refuses(
+    world: World, monkeypatch: pytest.MonkeyPatch, reason: str, placed: bool
+) -> None:
+    """Ready at the look before the hub is asked, unready at the check of the start: another device with room takes
+    the VM; without one the device's own reason is the answer, and the hub was asked once."""
+
+    async def body(vms: WorkVms) -> HubSide:
+        hub = HubSide(*([answer("placed"), answer("running")] if placed else ["closed"]))
+        asking(world, vms, hub)
+        unready_after_a_look(monkeypatch, world, vms, reason)
+        if placed:
+            assert (await vms.request(session(), {"cpus": 4}))["created"] is True
+            assert manager_module.VOLUME_POLL not in world.sleeps  # no wait for the volume before the hub is asked
+        else:
+            failed = await refused(vms)
+            assert (failed.code, failed.message) == ("workvm_unavailable", MESSAGES[reason])
+        return hub
+
+    hub = world.run(body)
+    assert named(hub) == [reason, *([reason] if placed else []), None]
+    assert rows(world) == ([("running", None, PLACEMENT, True)] if placed else [])
+    assert world.calls == []
+
+
+def test_a_device_ready_again_after_the_hub_placed_nothing_takes_the_start(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ready, unready at the check, ready again when the hub has no other device: the start goes on here."""
+
+    async def body(vms: WorkVms) -> HubSide:
+        hub, look = HubSide("closed", standing="grant"), vms._availability
+
+        async def back() -> None:
+            monkeypatch.setattr(vms, "_availability", look)
+            world.boundary = True
+
+        hub.on_poll = {1: back}
+        asking(world, vms, hub)
+        unready_after_a_look(monkeypatch, world, vms, "boundary")
+        await vms.request(session(), {"cpus": 4})
+        return hub
+
+    assert world.run(body).actions == ["poll", "close", "poll", "close"]
+    assert rows(world) == [("running", None, None, False)]
+
+
 @pytest.mark.parametrize("missing", ["feature", "hub", "placements"])
 @REASONS
 def test_without_the_feature_the_refusal_is_the_one_from_before(world: World, reason: str, missing: str) -> None:
