@@ -1,4 +1,4 @@
-"""Which Claude subscription record served a session's requests (ADR-103 section 1; 05-runner.md section 10.4).
+"""Which subscription record served a session's requests (ADR-103 section 1; 05-runner.md section 10.4).
 
 The `usage` handler (`model.usage`) adds `subscription_id` to its item towards a hub whose device state has
 `subscriptions.api >= 2` (`api`), so the hub can show who used how much of which subscription. Metadata only: the
@@ -8,15 +8,17 @@ record ID, never a token or a name.
 
 - a session whose access is not `subscription` -> None;
 - a session of a further program's family (`runner.session.agent_program`: its own record or its organization's
-  subscription of the family, ADR-1882 as amended on 2026-12-21) -> None: no Claude record serves it;
+  subscription of the family, ADR-1882) -> the record the last order that was carried out names or was opened from
+  (`runner.session.served_record`, `keep`), None before the first one;
 - bound to an entry of the operator's pool (`runner.operator_binding`): a shared subscription `sub-<record ID>` -> that
   record ID; a token file of the operator -> None (a file is no record);
 - not bound, but the last resolution of the session chose the pool (`runner.session.model_label` `operator`): the
   entry its access key names (`model_key` `operator:<entry>`, kept by every resolution and every move to another entry,
-  `model.access`, `model.operator.bind`) - `sub-<record ID>` -> that record ID, a token file -> None. The renewal drops
-  the binding of every session that is not live (`model.operator.prune`: suspended, stopped, failed), while the
-  journal can still hand over requests of the session; before 2026-12-04 such requests named no subscription (only
-  `runner.operator_origin` was left), so the hub kept no row of them (ADR-103 section 5, root cause);
+  `model.access`, `model.operator.bind`) - `sub-<record ID>` -> that record ID, a token file -> None; the relay form
+  keeps no access key, there `served_record` names the record. The renewal drops the binding of every session that is
+  not live (`model.operator.prune`: suspended, stopped, failed), while the journal can still hand over requests of the
+  session; before 2026-12-04 such requests named no subscription (only `runner.operator_origin` was left), so the hub
+  kept no row of them (ADR-103 section 5, root cause);
 - not bound, the last resolution chose the owner's own subscription (`subscription`) -> the owner's record (below); any
   other label -> None;
 - without a label (a session resolved before `model_label` existed): once provisioned from the pool
@@ -35,6 +37,8 @@ from psycopg import AsyncConnection
 
 from agent_runner.model import limits, provision
 from agent_runner.model.operator import SHARED_PREFIX
+from agent_runner.model.orders import OWN, Order
+from agent_runner.orgs.db import session as store_session
 from agent_runner.sessions.records import LocalSession
 
 API = 2
@@ -74,17 +78,36 @@ async def _own_access(conn: AsyncConnection[Any], session: LocalSession, label: 
     return await cursor.fetchone() is None
 
 
-async def _own_record(conn: AsyncConnection[Any], owner: str | None) -> str | None:
-    """The ID of the cached primary `claude_subscription` record of `owner`, None when none is cached."""
+async def _own_record(conn: AsyncConnection[Any], owner: str | None, kind: str = KIND) -> str | None:
+    """The ID of the cached own subscription record of `owner` of `kind`, None when none is cached."""
     if owner is None:
         return None
     cursor = await conn.execute(
-        "SELECT record FROM runner.credential_cache WHERE owner_id = %s AND kind = %s", (owner, KIND)
+        "SELECT record FROM runner.credential_cache WHERE owner_id = %s AND kind = %s", (owner, kind)
     )
     cached = await cursor.fetchone()
     record = cached[0] if cached is not None else None
     header = record.get("header") if isinstance(record, Mapping) else None
     return _record_id(header.get("id")) if isinstance(header, Mapping) else None
+
+
+async def keep(env: Any, session_id: str, owner: str, order: Order, stamp: Any, *, program: str | None) -> None:
+    """Keep the subscription record the carried out `order` runs the session on (`runner.session.served_record`): the
+    one the order names, else the one its provisioning was opened from (`access.Stamp.record`, `opened`), else - the
+    owner's own subscription in the relay form, where this device opens nothing - the owner's cached record of the
+    program's family; None for a token file and every access that is no subscription. Written with every order that is
+    carried out, so a session that moves names the record it runs on now, also after a restart of the daemon."""
+    async with store_session(env.context.pool) as conn:
+        record = None
+        if stamp.access == "subscription":
+            record = order.subscription_id or stamp.record or stamp.opened
+            kind = provision.CREDENTIAL_KINDS.get(provision.family_of(program) or "", {}).get("subscription")
+            if record is None and order.source == OWN and kind is not None:
+                record = await _own_record(conn, owner, kind)
+        await conn.execute(
+            "UPDATE runner.session SET served_record = %s WHERE id = %s AND served_record IS DISTINCT FROM %s",
+            (record, session_id, record),
+        )
 
 
 async def subscription(conn: AsyncConnection[Any], session: LocalSession) -> str | None:
@@ -96,11 +119,11 @@ async def subscription(conn: AsyncConnection[Any], session: LocalSession) -> str
     if bound is not None:
         return _shared(str(bound[0]))
     cursor = await conn.execute(
-        "SELECT model_label, model_key, agent_program FROM runner.session WHERE id = %s", (session.id,)
+        "SELECT model_label, model_key, agent_program, served_record FROM runner.session WHERE id = %s", (session.id,)
     )
-    label, key, program = await cursor.fetchone() or (None, None, None)
+    label, key, program, kept = await cursor.fetchone() or (None, None, None, None)
     if program is not None and provision.family_of(program) != provision.CLAUDE:
-        return None  # a further program's own record or its organization's subscription: no Claude record serves it
+        return _record_id(kept)
     if label == POOL_LABEL:
-        return _pooled(key)
+        return _pooled(key) if key is not None else _record_id(kept)
     return await _own_record(conn, session.owner_id) if await _own_access(conn, session, label) else None

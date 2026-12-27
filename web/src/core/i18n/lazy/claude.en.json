@@ -3,6 +3,8 @@
   "header.version": "v{version}",
   "binding.claude": "{model} (Claude subscriptions and API keys)",
   "binding.openrouter": "{model} (DFX access over OpenRouter)",
+  "binding.openai": "{model} (ChatGPT subscriptions and OpenAI API keys)",
+  "binding.google": "{model} (Google subscriptions and API keys)",
   "binding.default": "default model",
   "group.read.one": "read {count} file",
   "group.read.other": "read {count} files",
