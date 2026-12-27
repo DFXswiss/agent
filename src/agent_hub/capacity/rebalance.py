@@ -21,7 +21,7 @@
   Both compute the candidates and their room first, without a lock (`room.plan`), then take the audit lock, after it
   the placement lock (`agent_hub.scheduler.occupancy`, "Lock order": whoever writes audit rows takes them in this
   order) and the task and session rows `FOR NO KEY UPDATE SKIP LOCKED` (`taskstate.ROW_LOCK`; as `failover.sweep`: the
-  job never waits on a row) and re-read occupancy and bookings (`room.pick`). A task's need counts
+  job never waits on a row), check the task's model and read load and bookings again (`room.pick`). A task's need counts
   only the fresh samples of its work VMs on its own device (`room.need_mib`, `room.FRESH_SAMPLE`), so a long unused
   task is not held back, and blocks no other move, by work VMs torn down long ago or by CI VMs of another device.
 - **Balancing moves** (ADR-1452, `agent_hub.capacity.balance`): after the steps above, each round asks at most one
@@ -30,8 +30,8 @@
 - **The prompt path** (`prepare` before `append_events`, `on_prompt` after `lock_task`, called by
   `agent_hub.tasks.service.add_prompt`): a prompt to an `idle` or `suspended` main session on a short device asks for
   the release right away, without the cooldown, and is held back with the session's other prompts; the room is computed
-  at the start of the transaction, before the audit lock, and only the bookings are read again under the
-  placement lock after it.
+  at the start of the transaction, before the audit lock, and under the placement lock after it `room.pick` checks the
+  task's model and reads the load and the bookings of the candidates again.
 - **After a turn** (`prepare_after_turn` in the outbox handler before the transition takes a lock, `after_turn` in
   `agent_hub.sessions.transitions.apply` when the newest main session of a task with `move_after_turn` becomes
   `idle`): the release is asked at once, without the cooldown, while the device is still short (else the mark
@@ -42,7 +42,9 @@
   placement of a moved task's next session - at the end of the released session (the device's end, the sweep, the
   watchdog) and at the next follow-up (`agent_hub.sessions.prompts.move_plan`, `task_move_plan`) - compute the
   candidates and their room without a lock (`room.plan`); under the placement lock, which these writers of the audit
-  chain take after the audit lock, only the bookings are read again (`room.pick`).
+  chain take after the audit lock, `room.pick` checks that the task's model is still the one the plan was judged for
+  (else it takes no candidate) and reads the load of the candidates, their live image builds included, and their
+  bookings again; which devices are candidates, their capacity and the task's need stay those of the plan.
 - **No gate** (ADR-1284, the owner's rule of 2026-12-15 that a bug fix never sits behind a switch): every path above
   always runs; the former hub switch `AGENT_HUB_CAPACITY_MOVE` is gone. Protocol compatibility instead (ADR-1284
   decision 6): a move of ADR-631 goes only from and to devices whose runner announced `capacity.move`
@@ -409,8 +411,8 @@ def prepare_after_turn(
     from agent_hub.capacity import stuck  # noqa: PLC0415 - stuck builds on this module's `consider`
 
     if stuck.early_flag(connection, row[3], session_id, now):
-        # the flag of an early move (its start has waited at most 600 s): only a clearly less strained device with a
-        # free slot, between devices of `capacity.move`, as the early move itself (`stuck.consider`)
+        # the flag of an early move (its start has waited at most 600 s): only a clearly less strained device with
+        # room, between devices of `capacity.move`, as the early move itself (`stuck.consider`)
         chosen = room.for_moves(connection, stuck.early_candidates(chosen, source.capacity))
     return AfterTurn(chosen, now, queue)  # one of ADR-953 after 600 s as before
 
@@ -419,10 +421,10 @@ def after_turn(
     connection: Connection, task: TaskRow, session: Any, prepared: AfterTurn | None, effects: Effects
 ) -> bool:
     """The main session `session` (`SessionRow`) of a task with `move_after_turn` became `idle` (module docstring);
-    under the transition's locks only the bookings are read again (`room.pick` of the plan `prepared` computed before
-    them). Nothing happens without `prepared` (no move was due); whether the release was asked. A flag of the queue
-    rule (`AfterTurn.queue`) is cleared when no target has room, and its request is recorded as `task.queue_wait`
-    `moving`."""
+    under the transition's locks `room.pick` checks the task's model and reads the load and the bookings again, for the
+    plan `prepared` computed before them. Nothing happens without `prepared` (no move was due); whether the release was
+    asked. A flag of the queue rule (`AfterTurn.queue`) is cleared when no target has room, and its request is recorded
+    as `task.queue_wait` `moving`."""
     if prepared is None:
         return False
     row = connection.execute(

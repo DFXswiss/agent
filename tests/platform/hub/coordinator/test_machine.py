@@ -423,6 +423,11 @@ def test_clean_reviews_wait_for_the_checks_and_close_once() -> None:
     asked = step(facts(**reviewed, ci="none"), waiting, machine.CHECKS_WAIT + timedelta(seconds=1))
     assert asked.order is not None
     assert (asked.order.kind, asked.order.reason) == ("ask", "checks")
+    # a fork's head, whose light checks the hub never starts: the reason stands, without a limit and without a job
+    fork = facts(**reviewed, ci="none", wait=(machine.FORK_HEAD, None, ()))
+    named = step(fork, waiting, machine.CHECKS_WAIT * 2)
+    assert (named.step, named.wait_reason, named.order) == ("checks", "fork_head", None)
+    assert step(fork, named, machine.CHECKS_WAIT * 9) == named
     closing = step(facts(**reviewed, ci="success"), waiting)
     assert closing.order is not None
     assert (closing.step, closing.closed_head, closing.order.kind, closing.order.comments) == (
@@ -1768,7 +1773,7 @@ def test_while_the_record_decides_review_1_offers_no_reduced_review(records: boo
 
 
 BASE_SHA = "5" * 40
-"""The commit of the base GitHub named when the earlier head came (`machine.Reviewed`)."""
+"""The tip of the base the hub's comparison kept (`machine.Reviewed`)."""
 TIP = "7" * 40
 """The proved tip of the base (`machine.Reviewed`)."""
 
@@ -1792,7 +1797,8 @@ def test_a_review_job_of_either_run_names_the_last_clean_record_of_its_run(run: 
     assert f"--reviewed {head} --reviewed-base {started} --base-tip {tip} --head {HEAD}" in text
     assert "its base branch is still develop;" in text
     assert "the branch develop as base" in text
-    assert f"{started} is the commit of the base GitHub named when that head came, {tip} the newest one" in text
+    assert f"{started} is the tip of the base the hub read before GitHub's history" in text
+    assert f"{tip} the newest commit of the base the hub has proved" in text
     assert "git merge-base" not in text  # the evidence is of that time, never computed from the present base
     assert f"--pr 7 --records --run {run}{' --classes' if classes else ''} --prompt <file>" in text
     fallback = "for every other class, or when the command fails, the prompt below, which is the full review"

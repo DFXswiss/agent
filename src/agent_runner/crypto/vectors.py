@@ -1132,12 +1132,18 @@ def build_enroll() -> Json:
     signed_body = enroll.sign_enrollment(body, device.sig, secrets.signing)
     pk_inv = secrets.pk_inv
     without_enroll = {k: v for k, v in signed_body.items() if k != "enroll_sig"}
+    # the form without the slot counters (contracts/changes/VM-SLOTS.md); the one above is the former form
+    three = {**body, "capacity": {k: v for k, v in capacity.items() if not k.startswith("vm_slots_")}}
     return {
         "about": "Enrollment text of 04-crypto.md section 3: P || 'enroll\\0' || canonical(body without signatures).",
         "invite_code": b64u_encode(fixed("device-invite-code", 16)),
         "pk_inv": pk_inv,
         "text": enroll.enrollment_text(body).decode(),
         "body": signed_body,
+        "three_counters": {
+            "text": enroll.enrollment_text(three).decode(),
+            "body": enroll.sign_enrollment(three, device.sig, secrets.signing),
+        },
         "invalid": [
             negative(
                 "other_invite_key",

@@ -25,7 +25,7 @@ import json
 from collections import deque
 from collections.abc import AsyncIterator, Mapping
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, BinaryIO, cast
 from uuid import UUID
 
 import pytest
@@ -42,7 +42,7 @@ from agent_runner.workvm import calls, jobs, remote
 from tests.platform.forward_loop import forward
 from tests.platform.forward_loop import run as run_forward
 from tests.platform.runner.workvm.test_remote_processes import AGENT, ECHO, FLOOD, STREAM, Program, drive, until
-from tests.platform.runner.workvm.test_remote_shell import JOBS, SimVm, ran_once, tar_of, work
+from tests.platform.runner.workvm.test_remote_shell import JOBS, SimVm, ran_once, sealed_scratch, tar_of, work
 
 PLACEMENT = "0193002d-0000-7000-8000-0000000000d1"
 SESSION = "0193002d-0000-7000-8000-0000000000c1"
@@ -78,7 +78,10 @@ class Device:
         frame = json.loads(text)
         await self.hub.channels.frame(self, frame, admit=self.hub.admit, audit=self.hub.audit, calls=True)
 
-    def offer_data(self, text: str) -> bool:
+    def drop_refusals(self, start: str) -> None:
+        """None waits: the frames are on their way at once."""
+
+    def offer_data(self, text: str, lane: object = None) -> bool:
         """A frame of the hub to this device's socket, read by its runner in order."""
         assert len(text.encode()) <= MAX_FRAME_BYTES
         self.coming.append(json.loads(text))
@@ -146,7 +149,8 @@ class Hub:
             return source.keys if (device, org) == (str(source.device_id), ORG) else None
 
         self.target.calls = calls.Calls(self.target.channel, kem=self.target.kem, peer_keys=peer)
-        self.target.calls.add(self.fields(), org=ORG, shell=vm, scratch=scratch / "kept", spawn=spawn)
+        kept = sealed_scratch(scratch / "kept")
+        self.target.calls.add(self.fields(), org=ORG, shell=vm, scratch=kept, spawn=spawn)
         key = remote.new_key()
         opener = calls.source_opener(
             source.channel, self.fields(), key, target_kem=self.target.keys.kem, signing=source.signing
@@ -193,6 +197,31 @@ def test_the_work_over_the_device_sockets_equals_the_vms_own_shell(tmp_path: Pat
     seen = _plain(hub)
     for clear in (b"bin/run.sh", b"hello", b"not committed yet", b"out-one", b"sleep 30", jobs.HELPER.encode()):
         assert clear not in seen
+
+
+def test_the_end_of_a_placement_the_target_does_not_hold_changes_nothing(tmp_path: Path) -> None:
+    """`Calls.remove` of a placement the target never held leaves the one it holds alone; the end of that one drops its
+    kept answers, and a repeated end finds nothing."""
+
+    async def scene() -> None:
+        hub = Hub()
+        shell = hub.placed(SimVm(tmp_path / "vm"), tmp_path)
+        held = hub.target.calls
+        assert held is not None
+        await held.remove(SESSION)  # an ID no placement has
+        version = await shell(jobs.version_argv(), stdin=None, timeout=10.0, limit=64)
+        assert jobs.helper_version(version) == jobs.HELPER_VERSION
+        server = held.server(PLACEMENT)
+        assert server is not None
+        assert len(server.kept) == 1
+        await held.remove(PLACEMENT)
+        assert server.kept == {}
+        await held.remove(PLACEMENT)
+        assert held.placed == {}
+        await shell.close()
+        await asyncio.sleep(0.05)
+
+    asyncio.run(scene())
 
 
 def test_a_workspace_larger_than_a_fragment_arrives_byte_for_byte(tmp_path: Path) -> None:
@@ -462,8 +491,8 @@ def test_an_answer_that_travels_longer_than_the_call_may_run_keeps_the_stream(
     monkeypatch.setattr(remote, "MARGIN", 0.9)
     output = bytes(range(256)) * (32 << 10)
 
-    async def pack(_argv: Any, *, out: Path, **_options: Any) -> jobs.ShellResult:
-        out.write_bytes(output)
+    async def pack(_argv: Any, *, out: BinaryIO, **_options: Any) -> jobs.ShellResult:
+        out.write(output)
         return jobs.ShellResult(0, b"", False)
 
     async def scene() -> None:

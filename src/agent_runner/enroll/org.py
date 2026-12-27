@@ -328,7 +328,7 @@ def enrollment_body(
     capacity = compute(
         physical_mib=options.physical_mib(),
         reserve_mib=config.memory_reserve_mib,
-        vm_memory_mib=0,  # no size before the hub named one (ADR-820): the slots are the hub's (`UNKNOWN_SLOTS`)
+        vm_memory_mib=0,  # no size before the hub named one (ADR-820)
         vms=[],
     )
     return {
@@ -339,7 +339,7 @@ def enrollment_body(
         "agent_version": __version__,
         "os": options.os_name,
         "arch": arch,
-        "capacity": {**capacity.heartbeat(), **decisions.UNKNOWN_SLOTS},
+        "capacity": {**capacity.heartbeat(), **decisions.UNKNOWN_SLOTS},  # signed: the former form (VM-SLOTS.md)
         "entry": entry,
     }
 

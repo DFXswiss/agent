@@ -92,7 +92,7 @@ def test_a_full_device_without_a_better_one_grants_its_own_start(scene: Moves) -
     queue's time-out (the runner stops an idle VM for it, ADR-364)."""
     _, session = scene.task(state="working")
     scene.desk.offline(scene.room)
-    scene.desk.online(scene.short, {**ROOM, "vm_slots_free": 0, "pool_ready": 0})
+    scene.desk.online(scene.short, {**ROOM, "pool_ready": 0})
     client = scene.fleet.client(scene.short)
     assert client.post(PATH, json=request(session)).json() == {"state": "grant"}
 
@@ -311,7 +311,7 @@ def test_a_ci_check_is_judged_on_its_controller_alone(scene: Moves) -> None:
     scene.desk.execute(
         "UPDATE hub.task SET model_id = 'model-the-controller-does-not-run', model_by_role = false WHERE id = %s", task
     )
-    scene.desk.online(scene.room, {**ROOM, "vm_slots_free": 0, "pool_ready": 0}, load=(95, 95))
+    scene.desk.online(scene.room, {**ROOM, "pool_ready": 0}, load=(95, 95))
     controller = scene.fleet.client(scene.room)
     check = {**request(session), "kind": "ci"}
     assert controller.post(PATH, json=check).json() == {"state": "grant"}

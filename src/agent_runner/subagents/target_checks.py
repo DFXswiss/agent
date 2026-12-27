@@ -30,7 +30,7 @@ async def _target(conn: AsyncConnection[Any], request: PrecheckRequest) -> Local
     child_id = str(request.params["session_id"])
     # the hub's newest attempt of a child a device refused for capacity: the first child's ID acts on it (`retries`)
     newest = await retries.current(conn, child_id)
-    child = None if newest != child_id else await records.get(conn, child_id)
+    child = await records.get(conn, newest)
     placed = None if child is not None else await remote.get(conn, newest)
     if placed is not None:
         # a child the hub placed on another device (ADR-631 section 7), as the hub lists it

@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import logging
 import threading
+from collections.abc import Iterator
 from datetime import datetime, timedelta
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
@@ -22,12 +24,15 @@ from agent_hub.models import signals as model_signals
 from agent_hub.models.access import SHARED
 from agent_hub.notifications import signals as worker
 from agent_hub.sessions.effects import Effects
+from agent_hub.stream import publish
 from tests.platform.hub.conftest import real_decisions
 from tests.platform.hub.models.pending_support import drained, left, open_count
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import _current, _further, _log
 from tests.platform.hub.models.test_choice import _record
 from tests.platform.hub.models.test_occasions import OWN, SUBSCRIPTION, _mark, _placed
+from tests.platform.hub.models.test_review_child import ASTRA, _accepted, _main, _review
+from tests.platform.hub.tasks.support import frames, hints
 
 ME_NONE = {"pending": 0, "oldest_requested_at": None, "failed": 0}
 
@@ -88,6 +93,129 @@ def test_the_worker_decides_after_the_answer_and_me_shows_it_open_until_then(key
     assert _current(keys, session)[1:5] == ("subscription", SHARED, pooled, None)
     assert _log(keys, session)[-1][1] == access.SETTING
     assert model_signals.SUBSCRIBERS[pending.SIGNAL] == [pending.on_pending]
+
+
+def _elsewhere(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> tuple[str, dict[str, Any]]:
+    """A review child of the second program, which never stays on its parent's device (ADR-1882), registered while the
+    worker runs nothing: its start is left open. The child and the registration's answer."""
+    _accepted(monkeypatch, accepted=True)
+    _task, session, ops = _main(keys)
+    _record(keys, keys.bill.scene.writer.id, "openai_subscription")
+    with monkeypatch.context() as patch:
+        patch.setattr(pending, "worker", SimpleNamespace(queue=lambda _work: None))
+        _operation, answer = _review(ops, session, ASTRA)
+    return str(answer["child_session_id"]), answer
+
+
+def _starts(keys: Keys) -> set[str]:
+    """The sessions the state of the child's device lists."""
+    return {str(item["session_id"]) for item in keys.state(keys.issuer)["sessions"]}
+
+
+def _hinted(keys: Keys, published: publish.MemoryPublisher, child: str) -> int:
+    """How often the child's device got the hint to start it."""
+    return hints(published, keys.issuer, "session.start").count({"type": "session.start", "session_id": child})
+
+
+@pytest.fixture
+def published() -> Iterator[publish.MemoryPublisher]:
+    """A publisher that records every live frame."""
+    recorder = publish.MemoryPublisher()
+    previous = publish.set_publisher(recorder)
+    yield recorder
+    publish.set_publisher(previous)
+
+
+def test_a_child_on_another_device_is_decided_and_announced_after_the_answer(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, published: publish.MemoryPublisher
+) -> None:
+    """ADR-1191 section 4: the registration places the child and answers without its access. Until the hub decided it
+    the state of its device does not list the child - a runner fails a session without an order - and `GET /v1/me`
+    counts the open decision; then the order, the hint `session.start` and the browsers' frame exist and the child is
+    listed."""
+    child, answer = _elsewhere(keys, monkeypatch)
+    assert (answer["child_elsewhere"], answer["child_access"]) == (True, None)
+    assert answer["child_model"] == {"model_id": ASTRA, "required": True}
+    assert keys.rows("SELECT device_id::text, state FROM hub.session WHERE id = %s", child) == [
+        (keys.issuer.id, "requested")
+    ]
+    assert keys.rows("SELECT 1 FROM hub.session_access WHERE session_id = %s", child) == []
+    assert _me(keys) == {"pending": 1, "oldest_requested_at": format_time(_now(keys)), "failed": 0}
+    assert child not in _starts(keys)
+    assert _hinted(keys, published, child) == 0
+    assert drained(keys) == [child]
+    assert (_me(keys), open_count(keys)) == (ME_NONE, 0)
+    assert _current(keys, child)[1:3] == ("subscription", "own")
+    assert [row[1] for row in _log(keys, child)] == [access.CHILD]
+    assert _hinted(keys, published, child) == 1
+    assert child in [str(frame["session"]["session_id"]) for frame in frames(published, "session")]
+    assert child in _starts(keys)
+    # a second run of the same work, as after a hub that stopped before it closed the row: the order stays
+    left(
+        keys,
+        lambda connection, effects: pending.sessions(connection, effects, [UUID(child)], access.CHILD, _now(keys)),
+    )
+    assert _current(keys, child)[0] == 1
+
+
+def test_a_repeated_registration_answers_the_order_as_it_stands(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The first answer of a child on another device names no order. A repetition of the registration names none either
+    until the hub decided it, then the order the child's device gets, and it leaves no new decision."""
+    _accepted(monkeypatch, accepted=True)
+    _task, session, ops = _main(keys)
+    _record(keys, keys.bill.scene.writer.id, "openai_subscription")
+    body = {**ops.request(session, "subagent.request"), "child_model": ASTRA, "child_profile": "review"}
+
+    def answered() -> dict[str, Any]:
+        response = ops.register(body)
+        assert response.status_code == 200, response.text
+        return dict(response.json())
+
+    with monkeypatch.context() as patch:
+        patch.setattr(pending, "worker", SimpleNamespace(queue=lambda _work: None))
+        first = answered()
+        early = answered()
+    assert (first["child_elsewhere"], first["child_access"]) == (True, None)
+    assert early == {**first, "replayed": True}
+    child = str(first["child_session_id"])
+    assert drained(keys) == [child]
+    [listed] = [item for item in keys.state(keys.issuer)["sessions"] if item["session_id"] == child]
+    assert listed["access"] is not None
+    assert answered() == {**early, "child_access": listed["access"]}
+    assert (open_count(keys), _current(keys, child)[0]) == (0, 1)
+
+
+def test_a_child_stopped_before_its_start_gets_no_access(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, published: publish.MemoryPublisher
+) -> None:
+    """A child that ended between the answer and its start is not started: no order, no hint, and its row closes."""
+    child, _answer = _elsewhere(keys, monkeypatch)
+    keys.execute("UPDATE hub.session SET state = 'stopped' WHERE id = %s", child)
+    drained(keys)
+    assert open_count(keys) == 0
+    assert keys.rows("SELECT 1 FROM hub.session_access WHERE session_id = %s", child) == []
+    assert _hinted(keys, published, child) == 0
+
+
+def test_a_childs_start_that_failed_stays_hidden_and_is_tried_again(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A failed decision leaves nothing half done: the child stays out of its device's state until the job's next try
+    decides it."""
+    child, _answer = _elsewhere(keys, monkeypatch)
+
+    def refused(*_args: Any, **_options: Any) -> None:
+        raise RuntimeError("the hub's own state")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(access, "decide_placed", refused)
+        assert drained(keys) == []
+    assert _me(keys)["failed"] == 1
+    assert child not in _starts(keys)
+    keys.hub.clock.advance(pending.RETRY_SECONDS)
+    assert pending.left_over(keys.hub) == 1
+    assert _me(keys) == ME_NONE
+    assert child in _starts(keys)
 
 
 def test_a_row_opened_again_while_it_is_decided_stays_open(keys: Keys) -> None:

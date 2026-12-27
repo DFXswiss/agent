@@ -112,7 +112,7 @@ open list and every figure read, `agent_hub.contexts.store.OPEN_FILTER`): `merge
 `checking` (open again) for a stored `closed` the hub now reads open (a reopened pull request); a stored `merged` is
 final. A settled row drops the conflict and the device's earlier `reason` with it. At most `SETTLE_MAX` links per
 pass, one statement in a transaction of its own (`_SETTLE`, "Locks" below); the live frame `pr_watch` of each is sent
-after the commit (`watch.link_frame`; a crash between the two loses only that frame, the list reads the committed
+after the commit (`watch.link_frames`; a crash between the two loses only that frame, the list reads the committed
 row). The task stays closed, no outcome is booked (ADR-1153: a merge's obligations are not touched), no device is
 told. An open task's links stay the watching device's (ADR-608): this job never writes them.
 
@@ -180,8 +180,8 @@ from agent_hub import github_access
 from agent_hub.audit.chain import AUDIT_LOCK, AuditRow, append_audits
 from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
-from agent_hub.pulls import held
-from agent_hub.pulls.github_app import GitHubApp, GitHubAppError
+from agent_hub.pulls import etag_figures, held
+from agent_hub.pulls.github_app import GitHubApp, GitHubAppError, named
 from agent_hub.pulls.metrics import FAILURE_CODES
 from agent_hub.pulls.tasks import NAMED_RE
 from agent_hub.sessions.effects import Effects
@@ -497,17 +497,11 @@ def named_by_member(
     plan.write(connection, wg_id, org_id, user, now)
     if audits:
         append_audits(connection, audits)
-    renamed = [(wg_id, epoch, tag) for epoch, tag in plan.renamed]
-    if effects is not None and renamed:
+    if effects is not None and plan.renamed:
         from agent_hub.contexts import watch  # noqa: PLC0415 - the contexts area imports the pulls area
 
-        shown = watch.untold(
-            connection, wg_id, [(epoch, tag) for _wg, epoch, tag in renamed], now=now, online_seconds=online_seconds
-        )
-        for _wg, epoch, tag in renamed:
-            watch.link_frame(
-                connection, effects, org_id, (str(wg_id), epoch, tag), now=now, shown=shown.get((epoch, tag))
-            )
+        shown = watch.untold(connection, wg_id, plan.renamed, now=now, online_seconds=online_seconds)
+        watch.link_frames(connection, effects, org_id, wg_id, plan.renamed, now=now, shown=shown)
     return counts
 
 
@@ -994,7 +988,7 @@ def settle(connection: Connection, now: datetime) -> list[tuple[UUID, int, str, 
 def frames(
     connection: Connection, settled: Sequence[tuple[UUID, int, str, str]], effects: Effects, now: datetime
 ) -> None:
-    """Queue the `pr_watch` frame of every settled link (`watch.link_frame`) without `untold`. A link settled `merged`
+    """Queue the `pr_watch` frame of every settled link (`watch.link_frames`) without `untold`. A link settled `merged`
     or `closed` shows none (`watch._UNREAD` leaves such watch rows out). A link set `checking` again was settled by a
     stored `open`, which an answer wrote and so cleared the cause of a failed read; should a cause be recorded on it
     since, the list shows it (`watch.untold`) and the next change of the cause is framed (`watch.unread_frames`)."""
@@ -1002,10 +996,11 @@ def frames(
 
     wgs = sorted({row[0] for row in settled})
     orgs = dict(connection.execute("SELECT id, org_id FROM hub.wg WHERE id = ANY(%s)", (wgs,)).fetchall())
-    for wg_id, epoch, tag, _state in settled:
+    for wg_id in wgs:
         if wg_id not in orgs:  # the workgroup went after the settling committed: no frame of it, the others go
             continue
-        watch.link_frame(connection, effects, orgs[wg_id], (str(wg_id), epoch, tag), now=now, shown=None)
+        links = [(epoch, tag) for wg, epoch, tag, _state in settled if wg == wg_id]
+        watch.link_frames(connection, effects, orgs[wg_id], wg_id, links, now=now, shown={})
 
 
 def cause_frames(connection: Connection, effects: Effects, links: Sequence[Link], now: datetime) -> None:
@@ -1039,7 +1034,7 @@ def app_of(context: Any) -> GitHubApp | None:
     """The read client of this process (`github_access.linked_client_for`), made once; while the one App's key has not
     arrived there is none yet, and the next pass asks again (as `agent_hub.glance.check.app_of`)."""
     if not STATE.made or (STATE.app is None and getattr(context.config, "dfx_app", None) is not None):
-        STATE.app = github_access.linked_client_for(context.config)
+        STATE.app = named(github_access.linked_client_for(context.config), etag_figures.LINKED)
         STATE.scope = github_access.scope_of(context)
         STATE.made = True
     return STATE.app
