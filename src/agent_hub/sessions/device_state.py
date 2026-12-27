@@ -474,9 +474,7 @@ the IDs it knows how many rows it reads. Both reads run in the request's one rep
 def _pull_repos(request: StateRequest, mains: list[dict[str, Any]]) -> None:
     """`pull_repos` of every main session whose task has an open pull request (module docstring): one statement over
     the open pull requests of the sessions' organizations, whatever the number of sessions (`pull_repos.of_tasks`)."""
-    found = pull_repos.of_tasks(
-        request.connection, {item["org_id"] for item in mains}, {item["task_id"] for item in mains}
-    )
+    found = pull_repos.of_tasks(request.connection, {item["org_id"] for item in mains})
     for item in mains:
         repos = found.get(item["task_id"])
         if repos:

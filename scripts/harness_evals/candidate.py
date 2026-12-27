@@ -179,9 +179,10 @@ def texts() -> str:
 
 
 def version(skills: Sequence[tuple[str, str]] = (), rules: Path = RULES) -> str:
-    """The harness version of a report: the SHA-256 over the rendered harness of every role, for one fixed session.
-    Two trees with the same version give every session the same rules."""
-    found = hashlib.sha256()
+    """The harness version of a report: the SHA-256 over the rules with their reference (`Rules.version`, ADR-2944) and
+    the rendered harness of every role, for one fixed session. Two trees with the same version give every session the
+    same rules."""
+    found = hashlib.sha256(harness.load_rules(str(rules)).version.encode())
     for role in ROLE_PROFILES:
         text = _render(
             role=role,

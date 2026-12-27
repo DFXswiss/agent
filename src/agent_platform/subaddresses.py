@@ -182,6 +182,12 @@ def fallback_field(reason: str | None) -> dict[str, str]:
     return {} if reason is None else {"address_fallback": reason}
 
 
+def fallback_mark(name: str, reason: str | None) -> str:
+    """The name of a subscription inside a line, with the reason of a stored address behind it, since a line has no
+    field for it; the name alone without a fallback."""
+    return name if reason is None else f"{name} [address_fallback: {reason}]"
+
+
 def hub_address(value: object) -> tuple[dict[str, Any] | None, str | None] | None:
     """The hub's `address` of a row as `(sealed, None)` or `(None, reason)`; None for an answer without one (an older
     hub) or a malformed one."""
