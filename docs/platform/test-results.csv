@@ -25,7 +25,7 @@ hub/agents,2026-12-26T22:18:15Z,199.887,4,pass,
 
 hub/analysis and attachments,2026-12-27T02:56:33Z,249.514,2,pass,
 
-hub/attention,2026-12-27T03:14:20Z,121.228,2,pass,
+hub/attention,2026-12-27T05:33:19Z,141.574,2,pass,
 
 hub/audit,2026-12-27T02:59:53Z,177.888,2,pass,
 
@@ -79,7 +79,7 @@ hub/contexts: device records and occupancy,2026-12-26T20:32:51Z,161.152,4,pass,
 
 hub/contexts: hub bookings and outcomes,2026-12-25T04:19:35Z,109.909,4,pass,
 
-hub/contexts: merge obligations,2026-12-27T03:19:49Z,319.610,2,pass,
+hub/contexts: merge obligations,2026-12-27T05:19:04Z,367.046,2,pass,
 
 hub/contexts: pull request links and people,2026-12-26T11:57:58Z,387.933,2,pass,
 
@@ -97,7 +97,7 @@ hub/credentials: own login occupancy,2026-12-24T20:52:10Z,181.125,4,pass,
 
 hub/credentials: program login,2026-12-25T02:30:06Z,248.329,4,pass,
 
-hub/crypto and db,2026-12-27T03:05:50Z,225.991,2,pass,
+hub/crypto and db,2026-12-27T05:24:47Z,146.483,2,pass,
 
 hub/dates and events,2026-12-26T20:54:35Z,215.879,4,pass,
 
@@ -107,7 +107,7 @@ hub/devices,2026-12-27T03:48:00Z,146.547,8,fail,2027-01-10T00:00:00Z
 
 hub/early stop,2026-12-25T14:38:40Z,203.858,2,pass,
 
-hub/evaluation and glance,2026-12-26T16:39:20Z,122.719,2,pass,
+hub/evaluation and glance,2026-12-27T05:13:36Z,106.264,2,pass,
 
 hub/failover,2026-12-25T02:37:48Z,106.871,4,pass,
 
@@ -125,7 +125,7 @@ hub/main agents and me,2026-12-26T20:06:23Z,80.296,2,pass,
 
 hub/measuring runs,2026-12-27T02:42:40Z,92.680,4,pass,
 
-hub/merging,2026-12-26T19:20:48Z,360.612,4,pass,
+hub/merging,2026-12-27T05:28:09Z,264.582,2,pass,
 
 hub/merging: merge managers,2026-12-25T02:47:11Z,113.112,4,pass,
 
@@ -191,7 +191,7 @@ hub/pulls: open counts and age filter,2026-12-25T03:38:03Z,135.444,4,pass,
 
 hub/pulls: routes,2026-12-27T00:26:38Z,483.348,2,fail,2027-01-10T00:00:00Z
 
-hub/records,2026-12-27T03:15:57Z,82.704,2,pass,
+hub/records,2026-12-27T05:26:42Z,89.126,2,pass,
 
 hub/requests,2026-12-26T11:39:53Z,59.974,2,pass,
 
