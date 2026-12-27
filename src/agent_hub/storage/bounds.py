@@ -412,6 +412,17 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             " changes; the job monitoring.session_counts folds and deletes them every 10 s (V57,"
             " 20261222182519_session_active_order)",
         ),
+        "operation_count": (
+            "latest",
+            "one row per workgroup, UTC hour and day, type, state and error code with operations: their folded number,"
+            " written only by the job analysis.operation_counts, the row of a number that reaches 0 removed (V54,"
+            " 20261226160742_operation_counts)",
+        ),
+        "operation_count_delta": (
+            "retention",
+            "the changes of the operations' numbers since the last fold, one row per number a statement changes; the"
+            " job analysis.operation_counts folds and deletes them every 10 s (V54, 20261226160742_operation_counts)",
+        ),
         "task_attention": ("latest", "one row per task: its attention state"),
         "deploy_attention": (
             "latest",
@@ -547,6 +558,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "request_binding": ("entity", "at most one per login request whose write was stored: the record it named"),
         "invite": ("entity", "one per invitation"),
         "org": ("entity", "one per organization"),
+        "org_current_name": ("entity", "at most one per org: its current unique name (ADR-2813)"),
+        "org_unique_name": (
+            "record",
+            "every name an organization ever had, at most 20 per organization, append-only (ADR-2813)",
+        ),
         "org_member": ("entity", "one per member of an org"),
         "org_member_span": ("entity", "one per membership of a member of an org (a rejoin adds one)"),
         "org_device": ("entity", "one per device given to an org"),

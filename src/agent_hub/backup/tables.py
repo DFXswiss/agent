@@ -540,6 +540,9 @@ RULES: tuple[TableRule, ...] = (
     TableRule("org_task_handling", "org_id = %(org)s"),
     # the org's list of repositories of the open pull request overview (ADR-1516 section 1)
     TableRule("core_pull_overview", "org_id = %(org)s"),
+    # every unique name the org ever had, before the current one, which refers to its row (ADR-2813)
+    TableRule("org_unique_name", ORG_ROWS, append_only=True),
+    TableRule("org_current_name", ORG_ROWS),
     # the history of the open pull requests of that list, append-only (`agent_hub.pulls.history`)
     TableRule("core_pull_open_snapshot", "org_id = %(org)s", append_only=True),
     TableRule("core_pull_open_person", "org_id = %(org)s", append_only=True),
@@ -1083,6 +1086,15 @@ EXCLUDED: Mapping[str, str] = {
     "session_open_delta": (
         "the open sessions' changes not folded yet (migration 20261222182519_session_active_order), derived from"
         " hub.session: a restore inserts the sessions, and the triggers count them again as delta rows"
+    ),
+    "operation_count": (
+        "the folded number of operations per workgroup, hour and day, type, state and error code (migration"
+        " 20261226160742_operation_counts), derived from hub.operation: a restore inserts the operations, and the"
+        " triggers count them again"
+    ),
+    "operation_count_delta": (
+        "the operations' changes not folded yet (migration 20261226160742_operation_counts), derived from"
+        " hub.operation: a restore inserts the operations, and the triggers count them again as delta rows"
     ),
     "prompt_route_start": (
         "the starts of the prompt routing (migration 20261215234412_prompt_route_start), derived from the sessions,"

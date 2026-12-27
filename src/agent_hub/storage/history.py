@@ -371,6 +371,8 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "org_task_handling": (Kept(ORG, ("org_id",)),),
         # the org's list of the open pull request overview, overwritten by an admin's change (ADR-1516 section 1)
         "core_pull_overview": (Kept(ORG, ("org_id",)),),
+        # the org's current unique name, overwritten by an admin's change (ADR-2813)
+        "org_current_name": (Kept(ORG, ("org_id",)),),
         # a repeated announcement of an issuer only moves `announced_at` (models/outbox.py `dfx_key_state`)
         "dfx_issuer": (Kept(DEVICE, ("device_id",), bumped=("announced_at",)),),
         "dfx_key": (Kept(ORG, ("request_id",), excluded=("envelope",)),),
@@ -1170,6 +1172,17 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "3c",
             "the changes of the open sessions' numbers the triggers of hub.session insert, deleted when the job"
             " monitoring.session_counts folds them into session_open_count; every session is in hub.session",
+        ),
+        "operation_count": (
+            "3c",
+            "the folded number of operations per workgroup, UTC hour and day, type, state and error code, summed from"
+            " operation_count_delta by the job analysis.operation_counts and removed at 0; every operation is in"
+            " hub.operation (20261226160742_operation_counts)",
+        ),
+        "operation_count_delta": (
+            "3c",
+            "the changes of the operations' numbers the triggers of hub.operation insert, deleted when the job"
+            " analysis.operation_counts folds them into operation_count; every operation is in hub.operation",
         ),
         "fleet_answer": (
             "3c",

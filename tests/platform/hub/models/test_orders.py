@@ -19,10 +19,12 @@ from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.device.features import MODEL_ACCESS_ORDER, TASK_MODEL, VM_CPUS, announced
 from agent_hub.models import access, limits
 from agent_hub.models.access import SHARED, Order
+from agent_hub.operations import placement
 from agent_hub.scheduler import settings
 from agent_hub.sessions.effects import Effects
 from agent_hub.stream import presence
 from agent_hub.stream.publish import MemoryPublisher
+from tests.platform.hub.device.support import CAPACITY
 from tests.platform.hub.events.support import Json
 from tests.platform.hub.lock_waits import until_waiting
 from tests.platform.hub.models.support import Keys
@@ -788,6 +790,11 @@ def test_the_registration_answers_the_order_of_the_child(keys: Keys) -> None:
     assert _current(keys, child)[6] is True
     assert keys.rows("SELECT requested_model FROM hub.session WHERE id = %s", child) == [(None,)]
     assert _listed(keys, keys.device)[child] == order
+    # room for the parent's VM and every further child, since a child without room is denied (`_listed` reports the
+    # scene's default capacity again, so it is set after it)
+    memory = 16 * placement.CHILD_MIB
+    room = {**CAPACITY, "vm_memory_budget_mib": memory, "memory_free_mib": memory}
+    keys.bill.meter.desk.set_capacity(keys.device, room)
     # the registration again answers the same order
     body = ops.request(parent, "subagent.request")
     first = ops.register(body)

@@ -647,9 +647,6 @@ the reviews, the CI, the conflicts, the closing comment and Ready - and you writ
    Only while the switch `coordinator_light_on_push` is on may a Review 1 job name them to start at once with
    `github.workflow_dispatch`: start exactly those then, only on that job - the platform refuses them otherwise.
    Do exactly that job on the same pull request and its branch, then end your turn: the hub reads the result itself.
-<!-- for: op:github.push -->
-   For a stacked pull request the topic `pull-requests` holds.
-<!-- for end -->
    No turn of yours starts only to wait: the platform answers no turn end of this task, and neither the end of
    `subagent.stop`, `workvm.release`, `browser.close` or `mac.release` nor the end of a subagent you stopped wakes you;
    you see them with your next prompt.
@@ -659,6 +656,9 @@ the reviews, the CI, the conflicts, the closing comment and Ready - and you writ
    only ones driven for another task: the hub gives the jobs of a pull request to one task alone.
    Finish the instruction before you end your turn: until the first job after it, a turn that stops early is continued
    as in section "Work your task through to the end".
+<!-- for: op:github.push -->
+   For a stacked pull request the topic `pull-requests` holds.
+<!-- for end -->
 3. Never close or replace the pull request, never open a second one for the same change, and request no
    `github.merge` unless a job names it: in this mode the hub decides the merge.
 4. A job `hand_back` hands one pull request back to you: the hub gives no job for it and names why (for example
