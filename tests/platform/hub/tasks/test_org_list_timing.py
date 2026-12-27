@@ -13,8 +13,8 @@ of 200 tasks per filter, and of the second where the filter leaves one - of 10 t
 workgroups -, every single one below 100 ms; the suite's statement guard holds every statement to the same bound. Two
 kinds of pages find few tasks in the whole volume: the own tasks of the third person (`FEW`), and the last page of the
 reader of many workgroups (`ENDS`), whose cursor leaves `LAST` tasks while the total still counts the whole list. The
-slowest trees of the query language found on this route are two of the filters, one that half of the tasks match and one
-that none does; all the worst trees are in `test_query_cost.py`. The figures at 100,000 tasks are in the hub call
+slowest trees of the query language found on this route are three of the filters, one that half of the tasks match and
+two that none does; all the worst trees are in `test_query_cost.py`. The figures at 100,000 tasks are in the hub call
 inventory (`P-PR2831.md`).
 """
 
@@ -112,8 +112,9 @@ ENDS: dict[str, tuple[dict[str, Any], str]] = {
     "done": ({"work_state": "done"}, "t.state = 'closed'"),
 }
 """The lists whose last page is measured, each with the condition of its tasks in the volume."""
-NO_MATCH = ("no match", "a tree without a match")
-"""The filters that leave nothing: a topic no task has, and a tree that every task is compared with."""
+NO_MATCH = ("no match", "a tree without a match", "either of two without a match")
+"""The filters that leave nothing: a topic no task has, a tree over the attention record, and one that joins another
+field to it with `or`."""
 SEEDED = (
     "hub.wg",
     "hub.wg_access",
@@ -138,6 +139,8 @@ def _filters(wg: str) -> dict[str, dict[str, Any]]:
     slowest = json.dumps({"where": {"and": [{"field": "situation", "op": "empty"}] * query.MAX_LEAVES}})
     others = {"field": "situation", "op": "not_in", "values": list(SITUATIONS)}
     unmatched = json.dumps({"where": {"or": [others] * query.MAX_LEAVES}}, separators=(",", ":"))
+    nobody = {"field": "topic", "op": "=", "value": "0193c004-0000-7000-8000-00000000ffff"}
+    either = json.dumps({"where": {"or": [others, nobody]}})
     return {
         "all": {},
         "mine": {"mine": "1"},
@@ -159,6 +162,7 @@ def _filters(wg: str) -> dict[str, dict[str, Any]]:
         "one workgroup": {"wg": [wg]},
         "the slowest tree": {"query": slowest},
         "a tree without a match": {"query": unmatched},
+        "either of two without a match": {"query": either},
     }
 
 

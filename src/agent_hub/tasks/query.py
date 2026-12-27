@@ -987,20 +987,84 @@ def joined_condition(
     return [sql], params, [f"CROSS JOIN LATERAL ({provided[alias]}) {alias}" for alias in sorted(used)]
 
 
-def required_of(query: Query | None, reader: Reader, provided: Mapping[str, str]) -> tuple[str, list[Any]] | None:
-    """What a query's `where` requires of the `provided` sources alone (`joined_condition`), over their columns with its
-    parameters: the whole tree, or the clauses of its outer `and`, that read nothing else. A task that fails it does
-    not match the tree. None when no clause is of that kind."""
+_Way = tuple[tuple[Leaf | Group | Not, ...], tuple[Leaf | Group | Not, ...]]
+"""One way to match a tree: what it asks of the provided sources and what it asks of the rest, each all of its parts."""
+MAX_WAYS = 8
+"""The most ways two parts of an `and` are combined to: every way is one more check of each task."""
+
+
+@dataclass(frozen=True)
+class Required:
+    """What a query's `where` requires of a task (`required_of`): a task that matches the tree does so in one of its
+    ways, each of which asks something of the provided sources, of the rest of the task, or of both. Every condition
+    has its parameters; those over the provided sources read their columns alone."""
+
+    records: tuple[str, list[Any]]
+    """What the ways that ask something of the provided sources ask of them, any of these."""
+    beside: tuple[str, list[Any]] | None
+    """The ways that ask nothing of the provided sources; None without one."""
+    alone: tuple[str, list[Any]] | None
+    """The ways that ask nothing but the provided sources; None without one."""
+    rest: tuple[str, list[Any]] | None
+    """What the ways ask of the rest, any of these, without those of `alone`; None when nothing is asked."""
+
+
+def _widest(ways: list[_Way]) -> list[_Way]:
+    """`ways` without those that ask all another one asks, and more: whoever matches in such a way matches in both."""
+    asked = [(frozenset(records), frozenset(rest)) for records, rest in ways]
+    found: dict[tuple[frozenset[Any], frozenset[Any]], _Way] = {}
+    for (records, rest), way in zip(asked, ways, strict=True):
+        if not any(r <= records and o <= rest and (r, o) != (records, rest) for r, o in asked):
+            found.setdefault((records, rest), way)
+    return list(found.values())
+
+
+def _parts(node: Leaf | Group | Not, holds: bool, provided: frozenset[str]) -> list[list[_Way]]:
+    """What must all be so for `node` to be true (`holds`) or false, each as its ways (`_ways`). Every node is
+    two-valued, so a `not` turns `and` into `or`."""
+    read = {leaf.field.derived is not None and leaf.field.derived[0] in provided for leaf in _leaves(node)}
+    if len(read) == 1:
+        part = (node if holds else Not(node),)
+        return [[(part, ()) if read == {True} else ((), part)]]
+    if isinstance(node, Not):
+        return _parts(node.child, not holds, provided)
+    group = cast(Group, node)
+    if (group.op == "and") == holds:
+        return [part for child in group.children for part in _parts(child, holds, provided)]
+    return [_widest([way for child in group.children for way in _ways(child, holds, provided)])]
+
+
+def _ways(node: Leaf | Group | Not, holds: bool, provided: frozenset[str]) -> list[_Way]:
+    """The ways in which `node` is true (`holds`) or false: its `_parts` combined, the ones of few ways first, up to
+    `MAX_WAYS` ways. A part beyond is left out: the ways then ask less than the tree, never more."""
+    found: list[_Way] = [((), ())]
+    for part in sorted(_parts(node, holds, provided), key=len):
+        if min(len(found), len(part)) == 1 or len(found) * len(part) <= MAX_WAYS:
+            found = _widest([((*records, *more), (*rest, *others)) for records, rest in found for more, others in part])
+    return found
+
+
+def required_of(query: Query | None, reader: Reader, provided: Mapping[str, str]) -> Required | None:
+    """What a query's `where` requires of the `provided` sources (`joined_condition`) and of the rest of a task, so that
+    a statement can leave out most tasks before it reads those sources of each. None when it asks nothing of them."""
     if query is None or query.where is None:
         return None
-    where = query.where
-    parts = where.children if isinstance(where, Group) and where.op == "and" else (where,)
-    alone = tuple(
-        part
-        for part in parts
-        if all(leaf.field.derived is not None and leaf.field.derived[0] in provided for leaf in _leaves(part))
+    joined = frozenset(provided)
+    ways = _ways(query.where, True, joined)
+
+    def any_of(asked: list[tuple[Leaf | Group | Not, ...]]) -> tuple[str, list[Any]] | None:
+        found = Group("or", tuple(Group("and", parts) for parts in asked))
+        return _hoisted(found, reader, joined) if asked else None
+
+    records = any_of([records for records, _rest in ways if records])
+    if records is None or ((), ()) in ways:  # a way of parts that were all left out asks nothing
+        return None
+    return Required(
+        records,
+        beside=any_of([rest for records, rest in ways if not records]),
+        alone=any_of([records for records, rest in ways if not rest]),
+        rest=any_of([rest for _records, rest in ways if rest]),
     )
-    return _sql(Group("and", alone), reader) if alone else None
 
 
 # --- the order of the list by hub fields ---

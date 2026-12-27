@@ -438,8 +438,8 @@ class Asked:
         reader = task_query.Reader(user, now, self.zone, lambda: readable)
         return task_query.joined_condition(self.query, reader, read.COUNTED_SOURCES)
 
-    def required(self, user: UUID, now: datetime, readable: list[UUID]) -> tuple[str, list[Any]] | None:
-        """What the query requires of the attention record alone (`agent_hub.tasks.query.required_of`)."""
+    def required(self, user: UUID, now: datetime, readable: list[UUID]) -> task_query.Required | None:
+        """What the query requires of the attention record and of the task (`agent_hub.tasks.query.required_of`)."""
         reader = task_query.Reader(user, now, self.zone, lambda: readable)
         return task_query.required_of(self.query, reader, read.COUNTED_SOURCES)
 

@@ -2408,6 +2408,7 @@
    "MAX_ORDER": "answer",
    "MAX_TEXT": "size",
    "MAX_VALUES": "answer",
+   "MAX_WAYS": "answer",
    "NUMBER_MAX": "integer"
   },
   "src/agent_hub/vault/telegram.py": {

@@ -348,21 +348,44 @@ HELD_MAX = 5_000
 """The most tasks `_held` names: with more of them the walk of `list_org_tasks`, which needs 1,001, ends early."""
 
 
-def _held(connection: Connection, org: UUID, required: tuple[str, list[Any]]) -> list[UUID] | None:
-    """The tasks of the organization whose attention record meets `required` (`query.required_of`). None when they are
-    more than `HELD_MAX`, and when a task without a record meets it as well (`situation empty`): no record names it."""
+def _held(connection: Connection, org: UUID, wgs: list[UUID], required: tuple[str, list[Any]]) -> list[UUID] | None:
+    """The tasks of the workgroups `wgs` of the organization whose attention record meets `required`
+    (`query.Required`). None when they are more than `HELD_MAX`, and when a task without a record meets it as well
+    (`situation empty`): no record names it. `OFFSET 0` keeps the codes of a record a value of their own: merged into
+    the condition they are derived again in each of its clauses."""
     condition, values = required
     ((alias, codes),) = COUNTED_SOURCES.items()
-    record = f"CROSS JOIN LATERAL ({codes}) {alias} WHERE"
     found = connection.execute(
         "SELECT CASE WHEN count(*) <= %s THEN coalesce(array_agg(h.task_id), '{}') END"
-        f" FROM (SELECT a.task_id FROM hub.task_attention a {record} a.org_id = %s AND {condition} LIMIT %s) h"
+        f" FROM (SELECT {alias}.task_id FROM (SELECT a.task_id, c.* FROM hub.task_attention a"
+        f" CROSS JOIN LATERAL ({codes}) c WHERE a.org_id = %s AND a.wg_id = ANY(%s) OFFSET 0) {alias}"
+        f" WHERE {condition} LIMIT %s) h"
         " HAVING NOT EXISTS (SELECT 1 FROM (SELECT NULL::text AS category, NULL::text AS reason) a"
-        f" {record} {condition})",
-        [HELD_MAX, org, *values, HELD_MAX + 1, *values],
+        f" CROSS JOIN LATERAL ({codes}) {alias} WHERE {condition})",
+        [HELD_MAX, org, wgs, *values, HELD_MAX + 1, *values],
         prepare=False,
     ).fetchone()
     return None if found is None else found[0]
+
+
+def _narrowed(connection: Connection, org: UUID, wgs: list[UUID], required: query.Required) -> Condition:
+    """A condition over `hub.task t` that every task of the query meets and that reads no attention record, from the
+    few records the query can match (`_held`); none when too many tasks would meet it to be worth it: the walk of
+    `list_org_tasks` then ends early.
+
+    With few records in all ways of the query a task is one of theirs, or matches in a way that asks nothing of the
+    record. Else it is one of the records that match by themselves, or meets what the other ways ask of the task."""
+    held, others = _held(connection, org, wgs, required.records), required.beside
+    if held is None:
+        others = required.rest
+        if required.alone is not None:
+            held = None if required.alone == required.records else _held(connection, org, wgs, required.alone)
+            if held is None:
+                return NO_CONDITION
+    parts = [*([] if held is None else [("t.id = ANY(%s)", [held])]), *([] if others is None else [others])]
+    if not parts:
+        return NO_CONDITION
+    return [f"({' OR '.join(sql for sql, _values in parts)})"], [value for _sql, values in parts for value in values]
 
 
 def list_org_tasks(
@@ -375,22 +398,22 @@ def list_org_tasks(
     limit: int,
     ticket: TicketFilter,
     joined: JoinedCondition = NO_JOINED_CONDITION,
-    required: tuple[str, list[Any]] | None = None,
+    required: query.Required | None = None,
 ) -> dict[str, Any]:
     """The tasks of the workgroups `wgs` of the organization in one list, by the latest activity, then the ID (both
     descending), and `total`, the tasks the filters leave in all of them, not only behind the cursor, counted up to
     `ORG_TOTAL_MAX` + 1. The caller checked that the user reads each of `wgs`. `joined` is the condition of a query's
     hub part with the derived sources the statement joins (`agent_hub.tasks.query.joined_condition`), as the counters
-    read it, and `required` what that query requires of the attention record alone
+    read it, and `required` what that query requires of the attention record and of the task
     (`agent_hub.tasks.query.required_of`).
 
     Each page is a read of its own: a task with new activity since the page before stands at the start of the list, so
     the later pages do not hold it, also when no page showed it yet, and `total` is counted again.
 
     A walk through the tasks that finds few of them ends nowhere and reads the attention record of every task (75 ms
-    and more at 100,000 tasks). So the records that meet `required` are read first, and when they are few, the
-    statement takes only their tasks (`_held`). It still checks the whole filter; a task whose record meets it only
-    since that first read is on the list the next time it is read.
+    and more at 100,000 tasks). So the records `required` asks for are read first, and when they are few, the statement
+    reads the records of their tasks alone and of those the query can match without one (`_narrowed`). It still checks
+    the whole filter; a task whose record meets it only since that first read is on the list the next time it is read.
 
     The page and the total are one statement, so one snapshot: `matched` walks the tasks in the list's order (the index
     `task_org_activity`), as IDs with their activity, and ends at the total's bound (ADR-1191). The first page is its
@@ -414,10 +437,12 @@ def list_org_tasks(
     if joins:  # the records of this organization alone, as `TicketFilter.clauses` reads them
         attention = " LEFT JOIN hub.task_attention a ON a.org_id = %s AND a.task_id = t.id"
         params.insert(0, org)
-    held = None if required is None else _held(connection, org, required)
-    if held is not None:
-        clauses.append("t.id = ANY(%s)")
-        params.append(held)
+        # one condition, not one per clause: the planner takes each for a filter that halves the tasks, and for many of
+        # them it reads and sorts every task instead of ending the walk; `_narrowed` holds what the task alone decides
+        clauses[2:3] = [f"COALESCE({clause}, FALSE)" for clause in clauses_of]
+    more, values = NO_CONDITION if required is None else _narrowed(connection, org, wgs, required)
+    clauses += more
+    params += values
     source = f"hub.task t{attention}{''.join(f' {join}' for join in joins)}"
     matching = f"SELECT t.id, t.last_activity_at AS at FROM {source} WHERE {' AND '.join(clauses)}"
     walk = " ORDER BY t.last_activity_at DESC, t.id DESC LIMIT %s"

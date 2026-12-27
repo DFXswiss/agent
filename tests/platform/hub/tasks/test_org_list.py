@@ -12,7 +12,7 @@ import pytest
 from agent_hub.attention.derive import OVERVIEW, SITUATIONS, WORK_STATES, overview_of, situation_of, work_state_of
 from agent_hub.crypto.encoding import b64u_encode
 from agent_hub.device.tasks import TASK_STATES, encode_cursor
-from agent_hub.tasks import read, routes
+from agent_hub.tasks import query, read, routes
 from tests.platform.hub.conftest import switched_off
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.tasks.support import Desk
@@ -354,8 +354,9 @@ def test_the_hub_part_of_a_query_is_one_more_filter(desk: Desk) -> None:
 def test_a_query_of_the_attention_record_starts_from_the_records_that_meet_it(
     desk: Desk, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Few records that meet the query name the tasks of the list (`read._held`); more of them than `HELD_MAX`, and a
-    query a task without a record meets, too, leave it to the walk. Both ways answer the same pages and totals."""
+    """Few records that meet the query name the tasks of the list (`read._held`), also where another field is an
+    alternative to them; more of them than `HELD_MAX`, and a query a task without a record meets, too, leave it to the
+    walk. Both ways answer the same pages and totals."""
     admin = desk.scene.admin
     made = _many(desk, _hidden_wg(desk), _topic(desk, "Payments"))
     bare = made[0]["id"]
@@ -377,6 +378,7 @@ def test_a_query_of_the_attention_record_starts_from_the_records_that_meet_it(
         return [task["id"] for task in made if task["id"] != bare and task["situation"] in codes]
 
     in_progress = {"field": "status", "op": "=", "value": "inProgress"}
+    is_bare = {"field": "task", "op": "=", "value": bare}
     merge, both = those("merge"), those("merge", "todo")
     working = [task["id"] for task in made if task["id"] in both and task["status"] == "inProgress"]
     cases: tuple[tuple[dict[str, Any], list[str], list[int | None]], ...] = (
@@ -386,17 +388,36 @@ def test_a_query_of_the_attention_record_starts_from_the_records_that_meet_it(
         ({"or": [situation("in", "merge"), situation("in", "todo")]}, both, [len(both)]),
         # a task without a record meets it, too
         (situation("empty"), [task["id"] for task in made if task["id"] == bare or task["situation"] is None], [None]),
-        # nothing is required of the record alone
-        ({"or": [situation("in", "merge"), {"field": "task", "op": "=", "value": bare}]}, [bare, *merge], []),
+        # another field is an alternative to the record: alone, beside a requirement, and written with `not`
+        ({"or": [situation("in", "merge"), is_bare]}, [bare, *merge], [len(merge)]),
+        ({"or": [{"and": [situation("in", "merge"), in_progress]}, is_bare]}, [bare, *merge], [len(merge)]),
+        ({"and": [{"or": [situation("in", "merge"), is_bare]}, in_progress]}, merge, [len(merge)]),
+        ({"not": {"and": [{"not": situation("in", "merge")}, {"not": is_bare}]}}, [bare, *merge], [len(merge)]),
+        # nothing is required of the record
+        (is_bare, [bare], []),
     )
     assert merge
     assert working
+    # more alternatives than the hub combines: what it leaves out is still checked
+    pairs = [
+        {"or": [situation("in", "merge", code), {"field": "task", "op": "in", "values": [bare, other["id"]]}]}
+        for code, other in zip(("answer", "person", "todo", "stuck", "pull"), made[1:], strict=False)
+    ]
+    assert 2 ** len(pairs) > query.MAX_WAYS
     for bound in (read.HELD_MAX, 0):
         monkeypatch.setattr(read, "HELD_MAX", bound)
         for tree, expected, counts in cases:
             held.clear()
             assert _walked(desk, admin, query=json.dumps({"where": tree})) == (expected, len(expected)), (bound, tree)
             assert set(held) == {None if bound == 0 and count else count for count in counts}, (bound, tree)
+        assert _walked(desk, admin, query=json.dumps({"where": {"and": pairs}})) == ([bare, *merge], 1 + len(merge))
+    # too many records in all, few that match by themselves: the others are found by what is asked of the task beside
+    monkeypatch.setattr(read, "HELD_MAX", len(merge))
+    held.clear()
+    either = {"or": [situation("in", "merge"), {"and": [situation("not_empty"), {**is_bare, "op": "!="}, in_progress]}]}
+    wanted = [task["id"] for task in made if task["situation"] and task["status"] == "inProgress"]
+    assert _walked(desk, admin, query=json.dumps({"where": either})) == (wanted, len(wanted))
+    assert set(held) == {None, len(merge)}
 
 
 def test_the_total_is_counted_up_to_its_bound(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
