@@ -538,7 +538,8 @@ def test_usage_of_one_subscription_also_from_an_older_hub(tool: Tool, hub: HubFa
     assert [row["session_id"] for row in found["subscriptions"][0]["people"][0]["by_session"]] == [session]
     assert ("by_session" in found, len(found["people"])) == (False, 1)
     # an older hub: every subscription in its answer, whose people count all of them
-    state_of(hub).usage["subscriptions"] = [*entries, _entry(other, account.id, _person(account.id))]
+    every = [*entries, _entry(other, account.id, _person(account.id))]
+    state_of(hub).usage = {"period": "week", "subscriptions": every, "people": [{"user_id": account.id}]}
     state_of(hub).usage_queries.clear()
     state_of(hub).usage_knows_subscription = False
     code, older = tool.run(*argv)

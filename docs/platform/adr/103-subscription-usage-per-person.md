@@ -297,6 +297,7 @@ Reading 20 subscriptions per statement brought it to 141.7 ms; what was left was
 - **Open: a long span over all subscriptions.**
   At the volume of production the running windows, one subscription and one task are answered within 100 ms.
   `period=range` over all subscriptions still grows with the sessions of its span and took up to 233.0 ms for 30 days and 902.2 ms for 91 days ([V-PR3222](../hub-call-inventory/V-PR3222.md)); one subscription took at most 60.6 ms for 91 days.
+  With `task` or `session` such a span is not measured; it reads every subscription those sessions used.
   It needs sums per day and a count of distinct sessions that does not read each of them; that repair follows on its own.
 - **The clients**: the page of a subscription asks for its subscription, `subscriptions usage --subscription <id>` as well.
   Without one of the three the tool shows `by_session` as null and says how to get it.

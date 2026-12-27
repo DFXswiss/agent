@@ -14,8 +14,9 @@ A trigger of that table adds every written row to its hour, so no writer names t
   pair, used by the caller or not, and `SPAN_PARTS` the three parts.
 - the back-fill of the hours stored before the trigger existed, for the job `subscriptions.fill_usage_hours`: `enter`
   writes its row once, `fill` sums the hour before `filled_from` under that hour's exclusive lock and moves the mark in
-  the same transaction, until `filled_to`. `SPAN` is a day longer than the longest span a request reads, so every
-  request after the back-fill reads the sums; an older hour stays unread here.
+  the same transaction, until `filled_to`. `SPAN` is a day longer than the longest running window, so every
+  window after the back-fill reads the sums; of a longer span (`period=range`, up to 92 days) the hours before
+  `filled_from` come from the five-minute rows.
 
 **No wait for the disk.** The back-fill's transactions commit with `synchronous_commit` off, each for itself only, set
 in the statement that enters or locks the mark, as a step of `agent_hub.reports.projection`: a commit that waits for
