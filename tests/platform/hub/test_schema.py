@@ -52,7 +52,8 @@ PLAINTEXT_WORDS = re.compile(
 def _columns(connection: psycopg.Connection[Any]) -> dict[str, list[tuple[str, str]]]:
     rows = connection.execute(
         "SELECT table_name, column_name, data_type FROM information_schema.columns"
-        " WHERE table_schema = 'hub' ORDER BY table_name, ordinal_position"
+        " WHERE table_schema = 'hub' AND table_name NOT IN (SELECT viewname FROM pg_views WHERE schemaname = 'hub')"
+        " ORDER BY table_name, ordinal_position"
     ).fetchall()
     result: dict[str, list[tuple[str, str]]] = {}
     for table, column, data_type in rows:
@@ -65,6 +66,19 @@ def test_tables_and_columns_equal_the_specification(owner: psycopg.Connection[An
     assert sorted(actual) == sorted(EXPECTED)
     for table, columns in EXPECTED.items():
         assert actual[table] == columns, table
+
+
+def test_the_one_view_reads_two_tables_of_its_columns(owner: psycopg.Connection[Any]) -> None:
+    """`hub.audit_count` (migration 20261227073011_audit_count_closed): both tables have its columns and only the owner
+    writes them."""
+    views = owner.execute("SELECT viewname, viewowner FROM pg_views WHERE schemaname = 'hub'").fetchall()
+    assert [row[0] for row in views] == ["audit_count"]
+    assert views[0][1] == owner.info.user
+    shown = owner.execute(
+        "SELECT column_name, data_type FROM information_schema.columns"
+        " WHERE table_schema = 'hub' AND table_name = 'audit_count' ORDER BY ordinal_position"
+    ).fetchall()
+    assert shown == EXPECTED["audit_count_open"] == EXPECTED["audit_count_closed"]
 
 
 COLUMN = "column"
@@ -231,6 +245,7 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
         [
             ("audit_piece_window_kept",),  # ADR-063 section 1, amendment of 2026-12-25: a window only gains pieces
             # V54, migration 20261226113000_audit_counts: the step of the audit's kept counts
+            ("audit_count_close",),  # migration 20261227073011_audit_count_closed: moves the days that are over
             ("audit_count_fold",),
             ("audit_read_wait_kept",),  # ADR-063 section 3 amendment of 2026-12-18: only the chain place, once
             ("core_pull_changed",),
