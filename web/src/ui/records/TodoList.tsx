@@ -478,22 +478,19 @@ function ReopenDialog({
   );
 }
 
-/** The form of a writer that adds a to-do at the end of the list. */
-export function AddForm({
-  org,
-  wg,
-  task,
-  onAdded,
-}: {
-  readonly org: string;
-  readonly wg: string;
-  readonly task: string;
-  readonly onAdded: (added: Added) => void;
-}) {
+/** What the form of a new to-do holds: the text not yet sent, whether it is being sent and why it was refused. */
+interface Adding {
+  readonly text: string;
+  readonly setText: (text: string) => void;
+  readonly busy: boolean;
+  readonly failed: string | null;
+  readonly submit: (event: FormEvent) => Promise<void>;
+}
+
+/** The state of the form of a new to-do, apart from the form: a folded list renders no form, and the text not yet
+ *  sent, a send on its way and its refusal have to outlast that. */
+function useAdding(org: string, wg: string, task: string, onAdded: (added: Added) => void): Adding {
   const { app } = useAppEnv();
-  const { t } = useI18n();
-  const errorText = useWriteError();
-  const field = useId();
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
@@ -511,6 +508,25 @@ export function AddForm({
       setBusy(false);
     }
   };
+  return { text, setText, busy, failed, submit };
+}
+
+/** The form of a writer that adds a to-do at the end of the list. */
+export function AddForm(props: {
+  readonly org: string;
+  readonly wg: string;
+  readonly task: string;
+  readonly onAdded: (added: Added) => void;
+}) {
+  return <AddFields adding={useAdding(props.org, props.wg, props.task, props.onAdded)} />;
+}
+
+/** The field and the button of the form of a new to-do, for the state its caller holds. */
+function AddFields({ adding }: { readonly adding: Adding }) {
+  const { t } = useI18n();
+  const errorText = useWriteError();
+  const field = useId();
+  const { text, setText, busy, failed, submit } = adding;
   return (
     <form className={CARD_FORM} aria-label={t('records.todo.add')} data-testid="todos.add" onSubmit={submit}>
       <label className={FORM_LABEL} htmlFor={field}>
@@ -556,6 +572,7 @@ export function TodoList({
   const { t } = useI18n();
   const columns = useColumns();
   const { load, retry, replace, added } = useTodoPages(org, wg, task);
+  const adding = useAdding(org, wg, task, added);
   const [acting, setActing] = useState<Acting>(null);
   const act = useCallback((kind: TodoAction, row: TodoRow) => setActing({ kind, row }), []);
 
@@ -592,7 +609,7 @@ export function TodoList({
         )}
       </Overview>
       {writer ? (
-        <AddForm org={org} wg={wg} task={task} onAdded={added} />
+        <AddFields adding={adding} />
       ) : (
         <p className="m-0 text-xs text-gray-500" data-testid="todos.no_write">
           {t('records.todos.no_write')}

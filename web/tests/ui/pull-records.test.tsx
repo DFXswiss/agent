@@ -483,6 +483,41 @@ describe('the tasks and their to-dos', () => {
     expect(t.client.of(PULL_ROUTE(t))).toHaveLength(1);
   });
 
+  it('keeps the text, the sending and the refusal of a new to-do while its list is folded', async () => {
+    const t = await taskWorld();
+    t.client.on(`GET /v1/tasks/${TASK}/todos`, () => todosEmpty);
+    t.client.on('POST /v1/events', () => ({ results: [{ scope_id: t.wg, scope_seq: 900 }] }));
+    const answer = held<void>();
+    t.client.on(`POST /v1/tasks/${TASK}/todos`, async () => {
+      await answer.promise;
+      throw new HubError('quota_exceeded', 413, { reason: 'open_todos_limit' });
+    });
+    features(t, { task_todos: true });
+    show(t);
+    const toggle = await screen.findByTestId('todos.folded.toggle');
+    const fold = () => {
+      fireEvent.click(toggle);
+      expect(screen.queryByTestId('todos.add')).toBeNull();
+      fireEvent.click(toggle);
+    };
+    fireEvent.click(toggle);
+    fireEvent.change(screen.getByTestId('todos.add.text'), { target: { value: 'One more' } });
+    fold();
+    expect(screen.getByTestId('todos.add.text')).toHaveValue('One more');
+    fireEvent.click(screen.getByTestId('todos.add.submit'));
+    fold();
+    // still on its way: a second send is not possible
+    expect(screen.getByTestId('todos.add.submit')).toBeDisabled();
+    await waitFor(() => expect(t.client.of(`POST /v1/tasks/${TASK}/todos`)).toHaveLength(1));
+    // the refusal comes while the list is folded, and stands there with the text when it is opened again
+    fireEvent.click(toggle);
+    await act(async () => answer.resolve());
+    fireEvent.click(toggle);
+    expect(await screen.findByTestId('todos.add.error')).toHaveTextContent('The task already has 200 open to-dos.');
+    expect(screen.getByTestId('todos.add.text')).toHaveValue('One more');
+    expect(screen.getByTestId('todos.add.submit')).toBeEnabled();
+  });
+
   it('shows ten linked tasks and leads to the full list of every link for the others', async () => {
     const t = await taskWorld();
     const task = (n: number) => `0190f000-0000-7000-8000-0000000003${String(n).padStart(2, '0')}`;
