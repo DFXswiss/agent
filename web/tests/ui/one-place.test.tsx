@@ -41,6 +41,10 @@ const OUTSIDE: Readonly<Record<string, string>> = {
     'the full list of the operations of a task, below its task page: "Show all {n}" of its tab "Operations"',
   '/o/:org/t/:task/sessions':
     'the full list of the sessions of a task, below its task page: "Show all {n}" of its tab "Sessions"',
+  '/o/:org/t/:task/charges':
+    'the full list of the charges of a task per session, below its task page: "Show all" of its tab "Costs"',
+  '/o/:org/t/:task/charges/people':
+    'the full list of the charges of a task per person, below its task page: "Show all" of its tab "Costs"',
   '/o/:org/t/:task/children':
     'the full list of the children of a task (work management, WM-08), below its task page: "Show all {n} children"',
   '/o/:org/t/:task/watchers':
@@ -900,6 +904,15 @@ const SUB_PAGES: Readonly<
   '/o/:org/t/:task/sessions': {
     landing: '/o/:org/t/:task',
     module: 'src/ui/screens/task/SessionsScreen.tsx',
+  },
+  // every session and every person of the costs of a task: the tab "Costs" shows the first ten of each
+  '/o/:org/t/:task/charges': {
+    landing: '/o/:org/t/:task',
+    module: 'src/ui/screens/task/ChargesScreen.tsx',
+  },
+  '/o/:org/t/:task/charges/people': {
+    landing: '/o/:org/t/:task',
+    module: 'src/ui/screens/task/ChargesScreen.tsx',
   },
   // every child of a task by rank (WM-08): the tab "Details" shows the first ten
   '/o/:org/t/:task/children': {

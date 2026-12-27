@@ -228,6 +228,12 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 - Route: `/o/:org/t/:task/sessions`
   - Screen: the full list of the sessions of the task (§5.3, ADR-796)
   - Right: task:read
+- Route: `/o/:org/t/:task/charges`
+  - Screen: the full list of the charges of the task per session (§5.2c, ADR-796)
+  - Right: task:read
+- Route: `/o/:org/t/:task/charges/people`
+  - Screen: the full list of the charges of the task per person (§5.2c, ADR-796)
+  - Right: task:read
 - Route: `/o/:org/s/:session`
   - Layout (DFX Work design, §12.3a): the whole content column; the head with the task's title, below it the session's name ("Main session", "Subagent 1.2 · started by subagent 1") and on its right the session's state ring and the row menu of the head with "Make this session an orchestrator";
     then the cards "Sessions", "Overview" (the facts as tiles: state, where it runs - the device, quiet below it its VM and whether the hub reaches the device -, the model's name with its ID quiet below it, tokens, cost, and the work VM time of the session with the task's quiet below it - the session's runtime while the task had no work VM), "Subscriptions" beside "Work VM",
@@ -3094,6 +3100,8 @@ Each opening, "Reload" and a resync read anew.
 A count whose noun changes with the number names it first ("requests: 4", "test VMs: 1", "error: 2"), so any number reads right.
 
 The tab "Costs" is the one place of the charges (their total, per session the token and runtime charges, per person; [ADR-642](../adr/642-every-view-in-one-place.md)).
+It reads and shows the ten newest sessions and shows the first ten people; "Show all" leads to `/o/:org/t/:task/charges` (every session, read in pages while scrolling) and to `/o/:org/t/:task/charges/people` (every person, with a search by name).
+The hub names the number of neither, so the links name none.
 
 ### 5.2d History (`/o/:org/t/:task?tab=history`, tab History, ADR-455 §1)
 

@@ -8,6 +8,7 @@ import { formatUsd, type PersonConsumption } from '../../core/billing/billing';
 import { selectDirectory } from '../../core/tasks/directory';
 import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
+import type { RowProps } from '../lists/WindowedList';
 import { useAppEnv } from '../shell/context';
 
 export interface People {
@@ -44,34 +45,36 @@ export function TriggeredBy({
   );
 }
 
-export function PeopleUsage({
-  org,
-  rows,
-  testId,
-}: {
+/** The consumption of one person of a task, with the organization the name is read from. */
+export interface PersonUsage {
   readonly org: string;
-  readonly rows: readonly PersonConsumption[];
-  readonly testId: string;
-}) {
-  const { t, locale } = useI18n();
+  readonly row: PersonConsumption;
+}
+
+export const personKey = ({ row }: PersonUsage): string => row.userId ?? '';
+export const personAttributes = ({ row }: PersonUsage) => ({ 'data-user': row.userId ?? '' });
+
+/** The name of the person of a row: "You", the member's name, or "Not attributed" for consumption without a person. */
+export function usePersonLabel(org: string): (user: string | null) => string {
+  const { t } = useI18n();
   const { me, name } = usePeople(org);
-  const label = (user: string | null) => {
+  return (user) => {
     if (user === null) return t('billing.people.none');
     return user === me ? t('task.chat.author.you') : name(user);
   };
-  if (rows.length === 0) return <p data-testid={`${testId}.empty`}>{t('billing.usage.empty')}</p>;
+}
+
+export function PersonUsageRow({ item: { org, row } }: RowProps<PersonUsage>) {
+  const { t, locale } = useI18n();
+  const label = usePersonLabel(org);
   return (
-    <ul data-testid={testId}>
-      {rows.map((row) => (
-        <li key={row.userId ?? ''} data-testid={`${testId}.item`} data-user={row.userId ?? ''}>
-          {t('billing.usage.row', {
-            label: label(row.userId),
-            total: formatUsd(row.totalMicroUsd, locale),
-            tokens: formatUsd(row.tokensMicroUsd, locale),
-            runtime: formatUsd(row.runtimeMicroUsd, locale),
-          })}
-        </li>
-      ))}
-    </ul>
+    <span className="min-w-0 break-words text-sm">
+      {t('billing.usage.row', {
+        label: label(row.userId),
+        total: formatUsd(row.totalMicroUsd, locale),
+        tokens: formatUsd(row.tokensMicroUsd, locale),
+        runtime: formatUsd(row.runtimeMicroUsd, locale),
+      })}
+    </span>
   );
 }

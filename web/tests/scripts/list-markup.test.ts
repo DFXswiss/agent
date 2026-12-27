@@ -383,12 +383,6 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'its own window of the action record (RECORD_ROWS = 20 rows, older pages on request) and the three ' +
       'bandwidth choices (closed list)',
   },
-  'src/ui/task-tabs/people.tsx': {
-    count: 1,
-    reason:
-      'consumption per person (KOR-46): one row per member who caused charges in the 30 days or the task, at most ' +
-      "the contract's 10 000 (the org's membership, complete by design like GET /v1/orgs/{org})",
-  },
   'src/ui/settings/sections/language/index.tsx': { count: 1, reason: 'the supported locales (closed list)' },
   'src/ui/chat-items/operation/Card.tsx': {
     count: 4,

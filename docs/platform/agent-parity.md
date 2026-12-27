@@ -135,7 +135,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Command: `billing --org`
   - State: done
 - Action: task-charges
-  - Screen: screens/task (tab "Costs": charges per session and the total, KOR-31)
+  - Screen: screens/task (tab "Costs": the charges of the ten newest sessions and the total, KOR-31; `/charges`: of every session)
   - Command: `task charges --task`
   - State: done
 - Action: task-consumption
@@ -940,7 +940,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Command: `task operations --task --operation`, `session show --session`
   - State: done
 - Action: consumption-per-person
-  - Screen: settings/billing, screens/task (tab "Costs": consumption per person, ADR-083)
+  - Screen: settings/billing, screens/task (tab "Costs": consumption of the first ten people, ADR-083; `/charges/people`: of every person)
   - Command: `billing --org`, `task charges --task`
   - State: done
 - Action: task-close

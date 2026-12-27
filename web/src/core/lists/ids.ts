@@ -49,6 +49,7 @@ export const LIST_IDS = [
   // section 6.3)
   'monitoring.runners',
   'task.charges',
+  'task.charges.people',
   // the full list of the children of a task by rank (work management, WM-08; ADR-796 C4)
   'task.children',
   // the full lists of the watchers and of the work logs of a task (work management, WM-17; ADR-796 C4)

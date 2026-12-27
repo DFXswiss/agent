@@ -190,18 +190,22 @@ export async function loadOrgBilling(context: RequestsContext, org: string): Pro
   return found;
 }
 
+/** The sessions the tab "Costs" shows of a task's charges, the newest ones; the list page has them all. */
+export const CHARGES_FIRST = 10;
+
 /** The page of the task's charges below `before` (null: the newest), or the whole list on a hub without paging. */
 export async function loadTaskChargesPage(
   context: RequestsContext,
   task: string,
   before: string | null,
+  limit: number = LIMIT,
 ): Promise<TaskChargesPage> {
   const page = await readHubPage(
     context.client,
     `/v1/tasks/${encodeURIComponent(task)}/charges`,
     'sessions',
     before,
-    LIMIT,
+    limit,
   );
   const total = num(page.body.total_micro_usd);
   // the newest page must say the total (the older page of a hub without paging is empty and says nothing)

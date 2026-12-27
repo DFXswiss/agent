@@ -28,7 +28,10 @@ export const COVERS = [
   'tab:consumption',
   'list:task.consumption',
   'tab:charges',
+  'route:/o/:org/t/:task/charges',
   'list:task.charges',
+  'route:/o/:org/t/:task/charges/people',
+  'list:task.charges.people',
   'tab:ci',
   'list:task.ci',
   'tab:participants',
@@ -223,7 +226,28 @@ test('tab:charges', async ({ volume }, info) => {
     path: tab(orgPath(volume.data, `/t/${volume.data.big_task}`), 'charges'),
     ready: (page) => page.getByTestId('charges.sessions'),
     primary: (page) => page.getByTestId('charges.reload'),
+  });
+});
+
+// every session of the task's costs, in pages of 100: the list page behind "Show all" of the ten of the tab
+test('route:/o/:org/t/:task/charges', async ({ volume }, info) => {
+  await openView(volume, info, {
+    id: 'route:/o/:org/t/:task/charges',
+    path: orgPath(volume.data, `/t/${volume.data.big_task}/charges`),
+    ready: (page) => page.getByTestId('task.charges.page.rows'),
+    primary: (page) => page.getByTestId('task.charges.page.back'),
     also: ['list:task.charges'],
+  });
+});
+
+// every person of the task's costs
+test('route:/o/:org/t/:task/charges/people', async ({ volume }, info) => {
+  await openView(volume, info, {
+    id: 'route:/o/:org/t/:task/charges/people',
+    path: orgPath(volume.data, `/t/${volume.data.big_task}/charges/people`),
+    ready: (page) => page.getByTestId('task.charges.people.page.rows'),
+    primary: (page) => page.getByTestId('task.charges.people.page.back'),
+    also: ['list:task.charges.people'],
   });
 });
 
