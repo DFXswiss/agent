@@ -40,6 +40,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any, Protocol
 
+from agent_guest.gateway_credentials import NO_SUBSCRIPTION
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.model import orders
 from agent_runner.relay import book as books
@@ -100,12 +101,19 @@ async def resolve(item: books.Listed, grant_id: str, resolver: Resolver) -> book
     if isinstance(found, str):
         return _with(served, refusal=found)
     owner = found.fields.get("owner_id")
+    # the record the secret was opened from: the one the order names, for the owner's own the one the resolver opened
+    record = served.subscription_id or found.fields.get("record_id")
+    if item.kind != "subscription":
+        record = NO_SUBSCRIPTION
+    elif not isinstance(record, str) or books.UUID_RE.fullmatch(record) is None:
+        record = None
     return _with(
         served,
         injection=injection,
         secret=found,
         upstream=upstream,
         owner_id=owner if isinstance(owner, str) else item.owner_id,
+        record_id=record,
     )
 
 
