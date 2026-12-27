@@ -35,9 +35,9 @@
   deadlock over one (`agent_hub.db.migrate.LOCK_TIMEOUT_MS`), is `failed lock`. The partial file or directory is
   removed.
 - `agent-hub restore --in <file> [--in <file> ...]` (`agent_hub.backup.restore`) needs the hub configuration and
-  `AGENT_HUB_OWNER_DATABASE`; it prints `restored <rows>` or `failed <step>`. The files are read line by line, never
-  as a whole (HOT-36). After `restored <rows>` it vacuums the tables of the kept counts; `failed vacuum` means that
-  everything is restored and only this vacuum is missing.
+  `AGENT_HUB_OWNER_DATABASE`; it prints `restored <rows>` or `failed <step>`; `failed database` means that nothing is
+  restored. The files are read line by line, never as a whole (HOT-36). After `restored <rows>` it vacuums the tables
+  of the kept counts; `failed vacuum` means that everything is restored and only this vacuum is missing.
 - `agent-hub rebuild-projections [--check]` (`agent_hub.backup.rebuild`) prints one JSON line
   `{"ok","check","rebuilt","differences"}`.
 
@@ -425,11 +425,15 @@ def _restored(connection: psycopg.Connection[Any], role: str, contents: list[Pat
     try:
         for statement in SESSION_STATEMENTS:
             connection.execute(statement)
+    except psycopg.Error:  # nothing is restored yet
+        return _refused("failed database")
+    try:
         count = restore(connection, role, contents, config)
-        print(f"restored {count}", flush=True)
-        settle(connection)
     except RestoreFailed as failure:
         return _refused(f"failed {failure.step}")
+    print(f"restored {count}", flush=True)
+    try:
+        settle(connection)
     except psycopg.Error:  # everything is restored: the vacuum alone is missing
         return _refused("failed vacuum")
     return 0

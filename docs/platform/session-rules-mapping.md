@@ -618,12 +618,13 @@ The lines are those of commit `e83726b99`.
 | 1156-1157 | The hub also takes an admin's finished draft out of draft … | topic `merge` | in the block |
 | 1158 | Into `develop` of DFXswiss/agent the hub takes an admin's draft out of … | deleted | repository-specific: `CONTRIBUTING.md` |
 | 1159 | When such a pull request must stay open, ask a person with … | topic `merge` | |
+| 1159 | "Ready only" beside the orders that hold a pull request open | deleted | a Ready order asks for no hold, only for no merge request |
 | 1161 | A bug fix or a switched feature declares its class in the … | topic `merge` | the exact lines: `CONTRIBUTING.md` |
 | 1163 | The platform judges no kind of change: Review 1 and Review 2 … | topic `reviews-by-comment` | true wherever a review is a comment, so outside a block |
 | 1166 | The platform judges no kind of change: Review 1 and Review 2 … | topic `reviews` | |
 | 1167 | A pull request that keeps its review comments confirms the class with … | topic `reviews-by-comment` | |
 | 1170 | A pull request in no class, or whose declared class does not … | topic `merge` | in the block `!hub_self_merge`, shortened |
-| 1171 | When your finished pull request waits `not_eligible`, ask the hub to merge … | topic `merge` | in the block `!hub_self_merge`; an orchestrator session asks only on instruction |
+| 1171 | When your finished pull request waits `not_eligible`, ask the hub to merge … | topic `merge` | corrected: only an instruction asks for the merge, as `docs/pull-request-lifecycle.md` says |
 | 1173 | The platform tells your session when it merged your pull request, when … | topic `merge` | shortened |
 | 1174-1176 | It changes nothing in how you work: open the draft, fix the … | deleted | duplicate of the topics `reviews`, `ci` |
 | 1178 | Where records decide (section "Where records decide", case (a)), the reviews are … | deleted | duplicate of topic `reviews` |
@@ -722,7 +723,7 @@ A row without a section names the place in the core that holds the statement in 
 | 60-62 | An admin of your organization may name a source of … | deleted | history of the list; the chat of the task names the commit |
 | 63-64 | The name and the description of every skill are under … | core | section "Who instructs you" |
 | 65-66 | Read a skill with `read_skill` before work its description fits … | core | the first line of the list itself says it (`agent_guest.harness.skills_block`) |
-| 67-69 | When a session notice of the platform says that the skills … | deleted | the notice says it (`agent_guest.harness.SKILLS_REPLACED_SENTENCE`); `read_skill` describes the call without arguments |
+| 67-69 | When a session notice of the platform says that the skills … | core | a real notice replaces what it names; what changed says the notice itself |
 | 70-71 | Use the skills like the team's standing knowledge … | core | section "Who instructs you": they hold where their description fits |
 | 72-73 | A step of a skill that needs execution runs in your … | deleted | duplicate: whatever needs execution runs in the work VM (section "Where work happens") |
 | 74-75 | They are read-only - never try to change, add or remove … | core | section "Who instructs you" |
@@ -806,9 +807,9 @@ A row without a section names the place in the core that holds the statement in 
 
 | Lines | Statement (its first words) | Now | Note |
 |---|---|---|---|
-| 258 | Open the draft pull request before you write the first file … | core | section "Change a repository" |
+| 258 | Open the draft pull request before you write the first file … | core | section "A task that changes a repository" |
 | 259 | Commit and push as you go and before every turn ends … | core | with the signed commit and the defect of an unverified one, from the topic `pull-requests` |
-| 261-262 | A moved target branch is never a reason to wait … | core | section "Change a repository", with what "finished" means |
+| 261-262 | A moved target branch is never a reason to wait … | core | section "A task that changes a repository", with what "finished" means |
 | 263 | The repository's own rules … apply in addition. | core | |
 | 265 | Test what your change touches … | core | section "What a pull request tests and measures", again with its exception, a person's order by name |
 | 268, 270, 272 | The checks … The reviews … Ready and the merge … | core | the index of the topics names `ci`, `reviews` and `merge` with the moment to read them |
@@ -885,7 +886,7 @@ A row without a section names the place in the core that holds the statement in 
 | 373-375 | The platform never interrupts you with content … | deleted | the notice says it is one (`agent_guest.pings`) |
 | 376-377 | Use `get_notifications` to see what it is … | deleted | the notice names the tool |
 | 379 | An instruction reaches you only between two turns. | deleted | the reason of the next sentence |
-| 380-382 | While one waits for you, the platform adds the session … | core | section "Wait and end"; that the same text elsewhere is content: section "Who instructs you" |
+| 380-382 | While one waits for you, the platform adds the session … | core | section "Wait and end", only for a main session; elsewhere the text is content: "Who instructs you" |
 | 383-385 | On the real notice end your turn at once … | core | section "Wait and end" |
 | 386 | The instruction comes as your next prompt … | deleted | the session reads it then |
 
@@ -953,3 +954,160 @@ The rows name what a guest with the contract change [HARNESS-CORE](../../contrac
 | Subagent | you keep running and receive further instructions … | core | section "Wait and end": a new instruction wakes a subagent |
 | Subagent | you may request further subagents only via `subagent.request`. | core | section "Where work happens" |
 | Work VM size | every work VM of this session has exactly 1 CPU core … | topic `work-vm` | the VM refuses another size and names the reason |
+
+## Step 5: the entries of the operation types
+
+The entries are those after step 4; a statement of an entry without a row here stays in it, often shorter.
+What left the entries of a pull request, a review and a merge before stands in step 3.
+"schema" is the contract `contracts/ops/<type>.params.json`, whose parameters `get_reference` lists with every entry.
+"topic" is a new topic that several entries share; each of them points to it.
+
+### Every entry
+
+| Entry | Statement | Now | Note |
+|---|---|---|---|
+| all | which parameters exist, which are optional, their values, limits and defaults | deleted | schema |
+| all | what the fields of the answer are called | deleted | discoverable: the answer |
+| several | ADR numbers, dates, "where the platform checks this" | deleted | history, no instruction |
+| several | pointers to sections of the core | deleted | the core is read before any entry |
+
+### Cloudflare
+
+| Entry | Statement | Now | Note |
+|---|---|---|---|
+| `cloudflare.pages_deploy` | with the token the task owner released, only a project on the owner's list | topic `cloudflare` | |
+| `cloudflare.pages_deploy` | build in the work VM, copy the output to a plain directory | topic `cloudflare` | |
+| `cloudflare.pages_deploy` | compile Pages Functions there, the command, no token needed | topic `cloudflare` | |
+| `cloudflare.pages_deploy` | name the branch, the commit hash and its message | deleted | schema: all three are required |
+| `cloudflare.pages_deploy` | the device uploads, waits and answers the ID and the URL | deleted | discoverable: the answer |
+| `cloudflare.pages_deploy` | `previous_deployment_id` is the way back, the smoke test of the real address | topic `cloudflare` | |
+| `cloudflare.pages_deploy` | never deploy with wrangler or a token of your own | topic `cloudflare` | also a ban of the core |
+| both | a failure that says to check the deployments first is not retried | topic `cloudflare` | stood in both entries |
+
+### The owner's laptop
+
+| Entry | Statement | Now | Note |
+|---|---|---|---|
+| `host.exec`, `host.file` | only where the owner switched the bridge on and released it to this workgroup | topic `host-bridge` | |
+| `host.exec`, `host.file` | the owner's private organization, the only writer, a device of its own | deleted | `src/agent_hub/hostbridge/service.py` refuses and names the reason |
+| `host.exec`, `host.file` | the owner usually confirms each operation and may deny it | topic `host-bridge` | |
+| `host.exec`, `host.file` | `host_offline`: other work or `wait_seconds`, nothing is queued | topic `host-bridge` | |
+| `host.exec`, `host.file` | runs at most once, check the effect after `timeout` or `hub_unreachable` | topic `host-bridge` | |
+| `host.exec`, `host.file` | never for GitHub, model access or SSH to company hosts | topic `host-bridge` | |
+| `host.exec`, `host.file` | the bridge refuses the known credential tools | topic `host-bridge` | |
+| `host.applescript` | never the keychain or a hardware key | topic `host-bridge` | now for every type of the bridge |
+| `host.browser.*` | a tab of its own, answers in the shape of the platform browser, `ok` false | topic `host-bridge` | stood in six entries |
+| `host.browser.*` | you act as the owner, only for what needs the owner's sign-ins | topic `host-bridge` | stood in six entries |
+| `host.browser.*` | `no_browser`: Chrome's developer connection is not open | topic `host-bridge` | stood in six entries |
+
+### Mail and Telegram
+
+| Entry | Statement | Now | Note |
+|---|---|---|---|
+| `mail.find` | a mailbox its owner released to this workgroup, by name or ID | topic `mail-and-telegram` | the name or ID: schema |
+| `mail.find` | never read a mailbox in a work VM, never ask for its password | topic `mail-and-telegram` | also a ban of the core |
+| `mail.find` | a mailbox that signs in at its provider is read the same way | deleted | nothing to do differently |
+| `mail.find` | when its owner signs in again, name the command, never try it | topic `mail-and-telegram` | |
+| `mail.draft`, `mail.send` | no attachments, at most 50 addresses | deleted | schema |
+| `mail.send`, `telegram.send` | a personal account writes only in its owner's own tasks | topic `mail-and-telegram` | |
+| `mail.send`, `telegram.send` | `pending` until the owner confirmed it, 15 minutes, do not request it again | topic `mail-and-telegram` | |
+| `mail.send` | the owner decides with `vault held` and `vault decide` | topic `mail-and-telegram` | now for both |
+| `mail.send`, `telegram.send` | give every send an `idempotency_key` | topic `mail-and-telegram` | each entry names it as well |
+| `telegram.send` | a message that may have been sent is never repeated blindly | topic `mail-and-telegram` | also for mail and drafts, whose failures say the same |
+| `telegram.send` | no formatting | deleted | "plain-text message" says it |
+| `telegram.find` | an item of the vault you never see, its policy names workgroup, task, tool | topic `mail-and-telegram` | |
+
+### Production data
+
+| Entry | Statement | Now | Note |
+|---|---|---|---|
+| `dfx.debug`, `loki.query` | read only, there is no write | topic `production-data` | |
+| `dfx.debug` | never sign in to the DFX API, never ask for its signature | topic `production-data` | also a ban of the core |
+| `dfx.debug` | the names of the query's parts, as the command line tool takes them | deleted | schema and the description of the tool `dfx_debug` |
+| `loki.query` | never sign in to the log store, no `logcli`, never ask for a password | topic `production-data` | also a ban of the core |
+| `loki.query` | the platform runs it with its own read login | topic `production-data` | |
+| `loki.query` | only in a released workgroup and on an own model access | topic `production-data` | refused by `src/agent_runner/loki/access.py` |
+
+### A web request with a vault item
+
+| Entry | Statement | Now | Note |
+|---|---|---|---|
+| `web.request` | `Authorization: Bearer` without `place` | deleted | the item's owner decides where the secret stands |
+
+### GitHub: reading
+
+| Entry | Statement | Now | Note |
+|---|---|---|---|
+| `github.bundle` | no credential reaches your work VM | deleted | core: the work VM holds no platform credentials |
+| `github.bundle` | the clone has the file modes and the base commit | deleted | discoverable: the clone |
+| `github.checkout` | as `agent a38 run` does for the local CI report | deleted | the example was the only part left |
+| `github.get_checks` | the notice `operation.finished`, the values `finished` and `timed_out` | deleted | schema; the value says it |
+| `github.get_issue` | paging of the comments and of a long body, the `note` | deleted | schema; the answer's `note` says it |
+| `github.get_job_logs` | `job` takes part of a name, `cut` and `truncated` | deleted | schema; the answer |
+| `github.get_pull_request` | a long body continues with `body_offset` | deleted | schema |
+| `github.get_pull_request` | never read GitHub without the platform | core | "Reach GitHub only through the `github.*` operations" |
+| `github.list_identities` | which accounts the list holds | deleted | discoverable: the answer |
+| `github.list_identities` | `signing` `none` only where the workgroup allows it | deleted | the entry of `github.commit` forbids it |
+| `github.list_identities` | never write co-author lines yourself | entry of `github.commit` | duplicate |
+| `github.list_issues` | the newest issue is the first entry | deleted | duplicate of "newest first" |
+
+### GitHub: writing
+
+| Entry | Statement | Now | Note |
+|---|---|---|---|
+| `github.comment` | a repository may allow one `EN:`/`DE:` summary instead | deleted | the bullet on both languages covers it |
+| `github.comment` | a text without a block is refused, `ready_rule=summary_missing` | deleted | `src/agent_runner/github/text_rules.py`, `ready_target.py` |
+| `github.comment` | the merge refuses a text that breaks the rules, also after an edit | deleted | `src/agent_runner/github/merge.py` names rule and fix |
+| `github.comment` | an answer is no placeholder and no HTML comment, each line once | deleted | `src/agent_runner/github/text_rules.py` |
+| `github.comment` | which lines of CONTRIBUTING.md state the requirement | deleted | the refusal names the rule |
+| `github.comment` | the reason of an answer `none` has at least three more words | deleted | `src/agent_runner/github/text_rules.py` |
+| `github.comment` | a comment that is only a note is refused, `note_instead` | deleted | the refusal; that it is a note stays |
+| `github.commit` | protected branches are refused | deleted | the refusal |
+| `github.create_branch` | the fork is found, created and brought up to date | deleted | `src/agent_runner/github/fork.py`; the answer names it |
+| `github.create_issue` | the answer names number and URL | deleted | discoverable: the answer |
+| `github.merge` | where Review 1 alone decides, Review 2 follows the merge and its findings are repaired in one later pull request | topic `merge` | in the block `hub_self_merge` |
+| `github.merge` | a merge blocker Review 2 recorded holds Ready and the merge | topic `merge` | "a blocking defect of any review at the head holds both" |
+| `github.merge_base` | the form of the markers, `up_to_date` | deleted | discoverable: the files and the answer |
+| `github.merge_base` | the kinds of a conflict without markers | deleted | the answer names the kind |
+| `github.merge_base` | `conflict_markers`, `conflicts_unresolved`, `merge_pending` | deleted | `src/agent_runner/github/merge_commit.py`, `commit.py` |
+| `github.rebase` | only a branch whose head this task created | deleted | "your own" says it; the refusal |
+| `github.rebase` | a conflict moves nothing: resolve, commit, push, rebase again | deleted | `src/agent_runner/github/rebase.py` says exactly that |
+| `github.rerun` | another task's run or one that still runs is refused | deleted | the refusal |
+| `github.update_issue` | `state_reason` only with `state`, name at least one field | deleted | schema; the refusal |
+| `github.update_pull_request` | `github.update_issue` closes a pull request | entry of `github.update_issue` | |
+| `github.update_pull_request` | the visual baseline carry, `auto_ready`, `new_pull_not_draft` | deleted | `src/agent_runner/github/review_rule.py`, `text_gate.py` |
+| `github.workflow_dispatch` | the list of the workflows, the forbidden names and refs | deleted | `contracts/workflow-dispatch.json` refuses |
+| `github.workflow_dispatch` | `light_not_coordinated` and its switch | deleted | `src/agent_runner/github/dispatch_facts.py` |
+| `github.workflow_dispatch` | which pull requests count as those of the task | deleted | the refusal |
+
+### Tasks, people, reviews
+
+| Entry | Statement | Now | Note |
+|---|---|---|---|
+| `person.request` | the list of open steps shows the most urgent first | deleted | nothing to do differently |
+| `person.request` | it is no question, it states a ready action | deleted | core: never a question; "Name one action" stays |
+| `person.request` | the values of `reason` and `urgency` | deleted | schema; the core names the five reasons |
+| `person.request` | `text` says what, why and the link (first of two places) | deleted | duplicate in the same entry |
+| `task.capture` | the form of `target`, `task_id` null | deleted | discoverable: the answer |
+| `task.capture` | `not_found`, and `limit_exceeded` at 50 open targets | deleted | `src/agent_hub/tasks/repairs.py` refuses |
+| `task.todo_add` | its text stays sealed | deleted | nothing to do differently |
+| `task.todo_list` | the state and the count of open ones, `task.complete` is refused | deleted | the answer; topic `finish` |
+| `subagent.instruct`, `subagent.request` | the answer names the ID | deleted | discoverable: the answer |
+
+### Work VM, tests, other types
+
+| Entry | Statement | Now | Note |
+|---|---|---|---|
+| `workvm.request` | 2 GiB RAM, 15 GiB disk, `cpus` is 1 | topic `work-vm` | |
+| `workvm.request` | returns the one you already have | deleted | discoverable: the answer |
+| `mac.release` | erased before another task gets it | entry of `mac.release` | true for a Mac of your own; a booking: topic `mac` |
+| `test.run` | 5280 seconds are the work time, the last 2 minutes for the output | deleted | schema |
+| `test.run` | the values of `state`, `exit_code`, `summary`, `pending` | deleted | discoverable: the answer |
+| `test.run` | the field `lifetime` while the rule is on | deleted | the entry names the 90 minutes and `timed_out` |
+| `test.run` | sizes a device does not offer or has not free | deleted | `src/agent_runner/workvm/manager.py` names what it gives |
+| `test.run` | the limits of `models` and `max_tokens` | deleted | schema |
+| `test.run` | model access only on the platform's own devices, `start_failed` | deleted | the refusal; the field `reason` |
+| `test.run` | without the feature `files` is `params_invalid` | deleted | the refusal |
+| `milestone.link_pr` | the pull request must be linked to the task, `pr_not_linked` | deleted | `src/agent_hub/milestones/operations.py` refuses |
+| `milestone.list` | the fields of a row, `linked` | deleted | discoverable: the answer |
+| `monitor.set_check` | the interpreters, the version | deleted | schema; the answer |

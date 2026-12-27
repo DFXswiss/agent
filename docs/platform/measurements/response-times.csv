@@ -467,7 +467,7 @@ POST /v1/device/host/request,2.5,2026-12-26T11:10:36.939Z,
 
 POST /v1/device/image-builds/{id}/report,4.4,2026-12-26T10:19:57.981Z,
 
-GET /v1/device/images,3.9,2026-12-27T00:59:06.774Z,
+GET /v1/device/images,4.9,2026-12-27T09:54:37.012Z,
 
 GET /v1/device/launcher/orders,3.7,2026-12-26T10:15:26.309Z,
 
@@ -565,7 +565,7 @@ POST /v1/device/sessions/{session}/browser/live,2.1,2026-12-26T11:10:32.219Z,
 
 GET /v1/device/sessions/{session}/orchestrator,3.7,2026-12-26T10:55:07.151Z,
 
-GET /v1/device/state,2.1,2026-12-27T05:58:54.684Z,
+GET /v1/device/state,2.3,2026-12-27T09:54:31.071Z,
 
 GET /v1/device/subscriptions,3.0,2026-12-26T11:03:02.172Z,
 
@@ -603,7 +603,7 @@ GET /v1/device/terminal/{request},2.3,2026-12-26T10:20:08.903Z,
 
 POST /v1/device/vault/items/{id}/use,4.2,2026-12-26T11:10:32.904Z,
 
-GET /v1/device/vnc/{request},1.7,2026-12-26T10:15:40.797Z,
+GET /v1/device/vnc/{request},3.1,2026-12-27T10:56:03.787Z,
 
 POST /v1/device/work-placements/cancel,2.0,2026-12-26T10:16:59.340Z,
 
@@ -779,7 +779,7 @@ GET /v1/me/subscriptions,4.7,2026-12-27T04:21:58.786Z,
 
 GET /v1/me/subscriptions/summary,4.0,2026-12-27T04:22:06.530Z,
 
-GET /v1/me/subscriptions/usage,4.0,2026-12-25T07:40:27.345Z,
+GET /v1/me/subscriptions/usage,1.7,2026-12-27T11:43:39.295Z,
 
 GET /v1/me/subscriptions/usage/hours,12.2,2026-12-27T06:31:43.073Z,
 
@@ -1087,7 +1087,7 @@ GET /v1/orgs/{org}/task-handling,1.8,2026-12-26T11:11:07.391Z,
 
 PUT /v1/orgs/{org}/task-handling,2.6,2026-12-26T09:30:18.412Z,
 
-GET /v1/orgs/{org}/tasks,0,0,2027-01-03T00:00:00Z
+GET /v1/orgs/{org}/tasks,12.2,2026-12-27T11:00:35.936Z,
 
 GET /v1/orgs/{org}/tasks/counts,20.5,2026-12-26T11:10:21.380Z,
 
@@ -1385,7 +1385,7 @@ PUT /v1/vault/items/{id}/vm,3.1,2026-12-26T09:30:27.704Z,
 
 PUT /v1/vault/items/{id}/vm/sessions/{session},3.4,2026-12-26T10:21:04.621Z,
 
-GET /v1/vnc/{request},2.7,2026-12-27T09:53:49.724Z,
+GET /v1/vnc/{request},3.4,2026-12-27T10:56:08.431Z,
 
 POST /v1/vnc/{request}/passes,1.6,2026-12-27T09:41:40.229Z,
 

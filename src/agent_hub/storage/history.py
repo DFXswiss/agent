@@ -1199,7 +1199,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             " monitoring.session_counts and removed at 0; every session is in hub.session"
             " (20261222182519_session_active_order)",
         ),
-        "audit_count": (
+        "audit_count_closed": (
+            "3c",
+            "the counts of audit_count_open whose UTC day or seven days are over, moved there by the job audit.counts;"
+            " every row is in hub.audit (20261227073011_audit_count_closed)",
+        ),
+        "audit_count_open": (
             "3c",
             "the number of audit rows per workgroup, organization, action and result in ten minutes, a UTC day"
             " and seven days with their seq range, counted by the job audit.counts; every row is in hub.audit"
@@ -1474,8 +1479,8 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "audit_count_cursor": (
             "cursor",
-            "one row, the last audit row the job audit.counts took into audit_count, seeded by its migration and moved"
-            " by its steps (V54, 20261226113000_audit_counts); not exported, a restore counts its audit again",
+            "one row, the last audit row the job audit.counts took into audit_count_open, seeded by its migration and"
+            " moved by its steps (V54, 20261226113000_audit_counts); not exported, a restore counts its audit again",
         ),
         "topic_move_scan": (
             "cursor",

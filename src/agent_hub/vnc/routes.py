@@ -19,8 +19,9 @@ The upgrade passes the signature gate like `GET /v1/device/ws`. Closed with a po
 relayed are a request that is unknown, of another user or device, of another kind, a follow-up or closed, and a client
 end whose key does not act as the one who signed the request and presents no unused pass of the person: the agent of a
 person holds the screens it asked for itself for its user (ADR-106 section 3b), never those of the user's web session or
-of another agent. An agent paired to a platform session gets no screen (`require_computer`). The work happens in
-`agent_hub.vnc.relay`.
+of another agent. The client end ends with its key: a revoked agent or an ended session keeps no open screen
+(`relay.Tunnels.close_keys`). An agent paired to a platform session gets no screen (`require_computer`). The work
+happens in `agent_hub.vnc.relay`.
 """
 
 from __future__ import annotations
@@ -140,7 +141,11 @@ def auditor(context: HubContext, row: store.RequestRow) -> relay.Audit:
 
 
 async def _tunnel(
-    websocket: WebSocket, side: str, request: str, find: Callable[[Any, UUID | None, datetime], store.RequestRow]
+    websocket: WebSocket,
+    side: str,
+    request: str,
+    find: Callable[[Any, UUID | None, datetime], store.RequestRow],
+    key: str | None = None,
 ) -> None:
     context = hub_context(websocket)
     now = context.clock()
@@ -155,7 +160,7 @@ async def _tunnel(
         await websocket.close(relay.POLICY_VIOLATION)
         return
     seconds = (row.expires_at - now).total_seconds()
-    await relay.TUNNELS.run(side, websocket, row.id, seconds=seconds, audit=auditor(context, row))
+    await relay.TUNNELS.run(side, websocket, row.id, seconds=seconds, audit=auditor(context, row), key=key)
 
 
 @router.hub_websocket("/v1/vnc/{request}", auth="browser", right="owner")
@@ -170,7 +175,7 @@ async def client_tunnel(websocket: WebSocket, principal: CurrentPrincipal, reque
             return client_row(connection, user, request_id, now, sender=sender)
         return passed_row(connection, user, request_id, token, now)
 
-    await _tunnel(websocket, relay.CLIENT, request, find)
+    await _tunnel(websocket, relay.CLIENT, request, find, principal.key_id)
 
 
 def _issue(context: HubContext, principal: Principal, request: str) -> dict[str, Any]:

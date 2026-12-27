@@ -76,7 +76,11 @@ Before it becomes a default of the platform, do these steps; the exception of `C
    The judge is a third model in both runs.
 2. Validate the judge again when the judge model changes too; it is never the model under test.
 3. Read the transcripts of the cases whose result changed, and name in the acceptance file each rule the new model keeps without being told; taking such a rule out is a pull request of its own with its own report.
-4. Store the report of the new default model as the baseline once it is the default.
+4. Read the core (`images/harness/RULES.md`) and every topic (`images/harness/topics/`) again and ask of each sentence what the new model does right without it ([ADR-3248](../adr/3248-session-rule-entries-say-what-no-mechanism-says.md)).
+   Name the sentences to delete in the acceptance file; they go with the pull request of step 3, each with a row in [session-rules-mapping.md](../session-rules-mapping.md).
+   Rules on secrets, production, destructive or outward-facing actions and a person's confirmation stay.
+   When the new model needs a sentence more, it goes into a topic or an entry; the core stays inside its budget of 200 lines, 24 000 bytes and 120 characters a line.
+5. Store the report of the new default model as the baseline once it is the default.
 
 ## 3. Release
 

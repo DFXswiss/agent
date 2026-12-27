@@ -34,6 +34,42 @@ def test_the_document_has_156_requirements_and_the_matrix_mirrors_it() -> None:
     assert not any("not checked" in note for note in report.notes)
 
 
+def test_parse_requirements_reads_the_entries_of_the_lists() -> None:
+    text = (
+        "Rules: every entry names a test, E2E-90.\n\n## R-0\n\n"
+        "- ID: R-0.1\n  - Ref: [GP](x.md)\n  - Requirement: As proven by E2E-91.\n  - Tests: E2E-01, ATK-01..03\n"
+        "- ID: R-P.12\n  - Tests: E2E-02,\n    U-HUB-schema\n  - Status: open, E2E-92\n    E2E-93\n"
+        "- ID: E-01\n  - Tests: E2E-94\n\n"
+        "- ID: R-10.2\n  - Tests: later\n\nA paragraph.\n  - Tests: E2E-95\n"
+    )
+    assert t.parse_requirements(text) == {
+        "R-0.1": ["E2E-01", "ATK-01", "ATK-02", "ATK-03"],
+        "R-P.12": ["E2E-02", "U-HUB-schema"],
+        "R-10.2": [],
+    }
+
+
+@pytest.mark.parametrize(
+    ("text", "message"),
+    [
+        ("", "no requirement found"),
+        ("| R-0.1 | GP | Text. | E2E-01 |\n", "no requirement found"),  # the tables the document had before #1040
+        ("- ID: R-0.1\n  - Comp: HUB\n- ID: R-0.2\n  - Tests: E2E-01\n", "no `Tests` item in R-0.1$"),
+        ("- ID: R-0.1\n  - Tests: E2E-01\n- ID: R-0.1\n  - Tests: E2E-02\n", "R-0.1 stands twice"),
+    ],
+)
+def test_a_document_that_cannot_be_read_is_a_problem_of_the_suite(tmp_path: Path, text: str, message: str) -> None:
+    with pytest.raises(t.TraceabilityError, match=message):
+        t.parse_requirements(text)
+    suite = tmp_path / "e2e" / "platform"
+    suite.mkdir(parents=True)
+    matrix_file(suite, {"requirements": {}, "tests": {}})
+    (tmp_path / t.REQUIREMENTS_DOC).parent.mkdir(parents=True)
+    (tmp_path / t.REQUIREMENTS_DOC).write_text(text)
+    [problem] = t.check_suite(suite).problems
+    assert problem.startswith("docs/platform/spec/01-requirements.md: ")
+
+
 def matrix_file(tmp_path: Path, data: Any) -> Path:
     path = tmp_path / "traceability.json"
     path.write_text(json.dumps(data) if not isinstance(data, str) else data)

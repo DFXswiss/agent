@@ -33,6 +33,7 @@
     "vm-pool": "execution:VM",
     "workvm": "execution:VM",
     "workvm_disk": "execution:VM",
+    "workvm_guard": "execution:VM",
     "workvm_health": "execution:VM",
     "workvm_placed": "execution:VM",
     "workvm_proof": "execution:VM",
