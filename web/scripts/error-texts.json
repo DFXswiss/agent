@@ -2127,12 +2127,12 @@
     "en": {
       "title": "A session merges no release",
       "body": "A session merges no pull request into staging or main and no release pull request from develop, staging or main, whatever its checks say.",
-      "action": "A locally connected agent with a release grant merges a release into staging; only a person merges into main."
+      "action": "A locally connected agent or the hosted orchestrator merges a release into staging with a release grant; only a person merges into main."
     },
     "de": {
       "title": "Eine Session merget kein Release",
       "body": "Eine Session merget keinen Pull Request nach staging oder main und keinen Release-Pull-Request aus develop, staging oder main, egal was seine Prüfungen sagen.",
-      "action": "Ein lokal verbundener Agent mit einer Release-Freigabe merget ein Release nach staging; nach main merget nur eine Person."
+      "action": "Ein lokal verbundener Agent oder der gehostete Orchestrator merget ein Release mit einer Release-Freigabe nach staging; nach main merget nur eine Person."
     }
   },
   "runner_not_updated": {
