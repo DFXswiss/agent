@@ -1,4 +1,4 @@
-// The login of a further Claude subscription on a platform device (KOR-69, ADR-090 section 2): the device is chosen by
+// The login of a Claude subscription on a platform device (KOR-69, ADR-090 section 2): the device is chosen by
 // itself (an online one that announced `subscriptions`, `subscriptionDevices`), the `claude.login` request names the
 // subscription (and, for a new one, its label and note); then the relay of the credentials section runs
 // (`LoginRequest`: open the link, paste the code, done). The token is created on the device and never reaches this page.

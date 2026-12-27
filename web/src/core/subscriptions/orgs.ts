@@ -67,8 +67,8 @@ export interface OrgSubscriptionRow {
   readonly key: string;
   readonly org: string;
   readonly program: Program;
-  /** The second program's login names the record's ID: every record but the primary one without a name and a note,
-   *  whose plain login every device takes. */
+  /** The second program's login names the record's ID: every record but the one the forms without an ID mean while it
+   *  holds no name and no note, whose plain login every device takes. */
   readonly byId: boolean;
   readonly name: string | null;
   readonly email: string | null;
@@ -185,7 +185,7 @@ export async function loadOrgSubscriptions(context: RequestsContext, org: string
       versions.set(item.id, opening(header, record, email));
       rows.push({
         ...base,
-        byId: !item.primary || opened.name !== undefined || opened.note !== undefined,
+        byId: !item.unnamed || opened.name !== undefined || opened.note !== undefined,
         name: opened.name ?? null,
         email,
         token: opened.token !== undefined,

@@ -326,7 +326,10 @@ def _order(keys: list[str], variant: dict[str, Any], sort: str, entries: dict[st
         return key in items and items[key]["source"] == SHARED
 
     def by_name(key: str) -> tuple[bool, str, str]:
-        return (not entries.get(key, {}).get("own_sessions", False), names.get(key, key).lower(), key)
+        # the own login of the second program serves the own sessions as well (it is no entry of `subscriptions list`)
+        program = key in items and items[key]["source"] == "program"
+        own = program or entries.get(key, {}).get("own_sessions", False)
+        return (not own, names.get(key, key).lower(), key)
 
     if sort not in HUB_ORDER:
         return sorted(keys, key=lambda key: (apart(key), *by_name(key)))

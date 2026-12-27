@@ -1,7 +1,7 @@
 // The subscriptions of an organization of both agent programs on "Manage subscriptions" (ADR-1892, ADR-1882 as amended
 // on 2026-12-25; the twin of `agent-platform subscriptions org` with `add`, `login`, `rename`, `note`, `logout`,
 // `remove` and `transfer`): one list of the first ones that need attention - as many as the own list leaves room for
-// (`rows`), so the page stays a calm one -, the primary one of the second program among them, each the same row and
+// (`rows`), so the page stays a calm one -, each the same row and
 // actions as an own subscription (`SubscriptionCard`), "Add a subscription" for either program and "Show all {n}" to
 // the full list. Shown only to an active admin of an organization while the hub has `org_subscriptions` on
 // (`useAdminOrgs`); with several organizations one is chosen first, in a line that opens on request, and only that one
@@ -105,7 +105,7 @@ function OrgList({
       {found !== null && adding && (
         <AddOrgSubscription
           org={org}
-          primaryHeld={found.primaryHeld}
+          programHeld={found.programHeld}
           onAdded={() => {
             setAdding(false);
             reload();

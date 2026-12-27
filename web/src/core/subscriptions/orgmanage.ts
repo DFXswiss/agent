@@ -4,7 +4,7 @@
 //
 // - `loadOrgManaged`: ONE request, `GET /v1/orgs/{org}/subscriptions?records=sealed`, then every record of that answer
 //   opened here with the organization's key (`orgKeys`): the first program's as `openSubscription` opens them, the
-//   second program's as `openProgramRecord` - the primary one first. A record is a `Subscription` like an own one with
+//   second program's as `openProgramRecord` -, in the hub's order. A record is a `Subscription` like an own one with
 //   its organization and program (`owned`); one that does not open is `unverifiable` with its code, or `unchecked`
 //   while a log it needs is missing. No token leaves this module.
 // - Two logins of the second program with one account share one quota, which the hub cannot see (`sameAccount`): the
@@ -12,9 +12,8 @@
 //   `refuseSameAccount` compares it and takes a second login of one account back (ADR-1882, "One account, one record");
 //   the records that do not open here were not compared, and it names them (`NotCompared`).
 // - A change of the sealed body: for the first program `changeSubscription` of `credentials/subscriptions.ts`, for the
-//   second one `changeProgram`, the same steps without a use (its primary record included, which is managed by its ID
-//   like a further one), one retry after a concurrent write. `renameManaged`, `noteManaged` and `logoutManaged` build
-//   on it for an own subscription and an organization's of either program alike.
+//   second one `changeProgram`, the same steps without a use, one retry after a concurrent write. `renameManaged`,
+//   `noteManaged` and `logoutManaged` build on it for an own subscription and an organization's of either program alike.
 import { newHeader, sealCredential } from '../crypto/credential';
 import { bodyJson } from '../encoding/json';
 import { formatTime } from '../encoding/time';
@@ -77,8 +76,8 @@ export const sameAccount = (one: ProgramAccount, other: ProgramAccount): boolean
 export interface OrgManaged {
   readonly org: string;
   readonly items: readonly Subscription[];
-  /** The organization holds its primary subscription of the second program. */
-  readonly primaryHeld: boolean;
+  /** The organization holds a subscription of the second program. */
+  readonly programHeld: boolean;
   /** A former holder still has the organization's key: an admin rotates it. */
   readonly rotationDue: boolean;
 }
@@ -87,7 +86,8 @@ export interface OrgManaged {
 interface Row {
   readonly id: string;
   readonly program: Program;
-  readonly primary: boolean;
+  /** The record the forms without an ID mean (the hub's `primary`). */
+  readonly unnamed: boolean;
   readonly record: unknown;
   readonly meta: Record<string, unknown>;
 }
@@ -100,15 +100,15 @@ function listed(body: Record<string, unknown>): Row[] {
   const first = rowsOf(body.subscriptions).flatMap((meta): Row[] =>
     // a record the answer does not carry was removed meanwhile
     typeof meta.id === 'string' && sealed.has(meta.id)
-      ? [{ id: meta.id, program: 'claude', primary: false, record: sealed.get(meta.id), meta }]
+      ? [{ id: meta.id, program: 'claude', unnamed: false, record: sealed.get(meta.id), meta }]
       : [],
   );
   const second = rowsOf(body.program_records).flatMap((meta): Row[] => {
     const record = isRecord(meta.record) ? meta.record : {};
     const id = isRecord(record.header) ? record.header.id : null;
     if (meta.kind !== PROGRAM_KIND || typeof id !== 'string') return [];
-    // a hub from before the further ones lists the primary one alone and names no `primary`
-    return [{ id, program: 'openai', primary: meta.primary !== false, record, meta }];
+    // a hub that keeps one alone names no `primary`
+    return [{ id, program: 'openai', unnamed: meta.primary !== false, record, meta }];
   });
   return [...second, ...first];
 }
@@ -137,7 +137,13 @@ export async function loadOrgManaged(context: RequestsContext, org: string): Pro
   const accounts: { readonly title: string; readonly account: ProgramAccount }[] = [];
   const items: Subscription[] = [];
   for (const row of rows) {
-    const base = { id: row.id, primary: row.primary, reading: readingOf(row.meta.reading), use: null };
+    const base = {
+      id: row.id,
+      ownSessions: false,
+      plainLogin: false,
+      reading: readingOf(row.meta.reading),
+      use: null,
+    };
     let opened: Record<string, unknown>;
     try {
       opened = await bodyOf(context, org, row, keys);
@@ -167,6 +173,7 @@ export async function loadOrgManaged(context: RequestsContext, org: string): Pro
           : 'logged_in';
     items.push({
       ...base,
+      plainLogin: row.unnamed && opened.name === undefined && opened.note === undefined,
       status,
       code: null,
       name: textOr(opened.name),
@@ -179,7 +186,7 @@ export async function loadOrgManaged(context: RequestsContext, org: string): Pro
   return {
     org,
     items,
-    primaryHeld: rows.some((row) => row.program === 'openai' && row.primary),
+    programHeld: rows.some((row) => row.program === 'openai'),
     rotationDue: body.rotation_due,
   };
 }
@@ -282,7 +289,8 @@ export interface AccountCheck {
   readonly notCompared: readonly NotCompared[];
 }
 
-/** The check after a login of the organization's subscription `id` of the second program ended (null: its primary one;
+/** The check after a login of the organization's subscription `id` of the second program ended (null: the one
+ *  the forms without an ID mean;
  *  the twin of `refuse_same_account` of the agent tool): when another logged-in one is of the same account and was
  *  written before this one (the time in its header), this login is taken back - the record it created is removed, one
  *  that existed keeps its name and note and is logged out. A renewal or a new name signs that time again: when the
@@ -298,7 +306,7 @@ export async function refuseSameAccount(
   const body = await context.client.request('GET', `/v1/orgs/${encodeURIComponent(org)}/subscriptions`);
   if (!isRecord(body) || !Array.isArray(body.program_records)) throw new HubError('unavailable', 200);
   const rows = programRows(body.program_records);
-  const own = rows.find((row) => (id === null ? row.primary : row.id === id));
+  const own = rows.find((row) => (id === null ? row.unnamed : row.id === id));
   const keys = await orgKeys(context, org);
   const logins = [];
   const notCompared: NotCompared[] = [];

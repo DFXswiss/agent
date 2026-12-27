@@ -191,7 +191,7 @@
   "col.plan": "Plan",
   "col.changed": "Changed",
   "manage": "Name, note, use, log out and remove: under “Manage subscriptions”",
-  "manage.own": "Your own subscription: under “Model access”",
+  "manage.own": "Your login: under “Model access”",
   "section.workspace": "DFX Workspace",
   "section.view": "View only",
   "section.workspace.hint": "Subscriptions sessions may use: your own sessions, the pool or organizations. Only these count in “usable now”.",

@@ -1,7 +1,7 @@
 // The login of an organization's subscription of the second agent program by an active admin (ADR-1882 as amended on
 // 2026-12-25), the twin of `SubscriptionLogin` with `org`: the device is chosen by itself among those that hold the
 // organization's key (`orgLoginDevices`), the `program.login` request names the organization and, for every record but
-// its plain primary one, the record's ID; then the address and the code to confirm (`ProgramLoginRequest`). The device
+// the plain login without an ID, the record's ID; then the address and the code to confirm (`ProgramLoginRequest`). The device
 // stores the record itself, the token never reaches this page. Once the login ended, `refuseSameAccount` compares its
 // account with the organization's others: a second login of one account is taken back and refused with the title of the
 // one that stays (ADR-1882, "One account, one record"), and the ones that do not open here are named

@@ -13,7 +13,14 @@
 import { useCallback, useMemo, useState } from 'react';
 import { loadSubscriptions, PROGRAMS, type Subscription } from '../../core/credentials/subscriptions';
 import { formatNumber } from '../../core/i18n';
-import { attention, MANAGE_STATUSES, manageCounts, USE_KINDS, kindOfUse } from '../../core/subscriptions/manage-view';
+import {
+  attention,
+  MANAGE_STATUSES,
+  manageCounts,
+  USE_KINDS,
+  type UseKind,
+  usesOf,
+} from '../../core/subscriptions/manage-view';
 import { providerName } from '../../core/subscriptions/subscriptions';
 import type { FilterDef } from '../calm/FilterBar';
 import { FullListPage, type SortDef } from '../calm/FullListPage';
@@ -144,7 +151,7 @@ export function SubscriptionManager() {
 }
 
 const matchesManaged = (entry: Managed, values: Readonly<Record<string, string>>): boolean =>
-  (values.use === '' || kindOfUse(entry.item) === values.use) &&
+  (values.use === '' || usesOf(entry.item).includes(values.use as UseKind)) &&
   (values.state === '' || entry.item.status === values.state);
 
 /** The full list of "Manage subscriptions" (`/subscriptions/manage/all`): every subscription as the row of the

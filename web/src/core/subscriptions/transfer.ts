@@ -2,7 +2,7 @@
 // section 4, ADR-1882 as amended on 2026-12-25; the twin of `agent-platform subscriptions transfer`, one subscription
 // at a time):
 //
-// - `moveToOrg`: a further subscription of the first program of the user, or its own login of the second program, moves
+// - `moveToOrg`: a subscription of the first program of the user, or its own login of the second program, moves
 //   to an organization the user is an active admin of. `moveBack`: one of the organization's subscriptions the user
 //   moved there moves back to the user (the hub refuses any other one, `not_moved_by_you`).
 // - The browser opens the record with its present owner's key before anything is sent - a record that does not open
@@ -179,6 +179,17 @@ async function targetKey(context: RequestsContext, move: Move): Promise<{ epoch:
     : currentKey(context, move.userId, move.identity);
 }
 
+/** The body for the new owner: a move ends the use for the former owner's own sessions, so the sealed consent to them
+ *  (`own_sessions`) goes. A body of the first program without a name, a note and a use would consent by holding none of
+ *  them, so it says no (the twin of `_ended_own` of `agent_platform.orgsubs`). */
+function movedBody(move: Move, body: Readonly<Record<string, unknown>>): Record<string, unknown> {
+  const moved = { ...body };
+  if (move.program === 'openai') return moved;
+  delete moved.own_sessions;
+  if (!('name' in moved || 'note' in moved || 'use' in moved)) moved.own_sessions = false;
+  return moved;
+}
+
 /** Seals the opened record for its new owner and stores it as the job's item; false when a newer version is stored. */
 async function store(context: RequestsContext, move: Move, job: string, login: OpenedLogin): Promise<boolean> {
   const { epoch, key } = await targetKey(context, move);
@@ -191,7 +202,7 @@ async function store(context: RequestsContext, move: Move, job: string, login: O
     author: move.userId,
     ts: formatTime(context.now()),
   });
-  const record = await sealCredential(key, header, bodyJson(login.body), move.identity.sig.privateKey);
+  const record = await sealCredential(key, header, bodyJson(movedBody(move, login.body)), move.identity.sig.privateKey);
   const path = `${base(move.org)}/${encodeURIComponent(job)}/items/${encodeURIComponent(login.id)}`;
   try {
     const answer = await context.client.request('PUT', path, { body: { record, expected_version: login.version } });
@@ -214,7 +225,7 @@ async function run(context: RequestsContext, move: Move, login: OpenedLogin): Pr
   if (!(await store(context, move, job, newest))) throw new RequestError('version_conflict');
 }
 
-/** Moves a further subscription of the first program (`id`), or the user's own login of the second program, to the
+/** Moves a subscription of the first program (`id`), or the user's own login of the second program, to the
  *  organization (module comment). The answer names the organization's records the login was not compared with. */
 export async function moveToOrg(
   context: RequestsContext,

@@ -491,6 +491,12 @@ def _features(row: dict[str, Any]) -> list[str]:
     return [name for name in found if isinstance(name, str)] if isinstance(found, list) else []
 
 
+def announces(account: Account, device: str, feature: str) -> bool:
+    """Whether the runner of `device` announced `feature` on its last connection (`GET /v1/me/devices`)."""
+    rows = rows_of(account.call("GET", "/v1/me/devices"), "devices")
+    return any(row.get("device_id") == device and feature in _features(row) for row in rows)
+
+
 # --- requests ---
 
 

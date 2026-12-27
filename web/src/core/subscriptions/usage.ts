@@ -82,7 +82,6 @@ export interface Measured {
 export interface SubscriptionUsage {
   readonly subscriptionId: string;
   readonly ownerId: string;
-  readonly primary: boolean;
   /** The caller owns it (every person and the total are listed). */
   readonly own: boolean;
   /** A subscription of the caller's workspace (ADR-896): another owner's that the caller's sessions may use through
@@ -226,7 +225,6 @@ function subscription(value: unknown): SubscriptionUsage | null {
   return {
     subscriptionId: value.subscription_id,
     ownerId: value.owner_id,
-    primary: value.primary === true,
     own: value.own,
     workspace,
     since,

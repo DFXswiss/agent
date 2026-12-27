@@ -35,7 +35,7 @@ import { openCredential, verifyCredential } from '../crypto/credential';
 import type { Fields } from '../crypto/fields';
 import { meOrgs } from '../account/session';
 import type { OperatorSubscription } from '../credentials/orgQuotas';
-import { isSubscriptionRecord } from '../credentials/subscriptions';
+import { isSubscriptionRecord, loginIsPlain, servesOwn } from '../credentials/subscriptions';
 import { orderedWindows, WINDOW_RE } from '../credentials/quotas';
 import { listOwnKeys, type OwnKey } from '../credentials/records';
 import { authorKey } from '../github/connection';
@@ -165,8 +165,10 @@ export interface SubscriptionRow {
   /** `shared`: a subscription of another owner the user's sessions may use (ADR-703); `program`: the user's own
    *  subscription login of the second agent program, while the hub has `multi_agent` on (`programRow`). */
   readonly source: 'record' | 'operator' | 'shared' | 'program';
-  /** The record that serves the user's own sessions. */
-  readonly primary: boolean;
+  /** It serves the user's own sessions (a use of the record; several may). */
+  readonly ownSessions: boolean;
+  /** An older device may log it in without its ID (`loginIsPlain` of `core/credentials/subscriptions.ts`). */
+  readonly plainLogin: boolean;
   readonly name: string | null;
   readonly note: string | null;
   /** The address the subscription signed in with. */
@@ -174,8 +176,9 @@ export interface SubscriptionRow {
   readonly status: Status;
   /** The code of an `unverifiable` record. */
   readonly code: string | null;
-  /** Which sessions besides the own ones may use it: `own` for the primary record, null when unknown. */
-  readonly use: Use | 'own' | null;
+  /** Which sessions besides the own ones may use it, null when unknown or none can (the own login of the second
+   *  program). */
+  readonly use: Use | null;
   /** `usable`, `exhausted`, … of an operator subscription; null for a record. */
   readonly state: string | null;
   /** The newest reading as the list names it: whether it can be read says what the subscription needs (`Status`); its
@@ -241,7 +244,10 @@ export interface Listed {
   readonly id: string;
   /** The provider family as the hub names it (SUB-PROVIDER); an older hub names none and lists the first one's. */
   readonly provider: string;
-  readonly primary: boolean;
+  /** It serves the user's own sessions (`servesOwn`). */
+  readonly ownSessions: boolean;
+  /** The record the forms without an ID mean (the hub's `primary`). */
+  readonly unnamed: boolean;
   readonly reading: Reading | null;
   readonly updatedAt: number | null;
   /** The hub's `need`, null without one (nothing needed, an older hub). */
@@ -263,7 +269,8 @@ export function listedItems(body: unknown): Listed[] {
           {
             id: item.id,
             provider: typeof item.provider === 'string' ? item.provider : 'claude',
-            primary: item.primary,
+            ownSessions: servesOwn(item),
+            unnamed: item.primary,
             reading: reading(item.reading),
             updatedAt: time(item.updated_at),
             need: need(item.need),
@@ -318,7 +325,8 @@ export function sharedRows(body: unknown): SubscriptionRow[] {
         // no other program's
         provider: typeof item.provider === 'string' ? item.provider : 'claude',
         source: 'shared',
-        primary: false,
+        ownSessions: false,
+        plainLogin: false,
         name: null,
         note: null,
         email: null,
@@ -402,7 +410,7 @@ export async function syncOwnAddresses(
  *  when only the operator's pool makes it usable – the rule of the agent tool (`shared_org` of
  *  `agent_platform/subscriptions.py`), so page and tool order alike. */
 export function sharedOrg(row: SubscriptionRow): string | null {
-  const orgs = row.use === null || row.use === 'own' ? [] : [...row.use.orgs].sort();
+  const orgs = row.use === null ? [] : [...row.use.orgs].sort();
   return orgs[0] ?? null;
 }
 
@@ -415,6 +423,8 @@ export interface Opened {
   readonly use: Use | null;
   /** The record holds its own mailbox (KOR-73). */
   readonly mailbox: boolean;
+  /** It holds nothing a login without its ID would lose (`loginIsPlain`). */
+  readonly plain: boolean;
 }
 
 export function openedBody(body: unknown): Opened {
@@ -426,6 +436,7 @@ export function openedBody(body: unknown): Opened {
     token: typeof body.token === 'string' && body.token.length > 0,
     use: parseUse(body.use),
     mailbox: isRecord(body.mailbox),
+    plain: loginIsPlain(true, body),
   };
 }
 
@@ -468,7 +479,8 @@ function recordRow(item: Listed, opened: Opened | null, code: string | null): Su
       key: item.id,
       provider: item.provider,
       source: 'record',
-      primary: item.primary,
+      ownSessions: item.ownSessions,
+      plainLogin: false,
       name: null,
       note: null,
       email: null,
@@ -490,13 +502,14 @@ function recordRow(item: Listed, opened: Opened | null, code: string | null): Su
     key: item.id,
     provider: item.provider,
     source: 'record',
-    primary: item.primary,
+    ownSessions: item.ownSessions,
+    plainLogin: item.unnamed && opened.plain,
     name: opened.name,
     note: opened.note,
     email: opened.email,
     status,
     code,
-    use: item.primary ? 'own' : (opened.use ?? { pool: false, orgs: [] }),
+    use: opened.use ?? { pool: false, orgs: [] },
     state: null,
     reading: item.reading,
     changedAt: item.updatedAt,
@@ -515,13 +528,14 @@ function unloadedRow(item: Listed, code: string): SubscriptionRow {
     key: item.id,
     provider: item.provider,
     source: 'record',
-    primary: item.primary,
+    ownSessions: item.ownSessions,
+    plainLogin: false,
     name: null,
     note: null,
     email: null,
     status: item.need !== null ? needStatus(item.need) : 'measured',
     code,
-    use: item.primary ? 'own' : null,
+    use: null,
     state: null,
     reading: item.reading,
     changedAt: item.updatedAt,
@@ -545,7 +559,8 @@ export function operatorRow(sub: OperatorSubscription): SubscriptionRow {
     key: `operator:${sub.label}`,
     provider: 'claude',
     source: 'operator',
-    primary: false,
+    ownSessions: false,
+    plainLogin: false,
     name: sub.label,
     note: null,
     email: null,
@@ -594,7 +609,7 @@ export interface ProgramLogin {
 
 /** The row of the user's own subscription login of the second agent program (shown only while the hub has
  *  `multi_agent` on: the hub names it only then), from the summary as a token file's row comes from its entry
- *  (`operatorRow`): its own subscription like the first program's primary record - used by the user's own sessions
+ *  (`operatorRow`): its own subscription like one of the first program - used by the user's own sessions
  *  only, its status from the hub's need -; its figures are the summary's. Its record is sealed under the owner's `CK`
  *  like the first program's and is managed on "Model access"; its address is the one the read of the summary opened
  *  from it (`address`, `loadSummary`), its title says why when there is none. One the hub does not verify is "not
@@ -604,14 +619,15 @@ export function programRow(login: ProgramLogin): SubscriptionRow {
     key: login.key,
     provider: login.provider,
     source: 'program',
-    primary: false,
+    ownSessions: true,
+    plainLogin: false,
     name: null,
     note: null,
     email: login.verified && login.address?.status === 'found' ? login.address.email : null,
     program: login.address ?? { status: 'missing', reason: 'loading' },
     status: !login.verified ? 'unverifiable' : login.need !== null ? needStatus(login.need) : 'measured',
     code: null,
-    use: login.verified ? 'own' : null,
+    use: null,
     state: null,
     reading:
       login.measuredAt === null
@@ -642,10 +658,10 @@ function compare(a: string, b: string): number {
 }
 
 /** The one alphabetical order of page and tool (the default of "Sort by", 2026-12-04, and the order within one rank
- *  of the hub's orders): the own subscription first, then by the name in lower case (`sortName`), then by key. The
- *  names are sealed: only the client can sort by them. */
+ *  of the hub's orders): those that serve the own sessions first, then by the name in lower case
+ *  (`sortName`), then by key. The names are sealed: only the client can sort by them. */
 export const byName = (a: SubscriptionRow, b: SubscriptionRow): number =>
-  Number(b.primary) - Number(a.primary) ||
+  Number(b.ownSessions) - Number(a.ownSessions) ||
   compare(sortName(a).toLowerCase(), sortName(b).toLowerCase()) ||
   compare(a.key, b.key);
 
@@ -704,20 +720,22 @@ export async function listSubscriptions(context: RequestsContext): Promise<Subsc
 }
 
 /** A record of the list while its load is still opening it (`openSubscriptions`): what the hub names of it - its
- *  reading, its need, primary or not - and nothing only the owner can read (no name, no use, `opening`). It is no
- *  verdict on the record and no answer of an earlier load: the next rows of the same load replace it. */
+ *  reading, its need, whether it serves the own sessions - and nothing only the owner can read (no name, no use,
+ *  `opening`). It is no verdict on the record and no answer of an earlier load: the next rows of the same load replace
+ *  it. */
 function listedRow(item: Listed): SubscriptionRow {
   return {
     key: item.id,
     provider: item.provider,
     source: 'record',
-    primary: item.primary,
+    ownSessions: item.ownSessions,
+    plainLogin: false,
     name: null,
     note: null,
     email: null,
     status: item.need !== null ? needStatus(item.need) : 'measured',
     code: null,
-    use: item.primary ? 'own' : null,
+    use: null,
     state: null,
     reading: item.reading,
     changedAt: item.updatedAt,
@@ -847,26 +865,18 @@ export function ownerRequests(rows: readonly SubscriptionRow[], asking: readonly
 /** The search parameter of the list `/subscriptions/all` that starts the login of one subscription at once. */
 export const LOGIN_PARAM = 'login';
 
-/** Where one click leads to log a subscription in (or to its check for humans): a further subscription's login on
- *  the list of the subscriptions (started at once), the own subscription's in its credentials on the page "Model access"
- *  (ADR-642), a token file's place in the list. */
-export function loginPath(row: Pick<SubscriptionRow, 'key' | 'source' | 'primary'>): string {
+/** Where one click leads to log a subscription in (or to its check for humans): a record's login on the list
+ *  of the subscriptions (started at once), the own login of the second program on the page "Model access" (ADR-642), a
+ *  token file's place in the list. */
+export function loginPath(row: Pick<SubscriptionRow, 'key' | 'source'>): string {
   if (row.source === 'operator') return '/subscriptions/all';
-  // the second program's login is logged in on the same page as the own subscription (its section "Model access")
-  if (row.primary || row.source === 'program') return '/subscriptions/access#settings-credentials';
+  if (row.source === 'program') return '/subscriptions/access#settings-credentials';
   return `/subscriptions/all?${LOGIN_PARAM}=${encodeURIComponent(row.key)}`;
 }
 
-/** The search parameter of the page "Model access" that opens the own subscription's login at once ("Log in again"). */
+/** The search parameter of the page "Model access" that opens its login of the first program at once ("Log in again"):
+ *  links written before keep working. */
 export const RENEW_PARAM = 'renew';
-
-/** Where one click starts a login (an action, a notification): `loginPath`, for the own subscription with
- *  `RENEW_PARAM`, so its login opens at once on "Model access" (its way to manage it stays `loginPath`). */
-export function startLoginPath(row: Pick<SubscriptionRow, 'key' | 'source' | 'primary'>): string {
-  return row.primary && row.source === 'record'
-    ? `/subscriptions/access?${RENEW_PARAM}=1#settings-credentials`
-    : loginPath(row);
-}
 
 /** By what is left: `ok`, `warn` (30 % left or less, from 70 % used) or `low` (10 % left or less, from 90 % used). */
 export const freeLevel = (freePercent: number): 'ok' | 'warn' | 'low' =>

@@ -74,7 +74,10 @@ nothing until a use is switched on (default: measure only). The token is created
 - `login`, `rename`, `note`, `logout` and `remove` with the ID of an organization's second-program subscription do for
   it, or of the user's own one, what they do for a first-program one; `logout` keeps its name, note and address and says
   why there is no login (`relogin` `logged_out`). `use` and `mailbox` are the first program's (`first_program_only`).
-- `subscriptions login --id`: the same for an existing subscription (log in again; name, note and use stay).
+- `subscriptions login --id`: the same for an existing subscription (log in again; name, note and use stay). An own
+  record is logged in by its ID like every other; only a device whose runner is older (no `model.own_records`) refuses
+  that for the record the forms without an ID mean, so there it is logged in without its ID while it holds none of
+  `PLAIN_WORDS` (`_login_form`).
 - `subscriptions rename --id --name`, `note --id (--note | --clear)`, `logout --id`: the record is opened in memory,
   changed (`logout` drops the access and the refresh token, so the device renews nothing) and sealed again under
   the user's newest `CK` (version + 1, author the actor),
@@ -1029,8 +1032,11 @@ def _start(
     account: Account, target: Target, record_id: str, entry: dict[str, Any], org: str | None = None
 ) -> dict[str, Any]:
     """Write the record when the entry needs it, then send its `claude.login` (with its slot to a device that runs
-    logins side by side); `org`: the login of the organization's subscription (ADR-1892), which names it."""
+    logins side by side), with `plain` without its ID to an older one (`_login_form`); `org`: the login of the
+    organization's subscription (ADR-1892), which names it."""
     device, keys, side = target
+    if entry.get("plain") is True and not devicereq.announces(account, device, OWN_RECORDS):
+        return submit(account, (device, keys), "claude.login", {"mode": entry["mode"]})
     body: dict[str, Any] = {"mode": entry["mode"], "subscription_id": record_id}
     if org is not None:
         body["owner"] = org
@@ -1268,7 +1274,9 @@ def login(account: Account, args: Any, context: Context) -> dict[str, Any]:
     record_id = uuid_argument(args.id)
     for meta in listed(account):
         if meta["id"] == record_id:
-            parallel = _own_mailbox(account, record_id)
+            parallel, plain = _login_form(account, record_id)
+            # an address and the screen go only with a login that names its subscription
+            entry["plain"] = plain and args.email is None and getattr(args, "vnc", False) is not True
             return _run_login(account, args, context, record_id, entry, parallel=parallel, known=True)
     # a subscription of an organization the user is an active admin of (ADR-1892): every admin logs it in alike
     answer = fetch(account, record_id)
@@ -1277,12 +1285,20 @@ def login(account: Account, args: Any, context: Context) -> dict[str, Any]:
     org = None if answer is None else owner_keys(account, answer)[0]
     if answer is None or org is None:
         raise PlatformError("not_found")
-    parallel = _own_mailbox(account, record_id)
+    parallel, _plain = _login_form(account, record_id)
     return _run_login(account, args, context, record_id, entry, parallel=parallel, known=True, org=org)
 
 
-def _own_mailbox(account: Account, record_id: str) -> bool:
-    """Whether the record holds its own mailbox (its login then needs a device that reads it, ADR-100 section 7)."""
+OWN_RECORDS = "model.own_records"
+"""What a runner announces that keeps every own subscription by its ID (`agent_hub.device.features.OWN_RECORDS`)."""
+PLAIN_WORDS = ("name", "note", "use", "mailbox", "own_sessions")
+"""What a login without the record's ID would lose, since an older device writes the record anew."""
+
+
+def _login_form(account: Account, record_id: str) -> tuple[bool, bool]:
+    """Whether the record holds its own mailbox (its login then needs a device that reads it, ADR-100 section 7), and
+    whether an older device may log it in without its ID: the record the forms without an ID mean (`primary` of the
+    hub's answer) while it holds none of `PLAIN_WORDS`."""
     answer = fetch(account, record_id)
     if answer is None:
         raise PlatformError("not_found")
@@ -1292,8 +1308,9 @@ def _own_mailbox(account: Account, record_id: str) -> bool:
     except Unverifiable as error:
         raise unverified(error.code) from None
     found = "mailbox" in body
+    plain = answer.get("primary") is True and not any(name in body for name in PLAIN_WORDS)
     body.clear()
-    return found
+    return found, plain
 
 
 def _entries(args: Any, context: Context) -> list[dict[str, Any]]:
