@@ -49,8 +49,6 @@
   "availability.none": "No workspace quota readings yet.",
   "availability.usable": "{n} of {total} subscriptions usable",
   "availability.release": "Frees up {time}",
-  "availability.ahead": "+24 h",
-  "availability.trend": "DFX Workspace over the last 24 hours, {percent} free now",
   "steps.title": "Open steps: only you can do this",
   "steps.hint": "Across all your organizations, the most urgent and longest waiting first. A step stays here until you complete its task; the agent then goes on. If it asks for your approval, write that on the task's whiteboard first, as an entry of its own you do not edit: an edited entry, or completing the task alone, approves nothing.",
   "steps.untitled": "Step without a readable title",
