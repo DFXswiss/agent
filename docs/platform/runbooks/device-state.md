@@ -27,8 +27,7 @@ Every step below only reads the device, and nothing is installed or left on it.
           WHERE s.device_id = d.id AND s.vm_id IS NULL AND s.state IN ('requested', 'vm_assigning', 'vm_ready',
           'sandbox_ready', 'agent_starting', 'prompt_delivering', 'working', 'idle', 'resuming', 'stopping'))
      || ',pending_vm_cores=' || (SELECT coalesce(sum(p.cores), 0) FROM (
-          SELECT g.session_vm_cpus * CASE WHEN coalesce((d.capacity->>'sessions_per_vm')::int, 0) <= 0 THEN 1
-            ELSE ceil(count(*)::numeric / (d.capacity->>'sessions_per_vm')::int) END AS cores
+          SELECT g.session_vm_cpus AS cores
           FROM hub.session s JOIN hub.wg g ON g.id = s.wg_id
           WHERE s.device_id = d.id AND s.vm_id IS NULL AND s.state IN ('requested', 'vm_assigning', 'vm_ready',
           'sandbox_ready', 'agent_starting', 'prompt_delivering', 'working', 'idle', 'resuming', 'stopping')

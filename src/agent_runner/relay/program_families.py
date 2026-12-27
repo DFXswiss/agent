@@ -39,8 +39,9 @@ How the executor opens such a record (``resolver.ExecutorResolver``):
 
 * the family ``openai`` (owner decision of 2026-12-14, ADR-538 section 3 as amended: "the relay opens them as it opens
   the Claude records"): its records are the owner's under ``CK``, opened exactly as the first program's own records -
-  the executor's credential cache (``credentials.cache.opened``) for an ``own`` order, ``provision.owner_secret`` and
-  ``provision.owner_account`` for the value and the login's account; never ``central_models.records`` (the old
+  the executor's credential cache (``credentials.cache.opened_header``) for an ``own`` order,
+  ``provision.owner_secret`` and ``provision.owner_account`` for the value and the login's account; never
+  ``central_models.records`` (the old
   central-sealed rows of these kinds are kept by the hub but never written again and count for no access,
   ``agent_hub.model_credentials.store.MOVED_KINDS``).
 * the family ``google`` (``KINDS``, ``upstream``, ``secret``): the record is no runner credential but one sealed only

@@ -95,9 +95,8 @@
   `turns.Turns.stop`, `view` and `tick` hand it to `remote.Remote`, and the reconcile updates its state from
   `remote_children`. A child the hub placed here for a parent on another device (`parent_elsewhere`) is started by the
   reconcile with its listed request and gets its listed instructions (`remote.Remote.place`); from then on it is a
-  local child like any other. A child of a parent here that the hub placed on this device after its registration
-  answered `child_elsewhere` (ML-17 part (a)) is started by the waiting request itself (`start_here`) and is a local
-  child from then on as well.
+  local child like any other. So is a child the hub placed beside its parent here after its registration (ADR-2928):
+  the reconcile starts it from the parent's own operation, never only a child this controller asked for itself.
 """
 
 from __future__ import annotations
@@ -124,7 +123,6 @@ from agent_runner.pings.send import stable_ping_id
 from agent_runner.profiles import check as profile_check
 from agent_runner.prompts import speaker
 from agent_runner.prompts.resume import child_model, desired_of, listed
-from agent_runner.prompts.resume import requested as requested_model
 from agent_runner.sessions import records
 from agent_runner.sessions.desired import Desired, desired_sessions, workgroup_cpus
 from agent_runner.sessions.env import SessionEnv
@@ -411,6 +409,10 @@ class Subagents:
         async with store_session(self.env.db) as conn:
             known = await records.get(conn, child)
             placed = await remote.get(conn, child)
+            retried = await retries.current(conn, child) != child
+        if known is None and retried:
+            # the hub withdrew the start while the daemon was down (ADR-2928): its attempt answers under this ID
+            return {"session_id": child}
         if placed is not None:
             return await self.remote.start(ctx, placed)  # ADR-631 section 7: the hub placed it on another device
         if known is not None:
@@ -453,31 +455,6 @@ class Subagents:
             # the parent learns where the model came from and what to do (ADR-1032 section 3)
             self.line(f"setting_model_unserved child_session_id={child} operation_id={op.id}")
             raise OperationFailed("upstream_error", message=unserved)
-        return {"session_id": child}
-
-    async def start_here(self, ctx: OperationContext, item: Desired) -> dict[str, Any]:
-        """The child of this `subagent.request` that the hub placed on this device after its registration answered
-        `child_elsewhere` (ML-17 part (a), `remote.taken_here`): it becomes a local child like one kept with its
-        registration. Its row of a remote child goes (`remote.taken`), and it starts with the request this operation
-        holds and the entry the hub lists for it - its access order, and for a request that named a model the model the
-        hub decided (`remote.decided_model`), as for a child the hub placed here for a parent elsewhere. The hub decided
-        the device; this device carries the start out (rule E-76). The answer is the child's ID once the start ran."""
-        child = item.session_id
-        decided = remote.decided_model(self.env.desired, item, ctx.params.get("model_id"))
-        desired = item if decided is None else requested_model(item, decided)
-        async with self.env.transaction() as conn:
-            await remote.taken(conn, child, ctx.operation.id, decided)
-        self.specs[child] = _spec(ctx)
-        try:
-            if not self.service.schedule_start(desired):
-                raise OperationFailed("upstream_error", message="The child session is already being handled.")
-            with contextlib.suppress(Exception):
-                await asyncio.shield(self.service.tasks[child])
-        finally:
-            await self.forget_started(child)
-        op = ctx.operation
-        self.line(f"started_here child_session_id={child} parent_session_id={ctx.session.id} operation_id={op.id}")
-        self.wake()
         return {"session_id": child}
 
     async def _known(self, ctx: OperationContext, known: LocalSession) -> dict[str, Any]:
@@ -722,17 +699,18 @@ class Subagents:
         which the guest recognises."""
         if child.id in self.notified or not await self.settled(child):
             return
-        if retries.refused(child):
-            # refused for capacity before it started: the hub's decision, kept with the session (`retries`) - an attempt
-            # pings on its own, no end while the hub has not decided, and without an attempt the end counts
-            async with store_session(reader(self.env.db)) as conn:
-                retried = await retries.current(conn, child.id) != child.id
-            if retried or retries.attempted(child, self.env.desired):
-                self.notified.add(child.id)
-                self.line(f"retried child_session_id={child.id}")
-                return
-            if retries.waits(child, self.env.desired):
-                return
+        # refused for capacity before it started, or withdrawn because its start did not end: the hub's decision, kept
+        # with the session (`retries`) - an attempt pings on its own, no end while the hub has not decided, and without
+        # an attempt the end counts. A child whose attempt is known here never pings, whatever its own end was: the
+        # hub also withdraws a start that already went past its VM, which ends here as a stop.
+        async with store_session(reader(self.env.db)) as conn:
+            retried = await retries.current(conn, child.id) != child.id
+        if retried or retries.attempted(child, self.env.desired):
+            self.notified.add(child.id)
+            self.line(f"retried child_session_id={child.id}")
+            return
+        if retries.waits(child, self.env.desired):
+            return
         self.notified.add(child.id)
         await self._notify(child)
 
@@ -797,8 +775,7 @@ class Subagents:
             if newest != child_id:
                 # the hub's next attempt of a child a device refused for capacity: the answer is the attempt's, under
                 # the ID the parent holds (`retries`, SUBAGENT-RETRY)
-                attempt = await remote.get(conn, newest)
-                found = None if attempt is None else await self.remote.view(caller, attempt)
+                found = await self._newest_view(caller, newest, await remote.get(conn, newest))
                 return None if found is None else {**found, "session_id": child_id}
             row = await records.get(conn, child_id)
             placed = None if row is not None else await remote.get(conn, child_id)
@@ -826,6 +803,12 @@ class Subagents:
                     conn, caller, answer, row.failure_reason, row.failure_detail, single=single
                 )
         return answer
+
+    async def _newest_view(
+        self, caller: LocalSession, newest: str, attempt: remote.RemoteChild | None
+    ) -> dict[str, Any] | None:
+        """`view` of the newest attempt of a chain: on another device (`attempt`), or beside its parent here."""
+        return await (self.view(caller, newest) if attempt is None else self.remote.view(caller, attempt))
 
     async def _former_view(self, row: LocalSession) -> dict[str, Any]:
         """The answer about a child on an older guest (or without instructions): its state, at its end the result."""
@@ -1111,7 +1094,8 @@ class Subagents:
         await self.remote.reconcile(self.env.desired)
 
     def _placed(self, item: Desired, placed: Mapping[str, list[remote.ChildPrompt]], known: set[str]) -> bool:
-        """A child the hub placed here for a parent on another device (ADR-631 section 7): its start or its listed
+        """A child the hub placed here itself, for a parent on another device (ADR-631 section 7) or beside its parent
+        (ADR-2928): its start or its listed
         instructions (`remote.Remote.place`); True while it is not started yet, so no other step of the reconcile
         takes it for an orphan."""
         if item.session_id not in placed or item.state in remote.ENDING:

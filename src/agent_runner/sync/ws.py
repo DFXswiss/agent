@@ -192,7 +192,6 @@ FEATURES = (
     "capacity.move",
     "review.once",
     "subagent.retry",
-    "subagent.placed_here",
     "model.admin_private",
     "model.program_records",
     "ready.hub",
@@ -201,6 +200,9 @@ FEATURES = (
     "wait.self_pull",
     "mac.refusal",
     "loki.pending",
+    "start.confirmed",
+    "subagent.beside",
+    "log.capacity",
 )
 """What this runner understands: `log.admit` - membership logs with `admit` entries and platform logs with
 `user_certify`/`user_decertify` (the copied verifier of `agent_runner.crypto.log`); `github.ways` - it announces the
@@ -256,10 +258,7 @@ registration of every type that can write a review comment (ADR-1145), so the hu
 the facts only from such a device and lets the comments of an older runner pass (ADR-1145 as amended 2026-12-15);
 `subagent.retry` - it follows the hub's next attempt of a subagent a device refused for lack of capacity
 (`subagents.retries`, the owner's order of 2026-12-15), so the hub retries such a child, places the attempt here and
-lists `retry_of` only for such a device; `subagent.placed_here` - it starts a first child of a parent here that the
-hub placed on this device after the registration answered `child_elsewhere`, from the request it holds
-(`subagents.remote.taken_here`, ML-17 part (a)), so the hub places such a waiting child here only for such a device;
-`model.admin_private` - it admits an order of a session of an admin's private
+lists `retry_of` only for such a device; `model.admin_private` - it admits an order of a session of an admin's private
 organization on a subscription released for an organization its owner is an active admin of, by its own verified logs,
 while the device state names `subscriptions.admin_private` (`model.hosted.admin_orgs`, ADR-1907), so the hub places
 such a session on such a subscription only on this device and an older runner never refuses (and bars) it;
@@ -286,7 +285,14 @@ session then reads the sentence of that refusal (`operations.failures.MAC_REFUSA
 `runtime` items needs no token: each item metered towards a hub of `billing.api >= 4` says so itself (`names_booking`,
 `billing.meter`, contracts/changes/MAC-BOOKING-RUNTIME.md);
 `loki.pending` - it takes the answer `pending` of a log query and asks again (`loki.executors`, ADR-1191,
-contracts/changes/LOKI-PENDING.md), so the hub runs the query of only such a device after its request."""
+contracts/changes/LOKI-PENDING.md), so the hub runs the query of only such a device after its request;
+`start.confirmed` - it creates the guest session of a start only after the hub took the session's `vm_ready`
+(`sync.confirm`, ADR-2928), so the hub places a session that got no VM in a short time on another device only when the
+first one announced it: the start it withdrew never runs there; `subagent.beside` - it starts a child the hub placed on
+its parent's own device after the registration (`subagents.remote.BESIDE`, ADR-2928), so the hub gives a waiting child
+back to its parent's device only when it announced it;
+`log.capacity` - it verifies a `device_certify` whose capacity has the three counters alone
+(contracts/changes/VM-SLOTS.md), so the hub appends such an entry only once every active device announced it."""
 DEVICE_FLOW = "github.device_flow"
 OAUTH_APP = "github.oauth_app"
 OPERATOR_GITHUB = "github.operator"
@@ -526,8 +532,6 @@ MAX_FRAME_BYTES = 64 * 1024
 EMPTY_CAPACITY = {
     "vm_memory_budget_mib": 0,
     "vm_memory_used_mib": 0,
-    "vm_slots_total": 0,
-    "vm_slots_free": 0,
     "pool_ready": 0,
 }
 

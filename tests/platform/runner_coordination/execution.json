@@ -411,6 +411,7 @@
     "agent_runner.github.release_review": "credential",
     "agent_runner.github.repos": "execution:session",
     "agent_runner.github.review_once": "execution:session",
+    "agent_runner.github.rights": "execution:session",
     "agent_runner.github.text_gate": "execution:session",
     "agent_runner.github.vendor_names": "execution:session",
     "agent_runner.skills.fetch": "execution:session"
