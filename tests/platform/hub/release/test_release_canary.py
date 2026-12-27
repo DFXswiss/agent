@@ -270,7 +270,7 @@ BOTH = pytest.mark.parametrize(
     ids=["own-subscription", "organizations-subscription", "own-api-key"],
 )
 def test_the_page_judges_the_program_and_the_access_the_canary_runs_on(
-    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, program: str, family: str, kind: str, source: str
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, *, program: str, family: str, kind: str, source: str
 ) -> None:
     """The workgroup's default decides what the canary runs, so it decides whether an access is there: neither the
     person's setting for DFX access with credit nor a record of the other program is one."""

@@ -56,17 +56,21 @@ def scene(world: World) -> Iterator[Desk]:
     desk = Desk(org_device_scene(world))
     desk.online(desk.scene.device)
     desk.online(desk.scene.other_device)
-    writer = desk.scene.writer.id
+    as_private(desk)
+    settings.bind(desk.hub.config)
+    yield desk
+    settings.unbind()
+
+
+def as_private(desk: Desk) -> None:
+    """The scene's organization becomes the writer's private one: private, the writer its only active user member."""
     desk.execute("UPDATE hub.org SET private = true WHERE id = %s", desk.org)
     desk.execute(
         "UPDATE hub.org_member SET removed_seq = joined_seq + 1 WHERE org_id = %s AND kind = 'user'"
         " AND principal_id <> %s AND removed_seq IS NULL",
         desk.org,
-        writer,
+        desk.scene.writer.id,
     )
-    settings.bind(desk.hub.config)
-    yield desk
-    settings.unbind()
 
 
 def admin_org(desk: Desk, acting: str | None = None) -> str:
