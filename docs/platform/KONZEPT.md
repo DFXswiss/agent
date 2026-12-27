@@ -959,6 +959,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Diagramme („Netto frei im Verlauf“ und „Tokenverbrauch pro Stunde“) offen oben auf der Seite, darunter nur die (bis
   zu drei) Abos, die eine Anmeldung oder Prüfung brauchen; die Liste der Abos ist hinter einer Zeile „Abos anzeigen
   (n)“ zugeklappt, die volle Liste `/subscriptions/all` bleibt ([ADR-796](adr/796-calm-pages.md) §8, Ausnahmen von C6 und C2 für diese Seite: die beiden Diagramme stehen untereinander in voller Breite, die Seite darf höher sein).
+  **Amended 2026-12-26:** `/subscriptions` shows no list.
+  The page shows the figures, the totals per category and provider, how many subscriptions wait for the reader, and the two charts; every subscription stands in the one list `/subscriptions/all`, and those of an organization that wait for its admin in the list `/subscriptions/orgs` ([ADR-796](adr/796-calm-pages.md) §13).
   **Ausnahme von [E-61](#e-61)** (2026-12-14): Solange der Schalter `start_net_free` an ist, stehen die Kennzahl „Netto frei (DFX Workspace)“ und das Diagramm „Netto frei im Verlauf“ auch auf der Startseite; alles andere der Abos bleibt auf „Meine Abos“ ([ADR-1189](adr/1189-start-page-net-free.md)).
   The chart "Token use per hour" stands there as well, directly below (ADR-1189 §11).
 
@@ -2371,6 +2373,10 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Von selbst merged der Hub nur noch den Pull Request, den ein Task eines Admins der Organisation erstellt hat, und nur den nimmt er von selbst aus dem Draft; die Rolle liest er im Moment des Entscheids aus der geprüften Mitgliedschaft.
   Jeder andere wartet mit dem Grund `not_admin` auf eine Person, auch mit „an“, mit der Arbeitsweise `auto_merge` oder in einer Klasse; ein Merge-Auftrag eines Admins und der Merge durch eine Person bleiben.
   Eine Session, die noch arbeitet, oder eine Eingabe, die noch nicht zugestellt ist, hält den Pull Request eines Admins nicht mehr auf; insoweit ist der Nachtrag vom 2026-12-24 überholt ([ADR-695](adr/695-auto-merge-per-task-and-pull-request.md), Zusatz vom 2026-12-26).
+- **Supplement of 2026-12-27:** An agent has the hub merge the finished release pull request `develop` -> `staging`, under a release grant of the person it acts for.
+  The sentences above that leave every release to a person no longer hold for that merge.
+  Only a person merges into a production branch: `staging` -> `main`, or the default branch of a repository without `develop`.
+  The hub still merges no release by itself; the way to do it is in [docs/a38.md](../a38.md#ready-and-who-merges).
 - **Wortlaut:** „ich will das konzept ändern, in agent soll mann bei einem task bzw bei einem pr definieren können dass
   er automatisch gemerged wird wenn bestimmte bedingungen erfüllt sind. menschen überwachen dann nur noch die releases
   und mergen nur noch releases nach main manuell.“
@@ -3057,6 +3063,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Entscheide des Auftraggebers (Anrede, Begriffe, Grenzwerte und weitere) nennt ADR-796.
   **Geändert 2026-12-11** für „Meine Abos“ (`/subscriptions`): die zwei Diagramme stehen offen oben, die Liste ist
   zugeklappt, die Diagramme stehen untereinander in voller Breite – Ausnahmen von C6 und C2 für diese Seite ([ADR-796](adr/796-calm-pages.md) §8, [E-30](#e-30)).
+  **Amended 2026-12-26** for `/subscriptions`: the list of the subscriptions is a page of its own, `/subscriptions/all` ([ADR-796](adr/796-calm-pages.md) §13).
   **Geändert 2026-12-19** für die Übersicht der offenen Pull Requests (`/o/:org/open-pulls`, mit #1828 `/o/:org/pulls`): das Liniendiagramm „Offene Pull Requests im Verlauf“ steht offen ganz oben, über der Zusammenfassung – Ausnahmen von C6 und C14 für diese Seite ([ADR-796](adr/796-calm-pages.md) §10, [ADR-1516](adr/1516-open-pull-request-overview-from-an-organization-setting.md) §8).
   Wortlaut des Auftrags: „line chart at the very top of the unified Pull Requests page /o/:org/pulls“.
   **Geändert 2026-12-26** für alle Seiten: ein Text, der erklärt, wie eine Seite, eine Zahl, ein Filter oder ein Bedienelement funktioniert, steht hinter einem i-Symbol daneben (Kriterium C15, [ADR-796, Nachtrag vom 2026-12-26](adr/796-calm-pages.md#amendment-2026-12-26-explanations-stand-behind-the-i-symbol)).
@@ -4256,6 +4263,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      Mission, instructions and state are stored once per user on the platform, sealed; only one orchestrator runs the passes at a time, and none touches what another session of the user leads.
      The person's own steps stay the person's: passkeys, the account's security, personal approvals, merges into production branches and releases.
      This replaces, for the hosted orchestrator, the limit to capturing tasks, managing sessions and looking things up.
+     Supplement of 2026-12-27: of the releases only the merge into a production branch stays the person's own step; either orchestrator may have the hub merge the release pull request `develop` -> `staging` under a release grant of the person ([E-60](#e-60), supplement of the same day).
 - **Wortlaut:** „Owner decision: full parity on agent.dfx.swiss between a user's locally connected agents (including Codex) and their hosted platform orchestrator.“
   Dazu der normative Text oben und die Grenzen „Scope platform actions only, not unrelated local computer functions“ und „Mark conflicting historical restrictions (including ADR-1528, merge rules if applicable) as implementation gaps against the target, not permanent exceptions or authorization to bypass controls.“
   (Auftrag vom 2026-12-19, über den Agenten erteilt.)

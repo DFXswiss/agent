@@ -977,11 +977,10 @@ refused address-independently; private ranges are in the table.
   - When a step before the forced end fails or the store does not answer within 2 seconds, the forced end follows all the same, under the VM's lock, so it never meets a VM that was started again.
     While the store has not named every live VM and pool entry, those Lima lists are ended, each after at most 5 seconds for its page cache, and a slot Lima cannot list is asked again every 5 seconds.
     When the store names them within 30 more seconds, they are ended as if it had answered in time.
-    A VM the guard deletes is ended by force before its deletion begins, since that may wait for the store.
+    A VM the guard deletes is ended by force before its deletion begins, since that may wait for the store, and is not asked for its jobs then.
     An end Lima refuses is tried again every 5 seconds beside the deletion, and the round waits at most 30 seconds for the end and the deletion, which go on after it.
     A VM that came up since the store read its row as starting is no new VM: a session may have written to it, so it keeps its disk.
     A new VM that becomes ready only after the guard began is refused and deleted, since no session had it yet.
-    The VM is not asked for its jobs then.
     A new VM whose start the boundary refuses, or the guard ends, is answered `workvm_unavailable` with that reason, also when the boundary holds again by then.
     A pool entry whose deletion Lima refuses is stopped by force, and the sweep deletes it.
     The clone base a deleted pool entry leaves goes with the sweep as well, so the round does not wait for the store.
@@ -998,7 +997,8 @@ refused address-independently; private ranges are in the table.
   - Limit: when the process of the daemon ends before these calls do (its time limit at the stop, a crash), a VM may run on until the first round of the next daemon.
 - A stopped VM does not start while the boundary does not hold: the call or request is refused with the reason and the sentence that the VM is kept with its files.
   It starts again with its disk on the next call once the boundary holds (§7).
-  The time a stopped VM is kept (`decisions.idle.workvm_keep_stopped_s`) does not run meanwhile, since no session can fetch its files, and it is not deleted for its age then.
+  The time a stopped VM is kept (`decisions.idle.workvm_keep_stopped_s`) does not run meanwhile, since no session can fetch its files, and it is not deleted then, neither for its age nor for its disk.
+  A stopped VM goes for its age or for its disk only while it is still stopped since the stop that was looked at: one a call started again, one a call waits for, or one whose keep time the guard renewed meanwhile, stays with its files.
 - HOT-57: the runner's check includes the watcher: without a fresh `ok` state no new work VM starts (`watcher_down`)
   even when the anchor loaded once still looks right.
   Running work VMs are ended at once on every other problem;
@@ -1392,6 +1392,12 @@ machine-id at first boot (cloud-init new instance-id).
   It has no stopped state: its disk is on the target and goes with the placement, so what stops a VM of this device (idle, a paused session, no credit) deletes a placed one, and what was installed in it is gone.
   The idle end looks at the last use again under the VM's lock, so a call that ended just before keeps the VM; the end for missing credit and the end of an idle or orphaned browser VM do not wait while this device's volume is away.
   Every end of the VM ends its placement at the hub (`POST /v1/device/work-placements/cancel`); while the hub does not take that, the row stays `deleting` and the daemon task `workvm_placed` tells it again.
+  A start given up before its VM had a row keeps that end in `runner.workvm_placement_end` until the hub took it, also over a restart of the runner.
+  A start given up when its VM runs already ends a VM that only this start knew (a test run's or a browser's), also one cancelled or withdrawn after the hub said that the VM runs and before its caller has it.
+  When the runner's store fails at the end of a test run's or a browser's VM, also after its run, the next round of the daemon task `workvm_placed` ends it.
+  A session's or task's VM stays then only after an explicit request (`workvm.request`), for the next call or the idle end.
+  An implicit start (the first call of a tool, such as `workvm_exec`) that is given up ends its VM, and a VM whose task volume does not open is deleted in every scope.
+  Once a minute a device that announced `work.placed` also reports every placement it holds, one call per device, and the hub ends a running one that two reports in a row do not name (`source_forgot`, 03-api.md §6.1): a runner that crashed before it recorded the VM, or lost its store, leaves no VM behind on another device.
   That task also asks the hub every 60 s how each placement stands, takes up the placed VMs again after a restart of the runner, and ends a VM whose placement ended with the reason `failed`, its running jobs `lost`.
   No long-lived process reaches a placed VM yet: the live picture of a browser and an SSH agent connection answer `workvm_unavailable` there.
 - **Not written any more** ([ADR-3022](../adr/3022-what-the-hub-stops-keeping.md)): a work VM is not logged.
@@ -1692,10 +1698,14 @@ test run, never in the work VM ([E-90](../KONZEPT.md#e-90), ADR-1594, §12.1a).
   An operation the restart interrupted keeps its turn until it is over: a heavy run requested meanwhile for the same task and repository is refused `limit_exceeded`, also while the interrupted one has no run (retryable then, so an identical run still joins it).
   The result of a run that ended answers its operation however often the end of the operation could not be stored; the command never runs a second time for it.
   A kept record the new process cannot read ends the run like a lost one.
+  The workspace is kept with its SHA-256 and with the result files of earlier runs in it; one that is gone or no longer matches (`runner.testrun snapshot_mismatch`) is exported anew, and when that is not the requested state the tail of the result begins with a sentence that says so (`runner.testrun snapshot_anew`).
+  The end of the output is kept every 30 seconds while the job runs, beside the polls, and when the runner stops, so a lost run whose VM cannot be asked any more ends with its last lines.
+  A placed run (§12.2a) goes on as well: its record holds the ticket, and the next process follows the attempt with it.
+  Its kept workspace is checked against that record as well: when it no longer matches, an attempt whose workspace still has to be sent fails retryable and the next one exports it anew, while a run that already has it goes on.
   While the volume of the slot homes is away (§6.1, HOT-25) `TestRuns.reconcile` judges nothing (`runner.testrun reconcile_held cause=volume_not_in_place`): the runs stay `running` and the daemon task asks again every round.
   The tail stays (ADR-087 §5): the daemon task `workvm` first takes the live VMs, then reconciles the runs, and only after that reconciliation ran the work VM reconciliation deletes the VMs it took (a VM obtained meanwhile stays).
   For a run that is not taken up again (its operation ended meanwhile) and whose VM is still `running`, the newest job of the VM with the run's command is killed (`KILL`), its tail and log reference are taken as in a run's `finally`, the result carries `log`, `tail` and `summary` and the final event `log` and `summary`, and only then the VM is deleted (`restart`).
-  A VM that is gone or not running and a job that is not found leave the run without tail and log, as before.
+  When the VM is gone or not running, or the job is not found, the run ends with the end of the output kept last and its log reference, and without tail and log only when none was kept.
   Log line `runner.testrun ended run_id= state=error reason=restart`.
 - A run of a session on a device that failed (ADR-087 §3.3) is ended by the hub: the operation `test.run` ends
   `failed` with the error code `device_failed`.

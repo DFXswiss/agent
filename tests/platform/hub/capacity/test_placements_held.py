@@ -1,0 +1,197 @@
+"""The source of placed work VMs lists every placement it holds (ML-18, `agent_hub.workplace.store.held`, the body
+`{held}` of `POST /v1/device/work-placements/cancel`): a running placement two lists in a row do not name ends, so a
+source that lost its record leaves no VM behind. One missing list, a source that is offline and a runner that sends no
+list end nothing.
+
+The scene of `test_work_start_placed.py`: the work VMs are placed and started through the real routes.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+from uuid import UUID
+
+import pytest
+
+from agent_hub.workplace import routes
+from agent_hub.workplace.store import FORGOTTEN_AFTER, SOURCE_FORGOT
+from tests.platform.hub.capacity.test_moves import Moves
+from tests.platform.hub.capacity.test_work_start_placed import (
+    CANCEL,
+    STATE,
+    placements,
+    poll,
+    report,
+    scene,
+    switched_off,
+    switches,
+)
+from tests.platform.hub.capacity.test_work_start_placed_switched_off import _placed, _running
+from tests.platform.hub.orgs.support import Actor
+
+__all__ = ["scene", "switches"]
+
+INTERVAL_S = 60
+"""The source's interval (`agent_runner.workvm.tasks.INTERVAL`)."""
+
+
+def held(scene: Moves, *named: str, device: Actor | None = None) -> list[str]:
+    """The placements the source's list ended."""
+    response = scene.fleet.client(device or scene.short).post(CANCEL, json={"held": list(named)})
+    assert response.status_code == 200, response.text
+    answer = response.json()
+    assert list(answer) == ["ended"]
+    ended: list[str] = answer["ended"]
+    return ended
+
+
+def later(scene: Moves, seconds: float = INTERVAL_S) -> None:
+    scene.desk.hub.clock.advance(seconds)
+
+
+def marked(scene: Moves, session: str) -> bool:
+    found = scene.desk.rows("SELECT missing_since IS NOT NULL FROM hub.work_placement WHERE session_id = %s", session)
+    return bool(found[0][0])
+
+
+def kept_marks(scene: Moves, placement: str) -> list[bool]:
+    """The old values of `missing_since` in the history, in order: whether each was a time (rule E-66)."""
+    kept = (
+        "SELECT old_values ->> 'missing_since' IS NOT NULL FROM hub.row_history WHERE table_name = 'work_placement'"
+        " AND row_key ->> 'id' = %s AND old_values ? 'missing_since' ORDER BY changed_at, id"
+    )
+    return [bool(row[0]) for row in scene.desk.rows(kept, placement)]
+
+
+def test_a_running_placement_its_source_forgot_ends_with_the_second_list(
+    scene: Moves, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The source crashed before it recorded the VM: its session goes on, its target reports the VM alive, and without
+    the list both would last until the session ends. The target learns the end as every other one: the hint, its orders
+    and the answer to its next report. The placement the source names stays."""
+    hinted: list[tuple[UUID, str]] = []
+    monkeypatch.setattr(routes, "hint", lambda device, kind: hinted.append((device, kind)))
+    forgotten_session, forgotten = _running(scene)
+    kept_session, kept = _running(scene)
+    hinted.clear()
+    assert held(scene, kept) == []
+    assert placements(scene, forgotten_session) == [(scene.room.id, "running", None)]
+    assert (marked(scene, forgotten_session), marked(scene, kept_session)) == (True, False)
+    later(scene)
+    assert report(scene, scene.room, forgotten, "alive").json() == {"state": "running"}  # the lease alone keeps it
+    hinted.clear()
+    assert held(scene, kept) == [forgotten]
+    assert hinted == [(UUID(scene.room.id), "reconcile")]
+    assert placements(scene, forgotten_session) == [(scene.room.id, "cancelled", SOURCE_FORGOT)]
+    assert placements(scene, kept_session) == [(scene.room.id, "running", None)]
+    listed = scene.fleet.client(scene.room).get(STATE).json()["work_placements"]
+    assert [item["placement_id"] for item in listed] == [kept]
+    assert report(scene, scene.room, forgotten, "alive").json() == {"state": "cancelled"}
+    answer = poll(scene, forgotten_session)
+    assert (answer["placement_state"], answer["reason"]) == ("cancelled", SOURCE_FORGOT)
+    later(scene)
+    assert held(scene, kept) == []  # ended once
+    history = (
+        "SELECT count(*) FROM hub.row_history WHERE table_name = 'work_placement' AND row_key ->> 'id' = %s"
+        " AND old_values ->> 'state' = 'running'"
+    )
+    assert scene.desk.rows(history, forgotten) == [(1,)]  # the end alone
+    assert kept_marks(scene, forgotten) == [False]  # the mark, which stays on the ended row
+
+
+def test_a_source_without_any_record_names_none(scene: Moves) -> None:
+    """A device that lost its whole store sends an empty list."""
+    session, placement = _running(scene)
+    assert held(scene) == []
+    later(scene)
+    assert held(scene) == [placement]
+    assert placements(scene, session) == [(scene.room.id, "cancelled", SOURCE_FORGOT)]
+
+
+def test_a_placement_named_again_begins_anew(scene: Moves) -> None:
+    session, placement = _running(scene)
+    assert held(scene) == []
+    later(scene)
+    assert held(scene, placement) == []
+    assert not marked(scene, session)
+    assert kept_marks(scene, placement) == [False, True]  # the cleared time is kept
+    later(scene)
+    assert held(scene) == []  # the first of a new row
+    assert placements(scene, session) == [(scene.room.id, "running", None)]
+
+
+def test_the_same_list_repeated_counts_once(scene: Moves) -> None:
+    """A repetition of one report, also shortly before `FORGOTTEN_AFTER`, is no second one."""
+    session, placement = _running(scene)
+    assert held(scene) == []
+    assert held(scene) == []
+    later(scene, FORGOTTEN_AFTER.total_seconds() - 1)
+    assert held(scene) == []
+    assert placements(scene, session) == [(scene.room.id, "running", None)]
+    later(scene, 1)
+    assert held(scene) == [placement]
+
+
+def test_a_source_that_sends_no_list_loses_nothing(scene: Moves) -> None:
+    """An older runner, and one that went offline after a list without the placement: the target's reports alone keep
+    the VM, however long no further list comes."""
+    session, placement = _running(scene)
+    assert held(scene) == []
+    scene.desk.offline(scene.short)
+    for _ in range(10):
+        later(scene)
+        assert report(scene, scene.room, placement, "alive").json() == {"state": "running"}
+    assert placements(scene, session) == [(scene.room.id, "running", None)]
+
+
+def test_a_list_ends_only_the_callers_own_running_placements(scene: Moves) -> None:
+    """The target's own list names no placement of the source: nothing happens to it, and naming another device's
+    placement does not keep that one. A placement that has not started is left to its ticket's time."""
+    running_session, running = _running(scene)
+    placed_session, _placement = _placed(scene)
+    for _ in range(3):
+        assert held(scene, device=scene.room) == []
+        later(scene, 50)
+    assert not marked(scene, running_session)
+    assert held(scene) == []
+    later(scene)
+    assert held(scene, running, device=scene.room) == []
+    assert held(scene) == [running]
+    assert [row[1] for row in placements(scene, placed_session)] == ["placed"]
+
+
+def test_a_placement_whose_ticket_is_held_waits_for_the_next_list(scene: Moves) -> None:
+    """Another request holds the ticket's row: the list neither waits for it nor ends the placement behind it."""
+    session, placement = _running(scene)
+    assert held(scene) == []
+    later(scene)
+    with scene.desk.hub.pool.connection() as other, other.transaction():
+        other.execute("SELECT 1 FROM hub.work_start WHERE session_id = %s FOR UPDATE", (session,))
+        assert held(scene) == []
+    assert placements(scene, session) == [(scene.room.id, "running", None)]
+    assert held(scene) == [placement]
+
+
+def test_the_list_is_served_while_the_switch_is_off(scene: Moves) -> None:
+    """As the other body: a placement made while the switch was on is settled after it went off."""
+    _session, placement = _running(scene)
+    with switched_off(scene):
+        assert held(scene) == []
+        later(scene)
+        assert held(scene) == [placement]
+
+
+@pytest.mark.parametrize("change", ["too-many", "no-uuid", "both-forms", "neither-form"])
+def test_a_list_in_another_form_ends_nothing(scene: Moves, change: str) -> None:
+    session, placement = _running(scene)
+    assert held(scene) == []
+    later(scene)
+    bodies: dict[str, Any] = {
+        "too-many": {"held": [placement] * (routes.HELD_MAX + 1)},
+        "no-uuid": {"held": ["placement"]},
+        "both-forms": {"held": [], "placement_id": placement, "reason": "released"},
+        "neither-form": {},
+    }
+    refused = scene.fleet.client(scene.short).post(CANCEL, json=bodies[change], extensions={"contract": False})
+    assert (refused.status_code, refused.json()["error"]) == (400, "request_invalid")
+    assert placements(scene, session) == [(scene.room.id, "running", None)]

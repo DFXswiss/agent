@@ -1440,8 +1440,8 @@ packages that add them.
 - Code: `merge_release_base`
   - Where: operation (`github.merge`; hub, check H3c)
   - Class: `rights`
-  - Why it is needed: the pull request is a release - its base is `staging` or `main`, or its head is the branch `develop`, `staging` or `main` of the same repository - or its base or head could not be read, and a person merges releases (ADR-695 addendum of 2026-12-14); a registration that names no facts `merge_release` is refused with `runner_outdated` instead
-  - Handling: the step the platform starts (E-05): nothing is merged; a person merges the release at GitHub
+  - Why it is needed: the pull request is a release - its base is `staging` or `main`, or its head is the branch `develop`, `staging` or `main` of the same repository - or its base or head could not be read, and a session merges no release (ADR-695 addendum of 2026-12-14); a registration that names no facts `merge_release` is refused with `runner_outdated` instead
+  - Handling: the step the platform starts (E-05): nothing is merged; a locally connected agent or the hosted orchestrator merges a release into `staging` under a release grant of its person, and only a person one into `main`
   - Started by: person
 - Code: `merge_pending`
   - Where: operation (GitHub)

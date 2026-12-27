@@ -15,6 +15,7 @@ Amended on 2026-12-25 on the owner's order to manage them completely (section "B
 Amended on 2026-12-26 (section "Built: a limit per program" point 7): the organization's list makes no signature check in its request; a record whose check is not made yet is named as such, and the hub makes the check right after the answer.
 Amended on 2026-12-26 (section "Amendment of 2026-12-26: a reviewer waits for a device of its program"): devices that are closed for new sessions, offline or full are no reason to fall back; `no_device` means that no other device of the workgroup could ever start the reviewer.
 Amended on 2026-12-27 (section "Built: a limit per program" point 5): a rotation in one request takes at most 1 MiB of ciphertext; more comes in parts, like more than 222 records.
+Amended on 2026-12-27 (section "Built: every list names the provider"): every list of subscriptions names the provider of each entry in the one field `provider`, and the agent tool and the web show it.
 Amended on 2026-12-27 by the owner's decision that no subscription is a primary one (section "Amendment of 2026-12-27: every subscription is an equal record"): every record of the second program is measured by its ID, at once after its login.
 Amends [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md) decision 3 (the model of Review 2) and, for one narrow case, [ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) section 6 (the pin of a task's sessions);
 its amendment of 2026-12-21 also amends ADR-1027's amendment of 2026-12-14 point 2, the amendment of 2026-12-14 of [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) and section 1 of [ADR-1892](1892-subscriptions-owned-by-an-organization.md);
@@ -767,6 +768,7 @@ Build it complete in one go: add, move, move back, list, delete for both program
 7. **The waiting logins.**
    `owner_requests` of `GET /v1/orgs/{org}/subscriptions`, the tile "Needs a decision" and the count of `GET /v1/health/subscriptions` name the waiting records of both programs by one rule, those of the second one while `multi_agent` is on.
    So "Waiting for your login or check" on "My subscriptions" lists them with their login.
+   Amended 2026-12-26: that list is the page `/subscriptions/orgs` of its own, which "My subscriptions" links ([ADR-796](796-calm-pages.md) section 13).
 8. **The place to end a login.**
    `DELETE /v1/subscriptions/{id}` answers the kind of the removed record, so `subscriptions remove` names the page of the right provider, also while `multi_agent` is off.
    When neither the hub nor the list names the kind, the command names no page.
@@ -821,6 +823,23 @@ The session that runs this task took these decisions under the owner's order; th
 - **The sentence "one record per organization, not a list" is superseded** by the order itself.
 - **The web offers for both programs what it offers for the first one.**
   Managing an organization's subscriptions fully in the web, for both programs, is built since the amendment of 2026-12-25; before, the web offered the waiting ones of the first program with their login and mailbox actions.
+
+### Built: every list names the provider (amendment of 2026-12-27)
+
+A list that holds subscriptions of both programs must say which entry is which; the agent tool listed them together without a word on it, so nobody could tell how many of each an organization holds.
+
+1. **One field, one vocabulary.**
+   Every entry names its provider family in `provider`, the field and the values `GET /v1/me/subscriptions/summary` and `shared` of `GET /v1/me/subscriptions` had already: `claude` for a `claude_subscription` record, `openai` for an `openai_subscription` record.
+   The record's `kind` is not used: a client would need the hub's table from kind to family, and a shared entry names no kind.
+2. **The routes.**
+   New are the own rows of `GET /v1/me/subscriptions`, `GET /v1/me/subscriptions/usage`, both lists of `GET /v1/orgs/{org}/subscriptions` and `GET /v1/device/subscriptions` (`contracts/changes/SUB-PROVIDER.md`).
+   The provider is derived from the kind of the row the hub reads anyway, so no route has a further statement or a lookup per entry.
+   It is named for another owner's subscription too; nothing else of the record is.
+   The usage route names it for the subscriptions of both programs, whose use the hub keeps since the section "Amendment of 2026-12-27: every subscription is an equal record".
+3. **The agent tool.**
+   `subscriptions list` and `subscriptions org` name `provider` per entry and `providers`, the count per provider of exactly the entries listed beside it.
+   The counts of `summary` are those of the page's categories, which hold more than one of these lists; the answer says so in `summary_counts`, and a line names its count per provider when it has several.
+4. **The web** names the provider in the line of every subscription of the full list; the count per provider stands in its line of the overview ([ADR-796](796-calm-pages.md) section 13).
 
 ### Not built
 
