@@ -129,7 +129,6 @@ NO_MATCH = (
     "a tree without a match",
     "either of two without a match",
     "one of 15 pairs of a list or a topic, and low",
-    "one of 24 pairs of two long lists",
 )
 """The filters that leave nothing: a topic no task has, a tree over the attention record, one that joins another field
 to it with `or`, and pairs of which no task has both halves."""
@@ -180,7 +179,8 @@ def _filters(wg: str) -> dict[str, dict[str, Any]]:
         json.dumps({"where": {"or": [others, *({"and": [one, clause]} for one in either_way)]}}, separators=(",", ":"))
         for clause in (low, {**low, "op": "!="})
     )
-    # the tasks with 998 links each to tasks of all workgroups, no two of them to the same one (`VOLUME`)
+    # the tasks with 998 links each to tasks of all workgroups, no two of them to the same one: a pair of them
+    # leaves only the tasks linked to both in the row of the small workgroup (`VOLUME`)
     long = [
         {"field": "task", "op": "in", "list": {"fn": "linkedTasks", "args": [{"number": 1013 + 898 * (50 + n)}]}}
         for n in range(query.MAX_LEAVES - 1)
@@ -279,7 +279,7 @@ def test_every_page_of_the_organization_s_list_answers_within_100_ms(
                 following = first["next_before"]
                 assert (first["total"] == 0) == (name in NO_MATCH), (who, name)  # the filter reaches tasks
                 if following is None:
-                    assert (who, limit) != ("many", "10") or name in NO_MATCH, name
+                    assert (who, limit) != ("many", "10") or first["total"] <= 10, name
                 else:
                     bench.routes[f"{who}: {name}, {limit}, next page"] = call(actor, {**asked, "before": following})
     for name, (params, left) in FEW.items():

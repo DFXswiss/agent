@@ -448,7 +448,7 @@ class Asked:
         reader = task_query.Reader(user, now, self.zone, lambda: readable, lists)
         return task_query.required_of(self.query, reader, read.COUNTED_SOURCES)
 
-    def lists(self, connection: Connection, user: UUID, now: datetime, readable: list[UUID]) -> task_query.Lists:
+    def lists(self, connection: Any, user: UUID, now: datetime, readable: list[UUID]) -> task_query.Lists:
         """The query's lists of tasks, read once for `joined` and `required` (`agent_hub.tasks.query.lists_of`)."""
         reader = task_query.Reader(user, now, self.zone, lambda: readable)
         return task_query.lists_of(connection, self.query, reader)

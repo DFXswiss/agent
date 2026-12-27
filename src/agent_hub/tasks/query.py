@@ -73,10 +73,11 @@ import json
 import re
 import struct
 import threading
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta, tzinfo
+from functools import cached_property, partial
 from typing import Any, cast
 from uuid import UUID
 
@@ -163,12 +164,12 @@ class Lists:
     TASK = "t.id"
 
     def __init__(self, calls: list[_Asked], members: dict[int, bytes]) -> None:
-        self._calls, self._members = calls, members
+        self._calls = calls
+        self._members = [Members(members.get(number, b"")) for number in range(len(calls))]
 
-    def among(self, calls: list[_Asked]) -> Members:
-        """The members of any of the lists of `calls`."""
-        found = dict.fromkeys(self._calls.index(call) for call in calls)
-        return Members(_LENGTH.join(self._members[number] for number in found if number in self._members))
+    def of(self, call: _Asked) -> Members:
+        """The members of the list of a call."""
+        return self._members[self._calls.index(call)]
 
 
 _LENGTH = (16).to_bytes(4, "big")
@@ -183,6 +184,20 @@ class Members:
 
     elements: bytes
 
+    @staticmethod
+    def of(tasks: Iterable[UUID]) -> Members:
+        return Members(_LENGTH.join(task.bytes for task in tasks))
+
+    @property
+    def count(self) -> int:
+        """How many elements, one that stands in it twice counted twice."""
+        return (len(self.elements) + 4) // 20
+
+    @cached_property
+    def ids(self) -> frozenset[bytes]:
+        """The IDs, each in its 16 bytes."""
+        return frozenset(self.elements[start : start + 16] for start in range(0, len(self.elements), 20))
+
 
 class _MembersDumper(Dumper):
     """`Members` as a parameter: the header of an array of one dimension, then the elements."""
@@ -193,8 +208,7 @@ class _MembersDumper(Dumper):
     def dump(self, obj: Members) -> bytes:
         if not obj.elements:
             return struct.pack("!3i", 0, 0, 2950)
-        count = (len(obj.elements) + 4) // 20
-        return struct.pack("!5i", 1, 0, 2950, count, 1) + _LENGTH + obj.elements
+        return struct.pack("!5i", 1, 0, 2950, obj.count, 1) + _LENGTH + obj.elements
 
 
 psycopg.adapters.register_dumper(Members, _MembersDumper)
@@ -919,13 +933,65 @@ def _among(column: str, leaves: list[Leaf], reader: Reader, *, inside: bool) -> 
     """Whether the value of `column` is a member of one of the lists of `leaves` (`inside`) or of none of them; not
     two-valued by itself for a missing value. Where the lists of tasks are read already (`Reader.lists`), their
     members stand in the clause."""
-    if reader.lists is not None and column == Lists.TASK:
-        members = reader.lists.among([_asked(leaf, reader) for leaf in leaves])
-        return f"{column} {'= ANY' if inside else '<> ALL'}(%s::uuid[])", [members]
+    if reader.lists is not None and column == Lists.TASK and len(leaves) == 1:
+        return _member_sql((inside, reader.lists.of(_asked(leaves[0], reader))))
     unique = [_members(leaves[0], reader)] if len(leaves) == 1 else _selects(leaves, reader)
     listed = unique[0][0] if len(leaves) == 1 else " UNION ALL ".join(f"({sql})" for sql, _params in unique)
     values = [value for _sql_text, params in unique for value in params]
     return f"{column} {'IN' if inside else 'NOT IN'} ({listed})", values
+
+
+_Membership = tuple[bool, Members]
+"""A condition over the task's ID alone: it is one of the members (True) or none of them (False)."""
+
+
+def _member_sql(membership: _Membership) -> tuple[str, list[Any]]:
+    inside, members = membership
+    return f"{Lists.TASK} {'= ANY' if inside else '<> ALL'}(%s::uuid[])", [members]
+
+
+def _membership(node: Leaf | Group | Not, reader: Reader) -> _Membership | None:
+    """What `node` asks of the task's ID when it holds nothing but lists read already (`Reader.lists`), as one
+    membership; None for every other node. The hub decides `x IN (A) AND x IN (B)` by the members both have, so the
+    database gets those instead of both lists (ADR-1191: twenty-four pairs of two lists of 1,000 tasks each took up to
+    139 ms, most of it to send and hash 96,000 IDs)."""
+    if isinstance(node, Leaf):
+        if reader.lists is None or node.call is None or node.field.sql != Lists.TASK:
+            return None
+        return node.op == IN, reader.lists.of(_asked(node, reader))
+    if isinstance(node, Not):
+        found = _membership(node.child, reader)
+        return None if found is None else (not found[0], found[1])
+    parts: list[_Membership] = []
+    for child in node.children:
+        part = _membership(child, reader)
+        if part is None:
+            return None
+        parts.append(part)
+    return _together(node.op, parts)
+
+
+def _together(op: str, parts: list[_Membership]) -> _Membership:
+    """The memberships of `parts`, joined by `op`, as one. Under `or`: in A or in B is in their union, in none of A or
+    in none of B is in none of the members both have, and in A or in none of B is in none of B without A. `and` is the
+    `or` of the opposites, negated. Lists that are only put together keep their bytes, no ID of them is read."""
+    if op == "and":
+        inside, members = _together("or", [(not one, listed) for one, listed in parts])
+        return not inside, members
+    listed_in = [members for inside, members in parts if inside]
+    listed_out = [members for inside, members in parts if not inside]
+    if not listed_out:
+        return True, union(listed_in)
+    if not listed_in and len(listed_out) == 1:
+        return False, listed_out[0]
+    left = frozenset.intersection(*(members.ids for members in listed_out))
+    return False, Members(_LENGTH.join(sorted(left.difference(*(members.ids for members in listed_in)))))
+
+
+def union(lists: list[Members]) -> Members:
+    """The members of any of `lists`; one of several lists may stand in it more than once."""
+    found = [elements for elements in dict.fromkeys(members.elements for members in lists) if elements]
+    return Members(_LENGTH.join(found))
 
 
 def _merged_lists(node: Group, reader: Reader) -> tuple[list[tuple[str, list[Any]]], list[Leaf | Group | Not]]:
@@ -934,16 +1000,24 @@ def _merged_lists(node: Group, reader: Reader) -> tuple[list[tuple[str, list[Any
     `x NOT IN (A UNION ALL B)` (no member is NULL, `_members`). Each merged test is one hashed sub-select of the
     statement instead of one per clause (ADR-1191: fifty `linkedTasks` of distinct tasks over 40,000 tasks took up
     to 193 ms as fifty tests); the calls of a function with a batch are one select of the union (`_selects`). The
-    other children as they are."""
+    other children as they are. The lists of tasks read already (`Reader.lists`) are one membership, whatever joins
+    them (`_membership`)."""
     wanted = IN if node.op == "or" else NOT_IN
     merged: dict[str, list[Leaf]] = {}
     rest: list[Leaf | Group | Not] = []
+    known: list[_Membership] = []
     for child in node.children:
-        if isinstance(child, Leaf) and child.call is not None and child.op == wanted:
+        membership = _membership(child, reader)
+        if membership is not None:
+            known.append(membership)
+        elif isinstance(child, Leaf) and child.call is not None and child.op == wanted:
             merged.setdefault(child.field.sql, []).append(child)
         else:
             rest.append(child)
     parts: list[tuple[str, list[Any]]] = []
+    if known:
+        test, values = _member_sql(_together(node.op, known))
+        parts.append((f"COALESCE(({test}), FALSE)", values))
     for column, leaves in merged.items():
         if len(leaves) == 1:
             rest.append(leaves[0])
@@ -968,6 +1042,18 @@ def _lists_of(child: Leaf | Group | Not, op: str) -> list[Leaf]:
     return []
 
 
+def _deciding(child: Leaf | Group | Not, op: str, reader: Reader) -> Members | None:
+    """As `_lists_of`, for the lists of tasks read already: the members the task has to be one of for `child`, an `and`
+    inside an `or` (`op`), to be true; for an `or` inside an `and` those it has to be one of for `child` to be false."""
+    if not isinstance(child, Group) or child.op != ("and" if op == "or" else "or"):
+        return None
+    known = [found for part in child.children if (found := _membership(part, reader)) is not None]
+    if not known:
+        return None
+    inside, members = _together(child.op, known)
+    return members if inside == (op == "or") else None
+
+
 def _guarded_lists(
     op: str, children: list[Leaf | Group | Not], reader: Reader
 ) -> tuple[list[tuple[str, list[Any]]], list[Leaf | Group | Not]]:
@@ -977,25 +1063,35 @@ def _guarded_lists(
     test instead of one per pair (ADR-1191: twenty-four pairs over 40,000 tasks took up to 101 ms). The other children
     as they are."""
     pairs: dict[str, list[tuple[Leaf | Group | Not, list[Leaf]]]] = {}
+    known: list[tuple[Leaf | Group | Not, Members]] = []
     rest: list[Leaf | Group | Not] = []
     for child in children:
-        lists = _lists_of(child, op)
-        if lists:
+        members = _deciding(child, op, reader)
+        lists = _lists_of(child, op) if members is None else []
+        if members is not None:
+            known.append((child, members))
+        elif lists and (reader.lists is None or lists[0].field.sql != Lists.TASK):
             pairs.setdefault(lists[0].field.sql, []).append((child, lists))
         else:
             rest.append(child)
-    parts: list[tuple[str, list[Any]]] = []
+    guards: list[tuple[list[Leaf | Group | Not], Callable[[], tuple[str, list[Any]]]]] = []
+    if known:
+        every_member = [members for _child, members in known]
+        guards.append(([child for child, _members_of in known], lambda: _member_sql((op == "or", union(every_member)))))
     for column, found in pairs.items():
+        leaves = [leaf for _child, lists in found for leaf in lists]
+        guards.append(([child for child, _lists in found], partial(_among, column, leaves, reader, inside=op == "or")))
+    parts: list[tuple[str, list[Any]]] = []
+    for guarded, membership in guards:
         checks: list[tuple[str, list[Any]]] = []
-        for child, _leaves_of in found:
+        for child in guarded:
             check = _sql(child, reader)
             if check not in checks:
                 checks.append(check)
         if len(checks) == 1:
             parts += checks
             continue
-        lists = [leaf for _child, leaves in found for leaf in leaves]
-        test, values = _among(column, lists, reader, inside=op == "or")
+        test, values = membership()
         every = f" {op.upper()} ".join(sql for sql, _params in checks)
         values = [*values, *(value for _sql_text, params in checks for value in params)]
         parts.append((f"(COALESCE(({test}), FALSE) {'AND' if op == 'or' else 'OR'} ({every}))", values))
@@ -1165,6 +1261,8 @@ class Required:
     """What the ways that ask something of the provided sources ask of them, any of these."""
     beside: tuple[str, list[Any]] | None
     """The ways that ask nothing of the provided sources; None without one."""
+    named: Members | None
+    """The tasks `beside` names when it asks for nothing but to be one of them; None else."""
     alone: tuple[str, list[Any]] | None
     """The ways that ask nothing but the provided sources; None without one."""
     rest: tuple[str, list[Any]] | None
@@ -1233,21 +1331,29 @@ def _ways(node: Leaf | Group | Not, provided: frozenset[str]) -> list[_Way]:
     return found
 
 
-def _listed_only(node: Leaf | Group | Not) -> Leaf | Group | Not:
+def _listed_only(node: Leaf | Group | Not, reader: Reader) -> Leaf | Group | Not:
     """What `node`, a tree of `_flat`, asks at least: two or more pairs of a list function and other clauses joined
     with `or` (`_lists_of`) ask that the task is in one of the lists. That is one membership test, where the pairs are
-    a sub-select each, which the database plans once more in every statement that holds them."""
+    a sub-select each, which the database plans once more in every statement that holds them. Of lists read already
+    (`Reader.lists`) every one of a pair is asked for: together they are one membership still (`_membership`)."""
     if not isinstance(node, Group):
         return node
-    children = [_listed_only(child) for child in node.children]
+    children = [_listed_only(child, reader) for child in node.children]
     if node.op == "or":
         lists = [_lists_of(child, node.op) for child in children]
         columns = [found[0].field.sql for found in lists if found]
         children = [
-            Group("or", tuple(found)) if found and columns.count(found[0].field.sql) > 1 else child
+            _lists_asked(child, found, reader) if found and columns.count(found[0].field.sql) > 1 else child
             for child, found in zip(children, lists, strict=True)
         ]
     return _flat(Group(node.op, tuple(children)))
+
+
+def _lists_asked(child: Leaf | Group | Not, lists: list[Leaf], reader: Reader) -> Group:
+    """What `child`, an `and` whose `lists` decide alone (`_lists_of`), asks of the lists a task is in."""
+    if isinstance(child, Group) and _deciding(child, "or", reader) is not None:
+        return Group("and", tuple(part for part in child.children if _membership(part, reader) is not None))
+    return Group("or", tuple(lists))
 
 
 def required_of(query: Query | None, reader: Reader, provided: Mapping[str, str]) -> Required | None:
@@ -1258,20 +1364,26 @@ def required_of(query: Query | None, reader: Reader, provided: Mapping[str, str]
     joined = frozenset(provided)
     ways = _ways(_flat(query.where), joined)
 
-    def any_of(asked: list[tuple[Leaf | Group | Not, ...]], least: bool = False) -> tuple[str, list[Any]] | None:
-        if not asked:
-            return None
+    def node_of(asked: list[tuple[Leaf | Group | Not, ...]], least: bool) -> Leaf | Group | Not:
         found = _flat(Group("or", tuple(Group("and", parts) for parts in asked)))
-        return _hoisted(_listed_only(found) if least else found, reader, joined)
+        return _listed_only(found, reader) if least else found
+
+    def any_of(asked: list[tuple[Leaf | Group | Not, ...]], least: bool = False) -> tuple[str, list[Any]] | None:
+        return _hoisted(node_of(asked, least), reader, joined) if asked else None
 
     records = any_of([records for records, _rest in ways if records])
     if records is None or ((), ()) in ways:  # a way of parts that were all left out asks nothing
         return None
+    others = [rest for records, rest in ways if not records]
+    # with its lists read already the whole of a way costs no sub-select, and leaves out more tasks than its lists alone
+    least = reader.lists is None
+    membership = _membership(node_of(others, True), reader) if others else None
     return Required(
         records,
-        beside=any_of([rest for records, rest in ways if not records], least=True),
+        beside=any_of(others, least=least),
+        named=membership[1] if membership is not None and membership[0] else None,
         alone=any_of([records for records, rest in ways if not rest]),
-        rest=any_of([rest for _records, rest in ways if rest], least=True),
+        rest=any_of([rest for _records, rest in ways if rest], least=least),
     )
 
 

@@ -10,6 +10,7 @@ That the hub selects the same rows as a client is `test_query_vectors.py`.
 from __future__ import annotations
 
 import inspect
+import itertools
 import json
 import logging
 import sys
@@ -1519,7 +1520,8 @@ def test_the_lists_of_a_group_are_one_membership_test(desk: Desk) -> None:
         # one select of the three calls (`QueryFunction.batch`): its part of tasks by ID and its part by handle
         assert clause.count(" UNION ALL ") == 1, clause
         assert clause.count("unnest(") == 2, clause
-        assert len(params) == 7  # the batch's IDs, kinds, workgroups, numbers, kinds, workgroups; the plain value
+        # the batch's IDs, kinds, workgroups, numbers, kinds, workgroups twice (organizations, tasks); the plain value
+        assert len(params) == 8
         (apart,), _params = query.condition(query.parse(json.dumps(_apart(tree))), reader)
         assert apart.count(test) == 3
         assert " UNION ALL " not in apart
@@ -1630,6 +1632,16 @@ def test_the_organization_s_list_reads_every_list_function_once(desk: Desk) -> N
         ({"or": [{"and": [linked(first), doing]}, {"and": [linked(first), todo]}]}, {second}),
         ({"not": {"or": [linked(first), linked(third, "relates")]}}, {first, third, child}),
         ({"or": [linked(child), children]}, set()),
+        (
+            {"or": [none, {"and": [linked(first), linked(second)]}, {"and": [linked(first), linked(first, "blocks")]}]},
+            {second},
+        ),
+        ({"and": [linked(first), linked(third, op="not_in"), todo]}, {second}),
+        ({"and": [{"or": [linked(first, op="not_in"), linked(third, op="not_in")]}, doing]}, {fourth}),
+        (
+            {"and": [{"or": [linked(first, op="not_in"), doing]}, {"or": [linked(third, op="not_in"), todo]}]},
+            {first, third, child},
+        ),
     ):
         listed = _get(desk.scene.writer, f"/v1/orgs/{desk.org}/tasks", query=json.dumps({"where": tree}))
         assert listed.status_code == 200, listed.text
@@ -1656,21 +1668,43 @@ def test_the_organization_s_list_reads_every_list_function_once(desk: Desk) -> N
         plain = query.parse(json.dumps({"where": {"or": [todo, empty]}}))
         assert query.lists_of(cast(Any, Seen(connection)), plain, reader)._calls == []
         assert len(asked) == 1  # no list, no statement
-        # as a parameter the members are a `uuid[]`, also those of an empty list
-        of = {
-            call[2][0].number or str(call[2][0].id): connection.execute(
-                "SELECT %s", [lists.among([call])]
-            ).fetchall()[0][0]
-            for call in lists._calls
-        }
-        union = connection.execute("SELECT %s", [lists.among(lists._calls)]).fetchall()[0][0]
+
+        def members(listed: query.Members) -> list[UUID]:
+            """As a parameter the members are a `uuid[]`, also those of an empty list."""
+            return cast(list[UUID], connection.execute("SELECT %s", [listed]).fetchall()[0][0])
+
+        of = {call[2][0].number or str(call[2][0].id): members(lists.of(call)) for call in lists._calls}
+        union = members(query.union([lists.of(call) for call in lists._calls]))
     assert of == {first: [UUID(second)], number: [UUID(fourth)], child: []}
     assert sorted(union) == sorted([UUID(second), UUID(fourth)])
     clauses, params, _joins = query.joined_condition(parsed, replace(reader, lists=lists), read.COUNTED_SOURCES)
     assert "hub.task_link" not in clauses[0]
     assert "SELECT" not in clauses[0]
-    assert clauses[0].index("t.status") < clauses[0].index("t.id = ANY(%s::uuid[])")
+    column, member = "COALESCE((t.status = ANY(%s::text[])), FALSE)", "COALESCE((t.id = ANY(%s::uuid[])), FALSE)"
+    assert f"({column} AND {member})" in clauses[0]
+    assert f"({member} AND {column})" not in clauses[0]
     assert query.Members(UUID(second).bytes) in params
+
+
+def test_lists_read_already_are_joined_by_their_members() -> None:
+    """`_together` answers what the lists answer one by one, for every `and` and `or` of up to three lists, each inside
+    or outside, among them an empty one and two that overlap."""
+    ids = [UUID(int=number) for number in range(1, 7)]
+    separator = query._LENGTH
+    lists = [query.Members(separator.join(ids[n].bytes for n in held)) for held in ((), (0, 1, 2), (2, 1, 3), (4,))]
+    assert [len(members.ids) for members in lists] == [0, 3, 3, 1]
+    every = [(inside, members) for inside in (True, False) for members in lists]
+
+    def holds(membership: tuple[bool, query.Members], one: UUID) -> bool:
+        return (one.bytes in membership[1].ids) == membership[0]
+
+    for size in (1, 2, 3):
+        for parts in itertools.product(every, repeat=size):
+            for op, decide in (("and", all), ("or", any)):
+                joined = query._together(op, list(parts))
+                assert [holds(joined, one) for one in ids] == [
+                    decide(holds(part, one) for part in parts) for one in ids
+                ]
 
 
 def test_a_later_page_of_the_organization_s_list_follows_the_one_before(

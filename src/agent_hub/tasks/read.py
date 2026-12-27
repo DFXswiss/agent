@@ -373,8 +373,14 @@ def _narrowed(connection: Connection, org: UUID, wgs: list[UUID], required: quer
     `list_org_tasks` then ends early.
 
     With few records in all ways of the query a task is one of theirs, or matches in a way that asks nothing of the
-    record. Else it is one of the records that match by themselves, or meets what the other ways ask of the task."""
+    record. Else it is one of the records that match by themselves, or meets what the other ways ask of the task.
+
+    When those other ways only name tasks (`Required.named`), at most `HELD_MAX`, the condition is one list of tasks:
+    the database looks them up by their IDs, while with an `or` it walked every task (26 ms at 100,000 tasks). For a
+    long list the walk is the faster one."""
     held, others = _held(connection, org, wgs, required.records), required.beside
+    if held is not None and required.named is not None and required.named.count <= HELD_MAX:
+        return ["t.id = ANY(%s::uuid[])"], [query.union([query.Members.of(held), required.named])]
     if held is None:
         others = required.rest
         if required.alone is not None:

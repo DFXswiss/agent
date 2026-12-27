@@ -491,8 +491,12 @@ def test_parallel_writers_and_the_job_never_wait_for_each_other_and_stay_exact(
 def _step(context: Any, until: float) -> int:
     """One step of the backfill; the number of steps a test's bound counts: 0 while another transaction runs on the
     server, also in the database of another test process. A catch-up passes the marks only up to the oldest running
-    transaction, so a step beside one says nothing of the job; such a transaction has until `until` to end."""
+    transaction, so a step beside one says nothing of the job; such a transaction has until `until` to end.
+
+    The job's row comes first, as in every step of the job (`kept.step`): its watermark lies before the backfill.
+    Entered only after the workgroup became `ready`, it lay above a write made in between, which no fold took then."""
     with transaction(context.pool) as connection:
+        kept._job(connection, context.clock())
         assert kept.build_step(connection, context.clock())
     with context.pool.connection() as connection:
         oldest, following = connection.execute(f"SELECT ({kept.XMIN_SQL}), {kept.XMAX_SQL}").fetchone()
