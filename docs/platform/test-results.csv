@@ -379,9 +379,9 @@ runner/workvm: browser,2026-12-26T21:03:29Z,50.772,4,pass,
 
 runner/workvm: manager and remote shell,2026-12-27T09:09:29Z,116.614,2,pass,
 
-"runner/workvm: slots, sizing and start",2026-12-27T11:53:12Z,189.978,4,pass,
+"runner/workvm: slots, sizing and start",2026-12-27T13:04:29Z,219.402,4,pass,
 
-runner/workvm: test runs and results,2026-12-27T11:51:53Z,118.745,4,pass,
+runner/workvm: test runs and results,2026-12-27T13:11:19Z,128.736,4,pass,
 
 tool/agents and models,2026-12-27T05:36:14Z,125.982,4,pass,
 
