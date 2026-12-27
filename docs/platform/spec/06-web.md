@@ -1194,7 +1194,9 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
      shows them.
      The hub makes the figures after the request (SUB-HOURS-ORDER, ADR-2880 point 9): the chart shows its loading state until they are there and asks again with the order of the answer before (`web/src/core/subscriptions/orders.ts`, as the figures of the page), for about a minute at most, then the failure with reload.
      The rest of the page does not wait for it.
+     When a read is still on its way at the next one, the newer one counts: a result or failure of the older one that comes after it changes nothing (`refreshed`).
      While the hub still sums them (`prepared` false, SUB-HOURS-PREPARED), a line above the bars says that older hours may be missing (`subscriptions.hours.unprepared`), also in the chart of the whole workspace below.
+     Besides hours of the span that are not summed, two states of the whole hub cause it for every span: more than three hours after the last summed ones wait, or more than 1,000 late rows wait.
      Read when shown, when the range changes and every minute; only the user
      reads it.
      A person whose page lists no subscription (none of their own, none of another owner their sessions may

@@ -23,8 +23,9 @@ function orderOf(body: unknown): string | null {
 
 /** The answer with the figures of `target`: the hub makes them after the request and names an order until they are
  *  there, by which they are asked for again - with every answer's own one, as the hub starts a new order for one it no
- *  longer keeps; `unavailable` after `ORDER_ASKS` times or once the read was replaced (`live`). An older hub names no
- *  order: its first answer holds the figures. */
+ *  longer keeps; `unavailable` after `ORDER_ASKS` times or once the read was replaced (`live`, asked before and after
+ *  every pause, so a replaced read sends nothing more). An older hub names no order: its first answer holds the
+ *  figures. */
 export async function ordered(context: RequestsContext, target: string, live: () => boolean): Promise<unknown> {
   let body = await context.client.request('GET', target);
   for (let turn = 0; ; turn += 1) {
@@ -32,6 +33,42 @@ export async function ordered(context: RequestsContext, target: string, live: ()
     if (order === null) return body;
     if (turn === ORDER_ASKS || !live()) return unavailable();
     await pause(ORDER_PAUSES[Math.min(turn, ORDER_PAUSES.length - 1)]!);
+    if (!live()) return unavailable();
     body = await context.client.request('GET', `${target}${target.includes('?') ? '&' : '?'}order=${order}`);
   }
+}
+
+/** Reads `load` now and every `every` ms, and hands each result to `shown` or `failed`, until the returned function is
+ *  called. A read may take longer than `every` while it waits for its order, so the next one can end first: from then on
+ *  the older one is replaced (`live` false), asks for nothing more, and neither its figures nor its failure are shown.
+ *  A read that is only slower than the next one's start still ends, so the page never waits without an end. */
+export function refreshed<T>(
+  load: (live: () => boolean) => Promise<T>,
+  every: number,
+  shown: (found: T) => void,
+  failed: (failure: unknown) => void,
+): () => void {
+  let begun = 0;
+  let ended = 0;
+  let left = false;
+  const read = () => {
+    begun += 1;
+    const turn = begun;
+    const live = () => !left && turn > ended;
+    const end = (show: () => void) => {
+      if (!live()) return;
+      ended = turn;
+      show();
+    };
+    void load(live).then(
+      (found) => end(() => shown(found)),
+      (failure: unknown) => end(() => failed(failure)),
+    );
+  };
+  read();
+  const timer = setInterval(read, every);
+  return () => {
+    left = true;
+    clearInterval(timer);
+  };
 }
