@@ -16,7 +16,8 @@ Amended on 2026-12-26 (section "Built: a limit per program" point 7): the organi
 Amended on 2026-12-26 (section "Amendment of 2026-12-26: a reviewer waits for a device of its program"): devices that are closed for new sessions, offline or full are no reason to fall back; `no_device` means that no other device of the workgroup could ever start the reviewer.
 Amended on 2026-12-27 (section "Built: a limit per program" point 5): a rotation in one request takes at most 1 MiB of ciphertext and at most 100 records; more of either comes in parts.
 Amended on 2026-12-27 (section "Built: every list names the provider"): every list of subscriptions names the provider of each entry in the one field `provider`, and the agent tool and the web show it.
-Amended on 2026-12-27 by the owner's decision that no subscription is a primary one (section "Amendment of 2026-12-27: every subscription is an equal record"): every record of the second program is measured by its ID, at once after its login.
+Amended on 2026-12-27 by the owner's decision that no subscription is a primary one (section "Amendment of 2026-12-27: every subscription is an equal record"): every record of either program is an equal one, named, measured, renewed, moved and shown by its ID, and serving its owner's own sessions is a use of it.
+Where an earlier section names a primary or a further record of a subscription, that section replaces it.
 Amends [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md) decision 3 (the model of Review 2) and, for one narrow case, [ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) section 6 (the pin of a task's sessions);
 its amendment of 2026-12-21 also amends ADR-1027's amendment of 2026-12-14 point 2, the amendment of 2026-12-14 of [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) and section 1 of [ADR-1892](1892-subscriptions-owned-by-an-organization.md);
 builds on [ADR-021](021-single-agent-software-v1.md) (the attack-suite gate) and keeps [ADR-775](775-production-logs-through-the-hub.md) section 3 (as amended on 2026-12-23: the second program's family is a permitted provider family).
@@ -554,6 +555,7 @@ It supersedes the sentence "one record per organization, not a list" of the amen
 4. **The pending renewals** (runner migration `20261224224035_program_renewal`).
    `runner.program_renewal` holds one row per further record, by its ID, so two renewals of one organization never overwrite each other, and each rotated refresh token keeps its only copy until the hub confirmed it.
    The pending renewal of a primary record, an organization's or a person's, stays in `runner.credential_renewal`, the table the release before reads.
+   *Replaced on 2026-12-27: the runner migration `20261227183500_subscription_records` moves every pending renewal into the one table by record ID, and its migrations are forward only, so a rolled-back runner does not read them.*
    So a rollback of the runner keeps a pending renewal of the primary record: the older runner finds it and writes it to the hub, and a renewal the older one leaves pending is found by the newer one.
 5. **The renewal.**
    The elected device renews every record of the organization, the primary one as before and each further one by its ID, with the steps of the first program: store first, a write pinned to the replaced refresh token, a newer login wins.
@@ -817,8 +819,10 @@ The session that runs this task took these decisions under the owner's order; th
   A primary record that needs a login is refused at the request only once the organization holds a further one; alone it is still ordered, and the reviewer fails before it works.
   Judging it alike alone changes what an organization with one record gets on every device; the runner's part reports the need of that record too, and the hub's judgement of it stays a change of its own ("Not built").
 - **The primary record stays in its cache of before.**
+  *Replaced on 2026-12-27: every subscription lies in the cache by its ID ("Built: no record is a primary one" below).*
   Moving it into the table by ID would need a copy, and a rollback would then find no record or an old one; the older endpoint addresses it by owner and kind anyway.
 - **The pending renewal of a primary record stays in its table of before.**
+  *Replaced on 2026-12-27 as well: one table by record ID, filled by a migration in one transaction.*
   A copy in the new table would not do: the older runner would not find what the newer one stored, or the newer one not what the older one left, and either would send a refresh token the provider has replaced, which loses the login.
 - **A pending renewal of a further record waits during a rollback** in the table by record ID, which the release before does not read, and is written once the newer runner is back.
 - **The needed login of a record of the second program is always the admin's** (`blocker` `manual`): its login is a device code, which the platform cannot enter by itself.
@@ -866,6 +870,7 @@ While the switch `org_program_subscriptions` is off, neither a login nor a move 
 
 ### Owner decision (2026-12-27)
 
+- The owner's words of 2026-12-27: "sowas wie ein primäres abo darf es gar nicht als begriff geben".
 - The platform handles the subscriptions of the second program exactly like those of the first program.
 - There is no primary subscription: every subscription of an owner is an equal record with its own ID, measured, renewed, used and shown the same way.
   It holds for both programs, a person's own first-program record included.
@@ -891,10 +896,54 @@ While the switch `org_program_subscriptions` is off, neither a login nor a move 
    A session bound to DFX access keeps `openrouter`.
    The column and the device state keep their two values: every decision that needs the family reads the combination.
 
+### Built: no record is a primary one
+
+What the mark meant became one of three things: an explicit use, a rule for forms that name no record, or nothing.
+
+1. **The own use.**
+   `hub.subscription_own_use` says which records serve their owner's own sessions; several of one owner may (`agent_hub.subscriptions.ownuse`).
+   A person gives and takes it for each `claude_subscription` (`use.own` of `PUT /v1/subscriptions/{id}`).
+   A login of the second program always has it, for a person and for an organization; an organization's `claude_subscription` serves by its release and never has it.
+   An own session runs on the usable own record with the highest selection figure and keeps it while it is free; its order names the record.
+2. **The use is sealed.**
+   ADR-090 kept the mark unmovable so that a hub could not make a subscription serve sessions its owner did not choose.
+   That protection stays without a mark: the owner's client seals the choice in the body (`own_sessions`), and the runner refuses an own order for a record whose body denies it (`agent_runner.model.provision`).
+   A body without the field allows it only while it has no name, note and use, which is what a login of before looks like; an edit that adds one of them seals the choice with it.
+3. **Uses that need exactly one record.**
+   - An endpoint, a quota item, a login or an own order that names no record ID means the record that has held the own use longest, then the lowest ID (`hub.subscription_unnamed`).
+     The contract field `primary` is true for exactly that record, because older clients and runners require the field.
+   - A runner that does not announce `model.own_records` gets own orders only for that record.
+   - `GET /v1/me/quotas` and `own` of `GET /v1/orgs/{org}/quotas` show one record's windows, that one.
+   - A session runs on one record at a time.
+   - A person holds one login of the second program: a limit of the number, no mark of the record.
+4. **What the mark decided and nothing decides now.**
+   Readings, observed limits, access limits and needs are kept by record ID; no record is tried first, must be in a rotation, stays out of the limit of 200, or keeps a table of its own on the runner.
+   An organization that held 201 records keeps them all, and only a new one is refused.
+5. **Every record has the same actions.**
+   Reading, writing, renaming, noting, logging in and out, moving and removing go by the ID, for both programs, persons and organizations; the refusal `forbidden` with the reason `primary` is gone.
+   A move ends the use the former owner gave the record; a login of the second program gets it at its new owner.
+6. **The hub's migration** `20261227182400_subscription_own_use` loses no login, reading or use.
+   Every marked record gets the use dated from its creation, readings, observed limits and open limits kept by owner are copied to the record, and no sealed record, version or order of a session is written.
+   The mark follows the use by triggers for one release, for the previous hub code during the rollout.
+7. **The runner's migration** `20261227183500_subscription_records` puts every record into the cache by ID and every pending renewal into one table by record ID, with their sealed bytes and times, in one transaction.
+   A renewal is the only copy of a rotated refresh token, so one that cannot be moved fails the migration and nothing is changed.
+   Runner migrations are forward only; a runner of the release before does not find such a renewal, so a rollback of a runner waits until its renewals are confirmed.
+8. **The tool and the web** show and change the own use beside the others and know no primary subscription.
+
+### Mixed versions
+
+- `subscriptions.api` 11 says that the hub takes every subscription by its ID; towards an older hub the runner uses the forms without an ID for the record they mean.
+- An older runner refuses a login by ID of that record.
+  So the tool and the web start it without an ID when the chosen device does not announce `model.own_records` and the record holds nothing such a login would lose (name, note, use, mailbox, `own_sessions`); otherwise the refusal stays until the device is updated.
+- An older runner also refuses an own order for a body with a name, note or use, whatever `own_sessions` says.
+- A page or tool from before this change refuses a body with `own_sessions` as unknown and shows the record as not verifiable until it is reloaded or updated; it neither changes nor loses the record.
+- An older client sends `use` without `own`, which changes nothing about the own use.
+
 ### Not built yet
 
-- Records, routes, contracts, tool and web still carry the mark `primary` and store that record apart; removing it for both programs, with the migration of the stored records, is the next change of this order.
-- The login options, `use` and `mailbox` of the second program and the display follow after it.
+- The next release clears the stored mark `is_primary` of both kinds, drops the triggers and the function that keep it for the previous hub code, and tightens the checks (migration B).
+  It cannot be part of this change, because the hub of the release before runs on the same schema during a rollout and finds a record by the mark.
+- The login options, `use` and `mailbox` of the second program follow, and a person's several logins of the second program.
 
 ## What remains before the preferred model applies
 

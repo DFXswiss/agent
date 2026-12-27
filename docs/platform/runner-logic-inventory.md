@@ -998,7 +998,7 @@ covers that.
   - Verdict: moves
   - Kind: measure-decide, threshold, local-state
   - Where: `src/agent_runner/model/access.py` `owner_opened`, `_opened` (224), `_own_step` (358), `duplicate` (505); `src/agent_runner/model/provision.py` `further` (127), `owner_secret` (133); `src/agent_runner/model/limits.py` `Limits.recheck` (111)
-  - Decides: the owner "belongs to own" when a record exists; a record this device cannot open makes the access unusable for 300 s; a record with the body of a further subscription counts as missing.
+  - Decides: the owner "belongs to own" when a record exists; a record this device cannot open makes the access unusable for 300 s; a record whose sealed body does not serve its owner's own sessions counts as missing (`own_sessions`, ADR-1882 as amended on 2026-12-27).
   - Package: WP-21
 - ID: MQ-24
   - Risk: high
@@ -1584,7 +1584,7 @@ covers that.
   - Verdict: moves
   - Kind: policy-check, retry-policy
   - Where: `src/agent_runner/credentials/subscriptions.py` `store_login` (294), `KEPT` (60)
-  - Decides: which body fields survive a re-login, that the primary record and another owner's record are refused, and up to three attempts.
+  - Decides: which body fields survive a re-login, that another owner's record is refused, and up to three attempts.
   - Package: WP-24
 - ID: CR-14
   - Risk: medium
@@ -2535,7 +2535,7 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: policy-check, estimate
-  - Where: `src/agent_runner/quota/need.py` `cause` (102), `judge` (117), `judge_primary` (126); `src/agent_runner/quota/further.py` `FurtherPoller.need_of` (264); `src/agent_runner/quota/subscription.py` `SubscriptionPoller.with_need` (284)
+  - Where: `src/agent_runner/quota/need.py` `cause` (102), `judge` (117), `judge_manual`; `src/agent_runner/quota/further.py` `FurtherPoller.need_of` (264); `src/agent_runner/quota/subscription.py` `SubscriptionPoller.with_need` (284)
   - Decides: the cause and blocker shown to the person (expiring within 6 h, expired, refused, renewal failed; mailbox missing, human check, login failed, manual).
   - Package: WP-24
 - ID: RV-01
@@ -3328,7 +3328,7 @@ covers that.
   - Verdict: moves
   - Kind: choose, schedule
   - Where: `src/agent_runner/credentials/subscriptions.py` `reseal` (328)
-  - Decides: that a further subscription under an older epoch is written again under the newest epoch this device holds.
+  - Decides: that a subscription under an older epoch is written again under the newest epoch this device holds.
   - Package: WP-24
 - ID: CR-15
   - Risk: low

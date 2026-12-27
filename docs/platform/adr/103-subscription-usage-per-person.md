@@ -11,6 +11,7 @@ workspace sees the whole use of the workspace's subscriptions by the sessions of
 every person; §7 added on 2026-12-11 (the owner's decision): the page lists the people across subscriptions, the
 subscription is a detail;
 section 6 added on 2026-12-25: sums per hour for the windows of a shared subscription;
+amended by [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md) (section "Amendment of 2026-12-27: every subscription is an equal record"): §1, §3 and §5 - no record is a primary one, a row is kept for every record with the own use of the session's person;
 section 8 added on 2026-12-27: the sessions only for one subscription, a session or a task;
 amended by [ADR-796](796-calm-pages.md#amendment-2026-12-26-explanations-stand-behind-the-i-symbol) (2026-12-26): §4 and §7 - the sentences that explain the usage through DFX access and the unit stand behind the i symbol
 
@@ -61,8 +62,8 @@ The provider measures the quota per subscription only; nobody measures it per pe
   session.
   The person is `triggered_by` when that person wrote a prompt of the session's task (the rule of the
   charges), else the session's owner.
-  A row is kept only when the record may serve the session: the primary record of
-  the session's owner, or a further record whose use mirror names the session's organization or the pool.
+  A row is kept only when the record may serve the session: a record of
+  the session's owner that serves the owner's own sessions (since 2026-12-27; before, the one primary record), or a record whose use mirror names the session's organization or the pool.
   A wrong or
   foreign record is dropped silently, so a device can neither refuse an item nor book it to someone else's
   subscription.
@@ -99,7 +100,8 @@ The provider measures the quota per subscription only; nobody measures it per pe
   The name of a record stays sealed: a reader's client names only the reader's
   own records and calls another person's "subscription of <owner>" (amended by
   [ADR-703](703-subscriptions-my-tasks-may-use.md) §6: another owner's further record as "Shared subscription" with its
-  ID, never by its owner; another person's primary one stays "subscription of <owner>").
+  ID, never by its owner).
+  Until 2026-12-27 another person's primary record stayed "subscription of <owner>"; the agent tool names every subscription of another owner alike now.
   The overview of this section
   is unchanged; its per-session breakdown (`by_session`) lists only sessions of rows the caller already saw, and a task
   title only where the caller reads the workgroup.
@@ -181,7 +183,7 @@ although `hub.subscription_usage` keeps every row per session.
   The agent tool and the web client name an own record as "My subscriptions" /
   `subscriptions list` do (opened only when an own record served), another person's by its owner (amended by
   [ADR-703](703-subscriptions-my-tasks-may-use.md) §6: another owner's further record by its ID, never by its owner;
-  another person's primary one stays named by its owner), and say `none` with
+  until 2026-12-27 another person's primary one stayed named by its owner), and say `none` with
   the access for a session on no subscription; `subscriptions usage` names the task's title where the user reads the
   workgroup.
   `session show`, `task usage` and `subscriptions usage [--session] [--task]` show it all; the web shows it in

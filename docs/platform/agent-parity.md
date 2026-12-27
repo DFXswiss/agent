@@ -320,7 +320,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - State: done
 - Action: subscriptions-add
   - Screen: settings/subscription-logins on the page "Manage subscriptions" (`/subscriptions/manage`; "Add subscription" of screens/subscriptions leads there, ADR-642) (a new subscription logged in on a platform device, ADR-090; with its own mailbox, use and registration, ADR-100)
-  - Command: `subscriptions add --name --note --automatic --email --mailbox-host --mailbox-user --mailbox-email --mailbox-password-stdin --org --register-name --birth-date --consent`
+  - Command: `subscriptions add --name --note --own --automatic --email --mailbox-host --mailbox-user --mailbox-email --mailbox-password-stdin --org --register-name --birth-date --consent`
   - State: done
 - Action: subscriptions-add-many
   - Screen: settings/subscription-logins on the page "Manage subscriptions" ("Mehrere Abos hinzufügen": several subscriptions at once, each with its own mailbox, use and registration, progress per subscription; ADR-100, rule E-33)
@@ -347,8 +347,9 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Command: `subscriptions logout --id`
   - State: done
 - Action: subscriptions-use
-  - Screen: settings/subscription-logins (use per subscription: only measured, organizations, the operator's pool; ADR-090 §3)
-  - Command: `subscriptions use --id --measure --pool --org`
+  - Screen: settings/subscription-logins (use per subscription, several at once: only measured, the user's own sessions, organizations, the operator's pool; ADR-090 §3, ADR-1882 as amended on 2026-12-27).
+    Written exception: the tool can give the own use while it adds a subscription (`subscriptions add --own`), the page gives it right after with the same editor; nothing is out of reach on either side
+  - Command: `subscriptions use --id --measure --pool --org --own|--no-own`
   - State: done
 - Action: subscriptions-remove
   - Screen: settings/subscription-logins (remove a subscription and its readings)

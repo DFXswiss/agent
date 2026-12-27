@@ -6,10 +6,12 @@ Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, r
 Amended by [ADR-1907](1907-an-admins-private-organization-uses-the-organizations-accesses.md) (2026-12-21): §3 - a use that names an organization also serves the private organizations of its active admins (private, the admin its only active user member), without the owner naming them, while the switch `admin_private_accesses` is on; the runner admits it from its verified logs.
 Amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) (2026-12-08, rule E-73): §3 - the hub chooses which subscription a session uses; the runner opens the ordered records and, only to check their sealed use while a gateway may hold their token, the records its live sessions are bound to or hold - no other listed record -, and uses a record only after checking its sealed use.
 Amended by [ADR-820](820-a-device-decides-nothing.md) (2026-12-08, rule E-76): §4 - the hub names the measuring device; the devices no longer elect one among themselves.
+Amended by [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md) (section "Amendment of 2026-12-27: every subscription is an equal record"): no subscription is a primary one; serving the owner's own sessions is a use of a record that several may have.
+Every sentence below about the primary record is replaced by that section.
 
 - [KONZEPT](../KONZEPT.md): [E-30](../KONZEPT.md#e-30), [E-31](../KONZEPT.md#e-31), [E-07](../KONZEPT.md#e-07), [E-04](../KONZEPT.md#e-04)
 - Deviates from DESIGN.md: no
-- Summary: Every Claude subscription logged in centrally: several `claude_subscription` records per user (primary = own sessions), login and renewal by the platform device, measurement per record, use per subscription (default measure only; organizations or the operator pool, trusted from the sealed body only), moving off the token files
+- Summary: Every Claude subscription logged in centrally: several `claude_subscription` records per user (own sessions are one use of a record among others), login and renewal by the platform device, measurement per record, use per subscription (default measure only; organizations or the operator pool, trusted from the sealed body only), moving off the token files
 
 ## Context
 - Rule [E-31](../KONZEPT.md#e-31): every Claude subscription of a user is logged in on the platform, nothing runs on a
@@ -40,6 +42,7 @@ Amended by [ADR-820](820-a-device-decides-nothing.md) (2026-12-08, rule E-76): �
   The hub sees what it sees of every record (ID, owner, kind, version, epoch, times) plus the
   primary mark – never a token, an address, a name or a note.
 - **The primary record stays as it is.**
+  *Replaced on 2026-12-27 by [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md): every record is an equal one, written, named, noted, logged in and removed by its ID, and the owner gives or takes the own use of any of them; the endpoints from before mean the record that has held that use longest.*
   Every user's existing record is primary (migration), the endpoints from
   before (`/v1/me/credentials/claude_subscription`, `/v1/device/credentials/{owner}/claude_subscription`, the
   rotation, the web client, the agent tool's `claude connect` and `claude login`) address it only, and its body keeps
@@ -48,6 +51,7 @@ Amended by [ADR-820](820-a-device-decides-nothing.md) (2026-12-08, rule E-76): �
   It serves the owner's **own sessions** exactly as before
   (05-runner §10.1); its use is not switchable and it has no name or note (the overview shows it as "own sessions"
   with its address).
+  *Replaced on 2026-12-27 as above; the reason given here for a mark the hub cannot move stays: the owner's client seals the own use in the body (`own_sessions`), and the runner refuses an own order the body denies.*
 - **Further subscriptions** are created **without** the mark (`PUT /v1/subscriptions/{id}` by the owner, or a device
   answering `claude.login` with `subscription_id`) and never become primary: there is no endpoint that moves the mark
   (a hub-held mark could otherwise let the hub make a subscription serve sessions its owner did not choose).
@@ -101,7 +105,7 @@ Amended by [ADR-820](820-a-device-decides-nothing.md) (2026-12-08, rule E-76): �
   `hub.row_history`, never the sealed token).
 
 ### 3. Use per subscription, default "measure only" (stage b)
-- `use {pool: bool, orgs: [org_id]}` in the sealed body says which sessions besides the own ones (primary mark) may
+- `use {pool: bool, orgs: [org_id]}` in the sealed body says which sessions besides the own ones (since 2026-12-27 `own_sessions` of the same body) may
   use the subscription: `orgs` names organizations explicitly (≤ 50); `pool: true` puts it into the operator's pool
   for the organizations the root-signed platform log grants the operator's subscriptions (ADR-079) and counts only
   when the owner holds the platform role `operator` in the verified platform log (for anybody else the root's list is

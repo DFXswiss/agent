@@ -5,11 +5,11 @@ For the operator when a subscription of "My subscriptions" shows **Check needed*
 The commands are those of the agent tool
 (`agent-platform`, guide section 4 "Account"); `subscriptions list` shows `status`, `email`, `use` and, for a
 subscription that needs a login, `next` with the command that logs it in.
-The primary record gets no login command as `next`; a primary record whose account is already a subscription of one of the user's organizations (`duplicate`) gets the command that removes it.
+Every own subscription that needs a login gets that command, whichever uses it has; one for the own sessions whose account is already a subscription of one of the user's organizations (`duplicate`) gets the command that removes it.
 **Login needed** (`login_needed`) also names a subscription the provider refuses (a `401`/`403` of a session on it): its `need` is `{"cause": "provider_refused", "blocker": "manual"}` with `since` the time of the first refusal that still holds.
 A need the measuring device reported wins over it, and it wins over the need of an unreadable reading.
 While such a subscription counts in the figure of its category (read, readable and verified by the hub), `subscriptions summary` names it among those "refused by the provider (a new login: …)".
-A further subscription's refusal may also end by itself, without a login, when a reading or an answered request shows its current version works after the block, unless the block is confirmed (ADR-818 §6); a refusal that still holds after the next reading needs the login.
+A refusal may also end by itself, without a login, when a reading or an answered request shows its current version works after the block, unless the block is confirmed (ADR-818 §6); a refusal that still holds after the next reading needs the login.
 Placeholders: `<subscription_id>`,
 `<request_id>`, `<address>` (the address the subscription signs in with).
 
