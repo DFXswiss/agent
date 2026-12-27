@@ -27,14 +27,23 @@ __all__ = ["core_org"]
 OTHER = "d" * 40
 
 
-def facts(checkpoints: Checkpoints, repo_id: str, *, wording: bool | None = True, **columns: Any) -> None:
-    """The kept facts of the scene's pull request, built now for its head and base, with `columns` changed."""
+def facts(
+    checkpoints: Checkpoints,
+    repo_id: str,
+    *,
+    wording: bool | None = True,
+    summary_both: bool | None = True,
+    **columns: Any,
+) -> None:
+    """The kept facts of the scene's pull request, built now for its head and base, with `columns` changed; None for
+    `summary_both` leaves the fact out, as a hub before it built them."""
     now = checkpoints.outbox.hub.clock()
     row = {"head_sha": HEAD, "base_ref": "develop", "failure": None, "built_at": now, "source_read_at": now, **columns}
     desk = checkpoints.outbox.desk
     desk.execute(
         "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, failure,"
-        " built_at, source_read_at) VALUES (%s, %s, %s, %s, %s, jsonb_build_object('wording', %s::boolean), true, %s,"
+        " built_at, source_read_at) VALUES (%s, %s, %s, %s, %s, jsonb_build_object('wording', %s::boolean) ||"
+        " jsonb_strip_nulls(jsonb_build_object('summary_both', %s::boolean)), true, %s,"
         " %s, %s) ON CONFLICT (repo_id, number) DO UPDATE SET head_sha = EXCLUDED.head_sha, facts = EXCLUDED.facts,"
         " base_ref = EXCLUDED.base_ref, failure = EXCLUDED.failure, built_at = EXCLUDED.built_at,"
         " source_read_at = EXCLUDED.source_read_at",
@@ -44,6 +53,7 @@ def facts(checkpoints: Checkpoints, repo_id: str, *, wording: bool | None = True
         row["head_sha"],
         row["base_ref"],
         wording,
+        summary_both,
         row["failure"],
         row["built_at"],
         row["source_read_at"],
@@ -85,9 +95,10 @@ def test_the_hubs_own_judgement_is_named_and_reported_back_ends_the_order(
     "columns",
     [
         {"wording": False},  # broken: the notice needs the codes, which the facts do not name
+        {"summary_both": False},  # a missing summary block holds no merge, but its task is told (ADR-702)
         {"failure": "timeout"},
     ],
-    ids=["broken", "failed"],
+    ids=["broken", "no-block", "failed"],
 )
 def test_a_broken_text_and_a_failed_build_ask_the_device(
     checkpoints: Checkpoints, core_org: CoreOrg, columns: dict[str, Any]
@@ -98,7 +109,9 @@ def test_a_broken_text_and_a_failed_build_ask_the_device(
 
 
 @without_auto_fix
-@pytest.mark.parametrize("columns", [{"head_sha": OTHER}, {"base_ref": "staging"}, {"wording": None}])
+@pytest.mark.parametrize(
+    "columns", [{"head_sha": OTHER}, {"base_ref": "staging"}, {"wording": None}, {"summary_both": None}]
+)
 def test_facts_of_another_state_are_awaited_for_a_bounded_time_then_the_device_judges(
     checkpoints: Checkpoints, core_org: CoreOrg, columns: dict[str, Any]
 ) -> None:
