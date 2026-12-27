@@ -458,6 +458,14 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
   `agent_hub_pull_facts_lag_seconds` (seconds from a change of an open head to the build of its facts) / `agent_hub_pull_facts_late_total` (builds taken more than 120 s after the change); kept in the hub process, hub textfile, `agent_hub.pulls.metrics.Facts`
   - Type: gauge / gauge / histogram / counter
   - Labels: –
+- Metric: `agent_hub_outbox_push_parts` (parts, one transaction each, a push of `POST /v1/device/outbox` stored) / `agent_hub_outbox_pushes_limited_total` (pushes that stored the most parts one push may run, `agent_hub.outbox.process.PARTS`, and still had items left, which the runner sends with its next push);
+  kept in the hub process since its start, no statement; hub textfile, `agent_hub.outbox.parts`; every bucket and the counter are written from 0 on
+  - Counted: every push that stored its first part, once, after its last commit; a push of nothing but resends is one part
+  - Not counted: a push whose first part failed or was refused; a push that a later part ended counts with the parts before it and not as limited
+  - Reading: the mean parts of a push are `increase(agent_hub_outbox_push_parts_sum[1d]) / increase(agent_hub_outbox_push_parts_count[1d])`, the share that ended at the limit is `increase(agent_hub_outbox_pushes_limited_total[1d]) / increase(agent_hub_outbox_push_parts_count[1d])`
+  - No alert: the figures measure the limit, and items left behind a push are its intended behaviour
+  - Type: histogram / counter
+  - Labels: `le` / –
 - Metric: `agent_hub_device_start_failures` (sessions whose start failed on a device in the last 30 minutes, each once: sessions that ended `failed` with a start cause before they ever worked (one the runner reports, `delivery_failed` in the start chain included, or `stalled` when the hub's watchdog ended a start that hung),
   and sessions with a `workvm.request` on the device that failed `upstream_error`, the runner's answer to a failed clone, boot or resume of a work VM and to anything else that went wrong unexpectedly in the request - an executor exception, or a code outside the closed list that its pipeline replaces by `upstream_error` (`workvm_unavailable` does not count:
   nothing started, or a resume that failed while the volume was away or its instance could not be confirmed gone, kept stopped with its disk, or a new VM that failed because the network boundary did not hold;
