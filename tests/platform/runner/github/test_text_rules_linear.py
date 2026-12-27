@@ -345,7 +345,7 @@ def _long(part: str, end: str = "x", start: str = "", size: int = ADVERSARIAL) -
         ("target_text", lambda: text_rules._TARGET.sub(r"\1", _long("["))),
         ("markers", lambda: text_rules._MARKERS.sub("", _long("- "))),
         ("markers_spaces", lambda: text_rules._MARKERS.sub("", _long(" ", start="-"))),
-        ("reports_review_asides",lambda: text_rules.reports_review(_long("review 1 ("))),
+        ("reports_review_asides", lambda: text_rules.reports_review(_long("review 1 ("))),
     ],
 )
 def test_an_adversarial_text_is_decided_fast(name: str, work: Callable[[], object]) -> None:

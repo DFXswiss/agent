@@ -132,7 +132,8 @@ def test_a_block_without_a_word_is_missing(markdown_only: bool) -> None:
     links = ("[](https://example.com)", "- [](https://example.com/a_(b))", "![](a.png)", "[![](a.png)](b)", "[TODO](b)")
     for empty in (*marks, *links):
         assert judged(f"EN:\nOne.\n\nDE:\n{empty}\n\n" + rest) == [missing], empty
-    for german in ("- Eins.", "1. Eins", "> Eins", "[Eins](b)", "- [ ] Eins", "<https://example.com>", "3.5 Eins", "#1"):
+    words = ("- Eins.", "1. Eins", "> Eins", "[Eins](b)", "- [ ] Eins", "<https://example.com>", "3.5 Eins", "#1")
+    for german in words:
         assert judged(f"EN:\nOne.\n\nDE:\n{german}\n\n" + rest) == [], german
     assert judged("**EN:** One.\n\n**DE: **\n\n" + rest) == [missing]
     # a code block counts with the words in it, not with its fences
