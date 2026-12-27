@@ -7,7 +7,7 @@ Decision: [ADR-2911](../../docs/platform/adr/2911-sessions-ask-nothing-open-step
 ## Operations
 - `person.request` stays in the contract and is refused like `human.question` and `human.approval`: a main session's `rejected` with `question_needs_reason` (hub check H4a, before it the runner's pre-check), a subagent's `denied` with `rights_denied` (check H4).
   Its `reason` changes nothing.
-- The registration field `person_request` stays for `task.capture`; an older runner still sends it with a `person.request`, which is refused.
+- The registration field `person_request` stays in the contract: an older runner still sends it with a `person.request`, which is refused.
 
 ## Guest: change `NO-HANDOVER`
 - `mcp/hook-deny-reasons.json` and `mcp/objects.json#/$defs/deny_reason`: the sentence of `question_needs_reason` says to do the work and to hand nothing to a person.

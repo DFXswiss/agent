@@ -86,8 +86,8 @@ async def book_done(ctx: OperationContext) -> dict[str, Any]:
         raise OperationFailed(
             str(held["error"]),
             message=f"The task has {count if isinstance(count, int) else 'some'} open to-dos: mark each done with"
-            " `task.todo_done`. Do the work an open one names; a session drops none, so write \"The to-do"
-            " <ID> does not apply any more.\" in your last answer and the reason in the next sentence.",
+            ' `task.todo_done`. Do the work an open one names; a session drops none, so write "The to-do'
+            ' <ID> does not apply any more." in your last answer and the reason in the next sentence.',
         )
     return {}
 
@@ -197,7 +197,7 @@ async def drop_todo(ctx: OperationContext) -> dict[str, Any]:
     raise OperationFailed(
         "rights_denied",
         message="A session drops no to-do: do the work it names and mark it done with `task.todo_done`; when it does"
-        " not apply any more, write \"The to-do <ID> does not apply any more.\" in your last answer and the reason in"
+        ' not apply any more, write "The to-do <ID> does not apply any more." in your last answer and the reason in'
         " the next sentence.",
     )
 
