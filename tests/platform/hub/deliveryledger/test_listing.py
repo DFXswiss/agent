@@ -245,7 +245,7 @@ def test_the_provider_keeps_the_ledger_s_own_reading_apart_from_the_guard() -> N
     made = provider(double, installation.key())
     hook = sources.ProviderHook(made)
     made._observe(httpx.Headers({"x-ratelimit-remaining": "500", "x-ratelimit-reset": str(int(now) + 900)}))
-    assert made.guard.remaining == 500  # an installation answer's reading
+    assert made.guard.reading("core", now).remaining == 500  # an installation answer's reading
     assert hook.budget(now) is None  # is not the ledger's
     double.answers[("GET", listing.DELIVERIES_PATH)] = (
         200,
@@ -254,7 +254,7 @@ def test_the_provider_keeps_the_ledger_s_own_reading_apart_from_the_guard() -> N
     )
     hook.page(None)
     assert hook.budget(now) == 4000
-    assert made.guard.remaining == 500  # the ledger's answer did not move the guard
+    assert made.guard.reading("core", now).remaining == 500  # the ledger's answer did not move the guard
     made._observe(httpx.Headers({"x-ratelimit-remaining": "400", "x-ratelimit-reset": str(int(now) + 900)}))
     assert hook.budget(now) == 4000  # nor does another answer move the ledger's reading
     double.answers[("GET", listing.DELIVERIES_PATH)] = (200, [], {})
@@ -290,7 +290,9 @@ def test_the_provider_keeps_a_rate_limit_of_the_ledger_to_the_ledger() -> None:
         hook.page(None)
     assert failed.value.code == "rate_limited"
     assert made.guard.admits(now)  # never held for the ledger
-    assert made.guard.remaining == 3000  # the ledger's rate limit answer is not the guard's reading
+    assert (
+        made.guard.reading("core", now).remaining == 3000
+    )  # the ledger's rate limit answer is not the guard's reading
     assert hook.budget(now) == 0
     sent = len(double.calls)
     with pytest.raises(listing.Failed) as failed:

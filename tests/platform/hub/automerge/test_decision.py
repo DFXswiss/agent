@@ -12,6 +12,7 @@ import secrets
 import uuid
 from pathlib import Path
 from typing import Any
+from uuid import UUID
 
 import psycopg
 import pytest
@@ -39,6 +40,7 @@ from tests.platform.hub.contexts.test_pr_watch import (
 )
 from tests.platform.hub.kept import history
 from tests.platform.hub.orgs.support import new_id
+from tests.platform.hub.seeding import storing
 from tests.platform.hub.tasks.support import audit_rows
 
 PINNED_PROTECTED_PATHS = (
@@ -264,11 +266,17 @@ def assignment(checkpoints: Checkpoints) -> Any:
 
 
 def ready(checkpoints: Checkpoints) -> tuple[str, str, str]:
-    """A watched link set `on` in a workgroup switched on with a merge account: `(task, session, identity)`."""
+    """A watched link set `on` in a workgroup switched on with a merge account: `(task, session, identity)`. Both are
+    stored with the functions of the two routes (`switch`, `setting`), but as a test's own data (`storing`, F-PR2306):
+    nearly every test here starts with them, and only the tests of the routes request them."""
     task, session = scene(checkpoints)
     identity = company(checkpoints)
-    assert switch(checkpoints, identity=identity)[0] == 200
-    assert setting(checkpoints)[0] == 200
+    hub, scene_ = checkpoints.outbox.desk.hub, checkpoints.scene
+    wg, admin, writer = UUID(scene_.wg), UUID(scene_.admin.id), UUID(scene_.writer.id)
+    with storing(hub.pool) as connection:
+        store.set_release(connection, admin, wg, enabled=True, identity_id=UUID(identity), now=hub.clock())
+    with storing(hub.pool) as connection:
+        store.set_link(connection, writer, wg, 1, TAG, setting="on", conditions=None, now=hub.clock())
     return task, session, identity
 
 
