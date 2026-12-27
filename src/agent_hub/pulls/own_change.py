@@ -437,8 +437,6 @@ def _merged_row(old: Row | None, own: Row | None, new: Row | None, header: Row) 
         return ((),)  # a script may still read the time, so neither row is known to be the newer one: none may stand
     if ahead != ahead_now and NEVER not in _times(own, new, header):  # a wrong clock gives way to a real run
         won = new if ahead else own
-    elif header[:-1] == TIMES and own not in (new, old) and new != old:
-        won = _newer(own, new, header)  # the script asks which of the two is newer, not which side measured
     elif theirs in (mine, before):
         won = own
     else:

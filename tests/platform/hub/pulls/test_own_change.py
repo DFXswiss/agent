@@ -481,14 +481,13 @@ def test_of_two_measurements_none_stands_beside_a_time_of_another_form(fraction:
 
 
 @pytest.mark.parametrize(("duration", "day"), [("20", "2026-11-04"), ("5", "2026-12-01"), ("20", "2099-01-01")])
-def test_a_measurement_set_back_gives_way_to_the_row_the_other_side_only_ignored(duration: str, day: str) -> None:
-    module = script("response_times")
+def test_the_only_side_that_measured_wins_as_in_the_merge_of_the_platform(duration: str, day: str) -> None:
+    """Also with an older time: `_time_wins` of `merge_lists`, not the script, decides it (ADR-2930)."""
     old, own = measured("20", "2026-12-01"), measured(duration, day)
     new = measured("20", "2026-12-01", "2027-01-02T00:00:00Z")
     for mine, theirs in ((own, new), (new, own)):
-        head = module.text_of(module.resolved(conflict(mine, old, theirs), ("GET /v1/a",)))
-        assert own_change.rows_kept(old, mine, theirs, head)
-        assert not own_change.rows_kept(old, mine, theirs, own)
+        assert own_change.rows_kept(old, mine, theirs, own)
+        assert not any(own_change.rows_kept(old, mine, theirs, head) for head in (old, new))
 
 
 def test_only_a_list_the_scripts_write_may_leave_the_last_value_out_or_have_it_more() -> None:
