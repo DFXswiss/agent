@@ -2517,7 +2517,7 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: estimate, fallback
-  - Where: `src/agent_runner/model/served.py` `subscription` (88), `_own_access` (66); `src/agent_runner/model/usage.py` `handle` (198-256)
+  - Where: `src/agent_runner/model/served.py` `subscription` (113), `keep` (94), `_own_access` (72); `src/agent_runner/model/usage.py` `handle` (198-256)
   - Decides: the `subscription_id` (and through `billing.origin`, outside this group, the `access_origin`) of a usage item, with fallbacks for sessions without binding or label.
   - Package: WP-21
 - ID: MQ-47
@@ -2525,7 +2525,7 @@ covers that.
   - Verdict: moves
   - Kind: schedule, threshold, retry-policy, local-state
   - Where: `src/agent_runner/quota/tasks.py` `run` (57), `tick` (36); `src/agent_runner/quota/subscription.py` `SubscriptionPoller.tick` (160), `SubscriptionPoller.eligible` (110); `src/agent_runner/quota/further.py` `FurtherPoller.due` (306), `FurtherPoller.again` (335); `src/agent_runner/quota/reader.py` `backoff` (57); `src/agent_runner/quota/openrouter.py` `SpendPoller.tick` (53)
-  - Where (the second program's login, the schedule of `subscription`): `src/agent_runner/quota/program_quota.py` `ProgramQuotaPoller.tick`, `ProgramQuotaPoller._due`
+  - Where (the second program's login, the schedule of `subscription`): `src/agent_runner/quota/program_quota.py` `ProgramQuotaPoller.tick`, `ProgramQuotaPoller._due`, `ProgramQuotaPoller._again`
   - Decides: every 900 s per owner, record or key; 24 h silence after `401`/`403`; at least 300 s after `429`; early retries of a new version; all schedules in memory.
   - Package: WP-24
 - ID: MQ-49
@@ -2954,7 +2954,8 @@ covers that.
   - Verdict: moves
   - Kind: fallback, retry-policy, threshold, local-state
   - Where: `src/agent_runner/workvm/manager.py` `WorkVms._boot` (1838), `WorkVms._start_stopped` (2615), `WorkVms._keep_stopped` (2653), `WorkVms._wait_ready` (2022), `WorkVms.stop` (2531-2535), `WorkVms._settle_slot` (2850)
-  - Decides: a stopped VM that fails to start stays stopped with its disk and the caller learns why, unless it held nothing unsaved at its stop: then it is kept three times for a transient reason and deleted for any other failure; a failed `limactl stop` ends the VM by force, and deletes only one with nothing unsaved; ready within 60 s or failed.
+  - Decides: a stopped VM that fails to start stays stopped with its disk and the caller learns why, unless it held nothing unsaved at its stop: then it is kept three times for a transient reason and deleted for any other failure (one the network guard ended during its start or stop is kept).
+    A failed `limactl stop` ends the VM by force, and deletes only one with nothing unsaved; ready within 60 s or failed.
   - Package: WP-03
 - ID: WV-27
   - Risk: medium
@@ -4656,11 +4657,12 @@ covers that.
   - Risk: low
   - Verdict: stays
   - Kind: measure-decide, threshold
-  - Where: `src/agent_runner/workvm/service.py` `Boundary` (347), `boundary_status` (323); `manager.py` `WorkVms.guard_pass` (2947); `firewall.py` `check` (601); `manager.py` `FLUSH_SECONDS`, `LOCK_SECONDS` (#3112), `HELD_SECONDS`, `STORE_SECONDS` (#3224)
+  - Where: `src/agent_runner/workvm/service.py` `Boundary` (347), `boundary_status` (323); `manager.py` `WorkVms.guard_pass` (2947); `firewall.py` `check` (601); `manager.py` `FLUSH_SECONDS`, `LOCK_SECONDS` (#3112), `HELD_SECONDS`, `STORE_SECONDS`, `END_AGAIN_SECONDS` (#3224)
   - Decides: ends every VM at once when the host filter does not hold - a session's VM stays stopped with its disk and starts again once it holds, every other VM and pool entry is deleted -, and bears a missing watcher alone for 180 s.
     A VM that ran gets at most 5 s (`FLUSH_SECONDS`) to write its page cache to its disk before its processes end, and the guard waits 1 s at a time (`LOCK_SECONDS`) for the VM's lock.
     It waits at most 30 s in all (`HELD_SECONDS`) for the lock of a VM it ended already, and at most 2 s (`STORE_SECONDS`) for an answer of the store before it goes on without it.
-    All four stay on the device: a VM without its network boundary must end also while the hub is out of reach.
+    An answer that comes later still counts, for 30 s, and it tries an end or a listing Lima refused again every 5 s (`END_AGAIN_SECONDS`).
+    All five stay on the device: a VM without its network boundary must end also while the hub is out of reach.
   - Package: -
 - ID: WV-22
   - Risk: low
@@ -4715,8 +4717,8 @@ covers that.
   - Risk: low
   - Verdict: stays
   - Kind: schedule
-  - Where: `src/agent_runner/workvm/tasks.py` `run_workvm` (65), `run_workvm_health` (106), `INTERVAL` (34), `HEALTH_INTERVAL` (103), `run_workvm_disk` (123), `DISK_INTERVAL` (119), `run_workvm_placed` (136), `run_workvm_proof`, `PROOF_INTERVAL`
-  - Decides: that guard, browser idle, idle, pressure, slot, sweep and pool passes run every 60 s in that order, the pass of the placed work VMs every 60 s beside them, health every 30 s, and a look every 5 s for a proof an update asked for (`workvm/proof.py`).
+  - Where: `src/agent_runner/workvm/tasks.py` `run_workvm` (65), `run_workvm_guard`, `run_workvm_health` (106), `INTERVAL` (34), `HEALTH_INTERVAL` (103), `run_workvm_disk` (123), `DISK_INTERVAL` (119), `run_workvm_placed` (136), `run_workvm_proof`, `PROOF_INTERVAL`
+  - Decides: that browser idle, idle, pressure, slot, sweep and pool passes run every 60 s in that order, the boundary guard every 60 s beside them (#3224), the pass of the placed work VMs every 60 s beside them, health every 30 s, and a look every 5 s for a proof an update asked for (`workvm/proof.py`).
   - Package: -
 - ID: WV-47
   - Risk: low
@@ -6350,6 +6352,8 @@ covers that.
   - Items: none - measuring and hashing
 - Module: `src/agent_runner/quota/after_limit.py`
   - Items: MQ-28
+- Module: `src/agent_runner/quota/after_login.py`
+  - Items: none - runs the round of `quota` after a login
 - Module: `src/agent_runner/quota/further.py`
   - Items: MQ-47, MQ-49, MQ-50, MQ-51, MQ-52
 - Module: `src/agent_runner/quota/need.py`

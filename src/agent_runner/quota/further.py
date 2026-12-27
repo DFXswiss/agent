@@ -10,13 +10,14 @@ device state carries `subscriptions.api >= 1` (an older hub would refuse the ite
   rotation of the owner's key by a client that does not know further subscriptions leaves none behind (a try that
   wrote nothing is not repeated within `POLL_S`);
 - **when**: every `POLL_S` per record; after `429` not before `max(Retry-After, 300 s)`; a record whose token the usage
-  endpoint refused is not polled again for `UNAVAILABLE_S` unless its version changed (a new login); a record whose
-  version changed since its last measurement (a new login by hand or by the platform, a renewal, a re-seal) is measured
-  at the next tick, so a need reported for the former version is withdrawn at once and not after `POLL_S`; the wait
-  after a `429` holds for a new version as well (the next measurement after it ends); when that early reading of a
-  new version fails for a passing reason (a transport error or timeout, a status other than 200, 401, 403 and 429,
-  an invalid document or one without windows), it is tried again after `EARLY_RETRY_S` (30, 60, 120, 240 s), not
-  after `POLL_S`, until it settles (a reading, `401`/`403`, `429`) or the tries are used up;
+  endpoint refused is not polled again for `UNAVAILABLE_S` unless its version changed (a new login); a new record and
+  one whose version changed since its last measurement (a new login by hand or by the platform, a renewal, a re-seal) is
+  measured at the next tick, which a login brings forward (`quota.after_login`), so a need reported for the former
+  version is withdrawn at once and not after `POLL_S`; the wait after a `429` holds for a new version as well (the next
+  measurement after it ends); when that early reading of a new version fails for a passing reason (a transport error or
+  timeout, a status other than 200, 401, 403 and 429, an invalid document or one without windows), it is tried again
+  after `EARLY_RETRY_S` (30, 60, 120, 240 s), not after `POLL_S`, until it settles (a reading, `401`/`403`, `429`) or
+  the tries are used up;
 - **how**: as for the primary record (`Authorization: Bearer`, `anthropic-beta: oauth-2025-04-20`, 8 s, no redirects),
   the token decrypted for this request only and never logged; a record without a token (not logged in) or that does
   not open is skipped and logged by ID;
@@ -323,7 +324,7 @@ class FurtherPoller:
 
     async def due(self, item: subscriptions.Subscription, now: float) -> None:
         state = self.records.setdefault(item.id, OwnerState())
-        changed = self.polled.get(item.id, item.version) != item.version
+        changed = self.polled.get(item.id) != item.version
         if not (changed and now >= self.limited.get(item.id, float("-inf"))):  # a new version: measured at once
             if state.unavailable_version is not None:
                 if state.unavailable_version == item.version and now < state.unavailable_until:
@@ -368,7 +369,7 @@ class FurtherPoller:
     async def poll(self, item: subscriptions.Subscription, state: OwnerState, now: float) -> None:
         state.next_at = now + POLL_S
         state.unavailable_version = None
-        if self.polled.get(item.id, item.version) != item.version:
+        if self.polled.get(item.id) != item.version:
             self.early[item.id] = (item.version, 0)  # the early reading of a new version (module docstring)
         token = await self._token(item)
         if token is None:

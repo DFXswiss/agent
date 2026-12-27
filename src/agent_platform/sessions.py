@@ -182,8 +182,10 @@ null)."""
 FAMILY_TEXT = {
     "claude": "Claude subscriptions and API keys",
     "openrouter": "DFX access over OpenRouter",
+    "openai": "ChatGPT subscriptions and OpenAI API keys",
+    "google": "Google subscriptions and API keys",
 }
-"""The provider families of ADR-791 as `session show` names them."""
+"""The provider families of ADR-791 and ADR-1027 as `session show` names them."""
 
 
 def binding_of(row: dict[str, Any]) -> dict[str, Any] | None:

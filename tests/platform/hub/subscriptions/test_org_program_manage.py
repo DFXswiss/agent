@@ -1117,8 +1117,9 @@ def test_the_list_names_every_record_with_its_reading_state_need_and_address(des
     _reading(studio, primary, 40)
     _reading(studio, further, 100)
     found = _list(studio, query="?records=sealed")
-    assert [row["id"] for row in found["subscriptions"]] == [first]
+    assert [(row["id"], row["provider"]) for row in found["subscriptions"]] == [(first, "claude")]
     rows = found["program_records"]
+    assert [row["provider"] for row in rows] == ["openai", "openai"]
     assert [(row["id"], row["primary"], row["kind"]) for row in rows] == [(primary, True, KIND), (further, False, KIND)]
     assert [row["record"]["header"]["id"] for row in rows] == [primary, further]
     assert [row["owner_id"] for row in rows] == [studio.org] * 2
@@ -1338,10 +1339,11 @@ def test_a_device_reads_the_records_by_id_and_lists_them_by_kind(desk: Any) -> N
     left = (noticed, studio.scene.other_device.id, studio.org)
     assert studio.rows(*left) == [(first_program.KIND,), (KIND,)]
     base = f"/v1/device/subscriptions?owner_id={studio.org}"
-    assert [row["id"] for row in other.get(base).json()["subscriptions"]] == [first]
+    assert [(row["id"], row["provider"]) for row in other.get(base).json()["subscriptions"]] == [(first, "claude")]
     assert studio.rows(*left) == [(KIND,)]
     listed = other.get(f"{base}&kind={KIND}").json()["subscriptions"]
     assert {row["id"]: row["primary"] for row in listed} == {primary: True, further: False}
+    assert [row["provider"] for row in listed] == ["openai", "openai"]
     assert studio.rows(*left) == []
     for record_id in (primary, further):
         read = other.get(f"/v1/device/subscriptions/{record_id}")

@@ -203,13 +203,15 @@ describe('every open step on the sub-page of the situations', () => {
   it('reads only the next page while scrolling, and every shown page again on a new notice', async () => {
     const t = await world((w, before) => {
       const page = before === null ? 1 : Number(before);
-      return { items: [step(w, page)], next_before: page < 3 ? String(page + 1) : null, total: 3 };
+      // two steps a page: the focus goes on to the first new one, and only at the last one it asks for the next page
+      const items = [step(w, 2 * page - 1), step(w, 2 * page)];
+      return { items, next_before: page < 3 ? String(page + 1) : null, total: 6 };
     });
     full(t);
     const reads = () => t.client.of(ROUTE).map((call) => new URLSearchParams(call.target.split('?')[1]).get('before'));
-    for (const shown of [1, 2, 3]) {
+    for (const shown of [2, 4, 6]) {
       await waitFor(() => expect(screen.getAllByTestId('home.steps.open')).toHaveLength(shown));
-      if (shown < 3) act(() => screen.getByTestId('home.steps.page.rows.older').focus());
+      if (shown < 6) act(() => screen.getByTestId('home.steps.page.rows.older').focus());
     }
     expect(reads()).toEqual([null, '2', '3']);
     act(() => putPage(t.store, [notification('n1', { kind: 'task.attention' })], null));
