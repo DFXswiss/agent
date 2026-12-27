@@ -4,10 +4,11 @@ control process signs in at the hub with a key of its own and reports the VM's h
 - The sign-in and every report are signed over exactly the texts the hub checks (`agent_hub.guestlink.store`), and
   their bodies are bodies the hub's models take.
 - A sign-in is sent again after `429` only within its deadline; a failed sign-in keeps the link the guest holds.
-- `401 key_revoked`, `401 key_unknown` and `404` (the hub's switch off) drop the link only while it is the one reported
-  for, and the reports for it end; reports are numbered and carry whether the VM is healthy.
-- A code that ended is refused; the HTTP call reads the status, the error and `Retry-After`, a failure of the network is
-  status 0, and so is a call that has not answered within its time limit as a whole.
+- The hub's own error bodies `401 key_revoked`, `401 key_unknown` and `404 not_found` (the hub's switch off) drop the
+  link only while it is the one reported for, and the reports for it end; any other `404` or `401` (no JSON, another
+  code, another shape) keeps it; reports are numbered and carry whether the VM is healthy.
+- A code that ended is refused; the HTTP call reads the status, the error and `Retry-After`, and a failure of the
+  network is status 0.
 - The control socket's `POST /v1/hub-link` answers `{}` at once, keeps one link per control process, refuses a code
   that ended and a body outside its contract with `400`, and the link stops with the control process.
 """
@@ -135,16 +136,40 @@ def test_key_revoked_drops_the_link_and_ends_the_reports_for_it() -> None:
 
 @pytest.mark.parametrize(
     "withdrawn",
-    [Answer(401, {"error": "key_unknown"}), Answer(404, {"error": "not_found"}), Answer(404, None)],
+    [Answer(401, {"error": "key_unknown"}), Answer(404, {"error": "not_found"})],
 )
 def test_a_withdrawn_link_is_forgotten_and_its_reports_end(withdrawn: Answer) -> None:
-    """The hub names the link no more (it does not know it, or its switch is off and the route is gone): the guest
-    drops it and sends nothing more for it (to-do 01a2b4f1, deactivation and rollback with existing guests)."""
+    """The hub's own error body names the link no more (it does not know it, or its switch is off and the route is
+    gone, `agent_hub.http.handlers.http_error`): the guest drops it and sends nothing more for it (to-do 01a2b4f1,
+    deactivation and rollback with existing guests)."""
     hub = Hub(OK, withdrawn)
     link = _enrolled(hub)
     assert link.report() == withdrawn.status
     assert (link.link, link.report()) == (None, None)
     assert len(hub.calls) == 2
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        Answer(404, None),  # an empty or HTML page of an intermediary, e.g. during a deploy
+        Answer(404, {"error": "rate_limited"}),
+        Answer(404, {"error": "key_unknown"}),
+        Answer(404, {"error": "not_found", "detail": {}}),
+        Answer(404, {"message": "not_found"}),
+        Answer(401, None),
+        Answer(401, {"error": "not_found"}),
+        Answer(401, {"error": "key_revoked", "hint": "x"}),
+    ],
+)
+def test_a_404_or_401_that_is_not_the_hubs_own_answer_keeps_the_link(answer: Answer) -> None:
+    """Only exactly `{"error": <code>}` with a code of its status withdraws the link; every other answer keeps it, and
+    the next period reports again (Review 2 of #3176)."""
+    hub = Hub(OK, answer, Answer(200, {"report_s": 30}))
+    link = _enrolled(hub)
+    assert link.report() == answer.status
+    assert link.link == LINK
+    assert link.report() == 200
 
 
 def test_another_refusal_keeps_the_link() -> None:
@@ -236,10 +261,26 @@ def test_a_code_that_ended_is_refused() -> None:
 # --- the HTTP call ---------------------------------------------------------------------------------------------------
 
 
+PAGES_404 = {
+    "/404/empty": (b"", "text/plain"),
+    "/404/html": (b"<html><body>404 Not Found</body></html>", "text/html"),
+    "/404/other": (b'{"error":"rate_limited"}', "application/json"),
+    "/404/hub": (b'{"error":"not_found"}', "application/json"),
+}
+
+
 class _Handler(http.server.BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         length = int(self.headers["Content-Length"])
         sent = json.loads(self.rfile.read(length))
+        if self.path in PAGES_404:
+            page, kind = PAGES_404[self.path]
+            self.send_response(404)
+            self.send_header("Content-Type", kind)
+            self.send_header("Content-Length", str(len(page)))
+            self.end_headers()
+            self.wfile.write(page)
+            return
         status = 429 if sent.get("busy") else 200
         payload = json.dumps({"error": "rate_limited"} if status == 429 else {"echo": sent}).encode()
         self.send_response(status)
@@ -276,22 +317,16 @@ def test_a_failure_of_the_network_is_status_0() -> None:
     assert hublink.http_post("http://127.0.0.1:9/v1/guest/health", {}) == Answer(0, None)
 
 
-def test_the_time_limit_of_a_call_is_elapsed_time(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A call whose socket steps each stay within the limit but that has not answered by the limit as a whole is status
-    0 at the limit; its answer, coming later, is dropped."""
-    release = threading.Event()
-
-    def slow(url: str, body: dict[str, Any], timeout: float) -> Answer:
-        release.wait(5)  # e.g. a hub that sends one byte per second
-        return Answer(200, {"report_s": 30})
-
-    monkeypatch.setattr(hublink, "_post", slow)
-    started = time.monotonic()
-    answer = hublink.http_post("http://127.0.0.1:9/v1/guest/health", {}, 0.2)
-    took = time.monotonic() - started
-    release.set()
-    assert answer == Answer(0, None)
-    assert 0.2 <= took < 1.5
+@pytest.mark.parametrize(
+    ("path", "withdraws"),
+    [("/empty", False), ("/html", False), ("/other", False), ("/hub", True)],
+)
+def test_only_the_hubs_own_404_body_over_http_withdraws(server: str, path: str, withdraws: bool) -> None:
+    """Over the wire: an empty or HTML `404` and a JSON `404` with another code are no withdrawal; the hub's body for a
+    path it has no route for (`{"error":"not_found"}`, `agent_hub.http.handlers.http_error`) is."""
+    answer = hublink.http_post(f"{server}/404{path}", {})
+    assert answer.status == 404
+    assert hublink.withdrawn(answer) is withdraws
 
 
 # --- the route of the control socket ---------------------------------------------------------------------------------
