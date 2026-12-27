@@ -166,6 +166,9 @@ def test_what_nothing_closes_hides_neither_a_marker_nor_a_comment() -> None:
     marker = "\nit.skip('b', () => {});"
     assert found("const a = `src /* b`;" + marker) == [(2, SKIP)]
     assert found("const a = `one\n  /* two`;" + marker) == [(3, SKIP)]
+    inside = "const a = `src /* b`;\nif (a) {\n// why\n  it.skip('b', () => {});\n}"
+    assert found(inside) == []
+    assert found(inside.replace("if (a)", "describe('c', () =>")) == [(4, SKIP)]
     for line in ("const a = /'/;", "<b>don't</b>", "const a = `one\n  two`;", r"const a = /\'/;"):
         assert found(line + marker) == [(line.count("\n") + 2, SKIP)], line
         # a backtick in the comment pairs with none before it
