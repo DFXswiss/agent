@@ -543,7 +543,7 @@ Size limits from `04-crypto.md` E8.
   - Partial index `task_attention_step` (`ref_id`,`since`,`task_id`) WHERE `reason` = `assigned` (ADR-2911, hub migration `20261226140000_open_steps`): the open steps of a person across organizations, read by `GET /v1/me/open-steps`.
     The migration also removes the records of open requests derived otherwise before, which `attention.backfill` derives again.
   - Column `need` text NULL (ADR-2911 decision 5, hub migration `20261227063500_open_steps_need_and_age`): on the record of an open step what the agent on it waits for (`credit_empty`, `device_missing`, `quota_choice`), null otherwise; not served, only the notices read it.
-    The migration also sets `since` of every open step to the time its task was captured; a record derived again takes that time as well.
+    The migration also sets `since` of every open step to the time its task was captured; a record derived again and a step opened again after it was closed take that time as well.
   - Notes: projection, ADR-076 (KOR-39); derived from task, session and operation metadata; written by `agent_hub.attention.store.refresh`, and by `agent_hub.attention.store.announce`, which only raises `updated_at` and resends the record after a change of the task's chosen device (contracts/changes/ATTENTION-STATE.md); exported with the org
   - Column `count_xid` bigint NULL (ADR-108 section 1b, #2196, hub migration `20261223094944_task_counts_kept`): the transaction that last inserted the record or changed its `category`, `reason` or `since`, set by the trigger `task_attention_count_mark` before the row is written; the trigger `task_attention_count_unmark` marks the task of a deleted record.
     The partial index `task_attention_count_xid` (`count_xid`) WHERE `count_xid` IS NOT NULL (migration `20261223094946_task_counts_kept_index`, built concurrently) reads the records marked since the watermark of the kept counts.
@@ -1625,7 +1625,8 @@ The backup exports none of them: a restored hub projects its audit again.
   - Keys: UNIQUE (`repo_id`) WHERE `ended_at` IS NULL; UNIQUE (`repo_id`, `night`) WHERE `night` IS NOT NULL; index (`org_id`, `created_at` DESC, `id` DESC); index (`repo_id`, `number`) WHERE `number` IS NOT NULL (since `20261227030000_measuring_changes`)
   - Notes: one measuring run of a core repository at one commit of develop, by the hub's clock or by hand (`agent_hub.measuring`); `commit_sha` and `number` are the commit and the pull request it ended with, by which the hub knows that pull request (`agent_hub.prflow.measured`).
     `head` is the head of develop at the start as `core_branch.lists_sha` holds it, and `lists` the blob IDs of its two lists there: the VMs are planned from exactly these.
-    Never deleted (E-66); every overwrite of the four tables is kept by `hub.keep_row()`.
+    `beside` uuid[] are the core repositories its VMs need next to the measured one, `beside_heads` text[] the head of develop of each at the start, as many (since `20261227073000_measuring_sources`).
+    Never deleted (E-66); every overwrite of the five tables is kept by `hub.keep_row()`, that of `measuring_source` without its links.
 - Table: `measuring_job` (same migration; `kind` since `20261226132000_measuring_job_kinds`, the placement since `20261226190000_measuring_placements`)
   - Columns: `id` PK, `org_id`, `run_id` → `measuring_run`, `kind` (`test`, `time`, `enter`), `state` (`waiting`, `placed`, `done`, `unfinished`), `attempts`, `losses` (0-2), `cores`, `seconds`, `device_id` NULL, `reason` NULL, `placed_at` NULL, `claim` uuid and `started_at` (both or none), `session_id` uuid NULL, `refused` uuid[], `refused_at` NULL, `waits_since`, `ended_at` NULL
   - Keys: index (`run_id`); index (`seconds` DESC, `id`) WHERE `state` = 'waiting'; index (`device_id`) WHERE `state` = 'placed'
@@ -1633,6 +1634,11 @@ The backup exports none of them: a restored hub projects its audit again.
     A device that refuses the VM before it exists costs no loss; `refused` keeps it out for a while.
     `claim` is the ID the device gave its start: another one is a runner that restarted, so its VM is lost.
     `session_id` is the session the newest placement was made for, whose workgroup the device serves and to which the VM is billed.
+- Table: `measuring_source` (migration `20261227073000_measuring_sources`)
+  - Columns: (`job_id` → `measuring_job`, `placement`) PK, `org_id`, `wanted`, `asked_at`, `links` jsonb NULL, `fetched_at` NULL
+  - Keys: index (`asked_at`) WHERE `wanted`; index (`fetched_at`) WHERE `links` IS NOT NULL
+  - Notes: the source a VM of a run waits for: `wanted` until the job `measuring.source` has fetched GitHub's short-lived `links`, one per repository (`agent_hub.measuring.sources`).
+    The job empties the links after two minutes; they are in no history row and not in the export.
 - Table: `measuring_setting` (migration `20261226190000_measuring_placements`)
   - Columns: `org_id` PK, `task_id` → `task`, `free_percent` (0-90), `set_by`, `set_at`
   - Notes: the fixed task the VMs of the organization's runs belong to and are billed to, and the share of every device's VM memory they leave free; without a row no run starts.
@@ -3393,6 +3399,7 @@ wipe never changes the identity (legacy rule).
 - Table: `run_grant` ([ADR-2970](../adr/2970-a-test-run-gets-model-access-through-a-grant-of-its-own.md), runner migration `20261226141211_run_grant`)
   - Columns: `grant_id` uuid PK, `placement_id` uuid unique, `run_key`, `token_digest` bytea (SHA-256 of the token, never the token), `used_tokens` bigint, `issued_at`, `ended_at` NULL
   - Notes: only in use on a central executor (`agent_runner.relay.runs`): the grants of placed test runs; it names no task or session, and a grant ends with its attempt and 90 minutes after its issue.
+    `used_tokens` holds the run's whole limit from the moment the grant is served, and what was really used only after the executor stopped in order without a request of the run under way.
 - Table: `subscription_renewal` (KOR-71, runner migration 0033)
   - Columns: renewals of further subscriptions not yet confirmed by the hub: the sealed next record version and the sealed record it replaces (ciphertext only)
   - Notes: the device that measures an owner stores the provider's new tokens before it writes them (ADR-092 §2)

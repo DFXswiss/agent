@@ -150,11 +150,11 @@ class Repository:
         return commit
 
 
-class ResultWriter(Coordination):
-    """The coordination executor's writer (`Coordination`) for the repositories of measuring runs."""
+class Access(Coordination):
+    """The coordination executor's access (`Coordination`) to the repositories of measuring runs."""
 
-    def repository(self, org: str, name: str) -> Repository:
-        """The repository for the organization `org`; `NotWritten` while the hub may not write there."""
+    def client(self, org: str, name: str, role: str, operation: str) -> Client:
+        """The client of the operation for the repository; `NotWritten` while the hub may not reach it for `org`."""
         provider = self._source()
         if provider is None:
             raise NotWritten(shared.refusal())
@@ -163,9 +163,17 @@ class ResultWriter(Coordination):
         if not self.permits(org, name):
             raise NotWritten("not_permitted")
         try:
-            return Repository(provider.role(ROLE).client(OPERATION, name, tenant=org), name)
+            return provider.role(role).client(operation, name, tenant=org)
         except DfxAppError as error:
             raise NotWritten(error.code) from error
+
+
+class ResultWriter(Access):
+    """The writer of the results."""
+
+    def repository(self, org: str, name: str) -> Repository:
+        """The repository for the organization `org`; `NotWritten` while the hub may not write there."""
+        return Repository(self.client(org, name, ROLE, OPERATION), name)
 
 
 WRITER: list[Any] = [ResultWriter()]
