@@ -33,7 +33,7 @@ from agent_hub.audit.query import (
 )
 from agent_hub.crypto.encoding import b64u_encode, format_time
 from agent_hub.errors import HubError
-from agent_hub.events import paging, totals
+from agent_hub.events import paging, tally
 from tests.platform.contracts.audit_details import valid_detail
 from tests.platform.hub.agents.support import stored_agent
 from tests.platform.hub.monitoring.support import Watch
@@ -374,7 +374,7 @@ def account_plans(
         connection.execute(NO_JIT)
         found = connection.execute(f"EXPLAIN (ANALYZE, TIMING OFF) {statement}", params).fetchall()
         keys = connection.execute(statement, params).fetchall()
-        keys = (totals.split(keys)[1] if counted else keys)[:10]
+        keys = (tally.split(keys)[1] if counted else keys)[:10]
         assert keys
         rows, values = account_rows_statement(user, keys)
         connection.execute(READ_AHEAD)
@@ -418,8 +418,8 @@ def test_the_account_audit_reads_its_indexes_and_the_rows_of_its_page(
     past = parse_window(format_time(start), format_time(start + timedelta(minutes=1)))
     ended = parse_window(None, format_time(start))
     newest = watch.world.rows("SELECT max(seq) FROM hub.audit")[0][0]
-    for bound in (totals.TOTAL_MAX, 5):
-        monkeypatch.setattr(totals, "TOTAL_MAX", bound)
+    for bound in (tally.TOTAL_MAX, 5):
+        monkeypatch.setattr(tally, "TOTAL_MAX", bound)
         for window in (EVERY_TIME, past, ended):
             for cursor in (None, newest) if window is past else (None, newest, newest // 2):
                 found, read, count = account_plans(watch, user, cursor=cursor, window=window)
@@ -541,7 +541,7 @@ def test_the_account_audit_names_the_total_of_what_it_lists(watch: Watch, monkey
     none = watch.member.browser.get("/v1/me/audit", params={"from": later, "to": earlier, "limit": "1"}).json()
     assert none == {"rows": [], "next_before": None, "total": 0}
     for bound in (1, 4, 8, 9):  # an account with more rows than the bound: the same pages, `total` one above it
-        monkeypatch.setattr(totals, "TOTAL_MAX", bound)
+        monkeypatch.setattr(tally, "TOTAL_MAX", bound)
         assert pages(4, **span) == (newest, {min(bound + 1, 9)})
 
 

@@ -9,7 +9,7 @@ from uuid import UUID
 import pytest
 
 from agent_hub.crypto.encoding import b64u_encode
-from agent_hub.events import totals
+from agent_hub.events import tally
 from agent_hub.loki import release
 from tests.platform.hub.loki.support import QUERY, Logs
 from tests.platform.hub.operations.support import Ops
@@ -165,7 +165,7 @@ def test_the_total_counts_the_queries_of_the_workgroup_alone(logs: Logs, monkeyp
         new_id(),
     )
     assert view(logs, limit="1")[1]["total"] == 3
-    monkeypatch.setattr(totals, "TOTAL_MAX", 1)
+    monkeypatch.setattr(tally, "TOTAL_MAX", 1)
     assert view(logs, limit="1")[1]["total"] == 2  # more than the bound
 
 

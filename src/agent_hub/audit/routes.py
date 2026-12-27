@@ -20,7 +20,7 @@ from uuid import UUID
 from fastapi import Query
 
 from agent_hub.audit import query, verification
-from agent_hub.events import totals
+from agent_hub.events import tally
 from agent_hub.events.routes import parse_count
 from agent_hub.features import MERGE_REQUESTS
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
@@ -80,7 +80,7 @@ async def get_audit(
     end: str | None = Query(default=None, alias="to"),
 ) -> dict[str, Any]:
     org_id = path_id(org)
-    count = parse_count(totals.bounded_limit(limit), query.LIST_DEFAULT, 1, query.LIST_MAX)
+    count = parse_count(tally.bounded_limit(limit), query.LIST_DEFAULT, 1, query.LIST_MAX)
     filters = query.parse_filters(
         {
             "action": action,
@@ -136,7 +136,7 @@ async def get_account_audit(
     credential: str | None = None,
 ) -> dict[str, Any]:
     """The caller's account audit (`agent_hub.audit.query.list_account_audit`, KOR-24)."""
-    count = parse_count(totals.bounded_limit(limit), query.LIST_DEFAULT, 1, query.LIST_MAX)
+    count = parse_count(tally.bounded_limit(limit), query.LIST_DEFAULT, 1, query.LIST_MAX)
     window = query.parse_window(start, end)
     counted = before is not None or limit is not None  # a request for a page names the total, one without none
     record = query.parse_credential(credential)

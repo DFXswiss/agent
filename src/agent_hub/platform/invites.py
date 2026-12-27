@@ -32,7 +32,7 @@ from agent_hub.audit.recorder import unchanged
 from agent_hub.config import LIMITS
 from agent_hub.crypto.encoding import b64u_decode, format_time, parse_time
 from agent_hub.errors import HubError
-from agent_hub.events import paging, totals
+from agent_hub.events import paging, tally
 
 MAX_LISTED = 1000
 MAX_HOURS = LIMITS["invite_max_seconds"] // 3600
@@ -159,7 +159,7 @@ def _time(value: datetime | None) -> str | None:
 def listing(connection: psycopg.Connection[Any], user: UUID, now: datetime, window: paging.Window) -> dict[str, Any]:
     """The platform user invitations, newest first (`created_at DESC, id DESC`): at most `MAX_LISTED` (`truncated:
     true` when cut), or one page of `window` with `next_before` (`agent_hub.events.paging`, ADR-086 section 2) and the
-    bounded `total` (`agent_hub.events.totals`); a user without the role sees and counts only its own. The whole list
+    bounded `total` (`agent_hub.events.tally`); a user without the role sees and counts only its own. The whole list
     is one range of the index `invite_platform`, a user's own one of `invite_platform_by`."""
     own = "" if require_inviter(connection, user) else " AND created_by = %(user)s"
     listed = f"scope = 'platform' AND kind = 'user'{own}"
@@ -169,7 +169,7 @@ def listing(connection: psycopg.Connection[Any], user: UUID, now: datetime, wind
         # the ID ties in byte order, whatever the database's collation (as `contexts.store` orders its tags)
         keyset = ' AND (created_at, id COLLATE "C") < (%(at)s, %(id)s)'
         params["at"], params["id"] = window.before
-    page = totals.read(
+    page = tally.read(
         connection,
         window,
         params,

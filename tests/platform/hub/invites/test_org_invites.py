@@ -21,7 +21,7 @@ from agent_hub.config import LIMITS
 from agent_hub.crypto import invite as invite_format
 from agent_hub.crypto.encoding import b64u_encode, format_time, parse_time
 from agent_hub.db.migrate import compose, load_migrations
-from agent_hub.events import paging, totals
+from agent_hub.events import paging, tally
 from agent_hub.invites import orgs as invite_orgs
 from agent_hub.orgs.append import append_batch
 from agent_hub.orgs.projections import rebuild_org
@@ -505,7 +505,7 @@ def test_the_filters_keep_rows_and_total_alike(
     second = draft.founder.browser.get(url, params={"state": "open", "limit": "1"}).json()
     rest = draft.founder.browser.get(url, params={"state": "open", "before": second["next_before"]}).json()
     assert ([item["invite_id"] for item in rest["invites"]], rest["total"], rest["next_before"]) == ([device], 2, None)
-    monkeypatch.setattr(totals, "TOTAL_MAX", 1)
+    monkeypatch.setattr(tally, "TOTAL_MAX", 1)
     assert draft.founder.browser.get(url, params={"limit": "1"}).json()["total"] == 2  # more than the bound
 
 

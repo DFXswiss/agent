@@ -2773,7 +2773,8 @@ catalog of §4.6.7.
 **Concurrent writes.**
 Every writer takes the locks in one order (`agent_hub.workitems.store.LOCK_ORDER`): the
 workgroup's advisory lock of its trees, then the organization's lock of its keys, then the base's order of
-`append_events` and the rows of tasks, and the global audit lock last.
+`append_events` (the organization's rows, the global audit lock, the scope heads) and the rows of tasks; a writer without
+events takes the global audit lock right before the rows of tasks.
 The trigger `task_tree` takes the tree lock for
 every change of a parent, a level or a topic, the trigger `task_key_assign` the keys lock for every insert with a topic
 and every topic change; the routes take them first: `PUT /v1/tasks/{task}/fields` - after it checked that the task
@@ -2875,8 +2876,8 @@ The tables are
   The person of a log is an active member with
   access to the task's workgroup: a support person logs nothing (ADR-906 §12 invariant 16).
 - **Concurrency.**
-  Every write of the time takes the task's row lock first (step 3 of
-  `agent_hub.workitems.store.LOCK_ORDER`) and the audit lock last; no lock is added.
+  Every write of the time takes the task's row, and right before it the audit lock (step 4 of
+  `agent_hub.workitems.store.LOCK_ORDER`); no lock is added.
   Logs, edits, voids and the fields
   route's write of the estimates of one task run one after the other: no log is counted twice, voided twice or replaced
   twice, and no change of the remaining estimate is lost.
@@ -3414,12 +3415,17 @@ For the kinds `github` and `claude_subscription` (KOR-69, ADR-090: further Claud
 so clients and runners from before KOR-47 keep working with exactly the account they knew; further accounts and company accounts (owner = an organization) are reached through `/v1/github-identities/{id}` and `/v1/device/github-identities/{id}` (ADR-078).
 After the primary record was deleted the old endpoints answer `404` as after a disconnect.
 | `POST /v1/me/credentials/rotate` | user | `{epoch,wraps[],records[]}` → `{}` (CK rotation, all records re-encrypted atomically; non-primary `github` records may be left out and keep their epoch, a current client re-seals them, ADR-078 §1); records and wraps by the user or by the user's own-identity agent (ADR-082 §9.5) |
-| `GET /v1/me/github-identities` | user | → `{identities:[{id,owner_id,owner_kind,primary,version,epoch,created_at,updated_at,app}],defaults:[{scope,scope_id,identity_id,set_by,set_at}],enablement:[{identity_id,wg_id}],choices:[{wg_id,usable,usable_others?,automatic}]}`: the caller's own `github` records and the company records of every organization the caller is an active member of;
+| `GET /v1/me/github-identities` | user | `?owner=&before=&limit=` (all optional, below) →
+`{identities:[{id,owner_id,owner_kind,primary,version,epoch,created_at,updated_at,app}],defaults:[{scope,scope_id,identity_id,set_by,set_at}],enablement:[{identity_id,wg_id}],choices:[{wg_id,usable,usable_others?,automatic}]}`: the caller's own `github` records and the company records of every organization the caller is an active member of;
 the defaults of those organizations and of their workgroups the caller reads, without a default naming a company record in a private organization; the workgroups each of those company records is enabled for, among the workgroups the caller reads (every workgroup of an organization the caller administers);
 per workgroup the caller has access to (sorted by workgroup) what a task there may choose as the hub computes it (rule E-58): `usable` – the own records, then the company records of the workgroup's organization enabled for it (none in a private organization), in list order: what a task the caller owns may choose –, `usable_others` – those company records alone:
 what a task of another owner may choose (ADR-628) – and `automatic` – the workgroup's default, else the organization's, each only while enabled for the workgroup; null in a private organization or without one (the task owner's own account acts where the owner released it to the workgroup, ADR-628, ADR-636);
 `PUT /v1/tasks/{task}/github-identity` refuses the caller's own records for a task of another owner.
-Clients show these and compute neither; they keep only their checks of what they verified themselves (an own record that opens, a company record no revoked agent wrote, a team organization by the verified log) (KOR-47, ADR-078, ADR-113); `app` is `{app_id,slug}` of the GitHub App a company record holds, else null (ADR-681) |
+Clients show these and compute neither; they keep only their checks of what they verified themselves (an own record that opens, a company record no revoked agent wrote, a team organization by the verified log) (KOR-47, ADR-078, ADR-113); `app` is `{app_id,slug}` of the GitHub App a company record holds, else null (ADR-681);
+with `owner`, `before` or `limit` (1-200, default 50) one page, only the records of `owner` where named (the caller or an organization the caller is an active member of, else `404 not_found`), with `next_before` and `total` (counted in the statement of the page up to 10001);
+a page has the caller's primary record first, then the defaults of the organizations, then the defaults of the workgroups the caller reads, then the other records, each group newest change first;
+so the first page without `owner` always shows the primary record and as many defaults of organizations as fit behind it, and with `owner` the primary record of the caller or the default of that organization;
+a page names in `defaults` and `enablement` only its own identities, ends before `limit` where their `enablement` would pass 20000 entries, and has no `choices` (`contracts/changes/LISTS-ACCOUNT.md`) |
 | `GET /v1/github-identities/{id}` | user | → `{owner_id,owner_kind,primary,record,app}` for an own record or a company record of an organization the caller is an active member of (`app` as in the list, ADR-681); otherwise `404` |
 | `PUT /v1/github-identities/{id}` | user | `{owner_id,record,expected_version,key?,app?}` (0 = create) → `{version}`: owner = the caller (sealed under the caller's `CK`, author the caller; a first record becomes primary) or an organization the caller is an active admin of (`403 forbidden` otherwise;
 with `key {epoch,wraps}`: a fresh epoch – current + 1 – of the organization's `cred` scope and its wraps for every reader device, the devices of the organization only; the record sealed under it, author the caller, never primary; ADR-078 §1); at most 20 `github` records per owner;
@@ -3643,7 +3649,8 @@ The `404` rule comes first (also for an agent of a person who is no active admin
 then the admin right again under the organization's lock (a demotion that committed meanwhile: `404`); another record or version than the stored one (the login was replaced, or deleted and stored anew) `409 version_conflict` with `detail.expected`, nothing audited |
 | `POST /v1/orgs/{org}/kas/move` **(ADR-418 as amended)** | org:admin | `{record,expected_version}` → `{version}`: the caller's own `kas` record becomes the organization's in one statement - `record` is its body sealed again under the organization's current epoch with its ID and its version + 1, `expected_version` its stored version (`409 version_conflict` with `detail.expected` otherwise).
 No own record `404 not_found`; the organization holds one already `409 conflict` with `detail.reason` `exists` (nothing changes); a repeat of a finished move answers the stored version; the devices of the caller's `CK` are noticed; audit `credential.delete` (`owner_kind` `user`) and `credential.put` (`owner_kind` `org`) |
-| `GET /v1/me/mailboxes` | user | → `{mailboxes:[{id,owner_id,primary,version,epoch,created_at,updated_at,use,write}]}`: every `mailbox` record of the caller (newest change first) with the mirror of its release `use {wgs}` or `null` (KOR-74, ADR-099 §2) and the writing settings `write {business, confirm}` (ADR-904 S2a; both false without a row) |
+| `GET /v1/me/mailboxes` | user | `?before=&limit=` (both optional) → `{mailboxes:[{id,owner_id,primary,version,epoch,created_at,updated_at,use,write}]}`: every `mailbox` record of the caller (newest change first) with the mirror of its release `use {wgs}` or `null` (KOR-74, ADR-099 §2) and the writing settings `write {business, confirm}` (ADR-904 S2a; both false without a row);
+with `before` or `limit` (1-200, default 50) one page in the same order, `next_before` and `total`, the caller's mailboxes counted in the statement of the page up to 10001 (`contracts/changes/LISTS-ACCOUNT.md`) |
 | `PUT /v1/mailboxes/{id}/write` **(ADR-904 S2a)** | user | `{business, confirm}` → `{write}`: the settings of the writing operations on an own mailbox (`business`: it serves every task of a workgroup it is released to, else it is personal, decision 13;
 `confirm`: every `mail.send` waits for the owner's confirmation, decision 8, optional - the semantics of `PUT /v1/vault/items/{id}/send`: every later send waits for the user who switched it on, here always the mailbox's owner, held in the one hold of both stages and decided through `GET /v1/me/vault-confirmations` and `PUT /v1/vault/items/{id}/confirmations/{operation}`);
 both replaced, a repeat changes nothing; another person's mailbox `404`; audit `mail.settings` |
@@ -3708,7 +3715,8 @@ the same decision again changes nothing; another decision of a decided one `409 
   - Request → Response: → `{public_key}` (b64u of the hub's VAPID P-256 point, RFC 8292; created on first use, used for nothing but push)
 - Endpoint: `GET /v1/me/push-subscriptions`
   - Right: user
-  - Request → Response: → `{subscriptions:[{subscription_id,service,created_at,last_used_at,endpoint_sha256}]}` oldest first; never the endpoint
+  - Request → Response: `?limit=&endpoint_sha256=` (both optional) → `{subscriptions:[{subscription_id,service,created_at,last_used_at,endpoint_sha256}]}` oldest first; never the endpoint.
+    With a parameter at most `limit` of them (1-20, default 20), `total` (every subscription of the caller, at most 20) and `own`: the row whose endpoint has the SHA-256 `endpoint_sha256`, also when it is not among the shown ones, else null (`contracts/changes/LISTS-ACCOUNT.md`)
 - Endpoint: `POST /v1/me/push-subscriptions`
   - Right: user
   - Request → Response: `{endpoint,keys:{p256dh,auth},lang}` → `{subscription_id}`; upsert by endpoint (the same browser keeps its ID and moves to the user signed in); `https` on a known push service only, keys a P-256 point and a 16-byte secret, else `400 request_invalid`; at most 20 per user, the one stored least recently gives way
@@ -6755,11 +6763,17 @@ An `event` item whose only
 failure is E6 (`epoch_stale`) gets `status:"reseal"`; processing of the batch stops there (`acked_through` =
 previous item) and the runner re-seals it with the current epoch.
 An `event` item of kind `workvm.run` or `workvm.state` from an older runner is acknowledged (`ok`) and gets its receipt, but the hub stores no event and writes no audit row for it (rule 3a of `agent_hub.outbox.process`, [ADR-3022](../adr/3022-what-the-hub-stops-keeping.md)).
-The hub applies the leading `metrics` items before the batch's events, so the batch does not hold the scope heads for them (`agent_hub.outbox.process.early_items`, ADR-1191).
-The answer is that of the request order, and after a reseal no later item is applied.
-Before any other step the hub locks the work VMs of the batch's new `metrics` items that have no newest row within the
+The hub stores a batch in consecutive parts, in request order, each complete in one transaction: its events, its other items, their receipts and the stream position (`agent_hub.outbox.process`, rule 2, ADR-1191).
+A part ends where an event would share a transaction with an item that may wait for a lock of other writers.
+An event with an audit row of its own shares a part with other events only, so a part also ends between it and an item that takes no such lock.
+A batch without either is one part.
+A part acknowledges no item behind it, also when another push of the device moved the stream position further meanwhile.
+The part that takes the item compares its body with the receipt first.
+After 4 parts, or when a part after the first fails, the batch ends there: `acked_through` = the last item of the last stored part and no result for a later item, as after a reseal, and the runner pushes the rest from there.
+A failure of the first part is the answer of the batch, and nothing of it is stored.
+Before any other step of a part the hub locks the work VMs of its new `metrics` items that have no newest row within the
 raw retention, without waiting (WORKVM-CAP, `agent_hub.outbox.process.claim_workvms`); the batch ends before the first new item that names a work VM another push
-holds now, or that would take the batch over 256 distinct work VMs (the first new item is always taken): `acked_through`
+holds now, or that would take the part over 256 distinct work VMs (the first new item is always taken): `acked_through`
 = previous item and no result for it or a later item, as after a reseal, and the runner pushes the rest from there.
 An item rejected for content reasons (e.g. `kind_not_allowed`) is acknowledged with `status:"rejected"` and
 logged; the sequence continues (a poison item must not block the stream).
@@ -7396,7 +7410,7 @@ With `limits.finding_classes` the runner names those that are exactly true in `h
 The flags of a kind of record (docs/platform/pull-request-records.md, `agent_hub.records.kinds`): the device state names `limits.local_ci_record`, true exactly while `pull_records` and `pull_records_local_ci` are on, and `limits.local_ci_decides`, true exactly while `records_decide` is on as well, read from the hub's switches without a statement.
 It names `limits.release_record` the same way, true exactly while `pull_records` and `pull_records_release` are on (`agent_hub.operations.device_state`).
 It names `limits.hub_self_merge`, the hub's switch of that name, and `limits.review2_after`, the repositories and bases whose Review 2 follows the hub's merge, which names pairs only while that switch is on.
-While a pair is named and the review records decide that pull request, the runner's approval gate holds no merge of a pull request of that repository and base on its Review 2 (`agent_runner.github.review_records.follows`, contract change M-PR2550).
+While a pair is named and the review records decide that pull request, the runner's approval gate holds no merge of a pull request of that repository and base on a Review 2 that is not there yet, but one with a merge blocker holds it (`agent_runner.github.review_records.follows`, contract change M-PR2550).
 While the switch is off, the device state names false and an empty list.
 It names `limits.pull_records_outside_hub`, the hub's switch of that name, which the runner names in `harness.rule_switches` only to a guest with the change `OUTSIDE-HUB-RULES` (contract change OUTSIDE-HUB-RULES).
 The runner names `local_ci_record` only while the first is true, and its approval gate reads `GET /v1/device/core-local-ci` only while the second is true (`agent_runner.operations.record_kinds`); absent (an older hub) both are off and the runner works as before.

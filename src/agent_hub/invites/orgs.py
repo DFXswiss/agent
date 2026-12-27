@@ -22,7 +22,7 @@ The package is also deleted when the invitation is used (the `accept` of the org
 `used` > `revoked` > `expired` > `open` (the precedence of the platform invitations, `agent_hub.platform.invites`)
 and the inviter's `status` with `accepted_by` (`status_of`; the web client and the agent tool show it and compute
 none of their own): at most `MAX_LISTED`, or page by page with `before`/`limit` (ADR-086 section 2,
-`agent_hub.events.paging`), every page with the bounded `total` of the list (`agent_hub.events.totals`). `kind` keeps
+`agent_hub.events.paging`), every page with the bounded `total` of the list (`agent_hub.events.tally`). `kind` keeps
 the invitations of people or of devices, `state` those that still stand (`STATES`): rows and total alike, so a client
 that shows only open invitations names the hub's number of them.
 Audit: `invite.create`/`invite.revoke` (metadata only) next to the `log.<type>` rows of the log service.
@@ -46,7 +46,7 @@ from agent_hub.audit.recorder import unchanged
 from agent_hub.config import LIMITS
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.errors import HubError
-from agent_hub.events import paging, totals
+from agent_hub.events import paging, tally
 from agent_hub.orgs import logs, rights
 from agent_hub.orgs.append import Appender, AppendResult, Extra, append_batch
 from agent_hub.platform.invites import state_of
@@ -348,7 +348,7 @@ def listing(
         # the invitation ID is text: it ties in byte order, whatever the database's collation
         keyset = ' AND (i.created_at, i.id COLLATE "C") < (%(at)s, %(id)s)'
         params["at"], params["id"] = window.before
-    page = totals.read(
+    page = tally.read(
         connection,
         window,
         params,

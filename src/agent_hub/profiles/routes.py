@@ -44,7 +44,7 @@ from agent_hub.audit.recorder import unchanged
 from agent_hub.credentials.eligibility import org_device_ids
 from agent_hub.device.features import AGENT_PROFILES, outdated_devices
 from agent_hub.errors import HubError
-from agent_hub.events import totals
+from agent_hub.events import tally
 from agent_hub.events.paging import LIST_MAX
 from agent_hub.events.routes import parse_count
 from agent_hub.features import TASK_HANDLING
@@ -183,7 +183,7 @@ async def list_profiles(
 ) -> dict[str, Any]:
     user, wg_id = user_id(principal), path_id(wg)
     # `limit` (1 to 200): the first profiles by name with the `total` of them all; without it every profile, no total
-    first = None if limit is None else parse_count(totals.bounded_limit(limit), LIST_MAX, 1, LIST_MAX)
+    first = None if limit is None else parse_count(tally.bounded_limit(limit), LIST_MAX, 1, LIST_MAX)
 
     def work(connection: Any) -> dict[str, Any]:
         rights.require(connection, user, rights.WG_READ, wg_id=wg_id)
@@ -191,7 +191,7 @@ async def list_profiles(
         if not context.config.features.enabled(TASK_HANDLING):
             # the feature off: its built-in profile is shown nowhere (ADR-1012 section 6)
             listing = [item for item in listing if item["name"] != model.TASK_ORCHESTRATOR]
-        total = {} if first is None else {"total": min(len(listing), totals.TOTAL_MAX + 1)}
+        total = {} if first is None else {"total": min(len(listing), tally.TOTAL_MAX + 1)}
         # the rights are chosen like types (ADR-912)
         return {"profiles": listing[:first], "classes": {**CLASSES, **RIGHTS}, **total}
 

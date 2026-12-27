@@ -32,7 +32,7 @@ import pytest
 
 from agent_hub.audit import query as audit_query
 from agent_hub.crypto.encoding import format_time
-from agent_hub.events.totals import TOTAL_MAX
+from agent_hub.events.tally import TOTAL_MAX
 from tests.platform.hub import statement_budget
 from tests.platform.hub.agents.support import stored_agent
 from tests.platform.hub.conftest import HubDatabase

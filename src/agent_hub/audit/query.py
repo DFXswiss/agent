@@ -41,7 +41,7 @@ they throw away rows of one merge request alone, and the count reads at most the
 user wrote outside any org (`actor_id` = the user and no `org_id`: sign-in, passkeys, recovery, agents) and every row
 written by a request of one of the user's agents (`agent_id`), in an org or not; the time window applies as for the
 org audit. A request with `before` or `limit` also gets `total`, the rows of the time window, whatever the cursor, and
-bounded (`agent_hub.events.totals`); no other request counts. Count and page are found from four indexes that hold only
+bounded (`agent_hub.events.tally`); no other request counts. Count and page are found from four indexes that hold only
 such rows (`account_statement`), then the page's rows are read from the table (`account_rows_statement`): a row of the
 audit read from the table is one random read on a cold cache, and no account walks the audit of everyone else, whatever
 its rows and its window.
@@ -90,7 +90,7 @@ from agent_hub.audit.checkpoint import AuditCheckpoint, checkpoint_valid, newest
 from agent_hub.crypto.encoding import MAX_SAFE_INTEGER, b64u_decode, b64u_encode, canonical, format_time
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.errors import HubError
-from agent_hub.events import paging, totals
+from agent_hub.events import paging, tally
 from agent_hub.orgs.rights import org_role
 
 Connection = psycopg.Connection[Any]
@@ -113,7 +113,7 @@ HISTORY = "pr.merge_request"
 """The one action whose rows of a target are counted (module docstring, "Total of a history")."""
 HISTORY_MAX = 1000
 """The most rows the total of a history counts exactly; the contract's `maximum` is one more. Lower than the bound of
-`agent_hub.events.totals`, since on a cold cache the newest rows, which no VACUUM has seen yet, are read from the table:
+`agent_hub.events.tally`, since on a cold cache the newest rows, which no VACUUM has seen yet, are read from the table:
 with 10,000 a first call took up to 87 ms on a work VM."""
 HISTORY_SCAN = 5000
 """At most this many of the newest rows of a history are read for its total: a member or a filter may throw most of them
@@ -493,7 +493,7 @@ def account_statement(
     user: UUID, *, cursor: int | None, limit: int, window: Window, counted: bool
 ) -> tuple[str, dict[str, Any]]:
     """The statement that finds a page of the account audit, and its parameters: the `_KEYS` of `limit` + 1 rows, newest
-    first, and, `counted`, the `total` (`totals.joined`). It reads index entries only.
+    first, and, `counted`, the `total` (`tally.joined`). It reads index entries only.
 
     A page is ordered by `seq` and its window bounds `at`. Neither follows from the other: a row that waited for its
     place in the chain keeps its old `at` (`agent_hub.audit.readwait`), however long it waited. So the indexes hold an
@@ -523,7 +523,7 @@ def account_statement(
         "whole_to": whole_to,
         "days": days,
         "limit": limit + 1,
-        "bound": totals.TOTAL_MAX + 1,
+        "bound": tally.TOTAL_MAX + 1,
     }
     inside = "" if window.since is None else " AND at >= %(since)s"
     inside += "" if window.before is None else " AND at < %(until)s"
@@ -594,7 +594,7 @@ def account_statement(
         f" (SELECT r.seq FROM {_AGENTS} AS s CROSS JOIN LATERAL {bounded(_AGENT)} AS r LIMIT %(bound)s)"
         " LIMIT %(bound)s"
     )
-    return f"{page} {totals.joined(count, f'SELECT {_KEYS} FROM page', _KEYS, 'r.seq DESC')}", params
+    return f"{page} {tally.joined(count, f'SELECT {_KEYS} FROM page', _KEYS, 'r.seq DESC')}", params
 
 
 def account_rows_statement(user: UUID, keys: list[tuple[Any, ...]]) -> tuple[str, list[Any]]:
@@ -639,7 +639,7 @@ def list_account_audit(
             connection.execute(NO_JIT)
             keys = connection.execute(statement, params).fetchall()
             if counted:
-                total, keys = totals.split(keys)
+                total, keys = tally.split(keys)
             if keys:
                 connection.execute(READ_AHEAD)
                 found = connection.execute(*account_rows_statement(user, keys[:limit])).fetchall()

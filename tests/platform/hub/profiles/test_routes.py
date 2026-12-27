@@ -11,7 +11,7 @@ import pytest
 from psycopg.types.json import Jsonb
 
 from agent_hub.device.features import AGENT_PROFILES
-from agent_hub.events import totals
+from agent_hub.events import tally
 from agent_hub.features import TASK_HANDLING
 from agent_hub.profiles.model import BUILTIN, CLASSES, ORCHESTRATOR, RIGHTS, TASK_ORCHESTRATOR
 from agent_hub.stream.publish import MemoryPublisher
@@ -64,10 +64,10 @@ def test_the_listing_names_the_roles_and_the_classes(ops: Ops) -> None:
 
 
 def test_the_total_of_the_profiles_is_bounded_as_every_total(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
-    """More profiles than `TOTAL_MAX` are named as one more than it (`agent_hub.events.totals`), never counted on."""
+    """More profiles than `TOTAL_MAX` are named as one more than it (`agent_hub.events.tally`), never counted on."""
     every = len(BUILTIN)
     for bound, total in ((every, every), (every - 1, every), (every - 2, every - 1)):
-        monkeypatch.setattr(totals, "TOTAL_MAX", bound)
+        monkeypatch.setattr(tally, "TOTAL_MAX", bound)
         assert _listing(ops, ops.scene.reader, params={"limit": "1"}).json()["total"] == total
 
 
