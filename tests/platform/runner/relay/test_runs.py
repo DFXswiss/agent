@@ -202,6 +202,21 @@ def test_the_origin_of_an_access(access: Any, origin: str) -> None:
 # -- the grant ---------------------------------------------------------------------------------------------------------
 
 
+def test_a_run_is_told_no_record_and_its_session_is(store_dsn: str) -> None:
+    """Review 1 of #3329: the program of a placed run calls the relay without a gateway that would keep the header
+    back, so its entry names no subscription record, unlike the one of a session on the same access."""
+    made = scene(store_dsn)
+    record = "01a269d0-0000-7000-8000-0000000000a1"
+    ordered = access_order(source="shared", subscription_id=record)
+
+    async def main() -> None:
+        await made.relay.run_pass(listing(run_entry(access=ordered), sessions=(entry(access=ordered),)))
+        found = made.relay.book._served
+        assert {key: item.record_id for key, item in found.items()} == {SESSION: record, runs.KEY + PLACEMENT: None}
+
+    asyncio.run(main())
+
+
 def test_a_run_gets_one_grant_beside_the_untouched_grant_of_its_session(store_dsn: str) -> None:
     made = scene(store_dsn)
 
@@ -220,6 +235,7 @@ def test_a_run_gets_one_grant_beside_the_untouched_grant_of_its_session(store_ds
         assert isinstance(found, books.Served)
         assert (found.session_id, found.seq, found.run_access) == (SESSION, None, ACCESS)
         assert found.run is made.placed.meters[PLACEMENT]
+        assert found.record_id is None
         # the next pass issues nothing more, also while the hub's list does not name the grant yet
         await made.relay.run_pass(state)
         await made.relay.run_pass(listing(run_entry(grant_id=item["grant_id"]), sessions=(entry(grant=session_grant),)))
@@ -1066,7 +1082,7 @@ def test_a_client_gone_before_the_head_still_counts(rig: Rig, provider: tuple[Pr
     counted = guest_gateway.UsageMeter(streaming=False)
     relay = server.Relay(rig.book, rig.reports)
     handler: Any = Handler()
-    assert relay._stream(handler, Upstream(), counted) == b""  # type: ignore[arg-type]
+    assert relay._stream(handler, Upstream(), None, counted) == b""  # type: ignore[arg-type]
     assert counted.tokens["output_tokens"] == 9
 
 
