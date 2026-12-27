@@ -1067,6 +1067,11 @@ A session a person stopped is `stopping` before it fails, so its turn never coun
 - Table: `pr_fix_state` **(new, ADR-1088)**
   - Columns: `pull_id` uuid PK (a `core_pull` ID, no foreign key), `org_id`, `version` bigint (the `read_at` of the `core_pull` row decided on, in microseconds), `decided_at`
   - Notes: the lock row every writer of `pr_fix` takes first, after the pull request's advisory lock (ADR-1088 §4); `decided_at` moves with every decision and orders the sweep (§11); a row a writer created before any decision has version 0 and the epoch (never decided).
+- Table: `pull_person_wait` **(new, ADR-1517 section 8)**
+  - Columns: `pull_id` uuid PK, `org_id` uuid, `login` NULL (text, the GitHub login the former label named), `set_at`, `ended_at` NULL, `ended_by` uuid NULL (the person who ended it); CHECK `ended_at` and `ended_by` only together
+  - Keys: PRIMARY KEY (`pull_id`), the ID of the row in `core_pull` or `pull_record_pull`; no foreign key, since it names a row of one of two tables
+  - Notes: a pull request that waits for a person (hub migration `20261227120033_pull_person_wait`, `agent_hub.personwaits`), filled once from the labels the hub kept.
+    A person ends it with the auto-merge setting `on` or `inherit`; the row stays with its end (E-66), its earlier state in the row history.
 - Table: `core_pull_order` **(new, ADR-1517)**
   - Columns: `id` uuid PK, `org_id`, `repo_id` → `core_repo`, `number`, `head_sha` (40 or 64 lower-case hex), `task_id` NULL (null exactly for `no_task`), `kind` (`notice`, `start`, `gave_up`, `waits`, `no_task`), `session_id` NULL (set exactly for `notice` and `start`), `ordered_at`, `delivered_at` NULL, `delivered_by` NULL (both or neither, only on `notice` and `start`),
     `review2_model` NULL (only on `notice` and `start`, a model number of at most 64 characters, CHECK `core_pull_order_review2_model`)
@@ -1827,11 +1832,13 @@ The backup exports none of them: a restored hub projects its audit again.
     `checks` jsonb (an array of 1-50 `{name, state}`), `role` text (`admin`), `rules_read_at` timestamptz, `at`; index (`release_id`)
   - Notes: the deliberate exception of an admin of the organization (`role`) for the checks of exactly `head` that did not pass and that GitHub did not require at the read `rules_read_at`, given with exactly one verified release approval and written in its transaction (ADR-1821 section 12, hub migration `20261224111936_release_page`, `agent_hub.release.exception`)
 - Table: `ci_start`
-  - Columns: `id` PK, `org_id`, `wg_id`, `repo` text (`owner/name` in lower case, a repository the hub keeps for the organization, listed and coordinated), `number` integer (> 0), `head_sha` text (40 or 64 lower-case hex), `checks` text[] (0-20 check names of `[a-z0-9][a-z0-9_-]{0,39}`, light or heavy, empty for every heavy check), `actor_id` (the member who asked),
+  - Columns: `id` PK, `org_id`, `wg_id`, `repo` text (`owner/name` in lower case, a repository the hub keeps for the organization, listed and coordinated), `number` integer (> 0), `head_sha` text (40 or 64 lower-case hex), `checks` text[] (0-20 check names of `[a-z0-9][a-z0-9_-]{0,39}`, light or heavy, empty for every heavy check),
+    `actor_id` uuid NULL (the member who asked; null when the hub ordered the start itself, hub migration `20261227174500_ci_start_by_hub`),
     `state` (`open`, `taken`, `refused`), `reason` text NULL (`unknown_check`; exactly when `refused`), `created_at`, `ended_at` NULL and `device_id` uuid NULL (both exactly when ended: the device whose CI controller ended it);
     partial indexes of the open starts (`wg_id`, `created_at`, `id`) and (`org_id`, `repo`, `number`, `head_sha`) WHERE `state` = 'open', index (`wg_id`, `repo`, `number`, `created_at` DESC, `id` DESC)
   - Notes: a start of the checks of a pull request head as a platform action (docs/platform/pull-request-records.md, "The comments end"; hub migration `20261223180000_ci_start`, `agent_hub.cistart`, feature `ci_start_action`), beside the comment command `/agent-ci run` (ADR-889).
     A member with write rights in the workgroup asks for it; the hub answers at once, and a CI controller of a device assigned to the workgroup takes it once with one conditional update (`taken`) and starts the checks as for the comment, or ends it `refused` `unknown_check`.
+    The hub orders one itself for a reviewed head whose light checks the controller did not start (job `cistart.owed`, [ADR-3419](../adr/3419-the-hub-starts-the-light-checks-a-controller-owes.md)).
     An open start reads `not_open` once its pull request closed, `not_the_head` once its head was pushed over (both from `core_pull`) and `expired` after one hour; the row stays `open`.
     Ended, never deleted (rule E-66), every update kept in `row_history`
 - Table: `workflow_run_request`
@@ -2769,7 +2776,7 @@ The backup exports none of them: a restored hub projects its audit again.
 - Table: `usage_day_fill` (ADR-2880, hub migration `20261226115432_usage_day`)
   - Columns: `source` PK (`token_usage`, `subscription_usage`), `folded_from`, `folded_to`, `fill_to` (full UTC hours)
   - Notes: which hours of a source are in its day rows (from `folded_from` to `folded_to`) and where the past ends, moved by the job `subscriptions.sum_usage_days` with each step; no row: none is.
-    The hours of a span that are not summed a request reads from the five-minute rows; one that takes a partial answer (`partial`) reads only the newest few of those that ended since and names the others missing (`prepared` false, `agent_hub.subscriptions.usagedays.RAW_HOURS`).
+    Of the hours of a span that are not summed an answer reads those that ended since from the five-minute rows, a few per statement, and names older use that is missing (`prepared` false, `agent_hub.subscriptions.usagedays`).
     A slot written later that is older than `fill_to` moves `fill_to` back, and the job sums the hours down to it.
     At every start of the hub the job's first pass writes the rows when they are missing and sums what is not summed, at the first start the whole past, before the hub serves a request, for at most 30 s (`agent_hub.subscriptions.jobs.DAY_START_SECONDS`).
 - Table: `token_usage`
@@ -3244,6 +3251,7 @@ w `status_id`, `resolution_id`: also overwritten by the row's trigger and by a c
 `core_pull_overview` (ADR-1516 §1: overwritten by an admin's next change, `20261217195912_pull_overview`),
 `org_current_name` (ADR-2813: overwritten by an admin's next change, `20261226234000_org_unique_name`),
 `core_merge_rule` (ADR-1153: overwritten by an admin's next change, `20261227090552_core_merge_rule`),
+`pull_person_wait` (ADR-1517 section 8: overwritten once by its end, `20261227120033_pull_person_wait`),
 `issue_type`, `topic_type`, `task_key` (ADR-906 §2: an own type archived, a type of a topic hidden, a key ended,
 `20261212172315_issue_types`), `task` again (trigger `task_history_tree`, w `issue_type`, `type_id`, `parent_id`,
 `color`, `topic_id`: also changed by the row's triggers - a sub-task follows its parent's topic, a colour stays only on

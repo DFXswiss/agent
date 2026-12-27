@@ -244,7 +244,8 @@ def test_a_release_base_asks_no_reviews_and_main_names_a_person() -> None:
     main = approval_gate.evaluate(RULE, facts(base_ref="main", head_ref="staging"))
     assert main.approve
     assert main.merge == "human"
-    assert "A person merges into this base." in approval_gate.summary(main, HEAD)[1]
+    # who merges is no fact of the code: the check run on GitHub does not name it
+    assert "merges" not in approval_gate.summary(main, HEAD)[1]
 
 
 def test_reasons_are_bounded() -> None:
@@ -501,6 +502,13 @@ def test_facts_of_a_head_that_moved_while_they_were_read_count_for_nothing(monke
     routes = routes_of(pull(), [run("build")], status)
     routes[("GET", f"/repos/{REPO}/pulls/5")] = [ANSWERS, [pull(), moved]]
     client: Any = FakeClient(routes)
+    with pytest.raises(approval_gate.HeadMoved):
+        asyncio.run(approval_gate.read_facts(client, RULE, REPO, 5, "agent/approval", accounts=ACCOUNTS))
+    # its base moves meanwhile: the rule, the checks and the reviews were read for the base before
+    retargeted = pull()
+    retargeted["base"] = {**retargeted["base"], "ref": "another"}
+    routes[("GET", f"/repos/{REPO}/pulls/5")] = [ANSWERS, [pull(), retargeted]]
+    client = FakeClient(routes)
     with pytest.raises(approval_gate.HeadMoved):
         asyncio.run(approval_gate.read_facts(client, RULE, REPO, 5, "agent/approval", accounts=ACCOUNTS))
     # the guard judged another head than the commit whose checks were read

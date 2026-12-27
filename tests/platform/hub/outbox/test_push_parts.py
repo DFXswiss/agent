@@ -12,7 +12,7 @@ import pytest
 from agent_hub.outbox import parts, process, routes
 from agent_hub.storage import textfile
 from tests.platform.hub.events.support import Json
-from tests.platform.hub.outbox.support import Outbox
+from tests.platform.hub.outbox.support import Outbox, item, sample
 
 ALERT = {"alert": "vm_budget_exceeded", "value": 2}
 
@@ -81,6 +81,63 @@ def test_a_push_that_a_part_ended_counts_the_parts_before_it(
 def test_a_refused_push_is_not_counted(outbox: Outbox, pushes: parts.Pushes) -> None:
     assert outbox.push(outbox.output(2, outbox.session()[1])).status_code == 409
     assert counted(pushes) == ({}, 0)
+
+
+def test_a_part_that_ends_at_a_reseal_before_its_first_new_item_is_not_counted(
+    outbox: Outbox, pushes: parts.Pushes
+) -> None:
+    """The part commits without an item: as the first part it leaves a push that is not counted, also behind a resend;
+    as a later part it adds nothing to the parts before it."""
+    session = outbox.session()[1]
+    assert outbox.ok(outbox.output(1, session, epoch=3))["results"] == [{"origin_seq": 1, "status": "reseal"}]
+    assert counted(pushes) == ({}, 0)
+    alert = outbox.audit(1, "runner.alert", ALERT, target_kind="device")
+    behind = outbox.ok(alert, outbox.output(2, session, epoch=3))
+    assert [result["status"] for result in behind["results"]] == ["ok", "reseal"]
+    assert counted(pushes) == ({1: 1}, 0)
+    again = outbox.ok(alert, outbox.output(2, session, epoch=3))
+    assert [result["status"] for result in again["results"]] == ["replayed", "reseal"]
+    assert outbox.position() == 1
+    assert counted(pushes) == ({1: 1}, 0)
+
+
+def test_a_push_that_ends_at_a_held_work_vm_before_its_first_new_item_is_not_counted(
+    outbox: Outbox, pushes: parts.Pushes
+) -> None:
+    session = outbox.session()[1]
+    vm = "wvm-0000ab01"
+    first = outbox.usage(1, session)
+    reported = sample("workvm", vm, outbox.now(), session_id=session, cpus=2, purpose="ci")
+    held = item(2, "metrics", {"samples": [reported]})
+    outbox.ok(first)
+    assert counted(pushes) == ({1: 1}, 0)
+    with outbox.hub.pool.connection() as other, other.transaction():
+        other.execute("SELECT pg_advisory_xact_lock(hashtextextended('hub.workvm:' || %s, 0))", (vm,))
+        assert outbox.ok(held) == {"acked_through": 1, "results": []}
+        assert outbox.statuses(first, held) == [(1, "replayed", None)]  # more than resends, and nothing stored
+    assert counted(pushes) == ({1: 1}, 0)
+    assert outbox.statuses(held) == [(2, "ok", None)]
+    assert counted(pushes) == ({1: 2}, 0)
+
+
+def test_a_later_part_of_nothing_but_resends_is_not_counted(
+    outbox: Outbox, pushes: parts.Pushes, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Another push of the device stored the later part's item meanwhile."""
+    items = alternating(outbox, 2)
+    calls: list[int] = []
+
+    def overtaken(connection: Any, device: Any, raw: Any, **options: Any) -> Any:
+        calls.append(1)
+        if len(calls) == 2:
+            with outbox.hub.pool.connection() as other, other.transaction():
+                process.process(other, device, raw, **{**options, "before": None})
+        return process.process(connection, device, raw, **options)
+
+    monkeypatch.setattr(routes, "process", overtaken)
+    assert outbox.statuses(*items) == [(1, "ok", None), (2, "replayed", None)]
+    assert (len(calls), outbox.position()) == (2, 2)
+    assert counted(pushes) == ({1: 1}, 0)
 
 
 def test_the_figures_are_a_histogram_and_a_counter_from_zero_on(pushes: parts.Pushes) -> None:

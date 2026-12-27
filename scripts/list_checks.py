@@ -90,8 +90,10 @@ class Judged(NamedTuple):
 
 
 def holds_nothing(row: Any, reason: str | None, now: datetime) -> bool:
-    """Whether a row passes or is ignored at `now`; both lists read `ignored_until` the same way."""
-    return reason is None or (row is not None and times.times.ignored(row.ignored_until, now)[0] is not None)
+    """Whether a row passes or is ignored at `now`; both lists read `ignored_until` the same way, and a value that is
+    never valid holds the release whatever the row's result says."""
+    until, wrong = times.times.ignored(row.ignored_until, now) if row is not None else (None, "")
+    return until is not None or (reason is None and not wrong)
 
 
 def of_heavy(root: Path, now: datetime) -> Judged:
