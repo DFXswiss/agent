@@ -24,7 +24,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
 from agent_hub.monitoring.rollup import bucket_start
 from agent_hub.subscriptions import history, jobs, steps, summary
-from tests.platform.hub.models.steps_support import drained
+from tests.platform.hub.models.steps_support import FILE_STEPS, RECORD_STEPS, drained
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_quotas import _subscription
 from tests.platform.hub.models.test_subscription_history import _further
@@ -33,9 +33,11 @@ from tests.platform.hub.models.test_subscription_steps import (
     _file_reference,
     _file_table,
     _kept,
+    _kept_from,
     _record_sample,
     _reference,
     _store,
+    _store_file,
     _table,
 )
 from tests.platform.hub.orgs.support import new_id
@@ -654,3 +656,193 @@ def test_the_deletion_of_a_former_owner_meets_a_step_of_the_job_in_progress(keys
     with transaction(keys.hub.pool) as connection:
         assert steps.fill_gap(connection) is None
     assert _table(meter, record, reader.id) == {}
+
+
+def _stale(meter: Meter, now: datetime, records: list[str], devices: list[str]) -> tuple[set[str], set[str]]:
+    """Those of `records` and `devices` with a step older than its length keeps at `now`: what the sweep removes."""
+    found = (
+        meter.rows(f"SELECT credential_id::text, step, ts FROM {RECORD_STEPS} s"),
+        meter.rows(f"SELECT device_id::text, step, ts FROM {FILE_STEPS} s"),
+    )
+    old = [{row[0] for row in rows if summary.ms_of(row[2]) < _kept_from(row[1], now)} for rows in found]
+    return old[0] & set(records), old[1] & set(devices)
+
+
+def _old_course(keys: Keys, rng: random.Random, records: list[str], devices: list[str]) -> datetime:
+    """A sample of each record of the writer and of each device's token file `seat-a` two days before the clock, and
+    none after: their steps of 300 s are older than that length keeps now, so only the sweep removes them; the clock."""
+    meter = keys.bill.meter
+    clock: datetime = meter.hub.clock()
+    gone = bucket_start(clock) - timedelta(days=2)
+    for record in records:
+        moment = gone + timedelta(seconds=40)
+        assert _store(keys, record, meter.scene.writer.id, moment, _record_sample(rng, moment, meter.low.id))
+    for device in devices:
+        assert _store_file(keys, device, "seat-a", gone, _entry(rng, "seat-a", gone))
+    assert _stale(meter, clock, records, devices) == (set(records), set(devices))
+    return clock
+
+
+def test_a_pass_of_the_sweep_waits_for_no_request_and_leaves_what_it_holds_to_the_next_pass(keys: Keys) -> None:
+    """Review 2 of #3046 at b1b14b44 (merge blocker, harm regression): the sweep of the job `subscriptions.prune_steps`
+    (`steps.prune`) updated and deleted the packed rows of a batch outside the lock of every request, so a pass that
+    locked the row of 1800 s of a record before the one of 300 s could wait in a circle with a request that locks them
+    the other way. A pass tries the lock of each record and token file (`steps.STEP_LOCK`) and waits for none: while a
+    request holds the lock and the packed rows of a record and of a token file, the pass prunes every other record and
+    token file and leaves the held ones, and its next pass after the request's commit prunes them."""
+    meter = keys.bill.meter
+    rng = random.Random(30461)
+    held, free = sorted((_further(meter, meter.scene.writer) for _ in range(2)), key=UUID)
+    held_device, free_device = sorted((new_id() for _ in range(2)), key=UUID)
+    records, devices = [held, free], [held_device, free_device]
+    clock = _old_course(keys, rng, records, devices)
+    results: list[steps.Pruned] = []
+    errors: list[BaseException] = []
+
+    def sweep() -> None:
+        try:
+            with transaction(keys.hub.pool) as connection:
+                results.append(steps.prune(connection, clock, None, None))
+        except BaseException as error:  # handed to the test's thread
+            errors.append(error)
+
+    waited = False
+    with transaction(keys.hub.pool) as holding:  # a request of the first record and the first file, not committed
+        steps.lock_record(holding, UUID(held))
+        steps.lock_file(holding, UUID(held_device), "seat-a")
+        holding.execute("SELECT 1 FROM hub.subscription_course WHERE credential_id = %s FOR UPDATE", (UUID(held),))
+        holding.execute("SELECT 1 FROM hub.operator_course WHERE device_id = %s FOR UPDATE", (UUID(held_device),))
+        worker = threading.Thread(target=sweep)
+        worker.start()
+        for _ in range(5000):  # until the pass ends, or waits for a lock the request holds
+            if not worker.is_alive():
+                break
+            if meter.rows("SELECT count(*) FROM pg_catalog.pg_locks WHERE NOT granted")[0][0]:
+                waited = True
+                break
+            time.sleep(0.002)
+        ended = not worker.is_alive()
+        during = _stale(meter, clock, records, devices)
+    worker.join(timeout=30)
+    assert not worker.is_alive()
+    assert errors == []
+    assert not waited
+    assert ended
+    assert during == ({held}, {held_device})
+    assert results[0].removed > 0
+    assert (results[0].credential, results[0].device) == (None, None)  # the batch reached the end: from the first again
+    with transaction(keys.hub.pool) as connection:
+        assert steps.prune(connection, clock, None, None).removed > 0
+    assert _stale(meter, clock, records, devices) == (set(), set())
+
+
+def test_a_request_during_a_pass_of_the_sweep_waits_for_it_and_then_stores_its_sample(keys: Keys) -> None:
+    """The other order: a pass of the sweep holds the locks of the records and token files it prunes to its commit, and
+    a request of such a record waits for that one pass - a bounded batch that waits for no lock - then stores its sample
+    and writes its steps; neither waits in a circle."""
+    meter = keys.bill.meter
+    writer = meter.scene.writer
+    rng = random.Random(30462)
+    record = _further(meter, writer)
+    clock = _old_course(keys, rng, [record], [])
+    recent = bucket_start(clock) - timedelta(seconds=260)
+    values = _record_sample(rng, recent, meter.low.id)
+    swept, release = threading.Event(), threading.Event()
+    errors: list[BaseException] = []
+    results: list[steps.Pruned] = []
+
+    def sweep() -> None:
+        try:
+            with transaction(keys.hub.pool) as connection:
+                results.append(steps.prune(connection, clock, None, None))
+                swept.set()
+                assert release.wait(30)
+        except BaseException as error:  # handed to the test's thread
+            errors.append(error)
+            swept.set()
+
+    def push() -> None:
+        try:
+            with transaction(keys.hub.pool) as connection:
+                assert _keep_record(record, writer.id, recent, values)(connection)
+        except BaseException as error:  # handed to the test's thread
+            errors.append(error)
+
+    worker = threading.Thread(target=sweep)
+    worker.start()
+    assert swept.wait(30)
+    pusher = threading.Thread(target=push)
+    pusher.start()
+    waited = False
+    for _ in range(2000):  # until the push waits for the pass's lock, then the pass commits at once
+        if not pusher.is_alive():
+            break
+        if meter.rows(WAITING, steps.STEP_LOCK)[0][0]:
+            waited = True
+            break
+        time.sleep(0.002)
+    release.set()
+    worker.join(timeout=30)
+    pusher.join(timeout=30)
+    assert not worker.is_alive()
+    assert not pusher.is_alive()
+    assert errors == []
+    assert waited
+    assert results[0].removed > 0
+    drained(keys.hub)
+    assert _stale(meter, recent, [record], []) == (set(), set())
+    assert max(value[0] for value in _table(meter, record, writer.id).values()) == summary.ms_of(recent)
+
+
+def test_the_deletion_of_a_registration_waits_for_no_request_of_a_record_it_changes(keys: Keys) -> None:
+    """The same of the deletion of an orphaned registration (`auth.jobs.USER_ROWS`), which deletes the packed rows of
+    the user's samples of another owner's record: it takes the lock of each record it changes first
+    (`steps.lock_owner`). The job tries them: while a request holds one it gets False at once and leaves the
+    registration to its next pass (`auth.jobs.release_orphan_registrations`). The user's own request waits for them in
+    the order of the records, as a request waits for `steps.lock_record`, and goes on after the other request's
+    commit."""
+    meter = keys.bill.meter
+    writer, reader = meter.scene.writer, meter.scene.reader
+    record = _further(meter, writer)  # the writer's now, transferred from the reader
+    moment = meter.hub.clock() - timedelta(hours=1, seconds=3)
+    values = _record_sample(random.Random(30463), moment, meter.low.id)
+    meter.execute(
+        "INSERT INTO hub.subscription_sample (credential_id, owner_id, bucket, at, reading, state, fable_state)"
+        " VALUES (%s, %s, %s, %s, %s, %s, %s)",
+        record,
+        reader.id,
+        bucket_start(moment),
+        moment,
+        *(Jsonb(value) for value in values),
+    )
+    errors: list[BaseException] = []
+    got: list[bool] = []
+
+    def delete() -> None:
+        try:
+            with transaction(keys.hub.pool) as connection:
+                got.append(steps.lock_owner(connection, UUID(reader.id), wait=True))
+        except BaseException as error:  # handed to the test's thread
+            errors.append(error)
+
+    thread = threading.Thread(target=delete)
+    waited = False
+    with transaction(keys.hub.pool) as holding:  # a request of the record, not committed
+        steps.lock_record(holding, UUID(record))
+        with transaction(keys.hub.pool) as connection:
+            assert steps.lock_owner(connection, UUID(reader.id), wait=False) is False  # at once, or it never returns
+        thread.start()
+        for _ in range(2000):  # until the user's own request waits for the record's lock
+            if not thread.is_alive():
+                break
+            if meter.rows(WAITING, steps.STEP_LOCK)[0][0]:
+                waited = True
+                break
+            time.sleep(0.002)
+    thread.join(timeout=30)
+    assert not thread.is_alive()
+    assert errors == []
+    assert waited
+    assert got == [True]
+    with transaction(keys.hub.pool) as connection:
+        assert steps.lock_owner(connection, UUID(reader.id), wait=False) is True

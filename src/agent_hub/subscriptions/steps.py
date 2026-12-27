@@ -58,7 +58,8 @@ file's newest read row back to the read sample before it.
   along `operator_sample_read` and an owner's samples of a record along `subscription_sample_owner_bucket`.
 - `prune(connection, now, credential, device, batch=BATCH)`: the job `subscriptions.prune_steps` - the steps older than
   their length keeps of the next `batch` records after `credential` and devices after `device` (each found by one
-  probe of the primary key), so a subscription no longer measured loses them too; the place to go on from.
+  probe of the primary key), so a subscription no longer measured loses them too, of those whose lock of `STEP_LOCK`
+  it gets without waiting (`TAKEN_RECORDS`, `TAKEN_FILES`); the place to go on from.
 - `fill(connection, now, samples=FILL_SAMPLES)`: one step of the backfill, the job `subscriptions.fill_steps`
   (migration 20261224093006_subscription_step_fill): the steps of the samples kept before the write path existed, from
   the oldest step any length keeps at `now` on. A step reads, forwards through the primary key, the sample of one
@@ -110,7 +111,13 @@ the gap's at the same time with other figures (Review 2 of #2792) - and the step
 push that stores several samples never waits in a circle with it (Review 2 of #2981); a request waits at most for one
 step. A job row loses to every newer sample and the same sample gives the same figures (`UPSERT_RECORD`,
 `UPSERT_FILE`); and without a later sample in view the job writes no step after the step of the sample (for a read one,
-of the file's newest sample), as the write path does. The backfill needs no lock either: it writes no
+of the file's newest sample), as the write path does. Every other writer of the packed rows outside a request tries
+that lock as well and waits for none (Review 2 of #3046 at b1b14b44): a request locks the rows of the lengths of a
+record in its own order, so a job that changed them while the request holds them could wait in a circle with it. The
+sweep (`prune`) prunes only the records and token files of its batch whose lock it gets and leaves the others, whose
+request prunes their rows itself; a step of the backfill (`fill`) whose record or token file is held ends its pass
+and does that step in the next one; the deletion of a registration takes the locks of the records it changes first
+(`lock_owner`). Apart from that lock the backfill needs none: it writes no
 sample, only rows from committed samples, which the not-older rule merges with the live ones - but for a token file,
 whose read sample one never read may replace: a step writes a file's rows only while it holds the device's
 `hub.device_stream` row and the read samples it used are still stored (`_hold_file`). A deletion of samples does: a
@@ -375,8 +382,26 @@ NEXT = (
 """The next `batch` records (devices) of the table after `after`, one probe of the primary key each."""
 NEXT_RECORDS = NEXT.format(key="credential_id", table="subscription_course")
 NEXT_DEVICES = NEXT.format(key="device_id", table="operator_course")
+TAKEN_RECORDS = (
+    "SELECT d.id FROM unnest(%(ids)s::uuid[]) AS d(id)"
+    " WHERE pg_catalog.pg_try_advisory_xact_lock(%(lock)s, hashtext('record:' || d.id::text))"
+)
+"""The records of a batch of the sweep whose lock of `STEP_LOCK` the sweep gets without waiting (the key of
+`_record_key`); a record a request (or a step of a job) holds is left out."""
+TAKEN_FILES = (
+    "SELECT f.device_id, f.label FROM (SELECT DISTINCT s.device_id, s.label FROM hub.operator_course s"
+    " WHERE s.device_id = ANY(%(ids)s::uuid[])) f"
+    " WHERE pg_catalog.pg_try_advisory_xact_lock(%(lock)s, hashtext('file:' || f.device_id::text || ':' || f.label))"
+)
+"""The token files of a batch of devices whose lock the sweep gets the same way (the key of `_file_key`)."""
 SWEEP_RECORDS = _expire(_RECORD_DELETE, _RECORD_UPDATE, "s.credential_id = ANY(%(ids)s::uuid[])", False)
-SWEEP_DEVICES = _expire(_FILE_DELETE, _FILE_UPDATE, "s.device_id = ANY(%(ids)s::uuid[])", True)
+SWEEP_FILES = _expire(
+    _FILE_DELETE,
+    _FILE_UPDATE,
+    "s.device_id = ANY(%(devices)s::uuid[])"
+    " AND (s.device_id, s.label) IN (SELECT * FROM unnest(%(devices)s::uuid[], %(labels)s::text[]))",
+    True,
+)
 FILL_SAMPLES = 100
 """The samples one step of the backfill reads (`fill`): one record's or token file's, in the order of their buckets."""
 FILLED = "SELECT done AND newest_done FROM hub.subscription_step_fill WHERE id = 1"
@@ -492,6 +517,18 @@ after the other (`lock_record`, `lock_file`, `fill_gap`; the number of the pull 
 `agent_hub.earlystop.store.SESSION_LOCK`)."""
 WAIT_LOCK = "SELECT pg_catalog.pg_advisory_xact_lock(%(lock)s, hashtext(%(key)s))"
 TRY_LOCK = "SELECT pg_catalog.pg_try_advisory_xact_lock(%(lock)s, hashtext(%(key)s))"
+_OWNER_RECORDS = (
+    " FROM (SELECT s.credential_id FROM hub.subscription_sample s WHERE s.owner_id = %(user)s"
+    " UNION SELECT c.id FROM hub.credential c WHERE c.owner_id = %(user)s ORDER BY 1) AS d(id)"
+)
+TRY_OWNER = (
+    "SELECT coalesce(bool_and(pg_catalog.pg_try_advisory_xact_lock(%(lock)s, hashtext('record:' || d.id::text))),"
+    " true)" + _OWNER_RECORDS
+)
+"""The locks of the records of a user's samples and of the user's own records (`lock_owner`), each tried; whether
+every one was got (the key of `_record_key`)."""
+WAIT_OWNER = "SELECT pg_catalog.pg_advisory_xact_lock(%(lock)s, hashtext('record:' || d.id::text))" + _OWNER_RECORDS
+"""The same locks, waited for one after the other in the order of the records."""
 GAP_DONE_RECORD = "DELETE FROM hub.subscription_step_gap WHERE credential_id = %(id)s AND bucket = %(bucket)s"
 GAP_DONE_FILE = (
     "DELETE FROM hub.operator_step_gap WHERE device_id = %(device)s AND label = %(label)s AND bucket = %(bucket)s"
@@ -885,16 +922,32 @@ def _reset_held(connection: Connection, params: dict[str, Any], replaced: dateti
 def prune(
     connection: Connection, now: datetime, credential: UUID | None, device: UUID | None, *, batch: int = BATCH
 ) -> Pruned:
-    """One pass of the sweep (module docstring)."""
+    """One pass of the sweep (module docstring): the next `batch` records and devices after `credential` and `device`,
+    of which it prunes the records and token files whose lock of `STEP_LOCK` it gets without waiting (`TAKEN_RECORDS`,
+    `TAKEN_FILES`), holding them to its commit.
+
+    The sweep waits for no request (Review 2 of #3046 at b1b14b44): a request holds the lock of the record (token file)
+    from before it writes the record's packed rows to its commit (`lock_record`, `lock_file`), and every other writer of
+    those rows takes it first as well (`fill_gap`, `fill`, the deletion of a user by `lock_owner`). So no row the sweep
+    updates or deletes is held by another transaction, and the sweep and a request never lock the rows of different
+    lengths of one record in opposite orders. A record (token file) whose lock is held is left: its request prunes its
+    rows itself (`EXPIRED_RECORD`, `EXPIRED_FILE`), and the next round of the sweep comes to it again."""
     removed = 0
-    places: list[UUID | None] = []
-    for after, nexts, sweep in ((credential, NEXT_RECORDS, SWEEP_RECORDS), (device, NEXT_DEVICES, SWEEP_DEVICES)):
-        ids = [row[0] for row in connection.execute(nexts, {"after": after or NIL, "batch": batch})]
-        if ids:
-            found = connection.execute(sweep, {"ids": ids, **_expired(now)}).fetchone()
-            removed += 0 if found is None else int(found[0])
-        places.append(ids[-1] if len(ids) == batch else None)
-    return Pruned(removed, places[0], places[1])
+    params = {"lock": STEP_LOCK}
+    records = [row[0] for row in connection.execute(NEXT_RECORDS, {"after": credential or NIL, "batch": batch})]
+    taken = [row[0] for row in connection.execute(TAKEN_RECORDS, {**params, "ids": records})] if records else []
+    if taken:
+        found = connection.execute(SWEEP_RECORDS, {"ids": taken, **_expired(now)}).fetchone()
+        removed += 0 if found is None else int(found[0])
+    devices = [row[0] for row in connection.execute(NEXT_DEVICES, {"after": device or NIL, "batch": batch})]
+    files = connection.execute(TAKEN_FILES, {**params, "ids": devices}).fetchall() if devices else []
+    if files:
+        pairs = {"devices": [row[0] for row in files], "labels": [row[1] for row in files]}
+        found = connection.execute(SWEEP_FILES, {**pairs, **_expired(now)}).fetchone()
+        removed += 0 if found is None else int(found[0])
+    return Pruned(
+        removed, records[-1] if len(records) == batch else None, devices[-1] if len(devices) == batch else None
+    )
 
 
 def _record_key(credential: UUID) -> dict[str, Any]:
@@ -922,6 +975,21 @@ def lock_record(connection: Connection, credential: UUID) -> None:
 def lock_file(connection: Connection, device: UUID, label: str) -> None:
     """The same of a device's token file (`history.store_file_sample`)."""
     connection.execute(WAIT_LOCK, _file_key(device, label))
+
+
+def lock_owner(connection: Connection, user: UUID, *, wait: bool) -> bool:
+    """Take the locks of `STEP_LOCK` of every record whose packed rows the deletion of a user changes
+    (`agent_hub.auth.jobs.USER_ROWS`: the records of the user's samples and the user's own records, whose rows go with
+    them) for the rest of the transaction, before it changes any of them: without waiting (`TRY_OWNER`; False when a
+    request or a step of a job holds one, and the caller leaves the deletion to its next pass), or, for the user's own
+    request, waiting in the order of the records (`WAIT_OWNER`), as a request waits for `lock_record`. So the deletion
+    never holds a packed row while it waits for one a request holds (Review 2 of #3046 at b1b14b44)."""
+    params = {"lock": STEP_LOCK, "user": user}
+    if wait:
+        connection.execute(WAIT_OWNER, params).fetchall()
+        return True
+    row = connection.execute(TRY_OWNER, params).fetchone()
+    return row is not None and bool(row[0])
 
 
 @dataclass
@@ -1020,7 +1088,8 @@ def fill(connection: Connection, now: datetime, *, samples: int = FILL_SAMPLES) 
     through `record_rows` / `file_rows`, upserted by the rule of the write path, with the cursor moved in the same
     transaction; once all of them are done, the rows of the next newest sample (`_fill_newest`). The
     rows written (0 for a step that only moves to the next record or file); None when nothing is left, the backfill has
-    not started or another process holds its cursor."""
+    not started, another process holds its cursor or a request holds the lock of the step's record or token file
+    (`STEP_LOCK`, tried without waiting: the cursor stays, and the next pass does the step)."""
     state = connection.execute(FILL_STATE).fetchone()
     if state is None:
         return None
@@ -1217,7 +1286,7 @@ def _fill_record(
     *,
     start: datetime,
     samples: int,
-) -> int:
+) -> int | None:
     record, bucket = place
     if record is None:
         first = connection.execute(NEXT_RECORD, {"after": NIL}).fetchone()
@@ -1232,6 +1301,8 @@ def _fill_record(
         going = record if following is None else following[0]
         connection.execute(FILL_RECORD, {"id": going, "bucket": None, "done": following is None})
         return 0
+    if not _tried(connection, _record_key(record)):
+        return None  # a request writes the record's rows now: the next pass does this step (`fill`)
     owners: dict[UUID, list[tuple[Any, ...]]] = {}
     for row in work:
         owners.setdefault(row[2], []).append(row)
@@ -1287,7 +1358,7 @@ def _fill_file(
     *,
     start: datetime,
     samples: int,
-) -> int:
+) -> int | None:
     device, label, bucket, read_bucket = place
     if device is None:
         first = connection.execute(NEXT_FILE, {"device": NIL, "label": ""}).fetchone()
@@ -1331,6 +1402,8 @@ def _fill_file(
             previous_read = previous
     if not _hold_file(connection, file, used):
         return 0
+    if not _tried(connection, {"lock": STEP_LOCK, "key": f"file:{device}:{label}"}):  # the key of `_file_key`
+        return None  # a request writes the file's rows now: the next pass does this step (`fill`)
     written = connection.execute(UPSERT_FILE, {**file, **_packed(_columns(found), None)}).rowcount
     kept_read = None if previous_read is None else bucket_start(previous_read[0])
     connection.execute(FILL_FILE, {**file, "bucket": work[-1][0], "read": kept_read, "done": False})

@@ -41,6 +41,12 @@ The owner's rule (ADR-1191) is priority 1: every request and every statement wit
    They stay, unread and unwritten, so the previous hub code still starts on the schema; after a rollback to it the course of the steps written meanwhile stays empty until their next sample, and the gap job and the backfill do not fill it back.
    A later change drops them.
 6. **Autovacuum by fixed thresholds** as for the step tables, sized for few rows that each sample rewrites: the heap after 1,000 dead rows and analyzed after 1,000 changes, the TOAST table after 5,000 dead chunks.
+7. **No writer outside a request waits for a request** (Review 2 of #3046 at b1b14b44).
+   A request locks the packed rows of the lengths of a record (token file) in its own order, under the record's (file's) transaction lock of the class `steps.STEP_LOCK`, which it holds to its commit.
+   A job that changed the same rows in another order could wait in a circle with it, so every writer outside a request takes that lock first, without waiting.
+   The sweep (`steps.prune`) prunes only the records and token files of its batch whose lock it gets and leaves the others to their own request, which prunes them itself, and to its next round.
+   A step of the backfill whose record or token file is held ends its pass and does that step in the next one; the gap job does as before.
+   The deletion of an orphaned registration tries the locks of every record it changes first and leaves the registration to the job's next pass when one is held; the user's own withdrawal waits for them in the order of the records, as a request does.
 
 Rejected:
 
