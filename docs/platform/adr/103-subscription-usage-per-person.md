@@ -48,8 +48,8 @@ The provider measures the quota per subscription only; nobody measures it per pe
 - The `usage` outbox item gains `subscription_id` (record ID or null), sent only to a hub whose device state has
   `subscriptions.api >= 2` (an older hub refuses unknown fields).
   The runner takes it from the session's access
-  (`agent_runner.model.served`): a pool entry `sub-<id>` gives that record; a token file of the operator gives null (no
-  record); a session once provisioned from the pool whose binding ended gives the entry its stored access key names
+   (`agent_runner.model.served`): a pool entry `sub-<id>` gives that record (until 2026-12-27 a token file of the operator gave null, for it had no
+   record); a session once provisioned from the pool whose binding ended gives the entry its stored access key names
   (section 5, since 2026-12-04; before, and still for a session without a stored label, null: its late usage is not
   the owner's own); otherwise the owner's own subscription gives the ID of the cached primary record.
   Deltas of different

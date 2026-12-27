@@ -957,7 +957,7 @@ dort genannten E2E-Szenarien liegen unter `e2e/platform/specs/`.
   - Abh.: –
 - Element: [E-07](../KONZEPT.md#e-07) Betreiber-Abos
   - Stand: erledigt
-  - Belege: [ADR-052](../adr/052-operator-subscriptions.md), ADR-062
+  - Belege: [ADR-538](../adr/538-a-runner-is-only-hardware.md) Abschnitt 5a, [ADR-090](../adr/090-every-subscription-logged-in-centrally.md), ADR-062
   - Was fehlt: Liste der Organisationen: Entscheid (siehe E-11)
   - Paket / PR: –
   - Rest: –

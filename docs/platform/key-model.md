@@ -168,9 +168,9 @@ identity (its prompt is an event signed by itself); the session reads with the r
     Target of [ADR-538](adr/538-a-runner-is-only-hardware.md) (E-62): the central executor while in use; from P3 the guest holds a session grant, no model credential
   - At rest: `CK`-encrypted records at the hub; never on disk in clear
   - Never at: hub, VM disk
-- Key: Operator subscriptions and operator GitHub token ([ADR-052](adr/052-operator-subscriptions.md), [ADR-053](adr/053-operator-github-account.md))
-  - Holder: platform device only (target of [ADR-538](adr/538-a-runner-is-only-hardware.md), E-62: records sealed to the central platform key, used by the central executor only; the files end with the strip, P6)
-  - At rest: 0600 files of the runner account; this row describes the state built today
+- Key: Operator GitHub token ([ADR-053](adr/053-operator-github-account.md); the operator's subscriptions are records of the row above since 2026-12-27, [ADR-538](adr/538-a-runner-is-only-hardware.md) section 5a)
+  - Holder: platform device only (target of [ADR-538](adr/538-a-runner-is-only-hardware.md), E-62: a record sealed to the central platform key, used by the central executor only; the file ends with the strip, P6)
+  - At rest: 0600 file of the runner account; this row describes the state built today
   - Never at: hub, org devices, browsers
 
 ## 3. Scopes
@@ -1007,8 +1007,8 @@ bearing on keys).
   - Status: carried
   - Section: [§2](#2-keys-per-principal)
 - Concept: [E-07](KONZEPT.md#e-07)
-  - Bearing on the key model: Operator subscriptions on platform devices, outside the scope keys.
-    Target of [ADR-538](adr/538-a-runner-is-only-hardware.md) (rule [E-62](KONZEPT.md#e-62)): records used by the central executor only, behind the central model relay; no token file on a runner device from P6.
+  - Bearing on the key model: The operator's subscriptions are records of the operator's account under its `CK`, with `use: pool`.
+    Target of [ADR-538](adr/538-a-runner-is-only-hardware.md) (rule [E-62](KONZEPT.md#e-62)): used by the central executor only, behind the central model relay; a token file on a runner device is none since 2026-12-27.
   - Status: carried
   - Section: [§2](#2-keys-per-principal)
 - Concept: [E-08](KONZEPT.md#e-08)

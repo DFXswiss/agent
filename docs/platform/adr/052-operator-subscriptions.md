@@ -1,12 +1,15 @@
 # ADR-052: Operator subscriptions for approved organizations (runner only)
 
-Status: Accepted (2026-11-23); amended by ADR-079 (2026-11-24): the organizations come from the root-signed
+Status: Superseded by [ADR-538](538-a-runner-is-only-hardware.md) section 5a (2026-12-27, pull request #3401); accepted on 2026-11-23.
+The token files ended on 2026-12-27: a token file is no subscription and no access any more, and no device reads one.
+Further subscriptions of the operator with `use: pool`, logged in centrally, replace them ([ADR-090](090-every-subscription-logged-in-centrally.md) §3); the organizations come from `org_operator_subscriptions` of the platform log alone.
+Everything below is history and describes no rule in force.
+Amended by ADR-079 (2026-11-24): the organizations come from the root-signed
 `org_operator_subscriptions` of the verified platform log (changed by the operator CLI, effective at the runner's next
 platform-log refresh without a restart; an entry of the log wins over the environment); `OPERATOR_SUBSCRIPTION_ORGS`
 remains for the move only, and `OPERATOR_SUBSCRIPTION_DIR` alone is a valid configuration.
 Points 2 and 7 below read
 accordingly.
-Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): the token files are replaced by further subscriptions of the operator with `use: pool`.
 Amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) (2026-12-08, rule E-73): §4 and §6 - the hub selects the access and the file and holds the refusals; the runner carries its order out.
 
 - [KONZEPT](../KONZEPT.md): §4

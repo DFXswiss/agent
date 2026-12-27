@@ -235,14 +235,14 @@
 - risk: high
 
 ### MI-11  Credential settings and their access lists
-- where: `src/agent_runner/config.py` `load_config` (417-430, 458-478, 493-496), `_operator` (779), `_operator_github` (819), `_URL_DEFAULTS` (194), `_usd_micro` (760); listed in `doctor/checks.py` `CREDENTIAL_SETTINGS` (168)
-- names: `agent_runner.config:Config.openrouter_key_file`, `agent_runner.config:Config.openrouter_management_key_file`, `agent_runner.config:Config.dfx_key_max_headroom_micro_usd`, `agent_runner.config:Config.dfx_key_max_per_org`, `agent_runner.config:Config.dfx_key_max_keys`, `agent_runner.config:Config.dfx_key_max_usd_per_day`, `agent_runner.config:Config.operator_subscription_dir`,
-  `agent_runner.config:Config.operator_subscription_orgs`, `agent_runner.config:Config.operator_github_token_file`, `agent_runner.config:Config.operator_github_users`, `agent_runner.config:Config.operator_github_org`, `agent_runner.config:Config.login_argv`, `agent_runner.config:Config.subscription_login_argv`, `agent_runner.config:Config.claude_token_url`,
+- where: `src/agent_runner/config.py` `load_config` (417-430, 458-478, 493-496), `_operator_github` (819), `_URL_DEFAULTS` (194), `_usd_micro` (760); listed in `doctor/checks.py` `CREDENTIAL_SETTINGS` (168)
+- names: `agent_runner.config:Config.openrouter_key_file`, `agent_runner.config:Config.openrouter_management_key_file`, `agent_runner.config:Config.dfx_key_max_headroom_micro_usd`, `agent_runner.config:Config.dfx_key_max_per_org`, `agent_runner.config:Config.dfx_key_max_keys`, `agent_runner.config:Config.dfx_key_max_usd_per_day`,
+  `agent_runner.config:Config.operator_github_token_file`, `agent_runner.config:Config.operator_github_users`, `agent_runner.config:Config.operator_github_org`, `agent_runner.config:Config.login_argv`, `agent_runner.config:Config.subscription_login_argv`, `agent_runner.config:Config.claude_token_url`,
   `agent_runner.config:Config.claude_oauth_client_id`, `agent_runner.config:Config.anthropic_usage_url`, `agent_runner.config:Config.github_client_id`, `agent_runner.config:Config.github_oauth_client_id`, `agent_runner.config:Config.github_app_slug`, `agent_runner.config:Config.github_api_url`, `agent_runner.config:Config.github_web_url`, `agent_runner.config:Config.model_upstream_anthropic`,
   `agent_runner.config:Config.model_upstream_openrouter`, `agent_runner.config:Config.mac_mdm_command`
 - kind: choose, admit, threshold, local-state
-- decides: Which provider endpoints and credentials the device uses, which organizations and users may use the operator's subscriptions and GitHub token, and the spend caps of DFX keys (5 USD headroom, 50 per organization, 1000 keys, 500 USD per day).
-- inputs: The 24 `AGENT_RUNNER_*` variables behind the names above.
+- decides: Which provider endpoints and credentials the device uses, which organizations and users may use the operator's GitHub token, and the spend caps of DFX keys (5 USD headroom, 50 per organization, 1000 keys, 500 USD per day).
+- inputs: The 22 `AGENT_RUNNER_*` variables behind the names above (the two of the operator's token files are ignored since 2026-12-27).
 - hub knows today: nothing of the values; ADR-538 section 6 lists them all as future settings of the central executor.
 - two devices differ: Spend caps, allowed organizations and provider endpoints differ per device, so cost and rights depend on the device.
 - verdict: removed

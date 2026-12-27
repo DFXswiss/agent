@@ -36,12 +36,11 @@ end tracks them.
 ## Moved already
 
 - **"Abos" figures** (net free per subscription, headline, Fable variant, history curve, 7-day preview, "usable now x
-  of y", next release, least-free order, token-file state): moved by pull request #637 (task `01a24219-07a5`).
+  of y", next release, least-free order): moved by pull request #637 (task `01a24219-07a5`).
   The hub
   computes them (`GET /v1/me/subscriptions/summary`, `agent_hub.subscriptions.summary`, ADR-091 §3e); the page and the
   tool (`subscriptions summary`) show them as they are.
-  "Model access and quotas" shows the hub's `free_percent` and
-  `release_at` of each token file since pull request #898 (owner rule 2026-12-10); `freePercent` of
+  "Model access and quotas" shows no figure since 2026-12-27, only whether shared subscriptions are released (`operator.granted`; from pull request #898 until then the hub's `free_percent` and `release_at` of each token file); `freePercent` of
   `core/credentials/quotas.ts` is gone.
   Since #898 the hub also decides which subscription records verify, counts the
   subscriptions of the tile "Needs a decision" (`subscription_requests`) and the totals of "Who started whom".
@@ -167,10 +166,10 @@ end tracks them.
   - CLI twin: `cli/modelaccess.py:78`, `cli/inbox.py:134`
   - Target: done
 - Where (web): `ui/settings/sections/model-quotas/index.tsx:43`
-  - What: moved by #898: the release of a token file is the hub's `release_at`, what is left its `free_percent`
+  - What: gone since 2026-12-27: the section names no token file, only the hub's `operator.granted` (moved by #898 before)
   - Hub data: org quotas
   - CLI twin: no
-  - Target: done (`release_kind` not needed: the page names an exhausted one by its state)
+  - Target: done
 - Where (web): `core/credentials/model.ts:97` `modelChoices`
   - What: models for "auto" = intersection; the hub accepts the union (`hub/me/routes.py:257`)
   - Hub data: `GET /v1/config`

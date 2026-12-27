@@ -3,6 +3,7 @@
 Status: Accepted (2026-11-25)
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): login and renewal run in the central executor, not on a runner device of the platform; devices of an organization keep this decision until D-538-1 (§6).
 Amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) (2026-12-08, rule E-73): §5 - the hub keeps the block of a refused access, moves the session and writes the audit row `renewed`; the runner reports the refusal and renews only the ordered access.
+Amended by [ADR-538](538-a-runner-is-only-hardware.md) section 5a (2026-12-27, pull request #3401): a token file is no access any more, so §5 holds for records only.
 
 - [KONZEPT](../KONZEPT.md): [E-30](../KONZEPT.md#e-30), [E-31](../KONZEPT.md#e-31), [E-25](../KONZEPT.md#e-25)
 - Deviates from DESIGN.md: no
@@ -131,7 +132,7 @@ Amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) (2026
 - Sessions (shared subscriptions, ADR-090 §3) get only `token`, the access token – never the refresh token.
   A renewal
   is a new record version: every device that uses the subscription re-reads it (`credentials` hint) and provisions the
-  bound sessions anew before the old token expires (as for a renewed token file).
+   bound sessions anew before the old token expires.
   "Without an interruption" did not
   hold: the provider revokes the former access token with the renewal itself, not at its expiry – see §5.
 
@@ -149,8 +150,8 @@ The runner
 provisioned the new token right after (`credential_renewed`), but the session stood still until a person wrote
 "continue".
 The provider revokes the former access token **at the moment of the renewal**, so every renewal hits
-every session that still holds the former token – on the measuring device and elsewhere, for the full logins of §2 as
-for the operator's token files that are replaced from outside.
+every session that still holds the former token – on the measuring device and elsewhere, for the full logins of §2 (until 2026-12-27 also for
+the operator's token files that were replaced from outside).
 
 **Decision.**
 A refused access is one more cause of the existing fallback flow (ADR-081 §4, step `model_fallback`),
@@ -205,8 +206,7 @@ it with the exchange, and the exchange alone yields the new token.
 Requests that are in flight at that moment, and
 every session on another device (it learns of the new version through the `credentials` hint and the next refresh of
 the pool, seconds later), can still be refused – the continuation above is the net for them.
-The same holds for a
-token file the operator replaces from outside (the runner sees the file only after the replacement) and for the
+The same holds for the
 owner's own subscription.
 (Amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) §6, 2026-12-14: a refusal of a further subscription names the record version the session's gateway held, so the hub blocks nothing for a refusal of the former token once the renewed version is written, and blocks only the former version for one that arrives before the write.)
 The marks live in memory only: a daemon restarted between refusal and continuation leaves

@@ -167,17 +167,8 @@ The user decided (2026-12-03):
   organization hold and how full they are.
   That is the information the decision asks for; it names no person
   (amended by ADR-754: a share of the organization names its owner to the organization's members).
-- The token files of the platform devices (ADR-052) stay visible to the holder of the role `operator` only: they have no
-  record ID to label them by, and they are being replaced by records (ADR-091 §3b).
-- A known limit while both exist: a second holder of the role `operator`, who does not own a pool record, may see one
-  account twice - as another operator's pool record in `shared` and as the token file of the same account - and count
-  it twice in "DFX Workspace".
-  The hub's summary drops a token file only when it is named like one of the user's own
-  records (by the keys of the names the client sends, ADR-091 §3b and §3e; until 2026-12-04 the browser did), and a
-  shared record carries no name (its name stays sealed), so the two cannot be matched.
-  Leaving the pool's shared records out for such a person would hide the pool records that have no token file.
-  The
-  overlap ends with the token files.
+- The token files of the platform devices (ADR-052) had no record ID to label them by and were visible to the holder of the role `operator` only, until they ended on 2026-12-27 ([ADR-538](538-a-runner-is-only-hardware.md) section 5a).
+- A known limit ended with them: a second holder of the role `operator` could see and count one account twice, as another operator's pool record in `shared` and as the token file of the same account.
 - An older hub sends no `shared`: the page and the tool show the own subscriptions only, as before.
 - The answer of `GET /v1/me/subscriptions/usage` (ADR-103) keeps its `owner_id` of a subscription the caller used: its
   contract requires it and older clients read it.

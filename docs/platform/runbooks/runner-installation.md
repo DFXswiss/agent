@@ -137,11 +137,10 @@ Connecting with an existing GitHub token and every GitHub operation work without
 ([05 §11.4](../spec/05-runner.md#114-github-connect-adr-015)).
 After a change, restart the daemon: the web offers the
 sign-in only for devices that announce it.
-Legacy path: platform devices may set `AGENT_RUNNER_OPENROUTER_KEY_FILE` (file 0600; refused on
-org devices) and the operator's subscriptions, `AGENT_RUNNER_OPERATOR_SUBSCRIPTION_DIR` together with
-`AGENT_RUNNER_OPERATOR_SUBSCRIPTION_ORGS` ([operator-subscriptions.md](operator-subscriptions.md); refused on org
-devices).
-Every setting of this paragraph and of the GitHub sign-in above is a credential setting of ADR-538 §6: it
+Legacy path: platform devices may set `AGENT_RUNNER_OPENROUTER_KEY_FILE` (file 0600; refused on org devices).
+The settings `AGENT_RUNNER_OPERATOR_SUBSCRIPTION_DIR` and `AGENT_RUNNER_OPERATOR_SUBSCRIPTION_ORGS` have no effect on any device since 2026-12-27: a token file is no subscription.
+Remove them with [operator-subscriptions.md](operator-subscriptions.md#4-move-a-device-away-from-its-token-files): `doctor` names them in `operator_subscriptions`, not in `hardware_only`, and no release refuses them.
+Every other setting of this paragraph and of the GitHub sign-in above is a credential setting of ADR-538 §6: it
 moves to the central executor, is named by `doctor` `hardware_only` while it is set, and is removed in the strip (§7).
 A platform device installed from the release of step P6 on refuses them (devices of an organization: ADR-538 §6,
 D-538-1).
@@ -368,9 +367,9 @@ One line per check, in fixed order, result `ok`, `warn` or `fail` with a closed 
   - ok: textfile directory writable or sink off
   - Typical fail / warn and remedy: `textfile_unwritable`
 - Check: `operator_subscriptions`
-  - ok: off, or every token file of the operator's subscriptions readable (value: the count of readable token files, nothing else: the runner marks no file used up, blocked or deferred any more – the hub keeps those limits, `hub.access_limit`, and shows them on "My subscriptions", ADR-818 §6 –, and `doctor` runs apart from the daemon,
-    so it does not see the further subscriptions `sub-…` an access order names; a check of the daemon that refused an ordered access is in the runner log, `order_refused session_id=… seq=… reason=…`)
-  - Typical fail / warn and remedy: warn `files_ignored`, `none_usable`, `dir_unusable` – [operator-subscriptions.md](operator-subscriptions.md) §3
+  - ok: `off`: neither setting of the former token files is set.
+    A check of the daemon that refused an ordered access is in the runner log, `order_refused session_id=… seq=… reason=…`
+  - Typical fail / warn and remedy: warn `token_files_ignored` (value `replaced_by_further_subscription_use_pool`): `OPERATOR_SUBSCRIPTION_DIR` or `OPERATOR_SUBSCRIPTION_ORGS` is still set and has no effect – [operator-subscriptions.md](operator-subscriptions.md) §4
 - Check: `test_mode`
   - ok: `TEST_MODE=0`
   - Typical fail / warn and remedy: warn `test_mode_on` – never in production
@@ -464,8 +463,8 @@ lose model access.
    desired state tells the runner devices; the central executor and the clients run the release of P5).
    No runner
    device is decertified for this.
-2. The operator's subscriptions, the operator's GitHub token, the OpenRouter key and the management key exist as
-   central records (ADR-538 §5); the operator's renewal and copy tool that wrote token files to the devices is stopped
+2. The operator's GitHub token, the OpenRouter key and the management key exist as
+   central records (ADR-538 §5), and the operator's subscriptions as further subscriptions with the use `pool`; the operator's renewal and copy tool that wrote token files to the devices is stopped
    and removed on the operator's computer, so nothing writes them again.
 3. A release that contains P6 is published (it refuses the credential settings and its first start deletes the
    credential rows of the store).

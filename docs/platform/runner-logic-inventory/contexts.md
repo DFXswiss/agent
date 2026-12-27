@@ -584,11 +584,11 @@
 - risk: low
 
 ### CT-37  The sampler scans operator subscriptions and exports credential figures
-- where: `src/agent_runner/metrics/sampler.py` `Sampler.operator` (241), `Sampler.tick` (258-262); `src/agent_runner/metrics/textfile.py` `_operator` (470), `_unmeasurable` (536), `_device` (241); `src/agent_runner/metrics/counters.py` `_operator_connects` (135)
-- names: `agent_runner.metrics.sampler:Sampler.operator`, `agent_runner.metrics.textfile:_operator`, `agent_runner.metrics.textfile:_unmeasurable`, `agent_runner.metrics.counters:_operator_connects`, `agent_runner.metrics.counters:_operator_failures`
+- where: `src/agent_runner/metrics/sampler.py` `Sampler.tick`; `src/agent_runner/metrics/textfile.py` `_unmeasurable`, `_device`; `src/agent_runner/metrics/counters.py` `_operator_connects`
+- names: `agent_runner.metrics.textfile:_unmeasurable`, `agent_runner.metrics.counters:_operator_connects`, `agent_runner.metrics.counters:_operator_failures`
 - kind: local-state, schedule
-- decides: every 15 s to scan the operator's token directory (`pool.scan()`), and to export the platform key's spend, unmeasurable subscriptions and operator GitHub connects from this device.
-- inputs: `OPERATOR_SUBSCRIPTION_DIR`, the device's quota and spend state.
+- decides: every 15 s to export the platform key's spend, unmeasurable subscriptions and operator GitHub connects from this device (until 2026-12-27 it also scanned the operator's token directory).
+- inputs: the device's quota and spend state.
 - hub knows today: these go to the textfile only.
 - two devices differ: figures exist per device that holds the files.
 - verdict: removed
