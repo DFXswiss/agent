@@ -2,6 +2,7 @@
 # Reviews
 
 A pull request needs Review 1 and Review 2 of exactly its current head, each without a defect that holds the merge.
+Its repository's `CONTRIBUTING.md` may set its own rule; it wins.
 
 ## Record or comment
 
@@ -30,30 +31,29 @@ A pull request needs Review 1 and Review 2 of exactly its current head, each wit
 
 ## Run a review
 
-- Start one subagent per run, with `profile` `review` and an explicit `model_id`; whoever wrote the change reviews
-  nothing of it.
+- Start one subagent per run, with `profile` `review` and an explicit `model_id`, unless a platform job words it
+  otherwise; whoever wrote the change reviews nothing of it.
 - For Review 2 use the `review2_model` that `github.get_pull_request` answers.
   When it is null, ask again later; when the field is absent, choose a model as for Review 1.
 - Review 1 repeats until a pass finds no defect that holds the merge, at most five complete passes.
-<!-- switch: pull_records -->
-- The review subagent gives the verdict with its record itself, one per head; a second one counts as a duplicate.
-- A refused record stores nothing, and its reason names what to correct.
-  After `stale_head`, wait a few minutes, check that you reviewed the current head and give it once more.
-<!-- switch end -->
 
 ## Give a review
 
 - Check the pull request against the task, and name what the task asks and the change does not do.
 <!-- switch: task_todos -->
 - Read the to-do list first (`task.todo_list`): what stands open there is known and is not reported again.
+  Never add a finding with `task.todo_add`.
 - Check every to-do the pull request claims as done; one that is not done is a finding.
 <!-- switch end -->
 <!-- switch: pull_records finding_classes task_todos -->
-  In the record it is a `task_todo` with the ID of the to-do in `reopens`.
+  In the record it is a `task_todo` with that ID in `reopens`; the platform enters each `task_todo` as a to-do.
 <!-- switch end -->
 <!-- switch: pull_records -->
+- The review subagent gives the verdict with its record itself, one per head; a second one counts as a duplicate.
+- A refused record stores nothing, and its reason names what to correct.
+  After `stale_head`, wait a few minutes, check that you reviewed the current head and give it once more.
 - `models` of the record holds the model number each lane really ran with.
-  Confirm `automerge_class` only when the text declares a class and the change belongs to it.
+  Confirm `automerge_class` only when the text declares a class and the change belongs to it; a wrong class is a defect.
 <!-- switch end -->
 <!-- switch: !finding_classes -->
 - Every defect holds the merge and is fixed in the same pull request.
@@ -66,14 +66,14 @@ A pull request needs Review 1 and Review 2 of exactly its current head, each wit
   It names one harm:
   - `build`, `regression`: the build, tests or checks fail; something else that works today no longer does.
   - `security`: an access, a secret or a boundary of trust or encryption is weakened.
-  - `data`, `money`: stored data is lost or changed for good; a booking, balance, price or payout becomes wrong.
+  - `data`, `money`: stored data is lost, corrupted or changed for good; a booking, balance, price or payout is wrong.
   - `rule`: running code breaks a binding rule of the platform, such as the limit of 100 ms for every call.
   - `false_rule`: a binding document states something false that others act on.
 - `task_todo`: the merge is a step forward, but the task is not finished with it.
-  For example a missing part, test, measurement or evidence, or a defect of code behind a switch that stays off.
+  For example a missing part, test, document or measurement, or a defect of code behind a switch that stays off.
 - `hint`: neither, such as wording; a wrong sentence of the pull request text is corrected at once and is no finding.
 
-Between the first two, `security`, `data` and `money` decide for `merge_blocker` and everything else for `task_todo`.
+In doubt between the first two, `security`, `data` and `money` mean `merge_blocker` and all else `task_todo`.
 Fix a `merge_blocker` in the same pull request and a `task_todo` in a later one of the same task.
-A defect the pull request neither caused nor worsened is reported once and becomes a task of its own.
+An older defect that the pull request neither touches nor worsens is reported once and becomes a task of its own.
 <!-- switch end -->

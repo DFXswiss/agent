@@ -28,12 +28,9 @@ In this order, before you write the first file:
 
 ## Texts
 
-- Read the entry of `github.comment` before you write a title, a text or a comment: it holds their form.
+- Read the entry of `github.comment` before you write a title, a text or a comment: it holds their form
+  and the rule on names of AI, which holds for commit messages and labels as well.
   A refusal names each broken rule.
-- Nothing you send to GitHub names a vendor or a model of AI, or carries a "Generated with" footer.
-  The one exception is a review comment (topic `reviews-by-comment`).
-  File contents are not judged.
-  When a path or a branch name forces such a word, name the case as a point for a person.
 
 ## A fork
 
@@ -44,16 +41,16 @@ In this order, before you write the first file:
 ## Work on top of another pull request
 
 Touching the same files is no reason to stack.
-Stack only when your work is impossible without the unmerged code of another pull request that is free of conflicts;
-otherwise do only the part that does not need it.
+Stack only when your work is impossible without the unmerged code of another pull request whose `mergeable` you just
+read as true; otherwise do only the part that does not need it, and name what must be merged or free of conflicts first.
 
 - Open yours against the base all the same.
   Name the lower one under `Depends on`, with which commits are its own and the order `after <repo>#<n>`.
-- Keep yours a draft without review, Ready or merge until the lower one is merged.
+- Keep yours a draft without review, Ready or merge until the lower one is merged and your branch is brought over.
   Answer a platform job that asks for one of them with the stack and what it waits for.
 - Write and push your own change, then end the turn and name the wait as a remaining point: nothing wakes you.
-- After it merged, bring the base in with `github.merge_base`, never with a rebase: take the base's side for the lower
-  one's content and yours only for your own change.
+- After it merged, also squashed, bring the base in with `github.merge_base`, never with a rebase: take the base's
+  side for the lower one's content and yours only for your own change.
   Check that the diff against the base shows only your change, and drop the `Depends on`.
 
 ## Until it is merged

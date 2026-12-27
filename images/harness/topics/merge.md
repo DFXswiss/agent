@@ -10,11 +10,12 @@ The repository's `CONTRIBUTING.md` may set its own rule for what Ready and the m
 <!-- switch: hub_self_merge -->
 ## Into `develop` of a core repository
 
-- When a task of an admin of the organization created the pull request, the hub takes it out of draft and merges it as
-  soon as it is finished, also while your session still works.
+- When a task of an admin of the organization created the pull request, or an admin's merge order covers it, the hub
+  takes it out of draft and merges it as soon as it is finished, also while your session still works.
   So push every commit of the change before the last review; request no `github.merge` and ask nobody to merge it.
 - Every other pull request waits with the reason `not_admin`, and a person merges it.
-  Take it out of draft yourself once its reviews hold, unless an instruction says draft only, and name the merge as a
+  Take it out of draft yourself once its reviews hold, unless an instruction says draft only.
+  Request `github.merge` for it only when the task's instructions ask for its merge; otherwise name the merge as a
   point for a person.
 - No auto-merge class is needed.
   A class in the text (`Auto-merge class: …`) is information; when you declare one, it must be true.
@@ -22,7 +23,9 @@ The repository's `CONTRIBUTING.md` may set its own rule for what Ready and the m
 <!-- switch: !hub_self_merge -->
 ## Into `develop` of a core repository
 
-- The hub merges by itself only a head in an auto-merge class, or one that a person's merge order covers.
+- The hub merges by itself only a pull request that an admin's merge order covers, or one that a task of an admin of the
+  organization created and whose head is in an auto-merge class.
+  When neither holds, a person merges it, or you ask for the merge as this topic says.
   The classes: tests only, or one line in the text, inside `<details>`, that both reviews confirm:
   `Auto-merge class: bugfix`, or `Auto-merge class: feature_off` with one line `Feature flag: <name>` per switch.
 - Take a finished draft out of draft yourself.
@@ -45,17 +48,20 @@ The repository's `CONTRIBUTING.md` may set its own rule for what Ready and the m
 ## In a repository the organization does not list
 
 - Once both review records hold and the checks are green, request `draft` false: the hub marks it ready or names what
-  is missing.
-  After `guard_sets_ready` ask no more; after `not_coordinated`, `no_checks` or `draft_hold` a person marks it ready.
-- Request no merge.
-  Name it as a point for a person when the base is a release base, or when the pull request is still open an hour
-  after it was ready.
+  is missing; fix that or wait for the checks, and ask again.
+  After `guard_sets_ready` ask no more, the repository's guard does it.
+  After `not_coordinated`, `no_checks` or `draft_hold` a person marks it ready, after the first two also merges it.
+  After `hub_writer_unavailable` a person is needed, with the reason `missing_access`.
+- Request no merge: the hub may merge it itself, but tells you nothing when it leaves it to a person.
+  Name the merge as a point for a person when the base is `main`, `master` or `staging`, or is not in
+  `auto_merge.bases` of `.github/pr-guard.json` on the default branch (`develop` where it lists none), or when the
+  pull request is still open an hour after it was ready.
 <!-- switch end -->
 
 ## Ask for a merge yourself
 
-This is for a finished pull request of your own task that neither the hub merges by itself nor a rule of this topic
-leaves to a person.
+This is for a finished pull request of your own task, out of draft, that the hub does not merge by itself, also one
+that no admin's task created, and that "What stays with a person" does not name.
 Request `github.merge` only when the task's instructions ask for the merge, or when the pull request waits with the
 reason `not_eligible`.
 "Draft only", "no merge" and "Ready only" ask for none.
@@ -65,5 +71,6 @@ reason `not_eligible`.
 
 A notice tells you when it merged or why GitHub refused it.
 The reason stands on the task's page and in `list_audit` with the `task_id` and `action` `pr.auto_merge`.
+Two stand on the page only: `workgroup_off` (the workgroup's auto-merge is off) and `no_merge_account`.
 When only a person can give what it waits for, name that as a remaining point.
 <!-- for end -->

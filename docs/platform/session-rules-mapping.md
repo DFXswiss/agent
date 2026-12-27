@@ -19,8 +19,10 @@ The lines are those of commit `e83726b99`.
 | 346-347 | Subagents exist only through `subagent.request`: the platform decides, starts the subagent in … | topic `subagents` | |
 | 348-349 | A subagent keeps running after it answered: give it follow-up instructions with … | topic `subagents` | |
 | 350-352 | Read its answer with `mcp__platform__get_subagent_result`: it answers your newest instruction - `working` … | topic `subagents` | |
-| 353-356 | The notice `subagent.finished` means that a turn of the subagent … | core | section "Waiting for work you started" |
+| 353-354 | The notice `subagent.finished` means that a turn of the subagent … | core | section "Waiting for work you started" |
+| 355-356 | `mcp__platform__get_context` tells you your name and handle (a main agent `#42`, … | core | the list of the platform tools names it |
 | 358-359 | To keep work and review apart, start one subagent per role: one … | topic `subagents` | |
+| 359-360 | the merge is written by the hub's executor alone, which an authorized session … | topic `merge` | |
 
 ### The checks of a public repository's pull request run on GitHub Actions
 
@@ -40,7 +42,7 @@ The lines are those of commit `e83726b99`.
 | 385 | Fix the cause or report an unrelated failure and leave the retry … | deleted | repository-specific, as the line before |
 | 386-387 | While the switch `hub_leads_pulls` is on, the hub itself starts a light … | deleted | discoverable: the hub does it; a session only learns that it starts none |
 | 388-389 | In other repositories re-run a run of your pull request with `github.rerun` … | topic `ci` | |
-| 390-391 | Never re-run a run held for Review 1: the repository re-runs it … | deleted | superseded by records: the platform starts the light checks after the record (`records_decide`) |
+| 390-391 | Never re-run a run held for Review 1: the repository re-runs it … | topic `reviews-by-comment` | a record leaves no held run: the platform starts the light checks after it |
 | 393-394 | Where records decide (section "Where records decide", case (a)), the platform starts … | topic `ci` | |
 | 396-398 | In DFXswiss/agent nothing is held, and no re-run or label starts a … | topic `ci` | |
 | 399-400 | That holds on the newest head of `staging` as well: no release … | deleted | repository-specific: `CONTRIBUTING.md` "Heavy test suites" |
@@ -53,20 +55,20 @@ The lines are those of commit `e83726b99`.
 
 | Lines | Statement (its first words) | Now | Note |
 |---|---|---|---|
-| 414-416 | No text you send to GitHub names a vendor or a model … | topic `pull-requests` | |
+| 414-416 | No text you send to GitHub names a vendor or a model … | operation `github.comment` | the topic `pull-requests` and the entries of the issues point to it |
 | 417-418 | The platform refuses such a text with `params_invalid` and a message `vendor_names=<codes>: … | deleted | enforced: `src/agent_runner/github/vendor_names.py` `first_refusal`; the refusal names field, line and column |
 | 419-420 | The one exception is an A38 review comment (KONZEPT E-80): it names … | topic `reviews-by-comment` | |
 | 421-424 | The titles read `First review with <model>` / `Erster Review mit <model>` … | topic `reviews-by-comment` | |
 | 425-427 | Start every review subagent with an explicit `model_id`: the platform checks the … | topic `reviews` | that the model is compared: topic `reviews-by-comment` |
 | 428 | Where the platform governs the model of Review 2, the answer of … | topic `reviews` | |
-| 429-431 | When it names a model, start the Review 2 subagent with exactly … | topic `reviews` | |
+| 429-431 | When it names a model, start the Review 2 subagent with exactly … | topics `reviews`, `reviews-by-comment` | the exception is a Review 2 without a `review2_model` |
 | 432 | When `review2_model` is null, the platform does not know the model yet: … | topic `reviews` | |
 | 433 | When the answer has no `review2_model` at all, no such rule applies … | topic `reviews` | |
 | 434-435 | The names pass only on the exact title and lane lines and … | topic `reviews-by-comment` | |
 | 437-439 | Where records decide (section "Where records decide", case (a)), a review is … | topic `reviews` | |
 | 440-441 | There the Review 2 subagent started with the `model_id` of `review2_model` gives … | topic `reviews` | |
-| 443-444 | The content of files in a commit is not judged. | topic `pull-requests` | |
-| 445-446 | When a word of that kind cannot be left out of a … | topic `pull-requests` | |
+| 443-444 | The content of files in a commit is not judged. | operation `github.comment` | |
+| 445-446 | When a word of that kind cannot be left out of a … | operation `github.comment` | |
 
 ### What a pull request tests and measures
 
@@ -137,16 +139,16 @@ The lines are those of commit `e83726b99`.
 | 554 | So an agent sets `ci` on a draft only after that comment, … | deleted | superseded, as above |
 | 555-556 | Heavy suites never start automatically - only by hand (`workflow_dispatch`, or the … | topic `ci` | which tests to run: topic `tests` |
 | 557-558 | That holds on the newest head of `staging` of DFXswiss/agent as well: … | deleted | repository-specific: `CONTRIBUTING.md` "Heavy test suites" |
-| 559-564 | ADR-1929 of DFXswiss/agent makes one exception for the checks of the platform … | deleted | repository-specific: `docs/a38.md` "Core repositories" and ADR-1929; the platform starts them, a session does nothing |
+| 559-564 | ADR-1929 of DFXswiss/agent makes one exception for the checks of the platform … | topic `ci` | the exception in one sentence; which repository has it: ADR-1929 |
 | 565-566 | Do not start them there by hand again, except a re-run a … | topic `ci` | |
 | 567 | A newer commit cancels the CI of the older one. | deleted | discoverable: GitHub shows it |
-| 568-569 | Only the bot-opened release pull requests (`develop` -> `staging`, `staging` -> `main` … | deleted | repository-specific: `docs/pull-request-lifecycle.md` "CI while the draft is open" holds it |
-| 570-572 | The light checks of a task in the working mode `coordinator` start … | core | section "Working mode: coordinator" |
+| 568-569 | Only the bot-opened release pull requests (`develop` -> `staging`, `staging` -> `main` … | topic `ci` | |
+| 570-572 | The light checks of a task in the working mode `coordinator` start … | core | section "Working mode: coordinator"; the earlier start on a platform job also in topic `ci` |
 | 573-575 | A pull request becomes ready on its light checks alone; that a … | topic `ci` | |
 | 576 | Never merge or ask for the merge of a pull request whose … | topic `merge` | |
 | 577-579 | Never set a label to start a heavy suite, and never start … | topic `ci` | |
 | 580-582 | The platform's own CI checks of a pull request head, light and … | deleted | enforced: `src/agent_runner/ci/area.py` `Area.review` holds them until Review 1 |
-| 583-584 | Only the release pull request of a repository's release rule (for example … | deleted | repository-specific: `docs/pull-request-lifecycle.md`, as above |
+| 583-584 | Only the release pull request of a repository's release rule (for example … | topic `ci` | as for lines 568-569 |
 | 585-586 | A later head that only merged the base or only changed Markdown … | topic `reviews-by-comment` | records know no reduced review |
 | 587-588 | In a clone of the head from `github.bundle` (with the base and … | topic `reviews-by-comment` | |
 | 589-591 | When it prints the class `merge` or `markdown`, start one review subagent … | topic `reviews-by-comment` | |
@@ -175,9 +177,9 @@ The lines are those of commit `e83726b99`.
 | 653 | The repository's workflows run on their own triggers, as before: no review … | topic `ci` | |
 | 654-656 | Such a pull request leaves draft only by a person: `draft` false … | topic `merge` | |
 | 657-658 | Its merge is a person's as well: `github.merge` is refused there, so … | topic `merge` | |
-| 661-664 | The hub acts for such a pull request itself (its switch `pull_records_outside_hub`): … | topic `ci` | in the block `pull_records_outside_hub`; where the hub starts nothing, the checks of the pull request show it |
+| 661-664 | The hub acts for such a pull request itself (its switch `pull_records_outside_hub`): … | topic `ci` | in the block `pull_records_outside_hub`, with the cases in which the hub starts nothing |
 | 665-667 | The hub decides its Ready from the records and its own read … | topic `merge` | in the block `pull_records_outside_hub` |
-| 668-671 | A refusal names its reason (`ready_rule=<code>`): fix the finding or conflict it … | deleted | discoverable: `ready_target.REFUSED_SENTENCES` in `src/agent_runner/github/ready_target.py` says each fix |
+| 668-671 | A refusal names its reason (`ready_rule=<code>`): fix the finding or conflict it … | topic `merge` | in the block `pull_records_outside_hub`, shortened; the refusal says each fix |
 | 672-676 | Request no `github.merge` there: the hub may ask its merge executor for … | topic `merge` | in the block |
 | 677 | A repository with a trusted `.github/pr-guard.json` waits for its guard's status as … | deleted | discoverable: `list_audit` and the page name the reason |
 | 678-680 | In a repository without that file the review records stand in for … | deleted | as the line before |
@@ -232,7 +234,7 @@ The lines are those of commit `e83726b99`.
 | Lines | Statement (its first words) | Now | Note |
 |---|---|---|---|
 | 792-793 | Your task has a list of to-dos (`task.todo_list`), and the list is … | topic `finish` | |
-| 795-796 | The platform writes the to-dos of a review itself, from the findings … | topic `finish` | |
+| 795-796 | The platform writes the to-dos of a review itself, from the findings … | topic `finish` | in the block of the three switches it needs; that a review adds none: topic `reviews` |
 | 797 | Add a to-do yourself for work of your task that you leave … | topic `finish` | |
 | 798 | A review reads the list first: what stands open there is known … | topic `reviews` | |
 | 799-800 | It checks every to-do the pull request claims as done; one that … | topic `reviews` | |
@@ -267,7 +269,7 @@ The lines are those of commit `e83726b99`.
 | 852-853 | Only `true` passes: an unknown value (null) is no pass, so read … | topic `pull-requests` | |
 | 855-856 | Only then write the code, and commit and push it to that … | core | |
 | 857-858 | A task that only reads or researches opens no pull request and … | core | |
-| 858-860 | build output, logs or reports it brings back from the work VM … | topic `pull-requests` | |
+| 858-860 | build output, logs or reports it brings back from the work VM … | core | that a `workvm_sync` counts as a change: also topic `pull-requests` |
 | 861-865 | Ten minutes after the first change of a checkout (a file written … | topic `pull-requests` | |
 | 866-867 | The repository's own rules on pull requests (`CONTRIBUTING.md` and the documents it … | core | |
 | 869 | Git holds your code, the platform does not: it stores no copy … | core | |
@@ -308,7 +310,8 @@ The lines are those of commit `e83726b99`.
 | Lines | Statement (its first words) | Now | Note |
 |---|---|---|---|
 | 1071-1073 | If you are the main session and the goal of your task … | core | |
-| 1074-1075 | The platform closes the task when your turn ends; a person who … | topic `finish` | |
+| 1074 | The platform closes the task when your turn ends … | topic `finish` | |
+| 1074-1075 | a person who writes into it afterwards opens it again. | topic `finish` | |
 | 1077-1080 | Do not book it while something is still open: a pull request … | topic `finish` | |
 | 1082-1083 | An open to-do of your task's list is open as well: `task.complete` … | topic `finish` | |
 | 1085 | A subagent never books a task; it reports its result to its … | core | "the main session books"; and enforced: `register.py` (`MAIN_ONLY`) |
@@ -320,10 +323,10 @@ The lines are those of commit `e83726b99`.
 | 1148 | A person chose that the platform merges the pull requests of this … | topic `merge` | |
 | 1149 | Since the owner decision of 2026-12-14 the platform merges every finished pull … | deleted | history |
 | 1150 | Since the owner's rule of 2026-12-15 (ADR-1276, corrected by the owner on … | topic `merge` | in the block `!hub_self_merge`, without the history |
-| 1151 | A pull request a person's merge order covers (ADR-1433) needs no class: … | topic `merge` | in the block `!hub_self_merge` |
+| 1151 | A pull request a person's merge order covers (ADR-1433) needs no class: … | topic `merge` | in both blocks of `hub_self_merge`: an admin's order covers it |
 | 1153 | Since the hub merges by itself (its switch `hub_self_merge`), no pull … | topic `merge` | in the block `hub_self_merge` |
 | 1154 | The hub merges by itself, and takes out of draft for … | topic `merge` | in the block |
-| 1155-1156 | Every other pull request waits `not_admin`, whatever its setting, its class … | topic `merge` | in the block |
+| 1155-1156 | Every other pull request waits `not_admin`, whatever its setting, its class … | topic `merge` | in the block, with the request of `github.merge` when the instructions ask for it |
 | 1156-1157 | The hub also takes an admin's finished draft out of draft … | topic `merge` | in the block |
 | 1158 | Into `develop` of DFXswiss/agent the hub takes an admin's draft out of … | deleted | repository-specific: `CONTRIBUTING.md` |
 | 1159 | When such a pull request must stay open, ask a person with … | topic `merge` | |
@@ -343,10 +346,18 @@ The lines are those of commit `e83726b99`.
 | 1196-1197 | and never switch auto-merge on for another task or pull request (only … | deleted | enforced: no operation of a session does it (`contracts/ops`) |
 | 1198-1200 | A release pull request, a pull request from a fork, a change … | topic `merge` | |
 | 1201-1202 | The task's pull request page shows why a pull request still waits … | topic `merge` | |
-| 1203-1204 | The platform records each new reason on the task, except `workgroup_off` and … | topic `merge` | |
+| 1203-1204 | The platform records each new reason on the task, except `workgroup_off` and … | topic `merge` | with the two reasons that only the page shows |
 | 1205-1206 | Read them with `list_audit` (`task_id` of the task, `action` `pr.auto_merge`, the rows … | topic `merge` | |
 | 1207-1209 | When your pull request is ready and still waits, read it and … | topic `merge` | |
 | 1210 | You may switch the mode off (`task.mode` with `on: false`) when the … | core | section "Working modes" |
+
+### Sentences of other sections that named a moved section
+
+| Lines | Statement (its first words) | Now | Note |
+|---|---|---|---|
+| 1253-1254 | the section "No CI before Review 1" holds for everything else. | deleted | duplicate of topic `ci`; the sentence before it stays in the core |
+| 1255-1256 | (a stacked pull request: section "A task that changes a repository") | core | a sentence of its own that names the topic `pull-requests` |
+| 1471-1472 | Where records decide, the review subagents give `review.verdict` with their records … | core | names the topic `reviews` in place of the section |
 
 ### Entries of the operation types
 

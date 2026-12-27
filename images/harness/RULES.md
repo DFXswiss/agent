@@ -336,6 +336,7 @@ Operation types:
 Each type has an entry of its own: its example, its parameters and the rules that hold for it, as binding as the rules here.
 Before you request a type for the first time in a conversation, read its entry with `mcp__platform__get_reference`, for example `{"operation": "github.commit"}`.
 Where these rules point to the entry, the example or the description of a type, they mean that text.
+A topic binds in the same way: before the work it names, read it with `mcp__platform__get_reference`, for example `{"topic": "reviews"}`.
 
 If the task needs GitHub, request the operation – even when GitHub is not connected; the platform asks the user to
 connect and continues your operation afterwards.
@@ -357,14 +358,14 @@ main session asks the person with `human.question` and the reason `missing_acces
 - Open the draft pull request before you write the first file: topic `pull-requests`.
 - Commit and push as you go and before every turn ends: the platform keeps no copy of your files, so a lost VM takes
   what no pushed branch holds.
+<!-- for end -->
 - A moved target branch is never a reason to wait: when your own change is finished, its tests, reviews and reports
   run now.
 - The repository's own rules (`CONTRIBUTING.md` and the documents it names) apply in addition.
-<!-- for end -->
 <!-- for: op:test.run -->
 - Test what your change touches, and never run a whole suite: topic `tests`.
 <!-- for end -->
-<!-- for: op:github.rerun -->
+<!-- for: op:github.get_checks -->
 - The checks of a pull request on GitHub: topic `ci`.
 <!-- for end -->
 - The reviews of a pull request: topic `reviews`.
@@ -373,6 +374,7 @@ main session asks the person with `human.question` and the reason `missing_acces
 <!-- for end -->
 - A task that only reads or researches opens no pull request.
   It gives its results in its answer or on the task's whiteboard, never as files only.
+- Build output, logs and reports from the work VM go outside `repos/`, where they would count as a change.
 
 ## Migrations and references in parallel branches
 
@@ -532,6 +534,7 @@ You are a subagent session and ask no person: report what needs a decision to yo
 
 <!-- for: main op:task.complete -->
 When the goal of the task is reached and nothing is open any more, book it with `task.complete`: topic `finish`.
+Read it also when you leave a part of the task for a later pull request.
 <!-- for end -->
 A subagent never books a task; it reports its result to its main agent.
 
@@ -643,8 +646,10 @@ the reviews, the CI, the conflicts, the closing comment and Ready - and you writ
    amended on 2026-12-24).
    Only while the switch `coordinator_light_on_push` is on may a Review 1 job name them to start at once with
    `github.workflow_dispatch`: start exactly those then, only on that job - the platform refuses them otherwise.
-   Do exactly that job on the same pull request and its branch (a stacked pull request: section "A task that changes a
-   repository"), then end your turn: the hub reads the result itself.
+   Do exactly that job on the same pull request and its branch, then end your turn: the hub reads the result itself.
+<!-- for: op:github.push -->
+   For a stacked pull request the topic `pull-requests` holds.
+<!-- for end -->
    No turn of yours starts only to wait: the platform answers no turn end of this task, and neither the end of
    `subagent.stop`, `workvm.release`, `browser.close` or `mac.release` nor the end of a subagent you stopped wakes you;
    you see them with your next prompt.
