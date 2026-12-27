@@ -320,13 +320,15 @@ FIRST = "c.kind = 'claude_subscription'"
 FURTHER = f"c.kind IN ({', '.join(repr(kind) for kind in sorted(FAMILIES))})"
 SERVING = f"({FIRST} OR {FURTHER})"
 WHOLE = " OR ".join((FIRST, FURTHER))
+ADDED = FIRST + " OR " + FURTHER
+FAMILIES["other"] = "none"
 """
     code = """
-from agent_hub.names import FIRST, FURTHER, SERVING, WHOLE
+from agent_hub.names import ADDED, FIRST, FURTHER, SERVING, WHOLE
 
 
 def use() -> list[str]:
-    return [FIRST, FURTHER, SERVING, WHOLE]
+    return [FIRST, FURTHER, SERVING, WHOLE, ADDED]
 """
     assert python(tmp_path, code, names=names) == ["use | alias | FIRST", "use | alias | FURTHER"]
 
@@ -504,13 +506,17 @@ const node = <Card look="claude" />;
 
 
 def test_a_relative_import_is_resolved_like_the_compiler(tmp_path: Path) -> None:
-    code = """import { ONE } from '../shared';
+    code = """import { ONE, } from '../shared';
 import { GONE } from './nowhere';
 export const used = (kind: string) => [ONE, GONE].includes(kind);
 """
     tree(
         tmp_path,
-        {"web/src/ui/rule.tsx": code, "web/src/shared/index.ts": "export const ONE = 'openai_subscription';\n"},
+        {
+            "web/src/ui/rule.tsx": code,
+            "web/src/shared/index.ts": "export const ONE = 'openai_subscription';\n",
+            "web/src/shared/plain.ts": "export const PLAIN = 1;\n",
+        },
     )
     assert found(tmp_path) == [
         "web/src/shared/index.ts: ONE | kind | openai_subscription",
