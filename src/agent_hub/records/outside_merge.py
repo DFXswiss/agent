@@ -44,8 +44,8 @@ the one merge executor carries it out.
    hub's newest read names the build's base (`base_refusal`: a pull request retargeted after its build, also to a
    release base, is held `base_moved` or `release_base`) and the assessment passes, the merge executor is asked once per
    head (`requests.enqueue_automatic`, origin `requests.OUTSIDE`, `ASKED`); else the row keeps why (`HOLD`,
-   `held:<reason>`) until its next build. While a build of its head waits without a hold, the read counts the row busy
-   (`outside_read._BUSY`), so a retarget is read within a minute.
+   `held:<reason>`, `named`) until its next build. While a build of its head waits without a hold, the read counts
+   the row busy (`outside_read._BUSY`), so a retarget is read within a minute.
 4. **The executor** claims, revalidates and writes the request as any other: its pull request's facts are the row
    (`requests.OUTSIDE_PULL`, whose base is the build's only while the hub's newest read names the same base, so a
    retarget after the request is refused `base_mismatch` on revalidation), its assessment is `assessed` (the executor's
@@ -110,6 +110,8 @@ NO_CHECKS = outside_ready.NO_CHECKS
 SELF_MERGE = "agent_hub.automerge.selfmerge"
 """The module of #2550 that keeps the switch `hub_self_merge` (`conditions`)."""
 HELD_PREFIX = "held:"
+LEFT_TO_A_PERSON = ("fork", "base_not_allowed", "protected_path")
+"""The failing rules that keep the hub from merging the head, and no person (`named`)."""
 RELEASE_BASES = ("main", "master", "staging")
 """The bases the hub's own merge outside the core list never asks for (`released`): the release bases of
 `merging.is_release` and `master`, the default branch of many repositories outside it, which stays with a person."""
@@ -327,6 +329,12 @@ def judged(row: Any, repo: str, now: datetime) -> tuple[merge_contract.Assessmen
     return found, codes
 
 
+def named(codes: tuple[str, ...]) -> str:
+    """The failing rule the row keeps: the first one a person's merge waits for as well, and one of `LEFT_TO_A_PERSON`
+    only while nothing else is open, so such a hold says that only a person's merge is missing."""
+    return next((code for code in codes if code not in LEFT_TO_A_PERSON), codes[0])
+
+
 def _withheld(found: merge_contract.Assessment) -> str:
     """The reason of an assessment without a failing rule that does not let the hub merge (`engine.withheld`)."""
     own = found.stage != "feature" or found.provenance.get("from_admin") is True
@@ -476,7 +484,7 @@ def _refusal(connection: Any, row: Any, now: datetime, scope: Any) -> str | None
     assessment, codes = judged(found, repo, now)
     if assessment.verdict == "merge" and assessment.head_sha == head:
         return None
-    return codes[0] if codes else _withheld(assessment)
+    return named(codes) if codes else _withheld(assessment)
 
 
 def _enqueued(connection: Any, row: Any, now: datetime) -> str | None:
