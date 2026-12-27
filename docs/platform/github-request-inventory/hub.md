@@ -116,7 +116,7 @@ It is a `ScopedReaderApp` over E2 when the settings of the DFX Agent App exist, 
   Each result is sent once; one GitHub did not take is sent again after 30 seconds and then after growing waits of at most 15 minutes, while the pull request stays open at that head.
   No new exit.
 - Amended on 2026-12-27: #3152 adds one caller to E2, the job `measuring.publish` (`agent_hub.measuring.writer.ResultWriter`), with the role `coordinator` and the new operation `measuring.results`.
-  Once per finished measuring run it reads the heads of develop and of the branch `measuring/results`, the open pull request of that branch, the changed lists (`contents` and `git/blobs`) and the commit of the branch.
+  Once per finished measuring run it reads the heads of develop and of the branch `measuring/results`, the open pull request of that branch, the changed lists (`contents` of the directory each one is in, which also names the folder of its entries, and `git/blobs`) and the commit of the branch.
   It then sends `POST …/git/trees`, `POST …/git/commits`, `POST …/git/refs` or `PATCH …/git/refs/heads/measuring/results`, and `POST …/pulls` or `PATCH …/pulls/{n}`: at most 12 requests per run.
   A pass that fails is repeated every 30 seconds for at most six hours; the provider's rate guard holds it like every other caller.
   No new exit.
@@ -268,7 +268,7 @@ One row per distinct call site: one endpoint in one function.
 | H-107 | src/agent_hub/pulls/review_carry.py | `Reads.text` | REST | `GET …/contents/{path}?ref={sha}` | The same comparison, only for a CSV file and for a file both sides changed | 4 per such file | Reader, core bucket (note 1) | The rows of a list, or whether a change has one place | Per commit, immutable |
 | H-108 | src/agent_hub/pulls/review_carry.py | `Reads.entries` | GraphQL | `Entries`: `Commit.file(path){mode oid}` of the changed files at four commits | The same comparison | One per 50 files (`FILES_PER_QUERY`) | Reader, GraphQL bucket | The mode and blob of each changed file | Per commit, immutable |
 | H-109 | src/agent_hub/pulls/review_carry.py | `Reads.pull` | REST | `GET …/pulls/{n}` | The same comparison, only outside the core repositories | One per comparison | Reader, core bucket (note 1) | Whether it is open, its head, its base branch and the default branch | Seconds |
-| H-110 | src/agent_hub/pulls/review_carry.py | `Reads.retargeted` | GraphQL | `RETARGETS`: `PullRequest.timelineItems` of the changes, forced pushes and deletions of the base branch | The same comparison, only when everything else proved the review | One per comparison | Reader, GraphQL bucket | Whether the base branch of the pull request was ever changed or rewritten | Until the next change |
+| H-110 | src/agent_hub/pulls/review_carry.py | `Reads.retargeted` | GraphQL | `RETARGETS`: `PullRequest.timelineItems` of the changes, forced pushes and deletions of the base branch | The same comparison, last, after the own changes of both heads | One per comparison | Reader, GraphQL bucket | Whether the base branch was ever changed or rewritten | Until the next change |
 | H-111 | src/agent_hub/workflowruns/sender.py | `send` | REST | `POST …/actions/workflows/{file}/dispatches` | `workflowruns.send` for a stored start | Once per request, never retried | WRITE; `actions.dispatch` | Start a permitted workflow | Not replaceable |
 | H-112 | src/agent_hub/workflowruns/sender.py | `send` | REST | `POST …/actions/runs/{id}/rerun-failed-jobs` or `…/rerun` | `workflowruns.send` for a stored re-run | Once per request, never retried | WRITE; `actions.runs` | Run a finished run again | Not replaceable |
 | H-113 | src/agent_hub/measuring/writer.py | `Repository.standing`, `Repository.write` | REST | Two branches, a commit, the open pull, the lists and their blobs, then the writes of section 6 | `measuring.publish` 30 s, a finished measuring run (#3152) | ≤ 12 per run and pass, at most six hours | DFX Agent App `measuring.results` | Commit and pull request of a run | Seconds |
@@ -731,7 +731,7 @@ The packages are those of ADR-2032 section 9; `-` means the row stays unchanged.
 | H-107 | `c-key` | No delivery carries a file | Once per head, its result kept (ADR-2930) | - |
 | H-108 | `c-key` | No delivery names a file's mode and blob | Once per head, its result kept (ADR-2930) | - |
 | H-109 | `c-key` | The hub keeps no base branch of a pull request outside the core repositories | Once per comparison, its result kept (ADR-2930) | - |
-| H-110 | `c-key` | The deliveries the hub received name a change of the base branch, but a lost one would be missed, so they prove none | Once per proven comparison, its result kept (ADR-2930) | - |
+| H-110 | `c-key` | The deliveries the hub received name a change of the base branch, but a lost one would be missed, so they prove none | Once per comparison of two own changes, its result kept (ADR-2930, ADR-3099) | - |
 | H-111 | `none` | A user's order; its run arrives as `workflow_run` | None; a write confirmed by `workflow_run` | - |
 | H-112 | `none` | A user's order; its attempt arrives as `workflow_run` | None; a write confirmed by `workflow_run` | - |
 | H-113 | `c-event` | `push` to the two branches and `pull_request` give the heads and the open pull request; no delivery carries a file | Once per run; a gap of E-93 until the hub's own rows answer it | - |

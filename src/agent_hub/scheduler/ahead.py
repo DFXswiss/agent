@@ -1,10 +1,10 @@
 """What the scheduler's worker reads for a waiting session before it takes any lock (ADR-3361, ADR-1191 section 4).
 
-The worker places a waiting session (`agent_hub.scheduler.reschedule`) under the placement lock and, from its first
-audited write on, the global audit lock, both held to the commit: every other placement and every audited writer waits
-that long in one statement. At 1,000 candidates of one organization the hold took up to 145 ms, and most of it read what
-no other placement changes: which devices open a subscription of the session, and the organization's subscriptions with
-their verdicts and readings.
+The worker places a waiting session (`agent_hub.scheduler.reschedule`) under the placement lock, held to the commit:
+every other placement waits that long in one statement, and with it a writer of the audit chain that places work as well,
+which holds the global audit lock meanwhile (`occupancy`, "Lock order", ADR-2964). At 1,000 candidates of one
+organization the hold took up to 145 ms, and most of it read what no other placement changes: which devices open a
+subscription of the session, and the organization's subscriptions with their verdicts and readings.
 
 `Planned` gives the worker the same waiting sessions and plans each one right before its turn, in a transaction of its
 own that takes no lock (`plan`):
@@ -99,13 +99,11 @@ def plan(
 
 
 class Planned:
-    """The waiting sessions of a pass (`(session, task, workgroup, ...)`), each planned right before it is handed out:
-    its plan is `of` its ID until the next one is asked for. A session is planned once, so going over them again hands
-    them out without a plan and reads nothing."""
+    """The waiting sessions of one round of a pass (`(session, task, workgroup, ...)`), each planned right before it is
+    handed out: its plan is `of` its ID until the next one is asked for."""
 
     def __init__(self, context: Any, waiting: Sequence[tuple[Any, ...]], online_seconds: int) -> None:
         self._context, self._waiting, self._online = context, waiting, online_seconds
-        self._done: set[UUID] = set()
 
     def __iter__(self) -> Iterator[tuple[Any, ...]]:
         try:
@@ -117,9 +115,6 @@ class Planned:
 
     def _plan(self, row: tuple[Any, ...]) -> Plan | None:
         session_id, task_id, wg = row[:3]
-        if session_id in self._done:
-            return None
-        self._done.add(session_id)
         with transaction(self._context.pool) as connection:
             now = self._context.clock()
             return plan(connection, session_id, task_id, wg, now=now, online_seconds=self._online)

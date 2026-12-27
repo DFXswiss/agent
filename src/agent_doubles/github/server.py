@@ -2262,11 +2262,12 @@ class _Handler(DoubleHandler):
         return 200, {"data": {"rateLimit": rate, "repository": self._hub_reconcile(repo, variables)}}, []
 
     def _hub_tree(self, repo: Repo, sha: object) -> dict[str, Any] | None:
-        """A folder of ``query Lists`` with its files; null for an ID the repository does not have."""
+        """A folder of ``query Lists`` with its files, empty for an ID of a file; null for one the repository does not
+        have."""
         try:
             entries = repo.objects.tree(str(sha))
         except ObjectError:
-            return None
+            return None if self._hub_blob(repo, sha) is None else {}
         return {
             "entries": [
                 {"name": entry.name, "object": {} if entry.is_tree else self._hub_blob(repo, entry.sha)}
@@ -2342,8 +2343,8 @@ class _Handler(DoubleHandler):
             while isinstance(variables.get(f"entries{index}"), str):  # `<branch>:<folder>`, ADR-3245
                 branch, _, path = str(variables[f"entries{index}"]).removeprefix("refs/heads/").partition(":")
                 tip = repo.branch(branch)
-                tree = None if tip is None else self._tree_at(repo, repo.tree_of(tip), path)
-                data[f"entries{index}"] = None if tree is None else {"oid": tree}
+                found_at = None if tip is None else self._object_at(repo, repo.tree_of(tip), path)
+                data[f"entries{index}"] = None if found_at is None else {"oid": found_at}
                 index += 1
         if variables.get("guard") is True:
             tip = repo.branch(repo.default_branch)
@@ -2354,13 +2355,18 @@ class _Handler(DoubleHandler):
         return data
 
     @staticmethod
-    def _tree_at(repo: Repo, tree: str, path: str) -> str | None:
-        """The ID of the folder `path` below a tree, None when it has none."""
-        found: str | None = tree
-        for part in path.split("/"):
-            entries = repo.objects.tree(found) if found is not None else ()
-            found = next((entry.sha for entry in entries if entry.name == part and entry.is_tree), None)
-        return found
+    def _object_at(repo: Repo, tree: str, path: str) -> str | None:
+        """The ID of the folder or file `path` below a tree, None when it has none."""
+        *folders, last = path.split("/")
+        found = tree
+        for part in folders:
+            below = next(
+                (entry.sha for entry in repo.objects.tree(found) if entry.name == part and entry.is_tree), None
+            )
+            if below is None:
+                return None
+            found = below
+        return next((entry.sha for entry in repo.objects.tree(found) if entry.name == last), None)
 
     def _hub_pull(self, repo: Repo, pull: Pull, variables: dict[str, Any]) -> dict[str, Any]:
         node = self._hub_listed(repo, pull)

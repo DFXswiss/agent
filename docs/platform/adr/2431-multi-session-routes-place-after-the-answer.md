@@ -7,6 +7,7 @@ Of ADR-608 it changes how many tasks one report starts: at most one of the tasks
 Of ADR-079 section 4 it changes the rule that every attempt is created in the transaction that stores the credential: that transaction creates at most two (five until #3004), the scheduler's worker creates the others right after the answer, and the job `scheduler.reschedule` creates within 15 s every one the worker did not, from the write's durable mark (decision 8).
 Since its amendment of 2026-12-25 (#2763) `POST /v1/tasks` and a follow-up prompt that creates a main session place theirs after the answer as well (decision 9).
 Since its amendment of 2026-12-27 (#3361) a device's report and a chosen model do so too (decision 10).
+Amended by [ADR-2964](2964-a-placement-never-waits-for-the-audit-lock.md): the scheduler's worker is two threads, one for the placements and one for the attempts after a model credential, and a placement on it takes no audit lock.
 
 - [KONZEPT](../KONZEPT.md): [E-87](../KONZEPT.md#e-87), [E-05](../KONZEPT.md#e-05)
 - Deviates from DESIGN.md: no
@@ -109,6 +110,7 @@ Since its amendment of 2026-12-27 (#3361) a device's report and a chosen model d
     A chosen model (`PUT /v1/tasks/{task}/model`) does so for the successor of a queued start its device cannot run (`models.choice.replace_outdated`).
     The next session of a moved task is placed in the request only on a device whose room was found before the locks (`prompts.moved_to`); without one the worker chooses, also for a follow-up.
     The worker then writes the audit row `task.moved` with the device it chose (`prompts.moved_by_worker`), once per released session and device, as the request did.
+    That row belongs under the audit lock, so such a placement is repeated with it before its first write, as an ending of ADR-2964 is; every other placement still takes no audit lock.
     The reason: with 180 candidates of a private organization beside a device of its owner these requests took up to 127.7 ms at the hub, and the scheduler's decision was the largest part of each ([V33](../hub-call-inventory/V33.md)).
     The jobs that end sessions (`failover.sweep`, `failover.watchdog`, `failover.keyless`, `failover.outdated`, `sessions.overflow`) keep placing theirs, and the next attempt of a refused child session is unchanged.
 

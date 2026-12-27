@@ -75,10 +75,10 @@ batch of them per pass from where its last pass stopped, oldest first (`leftover
 also sends while the switch is on for the children older than `OVERDUE`,
 `agent_hub.scheduler.reschedule.end_leftovers`), and ends each `stopped`, as `orphaned` once its request ended, else
 with the reason `REASON` (`capacity_exhausted` of the closed list of session failure reasons: no device with room
-took it, the same code as for an overdue child). Whether a request lives is read only after the global audit lock,
-which every writer of an operation's state takes first (`agent_hub.scheduler.reschedule`), so no state change falls
-between that read and the decision; the sweep only tries that lock and leaves a child for a later pass while another
-transaction holds it. It only tries a leftover's task and session rows as well
+took it, the same code as for an overdue child). Whether a request lives is read only while the
+request's row is held, or under the global audit lock (`agent_hub.scheduler.reschedule`, "Locks"), so no state change
+falls between that read and the decision; the sweep waits for neither and leaves a child for a later pass while another
+transaction holds what it needs. It only tries a leftover's task and session rows as well
 (`agent_hub.sessions.taskstate.try_lock_task`, `agent_hub.sessions.transitions.try_lock_session`) and passes over one
 whose row another transaction holds.
 """
@@ -107,12 +107,12 @@ from agent_hub.device.features import (
 from agent_hub.features import ADMIN_PRIVATE_ACCESSES
 from agent_hub.models import access
 from agent_hub.operations import placement
-from agent_hub.scheduler import load, settings
+from agent_hub.scheduler import load, sessionvms, settings
 from agent_hub.scheduler.core import Candidate
 from agent_hub.sessions import rows
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.lifecycle import START_HINT
-from agent_hub.sessions.taskstate import HUB, TaskRow, audit, refresh_task
+from agent_hub.sessions.taskstate import HUB, TaskRow, audit, lock_task, refresh_task
 from agent_hub.usage import binding
 
 Connection = psycopg.Connection[Any]
@@ -411,13 +411,19 @@ def start(connection: Connection, task: TaskRow, plan: Plan, now: datetime, effe
             connection, task, plan.parent_device, now, setting=plan.setting, avoid=plan.avoid, read=found
         )
     hold = now + timedelta(seconds=settings.refusal_hold_seconds()) if plan.held else None
+    joins = None
+    if device is not None:
+        # the running session VM of its workgroup and program the attempt joins there (ADR-3028): the refused child's
+        # program, or its task's for a fallback
+        program = sessionvms.program_of(connection, task.id, plan.refused if fallback is None else None)
+        joins = sessionvms.join(connection, task.wg_id, device, program, now)
     connection.execute(
         "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, vm_id, parent_session_id,"
         " origin_operation_id, depth, state, agent_kind, created_at, triggered_by, github_identity, agent_profile,"
-        " requested_model, requested_by_role, subagent_setting_model, retry_of, not_before, placed_at)"
+        " requested_model, requested_by_role, subagent_setting_model, retry_of, not_before, placed_at, join_vm_id)"
         " SELECT %s, task_id, org_id, wg_id, owner_id, %s, NULL, parent_session_id, origin_operation_id, depth,"
         " 'requested', agent_kind, %s, triggered_by, github_identity, agent_profile, COALESCE(%s, requested_model),"
-        " requested_by_role, subagent_setting_model, %s, %s, %s FROM hub.session WHERE id = %s",
+        " requested_by_role, subagent_setting_model, %s, %s, %s, %s FROM hub.session WHERE id = %s",
         (
             child,
             device,
@@ -426,6 +432,7 @@ def start(connection: Connection, task: TaskRow, plan: Plan, now: datetime, effe
             plan.first,
             hold,
             None if device is None else now,
+            joins,
             plan.refused,
         ),
     )
@@ -530,9 +537,9 @@ WAITING_SQL = (
 `subagent.request` still lives, its own program (a review child of ADR-1882) and its creation (`Waiting.overdue`) - one
 statement by primary keys (`waiting`), run for every waiting session while the hub switch `child_anywhere` is on,
 and while it is off only for a first child left from a time it was on (`LEFTOVER_SQL`), which the sweep ends. The
-sweep runs it after the global audit lock, taken without waiting (`agent_hub.scheduler.reschedule`), which the
-writers of an operation's state take before they change it (`agent_hub.outbox.handlers_operation.handle`,
-`agent_hub.operations.jobs`), so the liveness it reads holds until the sweep's commit."""
+sweep runs it while it holds the request's row in share mode (`agent_hub.scheduler.reschedule._request_held`), which the
+writers of an operation's state lock for their change (`agent_hub.outbox.handlers_operation.handle`,
+`agent_hub.operations.jobs`), or under the global audit lock, so the liveness it reads holds until its commit."""
 
 LEFTOVER_SQL = (
     "SELECT s.id, s.task_id, s.created_at FROM hub.session s"
@@ -607,8 +614,8 @@ class Waiting:
 def waiting(connection: Connection, session_id: UUID | str) -> Waiting | None:
     """The waiting child `session_id` (`Waiting`, one statement, `WAITING_SQL`); None for a session that is no child.
     Called while the hub switch `child_anywhere` is on (`agent_hub.scheduler.reschedule`, which hands its
-    `parent_device` to `place`), and while it is off only for a leftover (`leftovers`); the sweep calls it under the
-    global audit lock (`WAITING_SQL`)."""
+    `parent_device` to `place`), and while it is off only for a leftover (`leftovers`); the sweep holds the
+    child's request meanwhile (`WAITING_SQL`)."""
     row = connection.execute(WAITING_SQL, (session_id,)).fetchone()
     if row is None:
         return None
@@ -644,13 +651,53 @@ def place(
     """Place a waiting child - an attempt or a first child that waited since its registration - on `device`
     (`agent_hub.scheduler.reschedule`), as `start` places one: the hub decides its model access as for a child, the
     device gets `session.start` and the parent's device `reconcile`. `parent`: the parent's device as `waiting` read it
-    under the global audit lock (the switch `child_anywhere` on); None while it is off, and the parent's device of the
+    (the switch `child_anywhere` on); None while it is off, and the parent's device of the
     attempt is read here as `develop` reads it (`parent_device`)."""
-    connection.execute("UPDATE hub.session SET device_id = %s, placed_at = %s WHERE id = %s", (device, now, session_id))
+    program = sessionvms.program_of(connection, task.id, session_id)
+    joins = sessionvms.join(connection, task.wg_id, device, program, now)  # ADR-3028: the running VM it joins there
+    connection.execute(
+        "UPDATE hub.session SET device_id = %s, placed_at = %s, join_vm_id = %s WHERE id = %s",
+        (device, now, joins, session_id),
+    )
     access.decide_placed(connection, session_id, now, trigger=access.CHILD, effects=effects, ahead=ahead)
-    effects.hint(device, START_HINT, {"session_id": str(session_id)})
     found = parent if parent is not None else cast(str, parent_device(connection, session_id))  # an attempt has one
     effects.hint(UUID(found), RECONCILE_HINT, {})
     LOG.info("child_retry.placed session=%s device=%s", session_id, device)
+    _announce(connection, task, session_id, device, now=now, effects=effects)
+
+
+def _announce(
+    connection: Connection, task: TaskRow, session_id: UUID, device: UUID, *, now: datetime, effects: Effects
+) -> None:
+    """What follows once the access of a child placed on another device than its parent's is decided: the hint
+    `session.start` for its device, the `session` frame and the derivation of its task."""
+    effects.hint(device, START_HINT, {"session_id": str(session_id)})
     effects.org_frame(task.org_id, "session", rows.session_frame(connection, session_id))
     refresh_task(connection, task, now, HUB, effects)
+
+
+BEGIN_SQL = (
+    "SELECT s.state, s.device_id, EXISTS (SELECT 1 FROM hub.session_access a WHERE a.session_id = s.id)"
+    " FROM hub.session s WHERE s.id = %s"
+)
+"""The state and device of a child whose start was left for after its registration's answer, and whether the hub has
+decided its access meanwhile (`begin`)."""
+
+
+def begin(connection: Connection, session_id: UUID, now: datetime, effects: Effects) -> None:
+    """What the registration of a `subagent.request` left for right after its answer (ADR-1191 section 4,
+    `agent_hub.operations.children.create_child`) for a first child placed on another device than its parent's: the hub
+    decides its model access and announces it (`_announce`). Called by the notification worker and its job
+    (`agent_hub.models.pending.decide`), whose open row keeps the child out of its device's state until this
+    transaction commits (`agent_hub.device.state.LIVE_SQL`), so no device starts a child without its order. The task
+    row is locked first, after the global audit lock (`lock_task`), as every writer of the task's sessions does, so the
+    state read here holds until the commit. A child that is stopped or ended meanwhile gets no decision: nothing starts
+    it. An order another decision recorded meanwhile (its device connected anew, `access.adopt`) stays."""
+    [(task_id,)] = connection.execute("SELECT task_id FROM hub.session WHERE id = %s", (session_id,)).fetchall()
+    task = cast(TaskRow, lock_task(connection, task_id))
+    [(state, device, decided)] = connection.execute(BEGIN_SQL, (session_id,)).fetchall()
+    if state != "requested" or device is None:
+        return
+    if not decided:
+        access.decide_placed(connection, session_id, now, trigger=access.CHILD, effects=effects)
+    _announce(connection, task, session_id, UUID(str(device)), now=now, effects=effects)

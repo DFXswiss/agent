@@ -149,11 +149,7 @@ def test_there_is_no_plan_for_a_session_that_no_longer_waits_or_without_a_candid
     assert _planned(desk, task, session) is None
 
 
-def test_a_session_is_planned_once_and_only_during_its_own_turn(
-    desk: Desk, looked: list[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Going over the sessions again (#2964 comes back to the ones another transaction held) gives them without a
-    plan: they are read under the locks as before."""
+def test_a_session_has_its_plan_only_during_its_own_turn(desk: Desk, looked: list[str]) -> None:
     sessions = [waiting(desk) for _ in range(2)]
     _online(desk)
     rows = [(UUID(session), UUID(task), UUID(desk.wg), False) for task, session in sessions]
@@ -166,8 +162,28 @@ def test_a_session_is_planned_once_and_only_during_its_own_turn(
         kept.append(ahead.of(row[0]))
     assert [None if plan is None else plan.session for plan in kept] == [first, second]
     assert ahead.of(second) is None
-    monkeypatch.setattr(ahead, "plan", lambda *_args, **_options: pytest.fail("planned again"))
-    assert [(row, ahead.of(row[0])) for row in planned] == [(row, None) for row in rows]
+
+
+def test_a_session_whose_turn_met_a_held_lock_is_planned_again_in_the_next_round(
+    desk: Desk, looked: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _task, session = waiting(desk)
+    _online(desk)
+    plans: list[Any] = []
+    real = reschedule._turn
+
+    def turn(*args: Any, **options: Any) -> int:
+        plans.append(ahead.of(UUID(session)))
+        if len(plans) == 1:
+            raise occupancy.PlacementHeld
+        return real(*args, **options)
+
+    monkeypatch.setattr(reschedule, "_turn", turn)
+    monkeypatch.setattr(reschedule, "ROUND_PAUSE_SECONDS", 0)
+    assert _place(desk) == 1
+    assert len(plans) == 2
+    assert None not in plans
+    assert plans[0] is not plans[1]
 
 
 def test_the_coming_turn_is_the_one_the_next_decision_gets(desk: Desk) -> None:

@@ -903,20 +903,30 @@ NEXT_OF_MOVE_SQL = (
     " WHERE s.id = %s"
 )
 """The session a move released that main session `s` follows, its device, and whether `s` continues its cut turn: two
-probes of the primary key (`moved_by_worker`)."""
+probes of the primary key (`next_of_move`)."""
 
 
-def moved_by_worker(
-    connection: Connection, task: TaskRow, session_id: UUID | str, to_device: str, now: datetime
-) -> None:
-    """The scheduler's worker placed main session `session_id` on `to_device`: when a move released the session before
-    it (`moved_from`) and its end or the follow-up left the placement to the worker (`moved_to` with `later`), the row
-    `task.moved` that only this placement can name (`moved_row`, once per released session and target)."""
+@dataclass(frozen=True)
+class NextOfMove:
+    """What a waiting main session after a move follows (`NEXT_OF_MOVE_SQL`)."""
+
+    ended: UUID
+    from_device: str
+    cut: bool
+
+
+def next_of_move(connection: Connection, session_id: UUID | str) -> NextOfMove | None:
+    """The released session that main session `session_id` follows, None when no move released one before it."""
     row = connection.execute(NEXT_OF_MOVE_SQL, (session_id,)).fetchone()
-    if row is not None:
-        moved_row(
-            connection, task, Released(str(row[1]), None, None), to_device, ended=row[0], now=now, cut=bool(row[2])
-        )
+    return None if row is None else NextOfMove(row[0], str(row[1]), bool(row[2]))
+
+
+def moved_by_worker(connection: Connection, task: TaskRow, move: NextOfMove, to_device: str, now: datetime) -> None:
+    """The scheduler's worker placed the next session of `move` on `to_device`, which its end or the follow-up left to
+    it (`moved_to` with `later`): the row `task.moved` that only this placement can name (`moved_row`, once per released
+    session and target). The caller holds the audit lock."""
+    released_from = Released(move.from_device, None, None)
+    moved_row(connection, task, released_from, to_device, ended=move.ended, now=now, cut=move.cut)
 
 
 def carry_over(

@@ -1137,7 +1137,7 @@ covers that.
   - Verdict: moves
   - Kind: choose, fallback
   - Where: `src/agent_runner/sessions/start.py` `Starter._ensure_vm` (392-421), `Starter._origin_vm` (383)
-  - Decides: on which VM the session runs: the hub's `vm_id_pref`, then the VM of the parent or `resume_from` session, then the VM manager's order (running VM with room, stopped one, pool, clone).
+  - Decides: on which VM the session runs: the hub's `vm_id_pref` (an operator's choice, else the running VM the hub named with the placement, ADR-3028), then the VM of the parent or `resume_from` session, then the VM manager's order (running VM with room, stopped one, pool, clone).
   - Package: WP-06
 - ID: SE-09
   - Risk: high
@@ -1258,8 +1258,8 @@ covers that.
   - Verdict: moves
   - Kind: choose, rank, fallback
   - Where: `src/agent_runner/vm/lifecycle.py` `VmManager._choose_once` (749), `_passed_over`, `_beyond_running`, `_preferred` (885), `_from_stopped_or_new` (836), `_room_on` (822), `_new_vm` (1134); `hub_vm_order`
-  - Decides: the order preferred VM, running VM with room, stopped VM (restart or replace), new VM, and which candidates are passed over (`full`, `disk`, `unmeasured`, `size`, `golden`, `cordoned`, `withheld`).
-    The order of the running VMs is the hub's where it names one (`session_vm_order` of the device state, ADR-1872: its `order` first, its `withheld` passed over), else smallest ID first; the runner judges nothing of that order.
+  - Decides: the order preferred VM, running VM with room, stopped VM (restart or replace), new VM, and which candidates are passed over (`full`, `disk`, `unmeasured`, `size`, `golden`, `cordoned`, `withheld`, `program`: it holds a session of another agent program, ADR-3028).
+    The order of the running VMs is the hub's where it names one (`session_vm_order` of the device state, ADR-1872: its `order` first; `withheld` is empty since ADR-3028), else smallest ID first; the runner judges nothing of that order.
   - Package: WP-01
 - ID: VM-10
   - Risk: high
@@ -5248,6 +5248,8 @@ covers that.
   - Items: MQ-55
 - Module: `src/agent_runner/central/handover.py`
   - Items: none - crypto: the sealed formats of an operation handed to a central executor and the runner's signature over the boot key (ADR-538 step P4; 04-crypto.md sections 4.15f and 4.15g); seal, open, sign and verify only, nothing is chosen
+- Module: `src/agent_runner/central/imagerun.py`
+  - Items: none - the central executor's pass of the images of the VMs (ML-05 part 2 step 2): it hands the stores the hub names to the archive channel, reports `stored` and `refused` (again after the hub's `Retry-After`) and keeps the images the hub names; nothing is chosen
 - Module: `src/agent_runner/central/minted.py`
   - Items: none - the central executor's code and the hand-over to it (ADR-538 step P4): a runner device seals and sends the hash of a GitHub token it minted and carries out the hub's answer; the executor keeps what verifies and confirms it; nothing is chosen
 - Module: `src/agent_runner/central/operations.py`
@@ -6060,7 +6062,7 @@ covers that.
 - Module: `src/agent_runner/notices/__init__.py`
   - Items: none - package docstring only
 - Module: `src/agent_runner/notices/delivery.py`
-  - Items: none - delivers the hub notices unchanged (ADR-1316 P4); a bound continuation of an early stop is settled by the guest's acceptance, or by its refusal only when that names the attempt bound with it, an identity match and no decision (#2335, `credentials.acting.prompt_refused`)
+  - Items: none - delivers the hub notices unchanged (ADR-1316 P4); a bound continuation of an early stop is settled by the guest's acceptance, or by its refusal only when that names the attempt bound with it, an identity match and no decision (#2335, `credentials.acting.prompt_refused`); a prompt the guest accepted before is reported `delivered`, a fact
 - Module: `src/agent_runner/notices/hints.py`
   - Items: none - delivers the hub notices unchanged (ADR-1316 P4)
 - Module: `src/agent_runner/notices/tasks.py`
@@ -6786,6 +6788,8 @@ covers that.
   - Items: VM-39
 - Module: `src/agent_runner/vm/golden.py`
   - Items: VM-30, VM-40
+- Module: `src/agent_runner/vm/golden_chroot.py`
+  - Items: none - carries out the golden's own steps in a chroot of a build VM, in a fixed order, for a build the hub places (ML-05); called by nothing yet
 - Module: `src/agent_runner/vm/golden_cleanup.py`
   - Items: VM-36
 - Module: `src/agent_runner/vm/golden_switch.py`
@@ -6877,7 +6881,7 @@ covers that.
 - Module: `src/agent_runner/workvm/op_prechecks.py`
   - Items: WV-39
 - Module: `src/agent_runner/workvm/placed_source.py`
-  - Items: none - carries out the hub's placement of a work VM on another device (ML-18) for the session on this one: it records the placement the hub names, sends the calls to its target, ends the placement with the VM and ends the VM when the hub says that the placement ended; the idle time is the hub's figure (WV-15)
+  - Items: none - carries out the hub's placement of a work VM on another device (ML-18) for the session on this one: it records the placement the hub names, sends the calls to its target, ends the placement with the VM, reports the placements it holds and ends the VM when the hub says that the placement ended; the hub decides what a missing one means, and the idle time is the hub's figure (WV-15)
 - Module: `src/agent_runner/workvm/placed_target.py`
   - Items: none - carries out the work VMs the hub placed on this device (ML-18) and reports their life: the hub decides the device, the size, the lease and the end; what the device answers itself is its physical check (`WorkVms.obtain`) and that a running placement does not outlive a restart of the daemon, so no command runs twice
 - Module: `src/agent_runner/workvm/proof.py`

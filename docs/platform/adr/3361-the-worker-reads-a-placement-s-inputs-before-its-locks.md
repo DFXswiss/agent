@@ -12,8 +12,9 @@ Status: Accepted (2026-12-27).
 ## Context
 
 - [ADR-2431](2431-multi-session-routes-place-after-the-answer.md) took the placement of a main session out of the request, and [ADR-1963](1963-the-access-decision-reads-a-prepared-candidate-list.md) prepared the lists the access decision reads.
-- The worker's transaction still held the placement lock and the global audit lock from the first read to the commit.
-  At 1,000 candidates of one organization it held them for up to 145 ms, and every audited writer of the hub waits for that lock in one statement ([ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md): no statement over 100 ms).
+- The worker's transaction still held the placement lock from the first read to the commit, and until [ADR-2964](2964-a-placement-never-waits-for-the-audit-lock.md) the global audit lock with it.
+  At 1,000 candidates of one organization it held them for up to 145 ms, and every waiter spends that time in one statement ([ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md): no statement over 100 ms).
+- ADR-2964 took the audit lock out of the placement but shortened no hold: a request that places work still holds the audit lock while it waits for the placement lock.
 - The commit was no part of it (0.7 ms on average): the time went into reading and judging the candidates, most of which no other placement changes.
 
 ## Decision
@@ -31,7 +32,8 @@ Status: Accepted (2026-12-27).
 5. **What may be as old as the plan** is a reading, a need mark, whether a device opens an owner's record, and which devices open a subscription.
    A change of these that commits in the few milliseconds after the plan does to this session what it does when it commits right after the decision, which was always possible.
    The runner checks the record it is ordered to use in either case.
-6. **Without a plan the turn reads everything itself**, as before: a session met a second time in a pass, a candidate that became usable since, a hub without the key of the prepared lists.
+6. **Without a plan the turn reads everything itself**, as before: a candidate that became usable since, a hub without the key of the prepared lists.
+   A session another transaction held is planned again in the next round of ADR-2964.
 
 ## Consequences
 
@@ -43,6 +45,6 @@ Status: Accepted (2026-12-27).
 
 ## Alternatives considered
 
-- **A placement lock of its own for the worker** (#2964): it separates the placements from the audited writers' lock, but shortens no hold.
+- **Only taking the audit lock out of the placement** (ADR-2964, merged beside this decision): it separates the placements from the audited writers, but shortens no hold.
 - **Taking the plan's decision when nothing moved**: the versions cover the lists, not the occupancy or the placements on a subscription, so two sessions could be placed on the same last place.
 - **Keeping the lists in the process between sessions**: the hub would need to invalidate them on every write; the version check per session costs one statement and needs nothing kept.
