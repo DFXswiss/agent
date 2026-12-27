@@ -3810,7 +3810,10 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
   From 1181 px two cards stand side by side, below one under the other; a single card takes the whole width.
 - Lists: `/github/:owner/tests`, `/github/:owner/endpoints` and `/github/:owner/ignored` in the shared sub-page shell (list `github-owner.entries`), filtered by the hub by repository (`?repo=`), state (`?state=`) and branch (`?branch=`), 100 a page while scrolling (§12.4).
   They take the form `byScroll` of the shared list: no control brings rows, and a failed read of a further page keeps the rows and says so at their end with "Try again".
-  A live frame reads as many rows again as are shown.
+  A live frame reads as many rows again as are shown; one read is under way at a time, and a frame or a further page asked for meanwhile comes after or with it.
+  A failed read keeps the rows and says so above them with "Read again"; on the overview the last page of the organization stays in the same way.
+  Without a search and an order to choose they are an exception to C4 (ADR-2895 point 13).
+  A repository in the address the hub does not know leaves the filters on the page with a sentence of its own.
   They name the repositories the hub holds no row of in any list asked for, and those with a list that is not up to date.
   Without a choice the branch is `develop`, and the filter says so instead of "All" (`FilterDef.emptyLabel`).
   An endpoint without a measurement is "never measured", a test run without a run "never run", in the filter and in the row.
@@ -3818,7 +3821,7 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
 - The hub serves the pages with status 200 for their routes and every spelling of them the client accepts (`DEEP_LINK` of `agent_hub.static_routes`).
 - The view type of the UI health report is `other`; the volume gate measures the pages in `e2e/volume/github-owner.spec.ts`.
 - Test IDs of the overview: `github-owner.screen` (`data-status`), `github-owner.summary`, `github-owner.missing`, `github-owner.ignored`, `github-owner.expiry` (also in the lists), `github-owner.repo`, `github-owner.pulls`, `github-owner.ci`, `github-owner.releases`, `github-owner.count` (`data-state`), `github-owner.none`, `github-owner.failed`, `github-owner.retry`.
-- Test IDs of the lists: `github-owner.entries` (`.back`, `.rows.older`, `.rows.newer`, `.rows.retry`, `.total`, `.unread`, `.stale`, `.empty`, `.failed`), `github-owner.entry` (`data-state`).
+- Test IDs of the lists: `github-owner.entries` (`.back`, `.rows.older`, `.rows.newer`, `.rows.retry`, `.total`, `.unread`, `.stale`, `.empty`, `.failed`, `.retry`, `.no-repo`), `github-owner.entry` (`data-state`).
 
 ## 6. Whiteboards and notifications
 

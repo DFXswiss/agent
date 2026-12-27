@@ -445,7 +445,7 @@ web e2e devices/chat and sessions,2026-12-19T07:27:42Z,181.655,4,pass,2027-01-24
 
 web e2e devices/dashboard and home,2026-12-26T16:12:20Z,131.222,4,pass,
 
-web e2e devices/github and pulls,2026-12-26T20:46:35Z,69.228,4,pass,
+web e2e devices/github and pulls,2026-12-27T00:00:41Z,63.496,4,pass,
 
 web e2e devices/models and subscriptions,2026-12-26T23:54:46Z,399.656,4,pass,
 
@@ -503,13 +503,13 @@ web ui/agents and chat,2026-12-24T15:58:45Z,31.184,4,pass,
 
 web ui/basics,2026-12-26T20:44:05Z,115.283,4,pass,
 
-web ui/calm pages and shell,2026-12-26T20:45:21Z,5.937,4,pass,
+web ui/calm pages and shell,2026-12-27T00:08:12Z,5.800,4,pass,
 
 web ui/costs and subscriptions,2026-12-26T15:31:46Z,41.923,1,pass,
 
 web ui/monitoring and devices,2026-12-25T12:21:57Z,12.310,4,pass,
 
-web ui/organization and members,2026-12-26T20:45:43Z,37.243,4,pass,
+web ui/organization and members,2026-12-26T23:59:51Z,27.683,4,pass,
 
 web ui/pulls and release,2026-12-26T16:02:23Z,16.824,4,pass,
 
