@@ -85,7 +85,7 @@ hub/contexts: pull request links and people,2026-12-27T11:46:55Z,425.881,2,fail,
 
 hub/contexts: pull request watch,2026-12-27T11:11:28Z,448.337,4,pass,
 
-hub/coordinator,2026-12-27T11:27:16Z,441.482,4,pass,
+hub/coordinator,2026-12-27T12:41:42Z,674.319,4,pass,
 
 hub/core,2026-12-27T12:03:57Z,249.656,4,fail,2027-01-10T00:00:00Z
 
@@ -131,7 +131,7 @@ hub/merging: merge managers,2026-12-27T13:06:26Z,115.750,4,pass,
 
 hub/messages,2026-12-27T07:56:24Z,97.607,4,pass,
 
-hub/milestones and modes,2026-12-27T10:40:15Z,272.431,4,fail,2027-01-10T00:00:00Z
+hub/milestones and modes,2026-12-27T12:51:53Z,475.100,4,fail,2027-01-10T00:00:00Z
 
 hub/models,2026-12-27T06:11:51Z,327.302,4,fail,2027-01-10T00:00:00Z
 
@@ -339,7 +339,7 @@ runner/mac,2026-12-27T09:53:23Z,38.752,4,pass,
 
 runner/model,2026-12-27T11:42:16Z,136.267,4,pass,
 
-runner/modes and profiles,2026-12-27T07:38:10Z,67.773,4,pass,
+runner/modes and profiles,2026-12-27T12:49:09Z,103.409,4,pass,
 
 runner/operations,2026-12-27T09:17:56Z,198.142,4,pass,
 
@@ -359,7 +359,7 @@ runner/store pool,2026-12-25T20:33:09Z,80.890,2,pass,
 
 runner/subagents,2026-12-27T11:50:21Z,148.749,4,pass,
 
-runner/sync,2026-12-27T08:57:23Z,88.856,2,pass,
+runner/sync,2026-12-27T12:50:20Z,146.272,4,pass,
 
 runner/task wipe and vault,2026-12-26T23:55:15Z,70.433,2,pass,
 
