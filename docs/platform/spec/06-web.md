@@ -830,7 +830,7 @@ It shows, in this order, and nothing else:
 1. the head `home.head`: the heading "Home", "Capture task" (`home.capture`, the capture form of "Tasks", `/o/:org/tasks?capture=1`, while the user may write a workgroup) and "New task with agent" (`home.new.toggle`);
 2. the composer of §4.1 (`home.new`, `home.new.panel`) with its context line, the suggestions and "Optimize processes", open while the organization has no task yet or the address names `?new=1`, closed with `?new=0`;
 3. the organization card (`home.org-card`, `OrgCard.tsx`): the name of the organization, the hub's number of its open tasks (`home.org-card.open`), "Members" and the five task states as tiles (`home.org-card.tiles`): "Waiting for merge", "Waiting", "Running", "No agent" and "Finished today";
-4. the card "Model availability" (`home.availability`, `ModelAvailability.tsx`): the figure of net free of "DFX Workspace", the usable subscriptions, the next release and the trend of the last 24 hours with its preview;
+4. the card "Model availability" (`home.availability`, `ModelAvailability.tsx`): the figure of net free of "DFX Workspace", the usable subscriptions, the next release, and the two charts of "My subscriptions" one below the other in the full width (`home.availability.charts`, ADR-1189 §11): "Net free over time" and "Token use per hour";
 5. the cards "Waiting for you" (`home.card.waiting`) and "My tasks" (`home.card.mine`, `HomeCards.tsx`), each a table of the first tasks with "Show all";
 6. one quiet line (`home.links`): the link "Situations" (`home.situations`) to the sub-page `/o/:org/situation`, and the line of the milestones (`home.milestones`) while one is open.
 
@@ -934,6 +934,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   first two levels).
   While the feature `start_net_free` is on, the start page shows no such link, and the navigation entry "My subscriptions" leads there (ADR-1189 §1).
   By the owner's order of 2026-12-14 its figure "Net free (DFX Workspace)" and its chart "Net free over time" also stand on the start page of net free while the feature `start_net_free` is on, as the same components from the same reads (ADR-1189 §2 and §7).
+  Its chart "Token use per hour" stands there too, directly below that chart (ADR-1189 §11).
   **A calm page with its full list** ([ADR-796](../adr/796-calm-pages.md), §12.3c).
   The navigation entry and the
   heading have one name, "My subscriptions" ("Meine Abos"; the entry said "Overview" before).
@@ -944,7 +945,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   Directly
   below the figures, open without a click or a parameter, the two charts described below with their range switch
   (the visible label "Time range") and the switch "Preview" in one row above both, one below the other in the full
-  width and on one time axis (owner, 2026-12-11, ADR-796 §8 point 6), on a phone with a sparkline per line, as before.
+  width and on one time axis (ADR-796 §8 point 6), below 861 px as a drawing over the full content width of each card with the names and values below it (ADR-1189 §11).
   The owner,
   2026-12-11, on the page as it was (charts closed below the list): „Die Diagramme sind ja das Spannende.
   Die müssen nach oben.
@@ -1137,7 +1138,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
      closed until asked for, at the very top of the page before), a line chart of the course of "net x% free" (`FreeChart`): one line per category and provider – the
      total its line in the category shows ("DFX Workspace · Claude", "View only · Claude") –, y the share left (0–100 %),
      x the time, the range switch (1 h, 5 h, 24 h, 7, 30, 90 days), legend and tooltip (uPlot), a
-     sparkline per line on a phone and the accessible data table (§9.1); it follows "Fable".
+     drawing over the full width of the card below 861 px (`fullSpark`, ADR-1189 §11) and the accessible data table (§9.1); it follows "Fable".
      Every point is the hub's
      (`history` of `GET /v1/me/subscriptions/summary` with the range's span, ADR-091 §3e), at the step's end – now for
      the step that holds now, so its point is the total the categories show; a record used up until a release that has
@@ -1147,7 +1148,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
      when shown, when
      the range changes and every minute; only the user reads it.
      **Token use per hour** (SUB-HOURS, 2026-12-07: "ein Diagramm mit dem Tokenverbrauch pro Stunde als Balken"): directly
-     below the course of "net free", on its time axis and with its line "now", a bar chart (`HoursChart`): one bar per hour of the range of that chart's switch –
+     below the course of "net free" at every width of the page, each chart over the full width (ADR-1189 §11), on its time axis – both plots begin and end at the same x – and with its line "now", a bar chart (`HoursChart`): one bar per hour of the range of that chart's switch –
      from the start of the hour that holds now minus the range up to now, so 24 h has 25 bars –, its height the tokens of
      that hour as the hub sums them (`GET /v1/me/subscriptions/usage/hours`; the browser sums nothing), an hour without
      use an empty slot.
@@ -1169,7 +1170,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
      end) and the exact value of each line under the mouse (none beside the bars), and on the keyboard – the chart takes
      the focus, the arrow keys, Page Up and Page Down (a day), Home and End choose a bar on the time axis (a bar cut by an
      end of the shared axis counts, one beside it not), its tooltip shows and is read out (a live region) –, a
-     sparkline of stacked bars on a phone and the data table with the hours and the exact value of each line, newest
+     drawing of stacked bars over the full content width on a phone and a tablet (`fullSpark`, ADR-1189 §11) and the data table with the hours and the exact value of each line, newest
      first (at most 360 rows, §9.1: for 30 and
      90 days it shows the newest 360 hours and says so; the older ones are on the chart under the mouse and the
      keyboard).
@@ -1260,7 +1261,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
      75 % and 100 % free within the next 7 days, whatever the range ("from 14:05 (in 1 hr 30 min)" as a release is
      written, "already now", "not within 7 days").
      The legend names every line once, without values; the tooltip and the data table mark the foreseen values
-     ("· preview", now "· now"); a phone's sparkline draws the preview the same way, labelled with each line's value at
+     ("· preview", now "· now"); the drawing below 861 px draws the preview the same way, labelled with each line's value at
      "now" (the figure the list shows) and the caption.
      Off, the chart is the course alone, "now" at its right end.
      Computed by the hub (`ahead` – the chart's preview, asked for with `ahead=R` – and `preview` – the milestones' 7 days
@@ -1488,7 +1489,10 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   The page shows, in this order, and nothing else:
   1. the head `home.head`: the heading "Home", "Capture task" (`home.capture`) and "New task with agent" (`home.new.toggle`), a link to `/o/:org?new=1`, both while the user may write a workgroup;
   2. the organization card (`home.org-card`) with the five task states as tiles, as on Home;
-  3. the card "Model availability" (`home.availability`), as on Home: the figure of net free of "DFX Workspace" in the percentage of the locale, the usable subscriptions, the next release, the trend of the last 24 hours and the link "AI subscriptions" to "My subscriptions" (`home.availability.subscriptions`);
+  3. the card "Model availability" (`home.availability`), as on Home:
+     - the figure of net free of "DFX Workspace" in the percentage of the locale, the usable subscriptions and the next release;
+     - the two charts of "My subscriptions" one below the other in the full width (`home.availability.charts`, ADR-1189 §11): "Net free over time" and "Token use per hour";
+     - the link "AI subscriptions" to "My subscriptions" (`home.availability.subscriptions`);
   4. the cards "Waiting for you" (`home.card.waiting`) and "My tasks" (`home.card.mine`), as on Home;
   5. one quiet line (`home.links`) with the link "Situations" (`home.situations`) to the sub-page `/o/:org/situation`;
   6. the part `home.devices`, while the feature `start_device_capacity` is on as well (below).
@@ -1501,8 +1505,10 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   Each is the component of the monitoring page (§9.1) with its read, its range switch and its range in the address, open.
   The part belongs to the lazily loaded chunk of the screens like the start page (§12.2), and its chart code loads on first use; it reads `GET /v1/monitoring/capacity` and `GET /v1/monitoring/runner-hours` with the rights of the monitoring page, and shows nothing while the organization's log is not verified for the user.
 
-  "Model availability" reads what "My subscriptions" reads, with the same rights (`GET /v1/me/subscriptions`, `GET /v1/me/subscriptions/summary` with the course of 24 hours, `useSubscriptionsRead`), and nothing is computed in the browser.
-  Until its figures are there the card says "Loading the subscriptions…"; a failed read shows its reason and "Reload"; a user without a subscription sees the empty text of "My subscriptions" (`home.availability.empty`); a locked session signs in again.
+  "Model availability" reads what "My subscriptions" reads, with the same rights (`GET /v1/me/subscriptions`, `GET /v1/me/subscriptions/summary` with the course of the chosen range, first 24 hours, `useSubscriptionsRead`; the token use per hour, `useTokenUse`), and nothing is computed in the browser.
+  One range switch and one switch "Preview" hold for both charts; the milestones "When free again" stay on "My subscriptions", and the controls "Data table" are out of sight until they have the keyboard focus.
+  The hours are asked for beside the figures, the code of the charts beside both: no part of the page waits for them, and a failed read of the hours is one line with "Reload" in place of that chart.
+  Until its figures are there the card says "Loading the subscriptions…"; a failed read shows its reason and "Reload"; a user without a subscription sees the empty text of "My subscriptions" (`home.availability.empty`) and the token use per hour alone with its own range switch, as there; a locked session signs in again.
   The tiles and the cards read the counters and lists of the task list (`GET /v1/orgs/{org}/tasks/counts`, the hub's filters `work_state`, `done_today`, `mine` and `overview`).
   An address of the situation view leads to the sub-page of its list: `/o/:org?show=<tile>` to `/o/:org/situation?show=<tile>`, `/o/:org?by=person` to `/o/:org/people`.
   An address with both, `/o/:org?show=<tile>&by=person`, leads to `/o/:org/people`, as "By person" won on the situation view.
@@ -1968,7 +1974,7 @@ amber half-ring and dot for answer/person/merge/decision, blue quarter-ring for 
 green outlined check for result, red filled cross for stuck, and dark filled check for closed.
 A missing attention
 record says "Loading…" without a mark.
-Empty state explains how to create a task.
+The empty state says that there is no task yet; how to create one stands behind the i symbol (§12.3c, C15).
 Details: `decisions/KOR-32.md`.
 
 **Situation filter.**
@@ -2483,6 +2489,7 @@ A merged pull request shows the branches of its repository's release flow as a s
 A reverted pull request names the pull request that took it back.
 The cards stand on their own page, so the rows of the tab keep their state word and conflict state; the tab stays the one place of the task's review verdict, the actions, the migration check and the responsible person.
 The task's agent, its placement, the agent combination, the GitHub identity, the profile and the working modes are the card "Agent" (§5.2b); "Analysis" is a word of the head's sub-line; the task menu stays in the head.
+What each working mode does that a person can switch on there stands behind the i symbol beside the choice (§12.3c, C15).
 Every value is the hub's answer; the client derives no state of its own.
 The page reads the glance when it opens, shortly after every task or attention frame of the task, after every reconnect and every 60 seconds while the page is visible.
 A later read that fails keeps the last answer and says so below the head with "Try again".
@@ -4174,6 +4181,7 @@ The measured values open by themselves only for the warnings of the host beside 
 - **Where the tasks of a workgroup run** (`PUT /v1/workgroups/{wg}/placement`, writers): always "Automatic" (rule
   E-78: a workgroup has no default device); the dialog offers only the test workgroup's "a VM of its own per task"
   (ADR-112), and saving sends no device, which clears a default stored before.
+  While one is stored (`default_stale`), the dialog warns above "Save" that saving removes it for good, also without a change: a warning, never behind the i symbol (C15).
 - **Unassign** from a workgroup / **Unpair** (remove from org): confirmation ("the device loses access to new
   content; content it already read stays on the device") + automatic rotation batch (§7.1).
 - **Retired devices** ([ADR-1006](../adr/1006-retiring-a-device-that-will-not-return.md)): a device of the log whose
@@ -5997,6 +6005,7 @@ The parts are `web/src/ui/screens/topic-settings/` and their reads and writes `w
   organization's issue types, whose live own types the first list starts from (the default one) -, the action is
   applied by its type, never by a place of the page's earlier read, and it is refused in words ("changed meanwhile")
   when the type is no longer in the list or the action no longer applies.
+  A topic keeps its first list for good, so before the first change both pages warn an admin of it, never behind the i symbol (C15).
   The hub keeps no version of the list, so a write landing between that read and the page's write is still lost; only
   a version on the hub route closes that window (a hub follow-up).
   A type is not hidden when no offered entry the hub counts would remain: a built-in type or a live own type.
@@ -6863,6 +6872,7 @@ The former exception "another page may show the same information in its own cont
 withdrawn.
 One exception stands by the owner's order of 2026-12-14: while the feature `start_net_free` is on, the figure "Net free (DFX Workspace)" and the chart "Net free over time" of "My subscriptions" also stand on the start page, as the same components from the same reads ([ADR-1189](../adr/1189-start-page-net-free.md) §7).
 The exception is recorded in KONZEPT at [E-61](../KONZEPT.md#e-61) ("Ausnahme (2026-12-14)"); everything else of the subscriptions stays at its one place.
+The chart "Token use per hour" stands on the start page as well ("Exception of 2026-12-26" there, ADR-1189 §11), and both charts do so whatever `start_net_free`.
 A second exception stands by the owner's order of 2026-12-18 (the DFX Work design): the tree of a task's sessions has one implementation (`TaskSessionTree`), shown on the task tab "Sessions" and, collapsed until "Show all", in the card "Sessions" of the session page (§1, the route `/o/:org/s/:session`).
 `web/tests/ui/one-place.test.tsx` checks it.
 Reviews check this rule for every change of the web client: a
@@ -6923,6 +6933,7 @@ A **list page** is a sub-page whose single purpose is one list.
 - #: C2
   - Criterion: The height of a landing page, `document.documentElement.scrollHeight` right after the page is ready and with nothing expanded, is at most 1385 px on the desktop size (1.5 screens) and at most 2532 px on the phone size (3 screens).
     Exception by the owner's decision of 2026-12-11: "My subscriptions" (`/subscriptions`) may be higher, its two charts stand one below the other in the full width (ADR-796 §8 point 6).
+    The start page `/o/:org` may be higher for the same two charts (ADR-1189 §11).
     While the feature `pulls_one_page` is on, `/o/:org/pulls` may be higher as well, because it holds every view of the pull requests (ADR-1516 section 12); C3 holds for each of its lists.
 - #: C3
   - Criterion: A list on a page that shows anything else as well has at most 10 items (the direct items of `ul`, `ol`, `tbody`, `[role=list]`, `[role=rowgroup]` inside `main`), and no more than these are loaded from the Agent API.
@@ -6943,7 +6954,7 @@ A **list page** is a sub-page whose single purpose is one list.
     For an explanation the disclosure is the i symbol of C15.
     Deep links keep working (`?tab=`, `?show=`, `?situation=`, `?login=`), and an address that names a disclosure opens it.
     Exception by the owner's decision of 2026-12-11: on "My subscriptions" (`/subscriptions`) the two charts are the page's main content and stand open at the top; its list is closed instead (§4.0 "My subscriptions", ADR-796 §2 C6).
-    The same exception holds for the chart "Net free over time" on the start page of net free while the feature `start_net_free` is on (§4.0, ADR-1189 §1).
+    The same exception holds for the chart "Net free over time" on the start page of net free while the feature `start_net_free` is on (§4.0, ADR-1189 §1), and for both charts of the subscriptions on the start page whatever that feature (ADR-1189 §11).
     It holds as well, by the owner's order of 2026-12-19, for the chart "Open pull requests over time" at the top of the open pull request overview (ADR-796 §10, ADR-1516 §8).
 - #: C7
   - Criterion: Time for people never shows milliseconds.
@@ -7012,10 +7023,12 @@ package that converts it ([calm-pages-work-packages.md](../calm-pages-work-packa
 The list only shrinks: a
 listed route that passes fails the run and is removed in the change that made it pass, and no entry is added.
 The unit test `web/tests/core/explanations.test.ts` guards C15 on the catalogs of the client in German and English, the error catalog left out, without opening a page.
-It fails on a sentence of `web/src/ui/` that stands in no catalog.
-It also fails on a catalog text that may explain something (a sentence of six words or more, or any text of ten words or more), that is not only behind the i symbol and that the data file of its area (`web/tests/core/explanations/<area>.json`) does not name.
-Each entry of these files names why its text is visible; `open` marks an explanation that still has to move, and the number of these only goes down.
-Whether the named reason is right is for the review to judge.
+It fails on a text written in `web/src/ui/` instead of a catalog, from six words on and with a sentence mark (`.`, `!` or `?`), except where no person reads it, such as an error for the console, a list of classes or a pattern.
+It also fails on a catalog text that may explain something, that is not only behind the i symbol and that the data file of its area (`web/tests/core/explanations/<area>.json`) does not name.
+A catalog text may explain something from six words on when it has a sentence mark, and from ten words on without one; the words of the whole text count, not those of one sentence.
+Each entry of these files names why its text is visible; `open` marks an explanation that still has to move.
+The file holds the exact number of its `open` entries, so a change of it stands in the diff.
+Whether the named reason is right and that this number does not rise is for the review to judge.
 Reviews
 check the rule for every change of the web client (REVIEW.md "Calm pages").
 A change that converts a page lists every
