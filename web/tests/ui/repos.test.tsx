@@ -690,6 +690,7 @@ describe('the routes and navigation', () => {
     expect(routes.map((route) => route.path)).toEqual([
       '/o/:org/repos',
       '/o/:org/repos/all',
+      '/o/:org/repos/measuring',
       '/o/:org/repos/:owner/:name',
       '/o/:org/repos/:former',
     ]);

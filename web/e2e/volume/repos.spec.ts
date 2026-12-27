@@ -11,6 +11,8 @@ export const COVERS = [
   'route:/o/:org/repos',
   'route:/o/:org/repos/all',
   'list:repos.all',
+  'route:/o/:org/repos/measuring',
+  'list:repos.measuring',
   'route:/o/:org/repos/:owner/:name',
   'list:repos.pulls',
   'route:/o/:org/repos/:former',
@@ -36,6 +38,16 @@ test('route:/o/:org/repos/all', async ({ volume }, info) => {
     ready: (page) => page.getByTestId('repos.empty').or(page.getByTestId('repos.all.row').first()),
     primary: (page) => page.getByTestId('repos.all.back'),
     also: ['list:repos.all'],
+  });
+});
+
+test('route:/o/:org/repos/measuring', async ({ volume }, info) => {
+  await openView(volume, info, {
+    id: 'route:/o/:org/repos/measuring',
+    path: orgPath(volume.data, '/repos/measuring'),
+    ready: (page) => page.getByTestId('measuring.run').first(),
+    primary: (page) => page.getByTestId('measuring.back'),
+    also: ['list:repos.measuring'],
   });
 });
 

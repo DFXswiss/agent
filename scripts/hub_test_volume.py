@@ -161,6 +161,7 @@ COUNTS: dict[str, int] = {
     "value_usage_foreign": 8,
     "core_pulls": 120,
     "core_list_rows": 700,
+    "measuring_runs": 120,
     "ci_starts": 120,
     "pull_overview": 50,
     "children": 500,
@@ -201,6 +202,8 @@ sessions of another organization; the shared subscriptions get none, so "Who use
 glance, so its head shows ten and its full list `/o/:org/t/:task/pulls` a hundred.
 `core_list_rows`: the rows of each of the two lists (ADR-2784) of the core repository of `core_pulls`, about those of
 its test runs on `develop`, so every list behind the page `/github/DFXswiss` has more than one page of 100.
+`measuring_runs`: the measuring runs of the core repository of `core_pulls` (ADR-2852), one a night, so the page
+`/o/:org/repos/measuring` has a dozen pages of the hub.
 `pull_overview`: the repositories of the org's setting of the open pull request overview (ADR-1516), the most it may
 hold (`agent_hub.pulls.overview.MAX_REPOS`), so its landing page shows ten rows with "Show all" and its sub-page
 `/o/:org/pulls/repos` all of them; the first is the core repository of `core_pulls`, read and kept current
@@ -649,6 +652,7 @@ class Seeder:
             counts["core_pulls"],
             starts=(founder, counts["ci_starts"]),
             list_rows=counts["core_list_rows"],
+            runs=counts["measuring_runs"],
         )
         lap("core pulls")
         self.pull_overview(org, founder, counts["pull_overview"])
@@ -1887,14 +1891,22 @@ class Seeder:
             )
 
     def core_pulls(
-        self, org: Org, task: str, count: int, *, starts: tuple[Actor, int] | None = None, list_rows: int = 0
+        self,
+        org: Org,
+        task: str,
+        count: int,
+        *,
+        starts: tuple[Actor, int] | None = None,
+        list_rows: int = 0,
+        runs: int = 0,
     ) -> None:
         """`count` pull requests of a core repository linked to the big task (TASK-GLANCE; the glance lists at most
         100): every third one merged with its stages on `staging` (reached) and `main` (outstanding), the others open,
         and after them the open release pull requests of the repository's flow, linked to no task, as the pull reader of
         ADR-1137 and the job `glance.stages` write them - rows without content, inserted directly like the tasks
         themselves. `starts` (the actor and the number) adds the starts of checks of its first pull request
-        (`ci_starts`), `list_rows` the branches and the two lists of the repository (`core_lists`)."""
+        (`ci_starts`), `list_rows` the branches and the two lists of the repository (`core_lists`), `runs` its measuring
+        runs (`measuring_runs`)."""
         start = now() - timedelta(days=1)
         repo = str(uuid7())
         sha = "a" * 40
@@ -1960,6 +1972,7 @@ class Seeder:
         if starts is not None:
             self.ci_starts(org, *starts)
         self.core_lists(org, list_rows)
+        self.measuring_runs(org, runs)
 
     def core_lists(self, org: Org, count: int) -> None:
         """The branches of the core repository of `core_pulls` and on `develop` its two lists with `count` rows each, as
@@ -1992,6 +2005,38 @@ class Seeder:
             found = {spec: sha * 40 for spec, sha in zip(lists.specs("dfxswiss/agent", ["develop"]), "bc", strict=True)}
             for wanted in lists.see(connection, repo, tuple(found), found, at)[1]:
                 lists.write(connection, repo, wanted, [entry(index) for index in range(count)], at)
+
+    def measuring_runs(self, org: Org, count: int) -> None:
+        """`count` nightly measuring runs of the core repository of `core_pulls` (ADR-2852), the newest last night,
+        every tenth failed and the others done - rows without content, inserted directly like the core pull requests."""
+        start = now()
+        rows: list[tuple[Any, ...]] = []
+        for index in range(count):
+            at = start - timedelta(days=index + 1)
+            failed = index % 10 == 9
+            state, reason = ("failed", "nothing_measured") if failed else ("done", None)
+            written = (None, None) if failed else ("b" * 40, index + 1)
+            rows.append(
+                (
+                    str(uuid7()),
+                    org.id,
+                    "a" * 40,
+                    at.date(),
+                    state,
+                    reason,
+                    *written,
+                    at,
+                    at + timedelta(hours=5),
+                    org.id,
+                )
+            )
+        with self.pool.connection() as connection, connection.transaction(), connection.cursor() as cursor:
+            cursor.executemany(
+                "INSERT INTO hub.measuring_run (id, org_id, repo_id, head, night, state, reason, commit_sha, number,"
+                " created_at, ended_at) SELECT %s, %s, r.id, %s, %s, %s, %s, %s, %s, %s, %s FROM hub.core_repo r"
+                " WHERE r.org_id = %s AND r.full_name = 'dfxswiss/agent'",
+                rows,
+            )
 
     def ci_starts(self, org: Org, founder: Actor, count: int) -> None:
         """`count` starts of checks of the first pull request of `core_pulls` in the volume workgroup

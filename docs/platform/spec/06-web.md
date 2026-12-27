@@ -284,6 +284,9 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 - Route: `/o/:org/repos`, `/o/:org/repos/all` and `/o/:org/repos/:owner/:name`
   - Screen: the central repository overview: the core repositories with the hub's figures, every one, one repository's pull requests with the user's own ignore list (§5.5b, ADR-1035 section 7, ADR-1137 sections 7 and 9)
   - Right: org:member
+- Route: `/o/:org/repos/measuring`
+  - Screen: the measuring runs of develop: the repositories a run can be started for, the setting, every run with its state, counts and pull request (§5.5b, ADR-2852)
+  - Right: org:member (start, stop and setting: org:admin)
 - Route: `/o/:org/repos/:former`
   - Screen: none: an address of before with one segment (the watched repository `/o/:org/repos/:watch`, the retired manage page `/o/:org/repos/manage`; ADR-1137 section 9) is replaced by `/o/:org/repos`
   - Right: org:member
@@ -3508,6 +3511,12 @@ The user's own ignore list (ADR-1035 amendment 1): "Ignore" and "Unignore" on ea
 (`POST /v1/orgs/{org}/pulls/ignores`, `POST .../ignores/{id}/remove`) and "Show ignored" (`ignored=1`), which lists only
 the ignored ones.
 Every frame `pulls` of the org reads the pages again; the pages compute no figure (owner rule 2026-12-10).
+
+The measuring runs ([ADR-2852](../adr/2852-the-hub-measures-develop-every-night.md)) have their page `/o/:org/repos/measuring`, which the head of the landing page links.
+It reads `GET /v1/orgs/{org}/measuring-runs` and again every 20 s while it is visible, since the hub sends no frame for a run.
+Every run, the newest first, shows its repository, its state, who or what started it, the counts of its VMs and values as the hub has them, why it failed and the link to its pull request; the next ten come while scrolling.
+An administrator of the organization starts a run of one repository or of all, stops one and changes the setting, each in a dialog; a start says for each repository whether a run began, one was under way already, or why none began.
+Until the setting names a task no run can start, and the page says so.
 
 ### 5.6 Pull requests and "Fix conflicts" (KOR-48, ADR-084)
 
