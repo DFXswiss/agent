@@ -4499,7 +4499,7 @@ covers that.
   - Verdict: stays
   - Kind: retry-policy, fallback
   - Where: `src/agent_runner/prompts/deliver.py` `Deliverer.backoff` (261, renamed by develop #706, which also calls it from `telegram.inbound`), `_head` (596-602), `_guest_refused` (877), `loop` (1065); `src/agent_runner/prompts/resume.py` `Resumer.rest`
-  - Decides: when a hand-over is sent again (1-30 s backoff, again after 150 s without a result), what the guest's refusal means (`state_conflict` kept, `not_found` routable again, anything else refused for good as `prompt_guest_refused`), and that a session resumed for a prompt that fell away reports what its agent is - ready (`idle`) or not started (`suspended`) - after 30 s without anything to hand over.
+  - Decides: when a hand-over is sent again (1-30 s backoff, again after 150 s without a result), what the guest's refusal means (`state_conflict` kept, `not_found` routable again, anything else refused for good as `prompt_guest_refused`), and that a session whose prompt fell away reports its agent as ready (`idle`) or not running (`suspended`) after 30 s with nothing to hand over.
   - Package: -
 - ID: SE-48
   - Risk: low

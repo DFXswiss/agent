@@ -509,9 +509,10 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 
 ### SE-29  Retries of a prompt hand-over to the guest
 - where: `src/agent_runner/prompts/deliver.py` `Deliverer.backoff` (261, renamed by develop #706, which also calls it from `telegram.inbound`), `_head` (596-602), `_guest_refused` (877), `loop` (1065); `src/agent_runner/prompts/resume.py` `Resumer.rest`
-- names: agent_runner.prompts.resume:Resumer.rest, agent_runner.prompts.resume:REST_S, agent_runner.prompts.deliver:Deliverer.backoff, agent_runner.prompts.deliver:Deliverer._guest_refused, agent_runner.prompts.deliver:BACKOFF_MIN_S, agent_runner.prompts.deliver:BACKOFF_MAX_S, agent_runner.prompts.deliver:TYPED_RETRY_S, agent_runner.prompts.deliver:PERIOD_S, agent_runner.prompts.deliver:REFRESH_TIMEOUT_S, agent_runner.prompts.deliver:GUEST_REFUSED
+- names: agent_runner.prompts.resume:Resumer.rest, agent_runner.prompts.resume:REST_S, agent_runner.prompts.deliver:Deliverer.backoff, agent_runner.prompts.deliver:Deliverer._guest_refused, agent_runner.prompts.deliver:BACKOFF_MIN_S, agent_runner.prompts.deliver:BACKOFF_MAX_S, agent_runner.prompts.deliver:TYPED_RETRY_S,
+  agent_runner.prompts.deliver:PERIOD_S, agent_runner.prompts.deliver:REFRESH_TIMEOUT_S, agent_runner.prompts.deliver:GUEST_REFUSED
 - kind: retry-policy, fallback
-- decides: when a hand-over is sent again (1-30 s backoff, again after 150 s without a result), what the guest's refusal means (`state_conflict` kept, `not_found` routable again, anything else refused for good as `prompt_guest_refused`), and that a session resumed for a prompt that fell away reports what its agent is - ready (`idle`) or not started (`suspended`) - after 30 s without anything to hand over.
+- decides: when a hand-over is sent again (1-30 s backoff, again after 150 s without a result), what the guest's refusal means (`state_conflict` kept, `not_found` routable again, anything else refused for good as `prompt_guest_refused`), and that a session whose prompt fell away reports its agent as ready (`idle`) or not running (`suspended`) after 30 s with nothing to hand over.
 - inputs: guest answers (also the agent's ready report), row ages, the session's backoff state in memory.
 - hub knows today: the outcome of a final refusal (audit).
 - two devices differ: timing only; a repeat never delivers twice (the guest keys by `prompt_id`).
