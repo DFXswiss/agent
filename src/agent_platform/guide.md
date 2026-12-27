@@ -448,7 +448,7 @@ agent-platform task prompt --task <task_id> --text "…"           # a further p
 # names a prompt an idle or paused session has not taken (prompt_undelivered; one that waits behind a running turn is
 # no finding, nor one a session holds on purpose in a model-quota wait - its state reason or the task's attention
 # record quota_wait/quota_choice - or a credit or budget stop) and the platform moves it
-# on after five minutes
+# on after five minutes; it also names a session that has been resuming for more than ten minutes (session_resume_stuck)
 agent-platform task prompt --task <task_id> --text "…" --file report.pdf   # with files or images (at most 10)
 agent-platform task create --wg <wg_id> --text "…" --attach attachments/<event_id>/1-photo.jpg   # pass a file on
 agent-platform task prompt --task <task_id> --text "…" --attach <other_task_id>:attachments/<event_id>/2-report.pdf

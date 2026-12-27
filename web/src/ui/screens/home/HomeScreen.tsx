@@ -8,7 +8,8 @@
 //   "Optimize processes" (ADR-097 section 6); a user without write access anywhere sees a short note instead.
 // - The organization card (`OrgCard.tsx`): the five task states as its tiles, the page's one summary (C14: five
 //   figures), each tile the switch of its list in the card.
-// - "Model availability" (`ModelAvailability.tsx`): the compact workspace figure and its trend, a card of its own.
+// - "Model availability" (`ModelAvailability.tsx`): the compact workspace figure and the two charts of "My
+//   subscriptions" one below the other, a card of its own.
 // - The open deploy requests that wait for the reader's approval (`DeployApprovals.tsx`, ADR-849 section 7), shown only
 //   while there is one; the list "Needs a decision" of the sub-page starts with them as well.
 // - "Waiting for you" and "My tasks" (`HomeCards.tsx`).
@@ -30,6 +31,7 @@ import { formatNumber } from '../../../core/i18n';
 import { ownerRequests } from '../../../core/subscriptions/subscriptions';
 import { withFiles } from '../../../core/subscriptions/summary';
 import { writableWorkgroups } from '../../../core/tasks/send';
+import { Info } from '../../calm/Info';
 import { FullListPage } from '../../calm/FullListPage';
 import { useNow } from '../../countdown/useNow';
 import { useStore } from '../../hooks/useStore';
@@ -43,7 +45,7 @@ import '../../../core/i18n/lazy/mainagent';
 import { AttentionGroup } from './AttentionGroup';
 import { DeployApprovalList } from './DeployApprovals';
 import { MilestoneLine } from './MilestoneLine';
-import { Overview, TileHint, tileScope, useAcross } from './Overview';
+import { Overview, tileHint, tileScope, useAcross } from './Overview';
 import { SubscriptionRequests } from '../../subscriptions/SubscriptionRequests';
 import { useSubscriptions, useSummary } from '../../subscriptions/useSubscriptions';
 import { ModelAvailability, useAvailabilityRead } from './ModelAvailability';
@@ -361,6 +363,11 @@ export function HomeSituationScreen() {
   return (
     <FullListPage
       title={t(`attention.overview.list.${show}`)}
+      info={
+        <Info topic={t(`attention.overview.list.${show}`)} testId="home.situation.info">
+          {tileHint(t, show)}
+        </Info>
+      }
       back={{ to: `/o/${encodeURIComponent(org)}`, label: t('home.nav') }}
       intro={
         <>
@@ -375,7 +382,6 @@ export function HomeSituationScreen() {
             requests={requests}
             open
           />
-          <TileHint name={show} testId="home.situation.hint" />
           <SituationScope org={org} show={show} />
         </>
       }
