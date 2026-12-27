@@ -953,6 +953,34 @@ def test_a_call_that_waits_for_the_audit_lock_gets_it_between_two_builds_of_a_pa
     assert seen == [["placed", "waiting"]]
 
 
+def test_a_pass_that_loses_the_pass_lock_between_two_builds_keeps_the_first(
+    placing: Placing, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Another pass takes the pass lock between the two transactions of the placement (the real lock, held in another
+    connection during the second one): the pass ends with the first build placed and counted, and the second one stays
+    untouched for the next pass."""
+    older = placing.hub.clock() - timedelta(seconds=2)
+    builds = [_row(placing, store.WAITING, cpus=4, created=older + timedelta(seconds=n)) for n in range(2)]
+    real = store.place_pass
+    counts: list[int | None] = []
+
+    def step(connection: Any, **values: Any) -> int | None:
+        if not counts:
+            counts.append(real(connection, **values))
+        else:
+            with _held(placing, "SELECT pg_advisory_xact_lock(%s)", store.LOCK):
+                counts.append(real(connection, **values))
+        return counts[-1]
+
+    monkeypatch.setattr(store, "place_pass", step)
+    assert placing.place() == 1
+    assert counts == [1, None]
+    assert [placing.row(build)[0] for build in builds] == ["placed", "waiting"]
+    assert not _checked(placing, builds[1])
+    monkeypatch.undo()
+    assert placing.place() == 1
+
+
 def test_a_pass_tries_each_waiting_build_once(placing: Placing, monkeypatch: pytest.MonkeyPatch) -> None:
     """A pass that finds one build it cannot place ends after it: the build is not ranked a second time in the same
     pass, although the bound `PLACE_LIMIT` leaves room for another one."""
@@ -1417,7 +1445,8 @@ def test_an_order_whose_waiting_build_a_placement_pass_holds_is_refused_whole_wi
     one it places as well as an orphan it ends - to its commit; an order of the kind meanwhile is answered `503
     unavailable` with `Retry-After` at once and writes nothing, and ordered again after the pass it is ordered."""
     waiting = str(placing.order()["build"]["id"])
-    orphan = _row(placing, store.WAITING, task=uuid7())
+    later = placing.hub.clock() + timedelta(seconds=1)  # the pass takes the older build first
+    orphan = _row(placing, store.WAITING, task=uuid7(), created=later)
     tried: set[uuid.UUID] = set()
     for held, placed in ((waiting, 1), (orphan, 0)):  # the two steps of the pass, each with one build
         with placing.hub.pool.connection() as other, other.transaction():

@@ -589,8 +589,8 @@ def ranked_device(
     if unmeasured is not None:
         unmeasured.update(blocked & announced)
     eligible = [candidate for candidate in fitting if candidate.device_id in announced]
-    # ADR-1452: the smallest occupancy once it takes the build (the builds this pass placed are rows of this
-    # transaction already, so they count), then the lowest load score - or, while every eligible build device has a
+    # ADR-1452: the smallest occupancy once it takes the build (the builds this pass placed are rows
+    # already, so they count), then the lowest load score - or, while every eligible build device has a
     # free figure (only with the switch `placement_free_figure` on), the highest figure (`core.free_key`, ML-22) -,
     # then the turn of the round - never the smallest device ID for good
     by_free = core.free_ordered(eligible)

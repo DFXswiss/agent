@@ -47,10 +47,11 @@ after a newer one goes straight to previous or retired. A `stored` report that f
 nothing and is answered `503 unavailable` with `Retry-After` (`agent_hub.errors.busy`): the executor sends it again
 (part 2 of ML-05 carries that out). A retirement is never dated before the image's publication.
 
-**The job** (`images.loop`, `agent_hub.images.jobs`), one pass at a time (`LOCK`, taken only when free), in two
-transactions; each reads its builds without a lock, by their own bounded selection, decides in memory and claims at its
-end only the builds it changes, each only while it is free and still the row it read (`_claim`, `FOR UPDATE SKIP
-LOCKED` with the state and placements read; a build a report holds or changed meanwhile is left to the next pass):
+**The job** (`images.loop`, `agent_hub.images.jobs`), one pass at a time (`LOCK`, taken only when free), in a first
+transaction and one more per waiting build it tries; each reads its builds without a lock, by its own bounded selection,
+decides in memory and claims at its end only the builds it changes, each only while it is free and still the row it
+read (`_claim`, `FOR UPDATE SKIP LOCKED` with the state and placements read; a build a report holds or changed meanwhile
+is left to the next pass):
 
 1. `run_pass`: first the verification of the executors (**Executors**), then the `LIVE_LIMIT` live builds checked
    longest ago (`checked_at`, so every live build is reached in turn):
@@ -89,10 +90,10 @@ LOCKED` with the state and placements read; a build a report holds or changed me
    `serving` that keeps fewer than `DEVICE_BUILDS`, the one with the fewest first; otherwise it waits and is marked
    tried, with the reason `UNMEASURED_DISK` and a log line while devices that would take it report no measured disk
    figures (`_waits`). So no device or executor is ever given more builds than its read (`device_view`) names. A pass
-   that finds the lock held for a build does not place it; the next pass does. A build none of whose planned
-   candidates fits any more under the lock is marked tried and waits for the next pass, which plans it anew. While the
-   switch is on, every live build counts as a work unit on its device in the scheduler's occupancy
-   (`agent_hub.scheduler.occupancy.IMAGE_BUILDS`, ADR-1452).
+   that finds the lock held for a build marks it tried and does not place it; a later pass tries it again, the next
+   one at the earliest, after the builds never tried. A build none of whose planned candidates fits any more under the
+   lock is marked tried as well and planned anew by that later pass. While the switch is on, every live build counts as
+   a work unit on its device in the scheduler's occupancy (`agent_hub.scheduler.occupancy.IMAGE_BUILDS`, ADR-1452).
 
 No request waits for a build's row: a report's claim (`_MINE_LOCKED`, `FOR UPDATE SKIP LOCKED`) skips a row a pass or
 another report holds and answers `503 unavailable` with `Retry-After` (**Reports**), and an order claims the waiting
