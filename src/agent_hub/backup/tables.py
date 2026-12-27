@@ -661,11 +661,11 @@ RULES: tuple[TableRule, ...] = (
     # its steps per owner and step length, packed (migration 20261226203500_subscription_course)
     TableRule("subscription_course", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),
     # the samples among them whose steps the job subscriptions.fill_gaps has still to write (migration
-    # 20261226092037_subscription_step_gap): a restored hub completes them
+    # 20261226092037_subscription_step_gap): a restored hub completes them. Selected by their record, which their
+    # foreign key needs in the same file: a sample keeps the owner of its time when its record is transferred
     TableRule(
         "subscription_step_gap",
-        "(credential_id, bucket) IN (SELECT s.credential_id, s.bucket FROM hub.subscription_sample s"
-        " WHERE s.owner_id = ANY(%(users)s) OR s.owner_id = %(org)s)",
+        "credential_id IN (SELECT id FROM hub.credential WHERE owner_id = ANY(%(users)s) OR owner_id = %(org)s)",
     ),
     # the figures of its newest sample per owner (migration 20261224221700_subscription_newest)
     TableRule("subscription_newest", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),
