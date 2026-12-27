@@ -279,6 +279,7 @@ def statements(estate: Estate, owner: psycopg.Connection[Any], now: datetime) ->
         "QUEUED": (jobs.QUEUED, (jobs.LIMIT,)),
         "HELD": (jobs.HELD, (queued,)),
         "CLAIM": (jobs.CLAIM, (now, LEAD, queued)),
+        "RELEASE": (jobs.RELEASE, (claimed,)),
         "END": (jobs.END, ("sent", None, 1_000_500, now, claimed, "claimed")),
         "SETTLE": (jobs.SETTLE, {"now": now, "before": now - jobs.STUCK, "limit": jobs.LIMIT}),
     }
