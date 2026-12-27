@@ -660,6 +660,7 @@ def test_session_show_names_a_further_subscription_of_another_owner_by_its_label
     assert found["now"] == {
         "subscription_id": pooled,
         "primary": False,
+        "provider": "claude",
         "own": False,
         "name": None,
         "label": label,
