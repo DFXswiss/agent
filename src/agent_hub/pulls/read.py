@@ -501,8 +501,9 @@ def _filtered(
     prepared (`prepare=False`): a plan for any value cannot prove the condition of these partial indexes. With
     `ignored` the source is the IDs of the caller's ignored ones, few by their quota (`ignores.IGNORE_MAX`), and only
     their rows are read."""
-    repos: LiteralString = "SELECT r.id FROM hub.core_repo r WHERE r.org_id = %(org)s AND r.unlisted_at IS NULL"
-    repos += " AND r.coordinated"
+    repos: LiteralString = (
+        "SELECT r.id FROM hub.core_repo r WHERE r.org_id = %(org)s AND r.unlisted_at IS NULL AND r.coordinated"
+    )
     clauses: list[LiteralString] = ["p.state = %(state)s"]
     params: dict[str, Any] = {"org": org, "user": user, "state": found.state, **review_source.params(records)}
     optional: tuple[tuple[LiteralString, str, object], ...] = (
