@@ -3,6 +3,8 @@
 
 The owner's decision of 2026-12-17: from round 2 on, Review 1 gets its scope from the hub - the interdiff since the last
 reviewed head, the touched files and the open findings; Review 2 stays a full review. This module writes that scope.
+While the review records decide (`records_decide`) no job carries a scope (ADR-3099, `machine._review_facts`), so the
+pass judges none; what is said of records below is the form such a scope has in a state kept before.
 
 - **Due** (`due`, `judge_due`): in the reader's pass after the carry-over (`agent_hub.coordinator.carry`), on its loop
   and budget, at most every `carry.PASS_SECONDS` and `carry.PER_PASS` tasks at a time, while the switch is on: the tasks
@@ -248,16 +250,15 @@ _after: list[UUID] = [store.FIRST]
 async def judge_due(context: Any, app: GitHubApp) -> int:
     """One pass of scopes in the reader's pass (module docstring, "Due"); the number of tasks it changed."""
     switches = context.config.features
-    if not switches.enabled(COORDINATOR_REVIEW1_SCOPE):
-        return 0
+    if not switches.enabled(COORDINATOR_REVIEW1_SCOPE) or switches.enabled(RECORDS_DECIDE):
+        return 0  # while the records decide no job carries a scope (ADR-3099)
     now = store.in_ms(context.clock())
     last = _last[0]
     if last is not None and now.timestamp() - last < carry.PASS_SECONDS:
         return 0
     _last[0] = now.timestamp()
-    records = bool(switches.enabled(RECORDS_DECIDE))
     with transaction(context.pool) as connection:
-        found, _after[0] = due(connection, carry.PER_PASS, _after[0], records=records)
+        found, _after[0] = due(connection, carry.PER_PASS, _after[0])
     kept = 0
     allowed = github_access.scope_of(context)
     for item in found:

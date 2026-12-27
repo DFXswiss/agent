@@ -2,7 +2,7 @@
 
 A session asks no question. What only a person can do it records with `person.request` as a task that waits for that
 person; its attention record is `needs_decision/assigned` with the person as its reference until the task is closed
-(`agent_hub.attention.derive`, rule 6). This list holds every such record that waits for the caller - also a task a
+(`agent_hub.attention.derive`, rule 1a). This list holds every such record that waits for the caller - also a task a
 colleague assigned to them -, across all their organizations, in the workgroups they read now: the most urgent first
 (`RANKS`), within an urgency the longest waiting first. It is a view of `hub.task_attention` and stores nothing.
 

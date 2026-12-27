@@ -12,6 +12,11 @@ A head is classified against a reviewed head of the same pull request from the c
 
 The guard decides with ``GitHubReader`` (`a38_review.evaluate_review_gate`); the reviewer's start text is made with
 ``GitReader`` on a local clone (``agent a38 review-scope``). Both run the same ``classify``.
+
+While the review records decide (``--records``), no class keeps an earlier review: a head whose line holds nothing but
+merges of the base gets Review 1 and Review 2 each as a reduced review of the conflict resolutions, and every other
+later head the full review (``reviewed_class``, ADR-3099). The base must also still hold the commit the earlier review
+read its diff against (``--reviewed-base``, ``_same_base``): without that proof the class is ``full``.
 """
 
 from __future__ import annotations
@@ -57,9 +62,11 @@ def _markdown(paths: list[str]) -> bool:
     return all(is_markdown_path(path) for path in paths)
 
 
-def classify(reader: Reader, *, reviewed: str, head: str, base: str) -> str:
+def classify(reader: Reader, *, reviewed: str, head: str, base: str, records: bool = False) -> str:
     """The class of ``head`` against the reviewed head ``reviewed``; ``base`` is the base commit the pull request is
-    judged against (a merged parent must be in it)."""
+    judged against (a merged parent must be in it). While the review records decide (``records``) the head's line
+    alone names the class: a merge of the base stays ``merge`` when all it changed since the reviewed head is
+    Markdown, or nothing (ADR-3099)."""
     if reviewed == head:
         return SAME
     relation, changed = reader.compare(reviewed, head)
@@ -67,7 +74,7 @@ def classify(reader: Reader, *, reviewed: str, head: str, base: str) -> str:
         return SAME
     if relation != AHEAD:
         return FULL
-    if changed is not None and _markdown(changed):
+    if not records and changed is not None and _markdown(changed):
         return MARKDOWN
     # The list since the reviewed head also holds everything a merge brought from the base and may be cut; each step
     # below reads only the head's own line, bounded by the pull request's own files.
@@ -212,17 +219,20 @@ class Scope:
     """The own content of each merge (``git show --remerge-diff``): the merge against git's automatic merge of its
     parents, empty for a merge without a resolution; None when git cannot show it or the size of what a merge brought,
     and the diff falls back to all that the merges changed in the files."""
+    reviewed_base: str | None = None
+    """The base commit the earlier review read its diff against, still in the base (``_same_base``)."""
 
 
-def _first_parent_line(repo: Path, reviewed: str, head: str) -> list[tuple[str, tuple[str, ...]]]:
-    """``(commit, parents)`` of every commit on the head's own line after ``reviewed``, newest first."""
+def _first_parent_line(repo: Path, reviewed: str, head: str) -> list[tuple[str, tuple[str, ...]]] | None:
+    """``(commit, parents)`` of every commit on the head's own line after ``reviewed``, newest first; None when the
+    walk does not reach ``reviewed`` (a commit cannot be read, or the line ends before it)."""
     found: list[tuple[str, tuple[str, ...]]] = []
     reader = GitReader(repo)
     current = head
     while current != reviewed:
         parents = reader.parents(current) or ()
         if not parents:
-            break
+            return None
         found.append((current, parents))
         current = parents[0]
     return found
@@ -292,22 +302,49 @@ def imports_of(path: str, source: str) -> Imports:
     return Imports()
 
 
-def scope_of(repo: Path, *, reviewed: str, head: str, base: str) -> Scope:
-    """The class of ``head`` and what its reduced review reads (local clone)."""
-    head_class = classify(GitReader(repo), reviewed=reviewed, head=head, base=base)
-    scope = Scope(head_class, reviewed, head)
+def _same_base(repo: Path, reviewed: str, base: str, reviewed_base: str | None) -> bool:
+    """Whether the base still holds ``reviewed_base``, the base commit the earlier review of ``reviewed`` read its diff
+    against (or the one its diff started at): then the diff starts no earlier today and holds nothing of the base that
+    review was not shown. A pull request moved to another base, or a base rewritten under its own name, has lost that
+    commit (ADR-3099). The caller names it from the time of that review; computed from today's base it would prove
+    itself. No ``reviewed_base``, several merge bases and a failed read prove nothing."""
+    if reviewed_base is None or _SHA.fullmatch(reviewed_base) is None:
+        return False
+    if _git(repo, "merge-base", "--is-ancestor", reviewed_base, base).returncode != 0:
+        return False
+    found = _git(repo, "merge-base", "--all", reviewed, base)
+    return found.returncode == 0 and len(found.stdout.split()) == 1
+
+
+def scope_of(
+    repo: Path, *, reviewed: str, head: str, base: str, records: bool = False, reviewed_base: str | None = None
+) -> Scope:
+    """The class of ``head`` and what its reduced review reads (local clone; ``records`` as in ``classify``). A line
+    that cannot be walked down to ``reviewed``, or a list of files that cannot be read, makes the class ``full``: a
+    reduced review never misses a merge without saying so. With ``records`` a merge is ``full`` as well unless
+    ``reviewed_base``, the base commit of the earlier review, proves the same base (``_same_base``)."""
+    head_class = classify(GitReader(repo), reviewed=reviewed, head=head, base=base, records=records)
+    if records and head_class == MERGE and not _same_base(repo, reviewed, base, reviewed_base):
+        return Scope(FULL, reviewed, head)
+    scope = Scope(head_class, reviewed, head, reviewed_base=reviewed_base)
     if head_class == MARKDOWN:
         scope.files = GitReader(repo).compare(reviewed, head)[1] or []
     if head_class != MERGE:
         return scope
-    reader = GitReader(repo)
     line = _first_parent_line(repo, reviewed, head)
+    pairs = [(base, head)]
+    for commit, parents in line or []:
+        pairs += [(parents[0], commit), *([(parents[1], parents[0])] if len(parents) == 2 else [])]
+    read = {pair: GitReader(repo).compare(*pair)[1] for pair in pairs}
+    changed = {pair: set(paths) for pair, paths in read.items() if paths is not None}
+    if line is None or len(changed) != len(read):
+        return Scope(FULL, reviewed, head)
     # The pull request's files: those it changes at the head, and those the branch had changed before each merge,
     # so a file a merge set back to the base's version is read as well.
-    touched = set(reader.compare(base, head)[1] or [])
+    touched = set(changed[base, head])
     for _commit, parents in line:
         if len(parents) == 2:
-            touched.update(reader.compare(parents[1], parents[0])[1] or [])
+            touched |= changed[parents[1], parents[0]]
     imports: list[Imports] = []
     for path in sorted(touched):
         source = _git(repo, "show", f"{head}:{path}")
@@ -319,10 +356,10 @@ def scope_of(repo: Path, *, reviewed: str, head: str, base: str) -> Scope:
     for commit, parents in line:
         if len(parents) != 2:
             scope.texts.append({"commit": commit, "parent": parents[0]})
-            text_files.update(reader.compare(parents[0], commit)[1] or [])
+            text_files |= changed[parents[0], commit]
             continue
         scope.merges.append({"merge": commit, "branch": parents[0], "base": parents[1]})
-        brought = set(reader.compare(parents[0], commit)[1] or [])
+        brought = changed[parents[0], commit]
         files.update(brought & touched)
         dependencies.update(c for c in brought - touched if any(found.reach(c) for found in imports))
     scope.files = sorted(files)
@@ -391,39 +428,109 @@ rules as ``CLASSES_PROMPT`` of ``agent_hub.coordinator.texts``, for the scope of
 RESULT_COMMENT = "Answer with the result as the A38 Review 1 comment of this head."
 """How the reviewer of a reduced review gives its result while the review comments decide."""
 RECORDS_FULL = (
-    "While the review records decide, a record counts only for exactly its head: this head gets its own Review 1 and"
-    " Review 2 records in place of a reduced review."
+    "While the review records decide, a record counts only for exactly its head and its run: this review reads the"
+    " complete diff, whatever an earlier head's record says."
 )
 RESULT_RECORD = (
-    "Give the result as the Review 1 record of this head with review.verdict; post no review comment, the hub refuses"
-    " one while the review records decide."
+    "Give the result as the Review {run} record of this head with review.verdict: passed only without a merge blocker,"
+    " rejected with every merge blocker you found; post no review comment, the hub refuses one while the review records"
+    " decide."
 )
-"""While the review records decide (``records``, the session rules of ``records_decide``): no reduced review, the full
-review of the head, and its result as the record of ``review.verdict``."""
+"""The result of a review while the review records decide (``records``, the session rules of ``records_decide``): the
+ordinary record of its run at the head."""
 
 
 def reviewed_class(scope: Scope, *, records: bool = False) -> str:
-    """The class the session acts on: the head's own, but ``full`` for a reduced class while the review records decide
-    (``RECORDS_FULL``), so that the session runs both reviews of the head."""
-    return FULL if records and scope.head_class in REDUCED else scope.head_class
+    """The class the session acts on: the head's own. While the review records decide, ``merge`` only where the head's
+    line holds nothing but merges of the base, at least one, and git showed what each of them resolved (ADR-3099);
+    every other reduced class is ``full`` then: a commit of its own, also of Markdown, or a resolution that cannot be
+    read counts as changed."""
+    if not records or scope.head_class not in REDUCED:
+        return scope.head_class
+    merges, shown = {merge["merge"] for merge in scope.merges}, scope.resolutions or {}
+    resolved = scope.head_class == MERGE and not scope.texts and bool(merges) and merges == shown.keys()
+    return MERGE if resolved else FULL
 
 
 def start_text(
-    scope: Scope, *, compliance: str, number: int | None, classes: bool = False, records: bool = False
+    scope: Scope, *, compliance: str, number: int | None, classes: bool = False, records: bool = False, run: int = 1
 ) -> str:
     """The reviewer's start text of a reduced review (one pass); for ``full`` and ``same`` the full review's. With
     ``classes`` a reduced review's text ends with the finding classes (``CLASSES_REDUCED``), its scope unchanged. With
-    ``records`` (the hub's switch ``records_decide``) every head gets the full review's text, which then names its own
-    records and asks for the record of ``review.verdict`` (``RECORDS_FULL``, ``RESULT_RECORD``)."""
+    ``records`` (the hub's switch ``records_decide``) the text asks for the record of review run ``run``
+    (``RESULT_RECORD``), and a reduced review reads the conflict resolutions only (``_resolved``)."""
     pull = f"pull request #{number}" if number is not None else "this pull request"
     lines = [compliance, QUALITY_PROMPT]
-    if records or scope.head_class not in REDUCED:
+    if reviewed_class(scope, records=records) not in REDUCED:
         lines.append(f"Review the complete diff of {pull}.")
         if records:
-            lines += [RECORDS_FULL, RESULT_RECORD]
+            lines += [RECORDS_FULL, RESULT_RECORD.format(run=run)]
         return "\n".join(lines) + "\n"
-    text = _reduced(scope, lines, pull) + RESULT_COMMENT + "\n"
-    return text + "\n".join(CLASSES_REDUCED) + "\n" if classes else text
+    if records:
+        text = _resolved(scope, lines, pull, run) + RESULT_RECORD.format(run=run) + "\n"
+        named = "\n".join(CLASSES_REDUCED).replace("never hold the comment", "never hold the review")
+    else:
+        text = _reduced(scope, lines, pull) + RESULT_COMMENT + "\n"
+        named = "\n".join(CLASSES_REDUCED)
+    return text + named + "\n" if classes else text
+
+
+_JOB_ONLY = (
+    " Where the answer of github.get_pull_request has review2_model, also as null, only the platform job shows it: a"
+    " Review 2 of another model may not count, and no verdict names its model."
+)
+"""The proof of an earlier Review 2 where the approval policy names its model (ADR-1882): the hub's job alone, which
+names only a record that counts (``agent_hub.coordinator.store.reviewed_of``)."""
+
+
+def _resolved(scope: Scope, lines: list[str], pull: str, run: int) -> str:
+    """The start text of a reduced review while the review records decide (ADR-3099): what the merges of the base
+    resolved themselves and the code that touches, the conditions the reviewer checks first, and when it reads the
+    complete diff instead."""
+    lines += [
+        f"This is the reduced Review {run} of head {scope.head} of {pull} (docs/a38.md, Review records; ADR-3099).",
+        f"The last head with a clean Review {run} record is {scope.reviewed}; since then the branch only took in the"
+        " base branch, by the merges below.",
+        "First check that this holds, with github.get_pull_request and github.list_reviews: the base of the pull"
+        " request is no release base (staging, main or master), each merge below took in that base and nothing else,"
+        " and no person's newest review requests changes.",
+        "Check that the base is still the one the earlier review read its diff against: the platform job of this review"
+        f" names that head with the base commit {scope.reviewed_base}, which the hub does only for an unchanged base"
+        f" that was not rewritten, or the instruction or the summary of that review names {scope.reviewed_base} as its"
+        " base commit or the commit its diff started at. The command found that commit in today's base; a commit"
+        " computed from today's base proves nothing. A pull request moved to another base, or a base rewritten since,"
+        " holds code that review never read.",
+        f"Then check the earlier reviews of both runs. The list of verdicts is not truncated, {scope.reviewed} has a"
+        " passed verdict, and every rejected verdict on an earlier head is older than every passed verdict on"
+        f" {scope.reviewed}. The list names no run, so the clean record of Review {run} is shown by one of two facts:"
+        " the platform job of this review (get_task_messages of your task) names that head as the last head with a"
+        f" clean Review {run} record; or passed verdicts of two sessions name it, neither a visual review, and"
+        " get_operation with each verdict_id answers review_record accepted: a head takes one record of each run, so"
+        " these are its Review 1 and its Review 2."
+        + (_JOB_ONLY if run == 2 else ""),
+        f"Where one of these does not hold or cannot be read, review the complete diff of {pull}.",
+    ]
+    lines += [f"Merge {m['merge']}: branch {m['branch']} with base {m['base']}." for m in scope.merges]
+    lines += [
+        "Read the resolution of each merge, git show --remerge-diff <merge> (the merge against git's automatic merge of"
+        " its parents; the diff below holds them all, and none is there when no merge resolved anything itself), and"
+        " the code each resolution touches: its callers, its tests and the rules the resolved lines stand under.",
+        "Does the resolution keep what the pull request does and what the base does? Every merge blocker you find there"
+        " holds the merge as in any review, whether the pull request, the base or the resolution brought it in.",
+        "What the earlier review read and the merges did not touch, and what the base brought in its own pull requests,"
+        " is not reviewed again; read git diff <branch> <merge> -- <file> of a file below where the resolution depends"
+        " on it.",
+    ]
+    lines += [f"Base change in {b['path']} (merge {b['merge']}): +{b['added']} -{b['removed']}." for b in scope.brought]
+    lines.append(
+        "Where a resolution cannot be judged on its own - it rewrites the change, reaches into code the diff does not"
+        f" show, or is a binary file -, review the complete diff of {pull} and say so in the summary of the verdict."
+    )
+    lines.append(
+        "One complete pass of both lanes; confirm automerge_class only when the pull request's text declares an"
+        " auto-merge class and it still holds for this head."
+    )
+    return "\n".join(lines) + "\n"
 
 
 def _reduced(scope: Scope, lines: list[str], pull: str) -> str:
@@ -497,12 +604,24 @@ def _cmd_scope(args: argparse.Namespace) -> int:
     from .a38_review import COMPLIANCE_PROMPT  # noqa: PLC0415 - the guard's sentence, one source
 
     repo = Path(args.repo)
-    scope = scope_of(repo, reviewed=args.reviewed, head=args.head, base=args.base_sha)
+    scope = scope_of(
+        repo,
+        reviewed=args.reviewed,
+        head=args.head,
+        base=args.base_sha,
+        records=args.records,
+        reviewed_base=args.reviewed_base,
+    )
     if args.prompt:
         text = start_text(
-            scope, compliance=COMPLIANCE_PROMPT, number=args.pr, classes=args.classes, records=args.records
+            scope,
+            compliance=COMPLIANCE_PROMPT,
+            number=args.pr,
+            classes=args.classes,
+            records=args.records,
+            run=args.run,
         )
-        diff = "" if args.records else diff_of(repo, scope)
+        diff = diff_of(repo, scope) if reviewed_class(scope, records=args.records) in REDUCED else ""
         Path(args.prompt).write_text(text + ("\n```diff\n" + diff + "```\n" if diff else ""), encoding="utf-8")
     json.dump(
         {
@@ -527,9 +646,21 @@ def add_scope_parser(sub: Any) -> None:
         help="Classify a head against its last reviewed head and write the reduced review's start text",
     )
     scope_p.add_argument("--repo", required=True, help="Path to a clone that holds both heads and the base")
-    scope_p.add_argument("--reviewed", required=True, help="The last reviewed head (of the newest clear Review 2)")
+    scope_p.add_argument(
+        "--reviewed",
+        required=True,
+        help="The last reviewed head (of the newest clear Review 2; with --records of the run's newest record, when it"
+        " is clean)",
+    )
     scope_p.add_argument("--head", required=True, help="The current head")
     scope_p.add_argument("--base-sha", required=True, dest="base_sha", help="The pull request's base commit")
+    scope_p.add_argument(
+        "--reviewed-base",
+        dest="reviewed_base",
+        help="With --records: the full SHA of the base commit the clean review of --reviewed read its diff against, as"
+        " the hub's job or that review names it, never one computed now; without it, or when --base-sha does not"
+        " contain it, the class is full",
+    )
     scope_p.add_argument("--pr", type=int, help="The pull request number named in the start text")
     scope_p.add_argument("--prompt", help="Write the reviewer's start text with its diff to this file")
     scope_p.add_argument(
@@ -540,7 +671,15 @@ def add_scope_parser(sub: Any) -> None:
     scope_p.add_argument(
         "--records",
         action="store_true",
-        help="The review records decide (switch records_decide): a later merge or markdown head gets class full and the"
-        " full review with review.verdict; same stays same",
+        help="The review records decide (switch records_decide): only a head whose line holds nothing but merges of the"
+        " base keeps the class merge, for a review of their conflict resolutions; every other later head gets class"
+        " full; the result is the record of --run",
+    )
+    scope_p.add_argument(
+        "--run",
+        type=int,
+        choices=(1, 2),
+        default=1,
+        help="With --records, the review run (1 or 2) the start text is for",
     )
     scope_p.set_defaults(func=_cmd_scope)
