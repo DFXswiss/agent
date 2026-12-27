@@ -28,6 +28,7 @@ from tests.platform.hub.attachments.test_attachments import seal as seal_attachm
 from tests.platform.hub.conftest import FIXED_NOW
 from tests.platform.hub.contexts.support import Checkpoints, Limits, Sealed
 from tests.platform.hub.core.test_read_log_wait import audit_lock_held, waiting_rows
+from tests.platform.hub.lock_waits import until_waiting
 from tests.platform.hub.orgs.support import new_id
 
 CHECKPOINT, ATTACHMENT = pieces.CHECKPOINT, pieces.ATTACHMENT
@@ -362,27 +363,171 @@ def test_no_piece_waits_for_the_audit_lock(checkpoints: Checkpoints, route: str)
         assert verify_chain(connection).ok
 
 
+def upload_of(checkpoints: Checkpoints, object_id: UUID) -> pieces.Upload:
+    """An upload of the scene's writer under `object_id`, of which no object exists."""
+    scene = checkpoints.scene
+    return pieces.Upload(
+        route=ATTACHMENT,
+        object_id=object_id,
+        actor_kind="user",
+        actor_id=UUID(scene.writer.id),
+        org_id=UUID(scene.org),
+        wg_id=UUID(scene.wg),
+    )
+
+
 @pytest.fixture
 def record(checkpoints: Checkpoints) -> Callable[..., UUID]:
     """Record accepted positions of an object without the object itself (`pieces.record`), each in its transaction."""
 
     def run(*indexes: int, object_id: UUID | None = None) -> UUID:
-        scene = checkpoints.scene
         found = object_id or UUID(new_id())
-        upload = pieces.Upload(
-            route=ATTACHMENT,
-            object_id=found,
-            actor_kind="user",
-            actor_id=UUID(scene.writer.id),
-            org_id=UUID(scene.org),
-            wg_id=UUID(scene.wg),
-        )
         for index in indexes:
             with transaction(checkpoints.outbox.hub.pool) as connection:
-                pieces.record(connection, upload, index, FIXED_NOW)
+                pieces.record(connection, upload_of(checkpoints, found), index, FIXED_NOW)
         return found
 
     return run
+
+
+def windows(checkpoints: Checkpoints) -> list[tuple[Any, ...]]:
+    """`(positions, requests, written)` of every committed window."""
+    return checkpoints.outbox.desk.rows(
+        "SELECT positions, requests, written_at IS NOT NULL FROM hub.audit_piece_window ORDER BY id"
+    )
+
+
+@pytest.mark.parametrize("committed", [True, False])
+@pytest.mark.parametrize("route", [CHECKPOINT, ATTACHMENT])
+def test_two_pieces_at_once_are_one_row(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, route: str, committed: bool
+) -> None:
+    """The first two pieces of an object, both transactions open: the first one has recorded its position and is held
+    before its commit, the second one waits in the database. Both are in one window, and its row is written once."""
+    task, session = checkpoints.outbox.session()
+    scene, hub = checkpoints.scene, checkpoints.outbox.hub
+    sealed, file = checkpoints.seal(task, session), seal_attachment(bytes(2 * 1024 * 1024))
+    target, last = (sealed.object_id, 1) if route == CHECKPOINT else (file.object_id, len(file.chunks) - 1)
+    recorded, go, record_piece = threading.Event(), threading.Event(), pieces.record
+
+    def held(connection: Any, upload: pieces.Upload, index: int, *args: Any, **more: Any) -> None:
+        record_piece(connection, upload, index, *args, **more)
+        if index == 0:
+            recorded.set()
+            assert go.wait(10)
+
+    def send(index: int) -> int:
+        if route == CHECKPOINT:
+            return checkpoints.put(sealed.object_id, index, session, sealed.chunks[index]).status_code
+        return put_attachment(scene.writer.browser, scene.wg, file, index).status_code
+
+    monkeypatch.setattr(pieces, "record", held)
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        first = workers.submit(send, 0)
+        try:
+            assert recorded.wait(10)
+            second = workers.submit(send, 1)
+            until_waiting(hub.pool, what="the second piece")
+            assert windows(checkpoints) == []  # neither transaction is committed
+        finally:
+            go.set()
+        assert (first.result(timeout=10), second.result(timeout=10)) == (200, 200)
+    assert windows(checkpoints) == [("{[0,2)}", 2, False)]
+    assert [send(index) for index in range(2, last + 1)] == [200] * (last - 1)
+    if committed and route == CHECKPOINT:
+        assert checkpoints.commit(sealed).status_code == 200
+    elif committed:
+        assert commit_attachment(scene.writer.browser, scene.wg, file).status_code == 200
+    hub.clock.advance(READ_WINDOW_SECONDS)
+    sweep(checkpoints)
+    sweep(checkpoints)
+    assert written(checkpoints) == [(target, accepted(f"0-{last}", last + 1))]
+
+
+@pytest.mark.parametrize("earlier", [(), (7,)], ids=["opens the window", "joins a window"])
+@pytest.mark.parametrize("index", [1, 0], ids=["another position", "the same position"])
+def test_two_transactions_on_the_row_of_one_window(
+    checkpoints: Checkpoints, record: Callable[..., UUID], index: int, earlier: tuple[int, ...]
+) -> None:
+    """Without the object, whose row two requests wait for before they reach their window: the second transaction waits
+    for the first one at the window itself, whether that one opened the window or joined it, and loses no count."""
+    pool = checkpoints.outbox.hub.pool
+    target = record(*earlier)
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        with transaction(pool) as connection:
+            pieces.record(connection, upload_of(checkpoints, target), 0, FIXED_NOW)
+            second = worker.submit(record, index, object_id=target)
+            until_waiting(pool, what="the second transaction")
+        assert second.result(timeout=10) == target
+    assert len(windows(checkpoints)) == 1
+    checkpoints.outbox.hub.flush_read_log()
+    checkpoints.outbox.hub.flush_read_log()
+    positions = ",".join([f"0-{index}" if index else "0", *map(str, earlier)])
+    again = {} if index else {"repeated": "0x1"}
+    count = 1 + index + len(earlier)
+    assert written(checkpoints) == [(str(target), accepted(positions, count, 2 + len(earlier), **again))]
+
+
+NOTHING_WAITS = {"waiting": 0, "more": False, "oldest_at": None}
+
+
+def reads_waiting(checkpoints: Checkpoints) -> dict[str, Any]:
+    """What the audit verification tells an admin of the organization about records that are not in the chain yet."""
+    response = checkpoints.scene.admin.browser.get(f"/v1/orgs/{checkpoints.scene.org}/audit/verify")
+    assert response.status_code == 200, response.text
+    return dict(response.json()["reads_waiting"])
+
+
+def test_the_verification_names_the_windows_a_failing_sweep_left_unwritten(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A window is over at 300 s, not before. While its row is not written, the verification counts it with the time
+    its row will have, and no longer once a sweep wrote it."""
+    task, session = checkpoints.outbox.session()
+    clock = checkpoints.outbox.hub.clock
+    one, two = checkpoints.seal(task, session), checkpoints.seal(task, session)
+
+    def broken(*_args: object, **_more: object) -> None:
+        raise RuntimeError("the row cannot be stored")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(pieces, "try_append_audits", broken)
+        put(checkpoints, one, session, 0, 1)
+        clock.advance(10)
+        put(checkpoints, two, session, 0)
+        clock.advance(READ_WINDOW_SECONDS - 11)
+        sweep(checkpoints)
+        assert reads_waiting(checkpoints) == NOTHING_WAITS  # both windows are open
+        clock.advance(1)
+        sweep(checkpoints)
+        assert "writing the rows of accepted pieces failed" in caplog.text
+        assert written(checkpoints) == []
+        oldest = {"more": False, "oldest_at": format_time(FIXED_NOW)}
+        assert reads_waiting(checkpoints) == {"waiting": 1, **oldest}
+        clock.advance(10)
+        assert reads_waiting(checkpoints) == {"waiting": 2, **oldest}
+    sweep(checkpoints)
+    assert [target for target, _detail in written(checkpoints)] == [one.object_id, two.object_id]
+    assert reads_waiting(checkpoints) == NOTHING_WAITS
+
+
+def test_the_verification_counts_a_window_and_its_stored_row_once(checkpoints: Checkpoints) -> None:
+    """While the audit lock is held a sweep moves the record from the window to `hub.audit_read_wait`: it waits as one
+    before and after."""
+    task, session = checkpoints.outbox.session()
+    hub = checkpoints.outbox.hub
+    put(checkpoints, checkpoints.seal(task, session), session, 0)
+    assert reads_waiting(checkpoints) == NOTHING_WAITS  # and opens this read's own window before the lock is held
+    waits = {"waiting": 1, "more": False, "oldest_at": format_time(FIXED_NOW)}
+    with ThreadPoolExecutor(max_workers=1) as worker, audit_lock_held(hub.pool):
+        hub.clock.advance(READ_WINDOW_SECONDS)
+        assert worker.submit(reads_waiting, checkpoints).result(timeout=10) == waits
+        worker.submit(sweep, checkpoints).result(timeout=10)
+        assert [action for _id, action, _seq in waiting_rows(hub.pool)] == ["request.write"]
+        assert worker.submit(reads_waiting, checkpoints).result(timeout=10) == waits
+    sweep(checkpoints)
+    assert len(written(checkpoints)) == 1
+    assert reads_waiting(checkpoints) == NOTHING_WAITS
 
 
 def test_a_window_with_many_gaps_or_repeats_ends_early(
