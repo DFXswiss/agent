@@ -34,6 +34,16 @@ def test_session_show_names_the_binding(tool: Tool, hub: HubFake, account: User)
     assert tool.run("session", "show", "--session", session)[1]["binding"]["text"] == (
         "the family's default model on Claude subscriptions and API keys, for the whole session"
     )
+    for family, access in (
+        ("openai", "ChatGPT subscriptions and OpenAI API keys"),
+        ("google", "Google subscriptions and API keys"),
+    ):
+        row["binding"] = {"family": family, "model_id": "model-2"}
+        assert tool.run("session", "show", "--session", session)[1]["binding"] == {
+            "family": family,
+            "model_id": "model-2",
+            "text": f"model-2 on {access}, for the whole session",
+        }
     del row["binding"]  # an older hub, or a session not bound yet
     assert tool.run("session", "show", "--session", session)[1]["binding"] is None
 
