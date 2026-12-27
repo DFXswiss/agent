@@ -29,6 +29,7 @@ from typing import Any
 import httpx
 
 from agent_runner.dfxdebug import hardware_key
+from agent_runner.httpshare import AsyncClient
 
 QUERY = {
     "table": "asset",
@@ -110,7 +111,7 @@ async def run(args: argparse.Namespace, signature: str, transport: Any = None) -
     if not args.sock:
         raise hardware_key.HardwareKeyError("No ssh-agent socket: set SSH_AUTH_SOCK or --sock.")
     api_url = args.api_url.rstrip("/")
-    async with httpx.AsyncClient(timeout=30.0, follow_redirects=False, transport=transport) as client:
+    async with AsyncClient(timeout=30.0, follow_redirects=False, transport=transport) as client:
         if args.command == "check":
             return await check(client, api_url, args.address, signature, args.sock)
         return await enroll(client, api_url, args.address, signature, args.sock, public_key=args.public_key)
