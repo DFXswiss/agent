@@ -2100,11 +2100,15 @@ def test_the_figures_in_the_textfile(tmp_path: Path, figures: timing.Timings, wr
 
 def test_no_value_path_id_or_secret_reaches_a_line_or_a_figure(
     timed: HubHarness,
-    figures: timing.Timings,
     lines: pytest.LogCaptureFixture,
     hub_pool: ConnectionPool[Any],
     slow_statements: statement_budget.SlowStatements,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """What the requests and the statement below write, lines and figures alike. The figures begin after the hub's start,
+    as the captured lines do: a job of the start names the table `hub.token_usage` in its statements (ADR-2880)."""
+    figures = timing.Timings()
+    monkeypatch.setattr(timing, "TIMINGS", figures)
     timed.anon.get(f"/v1/test/timing/item/{PATH_ID}", headers={"Authorization": f"Bearer {SECRET}"})
     timed.anon.post(f"/v1/nothing/{PATH_ID}?token={SECRET}", content=SECRET.encode())
     with timing.attributed("test.privacy"), hub_pool.connection() as connection:

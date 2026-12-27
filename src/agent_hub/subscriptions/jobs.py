@@ -38,6 +38,7 @@ from uuid import UUID
 
 from agent_hub.db.pool import transaction
 from agent_hub.jobs import Job
+from agent_hub.jobs.runner import OFFSET_MAX_SECONDS
 from agent_hub.subscriptions import orgowned, steps, usagedays, usagehours, verdict
 from agent_hub.subscriptions.history import SAMPLE_SECONDS, prune
 
@@ -250,9 +251,22 @@ JOBS = (
     Job("subscriptions.prune_steps", float(SAMPLE_SECONDS), StepSweep(), initial_delay_seconds=90.0),
     Job("subscriptions.fill_steps", FILL_SECONDS, fill_steps, initial_delay_seconds=0.0),
     Job("subscriptions.fill_gaps", GAP_SECONDS, fill_gaps, initial_delay_seconds=GAP_SECONDS),
-    Job("subscriptions.fill_usage_hours", FILL_SECONDS, fill_usage_hours, at_start=True),
-    Job("subscriptions.sum_usage_days", DAY_SECONDS, DaySums(), at_start=True),
+    # the pass at start of these two has just run, so the first one beside the requests comes after the start window
+    Job(
+        "subscriptions.fill_usage_hours",
+        FILL_SECONDS,
+        fill_usage_hours,
+        initial_delay_seconds=FILL_SECONDS,
+        at_start=True,
+    ),
+    Job(
+        "subscriptions.sum_usage_days",
+        DAY_SECONDS,
+        DaySums(),
+        initial_delay_seconds=OFFSET_MAX_SECONDS,
+        at_start=True,
+    ),
     Job("subscriptions.warm_signatures", WARM_SECONDS, warm_signatures, initial_delay_seconds=0.0, at_start=True),
     Job("subscriptions.prune_rotations", float(SAMPLE_SECONDS), prune_rotations, initial_delay_seconds=150.0),
-    Job("subscriptions.check_newest", FILL_SECONDS, NewestCheck(), initial_delay_seconds=0.0),
+    Job("subscriptions.check_newest", FILL_SECONDS, NewestCheck(), initial_delay_seconds=OFFSET_MAX_SECONDS),
 )
