@@ -628,6 +628,10 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Screen: screens/home (the three numbers of the open tasks at the top of the start page over every organization: in progress, waiting for a question, no agent; contracts/changes/HOME-COUNTS.md; the tiles and their sum `open_total` over every organization as the hub sums them, contracts/changes/HOME-TOTALS.md)
   - Command: `status --overview --org`
   - State: done
+- Action: open-steps
+  - Screen: screens/home (the steps that wait for the person across every organization, most urgent and longest waiting first, `?show=steps` the whole list; ADR-2911)
+  - Command: `status --steps`
+  - State: done
 - Action: home-overview-list
   - Screen: screens/home (a number of the overview: exactly its tasks, `?show=working|waiting|no_agent`; the states `working`, `waiting`, `no-agent` of the tool)
   - Command: `task list --org --state`
@@ -780,6 +784,10 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Screen: screens/workgroups ("Rename organization" for admins: a new `org.profile`; the default workgroup follows while it still has the old org name or "Default"; an admin's opening renames a default workgroup still called "Default" once, and a private org still called "Private" – or after a new own name – "Privat <own name>")
   - Command: `org rename --org --name`, `org show --org`
   - State: done
+- Action: org-unique-name
+  - Screen: screens/workgroups (the unique name the organization's links carry instead of its ID, `/o/<name>`: a member reads it, an admin sets or removes it; it is part of addresses and readable by the platform, unlike the encrypted display name; ADR-2813)
+  - Command: `org unique-name --org`, `org unique-name --org --set|--clear`
+  - State: done
 - Action: workgroups-grant
   - Screen: screens/workgroups
   - Command: `wg grant`
@@ -873,7 +881,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Command: `task overview --org --state --mine --search` (the three modes are web presentations of the same rows; the option "mine" is the web's "My tasks", in both the hub's filter of the task list and its counters)
   - State: done
 - Action: tasks-dashboard
-  - Screen: screens/tasks (the task dashboard over every organization and workgroup: one List | Table | Board switch, counters of the hub's nine situations (`by_situation`), and board columns for the hub attention `overview` values waiting, working and no agent plus "closed"; per status and urgency;
+  - Screen: screens/tasks (the task dashboard over every organization and workgroup: one List | Table | Board switch, counters of the hub's ten situations (`by_situation`), and board columns for the hub attention `overview` values waiting, working and no agent plus "closed"; per status and urgency;
     filters by organization, workgroup, state, overview, status, urgency, person, topic, GitHub organisation, repository, "My tasks" (the filter "Whose tasks: My tasks" of the filter bar of the full list, `?mine=1`: the tasks the reader created or is assigned to, listed and counted by the hub with `mine=1`; its counters per status are the status counters inside "More filters") and title; order;
     ADR-108, ADR-796)
   - Command: `task overview [--org|--wg] --state --mine --search --overview --status --urgency --assignee --topic --github-org --repo --order`, `task list --org|--wg` with the same filters
@@ -962,6 +970,10 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
 - Action: platform-browser
   - Screen: screens/session (tab Browser: action record as text, live picture, bandwidth), screens/task (chat card of the browser session; ADR-085, KOR-44; no pictures in the record since the amendment of 2026-12-12)
   - Command: `browser list --session|--task`, `browser show --session --browser`, `browser frames --session --browser --output --kbps --seconds` (live)
+  - State: done
+- Action: screen-take-over
+  - Screen: screens/session (tab Browser), screens/task (chat card of an open platform browser): "Take over the screen", for the task owner only (ADR-106 section 3a)
+  - Command: `vnc --session|--task` (a tool with an identity of its own opens the page with this button in the user's web browser: only a person takes a screen over, never an agent, E-39)
   - State: done
 - Action: task-waiting
   - Screen: screens/task (held operations: the waiting card that asks the task owner to connect GitHub, ADR-066 as amended by ADR-636, or to take the one step that gives the connection access to the repository, ADR-077)
@@ -1603,7 +1615,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
 - Route: `POST /v1/invites/lookup`
   - Actions: register, org-join
 - Route: `GET /v1/me`
-  - Actions: me-view, passkey-list, notifications-list, credential-rotate
+  - Actions: me-view, passkey-list, notifications-list, credential-rotate, org-unique-name
 - Route: `GET /v1/me/agents`
   - Actions: agents-list
 - Route: `GET /v1/me/orchestrator`
@@ -1744,6 +1756,8 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Actions: release-overview-show
 - Route: `POST /v1/workgroups/{wg}/release-approvals`
   - Actions: release-approve
+- Route: `POST /v1/vnc/{request}/passes`
+  - Actions: screen-take-over
 - Route: `DELETE /v1/me/registration`
   - Actions: register
 - Route: `PUT /v1/me/settings`
@@ -1852,6 +1866,8 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Actions: milestone-items
 - Route: `GET /v1/me/attention/summary`
   - Actions: home-overview
+- Route: `GET /v1/me/open-steps`
+  - Actions: open-steps
 - Route: `GET /v1/me/tasks/counts`
   - Actions: tasks-dashboard
 - Route: `GET /v1/orgs/{org}/people/agents`
@@ -2036,6 +2052,8 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Actions: org-task-handling
 - Route: `PUT /v1/orgs/{org}/task-handling`
   - Actions: org-task-handling
+- Route: `PUT /v1/orgs/{org}/unique-name`
+  - Actions: org-unique-name
 - Route: `GET /v1/orgs/{org}`
   - Actions: key-rotation
 - Route: `GET /v1/orgs/{org}/catch-up`
@@ -2409,6 +2427,12 @@ persons.
   - Kind: outside
 - Step: next:human_only
   - Way without a person: `subscriptions check --relay` (gives the automation up: link and code); the check for humans of the provider's sign-in page is answered by a person by design and never by a model (ADR-100 §4)
+  - Kind: outside
+- Step: action:screen-take-over
+  - Way without a person: `browser show`, `browser frames` (an agent watches the screen; taking it over is for the person by design, never a model, ADR-106 §1: `vnc --session` opens the page with the button for the person)
+  - Kind: outside
+- Step: next:screen_not_opened
+  - Way without a person: `browser show`, `browser frames` (an agent watches the screen; only the person's own click on the page makes a link that opens it, ADR-106 §3a)
   - Kind: outside
 - Step: next:deploy_refused
   - Way without a person: `deploy pending` and `deploy sign` read and check every request without a person; the signature itself is made by a key the target's receiving device lists, which lies outside the platform by design, and a session or script never signs (ADR-849 sections 1 and 6)

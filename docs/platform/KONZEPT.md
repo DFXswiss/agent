@@ -960,6 +960,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   zu drei) Abos, die eine Anmeldung oder Prüfung brauchen; die Liste der Abos ist hinter einer Zeile „Abos anzeigen
   (n)“ zugeklappt, die volle Liste `/subscriptions/all` bleibt ([ADR-796](adr/796-calm-pages.md) §8, Ausnahmen von C6 und C2 für diese Seite: die beiden Diagramme stehen untereinander in voller Breite, die Seite darf höher sein).
   **Ausnahme von [E-61](#e-61)** (2026-12-14): Solange der Schalter `start_net_free` an ist, stehen die Kennzahl „Netto frei (DFX Workspace)“ und das Diagramm „Netto frei im Verlauf“ auch auf der Startseite; alles andere der Abos bleibt auf „Meine Abos“ ([ADR-1189](adr/1189-start-page-net-free.md)).
+  The chart "Token use per hour" stands there as well, directly below (ADR-1189 §11).
 
 <a id="e-31"></a>
 
@@ -2010,6 +2011,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Ein Browser kann kein Programm starten; deshalb registriert `agent-platform window install` einmal
   einen kleinen Handler für Links `dfx-agent://open?task=<id>&session=<id>`, der nur genau diese Form annimmt und
   nichts anderes ausführt als `window open <task> --session <session>` in einem neuen Terminal-Fenster.
+  Seit dem 2026-12-26 nimmt derselbe Handler eine zweite Form an, den Link `dfx-agent://screen?…` des Buttons
+  „Bildschirm übernehmen“, und öffnet damit genau diesen einen Bildschirm in der Bildschirmfreigabe von macOS
+  ([ADR-106](adr/106-vnc-when-a-human-is-needed.md) Abschnitt 3a).
   Ist der Handler
   nicht installiert, sagt die Seite in Worten, wie man ihn installiert. macOS fragt beim ersten Klick einmal, ob „DFX
   Agent Link“ das Terminal steuern darf (der Browser fragt einmal, ob er den Link öffnen darf); wird das verweigert,
@@ -2446,6 +2450,10 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
     Alles andere der Abos bleibt an seinem einen Ort, der Seite „Meine Abos“; dorthin führt ihr Navigationseintrag.
     Auch „Wann wieder frei – ohne weiteren Verbrauch“ bleibt dort (Auftraggeber, 2026-12-15).
   - **Umsetzung:** [ADR-1189](adr/1189-start-page-net-free.md); die Prüfung `web/tests/ui/one-place.test.tsx` nennt die beiden Module mit diesem Entscheid als Grund.
+- **Exception of 2026-12-26 – token use per hour on the start page:**
+  - **Scope:** The charts "Net free over time" and "Token use per hour" stand on "My subscriptions" and on the start page `/o/:org`, at every width one below the other, each over the full width, with one range switch and one time axis.
+    On the start page both stand in the card "Model availability", whatever the switch `start_net_free`, from the same answers of the hub and the same component; nothing is computed a second time.
+  - **Implementation:** [ADR-1189](adr/1189-start-page-net-free.md) §11; the check `web/tests/ui/one-place.test.tsx` names the two modules with this exception as the reason.
 - **Ausnahme (2026-12-15) – Gerätekapazität auf der Startseite:**
   - **Wortlaut** (Entscheid des Auftraggebers vom 2026-12-15): Das Diagramm „Netto frei im Verlauf“ der Gerätekapazität soll zusätzlich auf die Startseite, direkt unter das Diagramm „Netto frei“ der Abos: „das sind die 2 wichtigsten Kernmarken“.
     Darunter zwei Stunden-Diagramme der genutzten Gerätekapazität, nach Person und nach Art, die ebenso auf der Monitoring-Seite stehen (gleiche Komponente).
@@ -4512,6 +4520,15 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Bezug:** Anlass: Der Task #2560 stand ab dem 2026-12-22 17:35 UTC still, auf einer Entwurfsfrage zum Pull Request #2029, die [E-76](#e-76) schon beantwortete.
   Überträgt den Grundsatz von [ADR-989](adr/989-orchestrator-decides-obvious-choices-itself.md) (der gehostete Orchestrator entscheidet offensichtliche Wahlen selbst) auf jede Session; hält [E-72](#e-72) (die Session handelt als Agent ihres Tasks).
 - **Umsetzung:** offen – [ADR-2194](adr/2194-sessions-work-their-task-through-to-the-end.md), Pull Request #2194: die Regeltexte; die Prüfung des Grundes einer Frage und das Weiterführen eines frühen Stillstands hinter dem Schalter `work_through` (`src/agent_hub/features.json`); das Ein- oder Ausschalten in einer Umgebung ist ein einzeiliger Pull Request für sich (CONTRIBUTING.md).
+- **Amendment of 2026-12-26:** Point 5 names no reason to ask any more: asking is forbidden for every session.
+  **Wortlaut:** „ja, rückfragen ganz verbieten, auch für den koordinator“ (Anweisung des Auftraggebers vom 2026-12-26.)
+  So neither the coordinator nor the session it gives its jobs asks: the work goes on by itself, and a running check or run of the pull request is no missing head.
+  A session with a recommendation carries it out and records the decision with its reason.
+  What only a person can do is an open step of that person (`person.request`), with what to do, why only a person can do it, and the link or command.
+  The list of point 5 names the reasons of such a step, with `security` for a security message; spending money and an irreversible or destructive act are `reserved_approval`.
+  A step with `reserved_approval` names the sentence of the rule that reserves it for a person; without such a sentence the session does it itself.
+  Each person sees their open steps of every organization in one list until each is closed.
+  A session started only to talk answers in the chat ([ADR-2911](adr/2911-sessions-ask-nothing-open-steps-for-a-person.md)).
 
 <a id="e-99"></a>
 

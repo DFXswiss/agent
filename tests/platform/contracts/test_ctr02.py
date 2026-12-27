@@ -323,7 +323,10 @@ SPEC_TOOLS = {
     # ADR-2944: a text of the rules, or the names that exist (its objects are in SPEC_NESTED)
     "get_reference": ("operation topic", "found name text allowed parameters entries"),
     # ADR-433 section 4 (contracts/changes/ADR-433-on-demand.md): the list, or a page of a file
-    "read_skill": ("skill path offset", "skills next_offset skill path text files"),
+    "read_skill": (
+        "skill path offset files_offset",
+        "skills next_offset skill path text files next_files_offset encoding",
+    ),
     # HOT-52: a pending answer names its GitHub wait (`waiting`)
     # contracts/changes/PARAMS-JSON.md: params also as the text of one JSON object
     "request_operation": (
@@ -758,12 +761,12 @@ def test_notice_text(contracts: Contracts, n: int, kinds: list[str], ok: bool) -
 
 def test_deny_reason_file_matches_the_schema(deny: dict[str, Any], contracts: Contracts) -> None:
     reasons = deny["pre_tool_use"]
-    assert {row["rule"] for row in reasons} == {1, 2, 3, 4, 5, 6}  # rule 1: question_passed (KOR-39)
+    assert {row["rule"] for row in reasons} == {2, 3, 4, 5, 6}  # rules 1 and 7 allow (ADR-2911: no rule 1a)
     assert "input_invalid" in {row["id"] for row in reasons}
     assert len({row["id"] for row in reasons}) == len(reasons)
     fixed = [row["text"] for row in reasons if "text" in row]
     schema = contracts.schemas["mcp/objects.json"]["$defs"]["deny_reason"]
-    assert sorted(schema["anyOf"][0]["enum"]) == sorted(fixed)  # same sentences; the file lists rule 1 first
+    assert sorted(schema["anyOf"][0]["enum"]) == sorted(fixed)  # same sentences
     template = next(row for row in reasons if "template" in row)
     assert template["template"] == SPEC_TOOL_FORBIDDEN.replace("<name>", "{name}")
     rel = "mcp/hooks/PreToolUse.response.json"
