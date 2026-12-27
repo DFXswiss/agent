@@ -12,6 +12,11 @@ images on every platform device, `PLACED` builds placed on the measured device w
 many as a device holds work VMs) and `WAITING` waiting ones, and `CERTIFICATES` stored central certificates. Every
 device of the workgroup is a platform device that announced `vm.image_build`, whose runner meets the minimum version.
 
+The hub has the pools of the served hub (`hub_pool`, `open_served_pool`), and before the first request it prepares the
+connections of the device calls with the function the served hub calls at its start
+(`agent_hub.device.rehearsal.prepare`, `agent_hub.app`), after the seed, as V1's own timing test does; what it did is
+printed with the figures.
+
 Measured at the hub (`HubTime`, the first request cold, then `TRIES` more), each run with the hub's own timing of every
 statement of the route (`agent_hub.http.timing.TIMINGS`, per statement shape: this run's executions and those over
 100 ms):
@@ -33,13 +38,16 @@ heavy test run `hub/deploy and release` (`tests/platform/heavy-suites.json`).
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from datetime import timedelta
 from typing import Any
 
 import psycopg
 import pytest
 
-from agent_hub.device import runner_version, state
+from agent_core.record.connection import parse_connection_string
+from agent_hub.db.pool import HubPool, open_served_pool
+from agent_hub.device import rehearsal, runner_version, state
 from agent_hub.http import limits
 from agent_hub.images import device_state, store
 from tests.platform.hub.conftest import HubDatabase
@@ -74,6 +82,17 @@ CURRENT = "UPDATE hub.device SET runner_version = %s WHERE id = ANY(%s::uuid[])"
 TAKE_BACK = "UPDATE hub.device SET features = array_remove(features, %s) WHERE id = %s"
 VIEW = "WITH s AS (SELECT e.executor_id"
 """How the one statement of the field begins (`agent_hub.images.store._VIEW`), in the hub's timing of its shape."""
+
+
+@pytest.fixture
+def hub_pool(migrated_db: HubDatabase) -> Iterator[HubPool]:
+    """The served hub's pools as `agent_hub.app` opens them (`open_served_pool`), not the smaller pool of the other hub
+    tests: the device calls on their own connections, all of them open and warmed (as in V1's own timing test)."""
+    pool = open_served_pool(parse_connection_string(migrated_db.writer_url))
+    try:
+        yield pool
+    finally:
+        pool.close()
 
 
 class Run:
@@ -172,7 +191,11 @@ def _seed(owner: psycopg.Connection[Any], desk: Desk, bench: Bench) -> None:
 @pytest.mark.timing
 @pytest.mark.timeout(1800)
 def test_the_device_state_with_the_images_holds_the_bound_and_adds_nothing_without_the_feature(
-    bench: Bench, migrated_db: HubDatabase, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
+    bench: Bench,
+    migrated_db: HubDatabase,
+    hub_pool: HubPool,
+    owner: psycopg.Connection[Any],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     for kind in limits.PER_MINUTE:  # the route is measured, not the rate limits of one client
         monkeypatch.setitem(limits.PER_MINUTE, kind, 10_000_000)
@@ -180,6 +203,7 @@ def test_the_device_state_with_the_images_holds_the_bound_and_adds_nothing_witho
     _seed(owner, desk, bench)
     quiet(migrated_db, *dict.fromkeys((*IMAGES_SEEDED, *TABLES, *CHECKPOINT_TABLES)))
     bench.renew()  # the executor serves images at the hub's clock
+    prepared = rehearsal.prepare(hub_pool, bench.hub.config, bench.hub.clock)  # the start of the served hub
     device = bench.central.fleet.client(desk.scene.device)
     assert device.get(ROUTE).status_code == 200  # what a first read writes once falls into no run
     assert bench.executor_client.get(ROUTE).status_code == 200
@@ -195,7 +219,7 @@ def test_the_device_state_with_the_images_holds_the_bound_and_adds_nothing_witho
     runs["neither"] = _run(device, bench.hub, monkeypatch)
     monkeypatch.setitem(state._state, "sections", without)
     runs["before"] = _run(device, bench.hub, monkeypatch)
-    lines = [line for name, run in runs.items() for line in run.lines(name)]
+    lines = [f"the start: {prepared}", *(line for name, run in runs.items() for line in run.lines(name))]
     added = {name: _added(runs[name], runs[f"{name} before"]) for name in ("build device", "executor")}
     for name, found in added.items():
         lines.extend(f"{name} adds: {count} runs: {shape[:160]}" for shape, count in found.items())
