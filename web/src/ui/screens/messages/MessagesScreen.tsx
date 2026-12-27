@@ -16,6 +16,7 @@ import { memberRows } from '../../../core/org/members';
 import { FullListPage, type SortDef } from '../../calm/FullListPage';
 import { TimeLabel } from '../../calm/TimeLabel';
 import { useI18n } from '../../i18n';
+import { PickerSelect } from '../../lists/PickerSelect';
 import type { RowProps } from '../../lists/WindowedList';
 import { personName } from '../../names/names';
 import { LoadError } from '../errors/pages';
@@ -145,23 +146,23 @@ function StartConversation({ org }: { readonly org: string }) {
       }}
       data-testid="direct.start"
     >
-      <label htmlFor={fieldId} className="flex min-w-0 flex-col gap-1">
-        <span className="text-xs text-gray-500">{t('direct.start.label')}</span>
-        <select
+      <div className="flex min-w-0 flex-col gap-1">
+        <label htmlFor={fieldId} className="text-xs text-gray-500">
+          {t('direct.start.label')}
+        </label>
+        <PickerSelect
           id={fieldId}
           className="min-h-11 w-full min-w-0 max-w-[560px] rounded-[10px] border border-gray-300 bg-white px-4 text-sm"
+          options={[
+            { value: '', label: t('direct.start.choose') },
+            ...others.map((row) => ({ value: row.id, label: memberName(t, row) })),
+          ]}
           value={chosen}
-          onChange={(event) => setChosen(event.target.value)}
-          data-testid="direct.start.member"
-        >
-          <option value="">{t('direct.start.choose')}</option>
-          {others.map((row) => (
-            <option key={row.id} value={row.id}>
-              {memberName(t, row)}
-            </option>
-          ))}
-        </select>
-      </label>
+          onChange={setChosen}
+          testId="direct.start.member"
+          overlay
+        />
+      </div>
       <button type="submit" className={PRIMARY} disabled={chosen === ''} data-testid="direct.start.open">
         {t('direct.start.open')}
       </button>

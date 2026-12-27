@@ -89,15 +89,23 @@
     },
     "sections": [
       {
+        "asking": 0,
         "category": "workspace",
         "counted": 2,
         "groups": [
           {
+            "asking": 0,
             "counted": 1,
             "headline": {
               "accounts": 1,
               "free_percent": 63.0,
               "measured_at": "2026-11-21T11:59:59.123Z"
+            },
+            "left_out": {
+              "no-figure": 0,
+              "unmeasured": 0,
+              "unreadable": 0,
+              "unverifiable": 0
             },
             "next_release": null,
             "provider": "claude",
@@ -108,17 +116,25 @@
                 "left": null
               }
             ],
+            "total": 1,
             "unreadable": 0,
             "unverifiable": 0,
             "usable": 1,
             "view_only": 0
           },
           {
+            "asking": 0,
             "counted": 1,
             "headline": {
               "accounts": 1,
               "free_percent": 48.0,
               "measured_at": "2026-11-21T11:59:00.423Z"
+            },
+            "left_out": {
+              "no-figure": 0,
+              "unmeasured": 0,
+              "unreadable": 0,
+              "unverifiable": 0
             },
             "next_release": null,
             "provider": "openai",
@@ -129,6 +145,7 @@
                 "left": null
               }
             ],
+            "total": 1,
             "unreadable": 0,
             "unverifiable": 0,
             "usable": 1,
@@ -139,6 +156,12 @@
           "accounts": 2,
           "free_percent": 55.5,
           "measured_at": "2026-11-21T11:59:00.423Z"
+        },
+        "left_out": {
+          "no-figure": 0,
+          "unmeasured": 0,
+          "unreadable": 0,
+          "unverifiable": 0
         },
         "next_release": null,
         "subscriptions": [
@@ -153,6 +176,7 @@
             "left": null
           }
         ],
+        "total": 2,
         "unreadable": 0,
         "unverifiable": 0,
         "usable": 2,
@@ -235,7 +259,8 @@
         "unreadable": false,
         "verdict": "verified"
       }
-    ]
+    ],
+    "total": 2
   },
   "general": {
     "ahead": null,
@@ -326,15 +351,23 @@
     },
     "sections": [
       {
+        "asking": 0,
         "category": "workspace",
         "counted": 2,
         "groups": [
           {
+            "asking": 0,
             "counted": 1,
             "headline": {
               "accounts": 1,
               "free_percent": 63.0,
               "measured_at": "2026-11-21T11:59:59.123Z"
+            },
+            "left_out": {
+              "no-figure": 0,
+              "unmeasured": 0,
+              "unreadable": 0,
+              "unverifiable": 0
             },
             "next_release": null,
             "provider": "claude",
@@ -345,17 +378,25 @@
                 "left": null
               }
             ],
+            "total": 1,
             "unreadable": 0,
             "unverifiable": 0,
             "usable": 1,
             "view_only": 0
           },
           {
+            "asking": 0,
             "counted": 1,
             "headline": {
               "accounts": 1,
               "free_percent": 48.0,
               "measured_at": "2026-11-21T11:59:00.423Z"
+            },
+            "left_out": {
+              "no-figure": 0,
+              "unmeasured": 0,
+              "unreadable": 0,
+              "unverifiable": 0
             },
             "next_release": null,
             "provider": "openai",
@@ -366,6 +407,7 @@
                 "left": null
               }
             ],
+            "total": 1,
             "unreadable": 0,
             "unverifiable": 0,
             "usable": 1,
@@ -376,6 +418,12 @@
           "accounts": 2,
           "free_percent": 55.5,
           "measured_at": "2026-11-21T11:59:00.423Z"
+        },
+        "left_out": {
+          "no-figure": 0,
+          "unmeasured": 0,
+          "unreadable": 0,
+          "unverifiable": 0
         },
         "next_release": null,
         "subscriptions": [
@@ -390,6 +438,7 @@
             "left": null
           }
         ],
+        "total": 2,
         "unreadable": 0,
         "unverifiable": 0,
         "usable": 2,
@@ -472,7 +521,8 @@
         "unreadable": false,
         "verdict": "verified"
       }
-    ]
+    ],
+    "total": 2
   },
   "owner_requests": {
     "count": 0,

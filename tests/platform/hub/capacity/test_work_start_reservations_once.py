@@ -138,16 +138,21 @@ def test_a_placed_run_reads_the_reservations_of_its_targets_once(scene: Moves, r
     _once(reads)
 
 
-def test_a_work_vm_placed_anywhere_reads_the_reservations_once(scene: Moves, reads: list[list[str]]) -> None:
+@pytest.mark.parametrize("extra", [{}, {"unready": "image"}], ids=["plain", "unready"])
+def test_a_work_vm_placed_anywhere_reads_the_reservations_once(
+    scene: Moves, reads: list[list[str]], extra: dict[str, str]
+) -> None:
     """A work start placed on any eligible device (`agent_hub.workplace.store.admit`, the switch `work_vm_anywhere`
     on in this suite and the feature `work.placed`) judges its targets' disk with every reservation, its own
-    workgroup's included, on the same read as its candidates and their refresh - before, three statements."""
+    workgroup's included, on the same read as its candidates and their refresh - before, three statements. A start
+    whose own device cannot take it (`unready`) reads nothing more."""
     announced(scene, scene.short, scene.room)
     scene.desk.online(scene.short, ROOMY)
     scene.desk.online(scene.room, ROOMY)
     _, session = scene.task(state="working")
     reads.clear()
-    assert scene.fleet.client(scene.short).post(PATH, json=sized(session, 1, 1)).json()["state"] == "placed"
+    body = {**sized(session, 1, 1), **extra}
+    assert scene.fleet.client(scene.short).post(PATH, json=body).json()["state"] == "placed"
     assert len(reads) == 1, reads
     _once(reads)
 

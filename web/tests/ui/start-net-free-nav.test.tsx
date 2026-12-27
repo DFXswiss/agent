@@ -11,9 +11,11 @@ import { createMemoryRouter, MemoryRouter, RouterProvider } from 'react-router-d
 import { describe, expect, it } from 'vitest';
 import { TILES } from '../../src/core/attention/tiles';
 import { createI18n } from '../../src/core/i18n';
+import { HubError } from '../../src/core/net/signedFetch';
 import { putSummary } from '../../src/core/store/slices/attention';
 import { putEvents, type EventEntry } from '../../src/core/store/slices/events';
 import { EMPTY_DIRECTORY } from '../../src/core/tasks/directory';
+import { setProfile } from '../../src/core/store/slices/me';
 import { setLog } from '../../src/core/store/slices/orgs';
 import { setActiveOrg, setPhase } from '../../src/core/store/slices/session';
 import { START_NET_FREE, startNetFreeOn } from '../../src/core/work/features';
@@ -31,9 +33,13 @@ import { OverviewScreen } from '../../src/ui/screens/tasks/OverviewScreen';
 import { TaskListScreen } from '../../src/ui/screens/tasks/TaskListScreen';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { Nav } from '../../src/ui/shell/Nav';
+import { account, asked, SUMMARY as FIGURES, variant } from '../core/subscriptions/answer';
 import { type TaskWorld, taskWorld } from '../core/tasks/world';
 import { appStandIn } from './app-stand-in';
 import { explained, infoTexts } from './explained';
+import { operatorOf } from './operator-world';
+
+const LIST = 'GET /v1/me/subscriptions';
 
 const SUMMARY = {
   needs_decision: 2,
@@ -155,6 +161,7 @@ async function world(on: boolean, options: { member?: boolean; unnamed?: boolean
       { org_id: OTHER, summary: { ...SUMMARY, closed_since: 5 } },
     ],
     subscription_requests: 2,
+    org_subscription_requests: 0,
   }));
   for (const scope of [t.org, t.wg])
     t.client.on(`GET /v1/scopes/${scope}/events`, () => ({ events: [], next_after: null, head: 0 }));
@@ -202,6 +209,37 @@ describe('the red counts of Home and Tasks', () => {
     expect(screen.getAllByTestId('shell.badge.attention')).toHaveLength(4);
     // the description of the link names it, as on Home
     expect(screen.getByTestId('shell.nav.work')).toHaveAccessibleDescription('3 waiting for your decision');
+  });
+
+  it('"Tasks" shows nothing before the first answer of the hub and reads its number again after a reconnect', async () => {
+    const t = await world(true);
+    let mine = 3;
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((done) => (release = done));
+    const route = `GET /v1/orgs/${t.org}/attention/summary`;
+    t.client.on(route, async () => {
+      await held;
+      return { ...SUMMARY, needs_decision_mine: mine };
+    });
+    setActiveOrg(t.store, t.org);
+    render(
+      wrap(
+        t,
+        <MemoryRouter>
+          <Nav entries={tasksNav} />
+        </MemoryRouter>,
+      ),
+    );
+    await waitFor(() => expect(t.client.of(route)).toHaveLength(1));
+    expect(screen.queryByTestId('shell.badge.attention')).toBeNull();
+    await act(async () => release());
+    await waitFor(() => expect(screen.getByTestId('shell.badge.attention')).toHaveAttribute('data-count', '3'));
+    // the frames sent while the channel was down are not replayed: the counters are read again
+    mine = 5;
+    act(() => t.store.update('connection', (connection) => ({ ...connection, round: connection.round + 1 })));
+    await waitFor(() => expect(screen.getByTestId('shell.badge.attention')).toHaveAttribute('data-count', '5'), {
+      timeout: 4000,
+    });
   });
 });
 
@@ -503,6 +541,22 @@ describe('the full list of the tasks without a task', () => {
   });
 });
 
+/** The hub's figures name the user's own subscriptions that ask for them (`owner_requests`). */
+const own = (t: TaskWorld, count: number) => {
+  const at = Date.parse('2026-11-21T12:00:00.000Z');
+  const keys = Array.from({ length: count }, (_, index) => `0190f000-0000-7000-8000-0000000007b${index}`);
+  t.client.on(FIGURES, () =>
+    asked(
+      at,
+      keys,
+      variant(
+        at,
+        keys.map((key) => account(key)),
+      ),
+    ),
+  );
+};
+
 describe('the numbers of a situation on its sub-page', () => {
   it('split the number into here and the other organizations without naming a tile, which the page has not', async () => {
     const t = await world(true);
@@ -520,6 +574,7 @@ describe('the numbers of a situation on its sub-page', () => {
 
   it('account for the subscriptions that "Needs a decision" counts on the start page with the link to them, in German too', async () => {
     const t = await world(true);
+    own(t, 2);
     const { situations } = await start(t);
     fireEvent.click(situations);
     await waitFor(() => expect(tileSwitch('decision')).toHaveAttribute('data-count', '6'));
@@ -529,7 +584,8 @@ describe('the numbers of a situation on its sub-page', () => {
     expect(scope).toHaveAttribute('data-count', '4');
     const link = await screen.findByTestId('home.situation.subscriptions');
     expect(link).toHaveTextContent(/^Show all 2 subscriptions that need you$/);
-    expect(link).toHaveAttribute('href', '/subscriptions');
+    // the list of exactly these ones
+    expect(link).toHaveAttribute('href', '/subscriptions/all?waiting=1');
     expect(link).toHaveAttribute('data-total', '2');
     expect(screen.getByTestId('home.situation.intro')).toContainElement(link);
     cleanup();
@@ -542,6 +598,133 @@ describe('the numbers of a situation on its sub-page', () => {
     mount(t, `/o/${t.org}/situation?show=answer`);
     await screen.findByTestId('home.situation.scope');
     expect(screen.queryByTestId('home.situation.subscriptions')).toBeNull();
+  });
+
+  it('leads an admin beside the own subscriptions to those of the organizations', async () => {
+    const t = await world(true);
+    t.store.update('config', (config) => ({
+      ...config,
+      config: { ...config.config, features: { [START_NET_FREE]: true, org_subscriptions: true } } as never,
+    }));
+    setProfile(t.store, { orgs: [{ org_id: t.org, role: 'admin', private: true, default_wg: t.wg }] });
+    own(t, 1);
+    const served = t.client.routes.get('GET /v1/me/attention/summary')!;
+    const counted = (orgs: number | undefined) =>
+      t.client.on('GET /v1/me/attention/summary', async (body, target) => ({
+        ...((await served(body, target)) as object),
+        org_subscription_requests: orgs,
+      }));
+    counted(1);
+    mount(t, `/o/${t.org}/situation?show=decision`);
+    const orgs = await screen.findByTestId('home.situation.subscriptions.orgs');
+    expect(orgs).toHaveAttribute('href', '/subscriptions/orgs');
+    expect(orgs).toHaveTextContent(/^Show the subscriptions of your organizations that need an admin$/);
+    expect(await screen.findByTestId('home.situation.subscriptions')).toHaveAttribute('data-total', '1');
+    cleanup();
+    // an older hub does not count them: the plain way there, no word that one waits
+    counted(undefined);
+    mount(t, `/o/${t.org}/situation?show=decision`);
+    // the store holds the answer of before until this page's own read has ended, which starts at most once a second
+    // (`refreshAcross`)
+    await waitFor(
+      () =>
+        expect(screen.getByTestId('home.situation.subscriptions.orgs')).toHaveTextContent(
+          /^Subscriptions of your organizations$/,
+        ),
+      { timeout: 4_000 },
+    );
+    cleanup();
+    // the hub counts none of them, whatever the tile's number is: no way there
+    counted(0);
+    mount(t, `/o/${t.org}/situation?show=decision`);
+    await screen.findByTestId('home.situation.subscriptions');
+    await waitFor(() => expect(screen.queryByTestId('home.situation.subscriptions.orgs')).toBeNull(), {
+      timeout: 4_000,
+    });
+    cleanup();
+    mount(t, `/o/${t.org}/situation?show=answer`);
+    await screen.findByTestId('home.situation.scope');
+    expect(screen.queryByTestId('home.situation.subscriptions.orgs')).toBeNull();
+  });
+
+  it('lead to the list without a number while the own ones are not known', async () => {
+    const t = await world(true);
+    // the figures cannot be read: the tile's number is not taken for the own ones
+    t.client.on(FIGURES, () => {
+      throw new HubError('unavailable', 503);
+    });
+    mount(t, `/o/${t.org}/situation?show=decision`);
+    const link = await screen.findByTestId('home.situation.subscriptions');
+    expect(link).toHaveTextContent(/^Go to the list of subscriptions$/);
+    expect(link).toHaveAttribute('href', '/subscriptions/all');
+    expect(link).not.toHaveAttribute('data-total');
+  });
+
+  /** A subscription starts to ask: the list and the figures are read again at once (`subscription.attention`). */
+  const signal = (t: TaskWorld, day: number) =>
+    act(() =>
+      t.store.update('notifications', (notifications) => ({
+        ...notifications,
+        rows: {
+          ...notifications.rows,
+          [`signal-${day}`]: {
+            notification_id: `signal-${day}`,
+            kind: 'subscription.attention',
+            created_at: `2099-01-0${day}T00:00:00.000Z`,
+          } as never,
+        },
+      })),
+    );
+  const unavailable = () => {
+    throw new HubError('unavailable', 503);
+  };
+  /** The way to the list without a number. */
+  const plain = () => {
+    const link = screen.getByTestId('home.situation.subscriptions');
+    expect(link).toHaveTextContent(/^Go to the list of subscriptions$/);
+    expect(link).toHaveAttribute('href', '/subscriptions/all');
+    expect(link).not.toHaveAttribute('data-total');
+  };
+
+  it('lead an operator to the list as well while the list the figures wait for cannot be read', async () => {
+    const t = await world(true);
+    await operatorOf(t);
+    t.client.on(LIST, unavailable);
+    mount(t, `/o/${t.org}/situation?show=decision`);
+    await screen.findByTestId('home.situation.subscriptions');
+    plain();
+    // the figures were never asked for: only the failed list says that their number is not known
+    expect(t.client.of(FIGURES)).toHaveLength(0);
+    // the list is there again: the way stays until the figures answer, and also when they fail
+    let fail: () => void = () => undefined;
+    t.client.on(LIST, () => ({ subscriptions: [] }));
+    t.client.on(FIGURES, () => new Promise((_, reject) => (fail = () => reject(new HubError('unavailable', 503)))));
+    signal(t, 1);
+    // asked for with the rows the list names and again with its opened records: only the newest answer counts
+    await waitFor(() => expect(t.client.of(FIGURES)).toHaveLength(2));
+    plain();
+    await act(async () => fail());
+    plain();
+    own(t, 2);
+    signal(t, 2);
+    await waitFor(() => expect(screen.getByTestId('home.situation.subscriptions')).toHaveAttribute('data-total', '2'));
+    // a later list fails: the number of before counts nothing any more
+    t.client.on(LIST, unavailable);
+    signal(t, 3);
+    await waitFor(plain);
+  });
+
+  it('lead to the list after a failed refresh, whatever number an earlier read named', async () => {
+    const t = await world(true);
+    own(t, 0);
+    mount(t, `/o/${t.org}/situation?show=decision`);
+    await waitFor(() => expect(tileSwitch('decision')).toHaveAttribute('data-count', '6'));
+    await waitFor(() => expect(t.client.of(FIGURES)).toHaveLength(1));
+    await act(() => new Promise<void>((done) => setTimeout(done, 50)));
+    expect(screen.queryByTestId('home.situation.subscriptions')).toBeNull();
+    t.client.on(FIGURES, unavailable);
+    signal(t, 1);
+    await waitFor(plain);
   });
 
   it('name no subscription where none needs its owner', async () => {

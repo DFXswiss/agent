@@ -56,12 +56,6 @@
     "count": 1
   },
   {
-    "file": "src/ui/screens/subscriptions/SubscriptionsScreen.tsx",
-    "kind": "list",
-    "what": "WindowedList",
-    "count": 1
-  },
-  {
     "file": "src/ui/screens/wg-settings/ProductionLogsSection.tsx",
     "kind": "form",
     "what": "WindowedList",
@@ -73,12 +67,7 @@
     "what": "WindowedList",
     "count": 1
   },
-  {
-    "file": "src/ui/screens/wg-settings/ProfilesSection.tsx",
-    "kind": "limit",
-    "what": "(list?.profiles ?? []).length",
-    "count": 1
-  },
+  { "file": "src/ui/screens/wg-settings/ProfilesSection.tsx", "kind": "limit", "what": "profiles.length", "count": 1 },
   { "file": "src/ui/screens/workgroups/WorkgroupsScreen.tsx", "kind": "control", "what": "WindowMoves", "count": 1 },
   {
     "file": "src/ui/screens/workgroups/WorkgroupsScreen.tsx",
@@ -98,7 +87,6 @@
     "what": "list-markup.test.ts",
     "count": 1
   },
-  { "file": "src/ui/settings/ReleaseChoice.tsx", "kind": "markup", "what": "list-markup.test.ts", "count": 1 },
   { "file": "src/ui/settings/sections/agents/index.tsx", "kind": "limit", "what": "entries.length", "count": 1 },
   {
     "file": "src/ui/settings/sections/agents/SecurityActivity.tsx",
@@ -140,14 +128,15 @@
     "count": 1
   },
   { "file": "src/ui/settings/sections/push/PushView.tsx", "kind": "limit", "what": "devices.items.length", "count": 1 },
+  {
+    "file": "src/ui/settings/sections/vault/VaultPolicy.tsx",
+    "kind": "markup",
+    "what": "list-markup.test.ts",
+    "count": 1
+  },
   { "file": "src/ui/subscriptions/AddSeveral.tsx", "kind": "markup", "what": "list-markup.test.ts", "count": 1 },
   { "file": "src/ui/subscriptions/NotComparedNote.tsx", "kind": "markup", "what": "list-markup.test.ts", "count": 1 },
   { "file": "src/ui/subscriptions/OrgManager.tsx", "kind": "limit", "what": "limit", "count": 1 },
-  { "file": "src/ui/subscriptions/OrgSubscriptions.tsx", "kind": "form", "what": "WindowedList", "count": 1 },
-  { "file": "src/ui/subscriptions/OrgSubscriptions.tsx", "kind": "list", "what": "WindowedList", "count": 1 },
-  { "file": "src/ui/subscriptions/ProviderList.tsx", "kind": "form", "what": "WindowedList", "count": 1 },
-  { "file": "src/ui/subscriptions/ProviderList.tsx", "kind": "list", "what": "WindowedList", "count": 1 },
-  { "file": "src/ui/subscriptions/ProviderList.tsx", "kind": "markup", "what": "list-markup.test.ts", "count": 1 },
   { "file": "src/ui/subscriptions/SubscriptionManager.tsx", "kind": "limit", "what": "limit", "count": 1 },
   {
     "file": "src/ui/subscriptions/SubscriptionRequests.tsx",
@@ -163,6 +152,5 @@
   },
   { "file": "src/ui/subscriptions/UsagePeople.tsx", "kind": "form", "what": "WindowedList", "count": 1 },
   { "file": "src/ui/subscriptions/UsagePeople.tsx", "kind": "list", "what": "WindowedList", "count": 1 },
-  { "file": "src/ui/subscriptions/Why.tsx", "kind": "markup", "what": "list-markup.test.ts", "count": 1 },
   { "file": "src/ui/vm-queue/VmQueue.tsx", "kind": "markup", "what": "list-markup.test.ts", "count": 1 }
 ]

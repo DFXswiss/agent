@@ -18,15 +18,17 @@ synchronizer stored (`hub.core_pull`, ADR-1137, KONZEPT E-93) and what the hub r
   GitHub's merge state are not through yet). No author is waived Review 2 here, as no merge waives it (ADR-1153,
   `agent_hub.pulls.derive.reviewed`);
 - `blockers`: every stored fact that keeps the pull request from its merge (`BLOCKERS`, in that order), not only the
-  first; a `ready` pull request has none but `release` for a release pull request, which a person merges;
+  first; a `ready` pull request has none but `release` for a release pull request, which the hub never merges
+  by itself;
 - the responsible task (`agent_hub.pulls.tasks.responsible_join`, ADR-1137 section 6) and its responsible person (the
   task's person, else its owner, an agent read as its user: the rule of `agent_hub.tasks.people.PERSON_SQL`), only for
   a task in a workgroup the caller reads (`overview.READABLE`); a task of another workgroup is named only as there
   (`task_hidden`), never with its number or person;
-- `next`, who acts next (`NEXT`): `release` (a person merges a release pull request), `merge` (a `ready` pull request:
-  the hub's merge or a person's), `ci` (a `waiting` pull request whose checks still run, or whose checks passed and
-  whose merge state GitHub has not computed yet: nobody acts), else `person` (the responsible person, `person_id`)
-  or, without a responsible task the caller reads, `author` - also for a `waiting` pull request without any check.
+- `next`, who acts next (`NEXT`): `release` (an agent merges a release pull request into `staging`, only a person one
+  into `main`), `merge` (a `ready` pull request: the hub's merge or a person's), `ci` (a `waiting` pull request whose
+  checks still run, or whose checks passed and whose merge state GitHub has not computed yet: nobody acts), else
+  `person` (the responsible person, `person_id`) or, without a responsible task the caller reads, `author` - also for a
+  `waiting` pull request without any check.
 
 The answer's `total` counts every row of the list with the same filters, in the same statement as the page, so the
 figure and the list agree; `uncounted` names the repositories of the setting without a current read, whose pull
@@ -89,7 +91,7 @@ BLOCKERS = (
 """What keeps a pull request from its merge, from its stored facts (module docstring): a draft, a conflict, a merge
 state GitHub has not computed for the current head and base (`merge_state`), the CI of the head (failed, still
 running, or no check at all), Review 1 and Review 2 (missing on the head, or with defects), the label or title
-"superseded", and a release pull request, which a person merges."""
+"superseded", and a release pull request, which the hub never merges by itself."""
 NEXT = ("person", "author", "merge", "ci", "release")
 AGES = {"day": 24, "week": 24 * 7, "month": 24 * 30}
 """The filter `age` of the list's own filter bar: open for longer than this many hours (while the feature

@@ -4,7 +4,54 @@
   "title": "GET /v1/orgs/{org}/pulls/summary request",
   "description": "query parameters of GET /v1/orgs/{org}/pulls/summary (03-api.md section 4.20, ADR-1137 section 7): per listed core repository of the organization and in total the counts of its open pull requests, its listed branches with their CI, blocked (a red develop or staging) and its reader state",
   "type": "object",
-  "properties": {},
+  "properties": {
+    "show": {
+      "description": "contracts/changes/LISTS-REPOSITORIES.md: only the blocked repositories (a red develop or staging) or only those with superseded pull requests; totals, blocked and ignored stay those of every listed repository",
+      "type": "string",
+      "enum": [
+        "blocked",
+        "superseded"
+      ]
+    },
+    "repo": {
+      "description": "contracts/changes/LISTS-REPOSITORIES.md: only this repository, owner/name in any case or an alias; none of that name answers an empty list",
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$"
+        },
+        {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_-]{0,31}$"
+        }
+      ]
+    },
+    "sort": {
+      "description": "contracts/changes/LISTS-REPOSITORIES.md: the order of the repositories, by name (numbers read as numbers) or by one figure; equal ones in the order they were listed, one without the figure last; without it the order they were listed in",
+      "type": "string",
+      "enum": [
+        "name_asc",
+        "name_desc",
+        "open_asc",
+        "open_desc",
+        "merge_ready_asc",
+        "merge_ready_desc",
+        "red_asc",
+        "red_desc",
+        "conflict_asc",
+        "conflict_desc",
+        "draft_asc",
+        "draft_desc",
+        "open_issues_asc",
+        "open_issues_desc"
+      ]
+    },
+    "limit": {
+      "description": "contracts/changes/LISTS-REPOSITORIES.md: at most this many repositories, 1 to 50, with repos_total, reader and blocked_repos in the answer",
+      "type": "string",
+      "pattern": "^([1-9]|[1-4][0-9]|50)$"
+    }
+  },
   "required": [],
   "additionalProperties": false
 }

@@ -300,24 +300,29 @@ test('add a watcher in an organization of 13 people: the picker opens on request
   await expect(opener).toHaveAttribute('aria-expanded', 'false');
   await expect(page.getByTestId('task.watchers.add.person.choice')).toHaveCount(0);
   await picture(page, info, '15-add-watcher-closed', page.getByTestId('task.watchers'));
-  // opened by keyboard: the twelve people who read the workgroup (Ada, the writer, left out), the first one focused
+  // opened by keyboard: ten of the twelve people who read the workgroup (Ada, the writer, left out), the search focused
   await opener.focus();
   await page.keyboard.press('Enter');
   const choices = page.getByTestId('task.watchers.add.person.choice');
-  await expect(choices).toHaveCount(12);
-  expect(await focused(page)).toBe('task.watchers.add.person.choice');
+  await expect(choices).toHaveCount(10);
+  await expect(page.getByTestId('task.watchers.add.person.more')).toContainText('Showing 10 of 12');
+  expect(await focused(page)).toBe('task.watchers.add.person.search');
   expect(await axeViolations(page)).toEqual([]);
   await picture(page, info, '16-add-watcher-open', page.getByTestId('task.watchers.add.panel'));
   // Escape closes it, the opener takes the focus
   await page.keyboard.press('Escape');
   await expect(page.getByTestId('task.watchers.add.panel')).toHaveCount(0);
   expect(await focused(page)).toBe('task.watchers.add.open');
-  // open, choose, add: the picker closes, the opener keeps the focus, the addition is said
+  // open, search the last one by name, choose, add: the picker closes, the opener keeps the focus, the addition is said
   await page.keyboard.press('Enter');
-  await page.getByTestId('task.watchers.add.person').getByText('Kira Reader').click();
+  await expect(choices).toHaveCount(10);
+  await expect(page.getByTestId('task.watchers.add.person').getByText('Mira Reader')).toHaveCount(0);
+  await page.keyboard.type('mira');
+  await expect(choices).toHaveCount(1);
+  await page.getByTestId('task.watchers.add.person').getByText('Mira Reader').click();
   await page.getByTestId('task.watchers.add.submit').click();
   await expect(page.getByTestId('task.watchers.add.live')).toHaveText(
-    /Kira Reader now watches PAY-5 Login fails on Safari\./,
+    /Mira Reader now watches PAY-5 Login fails on Safari\./,
   );
   await expect(page.getByTestId('task.watchers.add.panel')).toHaveCount(0);
   expect(await focused(page)).toBe('task.watchers.add.open');

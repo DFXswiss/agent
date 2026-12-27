@@ -1,7 +1,8 @@
 # Pull request lifecycle
 
 This document is the **canonical** central rule for when a draft pull request is published, what may wait until after publication, and what Ready for review / completion still requires.
-It is part of the [A38 method](a38.md), which links it; tool plugins and other repositories refer to that entry point and do not redefine it.
+Its rules on the draft, the checks, Ready and who merges are part of the [A38 method](a38.md), which links them; tool plugins and other repositories refer to that entry point and do not redefine them.
+What it says on when work is done is no part of A38.
 
 Session-specific review waivers are not a global default.
 
@@ -109,7 +110,7 @@ Otherwise a draft whose head is in no class waits `not_eligible`: the authoring 
 A draft-only, no-merge or Ready-only order asks for no merge.
 A person's draft hold keeps the pull request draft.
 The write hold below can keep a pull request Ready without a green light run, so a pull request without a green run of its light checks on its head is not merged.
-Only the bot-opened release pull requests keep their light checks without a Review 1 comment.
+Only the bot-opened release pull requests keep their light checks without a Review 1 comment, and the head a measuring run wrote gets them from the hub without a review ([ADR-2852](platform/adr/2852-the-hub-measures-develop-every-night.md) point 17).
 [Full suite after Review 1](a38.md#full-suite-after-review-1) defines what counts as a full suite and how the guard and the platform enforce it; its exceptions include the platform's CI checks of a release rule's release pull request (for example `develop` → `main` from the repository's own branch), which are not held.
 
 The affected tests, A38 author evidence unless a report waiver applies (write collaborator, independently confirmed markdown-only, independently confirmed guard-docs, or a public target whose trusted `.github/pr-guard.json` sets `public_ci_on_github`), current-base policy checks, and the live join remain required for **Ready for review** on the exact clean signed final head.

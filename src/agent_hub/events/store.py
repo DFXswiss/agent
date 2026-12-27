@@ -62,8 +62,8 @@ not a unique violation, and the seqs taken for it are given back at once, `GIVE_
 `ci.check` is checked again, also against the earlier new `ci.check` events of the same call,
 which are not stored yet (`_check_locked`); the new events of each scope
 take the next `scope_seq`s in their order (gapless per scope: a rollback undoes the increment), and their rows are
-inserted with a `pg_notify` each on `agent_hub.events.notify.CHANNEL` (delivered by PostgreSQL only at commit, in the
-order of the events) in one statement (`_write`). Then the audit row `event.append`
+inserted in one statement (`_write`); each event is notified on `agent_hub.events.notify.CHANNEL` when the transaction
+is committed, by the live bus of the process or, without one, by that statement. Then the audit row `event.append`
 (metadata only; not for the kinds of `agent_hub.audit.eventbatch.BATCHED_KINDS`, which the audit job summarises; the
 rows of every event of the call appended at once after the last event, `append_audits`: one lock, one head read and
 one insert, in the order of the events, ADR-1191). Last, the registered post-processors run in the same transaction
@@ -611,9 +611,10 @@ INSERT_EVENTS = (
     " SELECT pg_notify(%b::text, payload) FROM unnest(%b::text[]) WITH ORDINALITY AS n (payload, position)"
     " ORDER BY position"
 )
-"""The new events of a call and their notifications (`agent_hub.events.notify`, delivered at the commit, in the order
-of the events) in one statement (`_write`, ADR-1191). The arrays go in psycopg's binary format (`%b`), as those of the
-audit chain (`agent_hub.audit.chain`)."""
+"""The new events of a call in one statement (`_write`, ADR-1191), with their notifications in the order of the events
+when no live bus carries them (`agent_hub.events.notify.carried`); with one the array of payloads is empty, and
+`pg_notify`, whose lock would hold up every other commit that notifies, does not run. The arrays go in psycopg's
+binary format (`%b`), as those of the audit chain (`agent_hub.audit.chain`)."""
 _EVENT_COLUMNS = (
     "id, scope, org_id, wg_id, task_id, session_id, author_id, author_kind, kind, ref, epoch, ts, lh, header_text, ct,"
     " sig, size, origin_device_id, origin_seq, received_at"
@@ -631,13 +632,15 @@ HEADS_AND_EVENTS = (
     + ", text_before, text_after, position) JOIN heads ON heads.head = e.scope_id),"
     f" stored AS (INSERT INTO hub.event (scope_id, scope_seq, {_EVENT_COLUMNS})"
     f" SELECT scope_id, scope_seq, {_EVENT_COLUMNS} FROM numbered ORDER BY scope_id, scope_seq)"
-    " SELECT position, scope_seq, pg_notify(%b::text, text_before || scope_seq::text || text_after)"
+    " SELECT position, scope_seq, CASE WHEN text_before <> ''"
+    " THEN pg_notify(%b::text, text_before || scope_seq::text || text_after) END"
     " FROM numbered ORDER BY position"
 )
 """`TAKE_HEADS` and `INSERT_EVENTS` in one statement (`send_events`): the heads are created if missing, locked in sorted
 order and raised, each event takes the seq of its head less the events of its scope behind it, and its notification
-holds that seq. The answer gives the seq of each event by its position from 1. An event's insert needs the seq its head
-returned, so no event is written before its head is held."""
+holds that seq; with empty texts it notifies nothing, the live bus does (`INSERT_EVENTS`). The answer gives the seq of
+each event by its position from 1. An event's insert needs the seq its head returned, so no event is written before
+its head is held."""
 
 
 def _counts(rows: Sequence[_Checked]) -> dict[UUID, int]:
@@ -686,7 +689,11 @@ def _write(
         following[head] += 1
         stored.append(_event(row, following[head]))
     columns = _columns(rows, stored, [event.scope_seq for event in stored], now=now)
-    connection.execute(INSERT_EVENTS, (*columns, event_notify.CHANNEL, [event_notify.payload(e) for e in stored]))
+    carried = event_notify.carried(connection)
+    texts = [] if carried else [event_notify.payload(event) for event in stored]
+    connection.execute(INSERT_EVENTS, (*columns, event_notify.CHANNEL, texts))
+    if carried:
+        event_notify.hold(connection, stored)
     for row in rows:
         if row.audit is None:
             deferred()
@@ -1028,7 +1035,8 @@ def send_events(connection: Connection, ready: Ready, *, now: datetime) -> Calla
         behind.append(left[head])  # the events of the scope that follow this one: its seq is the head's less these
         events.append(_event(row, 0))
     columns = _columns(rows, events, behind, now=now)
-    texts = [event_notify.payload_around(event) for event in events]
+    carried = event_notify.carried(connection)
+    texts = [("", "") if carried else event_notify.payload_around(event) for event in events]
     sent = connection.execute(
         HEADS_AND_EVENTS,
         (
@@ -1049,6 +1057,8 @@ def send_events(connection: Connection, ready: Ready, *, now: datetime) -> Calla
             row.item.index: replace(event, scope_seq=seqs[position])
             for position, (row, event) in enumerate(zip(rows, events, strict=True), start=1)
         }
+        if carried:
+            event_notify.hold(connection, stored.values())
         return _finished(connection, ready, stored)
 
     return read

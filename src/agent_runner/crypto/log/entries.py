@@ -49,9 +49,10 @@ _ACCEPT_ENTRY_KEYS = frozenset({"body", "sig", "inv_sig"})
 _PUB_KEYS = frozenset({"kem", "sig"})
 _AGENT_KEYS = frozenset({"id", "pub", "gen", "cert"})
 MAX_GEN = 2**31 - 1
-_CAPACITY_KEYS = frozenset(
-    {"vm_memory_budget_mib", "vm_memory_used_mib", "vm_slots_total", "vm_slots_free", "pool_ready"}
-)
+_CAPACITY_KEYS = frozenset({"vm_memory_budget_mib", "vm_memory_used_mib", "pool_ready"})
+_FORMER_COUNTERS = frozenset({"vm_slots_total", "vm_slots_free"})
+"""What the former form of a signed capacity holds beside `_CAPACITY_KEYS`: entries signed with it stay valid for good
+(contracts/changes/VM-SLOTS.md)."""
 _VERSION_TEXT_RE = re.compile(r"[0-9A-Za-z][0-9A-Za-z.+_-]{0,63}")
 _PLATFORM_TEXT_RE = re.compile(r"[a-z0-9_]{1,32}")
 """`os` and `arch` of the enrollment body (`contracts/api/device-enroll.request.json`)."""
@@ -133,9 +134,11 @@ def _text(pattern: re.Pattern[str]) -> Check:
     return check
 
 
-def _capacity(value: object) -> object:
-    capacity = require_keys(value, _CAPACITY_KEYS)
-    for key in sorted(_CAPACITY_KEYS):
+def _capacity(value: object) -> object:  # one of two forms: with one former counter the other one is required as well
+    former = isinstance(value, dict) and not _FORMER_COUNTERS.isdisjoint(value)
+    keys = _CAPACITY_KEYS | _FORMER_COUNTERS if former else _CAPACITY_KEYS
+    capacity = require_keys(value, keys)
+    for key in sorted(keys):
         require_int(capacity[key], 0)
     return capacity
 

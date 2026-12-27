@@ -96,16 +96,16 @@ function Details({ quotas }: { readonly quotas: OrgQuotas }) {
   const { own, operator } = quotas;
   return (
     <>
-      {/* every subscription of the user with what is left, the own one included, is on the overview of the category
-          "AI subscriptions" only (rule E-61, ADR-642): here a link to it, never a second rendering */}
+      {/* every subscription of the user with what is left, the own one included, is on the list of the category
+          "AI subscriptions" only (rule E-61, ADR-796 section 13): here a link to it, never a second rendering */}
       <Link
-        to="/subscriptions"
+        to="/subscriptions/all"
         className="flex min-h-11 items-center self-start underline"
         data-testid="model-quotas.subscriptions"
       >
         {t('shell.link.subscriptions')}
       </Link>
-      {/* the last observed limit of the own subscription is shown here only (the overview shows its windows) */}
+      {/* the last observed limit of the own subscription is shown here only (the list shows its windows) */}
       {own.limited !== null && (
         <section className="flex flex-col gap-1" data-testid="model-quotas.own">
           <h3 className="font-semibold">{t('model.org.own')}</h3>

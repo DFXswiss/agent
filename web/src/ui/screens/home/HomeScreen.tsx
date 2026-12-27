@@ -30,6 +30,8 @@ import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-r
 import { FIRST_TILE, isTile, type Tile, tileList } from '../../../core/attention/tiles';
 import { selectNoTask } from '../../../core/attention/view';
 import { formatNumber } from '../../../core/i18n';
+import { adminOrgIds } from '../../../core/subscriptions/orgs';
+import type { WaitingPlaces } from '../../../core/subscriptions/overview-view';
 import { ownerRequests } from '../../../core/subscriptions/subscriptions';
 import { withFiles } from '../../../core/subscriptions/summary';
 import { writableWorkgroups } from '../../../core/tasks/send';
@@ -38,6 +40,7 @@ import { FullListPage } from '../../calm/FullListPage';
 import { useNow } from '../../countdown/useNow';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
+import { PickerSelect } from '../../lists/PickerSelect';
 import { Composer } from '../../composer/Composer';
 import { AnalysisButton } from '../../analysis/AnalysisButton';
 import { useAppEnv } from '../../shell/context';
@@ -154,12 +157,20 @@ export function HomeScreen() {
   const writable = writableWorkgroups(state, userId);
   const wg = chosen !== null && writable.includes(chosen) ? chosen : writable[0];
   const wgName = (id: string) => workgroupLabel(t, directory, state, id);
+  const use = () => {
+    if (empty) setUsed(true);
+  };
   const compose = (
     <section
       className="flex flex-col gap-2"
       // a change of any control of the composer while it stands open by itself: the person uses it (`used`)
-      onChange={() => {
-        if (empty) setUsed(true);
+      onChange={use}
+      // a searched choice (`PickerSelect`) is made by a click or a key, without a change event
+      onClick={(event) => {
+        if ((event.target as Element).closest('[role="option"]') !== null) use();
+      }}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter' && (event.target as Element).getAttribute('role') === 'combobox') use();
       }}
       data-testid="attention.compose"
     >
@@ -171,19 +182,15 @@ export function HomeScreen() {
             <label htmlFor={selectId} className="sr-only">
               {t('home.wg.label')}
             </label>
-            <select
+            <PickerSelect
               id={selectId}
               className="min-h-11 rounded border border-gray-300 px-2"
+              options={writable.map((id) => ({ value: id, label: wgName(id) }))}
               value={wg}
-              onChange={(event) => setChosen(event.target.value)}
-              data-testid="home.wg"
-            >
-              {writable.map((id) => (
-                <option key={id} value={id}>
-                  {wgName(id)}
-                </option>
-              ))}
-            </select>
+              onChange={setChosen}
+              testId="home.wg"
+              overlay
+            />
             {!empty && (
               <button
                 type="button"
@@ -279,14 +286,35 @@ export function HomeScreen() {
  * tile's number into this organization and the others where the others have some (`tileScope`), else the hub's number
  * of the situation's tasks here (nothing while the counters are unknown). The other organizations with tasks of it
  * stand in the overview's own list (`ElsewhereList`). For "Needs a decision" the link to the user's subscriptions that
- * need their owner with the hub's number of them.
+ * need their owner with the hub's number of them, and the one to those of the organizations that need the user as their
+ * admin (`waiting`, each number the hub's own). While one of the two is not known (its read failed, or an older hub
+ * names none) and the tile counts some (`requests`), the plain way there stands without a number.
  */
-function SituationScope({ org, show }: { readonly org: string; readonly show: Tile }) {
+function SituationScope({
+  org,
+  show,
+  waiting,
+  requests,
+  admin,
+  settled,
+}: {
+  readonly org: string;
+  readonly show: Tile;
+  /** How many subscriptions wait for the user, per place. */
+  readonly waiting: WaitingPlaces;
+  /** The hub's number of all of them, the one the tile adds. */
+  readonly requests: number;
+  /** The user is an active admin of an organization with subscriptions. */
+  readonly admin: boolean;
+  /** The read of the own ones has ended, also by a failure of it or of the list it waits for. */
+  readonly settled: boolean;
+}) {
   const { t, locale } = useI18n();
   const across = useAcross();
-  const { line, here } = tileScope(t, locale, show, org, across, true);
+  const { line, here } = tileScope(t, locale, show, org, across);
   const text = line ?? (here === null ? null : t('mainagent.situation.here', { count: formatNumber(here, locale) }));
-  const requests = show === 'decision' ? (across?.subscription_requests ?? 0) : 0;
+  const { own, orgs } = show === 'decision' ? waiting : { own: 0, orgs: 0 };
+  const some = requests > 0;
   return (
     <>
       {text !== null && (
@@ -294,16 +322,34 @@ function SituationScope({ org, show }: { readonly org: string; readonly show: Ti
           {text}
         </p>
       )}
-      {/* "Needs a decision" also counts the user's subscriptions that need their owner: the way to all of them at their
-          one place (rule E-61), with the hub's number */}
-      {requests > 0 && (
+      {/* "Needs a decision" also counts the user's subscriptions that need their owner and those of the organizations that
+          need an admin: the way to all of them at their one place (rule E-61), the own ones with the hub's number */}
+      {own !== null && own > 0 && (
         <Link
           className="flex min-h-11 items-center self-start text-sm text-blue-800 underline"
-          to="/subscriptions"
+          to="/subscriptions/all?waiting=1"
           data-testid="home.situation.subscriptions"
-          data-total={requests}
+          data-total={own}
         >
-          {t('attention.subscriptions.all', { count: formatNumber(requests, locale) })}
+          {t('attention.subscriptions.all', { count: formatNumber(own, locale) })}
+        </Link>
+      )}
+      {own === null && settled && some && (
+        <Link
+          className="flex min-h-11 items-center self-start text-sm text-blue-800 underline"
+          to="/subscriptions/all"
+          data-testid="home.situation.subscriptions"
+        >
+          {t('subscriptions.all.link.none')}
+        </Link>
+      )}
+      {(orgs === null ? admin && some : orgs > 0) && (
+        <Link
+          className="flex min-h-11 items-center self-start text-sm text-blue-800 underline"
+          to="/subscriptions/orgs"
+          data-testid="home.situation.subscriptions.orgs"
+        >
+          {t(orgs === null ? 'subscriptions.orgs.link' : 'attention.subscriptions.orgs')}
         </Link>
       )}
     </>
@@ -321,9 +367,9 @@ const SITUATION_SORTS = ['hub', 'title'] as const;
  * loaded entries (sealed, so the browser searches them) and the order (the hub's or by title). The list keeps its
  * window and loads the hub's next page on request. The list of "Needs a decision" starts with the user's subscriptions
  * that need a login or a check for humans (`SubscriptionRequests`, 2026-12-01), counted in that tile's number: at most
- * `REQUESTS_LIMIT` of them, the longest waiting first; the way to all of them at their one place, "My subscriptions"
- * (rule E-61), stands above in the intro (`SituationScope`). `?show=steps` is the full list of the person's open steps
- * (`OpenStepsPage`, ADR-2911).
+ * `REQUESTS_LIMIT` of them, the longest waiting first; the way to all of them at their one place, the list
+ * `/subscriptions/all` and for an organization's `/subscriptions/orgs` (rule E-61), stands above in the intro
+ * (`SituationScope`). `?show=steps` is the full list of the person's open steps (`OpenStepsPage`, ADR-2911).
  */
 export function HomeSituationScreen() {
   const { org } = useParams() as { readonly org: string };
@@ -343,12 +389,13 @@ function SituationPage({ org }: { readonly org: string }) {
   const sorts = useMemo(() => SITUATION_SORTS.map((id) => ({ id, label: t(`attention.sort.${id}`) })), [t]);
   const { app } = useAppEnv();
   const across = useStore((store) => store.attention.across, app.store);
+  const admin = useStore((store) => adminOrgIds(store).length > 0, app.store);
   // the open deploy requests that lead "Needs a decision" (ADR-849 section 7), as `DeployApprovalList` read them
   const [deploys, setDeploys] = useState(0);
   // loaded for "Needs a decision" (the subscriptions that need their owner): the own records and, from the hub's
   // summary, the token files of an operator (`withFiles`)
   const subscriptions = useSubscriptions();
-  const summary = useSummary(subscriptions.rows, null);
+  const summary = useSummary(subscriptions.rows, null, null, true, subscriptions.error);
   const owned = useMemo(
     () => (subscriptions.rows === null ? null : withFiles(subscriptions.rows, summary.summary)),
     [subscriptions.rows, summary.summary],
@@ -365,6 +412,7 @@ function SituationPage({ org }: { readonly org: string }) {
   const requests = across?.subscription_requests ?? 0;
   const named = summary.summary?.asking ?? null;
   const asking = owned === null ? [] : ownerRequests(owned, named);
+  const settled = summary.summary !== null || summary.failed;
   // a tile shows its tasks; "By person" leads to every person
   const choose = (next: Tile) => {
     const params = new URLSearchParams(search);
@@ -387,14 +435,24 @@ function SituationPage({ org }: { readonly org: string }) {
             org={org}
             show={show}
             onShow={choose}
-            by="situation"
             onBy={(by) => {
               if (by === 'person') navigate(`/o/${encodeURIComponent(org)}/people`);
             }}
             requests={requests}
             open
           />
-          <SituationScope org={org} show={show} />
+          <SituationScope
+            org={org}
+            show={show}
+            waiting={{
+              // the number of an earlier read is not the one of now, neither to count them nor to say that none waits
+              own: summary.failed ? null : (summary.summary?.requests ?? null),
+              orgs: across?.org_subscription_requests ?? null,
+            }}
+            requests={requests}
+            admin={admin}
+            settled={settled}
+          />
         </>
       }
       search

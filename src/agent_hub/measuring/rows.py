@@ -3,8 +3,9 @@
 A run measures one commit, and develop moves on while it does. The VM that entered the results reports each line of a
 list it changed, as it was and as it is; a line is replaced only where it still stands as it was. A row somebody renewed
 meanwhile keeps the newer line, so the commit never takes back a result of develop and never has a conflict in a list.
-A row the file has no line for, because only an entry beside it names it (ADR-3245), comes with one that never ran as it
-was, and gets its line at its place.
+In a list with entries beside it (ADR-3245) the file may have no line for a row because only an entry names it. Such a
+row comes with one that never ran as it was, and gets its line at its place. If develop removed the row meanwhile, an
+entry says so and keeps it gone. A list without entries has a line for every row, so there the row has left the list.
 The lines are content of the repository's scripts, taken over as they are.
 """
 
@@ -26,14 +27,15 @@ class Carried:
     newer: tuple[str, ...]
 
 
-def carry(text: str, changes: Iterable[Change]) -> Carried:
+def carry(text: str, changes: Iterable[Change], *, entries: bool) -> Carried:
+    """The list with the changes; `entries`: whether it has entries beside it (module docstring)."""
     lines = text.split("\n")
     places = {line: at for at, line in enumerate(lines)}
     newer = []
     added = []
     for change in changes:
         at = places.get(change.was)
-        if at is None and _fields(change.was)[1:3] == ["0", "0"] and not _named(lines, change.entry):
+        if entries and at is None and _fields(change.was)[1:3] == ["0", "0"] and not _named(lines, change.entry):
             added.append(change)
         elif at is None:
             newer.append(change.entry)

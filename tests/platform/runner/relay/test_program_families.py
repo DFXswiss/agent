@@ -269,7 +269,7 @@ def test_the_executor_opens_the_record_sealed_to_it_never_a_runner_credential(
         raise AssertionError("the runner's credential cache was asked")
 
     monkeypatch.setattr(records, "opened", from_records)
-    monkeypatch.setattr(credentials_cache, "opened", never)
+    monkeypatch.setattr(credentials_cache, "opened_header", never)
     rf.ensure_registered(families, wires)
     resolver = ExecutorResolver(SimpleNamespace(), platform_key=lambda: None, sealed=lambda _owner, _use, _org: False)
     injection = families.injection("google", "api_key")
@@ -294,7 +294,7 @@ def test_only_an_own_order_names_such_a_record(
         raise AssertionError("a record was opened")
 
     monkeypatch.setattr(records, "opened", never)
-    monkeypatch.setattr(credentials_cache, "opened", never_cached)
+    monkeypatch.setattr(credentials_cache, "opened_header", never_cached)
     rf.ensure_registered(families, wires)
     resolver = ExecutorResolver(SimpleNamespace(), platform_key=lambda: None, sealed=lambda _owner, _use, _org: False)
     injection = families.injection(family, kind)
@@ -303,31 +303,31 @@ def test_only_an_own_order_names_such_a_record(
 
 
 def _ck_record(monkeypatch: pytest.MonkeyPatch, body: dict[str, Any] | Exception, asked: list[tuple[str, str]]) -> None:
-    """The owner's record under `CK` as the executor's credential cache opens it (`credentials.cache.opened`); the
-    records sealed only to the central executors must never be asked for it."""
+    """The owner's record under `CK` as the executor's credential cache opens it (`credentials.cache.opened_header`);
+    the records sealed only to the central executors must never be asked for it."""
 
     @asynccontextmanager
-    async def from_cache(_context: Any, owner: str, kind: str) -> AsyncIterator[dict[str, Any]]:
+    async def from_cache(_context: Any, owner: str, kind: str) -> AsyncIterator[tuple[dict[str, Any], dict[str, Any]]]:
         asked.append((owner, kind))
         if isinstance(body, Exception):
             raise body
-        yield dict(body)
+        yield {"id": "record-1", "version": 1}, dict(body)
 
     async def never(*_args: Any) -> Any:
         raise AssertionError("a record sealed only to the central executors was asked")
 
-    monkeypatch.setattr(credentials_cache, "opened", from_cache)
+    monkeypatch.setattr(credentials_cache, "opened_header", from_cache)
     monkeypatch.setattr(records, "opened", never)
 
 
 @pytest.mark.parametrize(
     ("kind", "body", "expected"),
     [
-        ("api_key", {"key": "provider-key"}, ("provider-key", {"owner_id": "owner-1"})),
+        ("api_key", {"key": "provider-key"}, ("provider-key", {"owner_id": "owner-1", "record_id": "record-1"})),
         (
             "subscription",
             {"token": "access-token", "account_id": "acct-1"},
-            ("access-token", {"owner_id": "owner-1", "account_id": "acct-1"}),
+            ("access-token", {"owner_id": "owner-1", "record_id": "record-1", "account_id": "acct-1"}),
         ),
         ("api_key", credentials_cache.CredentialUnavailable("missing"), orders.ABSENT),
         ("subscription", credentials_cache.CredentialUnavailable("missing"), orders.ABSENT),

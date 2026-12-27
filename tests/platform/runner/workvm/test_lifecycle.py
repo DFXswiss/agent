@@ -1575,6 +1575,259 @@ def test_a_stopped_vm_is_kept_while_the_boundary_does_not_hold(world: World) -> 
     assert world.run(body) == ([], 1)
 
 
+async def expired(world: World, vms: WorkVms) -> WorkVm:
+    """The VM of the session, stopped for its whole keep time."""
+    await vms.request(session(), {"cpus": 4})
+    [vm] = await records.live(vms.deps.db, "running")
+    await vms.stop(vm, reason="session_paused")
+    [vm] = await records.live(vms.deps.db, "stopped")
+    world.now += timedelta(seconds=vms.deps.settings.keep_stopped_seconds)
+    return vm
+
+
+def kept_with_its_disk(world: World) -> str:
+    """The state of the only VM, whose instance nothing deleted."""
+    assert not any(name == "delete" for name, _ in world.calls)
+    [row] = rows(world)
+    return str(row["state"])
+
+
+@pytest.mark.parametrize(
+    ("event", "look", "state"),
+    [
+        ("renewed", 1, "stopped"),
+        ("resumed", 1, "running"),
+        ("stopped again", 1, "stopped"),
+        ("renewed", 2, "stopped"),  # the second look at the boundary is the one under the VM's lock
+        ("resumed", 2, "running"),
+    ],
+)
+def test_the_idle_pass_deletes_an_expired_vm_only_as_it_still_is(
+    world: World, event: str, look: int, state: str
+) -> None:
+    """Review 2 of #3254: the look at the boundary let the guard renew the keep time or a call start the VM again, and
+    the pass deleted it by the row it had read before - with its files, even while it ran."""
+
+    async def body(vms: WorkVms) -> list[str]:
+        vm = await expired(world, vms)
+        holds, looks = vms._boundary_holds, 0
+        starts: list[asyncio.Task[WorkVm | None]] = []
+
+        async def meanwhile() -> None:
+            if event == "renewed":
+                world.boundary = False
+                await vms.guard_pass()
+                world.boundary = True
+                return
+            starts.append(asyncio.create_task(vms._resume(vm)))
+            if look == 1:
+                await starts[0]
+            while (await records.get(vms.deps.db, vm.id)).state == "stopped":  # type: ignore[union-attr]
+                await asyncio.sleep(0.01)
+            if event == "stopped again":
+                [running] = await records.live(vms.deps.db, "running")
+                await vms.stop(running, reason="session_paused")
+
+        async def slow() -> bool:
+            nonlocal looks
+            looks += 1
+            if looks == look:
+                await meanwhile()
+            return await holds()
+
+        vms._boundary_holds = slow  # type: ignore[method-assign]
+        changed = await vms.idle_pass()
+        await asyncio.gather(*starts)
+        return changed
+
+    changed = world.run(body)
+    assert kept_with_its_disk(world) == state
+    assert changed == []
+
+
+def test_a_keep_time_renewed_right_before_the_mark_keeps_the_vm(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The guard renews without any lock: the mark itself asks for the stop the pass had read."""
+
+    async def body(vms: WorkVms) -> list[str]:
+        vm = await expired(world, vms)
+        get, looks = records.get, 0
+
+        async def renewed_after(db: Any, workvm_id: str) -> WorkVm | None:
+            nonlocal looks
+            looks += 1
+            found = await get(db, workvm_id)
+            if looks == 2:  # the look right before the mark
+                await records.update(db, vm.id, expect=("stopped",), stopped_at=world.now)
+            return found
+
+        monkeypatch.setattr(records, "get", renewed_after)
+        changed = await vms.idle_pass()
+        assert looks >= 2
+        return changed
+
+    changed = world.run(body)
+    assert kept_with_its_disk(world) == "stopped"
+    assert changed == []
+
+
+@pytest.mark.parametrize("lost", ["the boundary", "the age"])
+def test_the_second_look_under_the_lock_keeps_the_vm(world: World, lost: str) -> None:
+    """Review 2 of #3330: the boundary fails, or the clock of the device moves back, after the first look of the pass;
+    neither changes the row, and the VM goes once both are right again."""
+
+    async def body(vms: WorkVms) -> tuple[list[str], list[str]]:
+        vm = await expired(world, vms)
+        looks = 0
+
+        async def slow() -> bool:
+            nonlocal looks
+            looks += 1
+            if looks == 1 and lost == "the age":
+                world.now -= timedelta(minutes=5)
+            return lost == "the age" or looks != 2
+
+        vms._boundary_holds = slow  # type: ignore[method-assign]
+        kept = await vms.idle_pass()
+        assert looks == 2
+        assert kept_with_its_disk(world) == "stopped"
+        assert (await records.live(vms.deps.db, "stopped"))[0].stopped_at == vm.stopped_at
+        world.now += timedelta(minutes=5)
+        return kept, await vms.idle_pass()
+
+    kept, later = world.run(body)
+    assert (kept, len(later)) == ([], 1)
+
+
+def test_a_call_that_comes_during_the_mark_gets_the_vm_with_its_files(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #3330: the call registered its start while the store marked the VM, and found it deleted."""
+
+    async def body(vms: WorkVms) -> list[str]:
+        vm = await expired(world, vms)
+        claim = records.claim_stopped
+        starts: list[asyncio.Task[WorkVm | None]] = []
+
+        async def called(db: Any, marked: WorkVm, reason: str) -> bool:
+            starts.append(asyncio.create_task(vms._resume(vm)))
+            while not vms.resuming[vm.id]:
+                await asyncio.sleep(0)
+            return await claim(db, marked, reason)
+
+        monkeypatch.setattr(records, "claim_stopped", called)
+        changed = await vms.idle_pass()
+        [resumed] = await asyncio.gather(*starts)
+        assert resumed is not None
+        assert resumed.id == vm.id
+        return changed
+
+    changed = world.run(body)
+    assert kept_with_its_disk(world) == "running"
+    assert changed == []
+    assert rows(world)[0]["delete_reason"] is None
+
+
+@pytest.mark.parametrize("lost", ["the age", "the boundary", "the boundary on the way back"])
+def test_a_condition_lost_during_the_mark_keeps_the_vm(
+    world: World, monkeypatch: pytest.MonkeyPatch, lost: str
+) -> None:
+    """Reviews of #3350: while the store marks the VM the clock of the device moves back, or a round of the network
+    guard runs, which does not renew the keep time of a VM that is not `stopped`. The round may also run while the row
+    goes back to `stopped`."""
+
+    async def body(vms: WorkVms) -> tuple[list[str], list[str], list[str]]:
+        vm = await expired(world, vms)
+        claim, update = records.claim_stopped, records.update
+        rounds = vms.guard_rounds
+
+        async def guarded() -> None:
+            world.boundary = False
+            await vms.guard_pass()
+            world.boundary = True
+
+        async def slow(db: Any, marked: WorkVm, reason: str) -> bool:
+            done = await claim(db, marked, reason)
+            if lost == "the boundary":
+                await guarded()
+            else:
+                world.now -= timedelta(minutes=5)
+            return done
+
+        async def back(db: Any, workvm_id: str, **fields: Any) -> WorkVm | None:
+            if lost == "the boundary on the way back" and fields.get("expect") == ("deleting",):
+                await guarded()
+            return await update(db, workvm_id, **fields)
+
+        with monkeypatch.context() as patched:
+            patched.setattr(records, "claim_stopped", slow)
+            patched.setattr(records, "update", back)
+            kept = await vms.idle_pass()
+        assert kept_with_its_disk(world) == "stopped"
+        assert rows(world)[0]["delete_reason"] is None
+        assert vms.guard_rounds == rounds + (lost != "the age")
+        [stopped] = await records.live(vms.deps.db, "stopped")
+        assert stopped.stopped_at == (vm.stopped_at if lost == "the age" else world.now)
+        world.now += timedelta(minutes=5)
+        soon = await vms.idle_pass()
+        world.now += timedelta(seconds=vms.deps.settings.keep_stopped_seconds)
+        return kept, soon, await vms.idle_pass()
+
+    kept, soon, later = world.run(body)
+    assert kept == []
+    assert (len(soon), len(later)) == ((1, 0) if lost == "the age" else (0, 1))
+
+
+def test_a_short_disk_takes_no_stopped_vm_while_the_boundary_does_not_hold(world: World) -> None:
+    """Its session cannot fetch the files then (Review 1 of #3330)."""
+
+    async def body(vms: WorkVms) -> tuple[bool, bool]:
+        await expired(world, vms)
+        world.boundary = False
+        kept = await vms._drop_one_stopped()
+        assert kept_with_its_disk(world) == "stopped"
+        world.boundary = True
+        return kept, await vms._drop_one_stopped()
+
+    assert world.run(body) == (False, True)
+
+
+def test_a_vm_started_again_while_the_disk_is_short_is_not_dropped(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The same stale row in `_drop_one_stopped`: a call started the VM after the list of the stopped ones was read."""
+
+    async def body(vms: WorkVms) -> bool:
+        vm = await expired(world, vms)
+        live = records.live
+
+        async def started_after(db: Any, *states: str) -> list[WorkVm]:
+            found = await live(db, *states)
+            monkeypatch.setattr(records, "live", live)
+            assert await vms._resume(vm) is not None
+            return found
+
+        monkeypatch.setattr(records, "live", started_after)
+        return await vms._drop_one_stopped()
+
+    dropped = world.run(body)
+    assert kept_with_its_disk(world) == "running"
+    assert dropped is False
+
+
+def test_a_stopped_vm_a_call_waits_for_goes_neither_for_its_age_nor_for_the_disk(world: World) -> None:
+    """Its session is back and waits for the slot: the files are asked for right now."""
+
+    async def body(vms: WorkVms) -> tuple[list[str], bool, list[str]]:
+        vm = await expired(world, vms)
+        with vms._resuming(vm.id):
+            waiting = await vms.idle_pass(), await vms._drop_one_stopped()
+            assert kept_with_its_disk(world) == "stopped"
+        return *waiting, [vm.id] if await vms.idle_pass() == [vm.id] else []
+
+    kept, dropped, later = world.run(body)
+    assert (kept, dropped, len(later)) == ([], False, 1)
+
+
 @pytest.mark.parametrize("why", ["back during the deletion", "not ready", "ended", "ended but ready"])
 def test_a_new_vm_refused_by_the_boundary_names_it(world: World, why: str) -> None:
     """Review 2 of #3224: the boundary was looked at again only after the deletion, and may be back by then. Review 1:

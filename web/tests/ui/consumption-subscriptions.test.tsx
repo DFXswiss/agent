@@ -1,5 +1,5 @@
 // U-WEB-consumption (ADR-103 section 5, the owner's bug of 2026-12-04): every session row of the tab "Consumption"
-// names the Claude subscriptions that served it by their e-mail address (owner order of 2026-12-23) - an own record as
+// names the subscriptions that served it by their e-mail address (owner order of 2026-12-23) - an own record as
 // "My subscriptions" names it (opened in the browser, only when an own record served a session), another owner's one
 // by the address the hub returns with the entry sealed for the members, never by its owner, one without an address by
 // why with its ID - with its tokens, its
@@ -117,7 +117,10 @@ describe('the subscriptions of every session', () => {
         {
           access: 'subscription',
           current: { subscription_id: SUB, owner_id: w.me.id, primary: false },
-          served: [served(SUB, w.me.id, 4_000, 0.615), served(OTHER, STRANGER, 2_000, 0.3)],
+          served: [
+            { ...served(SUB, w.me.id, 4_000, 0.615), provider: 'claude' },
+            { ...served(OTHER, STRANGER, 2_000, 0.3), provider: 'openai' },
+          ],
           unattributed_tokens: 500,
         },
         { access: 'platform', current: null, served: [], unattributed_tokens: 6_500 },
@@ -133,6 +136,8 @@ describe('the subscriptions of every session', () => {
     expect(line(MAIN)).toHaveAttribute('data-current', SUB);
     // another owner's further subscription: by its sealed address, never by its owner (owner order of 2026-12-23)
     expect(line(MAIN)).toHaveTextContent('other-team@example.com: 2,000 tokens (30%;');
+    // each with its provider
+    expect(line(MAIN)).toHaveTextContent(/\(Team\).*provider: Claude,.*other-team@example\.com.*provider: ChatGPT,/);
     expect(line(MAIN)).toHaveTextContent('500 tokens without a subscription');
     expect(line(MAIN)).not.toHaveTextContent('now on no subscription');
     expect(line(CHILD)).toHaveTextContent(
@@ -153,6 +158,9 @@ describe('the subscriptions of every session', () => {
     expect(line(CHILD)).toHaveTextContent('Subscriptions: not reported by the hub');
     // the address came sealed with the entry and is opened after the answer
     await waitFor(() => expect(line(MAIN)).toHaveTextContent('other-team@example.com'));
+    // a provider the hub did not name is said to be missing, never guessed
+    expect(line(MAIN)).toHaveTextContent('provider: not reported,');
+    expect(line(MAIN)).not.toHaveTextContent('provider: Claude');
     expect(t.client.of('GET /v1/me/subscriptions')).toHaveLength(0);
   });
 
@@ -200,7 +208,7 @@ describe('the subscriptions of every session', () => {
     expect(line(MAIN)).toHaveTextContent('strangers-own@example.com: 10 tokens');
     // one whose owner stored no address yet: that fact, its ID and who stores it
     expect(line(MAIN)).toHaveTextContent(
-      `Address not stored yet (subscription ${UNSTORED}) – the person who owns the subscription opens “My ` +
+      `Address not stored yet (subscription ${UNSTORED}) – the person who owns the subscription opens “All ` +
         `subscriptions”`,
     );
     expect(line(MAIN)).not.toHaveTextContent('Subscription of');
@@ -343,6 +351,9 @@ describe('reading the answer', () => {
     const current = { subscription_id: SUB, owner_id: STRANGER, primary: false };
     expect(sessionSubscriptions({ ...good, current })?.current).toBe(SUB);
     expect(sessionSubscriptions(good)?.served[0]).toMatchObject({ subscriptionId: SUB, ownerId: STRANGER, tokens: 1 });
+    // the provider as the hub names it; an older hub names none
+    const named = { ...good, served: [{ ...good.served[0], provider: 'openai' }] };
+    expect([good, named].map((block) => sessionSubscriptions(block)?.served[0]?.provider)).toEqual([null, 'openai']);
   });
 
   it.each([

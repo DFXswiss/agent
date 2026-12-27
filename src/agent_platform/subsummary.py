@@ -149,36 +149,36 @@ def token_files(account: Account) -> bool:
 
 ORDER_PAUSES = (0.1, 0.15, 0.25, 0.4, 0.5)
 """The pauses before the figures are asked for again in seconds, the last one for every later time
-(SUB-SUMMARY-ORDER)."""
+(SUB-SUMMARY-ORDER, SUB-USAGE-ORDER)."""
 ORDER_ASKS = 120
 """How often the figures are asked for again: for about a minute."""
 SLEEP: Callable[[float], None] = time.sleep
 
 
-def _ordered(account: Account, params: dict[str, str]) -> dict[str, Any]:
-    """The answer with the figures (SUB-SUMMARY-ORDER): the hub makes them after the request and names an `order` until
-    they are there, by which they are asked for again - with every answer's own one, as the hub starts a new order for
-    one it no longer keeps. `hub_refused` (`summary_waiting`) after `ORDER_ASKS` times."""
+def ordered(account: Account, route: str, params: dict[str, str], *, waiting: str) -> dict[str, Any]:
+    """The answer of `route` with the figures (SUB-SUMMARY-ORDER, SUB-USAGE-ORDER): the hub makes them after the request
+    and names an `order` until they are there, by which they are asked for again - with every answer's own one, as the
+    hub starts a new order for one it no longer keeps. `hub_refused` (`waiting`) after `ORDER_ASKS` times."""
     order: dict[str, str] = {}
     for turn in range(ORDER_ASKS + 1):
         if turn:
             SLEEP(ORDER_PAUSES[min(turn, len(ORDER_PAUSES)) - 1])
         query = urlencode({**params, **order})
         # no `?` without a query: the hub signs and checks the target as received, where an empty query has no `?`
-        answer: dict[str, Any] = account.call("GET", ROUTE + (f"?{query}" if query else ""))
+        answer: dict[str, Any] = account.call("GET", route + (f"?{query}" if query else ""))
         if "order" not in answer:
             return answer
         placed = answer["order"]
         if not isinstance(placed, dict) or not isinstance(placed.get("id"), str):
             raise unverified("response_invalid")
         order = {"order": placed["id"]}
-    raise PlatformError("hub_refused", reason="summary_waiting")
+    raise PlatformError("hub_refused", reason=waiting)
 
 
 def read(account: Account, entries: list[dict[str, Any]], span: dict[str, str] | None = None) -> dict[str, Any]:
     """`GET /v1/me/subscriptions/summary` for the listed records (and the span of the course)."""
     found = query(entries, names=bool(entries) and token_files(account))
-    answer = _ordered(account, {**found, **(span or {})})
+    answer = ordered(account, ROUTE, {**found, **(span or {})}, waiting="summary_waiting")
     if not all(isinstance(answer.get(name), dict) for name in ("general", "fable")):
         raise unverified("response_invalid")
     return answer
@@ -317,7 +317,7 @@ def _order(keys: list[str], variant: dict[str, Any], sort: str, entries: dict[st
     """The keys in the order of "Sorted by" (2026-12-04): "alphabetical" - the own subscription first, then by the name
     in lower case (code point order), then by key, as the page -, or the hub's rank of a figure, the subscriptions of
     one rank alphabetical. The subscriptions of other owners (ADR-703, source `shared`) follow the own ones apart, in
-    the same order among themselves, as the page lists them ("Used by your tasks, owned by others")."""
+    the same order among themselves, as the page lists them (`/subscriptions/all`)."""
     items = {item["key"]: item for item in variant["subscriptions"]}
     names = {key: _sort_name(item, entries) for key, item in items.items()}
 

@@ -554,14 +554,17 @@ class Lima:
                     self._call("start", [*argv, own], timeout=timeout)
                 except LimaError as exc:
                     failed = exc
-                if asked.over():  # the end may have come before the instance ran
-                    self._end_again(own)
-                    raise LimaError("lima_cut_off", "start") from failed
-                if failed is None:
-                    return
-                failed.attempts = attempt
-                if failed.reason not in TRANSIENT_REASONS or attempt == START_ATTEMPTS:
-                    raise failed
+                try:
+                    if asked.over():  # the end may have come before the instance ran
+                        self._end_again(own)
+                        raise LimaError("lima_cut_off", "start") from failed
+                    if failed is None:
+                        return
+                    failed.attempts = attempt
+                    if failed.reason not in TRANSIENT_REASONS or attempt == START_ATTEMPTS:
+                        raise failed
+                finally:
+                    del failed  # its traceback holds this frame (HOT-63)
                 with contextlib.suppress(LimaError):  # the host agent that came up late, before the next try
                     self._call("stop", ["stop", "-f", own])
             self.pause(START_PAUSE_S * attempt)

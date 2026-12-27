@@ -37,6 +37,13 @@ IGNORED: LiteralString = (
 )
 """Whether the caller ignores the pull request `p` (one probe of the index `core_pull_ignore_user`)."""
 
+NOT_IGNORED: LiteralString = (
+    "NOT EXISTS (SELECT 1 FROM hub.core_pull_ignore i WHERE i.user_id = %(user)s AND i.core_pull_id = p.id"
+    " AND i.removed_at IS NULL OFFSET 0)"
+)
+"""That the caller does not ignore `p`, always as that one probe: without `OFFSET 0` the planner may join instead and
+compare every pull request with every ignored one while the statistics are missing or old (ADR-1191: 599 ms)."""
+
 LISTED: LiteralString = (
     "SELECT i.id, p.id, r.full_name, r.alias, p.number, p.title, p.state, i.created_at"
     " FROM hub.core_pull_ignore i JOIN hub.core_pull p ON p.id = i.core_pull_id"

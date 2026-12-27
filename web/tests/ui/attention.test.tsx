@@ -50,6 +50,7 @@ import { AppEnvProvider } from '../../src/ui/shell/context';
 import { Nav } from '../../src/ui/shell/Nav';
 import { type CredWorld, storedRecord } from '../core/credentials/world';
 import { idOf, T0 } from '../core/log/world';
+import { MODELS } from '../core/tasks/models-fixtures';
 import { Secret } from '../../src/core/crypto/secret';
 import {
   asked,
@@ -245,6 +246,17 @@ describe('situation view', () => {
     expect(await screen.findByTestId('overview')).toBeInTheDocument();
   });
 
+  it('waits on Home as well while the signed-in user is not known yet', async () => {
+    const t = await world(() => ({}));
+    act(() => t.store.update('me', (me) => ({ ...me, userId: null })));
+    mount(t, `/o/${t.org}`);
+    expect(screen.getByTestId('home.loading')).toBeInTheDocument();
+    expect(screen.queryByTestId('home.screen')).toBeNull();
+    act(() => t.store.update('me', (me) => ({ ...me, userId: t.me.id })));
+    expect(await screen.findByTestId('home.screen')).toBeInTheDocument();
+    expect(screen.queryByTestId('home.loading')).toBeNull();
+  });
+
   it('shows the list of each tile with its entries', async () => {
     const t = await world((w) => ({
       needs_decision: [item(w, 'q', { reason: 'question' })],
@@ -425,6 +437,30 @@ describe('situation view', () => {
     expect(router.state.location.search).toBe('');
   });
 
+  it.each(['by a click', 'by the keyboard'])('counts a searched choice of the composer as its use, %s', async (how) => {
+    const t = await world();
+    const none = { ...SUMMARY, done_since: 0, open_total: 0 };
+    serve(t, () => none);
+    const [first] = MODELS.models;
+    t.client.on(`GET /v1/orgs/${t.org}/models`, () => ({
+      ...MODELS,
+      models: Array.from({ length: 12 }, (_, index) => ({ ...first!, model_id: `m${index}`, label: `Model ${index}` })),
+    }));
+    mount(t, `/o/${t.org}`);
+    const field = await screen.findByTestId('composer.model');
+    fireEvent.click(field);
+    if (how === 'by a click') {
+      fireEvent.click(screen.getAllByTestId('composer.model.option')[3]!);
+    } else {
+      for (const key of ['ArrowDown', 'ArrowDown', 'ArrowDown', 'Enter']) fireEvent.keyDown(field, { key });
+    }
+    expect(field).toHaveAttribute('data-value', 'm2');
+    // the first task appears: the used composer stays
+    act(() => putSummary(t.store, t.org, SUMMARY));
+    expect(screen.getByTestId('home.new')).toHaveAttribute('data-open', 'true');
+    expect(field).toBeInTheDocument();
+  });
+
   /** The org's counters of an earlier visit in the store, and the hub's counters of this visit held back until
    *  `release` is called (the page opens before the hub answers). */
   async function revisit(now: typeof SUMMARY) {
@@ -560,7 +596,7 @@ describe('situation view', () => {
     expect(entry).toHaveTextContent('Check needed – pass the check now');
     expect(within(entry).getByTestId('subscriptions.need.action')).toHaveAttribute(
       'href',
-      `/subscriptions?login=${SUB}`,
+      `/subscriptions/all?login=${SUB}`,
     );
     await waitFor(() => expect(tile()).toHaveAttribute('data-count', '1'));
     expect(within(group).queryByTestId('attention.empty')).toBeNull();
@@ -755,6 +791,10 @@ describe('situation view', () => {
           need: { cause: 'token_expired', blocker: 'human_check', since: at(ids.indexOf(id) + 1) },
         })),
       }));
+      // the figures of the hub name every one of them as asking (`owner_requests`), in the order of the list
+      const listed = [...ids].reverse();
+      const rows = listed.map((id) => hubRow(id, { measured_at: at(1), unreadable: true }));
+      w.client.on(HUB_SUMMARY, () => asked(T0, listed, variant(T0, rows)));
       for (const id of ids) {
         const sealed = await storedRecord(
           w as unknown as CredWorld,
@@ -788,7 +828,7 @@ describe('situation view', () => {
     const all = screen.getByTestId('home.situation.subscriptions');
     expect(within(many.group).queryByTestId('attention.subscriptions.all')).toBeNull();
     expect(all).toHaveTextContent(/^Show all 5 subscriptions that need you$/);
-    expect(all).toHaveAttribute('href', '/subscriptions');
+    expect(all).toHaveAttribute('href', '/subscriptions/all?waiting=1');
     expect(all).toHaveAttribute('data-total', '5');
     expect(within(many.group).queryByTestId('attention.empty')).toBeNull();
     // the tile keeps counting the tasks and the subscriptions
@@ -1610,6 +1650,10 @@ describe('the one overview of all tasks', () => {
     fireEvent.click(count('answer'));
     expect(router.state.location.search).toBe('');
     expect(await screen.findByTestId('attention.group.situation:answer')).toBeInTheDocument();
+    // the chosen "By situation" leads nowhere
+    fireEvent.click(screen.getByTestId('agents.switch.situation'));
+    expect(router.state.location.pathname).toBe(`/o/${t.org}/situation`);
+    expect(screen.getByTestId('agents.switch.situation')).toHaveAttribute('aria-pressed', 'true');
     fireEvent.click(screen.getByTestId('agents.switch.person'));
     expect(router.state.location.pathname).toBe(`/o/${t.org}/people`);
   });

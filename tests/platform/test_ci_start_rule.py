@@ -147,9 +147,9 @@ results of the heavy tests (ADR-2559) and the records of the head through the AP
 `release gate`, which main's ruleset requires, with every item in its run's job summary (a former
 `release gate / <item>` status already on a head is kept up to date)."""
 HEAVY_CHECK_FILE = "platform-heavy-results-check.yml"
-"""ADR-2559: the heavy results check of the release pull request develop -> staging. A person starts it; it reads the
-result file at the head and posts the status `heavy results check`, which no ruleset requires. It is pinned whole
-(`CONTROL_FILE_PINS`)."""
+"""ADR-2559: the heavy results check of the release pull request develop -> staging once more. A person starts it; it
+reads the result file at the head and posts the status `heavy results check`, which no ruleset requires and which the
+push run of develop posts by itself. It is pinned whole (`CONTROL_FILE_PINS`)."""
 CONTROL = frozenset({"platform-release-source.yml", "auto-release-pr.yaml", RELEASE_GATE_FILE})
 """Control workflows: no build and no test; their triggers and jobs are pinned exactly (`CONTROL_PINS`). The A38 guard
 (`a38-guard.yml`) and its release signal (`a38-pr-event.yml`) are no workflows of this repository any more: the approval
@@ -167,15 +167,15 @@ CONTROL_PINS = {
 runner or job fails until the owner's rule covers it and the pin is updated here."""
 CONTROL_SCRIPTS = {
     "scripts/release-ancestry.sh": "4c4beee89914e9cf149ad5b603d83dfab8402876c178db0bc32a364779b54d6c",
-    "scripts/heavy_results_check.py": "dac67212cc70c50c06a79a854fcc00395d93f535fcf6ea2ba9608b7d9479e2e9",
+    "scripts/heavy_results_check.py": "c4ff91e3555463d9f721cff351f93f0d8410f60d9ab5fbc1271522754cce6a27",
     "scripts/heavy_tests.py": "d74b82d9a50aa4b4917fe19ea4145044f6aa40dede17d17a6d3ef361e79f4b77",
     "scripts/last_test_results.py": "4c3e77eb3189b9f5fd192bb600bc8806f8712f733d479fa8e839eedebb2c3ab4",
-    "scripts/list_entries.py": "cd89ffda42a74eb8966cedfb36ac1a27114cfbbc756c3e553864984c496ef438",
+    "scripts/list_entries.py": "6a7c6f6054768892c6da056fcb20f0875eafc1be1afed6a0f98c256a8d10874d",
     "scripts/measure_response_time.py": "e2b0fea77b1b418610f8cc5fdcec6255e2046bbc77409070cd516ff050ba0a66",
-    "scripts/response_times.py": "a80313baf50cce863ae847f660ec6072c56fd21c503c144955f39f440d8876ad",
-    "scripts/response_times_check.py": "596dcfb8950e87a53fe486503a56ddcbebb662c00ff38f740607b36659027464",
+    "scripts/response_times.py": "a8058766d6f6dd9fbf1d40bd7cd97ca18f027dc29b41dd8c70aa8d54f325db41",
+    "scripts/response_times_check.py": "61ae1e3c4d911c07d3118558f71c592c73cc4558bc0e4a9e0fbabe33c3b16593",
     "scripts/response_times_recorder.py": "29c0dc827adfc8fdb1283a9217da2361bede03b558ce17805e19436963decbb2",
-    "tests/platform/hub_call_inventory.py": "a2c7f131311035e4c2af899f091b4d363050bab5eb095dad7fb5cdc5d29e317f",
+    "tests/platform/hub_call_inventory.py": "8d8ee7e8d92ad339f0bf4b65df84bed44cab756d20d14119bd1e8b241665190e",
 }
 """SHA-256 of every repository script a control job runs, and of every script such a script names (Review 2 of #895):
 the pin of `CONTROL_PINS` covers the workflow file, not the script a control job runs from the pull request's head, so
@@ -204,8 +204,8 @@ CONTROL_FILE_PINS = {
     f"{WF}ci-cancel-platform-pr-check.yml": "efce5080f7d673c84c2d7a54b20146a6c45ee59a104abdda0c07023d1c7f1d87",
     f"{WF}ci-cancel-nothing.yml": "b14273d0af1bed28f763d0c98775c3f74dac1c1167a6db25c1655c0bc8b91a52",
     f"{WF}platform-release-source.yml": "57a715fc4cce8878337c4c01efe3e83272fbc3c88e9581af4b444413486efff8",
-    f"{WF}{RELEASE_GATE_FILE}": "fde20852a010134f629b67a7309fac28147f3cccc0ad2b79de457a4736452bd6",
-    f"{WF}{HEAVY_CHECK_FILE}": "ca53e60fe493f4f455df0bd0e4c4047d0baf69d756ea732b987e6e9a527bb321",
+    f"{WF}{RELEASE_GATE_FILE}": "f6895396e6b1ba171d883a077a311f41062a50622fe1a82aa8316d4c1af7474d",
+    f"{WF}{HEAVY_CHECK_FILE}": "c6a1cf8fc2b50582d081dc885aa63c4fb98a56c01f06553bcd82bb7b656606c5",
     "examples/a38-guard.yml": "1b447fbacd6c65908fcbd2cd3111800fa4661ee8aa28a19946f9e54be1aebef6",
     "examples/a38-pr-event.yml": "5fc82bf9d7abc319af7aae11bfa161c58d3bc026ca7f64423048dc64182c979a",
 }
@@ -6163,6 +6163,11 @@ CANCEL_EXCEPTIONS_RULE = (
 """A review of another repository of the rule: the cancellers' exceptions, all five, where the cancel rule is stated
 (the fifth is the path filter of ADR-957, addendum "No canceller run on a release commit": no loss of coverage stays
 unstated)."""
+MEASURING_EXCEPTION_RULE = (
+    "The pull request of a measuring run is the second exception: the hub dispatches the light checks of exactly the "
+    "head it wrote itself, without any review"
+)
+"""ADR-2852 points 16 and 17, in the same words in CONTRIBUTING and ADR-902."""
 CI_START_SENTENCES: dict[str, tuple[str, ...]] = {
     "CONTRIBUTING.md": (
         "(2) the label `ci` does not lift that gate, and a new commit voids it until a Review 1 comment names the new "
@@ -6172,9 +6177,10 @@ CI_START_SENTENCES: dict[str, tuple[str, ...]] = {
         "(5) a newer commit cancels everything of the older one at once (the canceller `ci-cancel.yml`, one run per "
         "push whose jobs only call a skipped job and take no runner, ADR-957), and closing a pull request ends its "
         "runs the same way; a heavy suite a person started by hand on develop, staging or main runs to its end;",
-        "The only exception to the Review 1 hold: the bot-opened release pull requests (`develop` -> `staging`, "
+        "The first exception to the Review 1 hold: the bot-opened release pull requests (`develop` -> `staging`, "
         "`staging` -> `main` from this repository's own branch) get no review comments by this repository's rule and "
         "keep their light checks without a Review 1 comment.",
+        MEASURING_EXCEPTION_RULE,
         CANCEL_EXCEPTIONS_RULE,
         # the Review 1 definition of point 1: a bot's association never counts (Review 1 pass 6)
         "A Review 1 comment for the head is an issue comment on the pull request by an `OWNER`, `MEMBER`, "
@@ -6183,7 +6189,9 @@ CI_START_SENTENCES: dict[str, tuple[str, ...]] = {
     ),
     "docs/a38.md": (
         "The label `ci` does not lift the gate; a new commit voids it.",
-        "A newer commit cancels everything of the older one at once, without a runner (`ci-cancel.yml`, one run per "
+        "In every repository a newer commit of a pull request cancels the runs of the older one.",
+        "The runs of an older commit ([Start and budget of the checks](#start-and-budget-of-the-checks)) are cancelled "
+        "here at once and without a runner (`ci-cancel.yml`, one run per "
         "push, [ADR-957](platform/adr/957-fewer-ci-runs-per-head.md)), apart from the "
         "five cases CONTRIBUTING.md states: the close of a pull request that GitHub reports as conflicting, a newer "
         "commit of a release pull request (the `pull_request` runs of `release source branch` and the release gate "
@@ -6206,17 +6214,20 @@ CI_START_SENTENCES: dict[str, tuple[str, ...]] = {
         "to a "
         "branch created before this rule, a push that changes no file); a heavy suite a person started by hand on "
         "develop, staging or main runs to its end; the deploy workflows keep their serialization.",
-        "Only the bot-opened release pull requests keep their light checks without a Review 1 comment.",
+        "Only the bot-opened release pull requests keep their light checks without a Review 1 comment, and the head a "
+        "measuring run wrote gets them from the hub without a review "
+        "([ADR-2852](2852-the-hub-measures-develop-every-night.md) point 17).",
         "a newer commit cancels everything of the older one at once (apart from the five cases of section 1 point 3; a "
         "heavy suite a person started by hand on develop, staging or main runs to its end);",
-        "The only exception to the Review 1 hold: the bot-opened release pull requests",
+        "The first exception to the Review 1 hold: the bot-opened release pull requests",
+        MEASURING_EXCEPTION_RULE,
         CANCEL_EXCEPTIONS_RULE,
     ),
 }
 """The CI start rule itself, pinned word for word in CONTRIBUTING and the ADR's summary: the label `ci` does not lift
 the gate, a new commit voids it, a draft also needs `ci`, heavy suites only by hand, a newer commit cancels the older
-one apart from the four cases of the cancellers' limits, and the release pull requests are the only exception to the
-Review 1 hold."""
+one apart from the five cases of the cancellers' limits, and the release pull requests and the pull request of a
+measuring run (ADR-2852) are the two exceptions to the Review 1 hold."""
 EXCEPTION_WRONG = (
     "The only exception: the bot-opened",
     "The only exception are the bot-opened",
@@ -7445,6 +7456,9 @@ def test_the_part_platform_runs_the_static_checks_and_platform_static_none() -> 
     assert platform[at - 1] == {"run": 'python3 -m pip install -q -e ".[platform,platform-test,login]"'}
     assert platform[at + 1]["name"] == "The fast consistency tests of the platform"
     assert [step.get("uses") for step in platform[at + 2 : at + 4]] == [CACHE_SAVE_ACTION, CACHE_SAVE_ACTION]
+    # after the saves, so that an old row on develop costs no later run its cache
+    assert platform[at + 4]["name"] == dispatch_status.LISTS_STEP
+    assert at + 5 == len(platform) - 2
     assert platform[-2]["name"] == "The time of this part"
     assert platform[-1] == dispatch_status.light_final("platform-pr-check.yml", "platform")
     assert [step for step in platform if "uses" in step and step["uses"] == SETUP_NODE_ACTION] == []

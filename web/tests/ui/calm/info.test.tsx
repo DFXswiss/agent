@@ -168,7 +168,7 @@ const RESTORED: readonly (readonly [source: string, testId: string, key: string]
   ['src/ui/screens/task/UrgencyHoldLine.tsx', 'task.urgency-hold.info', 'model.urgency.hold.rule'],
   ['src/ui/screens/task/glance/GlancePullsScreen.tsx', 'glance.pulls.page.info', 'glance.pulls.all.note'],
   ['src/ui/screens/offers/Offers.tsx', 'offers.calc.info', 'offers.calc.lead'],
-  ['src/ui/subscriptions/ProviderList.tsx', 'subscriptions.shared.info', 'subscriptions.shared.hint'],
+  ['src/ui/screens/subscriptions/SubscriptionsAllScreen.tsx', 'subscriptions.shared.info', 'subscriptions.shared.hint'],
   ['src/ui/subscriptions/AddSeveral.tsx', 'subbatch.info', 'subscription-login.batch.intro'],
   ['src/ui/screens/subscriptions/SubscriptionLimitsScreen.tsx', 'sublimits.info', 'sublimits.intro'],
   ['src/ui/subscriptions/UsageParts.tsx', 'subusage.figures.info', 'subusage.explain.total'],

@@ -62,17 +62,18 @@ import os
 import re
 import threading
 import time
-from collections.abc import Callable, Generator, Iterable, Iterator
+from collections.abc import Callable, Generator, Iterable, Iterator, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextvars import ContextVar, Token
 from dataclasses import dataclass, field
 from typing import Any, Self
 
 import psycopg
-from psycopg import sql
+from psycopg import Transaction, pq, sql
 from psycopg.abc import Params, PQGen
 from starlette.types import Scope
 
+from agent_hub.audit.chain import detached
 from agent_hub.http import open_calls
 
 LOGGER = "agent_hub.timing"
@@ -106,11 +107,12 @@ MAX_SHAPES = 4096
 SQL_SHOWN = 80
 """Characters of a statement's shape shown in a log line and in `agent_hub_statement_info`."""
 _LITERALS = re.compile(
+    r"(?=[$'.\d]|[BbEeNnXx]'|[Uu]&')(?:"  # where a constant can start at all: every other character is passed at once
     r"\$((?:[A-Za-z_][A-Za-z0-9_]*)?)\$.*?\$\1\$"  # a dollar-quoted string: $$...$$, $tag$...$tag$
     r"|(?<![A-Za-z0-9_])[Ee]'(?:[^'\\]|\\.|'')*'"  # an escape string: E'...\'...'
     r"|(?<![A-Za-z0-9_])(?:[BbXxNn]|[Uu]&)?'(?:[^']|'')*'"  # a string, also B'', X'', N'', U&''
     r"|(?<![A-Za-z0-9_.$])0[xXoObB][0-9A-Fa-f_]+\b"  # 0x1F, 0o17, 0b101
-    r"|(?<![A-Za-z0-9_.$])(?:\d[\d_]*(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?\b",  # 12, 1_000, 1.5, .5, 1e5, 2.5E-3
+    r"|(?<![A-Za-z0-9_.$])(?:\d[\d_]*(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?\b)",  # 12, 1_000, 1.5, .5, 1e5, 2.5E-3
     re.DOTALL,
 )
 """The quoted and numeric constants of a statement's text."""
@@ -728,10 +730,12 @@ def owned[**P, R](kind: str, name: str, function: Callable[P, R]) -> Callable[P,
 def owned_context(kind: str, name: str) -> contextvars.Context:
     """A copy of the current context whose owner is `<kind> <name>`: the `context` of `asyncio.create_task` for a task
     of the process that would otherwise count under whatever context created it (the lifespan, or a request that has
-    answered long ago). When the owner cannot be set, the failure is counted and the task still runs."""
+    answered long ago). Such a task is no part of the request's write, so the copy drops the check of that write
+    (`agent_hub.audit.chain.detached`). When the owner cannot be set, the failure is counted and the task still
+    runs."""
     if kind not in OWNER_KINDS:
         raise ValueError(f"an owner kind is one of {OWNER_KINDS}")
-    context = contextvars.copy_context()
+    context = detached(contextvars.copy_context())
     try:
         context.run(CURRENT.set, Owner("", name, kind))
     except Exception:
@@ -810,7 +814,9 @@ def _composed_key_of(query: sql.Composable) -> object:
 
 
 def _shape(text: str) -> Shape:
-    folded = _SPACE.sub(" ", _LITERALS.sub("?", text)).strip() or EMPTY_STATEMENT
+    # `split` folds the spaces `_SPACE` names, in a quarter of its time: right after a restart of the hub a request
+    # shapes the text of each of its statements for the first time (ADR-1191)
+    folded = " ".join(_LITERALS.sub("?", text).split()) or EMPTY_STATEMENT
     digest = hashlib.blake2b(folded.encode("utf-8"), digest_size=6).hexdigest()
     # a constant the pattern did not recognise could carry a value: such a statement is named by its hash alone
     return Shape(digest, f"(statement {digest})" if _LEFTOVER.search(folded) else folded[:SQL_SHOWN])
@@ -965,6 +971,61 @@ class TimedConnection(psycopg.Connection[Any]):
     """How many statements of a `TimedCursor` or timed waits of a pipeline run on the connection now: a command sent
     inside one is timed as part of it (the `BEGIN` psycopg sends before a statement outside a transaction, the commands
     psycopg queues in a pipeline), not as a command of its own, and a wait inside one is part of it."""
+
+    carrier: Callable[[Sequence[str]], object] | None = None
+    """Who sends the event notifications of this connection's transactions once they are committed: the live bus of this
+    process, set by the pool at every lending (`agent_hub.db.pool.HubPool.carry`); None without one, and the storing
+    statement then notifies itself (`agent_hub.events.notify.carried`)."""
+    held: tuple[str, ...] = ()
+    """The notifications that wait for the commit of the running transaction (`hold`)."""
+
+    def hold(self, texts: Sequence[str]) -> None:
+        """Hand `texts` to the `carrier` once the running transaction is committed; a rollback, also one of the
+        savepoint they belong to, drops them."""
+        self.held = (*self.held, *texts)
+        self._hand_over()
+
+    def _hand_over(self) -> None:
+        """Give the held notifications to the carrier when no transaction runs any more: a `COMMIT` still on its way in
+        a pipeline is not done, and a released savepoint commits nothing."""
+        if self.held and self.pgconn.transaction_status == pq.TransactionStatus.IDLE:
+            texts, self.held = self.held, ()
+            if self.carrier is not None:
+                self.carrier(texts)
+
+    def _drop_failed(self) -> None:
+        """Drop what a failed transaction held: the server answers its `COMMIT` with a rollback and no error."""
+        if self.held and self.pgconn.transaction_status == pq.TransactionStatus.INERROR:
+            self.held = ()
+
+    def commit(self) -> None:
+        self._drop_failed()
+        try:
+            super().commit()
+        except BaseException:
+            self.held = ()
+            raise
+        self._hand_over()
+
+    def rollback(self) -> None:
+        self.held = ()
+        super().rollback()
+
+    @contextlib.contextmanager
+    def transaction(self, savepoint_name: str | None = None, force_rollback: bool = False) -> Iterator[Transaction]:
+        """psycopg's own block; what was held inside it is dropped when it is rolled back (`hold`)."""
+        before = self.held
+        kept = ended = False
+        try:
+            with super().transaction(savepoint_name, force_rollback) as running:
+                yield running
+                self._drop_failed()
+                ended = True
+            kept = ended and not force_rollback  # psycopg swallows a `Rollback` raised in the block
+        finally:
+            if not kept:
+                self.held = before
+            self._hand_over()
 
     def _exec_command(self, command: Any, *args: Any, **kwargs: Any) -> Generator[Any, Any, Any]:
         """psycopg's own generator for a command inside a statement (no wrapper), else `_timed_command`."""

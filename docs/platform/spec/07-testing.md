@@ -279,10 +279,10 @@ and the agent tool.
 - ID: E2E-38
   - Name: Device assignment and scheduling
   - Topology: T1
-  - Steps (summary): Two devices (second runner instance with its own home on the runner device) assigned to one wg; a second wg with first one of them, then both; a device with one VM slot for two wgs
+  - Steps (summary): Two devices (second runner instance with its own home on the runner device) assigned to one wg; a second wg with first one of them, then both; a device whose RAM for VMs is taken away while the wg's VM is stopped there
   - Asserted outcomes: Scheduler order of 03 §4.6.2 (ADR-1452, ADR-819): the device is one the order allows by the database as it stood at the placement - the fewest work units, then the lowest stored load score (`hub.device.load_score`), both devices on a full tie (they take turns by `hub.placement_turn`);
     only assigned devices are candidates; the estimate follows the wg's VM on the chosen device (running 2500 ms, stopped 6500 ms, a pool VM 3000 ms);
-    a running VM of the wg attracts nothing when the other device's score is not higher; a device that refused for lack of capacity is left out until its next heartbeat
+    a device where a running VM of the wg and the session's program has room goes before that order (ADR-3028); a device without RAM for a VM takes no session, with the wg's stopped VM as well: the task waits with `capacity_exhausted` and starts there once the RAM is free
 - ID: E2E-39
   - Name: Existing user joins a further org
   - Topology: both
@@ -535,7 +535,7 @@ and the agent tool.
 - ID: PERF-06
   - Name: Device capacity (KOR-60)
   - Pass criterion: Stepwise load on one runner device with the model double, only with `E2E_PERF_CAPACITY=1` in the exclusive measuring mode:
-    sessions in one workgroup VM, then workgroup VMs with one session each, until a fixed bound breaks (start p95 ≤ 30 s, first answer p95 ≤ 45 s, hub health p95 ≤ 1 s, runner status p95 ≤ 10 s, device memory ≤ 85 %, session memory of one VM ≤ 80 % of the VM, every new session answered, every sample present) or no VM slot is left.
+    sessions in one workgroup VM, then workgroup VMs with one session each, until a fixed bound breaks (start p95 ≤ 30 s, first answer p95 ≤ 45 s, hub health p95 ≤ 1 s, runner status p95 ≤ 10 s, device memory ≤ 85 %, session memory of one VM ≤ 80 % of the VM, every new session answered, every sample present) or no RAM for a VM is left.
     Records the capacity statement (section 2.2.1), no target: fails only when no step stayed within the bounds.
     Its bound of the hub's health (p95 ≤ 1 s) is open as a place under rule [E-87](../KONZEPT.md#e-87) until the owner decides or its repair is merged ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) sections 6 and 9)
 
@@ -556,18 +556,18 @@ The settings below are those of the measurement; since [ADR-1085](../adr/1085-vm
 - Dimension: Workgroup VMs on the device
   - Setting: `VM_MEMORY_MIB` 8192
   - Capacity within every bound: 24 VMs (start p95 8.2 s, device memory 30 %)
-  - Next step: no free slot (28 slots)
-  - Bottleneck: the slot budget, not the load: 0.7 GiB device memory per VM with one idle session
+  - Next step: no RAM left (it holds 28 VMs of this size)
+  - Bottleneck: the RAM promised to the VMs, not the load: 0.7 GiB device memory per VM with one idle session
 - Dimension: Workgroup VMs on the device
   - Setting: `VM_MEMORY_MIB` 4096
   - Capacity within every bound: 50 VMs (start p95 8.9 s, device memory 37 %)
-  - Next step: no free slot (56 slots)
-  - Bottleneck: the slot budget
+  - Next step: no RAM left (it holds 56 VMs of this size)
+  - Bottleneck: the RAM promised to the VMs
 - Dimension: Workgroup VMs on the device
   - Setting: `VM_MEMORY_MIB` 2048
   - Capacity within every bound: 100 VMs (start p95 12.8 s, device memory 51 %)
-  - Next step: no free slot (112 slots)
-  - Bottleneck: the slot budget
+  - Next step: no RAM left (it holds 112 VMs of this size)
+  - Bottleneck: the RAM promised to the VMs
 
 In every step the hub answered `GET /v1/health` with p95 ≤ 23 ms and `agent-runner status` with p95 ≤ 260 ms; no
 session failed; CPU stayed below 5 cores of 36 (load average ≤ 10 at 100 VMs).
@@ -1074,7 +1074,7 @@ pull request (`scripts/agent_ci_check.py`, [ADR-817](../adr/817-ci-never-queues-
   - Trigger: dispatch by the gate `ci after review 1` after the Review 1 comment of the head, only for an open PR of this repository into `develop` (inputs `pr`, `head`; a moved head fails the first step, ADR-902); push to `develop`, `staging` or `main`, whose run of the head's commit is the release PR's (ADR-957); manual
   - Trigger: `merge_group` of the merge queue of `develop` (`branches: [develop]`) where its ruleset requires one, on the queue's branch `gh-readonly-queue/develop/...` that holds the merge result; the first step accepts no other branch ([ADR-1458](../adr/1458-a-merge-queue-checks-every-merge-into-develop.md))
   - Jobs: the parts run on runners of their own ([ADR-1998](../adr/1998-only-light-checks-run-automatically-on-a-push.md), amendment of 2026-12-24 on runners of their own).
-    The `timeout-minutes: 10` of every job is a safety net against a hung job, not the budget; the default CI budget of 10 runner-minutes in total per event is held by the measured running time of all automatic jobs (`tests/platform/test_ci_budget.py`).
+    The `timeout-minutes: 10` of every job is a safety net against a hung job, not the budget; the default CI budget of 10 runner-minutes in total per event is held by the measured running time of all automatic jobs (`docs/ci-runner-budget.md`, held by `tests/platform/test_ci_budget.py`).
     `platform` (`platform tests`) runs the JSON, Markdown and platform consistency checks on every event; `web` (`web checks and release build`) the web consistency, UI and E2E static checks and then the release build checks, on one runner with one setup and one `npm ci`.
     `check`, the required check of the pull-request lifecycle (ADR-863), starts after the two parts and is green only when every part is green; a part that is missing, skipped, failed or cancelled makes it red.
     No part stands skipped, since the release gate judges every job of a light run: `web` runs on every run and decides in its second step whether the run needs its work.
@@ -1086,7 +1086,9 @@ pull request (`scripts/agent_ci_check.py`, [ADR-817](../adr/817-ci-never-queues-
     A dispatch on `develop` or `main` runs every part.
     Each part says its time last and warns when it took more than 7 minutes; the part `web` prints the output of each of its two checks in a group of its own and fails unless both passed.
     `platform` also runs the static checks of `platform-static.yml` with its one setup, on every event, after its install of the platform, platform-test and login extras and before the platform consistency tests ([ADR-2775](../adr/2775-caches-of-the-light-checks-and-the-budget-of-the-event.md)).
-    On a dispatch it posts their commit status `platform-static / static (workflow_dispatch)`, `pending` before its checkout and their result in its last step; a failure of them fails `platform` and so `check`.
+    `platform` also judges the two lists of the release gate with `scripts/list_checks.py` after its tests, on a feature branch and on `develop`, and posts the statuses `heavy results check` and `response times check` ([ADR-2559](../adr/2559-releases-need-fresh-results-of-the-heavy-tests.md#amendment-of-2026-12-27-both-lists-are-judged-early)).
+    On `develop` every row that would hold the release fails it; on a feature branch only what the change itself brings does.
+    On a dispatch `platform` posts the commit status `platform-static / static (workflow_dispatch)` of the static checks, `pending` before its checkout and their result in its last step; a failure of them fails `platform` and so `check`.
     `check` warns when the whole event passes 540 s of the 600 s of the budget: the jobs of its run, the run of `platform-static` for the same head and event, and the longest measured other automatic work of the event ([ADR-2775](../adr/2775-caches-of-the-light-checks-and-the-budget-of-the-event.md)).
     The parts `platform` and `web` keep the installed Python environment in a cache, which `platform` saves and `web` only reads, and `platform` also keeps mypy's cache, under the scope rule of [ADR-2775](../adr/2775-caches-of-the-light-checks-and-the-budget-of-the-event.md).
 - Workflow: `platform-static.yml`
@@ -1124,7 +1126,7 @@ pull request (`scripts/agent_ci_check.py`, [ADR-817](../adr/817-ci-never-queues-
   - Trigger: manual only, by a person or on a person's order, on any branch, with the optional input `runs` ([ADR-2968](../adr/2968-the-heavy-tests-a-branch-touches-run-on-one-github-runner.md))
   - Jobs: `due-tests` (360 minutes) names the heavy test runs with `scripts/due_tests.py select`, prepares what the workflows of their suites prepare, starts them one after the other with `scripts/due_tests.py run` and publishes the lines for `scripts/due_tests.py enter`; it commits nothing and posts no commit status
 - Workflow: `platform-heavy-results-check.yml` (`heavy results check`)
-  - Trigger: manual only, by a person on `develop` who wants to know how the results stand; it holds nothing ([ADR-2559](../adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)); on any other branch it fails
+  - Trigger: manual only, by a person on `develop` who wants the same head judged again; it holds nothing, while `check` of `platform-pr-check` judges both lists by itself and holds this merge ([ADR-2559](../adr/2559-releases-need-fresh-results-of-the-heavy-tests.md#amendment-of-2026-12-27-both-lists-are-judged-early)); on any other branch it fails
   - Jobs: `check` (3 minutes) reads `docs/platform/test-results.csv` and the source of the tests at the head of that release pull request with `scripts/heavy_results_check.py --commit`, starts no test,
     and posts the commit status `heavy results check` on that head, which no ruleset requires
 - Workflow: `platform-release-gate.yml` (`release gate`)

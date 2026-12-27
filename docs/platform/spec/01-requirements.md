@@ -1596,7 +1596,7 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
   - Ref: [E-60](../KONZEPT.md#e-60)
   - Rule (short): Auto-merge is on by default since the owner decision of 2026-12-14 (ADR-695, merge by default): a person may set a pull request `off` (the opt-out) or stop the workgroup's switch, and a session may switch it off; a platform driver, not a model, merges every other linked pull request into an allowed base such as `develop` once every condition holds on exactly its current head;
     since ADR-1276 only one whose head is in a class that changes nothing in production;
-    never into a release branch (`staging`, `main`) and never a change of the merge gate itself; people watch the releases and merge the release pull requests by hand.
+    never into a release branch (`staging`, `main`) and never a change of the merge gate itself; people watch the releases; an agent merges the release pull request into `staging`, and only a person the one into a production branch.
   - Status: teils
   - Where: [ADR-695](../adr/695-auto-merge-per-task-and-pull-request.md) (accepted; built as §10 and the addendum "Owner decision of 2026-12-14: merge by default" say; still open there under "Not built"), runbook [auto-merge](../runbooks/auto-merge.md)
 - ID: E-61
@@ -1704,7 +1704,7 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
 - ID: E-75
   - Ref: [E-75](../KONZEPT.md#e-75)
   - Rule (short): Every member of a workspace sees the whole use of the workspace's subscriptions (another owner's subscription the member's sessions may use through one of the member's organizations, including the operator's pool granted to it) by the sessions of those organizations: the total, every person with their name and their sessions;
-    the bar chart "Token use per hour" counts everybody's use of the subscriptions the page lists, per category; with the feature `workspace_usage` (ADR-896 §8, 2026-12-12) it counts every session of the active workspace on any access, the operator's token files included (as pool), per person or per access kind.
+    the bar chart "Token use per hour" counts everybody's use of the subscriptions the page lists, per category and provider; with the feature `workspace_usage` (ADR-896 §8, 2026-12-12) it counts every session of the active workspace on any access, the operator's token files included (as pool), per person or per access kind.
     Subscriptions outside the workspace keep the member's own use only; another organization's use of a pool subscription stays hidden.
   - Status: gebaut
   - Where: [ADR-896](../adr/896-workspace-members-see-the-use-of-the-workspace.md): `agent_hub.subscriptions.usage` (`workspace`), `agent_hub.subscriptions.hours` (`lines`), the web's "Who used how much" and `HoursChart`, `agent-platform subscriptions usage` and `hours`;

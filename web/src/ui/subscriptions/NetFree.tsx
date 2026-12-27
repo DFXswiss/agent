@@ -9,10 +9,11 @@
 //   (`ChartControls`, section 3d, its state kept by the page); the start page sets its compact form (`compact`: no
 //   milestones, the controls "Data table" out of sight until focused), "My subscriptions" keeps the full one;
 // - `TokenUseSection`: the token use per hour alone, for a person whose page lists no subscription.
-import { useMemo, useState } from 'react';
+import { type ReactNode, useMemo, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { entries, historyRange, type Variant } from '../../core/subscriptions/summary';
 import { useNow } from '../countdown/useNow';
+import type { ChartAxis } from '../charts/types';
 import { useStore } from '../hooks/useStore';
 import { useAppEnv } from '../shell/context';
 import { loginTarget } from '../shell/guard';
@@ -86,6 +87,7 @@ export function NetFreeChart({
   testId,
   use,
   compact = false,
+  below,
 }: {
   readonly variant: Variant;
   readonly ready: boolean;
@@ -104,6 +106,8 @@ export function NetFreeChart({
   /** The form of the start page (owner, 2026-12-15): closer rows, no milestones "When free again" and the control "Data
    *  table" of both charts out of sight until it has the keyboard focus (`Chart.quietTable`). */
   readonly compact?: boolean;
+  /** A further chart below both, on their time axis (the GitHub quota of the start page). */
+  readonly below?: ((axis: ChartAxis | undefined) => ReactNode) | undefined;
 }) {
   const range = historyRange(rangeId);
   const course = useCourse(variant, ready, foresee);
@@ -128,6 +132,7 @@ export function NetFreeChart({
         workspace={use.workspace}
         compact={compact}
       />
+      {below?.(course.axis)}
     </section>
   );
 }

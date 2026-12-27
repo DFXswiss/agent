@@ -625,6 +625,17 @@
           "type": "boolean",
           "const": true,
           "description": "guest change OWN-REFUSAL: present only when the gateway answered the request itself, without an answer of the provider (a missing credential 503, the turn gate 403, a model outside the allow-list 400, the daily budget 429, an unreachable provider 502); its status is no answer of the provider, so the runner reports no access_observation for it"
+        },
+        "subscription_id": {
+          "anyOf": [
+            {
+              "$ref": "../../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "guest change USAGE-SERVED-BY: the ID of the subscription record that served this very request - the one its credential was provisioned with, in the relay form the one the relay's answer named -, also when the session's credential was replaced before the answer ended; null when the access has no record; absent when it is not known, and the runner then names a record only while the session held exactly one. The runner takes a named record only when the session may have held it"
         }
       },
       "required": [

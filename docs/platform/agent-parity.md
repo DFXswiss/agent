@@ -140,7 +140,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - State: done
 - Action: task-consumption
   - Screen: screens/task (tab "Consumption": what the task consumed – the USD equivalent at market prices per resource and session, tokens per model, the comparison value (the charges are on the tab "Costs", ADR-642), runtime of sessions, work VMs and Macs, CPU and memory, the times of test runs with the reserved capacity, stored work VM jobs – with the breakdown per session, work VM,
-    and test run, each session with the Claude subscriptions that served it (ADR-103 §5); the one-glance line of the tab "Details"; ADR-477)
+    and test run, each session with the subscriptions that served it (ADR-103 §5); the one-glance line of the tab "Details"; ADR-477)
   - Command: `task usage --task`
   - State: done
 - Action: task-order-consumption
@@ -258,14 +258,14 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - State: done
 - Action: subscriptions-summary
   - Screen: screens/subscriptions, the one place of the subscriptions (ADR-642): every figure of the page – per category and provider the number of subscriptions, "usable now:
-    x of y", "net x% free", the next release, when free again and the subscriptions that do not recover without an action (`free_again`, `not_recovering`), per subscription its figure and windows, the control "Sort by" of the full list `/subscriptions/all` (alphabetical, least free, usable again;
+    x of y", "net x% free", the next release, when free again and the subscriptions that do not recover without an action (`free_again`, `not_recovering`), per subscription its figure and windows, the control "Sort by" of the list `/subscriptions/all` (alphabetical, least free, usable again;
+    the page also orders by most free, next reset and state, and names, resets and states the other way round, which the tool leaves to the reader of its data;
     until ADR-796 "Sorted by") – computed by the hub (`GET /v1/me/subscriptions/summary`, SUB-SUMMARY, ADR-091 §3e).
     Written exception: the tool's line and its `not_recovering` name each subscription behind a reason, and `not_recovering` also gives its login command as `next` where `subscriptions list` asks for it, while the page's sentence below the chart gives the count per reason – reason:
-    the page names the subscriptions in lists of their own – on the landing page the list "Waiting for your login or check" with three of those that ask their owner for a login or a check in the open,
-    up to ten more behind its own closed line and all of them on `/subscriptions/all?waiting=1`, and behind one closed line the ten least free of the others, each with its state, and every one in its full list `/subscriptions/all`, its status among its facts on a click –;
+    the page names the subscriptions in a list of its own, `/subscriptions/all` (the ones that ask their owner for a login or a check with `?waiting=1`), each with its state and its facts on a click;
     the tool's summary is one answer of its own, and an agent must know which subscription to log in without a second call.
     The tool also gives the figure "Action needed" and the subscriptions behind it as `owner_requests` (the hub's `count` and its keys, each named with `next` as in `not_recovering`) and as the line "Action needed: n (names)", which `subscriptions list` carries in `summary` as well.
-    Written exception: the tool prints the hub's `count` and names every key the hub sends, while the page's figure counts the rows of the page whose key the hub names – reason: a record added between the page's read of its list and its read of the figures is no row of the page until its next read, while the tool has one answer and names such a key `unnamed`.
+    Written exception: the tool prints the hub's `count` and names every key the hub sends, while the page's list shows the rows whose key the hub names – reason: a record added between the page's read of its list and its read of the figures is no row of the page until its next read, while the tool has one answer and names such a key `unnamed`.
     The tool also gives the hub's `urgency_holds` (ADR-1148 §7): the thresholds and per organization that holds a task now in the workgroups the caller reads its count `held`, its net free figure of both variants (`general`, `fable`) and its `line`, which names both figures.
     Written exception: the tool gives each organization's net free figure, while the page's line of the urgency rule names the held count per organization and the thresholds only and no figure of an organization (spec/06-web.md §4.0 "My subscriptions") – reason: the tool prints the hub's answer as it is, while the page's line stays one calm line (ADR-796).
   - Command: `subscriptions summary --fable --sort`
@@ -279,7 +279,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Command: `subscriptions limits --id --cursor`
   - State: done
 - Action: subscriptions-org
-  - Screen: screens/subscriptions, the section per organization "Waiting for your login or check as an admin of the organization" on the landing page and on `/subscriptions/all?waiting=1`: for every active admin the waiting subscriptions of `owner_requests`, opened with the organization's key, with "Log in now" (its check for humans in the picture) and the own mailbox (ADR-1892 §6a);
+  - Screen: screens/subscriptions, the list `/subscriptions/orgs`: for every active admin the organizations' waiting subscriptions of `owner_requests`, opened with the organization's key, with "Log in now" (its check for humans in the picture) and the own mailbox (ADR-1892 §6a);
     how many signature checks of the hub are still open (`unchecked`)
   - Command: `subscriptions org --org` (then `subscriptions login --id`, `subscriptions check --request`, `subscriptions mailbox --id`, `vnc --login`)
   - State: done
@@ -314,8 +314,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
     75 and 100 % free within 7 days and which subscriptions do not recover without an action - the tool's `held` per line; written exception: the agent tool gives the same rule over those 7 days, whatever the range, and not the chart's preview of the range – reason:
     it answers with data, has no time axis whose middle "now" would be, and its points and milestones are the 7 days of the milestones the page shows; the hub's `preview` and `ahead` of `GET /v1/me/subscriptions/summary`; ADR-091 §3d and §3e).
     Written exception: the tool's `held` names each subscription behind a reason and, where `subscriptions list` asks for it, gives its login command as `next`, while the page's sentence below the chart gives the count per reason – reason:
-    the page names the subscriptions in lists of their own – on the landing page the list "Waiting for your login or check" with three of those that ask their owner for a login or a check in the open,
-    up to ten more behind its own closed line and all of them on `/subscriptions/all?waiting=1`, and behind one closed line the ten least free of the others, each with its state, and every one in its full list `/subscriptions/all`, its status among its facts on a click –;
+    the page names the subscriptions in a list of its own, `/subscriptions/all` (the ones that ask their owner for a login or a check with `?waiting=1`), each with its state and its facts on a click;
     the tool's answer is one of its own, and an agent must know which subscription to log in without a second call.
   - Command: `subscriptions history --preview --fable`
   - State: done
@@ -961,7 +960,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Command: `audit --org --task --action`
   - State: done
 - Action: session-view
-  - Screen: screens/session (also the Claude subscriptions that served the session with their figures and the one in use now, ADR-103 §5)
+  - Screen: screens/session (also the subscriptions that served the session with their provider, their figures and the one in use now, ADR-103 §5)
   - Command: `session show --session`
   - State: done
 - Action: session-workvm
@@ -1165,6 +1164,10 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
 - Action: platform-fleet
   - Screen: screens/platform-fleet (every device and VM of the platform for platform admins, role operator or inviter; names only where the admin decrypts them; calm pages, ADR-796: the hub's summary and ten devices on `/platform/fleet`, every device on `/platform/fleet/all`, central work starts on `/platform/fleet/work-starts`, the VMs of one device on `/platform/fleet/:device`)
   - Command: `platform fleet`
+  - State: done
+- Action: platform-github-quota
+  - Screen: screens/home (the chart "GitHub quota" below the model availability on `/o/:org`, for platform admins, role operator or inviter: the share left of the hourly quota over the section's period, one named line per App installation and account; ADR-1914)
+  - Command: `github quota [--range]`
   - State: done
 - Action: platform-device-retire
   - Screen: screens/platform-fleet (retire an offline device that will not return, for platform operators, at the end of `/platform/fleet/:device`, confirmed with a reason; ADR-1006, feature `device_retirement`)
@@ -1499,7 +1502,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Command: `api GET /v1/orgs/{org}/pulls/open-counts`, `api GET /v1/orgs/{org}/pulls/open-list`, `api GET /v1/orgs/{org}/pulls/open-history`, `api GET /v1/orgs/{org}/pulls/open-all`
   - State: done
 - Action: github-owner
-  - Screen: screens/github-owner (the overview page of a GitHub owner at `/github/:owner` and its full lists `/tests`, `/endpoints` and `/ignored`: the maintained repositories with their pull requests by state, the CI of their branches, what holds a release, and the test runs and endpoints that are red, due, ignored or over 100 ms; live; ADR-2895)
+  - Screen: screens/github-owner (the overview page of a GitHub owner at `/github/:owner` and its full lists `/tests`, `/endpoints` and `/ignored`: the maintained repositories with their pull requests by state, the CI of their branches, what holds a release, the test runs and endpoints that are red, due, ignored or over 100 ms, and what each repository ignores; live; ADR-2895, ADR-3234)
   - Command: `api GET /v1/orgs/{org}/github/{owner}`, `api GET /v1/orgs/{org}/github/{owner}/entries`
   - State: done
 - Action: pull-overview-setting
@@ -1511,7 +1514,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Command: `repo merge-rule list --org`, `repo merge-rule set --org --repo --base --merge-after --pulls`
   - State: done
 - Action: measuring-runs
-  - Screen: – (agent only until the page of the measuring runs: the runs of develop per repository with their state and counts, the start for one repository or all, the stop and the task and free share of the VMs, all three for org admins; ADR-2852)
+  - Screen: screens/repos (`/o/:org/repos/measuring` and its list page `/runs/all`: the runs of develop per repository with their state, counts and pull request, the start for one repository or all, the stop and the task and free share of the VMs, all three for org admins; ADR-2852)
   - Command: `measure list --org --before`, `measure start --org --repo`, `measure stop --org`, `measure setting --org --task --free`
   - State: done
 - Action: pull-ignores
@@ -2125,6 +2128,8 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Actions: platform-device-retire
 - Route: `GET /v1/platform/fleet`
   - Actions: platform-fleet
+- Route: `GET /v1/platform/github-quota`
+  - Actions: platform-github-quota
 - Route: `GET /v1/platform/invites`
   - Actions: platform-invites
 - Route: `POST /v1/platform/invites`

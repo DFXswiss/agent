@@ -10,6 +10,7 @@ Amended 2026-12-21 (section "Addendum 2026-12-21: the model of Review 2 and ever
 Amended by the addendum of 2026-12-21 ("Every open pull request"): the driver keeps every open pull request of the task, not only the newest.
 Amended by the addendum of 2026-12-22 ("No job for a head without change"): a head that adds nothing to its base gets no review or check job; `observe` names `no_change_yet`.
 Amended by the addendum of 2026-12-24 ("An early stop no job continues"): a task the machine drives no open pull request with a change for has the turn rules of a task without the mode, and an early stop before the first job since a person's instruction is continued.
+Amended by the addendum of 2026-12-27 ("A session leaves the mode on"): a session never switches the mode off while its task has an open pull request.
 Amended on 2026-12-27 by [ADR-2930](2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md): a head the hub carried a review record over to gets no review job of that run, also after a conflict in nothing but CSV files.
 
 - [KONZEPT](../KONZEPT.md): [E-88](../KONZEPT.md#e-88), [E-76](../KONZEPT.md#e-76), [E-32](../KONZEPT.md#e-32), [E-60](../KONZEPT.md#e-60), [E-66](../KONZEPT.md#e-66), [E-87](../KONZEPT.md#e-87), [A2](../KONZEPT.md#a-2), [E-89](../KONZEPT.md#e-89), [E-93](../KONZEPT.md#e-93)
@@ -129,6 +130,8 @@ A wait counts from the delivery of the job that started its step, since a job wa
 
 The hub writes every job (`agent_hub.coordinator.texts`): a head line that names the pull request, the head and the job, its steps, and the line "Do only this job, then end your turn: the hub decides the next step."
 A job reaches the session as a notice of the kind `coordinator` of `GET /v1/device/notices` (ADR-1316 P4), only while the task's newest main session runs on the requesting device and has ended its turn; the device reports `delivered` and the hub marks the job delivered.
+The device reports `delivered` again with its next fetches until the hub took it, also while the session works and the hub no longer lists the job; about an hour after the listing ended it stops, and the next listing settles it.
+A job the hub lists although its session accepted the prompt before - the report was lost, also by a restart of the runner - is reported `delivered` and not handed again.
 The runner hands the kind as a mode's prompt (cause `mode`); a runner of version 2 drops it, so this change raises the runner version to 3 (E-89).
 
 - Job: `review_1`, `review_2`
@@ -634,6 +637,44 @@ That held for a task without a pull request, and for a draft with changes whose 
 - No new switch: the continuation and the wait are behind `work_through`, as the early-stop check is.
 - Rejected: continuing every early stop of a driven draft.
   After a job the hub's next job is the continuation, and a second prompt would only hold it back.
+
+## Addendum 2026-12-27: A branch in a fork gets no light checks from the hub
+
+DFXswiss/agent#2927, whose branch is in a fork, waited six hours in `checks` as `light_missing`, from 02:19Z to 08:21Z, and then got the job `ask`.
+The hub never starts the light checks of a fork's head, since its workflow files would run with the repository's secrets, so nothing could end that wait.
+
+- While a light workflow has no run on the head of a fork, `checks` names the reason `fork_head` instead of `light_missing`.
+  It has no limit and leads to no job: the page of the pull request and the audit row name it, and nobody is asked.
+- The hub does not move the change into a branch of the repository by itself.
+  `CONTRIBUTING.md` leaves that to a person with write access, and a rule of security is not loosened for a report.
+- Once the light checks have a run on the head, the step goes on as for every other pull request, and its limit of six hours begins then.
+- The driver state keeps the wait (`fork_wait`): a pass whose facts cannot be read names that reason, but neither ends the wait nor asks.
+  A state stored before that field has the wait when it names `fork_head` in `checks`.
+
+## Addendum 2026-12-27: A session leaves the mode on
+
+On 2026-12-26 a session switched the coordinator of its task off while the hub drove more than twenty open pull requests of it.
+For the 22 hours until it was switched on again the hub gave none of them a job, and `enrol` never takes a task again whose mode was switched off.
+This addendum follows an order of the orchestrator in the task of DFXswiss/agent#3303; it is not an owner decision.
+
+- **The rule.**
+  A session never switches `coordinator` off while the task has an open pull request, by neither way: the operation `task.mode` and the route `DELETE /v1/tasks/{task}/modes/{mode}` of an agent that acts as a session (`modes.routes.stays_on`).
+  The hub refuses it with `403 mode_stays_on` and changes nothing.
+- **What the session is told.**
+  The operation ends `rights_denied` with `mode_rule=mode_stays_on` and the text to work on with the mode (`agent_runner.modes.executors.STAYS_ON`).
+  It is no new error code of an operation, so no guest or client has to know one.
+  An older runner does not know the hub's code: the mode stays on there too, but the runner takes the answer for a transport error, repeats the request three times and ends the operation `hub_unreachable`.
+  So this change raises the runner version (`runner_raises/PR-3303.json`, kind `rule`, [ADR-1299](1299-no-work-for-a-device-below-the-minimum-runner-version.md)); the minimum stays as it is ([ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md)).
+- **Which pull requests count.**
+  Every open one the task created or names in its title, in a listed, coordinated repository (`store.has_open_pull`), also one it handed back or another task drives.
+  A pull request of any other repository does not count, because the mode never drives it.
+- **Who still switches it off.**
+  A person in the web, the person's own agent and the person's hosted orchestrator ([ADR-1528](1528-the-hosted-orchestrator-may-do-what-its-user-may.md)), at any time; the hub when the chooser loses the right to write (`chooser_left`).
+  A session also does once no pull request of the task is open.
+- A session no longer switches the mode off on a person's word either: the person does it with one click on the task page.
+- Every other mode stays as it was.
+- No switch: the rule holds with the deployment of the hub.
+- Rejected: a refusal that asks a person, because sessions ask nothing ([ADR-2911](2911-sessions-ask-nothing-open-steps-for-a-person.md)).
 
 ## Later
 

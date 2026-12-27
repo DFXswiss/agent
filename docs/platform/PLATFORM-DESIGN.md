@@ -151,7 +151,7 @@ specification and its ADRs replace the following sections of DESIGN.md:**
   - Replaced by: ADR-015 (GitHub App, device flow, REST only); §19.1's "execution on the device" is kept
 - DESIGN.md section: §19.3 (operation checks)
   - Replaced by: ADR-012 (kept in spirit, formalized)
-- DESIGN.md section: §2 Merge, §16, §19, §19.1, §19.5, §19.6, §19.7, §20 Autonomous merge, §21.1, §21.5, §21.6, §25.18 (for a pull request with auto-merge into an allowed base; a person still merges the release pull requests and every protected path)
+- DESIGN.md section: §2 Merge, §16, §19, §19.1, §19.5, §19.6, §19.7, §20 Autonomous merge, §21.1, §21.5, §21.6, §25.18 (for a pull request with auto-merge into an allowed base; a person still merges the release pull requests into a production branch and every protected path)
   - Replaced by: ADR-695 (accepted by the owner on 2026-12-11)
 
 The owner decision to build the platform in these repositories despite the refusals of DESIGN.md is recorded in the

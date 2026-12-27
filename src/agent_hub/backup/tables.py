@@ -350,6 +350,8 @@ RULES: tuple[TableRule, ...] = (
     # its lists of test runs and response times, the file before its rows (ADR-2784)
     TableRule("core_list", ORG_ROWS),
     TableRule("core_list_row", ORG_ROWS),
+    TableRule("core_skip_read", ORG_ROWS),
+    TableRule("core_skip", ORG_ROWS),
     TableRule("core_pull", ORG_ROWS),
     # the records of a pull request, the to-dos of a task they opened and their findings (docs/platform/
     # pull-request-records.md): after the repository and the task rows, before the review rows that name a record; a
@@ -664,8 +666,8 @@ RULES: tuple[TableRule, ...] = (
     # 20261226092037_subscription_step_gap): a restored hub completes them
     TableRule(
         "subscription_step_gap",
-        "(credential_id, bucket) IN (SELECT s.credential_id, s.bucket FROM hub.subscription_sample s"
-        " WHERE s.owner_id = ANY(%(users)s) OR s.owner_id = %(org)s)",
+        "(credential_id, bucket) IN (SELECT credential_id, bucket FROM hub.subscription_sample"
+        " WHERE owner_id = ANY(%(users)s) OR owner_id = %(org)s)",
     ),
     # the figures of its newest sample per owner (migration 20261224221700_subscription_newest)
     TableRule("subscription_newest", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),
@@ -993,6 +995,7 @@ EXCLUDED: Mapping[str, str] = {
     "github_budget_count": "hub-wide counts of the platform's GitHub requests per minute and lane: no org's data",
     "github_budget_hour": "hub-wide counts of the platform's GitHub requests per hour and lane: no org's data",
     "github_call_hour": "the platform's GitHub requests per hour by caller, endpoint and outcome: no org's data",
+    "core_pull_build_hour": "hub-wide counts of the builds of merge facts and their requests per hour: no org's data",
     "github_task_hour": "the platform's counted GitHub requests per hour and task ID: no org's content",
     "github_budget_report": "the executors' reports of the platform's GitHub budgets until their fold: no org's data",
     "github_limit_change": "each change of a GitHub limit of the platform's identities (ADR-1914): no org's data",

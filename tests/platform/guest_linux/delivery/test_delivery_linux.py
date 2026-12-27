@@ -417,8 +417,10 @@ def delivery_gateway(tmp_path: Path, scenario: dict[str, Any]) -> Iterator[Model
 
 
 def user_texts(transcript: Path) -> list[str]:
+    """The user's texts in the finished lines of a transcript. Claude Code writes the file while the test reads it, so
+    what follows the last line break may be half a line, cut anywhere: the next read finds it whole."""
     found = []
-    for line in transcript.read_text(encoding="utf-8").splitlines():
+    for line in transcript.read_bytes().split(b"\n")[:-1]:
         entry = json.loads(line)
         if entry.get("type") != "user":
             continue
@@ -428,6 +430,20 @@ def user_texts(transcript: Path) -> list[str]:
         elif isinstance(content, list):
             found.extend(part["text"] for part in content if isinstance(part, dict) and part.get("type") == "text")
     return found
+
+
+def test_a_half_written_line_of_the_transcript_is_left_for_the_next_read(tmp_path: Path) -> None:
+    """A line cut at any byte, also inside of a character, neither ends the reader nor counts before it is whole."""
+    transcript = tmp_path / "transcript.jsonl"
+    first, second = (
+        json.dumps({"type": "user", "message": {"content": text}}, ensure_ascii=False).encode() + b"\n"
+        for text in ("First.", "Zweite: ä ✓")
+    )
+    for end in range(len(second)):
+        transcript.write_bytes(first + second[:end])
+        assert user_texts(transcript) == ["First."]
+    transcript.write_bytes(first + second)
+    assert user_texts(transcript) == ["First.", "Zweite: ä ✓"]
 
 
 def answered(rig: Rig, sid: str, answer: str) -> Callable[[], bool]:

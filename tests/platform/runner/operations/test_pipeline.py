@@ -14,7 +14,7 @@ from typing import Any
 
 import pytest
 
-from agent_runner.github import pulls
+from agent_runner.github import pulls, rights
 from agent_runner.guestlink.errors import GuestRefused, GuestUnreachable
 from agent_runner.operations import contentfree, drain, records
 from agent_runner.operations import pipeline as pipeline_module
@@ -399,6 +399,25 @@ async def page_kit(env: Any, api: int, switch: object = True) -> tuple[OKit, Pul
 
 
 PAGE_PARAMS = {"repo": REPO, "head": "refs/heads/feature/x", "base": "main", "title": "Fix", "body": "EN:\nOne."}
+
+
+@pytest.mark.parametrize("api", [rights.HUB_API - 1, rights.HUB_API])
+def test_a_reading_operation_names_what_it_reads(rig: Rig, api: int) -> None:
+    """ADR-2032 S9: the hub's mirror answers the operation for that alone; an older hub gets the registration as
+    before."""
+
+    async def body(env: Any) -> None:
+        async def read(_ctx: OperationContext) -> dict[str, Any]:
+            return {}
+
+        kit_, _ = await comment_kit(env, executors={"github.list_reviews": read})
+        kit_.pipeline.env.desired = {"limits": {"api": api}}
+        sid = await kit_.session()
+        await kit_.run(sid, "github.list_reviews", {"repo": REPO, "number": 7})
+        named = {"mirror_target": rights.target(REPO, "number", 7)} if api == rights.HUB_API else {}
+        assert {key: value for key, value in kit_.hub.requests[0].items() if key == "mirror_target"} == named
+
+    run(rig, body)
 
 
 def test_a_hub_of_limits_api_11_answers_the_page_address_and_the_creation_writes_it_first(rig: Rig) -> None:

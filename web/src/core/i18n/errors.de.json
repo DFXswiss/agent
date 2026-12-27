@@ -475,9 +475,9 @@
     "action": "Die KI pusht ihn."
   },
   "merge_release_base": {
-    "title": "Releases merget eine Person",
-    "body": "Die Plattform merget keinen Pull Request nach staging oder main und keinen Release-Pull-Request aus develop, staging oder main, egal was seine Prüfungen sagen.",
-    "action": "Eine Person merget das Release bei GitHub."
+    "title": "Eine Session merget kein Release",
+    "body": "Eine Session merget keinen Pull Request nach staging oder main und keinen Release-Pull-Request aus develop, staging oder main, egal was seine Prüfungen sagen.",
+    "action": "Ein lokal verbundener Agent oder der gehostete Orchestrator merget ein Release mit einer Release-Freigabe nach staging; nach main merget nur eine Person."
   },
   "merge_unsupported": {
     "title": "Nicht möglich",
@@ -498,6 +498,11 @@
     "title": "Von keiner Person verlangt",
     "body": "Nur die Anweisung einer Person kann eine Arbeitsweise einschalten; die Session hat keine zitiert.",
     "action": "Nenne die Arbeitsweise in deiner Anweisung oder schalte sie auf der Aufgabenseite ein."
+  },
+  "mode_stays_on": {
+    "title": "Die Arbeitsweise bleibt an",
+    "body": "Eine Session kann den Koordinator nicht ausschalten, solange ihre Aufgabe einen offenen Pull Request hat.",
+    "action": "Lass die Session weiterarbeiten oder schalte die Arbeitsweise selbst auf der Aufgabenseite aus."
   },
   "model_access_unavailable": {
     "title": "Kein Modellzugang",

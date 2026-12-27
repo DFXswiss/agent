@@ -17,7 +17,11 @@ change and one row of `hub.access_pending` in the same transaction (`owner`, `ta
 2. one short transaction per session decides it again (`access.decide_again` of that session alone, with the row's
    trigger, `after_answer`: the hold by urgency begins and ends here, as in the periodic review), and its frames,
    hints and notification rows go out after its commit - the decisions, audit rows, notifications and the lock
-   order (the task row, then the audit chain) are those the request made before;
+   order (the task row, then the audit chain) are those the request made before; the row of a `subagent.request` whose
+   child starts on another device than its parent's (`session` with the trigger `child`,
+   `agent_hub.operations.children.create_child`) makes the child's first decision instead and announces the child
+   (`agent_hub.sessions.child_retry.begin`), and is closed in that same transaction, because the state of the child's
+   device leaves the child out while the row is open (`agent_hub.device.state.LIVE_SQL`);
 3. one statement closes the row's version (`pos`): a request that made the row open again meanwhile keeps it open.
 
 The rows are decided in the order they were opened (`pos`), so the facts of one push are decided in their order.
@@ -168,8 +172,9 @@ def task(connection: Connection, effects: Effects, task_id: UUID, trigger: str, 
 
 
 def sessions(connection: Connection, effects: Effects, found: Sequence[UUID], trigger: str, at: datetime) -> None:
-    """A device reported a fact about the access of `found` (an observation, a reading, a refusal): one row per
-    session, for the session's owner."""
+    """A device reported a fact about the access of `found` (an observation, a reading, a refusal), or a registration
+    placed the child `found` on another device than its parent's (trigger `access.CHILD`): one row per session, for the
+    session's owner."""
     if not found:
         return
     connection.execute(_UPSERT_SESSIONS, (trigger, at, sorted({str(session) for session in found})))
@@ -290,17 +295,25 @@ def decide(context: Any, connection: Connection, row: Pending, verified: access.
         effects, notices = Effects(), list[Notification]()
         try:
             with connection.transaction():
-                access.decide_again(
-                    connection,
-                    [session],
-                    now,
-                    trigger=row.trigger,
-                    effects=effects,
-                    notices=notices,
-                    verified=verified,
-                    # no request waits for this decision: the hold by urgency begins and ends here (ADR-1148)
-                    after_answer=True,
-                )
+                if row.trigger == access.CHILD:
+                    from agent_hub.sessions import child_retry  # noqa: PLC0415 - the sessions area imports the models
+
+                    child_retry.begin(connection, session, now, effects)
+                    # closed with the decision, before its hint `session.start` goes out: the state of the child's
+                    # device leaves the child out while the row is open (`agent_hub.device.state.LIVE_SQL`)
+                    connection.execute(_DECIDED, (context.clock(), row.pos))
+                else:
+                    access.decide_again(
+                        connection,
+                        [session],
+                        now,
+                        trigger=row.trigger,
+                        effects=effects,
+                        notices=notices,
+                        verified=verified,
+                        # no request waits for this decision: the hold by urgency begins and ends here (ADR-1148)
+                        after_answer=True,
+                    )
         except Exception as error:
             LOG.warning(
                 "access.pending_failed session=%s trigger=%s error=%s", session, row.trigger, type(error).__name__

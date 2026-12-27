@@ -4,16 +4,16 @@ The runner (and its outbox, HUB-10) is not part of the web suite, so this proces
 test hub (`scripts/hub_test_server.py` starts it on `--port` with the hub's writer database and origin):
 
 - `POST /devices {"online": bool, "pool_ready": int, "free": int, "cpu_use_pct"?: int, "cores"?: bool, "queued"?:
-  int, "promised_full"?: bool}`: a new platform device with real keys (with `cpu_use_pct` it reports that CPU use,
-  its free, measured, promised and queued memory as a current runner does, CAPACITY-STATE and E-71; `cores` false
-  leaves its cores out, `queued` VMs wait in its queue, `promised_full` has every VM place promised). Every online
-  device reports a load measurement with each heartbeat (ADR-819: without a fresh load score the hub places no
-  session on a device), stored through the hub's own `agent_hub.stream.presence.record_load`: the given CPU use, else
-  `CPU_USE_PCT`, and the used share of its VM memory as its RAM use -
+  int, "promised_full"?: bool}`: a new platform device with real keys (it reports its free memory; with `cpu_use_pct`
+  also that CPU use, its measured, promised and queued memory as a current runner does, CAPACITY-STATE and E-71;
+  `cores` false leaves its cores out, `queued` VMs wait in its queue, `promised_full` has all its memory promised).
+  Every online device reports a load measurement with each heartbeat (ADR-819: without a fresh load score the hub
+  places no session on a device), stored through the hub's own `agent_hub.stream.presence.record_load`: the given CPU
+  use, else `CPU_USE_PCT`, and the used share of its VM memory as its RAM use -
   `device_invite` in the platform log (root-signed requests with the public test root key, decision WEB-01 12), the
   enrollment signed by the device (`POST /v1/device/enroll`), `device_certify` (with retries on `seq_conflict`) - so
   that the browser verifies its certification against the compiled root key. Every device created before is set
-  offline and gets no free slot, so the new device is the first candidate (with `free` 0 it has no free slot either:
+  offline and gets no free RAM, so the new device is the first candidate (with `free` 0 it has no free RAM either:
   `capacity_exhausted`). `online` keeps a fresh presence row (heartbeat every few seconds, as the device socket of
   HUB-07 stores it); `pool_ready` warm VMs give an estimate of 3 s, none 8 s (03-api.md section 4.6.2). Every device
   of the double runs a current runner (KONZEPT E-89, ADR-1299: the hub gives no work to a device whose runner is below
@@ -103,7 +103,7 @@ from agent_hub.crypto.keys import Identity, ed25519_private, ed25519_sign
 from agent_hub.device import runner_version
 from agent_hub.device.keys import key_id_of
 from agent_hub.log.entries import entry_hash, sign_platform_entry
-from agent_hub.scheduler.core import LOAD_KEYS
+from agent_hub.scheduler.core import CAPACITY_KEYS, LOAD_KEYS
 from agent_hub.scheduler.reschedule import reschedule
 from agent_hub.sessions.transitions import apply
 from agent_hub.stream.bus import STREAM_CHANNEL, encode
@@ -132,7 +132,8 @@ ROOT_SEED = hashlib.sha256(b"agent.dfx.swiss test platform root key").digest()
 HEARTBEAT_SECONDS = 5.0
 ONLINE_SECONDS = int(os.environ.get("AGENT_HUB_DEVICE_ONLINE_SECONDS") or 30)
 """The hub's online window (same variable and default as the hub configuration)."""
-SLOTS = 8
+HELD_VMS = 8
+"""How many VMs of the default size (`VM_MIB`) the RAM of a device of the double holds."""
 VM_MIB = 8192
 CPUS = 8
 CPU_USE_PCT = 10
@@ -150,7 +151,7 @@ def now() -> datetime:
 def memory_use_pct(free: int) -> int:
     """The RAM use a device of the double with `free` VMs of room reports: the used share of its VM memory in whole
     percent."""
-    return round(100 * (SLOTS - free) / SLOTS)
+    return round(100 * (HELD_VMS - free) / HELD_VMS)
 
 
 def signed_headers(key_id: str, sign: Callable[[bytes], bytes], method: str, url: str, body: bytes) -> dict[str, str]:
@@ -175,6 +176,7 @@ FEATURES = (
     "log.policy",
     "log.support",
     "log.trust",
+    "log.capacity",
     "log.agents_alongside",
     "vm.choice",
     "github.identities",
@@ -303,30 +305,28 @@ class Director:
         queued: int = 0,
         promised_full: bool = False,
     ) -> Json:
-        """The capacity of a device with `free` VMs of room; with `cpu_use_pct` as a current runner reports it
+        """The capacity of a device with room for `free` VMs of the default size, its free RAM among it (without it
+        the hub shows the device as `unreported`); with `cpu_use_pct` as a current runner reports it
         (contracts/changes/CAPACITY-STATE.md, E-71.md): its cores (not with `cores` False, a runner that cannot read
         them), the memory free for a new VM, the measured free memory, the promise with its bound (twice the RAM
         above the reserve), `queued` VMs of the default size waiting in its queue, and its load measurement - the CPU
-        use and the RAM use of the whole device (`memory_use_pct`). The CPU takes no VM slot: the free slots say only
-        what the RAM holds (ADR-819 section 8). `promised_full`: every VM place is promised while the RAM stays free
-        (no room for a new VM, no free slot)."""
+        use and the RAM use of the whole device (`memory_use_pct`). `promised_full`: all the
+        memory for VMs is promised while the RAM stays free (no room for a new VM)."""
         found = {
-            "vm_memory_budget_mib": SLOTS * VM_MIB,
-            "vm_memory_used_mib": (SLOTS - free) * VM_MIB,
-            "vm_slots_total": SLOTS,
-            "vm_slots_free": free,
+            "vm_memory_budget_mib": HELD_VMS * VM_MIB,
+            "vm_memory_used_mib": (HELD_VMS - free) * VM_MIB,
             "pool_ready": pool_ready,
+            "memory_free_mib": free * VM_MIB,
         }
         if cpu_use_pct is None:
             return found
-        promise_max = 2 * SLOTS * VM_MIB
+        promise_max = 2 * HELD_VMS * VM_MIB
         room = 0 if promised_full else free * VM_MIB
         return found | {
-            "vm_slots_free": 0 if promised_full else free,
             **({"cpus": CPUS} if cores else {}),
             "memory_free_mib": room,
             "memory_measured_free_mib": free * VM_MIB,
-            "memory_promised_mib": promise_max if promised_full else (SLOTS - free) * VM_MIB,
+            "memory_promised_mib": promise_max if promised_full else (HELD_VMS - free) * VM_MIB,
             "memory_promise_max_mib": promise_max,
             "memory_queued_mib": queued * VM_MIB,
             "vms_queued": queued,
@@ -338,7 +338,7 @@ class Director:
         self,
         online: bool,
         pool_ready: int,
-        free: int = SLOTS,
+        free: int = HELD_VMS,
         exclusive: bool = True,
         *,
         cpu_use_pct: int | None = None,
@@ -360,7 +360,8 @@ class Director:
             "agent_version": "0.1.0",
             "os": "darwin",
             "arch": "arm64",
-            "capacity": self.capacity(SLOTS, pool_ready),
+            # the signed form names the three figures alone (contracts/changes/VM-SLOTS.md)
+            "capacity": {key: self.capacity(HELD_VMS, pool_ready)[key] for key in CAPACITY_KEYS},
         }
         signed = enroll_text.sign_enrollment(body, identity.sig, found.signing)
         raw = json.dumps(signed).encode("utf-8")
@@ -431,10 +432,10 @@ class Director:
         the load measurement it carries (`agent_hub.stream.presence.record_load`: one row of the history and the
         device's current score, ADR-819 section 3). A device the suite enrolled through the web (`POST
         /devices/<id>/online` for a device `create_device` did not make) reports an idle one: `CPU_USE_PCT` and the
-        RAM use of all its VM places free."""
+        RAM use of a device without a VM."""
         moment = now()
         with self.lock:
-            cpu, memory = self.loads.setdefault(device_id, (CPU_USE_PCT, memory_use_pct(SLOTS)))
+            cpu, memory = self.loads.setdefault(device_id, (CPU_USE_PCT, memory_use_pct(HELD_VMS)))
         with self.pool.connection() as connection, connection.transaction():
             connection.execute(
                 "INSERT INTO hub.device_presence (device_id, hub_instance, connected_at, last_heartbeat_at)"
@@ -706,7 +707,7 @@ def handler(director: Director) -> type[BaseHTTPRequestHandler]:
                     device = director.create_device(
                         bool(body.get("online", True)),
                         int(body.get("pool_ready", 0)),
-                        int(body.get("free", SLOTS)),
+                        int(body.get("free", HELD_VMS)),
                         cpu_use_pct=None if load is None else int(load),
                         cores=bool(body.get("cores", True)),
                         queued=int(body.get("queued", 0)),

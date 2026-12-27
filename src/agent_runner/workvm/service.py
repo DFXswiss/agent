@@ -111,12 +111,13 @@ from agent_runner.workvm.manager import (
     Deps,
     GuestGrant,
     GuestState,
+    HubImpossible,
     Identity,
     Settings,
     WorkVms,
 )
 from agent_runner.workvm.manager import port_free as manager_port_free
-from agent_runner.workvm.placed_source import Party, PlacedShell, PlacedSource
+from agent_runner.workvm.placed_source import FEATURE, Party, PlacedShell, PlacedSource
 from agent_runner.workvm.records import WorkVm
 from agent_runner.workvm.shell import SlotCommand, VmShell
 from agent_runner.workvm.testrun import Store, TestRuns
@@ -170,6 +171,7 @@ def runs_of(context: Any, workvms: WorkVms) -> TestRuns:
         placed=_placed_source,
         served=_placed_served,
         cancel_placement=_placement_cancel(context),
+        close_ticket=_ticket_close(context),
         files=resultfiles.Kept(
             directory=resultfiles.directory(context.config.tmp_dir),
             db=deps.db,
@@ -204,6 +206,15 @@ def _placed_party(context: Any) -> Party | None:
     return party_for(context)
 
 
+def _work_placed_announced(context: Any) -> bool:
+    """Whether the device's current connection announced `work.placed` (`placed_source.FEATURE`): only then it reports
+    the placements it holds (`PlacedSource.announced`) and asks for another device (`manager.Deps.asks_elsewhere`)."""
+    from agent_runner.sync.runtime import runtime  # noqa: PLC0415 - the sync runtime imports every area's hooks
+
+    found = runtime(context)
+    return found is not None and FEATURE in found.ws.announced
+
+
 def _placement_cancel(context: Any) -> Any:
     """Tell the hub to end the attempt of a placed run that ended in a restart (`TestRuns.reconcile`)."""
 
@@ -213,6 +224,17 @@ def _placement_cancel(context: Any) -> Any:
         )
 
     return cancel
+
+
+def _ticket_close(context: Any) -> Any:
+    """Tell the hub to close the ticket of a placed run nobody follows any more (`TestRuns.close_ticket`)."""
+
+    async def close(start: Mapping[str, Any]) -> None:
+        from agent_runner.runplace.source import WORK_START  # noqa: PLC0415 - the placed runs import the work VMs
+
+        await HubLink(context).post(WORK_START, {**start, "action": "close"})
+
+    return close
 
 
 def browsers_for(context: Any) -> Browsers | None:
@@ -408,12 +430,13 @@ class HubLink:
         the start, retryable (an older hub without the route answers 404). The hub's final answer `impossible`
         (contracts/changes/WORK-DISK.md) ends the start at once with the hub's message: for good with the reason `disk`
         (no device the session may use can ever hold the VM's disk), retryable with `wait` (the hub's backstop ended
-        this ticket's wait). The state `grant_yield` (`manager.GRANT_YIELD`) is a grant with the hub's order to give the
-        ready agent pool's disk to the start. An answer that names why the start waits (`held_back`, ML-16), how soon
-        to ask again (`poll_after_ms`, ML-19) or that a rollout holds the device closed (`rollout`, PR 3021) is handed
-        on with its state and these fields alone (`manager._hub_held`, `manager.poll_after`,
-        `WorkVms._central_start`), and the answer `placed` with its placement (ML-18, `placed_source`); every other
-        answer as its state."""
+        this ticket's wait); it is raised as `manager.HubImpossible`, so a start that waits for another device alone
+        tells it from every other refusal (`WorkVms._ask_hub`, ML-18). The state `grant_yield` (`manager.GRANT_YIELD`)
+        is a grant with the hub's order to give the ready agent pool's disk to the start. An answer that names why the
+        start waits (`held_back`, ML-16), how soon to ask again (`poll_after_ms`, ML-19) or that a rollout holds the
+        device closed (`rollout`, PR 3021) is handed on with its state and these fields alone (`manager._hub_held`,
+        `manager.poll_after`, `WorkVms._central_start`), and the answer `placed` with its placement (ML-18,
+        `placed_source`); every other answer as its state."""
         try:
             result = await self.post("/v1/device/work-start", body)
         except HubTransportError:
@@ -432,7 +455,7 @@ class HubLink:
             # `disk`: no device of the session can ever hold the size, asking again does not help; `wait`: the hub's
             # backstop ended this ticket's wait, a later request may find the disk free
             waited = result.get("reason") == "wait"
-            raise OperationFailed(
+            raise HubImpossible(
                 "workvm_unavailable",
                 retryable=waited,
                 retry_after=ASK_AGAIN_S if waited else None,
@@ -1315,7 +1338,7 @@ def footprints_of(
     async def footprints(slots: Sequence[int]) -> dict[int, int]:
         from agent_runner.metrics.vm import top_argv  # noqa: PLC0415 - the monitoring imports the VM area
 
-        uids = accounts.wrapper_accounts(wrapper_text()) or {}
+        uids = accounts.wrapper_accounts(await host.blocking(wrapper_text)) or {}  # a file: never on the event loop
         pids: dict[int, int] = {}
         for slot in slots:
             uid = uids.get(slot_accounts[slot]) if slot < len(slot_accounts) else None
@@ -1456,6 +1479,8 @@ def workvms_for(context: Any) -> WorkVms | None:
         post=HubLink(context).post,
         party=functools.partial(_placed_party, context),
         log=shell_log,
+        announced=functools.partial(_work_placed_announced, context),
+        ask=HubLink(context).start_request,
     )
 
     def shell_for(vm: WorkVm) -> VmShell | PlacedShell:
@@ -1533,6 +1558,7 @@ def workvms_for(context: Any) -> WorkVms | None:
     deps = Deps(
         start_request=HubLink(context).start_request,
         placed=placed,
+        asks_elsewhere=functools.partial(_work_placed_announced, context),
         guest_links=lambda: guest_links_named(service.env.desired),
         guest_links_unreadable=lambda: guest_links_unreadable(service.env.desired),
         guest_link=HubLink(context).guest_link,

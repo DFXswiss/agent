@@ -3,7 +3,7 @@
 // subscription that asks for a login or a check for humans (`ownerRequests`: the rows the hub names in `owner_requests`
 // of its summary, the longest waiting first) – its name, what is to be done with the link to
 // it and since when (`NeedLine`). The entry stays as long as the hub names the need: it never expires by itself; one click
-// opens the login on "My subscriptions" at once, and a new login starts a new check when the provider's one ran out.
+// opens the login on the list of the subscriptions (`/subscriptions/all`) at once, and a new login starts a new check when the provider's one ran out.
 import { ownerRequests, type SubscriptionRow } from '../../core/subscriptions/subscriptions';
 import { NeedLine } from './ProviderList';
 import { useTexts } from './texts';

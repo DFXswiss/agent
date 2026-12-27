@@ -25,7 +25,6 @@ const UNCOUNTED: readonly (readonly [file: string, marker: string, why: string])
     'testId="open-pulls.repos"',
     'the first ten rows only, the figures are the summary',
   ],
-  ['src/ui/screens/subscriptions/SubscriptionsScreen.tsx', "title={t('subscriptions.list.title')}", 'searched'],
   ['src/ui/screens/session/SessionGraph.tsx', 'testId="session.graph"', 'the hub lists at most 100 sessions'],
   ['src/ui/task-tabs/sessions/SessionsTab.tsx', 'testId="sessions"', 'the hub lists at most 100 sessions'],
   ['src/ui/task-tabs/consumption/ConsumptionTab.tsx', "title={t('consumption.machines-breakdown')}", 'truncated'],

@@ -17,16 +17,15 @@
 // reconnect and every `OTHER_ORGS_MS` for the other orgs (the live channel runs for one org at a time, 03-api.md
 // section 5) – at most once a second (`refreshAcross`).
 import '../../../core/i18n/lazy/home';
-import { type ReactNode, useEffect } from 'react';
+import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { refreshAcross } from '../../../core/attention/load';
 import { FIRST_TILE, TILE_FIELD, TILES, type Tile, tileCount, tileSplit } from '../../../core/attention/tiles';
 import { formatNumber, type I18n } from '../../../core/i18n';
 import type { AttentionAcross, AttentionSummary } from '../../../core/store/slices/attention';
 import { orgEntry } from '../../../core/store/slices/orgs';
 import { PERSON } from '../../../core/tasks/people';
 import { workManagementOn } from '../../../core/work/features';
-import { useLiveReload } from '../../hooks/useLiveReload';
+import { useAcross } from '../../hooks/useAcross';
 import { useStore } from '../../hooks/useStore';
 import { Disclosure } from '../../calm/Disclosure';
 import { Info } from '../../calm/Info';
@@ -35,8 +34,7 @@ import { ToggleGroup } from '../../responsive/ToggleGroup';
 import { useAppEnv } from '../../shell/context';
 import { useDirectory } from '../tasks/hooks';
 
-/** The counters of the other orgs are loaded again this often. */
-export const OTHER_ORGS_MS = 30_000;
+export { OTHER_ORGS_MS, useAcross } from '../../hooks/useAcross';
 
 /** The grouping of the list below the overview (`?by=person`; anything else is "by situation"). */
 export type GroupBy = 'situation' | 'person';
@@ -51,17 +49,18 @@ function OrgName({ org }: { readonly org: string }) {
 
 const GROUP_BYS: readonly GroupBy[] = ['situation', 'person'];
 
-function GroupSwitch({ by, onChange }: { readonly by: GroupBy; readonly onChange: (by: GroupBy) => void }) {
+/** The switch of the overview: "By situation" is what it shows, "By person" leads to the page of every person. */
+function GroupSwitch({ onChange }: { readonly onChange: (by: GroupBy) => void }) {
   const { t } = useI18n();
   return (
     <ToggleGroup
-      value={by}
+      value="situation"
       values={GROUP_BYS}
       label={t('mainagent.switch.label')}
       text={(value) => t(`mainagent.switch.${value}`)}
       onChange={onChange}
       testId="agents.switch"
-      data={{ 'data-by': by }}
+      data={{ 'data-by': 'situation' }}
     />
   );
 }
@@ -123,9 +122,8 @@ export const tileHint = (t: I18n['t'], name: Tile): string => t(HINTS[name]);
  * How the list of a situation in `org` relates to the number of its tile (06-web.md section 4.0), as the hub counted
  * them: `line` splits the tile's number into this org, the others and the sum where the others have some (the
  * subscriptions that need their owner count on both sides of "Needs a decision", as in its tile), else null; `here` is
- * the hub's number of the situation's tasks in `org` (null while unknown). The start page names both at its list – the
- * line below the heading, the number in "Show all {n}" – and, while the start page of net free is on (ADR-1189), the
- * sub-page of the situation, where no tile stands: there `tileless` words the line without the tile.
+ * the hub's number of the situation's tasks in `org` (null while unknown). The sub-page of the situation names both at
+ * its list; the line names no tile.
  */
 export function tileScope(
   t: I18n['t'],
@@ -133,14 +131,13 @@ export function tileScope(
   show: Tile,
   org: string,
   across: AttentionAcross | null,
-  tileless = false,
 ): { readonly line: string | null; readonly here: number | null } {
   const lead = show === 'decision' ? (across?.subscription_requests ?? 0) : 0;
   const split = tileSplit(show, org, across, lead);
   return {
     line:
       split !== null && split.total > split.here
-        ? t(tileless ? 'attention.overview.list.split' : 'attention.overview.list.scope', {
+        ? t('attention.overview.list.split', {
             here: formatNumber(split.here, locale),
             other: formatNumber(split.total - split.here, locale),
             total: formatNumber(split.total, locale),
@@ -179,7 +176,7 @@ export interface OverviewProps {
   /** The tile whose tasks are shown. */
   readonly show: Tile;
   readonly onShow: (show: Tile) => void;
-  readonly by: GroupBy;
+  /** The switch "By situation | By person" (the overview itself is by situation). */
   readonly onBy: (by: GroupBy) => void;
   /** The user's subscriptions that need their owner: counted in "Needs a decision", not in the sum of the open tasks. */
   readonly requests?: number;
@@ -187,26 +184,6 @@ export interface OverviewProps {
   readonly links?: ReactNode;
   /** The situations stand open (their own sub-page, where they are the switch of its list). */
   readonly open?: boolean;
-}
-
-/**
- * The hub's counters over every org of the user (`attention.across`), kept current: read when shown, after every batch
- * of `attention` frames of the shown org's live channel, after every reconnect and every `OTHER_ORGS_MS` for the other
- * orgs – at most once a second (`refreshAcross`). The overview on the sub-page of the situations reads them, and the
- * organization card of Home its number of open tasks (`OrgCard.tsx`).
- */
-export function useAcross(): AttentionAcross | null {
-  const { app } = useAppEnv();
-  const changes = useStore((state) => state.attention.changes, app.store);
-  useEffect(() => {
-    refreshAcross(app.tasks);
-  }, [app, changes]);
-  useEffect(() => {
-    const timer = setInterval(() => refreshAcross(app.tasks), OTHER_ORGS_MS);
-    return () => clearInterval(timer);
-  }, [app]);
-  useLiveReload(app.store, () => refreshAcross(app.tasks));
-  return useStore((state) => state.attention.across, app.store);
 }
 
 /**
@@ -261,21 +238,20 @@ export function ElsewhereList({
  * list below; open there, `open`), the link to the task dashboard, the link to the open tasks by responsible person
  * while the hub has work management on and the page's further links, then the other organizations of the shown one.
  */
-export function Overview({ org, show, onShow, by, onBy, requests = 0, links, open = false }: OverviewProps) {
+export function Overview({ org, show, onShow, onBy, requests = 0, links, open = false }: OverviewProps) {
   const { app } = useAppEnv();
   const { t } = useI18n();
   const across = useAcross();
   const people = useStore(workManagementOn, app.store);
   const counts = across?.total ?? null;
-  const pressed = (name: Tile) => by === 'situation' && show === name;
   const countOf = (name: Tile): number | null => tileCount(name, counts, requests);
-  const tile = (name: Tile): TileProps => ({ name, count: countOf(name), pressed: pressed(name), onShow });
+  const tile = (name: Tile): TileProps => ({ name, count: countOf(name), pressed: show === name, onShow });
   // "More situations" stands open while a situation other than the first one is shown
-  const opened = open || (by === 'situation' && show !== FIRST_TILE);
+  const opened = open || show !== FIRST_TILE;
   return (
     <section className="flex min-w-0 flex-col gap-2" aria-label={t('attention.overview.label')} data-testid="overview">
       <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1" data-testid="overview.counts">
-        <GroupSwitch by={by} onChange={onBy} />
+        <GroupSwitch onChange={onBy} />
         <Disclosure
           key={String(opened)}
           inline
@@ -308,17 +284,12 @@ export function Overview({ org, show, onShow, by, onBy, requests = 0, links, ope
         )}
         {links}
       </div>
-      {/* the other organizations whose tasks the numbers count: a detail of the summary (C6); by person (the list shows
-          the people of this org) named for the open tasks */}
+      {/* the other organizations whose tasks the numbers count: a detail of the summary (C6) */}
       <ElsewhereList
         org={org}
         across={across}
-        count={(summary) => (by === 'person' ? summary.open_total : summary[TILE_FIELD[show]])}
-        to={(other) =>
-          by === 'person'
-            ? `/o/${encodeURIComponent(other)}/people`
-            : `/o/${encodeURIComponent(other)}/situation?show=${show}`
-        }
+        count={(summary) => summary[TILE_FIELD[show]]}
+        to={(other) => `/o/${encodeURIComponent(other)}/situation?show=${show}`}
       />
     </section>
   );

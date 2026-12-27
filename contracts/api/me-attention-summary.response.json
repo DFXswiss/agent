@@ -32,7 +32,12 @@
     "subscription_requests": {
       "type": "integer",
       "minimum": 0,
-      "description": "how many of the caller's subscriptions ask their owner to act (a login or the provider's check for humans), counted by the hub from the database (owner rule 2026-12-10): every own subscription record the hub verifies whose need names a blocker, and for the holder of the platform role operator every token file of a granted organization that cannot be read. The tile \"Needs a decision\" shows them beside open_decision."
+      "description": "how many of the caller's subscriptions ask their owner to act (a login or the provider's check for humans), counted by the hub from the database: every own subscription record the hub verifies whose need names a blocker, and for the holder of the platform role operator every token file of a granted organization that cannot be read. The tile \"Needs a decision\" shows them beside open_decision. While the switch org_subscriptions is on, org_subscription_requests is included."
+    },
+    "org_subscription_requests": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "SUB-OVERVIEW-COUNTS: the part of subscription_requests that belongs to the organizations the caller is an admin of (ADR-1892), 0 while the switch org_subscriptions is off. A client takes it from here and derives it from no other count; an older hub sends none, and a client then names no number and no warning for them."
     }
   },
   "required": [

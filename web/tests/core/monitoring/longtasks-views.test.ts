@@ -50,6 +50,7 @@ describe('viewOf', () => {
     ['/subscriptions/manage/all', '?state=login_needed', 'settings'],
     ['/settings/connections/vault', '?collection=cred%3Ax', 'settings'],
     ['/subscriptions/all', '?fable=1', 'settings'],
+    ['/subscriptions/orgs', '?sort=name', 'settings'],
     ['/subscriptions/elsewhere', '', 'other'],
     ['/notifications', '?tab=chat', 'notifications'],
     ['/community', '', 'community'],

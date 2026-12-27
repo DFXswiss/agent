@@ -17,7 +17,7 @@ from tests.platform.hub.contexts.support import NOT_CONTRACT, error
 from tests.platform.hub.contexts.test_core_pull_read import operation
 from tests.platform.hub.contexts.test_core_pull_task import CoreOrg, core_org, fresh_budget, ops, pull_row
 from tests.platform.hub.contexts.test_mirror_session_read import NAME, NUMBER, Database, Scene
-from tests.platform.hub.ghmirror.support import NEXT_HEAD, stored
+from tests.platform.hub.ghmirror.support import NEXT_HEAD, pull, stored
 from tests.platform.hub.operations.support import Ops
 
 __all__ = ["core_org", "fresh_budget", "ops"]  # the fixtures of the module they come from
@@ -30,9 +30,15 @@ class Listing(Scene):
             ops, self.task, self.session, "github.list_pull_requests", state="executing", finished=None
         )
 
+    def asks_for(self, change: dict[str, Any]) -> tuple[str, object]:
+        return "repository", ""
+
+    def operation_of(self, kind: str) -> str:
+        return self.asks
+
     def path(self, kind: str = "pull", **change: Any) -> str:
-        values = {"session": self.session, "operation": self.asks, **change}
-        query = "&".join(f"{key}={value}" for key, value in values.items() if key != "name")
+        values = {"session": self.session, "operation": self.asks, "right_age": 0, **change}
+        query = "&".join(f"{key}={value}" for key, value in values.items() if key != "name" and value is not None)
         return f"/v1/device/github-mirror/{change.get('name', NAME)}/pulls?{query}"
 
     def older(self, *numbers: int, base: str = "develop") -> None:
@@ -67,7 +73,7 @@ def test_the_open_pull_requests_in_github_s_order_and_pages(scene: Listing) -> N
     first = scene.read()["pulls"][0]
     assert first == {
         "number": NUMBER,
-        "title": "the reader's title",
+        "title": pull().title,
         "draft": False,
         "author": first["author"],
         "head": "feature",
@@ -118,6 +124,14 @@ def test_the_two_witnesses_must_agree_on_every_open_pull_request(scene: Listing,
     scene.write(change)
     assert scene.read() == {"kept": False, "reason": "projecting", "through": row[0]}
     assert scene.reason(through=row[0]) == "projecting"  # it stays: the device then reads GitHub
+
+
+def test_only_with_the_right_and_for_the_registered_repository(scene: Listing) -> None:
+    assert scene.reason(right_age=None) == "access"
+    scene.bind(scene.asks, "repository", "", "Invented-Org/other")
+    assert scene.reason(bound=False) == "access"
+    scene.bind(scene.asks, "repository", "")
+    assert scene.reason(bound=False) is None
 
 
 def test_who_is_answered_and_when(scene: Listing) -> None:

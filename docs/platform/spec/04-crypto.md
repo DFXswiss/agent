@@ -922,7 +922,7 @@ Until then key recipients stay as the verified logs say.
 
 Same entry structure with `P‖"platform-log\0"` as signature label; all entries signed by the platform root.
 Types: `root` (seq 0, `pub`), `device_invite` (`invite_id`, `pk_inv`, `expires`), `device_certify`
-(`device`, `pub{kem,sig}`, `invite_id`, `enroll_sig`, `inv_sig` – both over the enrollment text of §3),
+(`device`, `pub{kem,sig}`, `invite_id`, `enroll_sig`, `inv_sig` – both over the enrollment text of §3; `capacity` in one of two signed forms, the one of three counters only once every active device announced `log.capacity`, `contracts/changes/VM-SLOTS.md`),
 `device_decertify` (`device`), `role_grant` / `role_revoke` (`subject` user, `role` = `inviter` or – ADR-079 –
 `operator`), `user_invite`
 (`invite_id`, `pk_inv`, `expires`; `pk_inv` since ADR-043; platform user invitation created by the operator CLI `agent-hub platform invite-user`,
@@ -1549,7 +1549,8 @@ The guest's part is built with the guest change `ADR-538-P4-transfer` (`agent_gu
   The image builds of ADR-538 §4c point 4 add `ci_head` (`down`): the tarball of a branch head, at most 512 MiB, the key item of `K` sealed to the device key of the device the hub placed the build on, each part signed by the executor with `archive-channel`.
   They add `ci_image` (`up`): the OCI image archive, at most 64 GiB (the largest `max_bytes` of a build rule), the key item sealed to the executor's device key, each request signed by the device.
   In the headers of both the build ID takes the place of `operation_id` and the device of the build's placement that of `session_id` (`agent_runner.central.builds.build_header`).
-  The archive channel of the image builds (built, pull request #1632, `agent_runner.central.archive`) seals and opens these two kinds one part at a time (`handover.seal_part`, `handover.open_part`, the same parts as `seal_parts`), checks the whole against `bytes` and `sha256` after the last part.
+  The images of the VMs (ADR-2020 D-2020-8, ML-05 part 2 step 2) add `vm_image` (`up`) in the same form as `ci_image`: the image a build device uploads to the build's executor, at most 64 GiB, the key item sealed to the executor's device key, each request signed by the device, the build ID and the device in the header as above.
+  The archive channel of the image builds (built, pull request #1632, `agent_runner.central.archive`) seals and opens these three kinds one part at a time (`handover.seal_part`, `handover.open_part`, the same parts as `seal_parts`), checks the whole against `bytes` and `sha256` after the last part.
   And carries the descriptor of `ci_head` in the executor's signed opening answer next to the key item, which opens only for that descriptor; every request of the device is signed with its device key under `P‖"archive-request\0"` (03-api.md §4.16a).
   `commit_snapshot` is the plain tar of the one snapshot of a `github.commit` with its modes, `workspace_listing` the export of a `github.merge_base` as canonical lines `path\0blob\0mode` without content.
   `K` is sealed once to each recipient: the single-shot HPKE seal of §1 to the boot key (`down`), to the device `kem` of the session's runner (`down`, kind `gitstate`), or to the device `kem` of the central executor the hub named for the operation (`up`, §4.15g), `info = P‖"transfer-key\0"‖canonical(header + {"recipient"})`, empty AAD, body `K`.
@@ -2335,6 +2336,9 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
 - Data: The two lists of a core repository, also of a private one, on `develop` and `staging` (ADR-2784, `hub.core_list`, `hub.core_list_row`): per file its fixed path, blob IDs, times and why it was refused;
   per row the name of the test run or endpoint, its time, duration, cores, result and until when it is ignored; never the file itself
   - Purpose: the overview page of a GitHub owner, what is red, due or ignored
+- Data: The tests a core repository skips in its code, also a private one (ADR-3234, `hub.core_skip_read`, `hub.core_skip`): the branch and commit read, the number of markers, the times and the code of a failed read;
+  per marker the path of the test file, the line and its kind; never the name of a test or a line of code, which only passes through the hub's memory
+  - Purpose: the number of ignored tests per repository on the overview page of a GitHub owner
 - Data: Of a measuring run of a core repository's develop (ADR-2852, `hub.measuring_run`, `hub.measuring_job`, `hub.measuring_row`): the commit, the blob IDs of its two lists, its test runs and endpoints with the lines the repository's own script printed and changed in the lists (the exception to E-67, ADR-2784 point 6), and the pull request it opened; never a file or a test's output
   - Purpose: keeping finished results across a restart, entering them in the repository's lists, the page of the runs
 - Data: The source of a VM of a measuring run (ADR-2852 point 19, `hub.measuring_source`): GitHub's download links of the commits it needs, for at most some minutes, in no history row and not in the export; whoever holds the link of a private repository can download that commit until GitHub ends it (after about five minutes)

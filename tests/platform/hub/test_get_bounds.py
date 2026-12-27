@@ -441,6 +441,8 @@ BOUNDS: dict[str, str] = {
     "/v1/platform/github-capacity": "structural: at most 168 hours per GitHub identity and resource",
     # ADR-1914 addendum: one identity, at most 24 hours with at most 25 endpoints, callers and tasks each
     "/v1/platform/github-capacity/breakdown": "capped:1800",
+    # ADR-1914: at most 50 identities (quota.MAX_IDENTITIES) with one value in each of at most 360 steps
+    "/v1/platform/github-quota": "structural: at most 50 GitHub identities with 360 steps each",
     "/v1/platform/users/{user}": ONE,
     "/v1/platform/waiting": "capped:10000",
     "/v1/scopes/{scope_id}/events": "paged",
@@ -473,9 +475,10 @@ BOUNDS: dict[str, str] = {
     # ended ones, `cut` when older ended orders exist
     "/v1/workgroups/{wg}/merge-orders": "capped:150",
     # ADR-1660: every open merge grant (at most `merging.grants.MAX_OPEN`, 200) and the newest `ENDED_SHOWN` (100)
-    # revoked ones; the newest `LIVE_SHOWN` (500) live merge requests and the newest 100 ended ones; `cut` for either
-    "/v1/workgroups/{wg}/merge-grants": "capped:300",
-    "/v1/workgroups/{wg}/merge-requests": "capped:600",
+    # revoked ones; the newest `LIVE_SHOWN` (500) live merge requests and the newest 100 ended ones; `cut` for either;
+    # pages with a parameter (`merging.pages`)
+    "/v1/workgroups/{wg}/merge-grants": "paged",
+    "/v1/workgroups/{wg}/merge-requests": "paged",
     # ADR-1821: the newest `release.approvals.SHOWN` (20) release requests of one pull request, each with at most two
     # approvals (`key_used` beyond one per key) and its one merge request
     "/v1/workgroups/{wg}/release-approvals": "capped:20",
@@ -498,8 +501,8 @@ BOUNDS: dict[str, str] = {
     # HUB-MERGE-REQUESTS.md: one pull request's tree, at most three levels of `mergepolicy.tree.WIDTH` (10) entries
     "/v1/workgroups/{wg}/pulls/{owner}/{name}/{number}/merge-conditions": ONE,
     # ADR-1660, owner decision of 2026-12-18: every live merge manager (at most `merging.managers.MAX_LIVE`, 100) and
-    # the newest `ENDED_SHOWN` (100) ended ones, `cut` when older ended managers exist
-    "/v1/orgs/{org}/merge-managers": "capped:200",
+    # the newest `ENDED_SHOWN` (100) ended ones, `cut` when older ended managers exist; pages with a parameter
+    "/v1/orgs/{org}/merge-managers": "paged",
     "/v1/orgs/{org}/pr-intents": "capped:200",
     "/v1/workgroups/{wg}/pr-links": "paged",
     "/v1/workgroups/{wg}/pr-links/{epoch}/{tag}": ONE,

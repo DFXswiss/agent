@@ -83,7 +83,7 @@ function useFailure(): (code: string) => string {
 }
 
 /** The command that rotates the organization's key, offered after the words of a missing key (`ORG_KEY_MISSING`): only
- *  behind its copy control, as "My subscriptions" offers it (`OrgSubscriptions`; calm rules C9 and C11). Nothing for any
+ *  behind its copy control, as the list of the subscriptions offers it (`OrgNotices`; calm rules C9 and C11). Nothing for any
  *  other code. */
 function RotateCommand({ org, code }: { readonly org: string; readonly code: string | null }) {
   const { t } = useI18n();
@@ -604,6 +604,9 @@ interface OrgRow extends OrgItem {
 const orgKey = (item: OrgItem): string => item.org;
 /** The text a search of the organizations matches: the organization's name, and "private" for the user's own. */
 const orgText = (item: OrgItem): string => (item.own ? `${item.name} ${item.privateWord}` : item.name);
+/** What the chosen target of a move is called, as its row names it. */
+const orgChosen = (item: OrgItem): string | null =>
+  !item.chosen ? null : item.own ? `${item.name} (${item.privateWord})` : item.name;
 
 /** The full list of the organizations' KAS logins (ADR-796: the sub-page of its landing page `/subscriptions/access`). */
 export const KAS_ALL_PATH = '/subscriptions/access/kas';
@@ -817,11 +820,6 @@ export function KasMove({
   // organization; a preselected organization that changed (`autoChanged`, the move waits for a choice) ends it alike;
   // without any target (the user lost the role it was tried with) its words stay, its command does not
   if (failed !== null && failed.org !== org && (org !== null || (autoChanged && orgs.length > 0))) setFailed(null);
-  // the target of the newest render, for an answer that arrives after the target changed (`move`)
-  const target = useRef(org);
-  useEffect(() => {
-    target.current = org;
-  }, [org]);
   // a choice is shown unless the only target is the one team organization, nothing was chosen that is gone and the
   // preselected organization is the one shown before
   const choice = lost || autoChanged || !(orgs.length === 1 && targets.preselected !== null);
@@ -832,7 +830,7 @@ export function KasMove({
       names.map(([item, name]): OrgItem => ({
         org: item,
         own: own.has(item),
-        name,
+        name: name || t('orgs.unnamed'),
         privateWord: t('orgs.private'),
         chosen: item === org,
         disabled: busy,
@@ -850,8 +848,8 @@ export function KasMove({
       await moveKasToOrg(app.tasks, tried);
       onMoved();
     } catch (error) {
-      // a late answer for an organization that is no longer the target says nothing about another one chosen now
-      if (target.current === tried || target.current === null) setFailed({ org: tried, code: requestErrorCode(error) });
+      // the choice waits while a move runs, so the target is still the tried organization or, that one lost, none
+      setFailed({ org: tried, code: requestErrorCode(error) });
     } finally {
       setBusy(false);
     }
@@ -888,6 +886,7 @@ export function KasMove({
                 Row={TargetRow}
                 testId="credentials.item.kas.move.targets"
                 label={t('credentials.orgkas.search')}
+                chosen={orgChosen}
               />
             </fieldset>
           )}

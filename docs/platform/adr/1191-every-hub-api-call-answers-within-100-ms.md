@@ -69,7 +69,7 @@ The loops of one interval began together, and while 35 passes of 5 ms or more be
 Since #2267 the job runner (`agent_hub.jobs.runner.JobRunner`) runs every pass on a pool of threads of its own, `agent-hub-job`, never on the requests' executor; the pass runs in a copy of the context that names the job, so its statements are still attributed to it.
 The first pass of each loop waits an offset of its own below the smaller of the interval and the start window (`spread_offsets`), placed for all jobs together, each farthest from the passes of the jobs placed before it.
 The window is 5 s and grows by one place of 76.9 ms for each job without a delay beyond 65 (`start_window`, since #3295); a delayed job that begins inside it takes a place there too.
-A job that runs every 5 s or more often cannot start later than its own interval, so at most 65 such jobs without a delay keep the places 76.9 ms apart, however wide the window is.
+No job starts later than its own interval after its delay, however wide the window is, so an interval holds only the places of 76.9 ms that fit into it: for example, at most 65 jobs without a delay that run every 5 s or more often keep them.
 With the 89 jobs of #2267 no two first passes begin within 78 ms of each other and never more than two within 150 ms, and the jobs of one interval stay 89 ms apart or more in phase; after the first pass the cadence is the one before.
 Since #2720 the offsets are places 76.9 ms apart (`OFFSET_STEP_SECONDS`), and each job takes the free place farthest from the others, because halving the widest gap put three first passes within 150 ms from the 90th job on.
 With 102 jobs no two first passes, and no two passes of one interval in phase, begin within 76 ms of each other and never more than two first passes within 150 ms.
@@ -254,7 +254,6 @@ Settings of the hub without a text of the specification:
 Tests that hold a hub route, or the work behind it, to a bound that does not fit the rule; the Python tests are marked `timing` except `tests/platform/hub/stream/test_latency.py`, and the end-to-end specs of `e2e/platform/perf` are Playwright specs:
 
 - `tests/platform/hub/tasks/test_query_cost.py`: a request of the worst task-query trees within 5 s (`BUDGET`).
-- `tests/platform/hub/contexts/test_pr_links_timing.py`: `GET /v1/workgroups/{wg}/pr-links` within 100 ms at the 95th percentile (`BUDGET_MS`), not for every request.
 - `tests/platform/hub/contexts/test_pr_who_timing.py` and `tests/platform/hub/contexts/test_pr_who.py`: `GET /v1/me/pr-involvement` within 100 ms at the 95th percentile and at the median (`BOUND_S`), not for every request.
 - `tests/platform/hub/mainagents/test_volume.py`: `GET /v1/orgs/{org}/people/agents` and `GET /v1/orgs/{org}/main-agents` within 5 s (`PAGE_SECONDS`).
 - `tests/platform/hub/starts/test_volume.py`: `GET /v1/orgs/{org}/session-starts` within 5 s (`SECONDS`).

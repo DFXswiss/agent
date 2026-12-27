@@ -1011,7 +1011,7 @@ def test_a_really_full_host_refuses_with_a_clear_code(harness: Harness) -> None:
         with pytest.raises(RunnerError) as caught:
             await manager.ensure_vm(ORG, WG_B)
         report = await manager.report()
-        return caught.value.code, caught.value.name, report["vm_slots_free"]
+        return caught.value.code, caught.value.name, report["memory_free_mib"]
 
     assert harness.run(body) == ("capacity_exhausted", "memory", 0)
     assert len(harness.live()) == 1
@@ -1367,7 +1367,7 @@ def test_touch_and_capacity(harness: Harness) -> None:
         return capacity, await records.get(manager.env.db, row.id)
 
     capacity, row = harness.run(body)
-    assert (capacity.slots_total, capacity.slots_free, capacity.pool_ready) == (4, 3, 1)
+    assert (capacity.budget_mib, capacity.room_mib, capacity.pool_ready) == (4 * 8400, 3 * 8400, 1)
     assert row.last_session_at is not None
 
 
@@ -1581,7 +1581,7 @@ def test_tokens_never_appear_in_logs_or_events(harness: Harness) -> None:
     assert not any(token in text for token in tokens)
 
 
-def test_a_hot_path_clone_occupies_one_slot(harness: Harness) -> None:
+def test_a_hot_path_clone_takes_its_ram_once(harness: Harness) -> None:
     # PFM-01 (PERF-05): the reservation of a clone ends when its `assigning` row exists; counting both made 28
     # parallel clones on a device with 60 slots fail one session with `capacity_exhausted`.
     harness.add_golden()
@@ -1592,23 +1592,23 @@ def test_a_hot_path_clone_occupies_one_slot(harness: Harness) -> None:
         during: list[int] = []
 
         async def provision(*args: Any, **kwargs: Any) -> None:
-            during.append((await manager.capacity()).slots_free)
+            during.append((await manager.capacity()).room_mib)
             await original(*args, **kwargs)
 
         manager.provisioner._provision = provision  # type: ignore[method-assign]
-        before = (await manager.capacity()).slots_free
+        before = (await manager.capacity()).room_mib
         await manager.ensure_vm(ORG, WG_A)
-        return before, during, (await manager.capacity()).slots_free, manager.reserved
+        return before, during, (await manager.capacity()).room_mib, manager.reserved
 
     before, during, after, reserved = harness.run(body)
-    assert during == [before - 1]
-    assert after == before - 1
+    assert during == [before - 8400]
+    assert after == before - 8400
     assert reserved == 0
 
 
-def test_two_clones_never_share_the_last_slot(harness: Harness) -> None:
+def test_two_clones_never_share_the_last_room(harness: Harness) -> None:
     # Review of PFM-01: the capacity check awaits the store; without one lock around check and claim two clones of
-    # different workgroups both saw the last free slot and both cloned (overbooking the VM memory budget).
+    # different workgroups both saw the last free room and both cloned (overbooking the VM memory budget).
     harness.add_golden()
     harness.physical_mib = 32768 + 2 * 8400
     harness.settings = settings(pool_size=0)
@@ -1635,7 +1635,7 @@ def test_two_clones_never_share_the_last_slot(harness: Harness) -> None:
             manager.ensure_vm(ORG, WG_B), manager.ensure_vm(ORG, WG_C), return_exceptions=True
         )
         codes = sorted(result.code if isinstance(result, RunnerError) else "ok" for result in results)
-        return codes, manager.reserved, (await manager.capacity()).slots_free
+        return codes, manager.reserved, (await manager.capacity()).room_mib
 
     assert harness.run(body) == (["capacity_exhausted", "ok"], 0, 0)
     assert len(harness.live()) == 2

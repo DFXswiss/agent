@@ -6,7 +6,7 @@
 // setup token - sealed in Node under the test user's credential key, so the page never holds it - and runs one
 // Haiku-class mini turn through the gateway and the live bridge to the provider. Asserted: the answer, the session's
 // access `subscription` with the chosen model, the cost basis `subscription_equivalent`. Then the runner polls the
-// usage endpoint with the token: the windows shown on the overview "My subscriptions" (ADR-642), or - when the
+// usage endpoint with the token: the windows shown on the list "All subscriptions" (ADR-642), or - when the
 // endpoint refuses the token - none (documented in `<iteration>/live/live-03.json`, no failure).
 import { expect, test } from '../fixtures/test.ts';
 import { chooseModelAccess, expectNoCredentialLeak, mainUsage } from '../fixtures/model.ts';
@@ -77,12 +77,9 @@ test('@LIVE-03 @R-4.2 @R-6.5 @R-14.4 @R-P.6 @R-P.10 @live @needs-vm subscription
     results.usage_endpoint = windows.length > 0 ? 'quotas available' : 'quotas not available';
     results.quota_windows = windows.map((row) => row.window).sort();
     results.bridged_requests = bridged.bridged ?? 0;
-    // the own subscription is a row of the overview "My subscriptions"; its windows are on the third level of its
-    // full list (ADR-642, ADR-796)
+    // the own subscription is a row of the list "All subscriptions"; a click opens its windows (ADR-642, ADR-796)
     await openAllSubscriptions(page);
-    const category = page.getByTestId('subscriptions.section');
-    await category.getByTestId('subscriptions.section.toggle').click();
-    const account = category.getByTestId('subscriptions.account');
+    const account = page.getByTestId('subscriptions.account');
     await expect(account).toHaveCount(1, { timeout: 60_000 });
     await account.getByTestId('subscriptions.account.toggle').click();
     const shown = account.getByTestId('subscriptions.account.window');

@@ -1,6 +1,7 @@
 # ADR-2895: The overview page of a GitHub owner
 
 Status: Accepted (2026-12-26), on the owner's orders of 2026-12-25.
+Amended on 2026-12-27 by [ADR-3234](3234-ignored-measurements-and-tests-per-repository.md): the table of the ignored per repository, and point 11.
 
 - [KONZEPT](../KONZEPT.md): [E-66](../KONZEPT.md#e-66), [E-87](../KONZEPT.md#e-87)
 - Deviates from DESIGN.md: no
@@ -42,7 +43,7 @@ Status: Accepted (2026-12-26), on the owner's orders of 2026-12-25.
    A list says why it is not current: not read yet, GitHub does not answer for it, a newer file, a refused file or a removed one.
 10. All figures and rows of one answer come from one state of the database, so a list written meanwhile never makes a count differ from its rows.
 11. The page writes the date an ignored row expires itself, beside the time left, on the overview and in the lists.
-    The overview shows the eight ignored rows that expire first, two fewer than the answer holds, so that it keeps the height of a landing page (criterion C2 of 06-web.md section 12.3c).
+    The overview shows the five ignored rows that expire first (eight until ADR-3234), five fewer than the answer holds, so that it keeps the height of a landing page (criterion C2 of 06-web.md section 12.3c).
     Each count of a repository's card links to exactly the rows of this repository and this list it counts, the ignored ones as every other.
     The counts of its pull requests link to the page of the repository with `counted_as` of `GET /v1/orgs/{org}/pulls`, which the hub answers by the same statement text as the count, so list and count never differ by their rule.
     The page counts for every member alike, so these lists also hold the pull requests the reader ignores.

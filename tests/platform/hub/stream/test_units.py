@@ -17,6 +17,7 @@ import pytest
 from fastapi import FastAPI
 from websockets.exceptions import InvalidStatus
 
+from agent_hub.events import notify
 from agent_hub.events.notify import Appended
 from agent_hub.stream import bus as bus_module
 from agent_hub.stream import presence, sse
@@ -117,9 +118,7 @@ def test_device_socket_queue() -> None:
 def test_receive_loop_stops_when_the_socket_is_closed_meanwhile() -> None:
     frame = {
         "type": "heartbeat",
-        "capacity": dict.fromkeys(
-            ("vm_memory_budget_mib", "vm_memory_used_mib", "vm_slots_total", "vm_slots_free", "pool_ready"), 0
-        ),
+        "capacity": dict.fromkeys(("vm_memory_budget_mib", "vm_memory_used_mib", "pool_ready"), 0),
         "sessions": [],
         "vms": [],
     }
@@ -142,12 +141,13 @@ def test_sender_batches(monkeypatch: pytest.MonkeyPatch) -> None:
     sent: list[int] = []
 
     statements: list[str] = []
+    messages: list[tuple[str, str]] = []
 
     class Connection:
-        def execute(self, query: str, params: tuple[str, list[str]]) -> None:
-            # one statement per batch (`NOTIFY_ALL`), its messages in their order
+        def execute(self, query: str, params: tuple[list[str], list[str]]) -> None:
+            # one statement per batch (`NOTIFY_ALL`), its messages in their order, each with its channel
             statements.append(query)
-            assert params[0] == bus_module.STREAM_CHANNEL
+            messages.extend(zip(*params, strict=True))
             sent.extend(1 for _ in params[1])
 
     class Pool:
@@ -174,6 +174,63 @@ def test_sender_batches(monkeypatch: pytest.MonkeyPatch) -> None:
     assert pool.batches == [100, 50, 1, 1]  # everything queued before the stop is still sent
     assert statements == [bus_module.NOTIFY_ALL] * 4
     assert bus_module.WAKE == ""
+    messages.clear()
+    bus.send("a frame")
+    bus.send_events(["an event", "the next one"])
+    bus.send("another frame")
+    bus._queue.put(None)
+    bus._send_loop()
+    stream, events = bus_module.STREAM_CHANNEL, notify.CHANNEL
+    assert messages == [
+        (stream, "a frame"),
+        (events, "an event"),
+        (events, "the next one"),
+        (stream, "another frame"),
+    ]
+
+
+def test_the_events_of_a_failed_batch_are_sent_again_first(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A batch that fails keeps its event notifications, in their order and before what follows, until one gets
+    through; its frames are dropped. The waits double, up to their bound, and start anew after a success; a failed
+    batch of frames alone waits for nothing and lengthens no wait."""
+    sent: list[list[str]] = []
+    waits: list[float] = []
+    failures = [True, True, True, False, True, False]
+
+    class Pool:
+        @contextmanager
+        def connection(self) -> Iterator[Any]:
+            if failures.pop(0):
+                raise RuntimeError("no connection")
+            yield self
+
+        def execute(self, _query: str, params: tuple[list[str], list[str]]) -> None:
+            sent.append(params[1])
+            bus._queue.put(None)
+
+    monkeypatch.setattr(bus_module, "RECONNECT_MAX_SECONDS", 0.3)
+    bus = Bus({}, cast(Any, Pool()), "me", on_event=print, on_message=print, on_gap=print)
+
+    def wait(delay: float) -> bool:
+        waits.append(delay)
+        if len(waits) == 2:
+            bus.send("the next frame")
+            bus.send_events(["the third"])
+        return False
+
+    monkeypatch.setattr(bus._stop, "wait", wait)
+    bus.send("a frame alone")
+    bus._queue.put(None)
+    bus._send_loop()
+    assert (failures, waits) == ([True, True, False, True, False], [])
+    bus.send("a frame")
+    bus.send_events(["the first", "the second"])
+    bus._send_loop()
+    assert sent == [["the first", "the second", "the next frame", "the third"]]
+    bus.send_events(["the fourth"])
+    bus._send_loop()
+    assert sent[1:] == [["the fourth"]]
+    assert waits == [0.2, 0.3, 0.2]
 
 
 def test_a_message_of_this_process_is_skipped_before_it_is_parsed() -> None:
@@ -265,6 +322,67 @@ def test_service_edges(hub: HubHarness, monkeypatch: pytest.MonkeyPatch, caplog:
     assert "not listening yet" in caplog.text
     assert service_of(FastAPI()) is None
     asyncio.run(close_streams(FastAPI()))
+
+
+def test_the_listener_restores_the_order_of_a_scope(hub: HubHarness, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Notifications leave after the commits, so they may overtake each other or be missing: the streams get every
+    event of a scope once and in order all the same, or a resync for what can only be pulled."""
+    service = StreamService(hub.app.state.hub)
+    got: list[Any] = []
+    missing: set[int] = set()
+    asked: list[int] = []
+
+    def read(_connection: Any, scope: uuid.UUID, seq: int, watching: sse.Watching) -> LiveEvent | None:
+        assert watching is service._watching
+        asked.append(seq)
+        return None if seq in missing else _event(seq, scope=scope)
+
+    def call(function: Any, *args: Any) -> None:
+        got.append(args[0].scope_seq if function == service._deliver_event else "resync")
+
+    monkeypatch.setattr(service_module, "read_event", read)
+    monkeypatch.setattr(service, "_call", call)
+
+    def arrive(*seqs: int, kind: str = "session.output") -> list[Any]:
+        got.clear()
+        for seq in seqs:
+            service._on_event(Appended(ORG, "wg", WG, seq, kind, SESSION))
+        return list(got)
+
+    assert arrive(5) == []  # no stream of the organization here
+    service._orgs = frozenset({ORG})
+    assert arrive(7, 8) == [7, 8]
+    assert arrive(8, 7) == []  # a repetition
+    assert arrive(11, 9, 10) == [9, 10, 11]  # 11 overtook two
+    assert arrive(12, kind="browser.action") == []  # nobody here watches it: passed without a read
+    assert arrive(13) == [13]
+    assert arrive(15, kind="browser.action") == [14]  # 14 is missing: read, 15 itself is not
+    assert asked == [7, 8, 9, 10, 11, 13, 14]
+    missing.add(16)
+    assert arrive(16) == []  # not found: the place stays, and the next event looks again
+    missing.clear()
+    assert arrive(17) == [16, 17]
+    assert arrive(6) == ["resync"]  # before the first one seen here: the streams have passed it
+    assert arrive(6, 5) == []  # that pull brought everything before it
+    far = 17 + service_module.FILL_LIMIT + 1
+    assert arrive(far, far + 1, far - 1) == ["resync", far + 1]
+    service._on_gap()
+    assert got[-1] == "resync"
+    assert arrive(3) == [3]  # a new start after a lost connection
+    service._orgs = frozenset()
+    assert arrive(4) == []
+    assert service._places == {}
+
+
+def test_a_scope_resync_reaches_the_streams_that_read_the_scope(hub: HubHarness) -> None:
+    service = StreamService(hub.app.state.hub)
+    stream = _stream()
+    stream.prime(Opening([], {}))
+    service.by_org[ORG] = {stream}
+    service._resync_scope(ORG, uuid.UUID(int=8))  # a scope it does not read
+    service._resync_scope(uuid.UUID(int=9), WG)  # no stream of that organization
+    service._resync_scope(ORG, WG)
+    assert _frames(stream) == ["event: resync"]
 
 
 class _Loop:

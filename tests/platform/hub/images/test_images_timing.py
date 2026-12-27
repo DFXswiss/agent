@@ -19,9 +19,9 @@ take it (`V7`):
 - `ENDED` ended builds (published and failed by turns), `PUBLISHED` images of each kind of which all but the two newest
   are retired, a launcher report of the 16 newest retired images on every platform device, `PLACED` builds placed on
   the measured device with the executor and `WAITING` waiting builds of the estate's task;
-- `CERTIFICATES` stored central certificates of devices that are no executors (the history the job's verification
-  through `agent_hub.central.store.EXECUTORS` reads whole), and the job's record of the bench's executor
-  (`hub.vm_image_executor`), which every request reads instead.
+- `CERTIFICATES` stored central certificates of devices that are no executors (a history the job's verification never
+  reads: it probes the newest certificate of each device that announced `central.images`, `store._CANDIDATES`), and the
+  job's record of the bench's executor (`hub.vm_image_executor`), which every request reads.
 
 Before every pass the heartbeats of every device are renewed at the hub's clock (`renew`), and the launcher reports
 name the 16 newest retired images again (`HOLDERS`), so no device ages out of the online window and every pass has
@@ -36,11 +36,13 @@ retires the one beyond the two newest), `POST /v1/platform/image-builds` (a new 
 `GET /v1/platform/images`. Statements, each on a new connection, its first and further executions, each in a
 transaction that is rolled back (the writes too: the order's insert, the supersede, a build's update, the publication,
 the retirement, the job's record of the executors), each asserted first to take the path it is measured for
-(`PATHS`). The job: `PASSES` passes of `store.run_pass` (each with the verification of the executors over
-`CERTIFICATES`, one image to retire and `store.DELETES_PER_PASS` launcher deletes) and of
+(`PATHS`). The job: `PASSES` passes of `store.run_pass` (each with the verification of the executors beside
+`CERTIFICATES`, one image to retire and `store.LIVE_LIMIT` live builds to check), of `store.delete_pass`
+(`store.DELETES_PER_PASS` launcher deletes) and of
 the `store.PLACE_LIMIT` transactions of `store.place_pass` after it (each one waiting build of the estate's workgroup,
 tried before every other), each timed around its transaction and asserted: the first to have retired one image and
-queued its delete batch, each of the others to have placed its build. The occupancy: `occupancy.IMAGE_BUILDS` over every
+checked its live builds, the second to have queued its delete batch, each of the others to have placed its build. The
+occupancy: `occupancy.IMAGE_BUILDS` over every
 device, and `occupancy.counts` over every device with the switch `central_images` bound off and on.
 """
 
@@ -56,7 +58,6 @@ from typing import Any
 import psycopg
 import pytest
 
-from agent_hub.central import store as central
 from agent_hub.centralbuilds import store as centralbuilds
 from agent_hub.crypto.ids import uuid7
 from agent_hub.features import LOCAL, Switches
@@ -81,8 +82,12 @@ PUBLISHED, PLACED, WAITING = 20_000, 250, 50
 """`PLACED`: as many builds as a device can hold work VMs (`agent_runner.workvm.accounts.MAX_SLOTS`)."""
 CERTIFICATES = 100_000
 """Stored central certificates of 1,000 devices that are no executors, 100 each (the history of their renewals, E-66):
-`agent_hub.central.store.EXECUTORS` reads every one of them, the routes none."""
+neither the routes nor the job read one of them."""
 CALLS, WARM, PASSES, COUNTED = 200, 20, 30, 20
+PASS_STEPS = ("run_pass", "delete_pass", "place_pass")
+"""The functions of `agent_hub.images.store` the job runs in transactions of their own, in its order."""
+CHECKED_NOW = f"SELECT count(*) FROM hub.vm_image_build WHERE state IN ({LIVE_SQL}) AND checked_at = %s"
+"""The live builds the pass of this moment checked."""
 UNKNOWN = "01930028-0000-7000-8000-0000000000ff"
 """A build no row names."""
 SEEDED = (
@@ -218,7 +223,8 @@ PATHS: dict[str, Callable[[Any], bool]] = {
     "one serving executor": _some,
     "the job's record of the verified executors": _some,
     "the job's drop of the executors it no longer verifies": _none,
-    "the job's verification: central.EXECUTORS": lambda found: len(found) > CERTIFICATES // 100,
+    "the job's verification: the newest certificates of the devices that keep images": lambda found: len(found) == 1,
+    "live builds of a pass, claimed and checked": lambda found: len(found) == store.LIVE_LIMIT,
     "live builds of every device": _some,
     "live builds of the serving executors": _some,
     "classes of the candidates": _some,
@@ -427,11 +433,11 @@ class Scene:
         before it outside the clock: fresh heartbeats, the launcher reports of the newest retired images, one new
         published image for `run_pass` to retire, and `PLACE_LIMIT` waiting builds of the estate's workgroup, older
         than every other untried one, for `place_pass` to place; each pass is asserted to have retired one image,
-        queued `DELETES_PER_PASS` launcher deletes and placed `PLACE_LIMIT` builds, which end after it outside the
-        clock."""
+        checked `LIVE_LIMIT` live builds, queued `DELETES_PER_PASS` launcher deletes and placed `PLACE_LIMIT` builds,
+        which end after it outside the clock."""
         hub, config, executor = self.bench.hub, self.bench.hub.config, self.bench.executor.id
         estate = self.estate_task
-        found: dict[str, list[float]] = {"job images.loop, run_pass": [], "job images.loop, place_pass": []}
+        found: dict[str, list[float]] = {f"job images.loop, {name}": [] for name in PASS_STEPS}
         for index in range(PASSES):
             hub.clock.advance(1)
             self.renew()
@@ -450,11 +456,16 @@ class Scene:
                     root_key=config.platform_root_key,
                     now=hub.clock(),
                     online_seconds=config.device_online_seconds,
-                    launcher=True,
                 )
             found["job images.loop, run_pass"].append(time.perf_counter() - started)
             assert done is not None, index
-            assert (done.retired, done.deletes, done.lost) == (1, store.DELETES_PER_PASS, 0), index
+            assert (done.retired, done.lost) == (1, 0), index
+            assert self.bench.rows(CHECKED_NOW, hub.clock()) == [(store.LIVE_LIMIT,)], index
+            started = time.perf_counter()
+            with hub.pool.connection() as connection, connection.transaction():
+                deletes = store.delete_pass(connection, now=hub.clock())
+            found["job images.loop, delete_pass"].append(time.perf_counter() - started)
+            assert deletes == store.DELETES_PER_PASS, index
             tried: set[uuid.UUID] = set()
             for _ in range(store.PLACE_LIMIT):
                 started = time.perf_counter()
@@ -513,9 +524,8 @@ class Scene:
         """Every statement of `agent_hub.images.store` with its real parameters (`statement_figures`, each execution
         in a transaction that is rolled back, so the writes leave nothing), the class read of the sized placement
         (`agent_hub.centralbuilds.store.CLASSES`), the reservation of the live image builds' disk
-        (`diskroom.IMAGE_RESERVED_SQL`), their RAM the moves read again under the lock (`diskroom.IMAGE_MEMORY_SQL`) and
-        the job's verification of the executors through the central area
-        (`central.EXECUTORS`, over `CERTIFICATES`). Before it is measured, each is executed once, rolled back as well,
+        (`diskroom.IMAGE_RESERVED_SQL`) and their RAM the moves read again under the lock
+        (`diskroom.IMAGE_MEMORY_SQL`). Before it is measured, each is executed once, rolled back as well,
         and asserted to take the path it is measured for (`PATHS`: the rows it returns or changes), so no figure is
         the figure of an empty path by mistake; the claim names the seeded build's real state and attempt."""
         bench, writer_url = self.bench, self.writer_url
@@ -529,6 +539,8 @@ class Scene:
         )[0]
         row = bench.rows(f"SELECT {store.COLUMNS} FROM hub.vm_image_build WHERE id = %s", build)[0]
         written = store._build(row)
+        live = [store._build(found) for found in bench.rows(store._LIVE, store.LIVE_LIMIT)]
+        checked = ([found.id for found in live], [found.state for found in live], [found.placements for found in live])
         current = [str(row[0]) for row in bench.rows(store._CURRENT, "golden", store.KEPT)]
         device, executor = uuid.UUID(bench.device.id), uuid.UUID(bench.executor.id)
         devices = [str(row[0]) for row in bench.rows("SELECT id FROM hub.device")]
@@ -592,7 +604,11 @@ class Scene:
             "one serving executor": (store._SERVES, (executor, fresh)),
             "the job's record of the verified executors": (store._VERIFIED, (now, [executor])),
             "the job's drop of the executors it no longer verifies": (store._UNVERIFIED, ([executor],)),
-            "the job's verification: central.EXECUTORS": (central.EXECUTORS, None),
+            "the job's verification: the newest certificates of the devices that keep images": (
+                store._CANDIDATES,
+                (store.EXECUTOR_FEATURE,),
+            ),
+            "live builds of a pass, claimed and checked": (store._CHECK_LIVE, (*checked, now)),
             "live builds of every device": (store._DEVICE_LOAD, None),
             "live builds of the serving executors": (store._EXECUTOR_LOAD, ([executor],)),
             "classes of the candidates": (centralbuilds.CLASSES, (devices,)),

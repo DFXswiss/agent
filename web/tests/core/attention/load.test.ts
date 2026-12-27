@@ -223,13 +223,20 @@ describe('counters', () => {
     expect(t.client.calls[0]!.target).toBe(
       `/v1/me/attention/summary?since=${encodeURIComponent(formatTime(localMidnight(T0)))}`,
     );
-    // a hub of before HOME-TOTALS (no open_total) and failures leave the counters as they were
+    // a hub of before HOME-TOTALS (no open_total) and failures leave the counters as they were, marked as those of an
+    // earlier read until the next good one
+    const failed = () => t.store.getState().attention.acrossFailed;
+    expect(failed()).toBe(false);
     answer = { ...across, total: { ...summary, open_total: undefined } };
     await loadAcross(t.context);
+    expect(failed()).toBe(true);
     answer = new HubError('unavailable', 503);
     await loadAcross(t.context);
     expect(t.store.getState().attention.across).toEqual(across);
+    expect(failed()).toBe(true);
     answer = across;
+    await loadAcross(t.context);
+    expect(failed()).toBe(false);
     const load = loadAcross(t.context);
     t.store.reset();
     await load;

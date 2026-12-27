@@ -4,8 +4,9 @@
 
 The volume, seeded as marked fixture setup: `REPOS` repositories of the owner with both lists on both branches (`ROWS`
 rows each, 4,800 of one branch together, where production holds about 1,350, and as many rows that are gone), an
-assignment for every fifth row, `PULLS` pull requests for each repository, a tenth of them open, and an open release
-pull request with `CHECKS` checks at its head for each. The figures go to the job summary and to the log.
+assignment for every fifth row, `MARKERS` tests skipped in the code of each and as many that are gone, `PULLS` pull
+requests for each repository, a tenth of them open, and an open release pull request with `CHECKS` checks at its head
+for each. The figures go to the job summary and to the log.
 
 Marked `timing`: CI runs it without the coverage tracer (CONTRIBUTING, "Tests marked `timing`")."""
 
@@ -19,6 +20,7 @@ from agent_hub.http import timing
 from agent_hub.pulls import lists, owner
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.contract_checks import contracts_after
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.operations.test_task_todos_timing import BOUND_MS, V7, Clock
 from tests.platform.hub.pulls.routes.support import SHA_A, Seed
@@ -28,7 +30,7 @@ from tests.platform.hub.quiet import quiet
 OVERVIEW = "GET /v1/orgs/{org}/github/{owner}"
 ENTRIES = "GET /v1/orgs/{org}/github/{owner}/entries"
 OWNER = "invented"
-RUNS, REPOS, ROWS, PULLS, CHECKS = 15, 8, 300, 3_000, 150
+RUNS, REPOS, ROWS, PULLS, CHECKS, MARKERS = 15, 8, 300, 3_000, 150, 500
 _FILES = (
     "INSERT INTO hub.core_list (org_id, repo_id, branch, list, path, seen_sha, seen_at, blob_sha, written_at)"
     " SELECT r.org_id, r.id, b, l, 'docs/' || l || '.csv', %(sha)s, %(now)s, %(sha)s, %(now)s FROM hub.core_repo r"
@@ -61,7 +63,27 @@ _REPAIRS = (
     f" SELECT r.org_id, r.id, l, 'entry number ' || i, 10 * (1 + i %% 100), {V7}, {V7}, %(now)s FROM hub.core_repo r"
     " CROSS JOIN unnest(%(lists)s::text[]) l CROSS JOIN generate_series(5, %(rows)s, 5) i"
 )
-TABLES = ("hub.core_list", "hub.core_list_row", "hub.core_pull", "hub.core_check", "hub.entry_repair", "hub.core_repo")
+_READS = (
+    "INSERT INTO hub.core_skip_read (org_id, repo_id, branch, started_at, head_sha, markers, read_at)"
+    " SELECT r.org_id, r.id, 'develop', %(now)s, %(sha)s, %(markers)s, %(now)s FROM hub.core_repo r"
+)
+_MARKERS = (
+    "INSERT INTO hub.core_skip (org_id, repo_id, path, line, kind, gone_at) SELECT r.org_id, r.id,"
+    " 'tests/unit/group-' || i %% 40 || '/some-file.test.ts', i, 'failing',"
+    " CASE WHEN i > %(markers)s THEN %(now)s::timestamptz END"
+    " FROM hub.core_skip_read s JOIN hub.core_repo r ON r.id = s.repo_id "
+    " CROSS JOIN generate_series(1, 2 * %(markers)s) i"
+)
+TABLES = (
+    "hub.core_list",
+    "hub.core_list_row",
+    "hub.core_pull",
+    "hub.core_check",
+    "hub.entry_repair",
+    "hub.core_repo",
+    "hub.core_skip_read",
+    "hub.core_skip",
+)
 
 
 @pytest.fixture
@@ -74,6 +96,7 @@ def volume(desk: Desk) -> Seed:
         "rows": ROWS,
         "pulls": PULLS,
         "checks": CHECKS,
+        "markers": MARKERS,
     }
     with statement_budget.fixture_setup("volume"):
         for index in range(REPOS):
@@ -83,7 +106,7 @@ def volume(desk: Desk) -> Seed:
             facts = {"head": "staging", "base": "main", "counted": False, "release": True}
             seed.pull(made, PULLS + 1, **facts, **{"class": "release"})
         with desk.hub.pool.connection() as connection:
-            for statement in (_FILES, _ROWS, _PULLS, _CHECKS, _REPAIRS):
+            for statement in (_FILES, _ROWS, _PULLS, _CHECKS, _REPAIRS, _READS, _MARKERS):
                 connection.execute(statement, values)
             connection.commit()
             connection.execute("ANALYZE " + ", ".join(TABLES))
@@ -105,13 +128,15 @@ def test_the_page_and_its_lists_answer_within_100_ms_at_volume(
         "first": {},
         "last": {"after": last},
         "one repository": {"repo": "repo-1", "list": lists.TESTS},
-        **{state: {"state": state} for state in owner.FILTERS},
+        **{state: {"state": state} for state in (*owner.FILTERS, owner.SKIPPED)},
+        "skipped of one repository": {"state": owner.SKIPPED, "repo": "repo-1", "after": str(MARKERS - owner.PAGE)},
     }
     for _run in range(RUNS):
-        assert clock(OVERVIEW, partial(reader.get, path))["totals"]["repos"] == REPOS
-        for name, params in filters.items():
-            found = clock(f"{ENTRIES} {name}", partial(reader.get, rows, params=params))
-            assert found["entries"] or name in ("never", "invalid"), name
+        with contracts_after():  # the client's checks after the timed calls: the first one loads `contracts/`, 0.4 s
+            assert clock(OVERVIEW, partial(reader.get, path))["totals"]["repos"] == REPOS
+            for name, params in filters.items():
+                found = clock(f"{ENTRIES} {name}", partial(reader.get, rows, params=params))
+                assert found["entries"] or name in ("never", "invalid"), name
     statements = [kept for kept in figures.snapshot().statements if kept.owner in {OVERVIEW, ENTRIES}]
     assert {kept.owner for kept in statements} == {OVERVIEW, ENTRIES}
     lines = [

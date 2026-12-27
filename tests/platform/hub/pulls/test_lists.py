@@ -223,6 +223,8 @@ def test_the_entries_of_an_answer() -> None:
         graphql.ListText("x", True, {"a.csv": "1", "b.csv": "2"}),
     )
     assert graphql.parse_lists(answer(tree=False), 1, [0]) == (None,)
+    file_there = GraphQLAnswer({"repository": {"list0": {"isTruncated": False, "text": "x"}, "entries0": {}}})
+    assert graphql.parse_lists(file_there, 1, [0]) == (graphql.ListText("x"),)
     for none in ({}, None, {"isTruncated": False, "text": None}):  # a folder, a file that is no text
         assert graphql.parse_lists(answer(file, {"name": "b.csv", "object": none}), 1, [0]) == (graphql.ListText(None),)
     with pytest.raises(AnswerInvalid):
@@ -381,6 +383,22 @@ def test_the_entries_of_a_list_count_and_are_read_when_they_change(held: Scene) 
     assert held.operations().count("lists") == 2
     assert _rows(held, "develop", TESTS) == [failed, ("b", "run", AT + timedelta(hours=3), 4.0, 1, "pass", None)]
     assert _files(held)["develop", TESTS][0] != seen
+
+
+@pytest.mark.parametrize("text", ["no folder\n", ""], ids=["a text", "empty"])
+def test_a_file_in_place_of_the_folder_holds_no_list_back(held: Scene, text: str) -> None:
+    """It has no entries, as for the scripts, and both lists of the query are taken over."""
+    folder = TEST_PATH.removesuffix(".csv")
+    held.github.repos[NAME].files["develop", folder] = text
+    named = {"cursor": None, "first": True, "guard": False, "entries0": f"refs/heads/develop:{folder}"}
+    named["entries1"] = f"{named['entries0']}-none"
+    answer = held.github._reconcile(held.github.repos[NAME], named)
+    assert (answer["entries0"], answer["entries1"]) == ({"oid": blob_id(text)}, None)
+    held.run()
+    assert [row[0] for row in _rows(held, "develop", TESTS)] == ["a", "b"]
+    for kind in (TESTS, TIMES):
+        seen, _, written, *_, refused, _ = _files(held)["develop", kind]
+        assert (written, refused) == (seen, None)
 
 
 def test_an_entry_github_failed_to_read_is_asked_for_again(held: Scene) -> None:
@@ -648,13 +666,20 @@ def test_the_names_that_vanished_are_marked_by_their_keys_alone(held: Scene, mon
 def test_every_statement_of_a_list_stays_below_100_ms(held: Scene, migrated_db: HubDatabase, size: int) -> None:
     """ADR-1191: each statement of `see`, `write` and `refuse` at the largest list the hub takes, over the rows of 40
     lists (ten repositories): a first write, one that changes every row, one that changes none, three that replace every
-    name and one that removes all but one; with names of today's length and with the longest ones the hub takes."""
+    name and one that removes all but one; with names of today's length and with the longest ones the hub takes. Each
+    list is one the hub reads from a file (`lists.parse`).
+
+    The database is quiet before each list: `reserve` keeps `reader.LISTS_SECONDS` between two reads of a repository's
+    lists, so no list of the hub ever meets the checkpoint and the autovacuum of the one before it. Back to back they
+    are the test's own load."""
     repo = held.repo()
     others = Spec("develop", TIMES, TIME_PATH)
     spec = Spec("develop", TESTS, TEST_PATH)
+    columns = ",2026-11-20T10:00:00Z,1,1,pass,\n"
     # names no compression of the database shortens
     names = [hashlib.shake_128(str(index).encode()).hexdigest(size // 2) for index in range(lists.MAX_ROWS)]
-    many = [Row(name, RUN, AT, 1.0, 1, "pass") for name in names]
+    many = lists.parse(TESTS, TEST_HEADER + "".join(name + columns for name in names))
+    assert (len(many), many[0]) == (lists.MAX_ROWS, Row(names[0], RUN, AT, 1.0, 1, "pass"))
     later = [Row(row.entry, RUN, AT + timedelta(hours=1), 2.0, 1, "pass") for row in many]
     taken: list[float] = []
 
@@ -689,10 +714,10 @@ def test_every_statement_of_a_list_stays_below_100_ms(held: Scene, migrated_db: 
                 " generate_series(1, 700) n WHERE repo_id = %s",
                 (row[0],),
             )
-    quiet(migrated_db, "hub.core_list", "hub.core_list_row")
     timed = Timed(held.writer)
     others_of = [[replace(row, entry=f"{turn}{row.entry[1:]}") for row in many] for turn in "xyz"]
     for rows in (many, later, later, *others_of, later[:1]):
+        quiet(migrated_db, "hub.core_list", "hub.core_list_row")
         with held.writer.transaction():
             lists.see(timed, repo, (spec, others), {spec: SHA}, FIXED_NOW)
             lists.see(timed, repo, (spec, others), {spec: SHA, others: SHA}, FIXED_NOW)

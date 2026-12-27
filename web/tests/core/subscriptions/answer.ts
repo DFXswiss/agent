@@ -79,7 +79,17 @@ export const part = (key: string, free: number | null, left: string | null = nul
   left,
 });
 
-/** Totals of `parts`: no headline, nothing counted unless `overrides` say otherwise. */
+/** `left_out` of the totals of `parts`: how many the headline leaves out per reason. */
+const leftOut = (parts: readonly Json[]): Json =>
+  Object.fromEntries(
+    ['unverifiable', 'unmeasured', 'unreadable', 'no-figure'].map((reason) => [
+      reason,
+      parts.filter((part) => part.left === reason).length,
+    ]),
+  );
+
+/** Totals of `parts`: no headline, nothing counted unless `overrides` say otherwise; how many they are and how many
+ *  the headline leaves out per reason (SUB-OVERVIEW-COUNTS), none of them asking the user (`asked` counts those). */
 export const totals = (parts: readonly Json[], overrides: Json = {}): Json => ({
   headline: null,
   unreadable: 0,
@@ -88,6 +98,9 @@ export const totals = (parts: readonly Json[], overrides: Json = {}): Json => ({
   unverifiable: 0,
   usable: 0,
   next_release: null,
+  total: parts.length,
+  asking: 0,
+  left_out: leftOut(parts),
   subscriptions: parts,
   ...overrides,
 });
@@ -239,6 +252,7 @@ export function hubLines(at: number, rows: readonly Json[]): Json[] {
  *  preview as the hub gives them for these rows (`hubOrders`, `hubSections`, `hubLines`) unless `overrides` name
  *  them. */
 export const variant = (at: number, subscriptions: readonly Json[], overrides: Json = {}): Json => ({
+  total: subscriptions.length,
   subscriptions,
   orders: hubOrders(subscriptions),
   sections: hubSections(at, subscriptions),
@@ -271,10 +285,43 @@ export const answer = (at: number, general: Json, fable: Json = general): Json =
  *  rows (own records, token files), and their number. */
 export const requests = (keys: readonly string[]): Json => ({ count: keys.length, subscriptions: keys });
 
-/** The answer of a hub that names the subscriptions asking the user to act (`owner_requests`, `requests`), checked
- *  against what the hub's order allows (`assertHubAnswer`). */
+/** `variant` with the number of `keys` in each of its totals (`asking` of the hub's `totals`). */
+const withAsking = (variant: Json, keys: readonly string[]): Json => {
+  const counted = (totals: Json): Json => ({
+    ...totals,
+    asking: (totals.subscriptions as Json[]).filter((part) => keys.includes(String(part.key))).length,
+  });
+  return {
+    ...variant,
+    sections: (variant.sections as Json[]).map((section) => ({
+      ...counted(section),
+      groups: (section.groups as Json[]).map(counted),
+    })),
+  };
+};
+
+/** The answer as a hub before SUB-OVERVIEW-COUNTS sent it: without the counts of the totals and of the variants. */
+export const withoutCounts = (found: Json): Json => {
+  const drop = (value: unknown): unknown =>
+    Array.isArray(value)
+      ? value.map(drop)
+      : typeof value === 'object' && value !== null
+        ? Object.fromEntries(
+            Object.entries(value)
+              .filter(([name]) => !['total', 'asking', 'left_out'].includes(name))
+              .map(([name, inner]) => [name, drop(inner)]),
+          )
+        : value;
+  return drop(found) as Json;
+};
+
+/** The answer of a hub that names the subscriptions asking the user to act (`owner_requests`, `requests`) and counts
+ *  them in its totals, checked against what the hub's order allows (`assertHubAnswer`). */
 export const asked = (at: number, keys: readonly string[], general: Json, fable: Json = general): Json => {
-  const found = { ...unchecked(at, general, fable), owner_requests: requests(keys) };
+  const found = {
+    ...unchecked(at, withAsking(general, keys), withAsking(fable, keys)),
+    owner_requests: requests(keys),
+  };
   assertHubAnswer(found);
   return found;
 };
@@ -370,6 +417,14 @@ function assertShape(variant: Json, at: number): void {
     for (const name of ['unreadable', 'view_only', 'unverifiable', 'next_release'] as const)
       expect(section[name], `${label}: ${name}`).toEqual(totals[name]);
     const groups = (section.groups as Json[] | undefined) ?? [];
+    // SUB-OVERVIEW-COUNTS: how many it holds and how many its headline leaves out per reason, of every total that names
+    // them (a hub before it names neither)
+    for (const total of [section, ...groups]) {
+      if (total.total === undefined) continue;
+      const held = total.subscriptions as Json[];
+      expect(total.total, `${label}: total`).toBe(held.length);
+      expect(total.left_out, `${label}: left_out`).toEqual(leftOut(held));
+    }
     for (const group of groups) {
       // one provider: its group is the section; several: each group the totals of its own rows (`groups`)
       if (groups.length === 1) {

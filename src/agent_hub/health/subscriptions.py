@@ -5,8 +5,8 @@ dfxserve.com) watches, so a subscription that asks for a login or a check for hu
 **The scope.** Exactly one organization, `AGENT_HUB_HEALTH_SUBSCRIPTION_ORG` (`config.health_subscription_org`); while
 it is not set the job reads nothing and the route answers `404 not_found`. Of it only the subscription records the
 organization owns itself (ADR-1892), of both agent programs while the switch `multi_agent` is on
-(`orgowned.asked_records`, ADR-1882 as amended on 2026-12-25), the records the page "My subscriptions" lists to every
-admin of the organization under "Waiting for your login or check" (`owner_requests` of `GET
+(`orgowned.asked_records`, ADR-1882 as amended on 2026-12-25), the records the page `/subscriptions/orgs` lists to every
+admin of the organization (`owner_requests` of `GET
 /v1/orgs/{org}/subscriptions`, `summary.org_owner_keys`), so the admins can always clear the count themselves (owner
 decision of 2026-12-23).
 
@@ -27,9 +27,10 @@ with `Authorization: Bearer <token>` whose SHA-256 is `AGENT_HUB_HEALTH_SUBSCRIP
 the hash; the token lives in the monitor's deployment environment, in no repository. Even then the answer holds no
 name, label, record ID, owner, device, organization ID or free text - only the number of waiting subscriptions, their
 number per cause and blocker (fixed words of the hub, `need.py`) and the oldest `since`. Which subscription waits is
-shown only on the protected page "My subscriptions" (`/subscriptions?waiting=1`), behind the hub's login and its
-unchanged rights: every admin of the organization sees there each subscription this count holds. The monitor links
-there under the label "Meine Abos"; no new view or right is added for it.
+shown only on the protected page of the organizations' subscriptions (`/subscriptions/orgs`), behind the hub's login and
+its unchanged rights: every admin of the organization sees there each subscription this count holds. The monitor links
+under the label "Meine Abos", also with the former address `/subscriptions?waiting=1`, to the list of the reader's own
+ones, which links that page for an admin; no new right is added for it.
 
 **When.** The job `health.subscription_state` (`agent_hub.health.jobs`) computes the state every `REFRESH_SECONDS`
 and puts it into `STATES`; the route reads only that and never the database (ADR-1191 section 4). A stored state older

@@ -28,7 +28,7 @@
     {
       "repo": "DFXswiss/front-api",
       "branches": ["develop", "staging", "main"],
-      "heavy_suites": ["Full-stack E2E"]
+      "heavy_suites": ["db routes pg", "Full-stack E2E"]
     },
     {
       "alias": "api",

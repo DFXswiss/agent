@@ -5,9 +5,8 @@ The envelope (`items` with `origin_seq`, `item_kind` and an object `body`) is ch
 is checked here when the item is processed (`parse`): a body that breaks its contract is a content refusal of that item
 (`rejected` with `request_invalid`), and the sequence continues (a poison item must not block the stream). The models
 are strict, refuse unknown fields and use the patterns of `contracts/common.json#/$defs`. Integers that land in
-`integer` columns (`vm.memory_mib`, `vm.disk_gib`, `metric_sample.free_vm_slots`,
-`access_observation.record_version`) are capped at 2^31 - 1, at or below the contract's maximum, so that a too large
-value is a refusal instead of a database error.
+`integer` columns (`vm.memory_mib`, `vm.disk_gib`, `access_observation.record_version`) are capped at 2^31 - 1, at or
+below the contract's maximum, so that a too large value is a refusal instead of a database error.
 
 `event` and `wrap` bodies keep their inner object as it is: the event rules (`agent_hub.events.store`) and the wrap
 rules (`agent_hub.wraps.rules`) check them, as they do for `POST /v1/events` and `POST /v1/device/wraps`.
@@ -198,7 +197,6 @@ StateText = Annotated[str, StringConstraints(pattern=r"^[a-z_]{1,32}$")]
 Count = Annotated[int, Field(ge=0, le=MAX_SAFE_INTEGER)]
 Positive = Annotated[int, Field(ge=1, le=MAX_SAFE_INTEGER)]
 Int4Positive = Annotated[int, Field(ge=1, le=MAX_INT4)]
-Int4Count = Annotated[int, Field(ge=0, le=MAX_INT4)]
 Ratio = Annotated[float, Field(ge=0, le=1, allow_inf_nan=False)]
 Psi = Annotated[float, Field(ge=0, le=100, allow_inf_nan=False)]
 """Pressure (PSI) in percent of wall time, as the kernel reports it: the memory's and the CPU's (CPU-HEALTH)."""
@@ -475,8 +473,16 @@ class UsageBody(Strict):
     """The person whose turn made the request (ADR-083 section 2); null for several authors or none, absent from an
     older runner."""
     subscription_id: Uuid7 | None = None
-    """The Claude subscription record that served the request (ADR-103 section 1); null when the access was no
-    subscription record, absent from an older runner."""
+    """The subscription record that served the request (ADR-103 section 1); null when the access was no subscription
+    record or it is not known (`subscription_unknown`), absent from an older runner."""
+    subscription_unknown: Literal[True] | None = None
+    """A subscription may have served the request and the runner cannot say which (ADR-103 section 1; only towards a hub
+    with `subscriptions.usage_unknown`): the access kind of the request is not known either."""
+
+    @model_validator(mode="after")
+    def _unknown_is_true(self) -> UsageBody:
+        _absent_not_null(self, ("subscription_unknown",))
+        return self
 
 
 class RunUsageBody(Strict):
@@ -983,7 +989,9 @@ class MetricSample(Strict):
     uptime_seconds: Count | None
     reachable: bool
     state: StateText
-    free_vm_slots: Int4Count | None
+    free_vm_slots: Count | None = None
+    """An older runner's count of VM slots: checked and dropped, so its queued samples are never refused
+    (contracts/changes/VM-SLOTS.md)."""
     free_mem_bytes: Count | None
     cpus: Annotated[int, Field(strict=True, ge=1, le=1024)] | None = None
     """VMs and work VMs only (platform overview): the configured vCPUs."""

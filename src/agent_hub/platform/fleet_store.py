@@ -92,13 +92,20 @@ REFRESH_SECONDS = 3.0
 """While it keeps the answer current, a new build begins once the newest one is this old by the database's clock: an
 answer a reader gets is at most this and one build old, below `OUTDATED_SECONDS`."""
 
+NO_DISK_WAIT = "(SELECT pg_catalog.set_config('synchronous_commit', 'off', true) OFFSET 0) s"
+"""The source of a statement of the builder whose commit does not wait for the disk: `synchronous_commit` off for its
+transaction only (in autocommit the statement is its transaction). Nothing the builder writes has to outlive a crash of
+the database: a lost sign (`wanted`) is written again by the next read or the next start of a hub, a lost claim builds
+once more, and a lost answer is built again (`STORE_SQL`)."""
 SIGN_SQL = (
-    "INSERT INTO hub.fleet_answer AS f (id, began_at, wanted) VALUES (1, '-infinity', true)"
+    "INSERT INTO hub.fleet_answer AS f (id, began_at, wanted) SELECT 1, '-infinity'::timestamptz, true"
+    f" FROM {NO_DISK_WAIT}"
     " ON CONFLICT (id) DO UPDATE SET wanted = true WHERE NOT f.wanted"
 )
 """A reader read: the next build is due (the row is written by the first reader's builder)."""
 CLAIM_SQL = (
     "WITH claimed AS (UPDATE hub.fleet_answer SET wanted = false, began_at = clock_timestamp()"
+    f" FROM {NO_DISK_WAIT}"
     " WHERE id = 1 AND wanted AND began_at <= clock_timestamp() - make_interval(secs => %(tick)s)"
     " RETURNING true AS claimed, 0::float8 AS wait)"
     " SELECT claimed, wait FROM claimed UNION ALL"
@@ -109,7 +116,7 @@ CLAIM_SQL = (
 whether this build may begin and else the seconds to wait while the last one began too recently; no row when no reader
 asked."""
 RENEW_SQL = (
-    "WITH renewed AS (UPDATE hub.fleet_answer SET wanted = true WHERE id = 1 AND NOT wanted"
+    f"WITH renewed AS (UPDATE hub.fleet_answer SET wanted = true FROM {NO_DISK_WAIT} WHERE id = 1 AND NOT wanted"
     " AND began_at <= clock_timestamp() - make_interval(secs => %(refresh)s) RETURNING 0::float8 AS wait)"
     " SELECT wait FROM renewed UNION ALL"
     " SELECT CASE WHEN f.wanted THEN 0::float8 ELSE greatest(extract(epoch FROM f.began_at"
@@ -123,8 +130,7 @@ WANTED_SQL = "SELECT wanted FROM hub.fleet_answer WHERE id = 1"
 """Whether a reader asked since the newest build began (no row: none ever asked)."""
 STORE_SQL = (
     "UPDATE hub.fleet_answer SET seq = seq + 1, built_at = %s, overview = %b, checks = %s, marks = %s::jsonb"
-    " FROM (SELECT pg_catalog.set_config('synchronous_commit', 'off', true) OFFSET 0) s"
-    " WHERE id = 1"
+    f" FROM {NO_DISK_WAIT} WHERE id = 1"
 )
 """The newest answer built, in the place of the one before, with the next number (`seq`), and in the same statement
 `synchronous_commit` off for its transaction only (in autocommit the statement is its transaction), as
@@ -376,7 +382,9 @@ class Builds:
         """One step of the builder on a pooled connection (on its worker thread): the sign of a read or of the start,
         or a renewal while the span lasts, then under the lock the claim and the build; `built`, `wait` (the seconds),
         `fresh` (a renewal found the newest build younger than `REFRESH_SECONDS`: the seconds until it is that old),
-        `busy` (another process holds the lock), `again` (a sign came while the lock was held) or `idle` (no sign)."""
+        `busy` (another process holds the lock), `failed` (the unlock failed after a claim that found no row:
+        `advisory.unlock` closed the connection, so the lock ended with it, and the next step comes after
+        `TICK_SECONDS`), `again` (a sign came while the lock was held) or `idle` (no sign)."""
         with self._pool.connection() as connection:
             connection.autocommit = True
             try:

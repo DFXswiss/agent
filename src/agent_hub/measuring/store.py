@@ -165,12 +165,19 @@ def unplanned(connection: Connection, run_id: UUID, reason: str, now: datetime) 
     return True
 
 
+class Publishing(Exception):
+    """The run cannot be stopped any more: its VMs have ended and the hub writes its pull request."""
+
+
 def stop(connection: Connection, run_id: UUID, person: UUID, now: datetime, *, org_id: UUID) -> list[UUID] | None:
     """Stop a run of the organization by hand; None when it is unknown there or ended already. Its open jobs end
-    `unfinished`; the answer names the devices that hold a VM of it, which end that VM."""
+    `unfinished`; the answer names the devices that hold a VM of it, which end that VM. The state `publishing` is the
+    hub's claim on the run until it ends, also after a restart, so no pull request is written for a stopped run."""
     run = _run(connection, run_id)
     if run is None or run[1] != org_id:
         return None
+    if run[2] == rules.PUBLISHING:
+        raise Publishing
     ended = connection.execute(
         "UPDATE hub.measuring_job SET state = %s, reason = 'stopped', ended_at = %s"
         " WHERE run_id = %s AND ended_at IS NULL RETURNING device_id",
@@ -327,6 +334,14 @@ def settle(connection: Connection, now: datetime) -> int:
     for run_id, org_id, state in runs:
         _advance(connection, (run_id, org_id, state), now)
     return len(runs)
+
+
+def wrote(connection: Connection, run_id: UUID, commit_sha: str) -> None:
+    """Keep the commit the hub wrote for a run whose pull request is not there yet, so that the next pass knows it
+    (`writer.Proposal`)."""
+    connection.execute(
+        "UPDATE hub.measuring_run SET commit_sha = %s WHERE id = %s AND state = 'publishing'", (commit_sha, run_id)
+    )
 
 
 def published(connection: Connection, run_id: UUID, commit_sha: str, number: int, now: datetime) -> bool:

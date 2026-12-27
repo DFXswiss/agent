@@ -20,8 +20,11 @@ notices for the sessions it runs, hands each one's text unchanged to its session
   hub no longer lists it - its session took the prompt and works -, so the session's audit names the delivery and the
   hub's bound of answers in a row need not wait for it longer than its hold (`DELIVERY_HOLD_MAX` of
   `agent_hub.movedtarget.store`, after which the hub counts the answer as delivered anyway); so is the one of the notes
-  of other tasks, and a further notice with one of those notes waits for it (`delivery._overlaps`); every other kind is
-  forgotten with its listing.
+  of other tasks, and a further notice with one of those notes waits for it (`delivery._overlaps`), and the one of a job
+  of the coordinator; every other kind is forgotten with its listing. A notice the hub lists although its session took
+  the prompt before - its `delivered` was lost, also by a restart of the daemon - is not handed again and reported
+  `delivered` (`delivery.accepted`), for the item that names the prompt alone: another one in `covers` may have
+  arrived after it, so the hub lists it again.
 
 Nothing is logged with a text.
 """

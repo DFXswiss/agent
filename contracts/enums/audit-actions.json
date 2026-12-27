@@ -418,6 +418,10 @@
       "group": "read"
     },
     {
+      "action": "read.platform.github_quota",
+      "group": "read"
+    },
+    {
       "action": "github.quota_wait",
       "group": "platform"
     },
@@ -1507,6 +1511,10 @@
     },
     {
       "action": "pr.merge_request",
+      "group": "pr"
+    },
+    {
+      "action": "pr.parity",
       "group": "pr"
     },
     {

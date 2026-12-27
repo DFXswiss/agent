@@ -243,6 +243,25 @@ def test_the_reads_of_a_task_and_a_session_equal_the_audit(reads: Reads, folded:
     assert seen == {*_ACTIONS, "task.rank"}
 
 
+def test_the_counts_of_a_task_never_keep_a_plan(reads: Reads) -> None:
+    """The plan kept for all values may read every row of the organization (`counts.scoped`), so none is prepared,
+    however often a connection asks."""
+    task = reads.task(reads.ago(hours=3))
+    reads.audit("hook.denied", reads.ago(hours=2), task=task)
+    period = (reads.scene.org, reads.wg, reads.ago(hours=4), reads.now())
+    with reads.hub.pool.connection() as connection:
+        for _ in range(12):
+            assert counts.scoped(connection, *period, action=None, task=task, session=None, limit=10) == [
+                ("hook.denied", "ok", 1)
+            ]
+        kept = connection.execute(
+            "SELECT count(*) FROM pg_catalog.pg_prepared_statements"
+            " WHERE statement LIKE 'SELECT action, result, sum(rows)%'",
+            prepare=False,
+        ).fetchone()
+    assert kept == (0,)
+
+
 def test_a_fold_between_the_two_statements_of_a_page_loses_no_row(
     reads: Reads, monkeypatch: pytest.MonkeyPatch
 ) -> None:

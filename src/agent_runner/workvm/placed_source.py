@@ -12,12 +12,19 @@ its VM when the hub says that the placement ended.
   hub says the placement runs; only then the VM is `running` and a call reaches it, so no command runs before the start
   or twice. A placement refused or lost before its start is the hub's to place again: its next answer names another
   one, which replaces the first in the record under a key of its own.
-- **Calls** (`shell`): one `PlacedShell` per VM, with the target's keys from this runner's own verified logs.
+- **Calls** (`shell`): one `PlacedShell` per VM, with the target's keys from this runner's own verified logs. A target
+  whose runner restarted takes no call of the placement any more (`placed_target`), so no call runs there twice; a call
+  that lost its stream asks the hub meanwhile, ends once the placement did, and ends its VM here (`lost`). The tool says
+  once whether the command ran, did not run or may have run (`manager.CommandLost`).
 - **End** (`end`): every end of the VM - release, stop, idle, session, task - tells the hub (`CANCEL`), which has the
   target delete the VM. A hub that does not answer leaves the record `deleting`, and `settle` tells it again. A placed
   VM has no stopped state: its disk is on the target and goes with the placement, so a stop ends it.
-- **Pass** (`settle`, the daemon task `workvm_placed`): finds the placed VMs of the record again after a restart, asks
-  the hub how each placement stands (the poll of its closed ticket) and ends a VM whose placement ended.
+  A start given up before its VM had a record keeps that end in `runner.workvm_placement_end` instead (`_give_up`).
+- **Pass** (`settle`, the daemon task `workvm_placed`): tells the hub again what it did not take, finds the placed VMs
+  of the record again after a restart, asks the hub how each placement stands (the poll of its closed ticket) and ends a
+  VM whose placement ended. Then it reports every placement this device still holds (`_report`), one call per device:
+  the hub ends a running placement this device no longer knows, after a crash before its record was written or after the
+  loss of its store. Only a device that announces `work.placed` reports.
 
 A hub without the switch `work_vm_anywhere`, or before it, never answers `placed`, and nothing here runs."""
 
@@ -43,14 +50,17 @@ from agent_runner.operations.extensions import OperationFailed
 from agent_runner.runplace.source import Keys
 from agent_runner.sync.http import HubRefusal
 from agent_runner.vm.lima import EXIT_TIMEOUT
-from agent_runner.workvm import calls, records, remote
-from agent_runner.workvm.jobs import ShellResult, WorkVmError
-from agent_runner.workvm.manager import ASK_AGAIN_S, OWNED_SCOPES, Waiter, WorkVms
+from agent_runner.workvm import calls, jobs, records, remote
+from agent_runner.workvm.jobs import Lost, ShellResult, WorkVmError
+from agent_runner.workvm.manager import ASK_AGAIN_S, OWNED_SCOPES, QUEUE_POLL, Waiter, WorkVms
 from agent_runner.workvm.records import WorkVm
 from agent_runner.workvm.shell import EXIT_REFUSED
 
 CANCEL = "/v1/device/work-placements/cancel"
-"""The hub's route that ends a placement of this device (`contracts/api/device-work-placements-cancel.request.json`)."""
+"""The hub's route that ends a placement of this device and takes the list of those it holds
+(`contracts/api/device-work-placements-cancel.request.json`)."""
+FEATURE = "work.placed"
+"""What a runner announces that takes part in the placed work VMs (`agent_hub.device.features.WORK_PLACED`)."""
 PURPOSE = "work_call_key"
 UNSTARTED = frozenset({"placed", "accepted"})
 RUNNING = "running"
@@ -118,11 +128,19 @@ class _Output:
 class PlacedShell:
     """The `jobs.Shell` of a placed VM: `remote.RemoteShell`, opened with the first call, with the answers of
     `shell.VmShell` where no VM answers - `EXIT_TIMEOUT` after the call's time or while the target cannot be reached -,
-    so every caller of `Deps.shell_for` reads both alike. A long-lived process (`argv`) is no call of the stream."""
+    so every caller of `Deps.shell_for` reads both alike; such an answer names in `lost` what is known of the call.
+    While a call has no stream it asks `ended` every `QUEUE_POLL` whether the hub ended the placement: nobody answers it
+    then, so it ends at once. A long-lived process (`argv`) is no call of the stream."""
 
-    def __init__(self, connect: Callable[[], Awaitable[remote.RemoteShell]], log: Callable[[str], None]) -> None:
+    def __init__(
+        self,
+        connect: Callable[[], Awaitable[remote.RemoteShell]],
+        log: Callable[[str], None],
+        ended: Callable[[], Awaitable[bool]] | None = None,
+    ) -> None:
         self.connect = connect
         self.log = log
+        self.ended = ended
         self.remote: remote.RemoteShell | None = None
         self.lock = asyncio.Lock()
 
@@ -138,20 +156,61 @@ class PlacedShell:
         source = cast(Path, _Input(stdin)) if isinstance(stdin, Path) else stdin
         sink = _Output(out) if isinstance(out, Path) else None
         target = out if sink is None else cast(BinaryIO, sink)
+        sent = remote.Sent()
+
+        async def answered() -> ShellResult:
+            async with self.lock:
+                if self.remote is None:
+                    self.remote = await self.connect()
+                shell = self.remote
+            return await shell(argv, stdin=source, timeout=timeout, limit=limit, out=target, sent=sent)
+
+        call, watch = asyncio.ensure_future(answered()), asyncio.ensure_future(self._hopeless(sent))
+        both: set[asyncio.Future[Any]] = {call, watch}
         try:
             # the call's own time and the stream's margin once for all attempts, as one call of the VM's shell
             async with asyncio.timeout(timeout + remote.MARGIN):
-                async with self.lock:
-                    if self.remote is None:
-                        self.remote = await self.connect()
-                    shell = self.remote
-                return await shell(argv, stdin=source, timeout=timeout, limit=limit, out=target)
+                await asyncio.wait(both, return_when=asyncio.FIRST_COMPLETED)
+            if not call.done():
+                raise WorkVmError("workvm_unavailable")
+            found = call.result()
+            return found if sent.refused is None else dataclasses.replace(found, lost=Lost(sent.ran, False))
         except (remote.LinkBroken, remote.CallFailed, TimeoutError, CryptoError, WorkVmError) as error:
+            await _stopped(call)
+            ended = watch.result() if watch.done() else await self._ended()
             self.log(f"error={type(error).__name__}")
-            return ShellResult(EXIT_TIMEOUT, b"", False)
+            return ShellResult(EXIT_TIMEOUT, b"", False, Lost(sent.ran, ended))
         finally:
-            if sink is not None:
-                sink.close()
+            try:
+                await _stopped(call, watch)
+            finally:  # also when the caller is cancelled once more meanwhile
+                if sink is not None:
+                    sink.close()
+
+    async def _hopeless(self, sent: remote.Sent) -> bool:
+        """Returns once a call without a stream need not be tried any longer: True when its placement ended, False when
+        the answer of its tool call is due (`jobs.ANSWER_BY`), so the session still hears what became of it."""
+        while True:
+            await asyncio.sleep(QUEUE_POLL if sent.linked else max(_left(), 0.0))
+            if sent.linked:
+                continue
+            if await self._ended():
+                return True
+            if _left() <= 0 and not sent.linked:  # it may have got its stream while the hub was asked
+                return False
+
+    async def _ended(self) -> bool:
+        """Whether the hub says that the placement ended; False without its word, and unasked once the answer of the
+        tool call is due."""
+        left = _left()
+        if self.ended is None or left <= 0:
+            return False
+        try:
+            async with asyncio.timeout(left):
+                return await self.ended()
+        except Exception as error:
+            self.log(f"asked_error={type(error).__name__}")
+            return False
 
     def argv(self, _argv: Sequence[str]) -> list[str]:
         """The command line of a long-lived process in the VM (`browser_live.spawn_process`): there is none here."""
@@ -160,6 +219,26 @@ class PlacedShell:
     async def close(self) -> None:
         if self.remote is not None:
             await self.remote.close()
+
+
+def _left() -> float:
+    """How long one step of a call without a stream may take: `QUEUE_POLL`, and not beyond the due answer of its tool
+    call (`jobs.ANSWER_BY`)."""
+    due = jobs.ANSWER_BY.get()
+    return QUEUE_POLL if due is None else min(QUEUE_POLL, due - time.monotonic())
+
+
+async def _stopped(*tasks: asyncio.Future[Any]) -> None:
+    """End the tasks of a call, every one cancelled before the first wait. A cancellation that comes while `RemoteShell`
+    drops a broken stream is swallowed there with the end of the stream's reader, so it is given again until the task
+    ended."""
+    while going := [task for task in tasks if not task.done()]:
+        for task in going:
+            task.cancel()
+        await asyncio.wait(going, timeout=QUEUE_POLL)
+    for task in tasks:
+        if not task.cancelled():
+            task.exception()  # retrieved
 
 
 def _ended() -> OperationFailed:
@@ -178,6 +257,17 @@ class PlacedSource:
     shells: dict[str, PlacedShell] = field(default_factory=dict)
     known: set[str] = field(default_factory=set)
     """The placed VMs this daemon started or took up again: any other one is left over from before its restart."""
+    announced: Callable[[], bool] = lambda: False
+    """Whether this device announced `FEATURE` to the hub: only then it reports what it holds."""
+    given_up: set[str] = field(default_factory=set)
+    """The VMs whose end this daemon began while their row may still say that they run, because the store failed: the
+    pass ends one of `OWNED_SCOPES` (`_over`), which nobody else would. Marked before the first look at the store that
+    can fail, and dropped once the VM is held no more (`settle`) or a new VM takes its ID (`_record`)."""
+    ask: Callable[[Mapping[str, Any]], Awaitable[Any]] | None = None
+    """The hub's route of the work starts (`Deps.start_request`), for a call without a stream (`PlacedShell`)."""
+    over: dict[str, str] = field(default_factory=dict)
+    """How the hub said that a placement ended, by its ID, as a call of its VM (`lost`) or the pass (`_over`) heard it;
+    `settle` drops the ones held no more."""
 
     # -- calls -------------------------------------------------------------------------------------------------
 
@@ -192,8 +282,27 @@ class PlacedSource:
             async def connect() -> remote.RemoteShell:
                 return await self._connect(vm)
 
-            found = self.shells[vm.id] = PlacedShell(connect, log)
+            async def ended() -> bool:
+                state = await self._state(self.ask, vm)
+                if state is not None:
+                    self.over[str(vm.remote_placement)] = state
+                return state is not None
+
+            found = self.shells[vm.id] = PlacedShell(connect, log, ended)
         return found
+
+    async def lost(self, vms: WorkVms, vm: WorkVm) -> bool:
+        """After a call that got no answer: whether the hub said that the VM's placement ended. The VM ends here then,
+        now and not at the next pass, its running jobs `lost`, so every later call names the same end and the next
+        command gets a new VM. A deletion that fails is the pass's to repeat."""
+        state = self.over.get(str(vm.remote_placement))
+        if state is None:
+            return False
+        row = await records.get(self.db, vm.id)
+        if row is not None and row.state == RUNNING and row.remote_placement == vm.remote_placement:
+            self._silent(vms, vm, state)
+            await vms._step("placed_lost", f"workvm_id={vm.id}", vms.delete(vm, reason="failed", lost=True))
+        return True
 
     async def _connect(self, vm: WorkVm) -> remote.RemoteShell:
         """The placement's `RemoteShell` with the recorded key; `WorkVmError` while this device or its target cannot
@@ -285,6 +394,7 @@ class PlacedSource:
                 raise OperationFailed(
                     "timeout", retryable=True, message="Another work VM of the scope started; try again."
                 ) from None
+            self.given_up.discard(placed.id)  # an earlier VM of the ID was given up, and its row is gone
             vms._allocate(placed.id, placed.scope)
         self.known.add(workvm_id)
         self.log(f"runner.workvm placed workvm_id={workvm_id} placement={placement} target={target}")
@@ -301,15 +411,33 @@ class PlacedSource:
 
     async def abandon(self, vms: WorkVms, waiter: Waiter) -> None:
         """The start ended without its VM (time-out, refusal, cancellation, a move): the placement ends, also one that
-        started in this moment. A VM that runs already is its session's and stays."""
+        started in this moment (`end_unowned`). When the store fails here, the pass ends it (`given_up`)."""
         workvm_id = str(waiter.workvm_id)
+        self.given_up.add(workvm_id)
         async with vms.vm_lock(workvm_id):
             row = await records.get(self.db, workvm_id)
             if row is None or row.remote_placement != waiter.placement:
-                await self._cancel(str(waiter.placement), "stopped")  # its record was never written
-            elif row.state == "starting":
+                await self._give_up(vms, str(waiter.placement), "stopped")  # its record was never written
+                return
+            if row.state == "starting":
                 await vms._remove(row, reason="failed")
                 vms.allocated.pop(row.id, None)
+                return
+        if row.state == RUNNING:
+            await self.end_unowned(vms, row)  # it takes the lock itself
+
+    async def end_unowned(self, vms: WorkVms, vm: WorkVm) -> None:
+        """The start of the running VM ended before its caller had it. Only this start knew one of `OWNED_SCOPES`, so it
+        ends here, unless its end began already; the pass ends it when this deletion fails (`given_up`). A session's
+        or task's VM stays after an explicit request, for the next call or the idle end. Two ends of its own are
+        elsewhere: an implicit start, the first call of a tool, ends the VM it leaves (`WorkVms._end_start`), and
+        a volume that does not open ends the VM of every scope (`WorkVms.obtain`)."""
+        if vm.scope not in OWNED_SCOPES:
+            return
+        self.given_up.add(vm.id)
+        row = await records.get(self.db, vm.id)
+        if row is not None and row.state == RUNNING:
+            await vms.delete(row, reason="failed")
 
     # -- the end -----------------------------------------------------------------------------------------------
 
@@ -324,6 +452,19 @@ class PlacedSource:
             with contextlib.suppress(Exception):  # the stream of a placement that ended may be gone already
                 await shell.close()
         return True
+
+    async def _give_up(self, vms: WorkVms, placement: str, reason: str) -> None:
+        """End a placement that has no row of a VM. The end is kept before the hub is told and goes once the hub took
+        it, so neither a silent hub nor a restart of this daemon loses it (`settle` tells it again). A store that does
+        not keep it does not keep it from the hub."""
+        try:
+            await records.placement_end_add(self.db, placement, reason, vms.deps.now())
+        finally:
+            await self._tell_end(placement, reason)
+
+    async def _tell_end(self, placement: str, reason: str) -> None:
+        if await self._cancel(placement, reason):
+            await records.placement_end_remove(self.db, placement)
 
     async def _cancel(self, placement: str, reason: str) -> bool:
         try:
@@ -343,10 +484,35 @@ class PlacedSource:
         """One round over the placed VMs (module docstring, "Pass"); returns the IDs of the VMs it ended. A VM whose
         lock is held is being worked on and waits for the next round."""
         ended: list[str] = []
-        for vm in await records.placed(self.db):
+        for placement, reason in await records.placement_ends(self.db):
+            await vms._step("placed_pass", f"placement={placement}", self._tell_end(placement, reason))
+        before = set(self.given_up)  # one given up from here on is not in the list yet
+        listed = await records.placed(self.db)
+        self.given_up -= before - {vm.id for vm in listed}
+        held = {str(vm.remote_placement) for vm in listed}
+        self.over = {placement: state for placement, state in self.over.items() if placement in held}
+        for vm in listed:
             if not vms.vm_lock(vm.id).locked():
                 await vms._step("placed_pass", f"workvm_id={vm.id}", self._settle_one(vms, vm, ended))
+        await self._report()
         return ended
+
+    async def _report(self) -> None:
+        """Report every placement this device holds, also none, so the hub ends a running one it no longer knows (module
+        docstring, "Pass"). A VM that starts or whose end the hub has not taken yet is held as well: its own way ends
+        it, with its reason. The hub decides what a missing placement means (rule E-76); a report that fails is
+        followed by the next round's."""
+        if not self.announced():
+            return
+        held = [str(vm.remote_placement) for vm in await records.placed(self.db)]
+        try:
+            answer = await self.post(CANCEL, {"held": held})
+        except Exception as error:
+            status = f" status={error.status}" if isinstance(error, HubRefusal) else ""
+            self.log(f"runner.workvm placed_report_failed error={type(error).__name__}{status}")
+            return
+        for placement in answer.get("ended", ()):
+            self.log(f"runner.workvm placed_orphan_ended placement={placement}")
 
     async def _settle_one(self, vms: WorkVms, listed: WorkVm, ended: list[str]) -> None:
         """The turn of a listed VM, as it is now: an earlier VM of the round may have taken long. Without the listed
@@ -368,13 +534,15 @@ class PlacedSource:
         else:
             reason = await self._over(vms, vm)
         if reason is not None:
-            if await vms.delete(vm, reason=reason):
+            if await vms.delete(vm, reason=reason, lost=str(vm.remote_placement) in self.over):
                 ended.append(vm.id)
         elif await self._idle(vms, vm):
             ended.append(vm.id)
 
     async def _over(self, vms: WorkVms, vm: WorkVm) -> str | None:
         """Why a running placed VM ends now, None while it goes on."""
+        if vm.id in self.given_up and vm.scope in OWNED_SCOPES:
+            return "failed"  # its end began in this daemon, and the store failed before the row said so
         if vm.id not in self.known:
             if vm.scope in OWNED_SCOPES:
                 # its test run or browser ended with the old daemon, whose run keeps its log first
@@ -383,16 +551,20 @@ class PlacedSource:
             self.log(f"runner.workvm placed_adopted workvm_id={vm.id} placement={vm.remote_placement}")
         if not await records.session_live(self.db, vm.requested_by):
             return "session_ended"  # the hub ends a placement with the session it was made for
-        state = await self._state(vms, vm)
+        state = await self._state(vms.deps.start_request, vm)
         if state is None:
             return None
-        self.log(f"runner.workvm placed_lost workvm_id={vm.id} placement={vm.remote_placement} {state}")
-        vms.alerted.add(vm.id)  # nobody answers there: its jobs end `lost` without being asked
+        self.over[str(vm.remote_placement)] = state
+        self._silent(vms, vm, state)
         return "failed"
 
-    async def _state(self, vms: WorkVms, vm: WorkVm) -> str | None:
+    def _silent(self, vms: WorkVms, vm: WorkVm, state: str) -> None:
+        """The placement ended: nobody answers there, so the browser and the test run of the VM do not ask it either."""
+        self.log(f"runner.workvm placed_lost workvm_id={vm.id} placement={vm.remote_placement} {state}")
+        vms.alerted.add(vm.id)
+
+    async def _state(self, send: Callable[[Mapping[str, Any]], Awaitable[Any]] | None, vm: WorkVm) -> str | None:
         """How the hub says the VM's placement ended; None while it runs, and while the hub gives no word."""
-        send = vms.deps.start_request
         if send is None:
             return None
         poll = {

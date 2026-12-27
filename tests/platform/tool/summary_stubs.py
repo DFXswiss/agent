@@ -102,10 +102,15 @@ def _settle(variant: Json, section: Json) -> None:
         unverifiable=sum(1 for item in members if item["verdict"] != "verified"),
         usable=sum(1 for item in counted if item["state"] == "usable"),
         next_release=hub_summary.when(min(releases)) if releases else None,
+        total=len(members),
+        left_out={
+            reason: sum(1 for part in section["subscriptions"] if part["left"] == reason)
+            for reason in hub_summary.LEFT_OUT
+        },
     )
     group = section["groups"][0]
     totals = ("headline", "unreadable", "counted", "view_only", "unverifiable", "usable", "next_release")
-    group.update({name: section[name] for name in totals})
+    group.update({name: section[name] for name in (*totals, "total", "left_out")})
     group["subscriptions"] = section["subscriptions"]
 
 

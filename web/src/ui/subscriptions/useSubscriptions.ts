@@ -45,8 +45,9 @@ export interface SubscriptionsState {
 }
 
 /** `hold`: the records of a list are opened only once it is false - a page whose figures come first (`useSummary`)
- *  holds them until the figures are there, so the hub answers the figures first; the list itself is read at once. */
-export function useSubscriptions(hold = false): SubscriptionsState {
+ *  holds them until the figures are there, so the hub answers the figures first; the list itself is read at once.
+ *  `wanted` false: nothing is read at all (the overview `/subscriptions`, whose figures need no row). */
+export function useSubscriptions(hold = false, wanted = true): SubscriptionsState {
   const { app } = useAppEnv();
   const [rows, setRows] = useState<readonly SubscriptionRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -57,6 +58,7 @@ export function useSubscriptions(hold = false): SubscriptionsState {
   const reload = useCallback(() => setRound((value) => value + 1), []);
   const signal = useStore(selectSubscriptionSignal, app.store);
   useEffect(() => {
+    if (!wanted) return;
     let live = true;
     const read = () =>
       listSubscriptions(app.tasks).then(
@@ -74,7 +76,7 @@ export function useSubscriptions(hold = false): SubscriptionsState {
       live = false;
       clearInterval(timer);
     };
-  }, [app, round, signal]);
+  }, [app, round, signal, wanted]);
   useEffect(() => {
     if (list === null || hold) return;
     let live = true;
@@ -88,14 +90,11 @@ export function useSubscriptions(hold = false): SubscriptionsState {
         // section 6c): written in the background, only while this load is still the newest of the page; a write the
         // hub refused as stale (a login stored a newer version meanwhile) loads the page again, every other record that
         // was not stored is shown with why and its step (`AddressOutcomes`)
-        void syncOwnAddresses(app.tasks, list, found, versions, () => live).then(
-          (outcomes) => {
-            if (!live) return;
-            setAddresses(outcomes);
-            if (reloadAfter(outcomes)) reload();
-          },
-          () => undefined,
-        );
+        void syncOwnAddresses(app.tasks, list, found, versions, () => live).then((outcomes) => {
+          if (!live) return;
+          setAddresses(outcomes);
+          if (reloadAfter(outcomes)) reload();
+        });
         setRows(found);
         setError(null);
       },
@@ -121,6 +120,10 @@ export interface SummaryState {
   /** The range of the chart its course was read for (null: read without a course). */
   readonly range: string | null;
   readonly error: string | null;
+  /** The newest answered read failed, or the read of the list these figures wait for (`listError`), so `summary` is an
+   *  earlier one or null: true until a read of the figures succeeds, also while "Reload" (which takes the `error` away
+   *  at once) or the figures after a list that is there again wait for their answer. */
+  readonly failed: boolean;
   readonly reload: () => void;
 }
 
@@ -130,6 +133,7 @@ export interface SummaryState {
 const merged = (shown: Summary, other: Summary): Summary => ({
   at: shown.at,
   asking: shown.asking,
+  requests: shown.requests,
   general: shown.general ?? other.general,
   fable: shown.fable ?? other.fable,
   urgencyHolds: shown.urgencyHolds ?? other.urgencyHolds,
@@ -140,11 +144,15 @@ const merged = (shown: Summary, other: Summary): Summary => ({
  *  home page's "Needs a decision"). Read at once, side by side with the list: only the holder of the role `operator`
  *  with a granted organization sends the keys of the names (`summaryTarget`), so only then the figures wait for the
  *  opened `rows` (null or still `opening`: nothing is read yet) and are read again with every new list. An answer that
- *  arrives after the rows, the range or the view changed is dropped. */
+ *  arrives after the rows, the range or the view changed is dropped. `addressed` false: a page that names no
+ *  subscription, so no address is opened for it (`loadSummary`). `listError`: why the newest read of the list failed;
+ *  the figures that wait for its rows have failed with it (`failed`). */
 export function useSummary(
   rows: readonly SubscriptionRow[] | null,
   rangeId: string | null,
   only: VariantName | null = null,
+  addressed = true,
+  listError: string | null = null,
 ): SummaryState {
   const { app } = useAppEnv();
   // `cycle`: the read whose answers `summary` holds (the shown variant, then the other one of the same read)
@@ -154,6 +162,7 @@ export function useSummary(
     readonly cycle: object;
   } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
   const [round, setRound] = useState(0);
   const reload = useCallback(() => {
     setError(null);
@@ -162,6 +171,10 @@ export function useSummary(
   const named = useNamedSummary();
   // the rows the figures are read with: the operator's opened ones (their names), else none
   const basis = named ? (rows === null || rows.some(opening) ? undefined : rows) : null;
+  // no read of the figures starts after a failed list, so none would ever say that they failed; kept until a read of
+  // them succeeds, also once the list is there again
+  const blocked = named && listError !== null;
+  if (blocked && !failed) setFailed(true);
   // without names the figures follow their own clock and the notifications; with names every new list reads them
   const signal = useStore(selectSubscriptionSignal, app.store);
   const trigger = basis === null ? signal : null;
@@ -177,23 +190,25 @@ export function useSummary(
       // the pages of the course one after the other (SUB-COURSE-PAGED): each shown at once and named incomplete
       // (`courseIncomplete`) until the last one is there - unless a complete course of the same range is shown, which
       // stays until the new one is complete
+      // (`loadSummary` calls it only while this read is live)
       const onPage = (partial: Summary) => {
-        if (!live) return;
         setFound((known) =>
           known !== null && known.range === rangeId && !courseIncomplete(known.summary)
             ? known
             : { summary: partial, range: rangeId, cycle },
         );
         setError(null);
+        setFailed(false);
       };
-      return loadSummary(app.tasks, basis ?? [], range, app.tasks.now(), only, onPage, () => live).then(
+      return loadSummary(app.tasks, basis ?? [], range, app.tasks.now(), only, onPage, () => live, addressed).then(
         (summary) => {
           if (!live) return;
           setFound({ summary, range: rangeId, cycle });
           setError(null);
+          setFailed(false);
           if (only === null) return;
           const rest = only === 'fable' ? 'general' : 'fable';
-          loadSummary(app.tasks, basis ?? [], range, app.tasks.now(), rest, undefined, () => live).then(
+          loadSummary(app.tasks, basis ?? [], range, app.tasks.now(), rest, undefined, () => live, addressed).then(
             (other) =>
               live &&
               setFound((known) =>
@@ -202,7 +217,11 @@ export function useSummary(
             () => undefined,
           );
         },
-        (failure: unknown) => live && setError(requestErrorCode(failure)),
+        (failure: unknown) => {
+          if (!live) return;
+          setError(requestErrorCode(failure));
+          setFailed(true);
+        },
       );
     };
     void read();
@@ -211,6 +230,6 @@ export function useSummary(
       live = false;
       if (timer !== null) clearInterval(timer);
     };
-  }, [app, basis, rangeId, round, trigger, only]);
-  return { summary: found?.summary ?? null, range: found?.range ?? null, error, reload };
+  }, [app, basis, rangeId, round, trigger, only, addressed]);
+  return { summary: found?.summary ?? null, range: found?.range ?? null, error, failed: failed || blocked, reload };
 }

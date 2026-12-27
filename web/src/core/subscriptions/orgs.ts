@@ -1,5 +1,5 @@
-// The subscriptions of the organizations the user is an active admin of, on "My subscriptions" (ADR-1892, behind the
-// hub's switch `org_subscriptions`; twin of `agent-platform subscriptions org`). Every active admin has the owner's
+// The subscriptions of the organizations the user is an active admin of, on the page `/subscriptions/orgs` (ADR-1892, behind
+// the hub's switch `org_subscriptions`; twin of `agent-platform subscriptions org`). Every active admin has the owner's
 // access, so the page lists to each of them the organization's subscriptions that wait for a login or a check:
 //
 // - `adminOrgIds`: the user's organizations whose verified log names the user an active admin (`orgkeys.adminLog`);
@@ -240,10 +240,9 @@ const opening = (header: Fields, record: unknown, email: unknown): OpenedAddress
 
 /** The organization's records sealed as stored (`records` of `GET /v1/orgs/{org}/subscriptions?records=sealed`) and
  *  its record of the second program (`program_records`), by ID. */
-function sealedOf(body: unknown): SealedRecords {
+function sealedOf(body: Record<string, unknown>): SealedRecords {
   const records = new Map<string, unknown>();
   const program = new Map<string, unknown>();
-  if (!isRecord(body)) return { records, program };
   for (const [list, into] of [
     [body.records, records],
     [body.program_records, program],

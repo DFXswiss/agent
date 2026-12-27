@@ -35,7 +35,15 @@ from agent_hub.workplace import store as work
 from tests.platform import feature_switches
 from tests.platform.hub.capacity.test_moves import ROOM, Moves
 from tests.platform.hub.capacity.test_work_start import PATH, waits
-from tests.platform.hub.capacity.test_work_start_disk import NEW_MINI, UNBASED, child, image_race, measured_free, sized
+from tests.platform.hub.capacity.test_work_start_disk import (
+    NEW_MINI,
+    UNBASED,
+    child,
+    image_race,
+    measured_free,
+    rollout,
+    sized,
+)
 from tests.platform.hub.capacity.test_work_start_disk import ROOMY as DISK_ROOMY
 from tests.platform.hub.capacity.test_work_start_room_elsewhere import FIGURE_SQL, started_run
 from tests.platform.hub.device.support import Fleet, org_device_scene
@@ -775,6 +783,27 @@ def test_a_start_that_waited_for_the_disk_past_the_backstop_ends(scene: Moves) -
     answer = poll(scene, session)
     assert (answer["state"], answer["reason"]) == (starts.IMPOSSIBLE, starts.WAIT)
     assert ticket_of(scene, session)[2] is True
+
+
+def test_a_placed_start_that_waits_during_a_rollout_is_not_ended_and_says_so(scene: Moves) -> None:
+    """PR 3021: the wait for the disk of any device counts from the end of the rollout that holds the caller closed."""
+    _task, session = scene.task(state="working")
+
+    def asked() -> Any:
+        for device in (scene.short, scene.room):
+            scene.desk.online(device, FULL)
+        return poll(scene, session)
+
+    rollout(scene, scene.short, scene.room)
+    for _ in range(3):
+        assert asked() == {"state": "waiting", "rollout": True}
+        scene.desk.hub.clock.advance(int(starts.BACKSTOP.total_seconds()) + 1)
+    rollout(scene, scene.short, scene.room, closed=False)
+    scene.desk.hub.clock.advance(-2)  # just below the backstop since the last judgement of the rollout
+    assert asked() == {"state": "waiting"}
+    scene.desk.hub.clock.advance(4)
+    answer = asked()
+    assert (answer["state"], answer["reason"]) == (starts.IMPOSSIBLE, starts.WAIT)
 
 
 def test_a_hub_that_was_away_judges_no_lease_at_once(scene: Moves, monkeypatch: pytest.MonkeyPatch) -> None:

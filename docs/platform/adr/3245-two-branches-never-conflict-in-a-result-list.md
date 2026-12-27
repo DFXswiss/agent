@@ -38,8 +38,9 @@ It amends [ADR-2777](2777-a-row-of-the-two-lists-can-be-ignored-until-a-time.md)
    For the same reason a time taken back by hand comes back with a newer bad run that another branch entered while the row was still ignored.
    Whoever still wants the row to count then takes it back once more; until then every check names it as ignored.
    `new` in that column gives a row that never ran, `gone` takes a row away.
-   A line with `gone` has the time of the row in the CSV file.
-   That row is gone as well, but a later run the measuring run writes there counts again.
+   The row then stays gone, also when a branch that still had it renews it later or the measuring run writes it into the CSV file.
+   Only an entry with `new` brings it back, and the scripts write one before the first run of such a row.
+   A line with `gone` has the time of the row in the CSV file, so that a row that came back does not take that old run up again.
 4. **The mark of the file stands first in a line and the name last.**
    git takes a removed and an added file for one renamed file when half of it is the same, compared in pieces of 64 bytes, and two branches that rename one file differently do conflict.
    With the mark in front no two entries start a line alike, also when the same values come again, such as an ignored time taken back and set once more.
@@ -54,6 +55,10 @@ It amends [ADR-2777](2777-a-row-of-the-two-lists-can-be-ignored-until-a-time.md)
    To keep every such run for that case would keep an entry for each row for good, and the merge of the CSV files had the same gap.
 6. **Every reader reads both**: the scripts of the lists, the check of the touched runs and endpoints, the release gate and the hub.
    A run counts as one of the branch when the branch added its entry.
+   A line with an ignored time may only repeat the run of its row, so it brings a run only when the base branch never held that run, in its CSV file or in an entry.
+   What the branch took in meanwhile, and whether the base branch removed the entry since, says nothing about it.
+   A reader holds no lock: a call writes each entry under another name first, and a reader starts again when the folder changed meanwhile.
+   A file in place of the folder holds no entries, for the scripts and for the hub.
    The hub asks for the ID of the folder in the query it sends anyway, and reads the entries in the one query that reads the file.
    Its tables, routes and pages stay as they are.
 7. **The measuring run of develop alone writes the CSV files** ([ADR-2852](2852-the-hub-measures-develop-every-night.md)).
@@ -61,6 +66,7 @@ It amends [ADR-2777](2777-a-row-of-the-two-lists-can-be-ignored-until-a-time.md)
    A row that only another entry renewed keeps its old line there, so the report holds no more lines than the job has rows.
    A production value that stays leaves its line as it was, also when it stands in an entry.
    A row only an entry has gets its line when it is measured.
+   In a repository without entries a row without a line has left the list, and the hub adds none.
    There is one such pull request at a time, so it conflicts with nothing.
 8. **A removed entry voids no review.**
    When the pull request removed an entry and the base branch removed it too, that is no change of the pull request ([ADR-2930](2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md)).
