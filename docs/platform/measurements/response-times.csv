@@ -809,7 +809,7 @@ GET /v1/monitoring/runner-usage,3.4,2026-12-27T07:55:08.087Z,
 
 GET /v1/monitoring/series,3.4,2026-12-26T11:01:10.394Z,
 
-GET /v1/monitors,36.9,2026-12-27T04:03:48.560Z,
+GET /v1/monitors,13.3,2026-12-27T10:40:01.217Z,
 
 GET /v1/notifications,3.1,2026-12-26T11:01:11.538Z,
 
