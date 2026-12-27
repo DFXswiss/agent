@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner never hands a session VM's guest the hub's code of its own link and asks every session VM's guest for its health every 5 seconds itself, so the work ADR-2020 moves off the runner stays on it"}

@@ -4,7 +4,7 @@
 | Route | Auth, right | Module |
 |---|---|---|
 | `POST /v1/device/guest-links` | device, `device` | `store.issue` |
-| `GET /v1/device/guest-links` | device, `device` | `store.states` |
+| `GET /v1/device/guest-links` (query `kind`: `work`, `session`) | device, `device` | `store.states` |
 | `POST /v1/device/guest-links/end` | device, `device` | `store.end` |
 | `POST /v1/guest/enroll` | anon (rate class `guest`), the single-use code | `store.enroll` |
 | `POST /v1/guest/health` | anon (rate class `guest`), the guest's own signature | `store.health` |
@@ -28,8 +28,10 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
-from typing import Any
+from typing import Annotated, Any
 from uuid import UUID
+
+from fastapi import Query
 
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
@@ -39,7 +41,7 @@ from agent_hub.http.routing import HubRouter
 from agent_hub.launcher.orders import platform_device
 
 from . import store
-from .models import EndRequest, EnrollRequest, HealthRequest, LinkRequest
+from .models import EndRequest, EnrollRequest, HealthRequest, LinkRequest, VmKind
 
 router = HubRouter()
 
@@ -73,10 +75,13 @@ async def post_link(context: Context, principal: ActiveDevice, body: LinkRequest
     read_resource="device.guest_links",
     feature=GUEST_HUB_LINK,
 )
-async def get_links(context: Context, principal: ActiveDevice) -> dict[str, Any]:
-    """The state of the device's recent links, one per work VM (`store.states`)."""
+async def get_links(
+    context: Context, principal: ActiveDevice, kind: Annotated[VmKind, Query()] = "work"
+) -> dict[str, Any]:
+    """The state of the device's recent links of `kind`, one per VM (`store.states`); `work` unless the device asks
+    for its session VMs (ML-06, second part)."""
     device, now = device_id(principal), context.clock()
-    return await _work(context, lambda connection: store.states(connection, device, now=now), device=device)
+    return await _work(context, lambda connection: store.states(connection, device, now=now, kind=kind), device=device)
 
 
 @router.post("/v1/device/guest-links/end", auth="device", right="device", feature=GUEST_HUB_LINK)

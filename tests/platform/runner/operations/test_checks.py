@@ -258,6 +258,30 @@ def test_a_test_run_names_result_files_in_the_contract_form() -> None:
         assert (failed.code, failed.pointers) == ("params_invalid", [f"/params/{name}"]), wrong
 
 
+def test_a_test_run_names_its_model_access_in_the_contract_form() -> None:
+    """ADR-2970: `model` of `test.run` is `contracts/common.json#/$defs/run_model`."""
+    base = {"kind": "unit", "command": "pytest"}
+    most = {"models": [f"model-{n}" for n in range(checks.RUN_MODELS_MAX)], "max_tokens": checks.RUN_TOKENS_MAX}
+    for good in (most, {"models": ["vendor/model:x"], "max_tokens": 1}):
+        assert checks.check(request("test.run", {**base, "model": good}))["model"] == good
+    for bad in (
+        "model-1",
+        {"models": ["model-1"]},
+        {**most, "more": 1},
+        {**most, "models": "model-1"},
+        {**most, "models": []},
+        {**most, "models": [*most["models"], "model-9"]},  # type: ignore[misc]
+        {**most, "models": ["a", "a"]},
+        {**most, "models": ["a b"]},
+        {**most, "models": [7]},
+        {**most, "max_tokens": 0},
+        {**most, "max_tokens": checks.RUN_TOKENS_MAX + 1},
+        {**most, "max_tokens": True},
+    ):
+        failed = refused("test.run", {**base, "model": bad})
+        assert (failed.code, failed.pointers) == ("params_invalid", ["/params/model"]), bad
+
+
 def test_the_rule_table_covers_every_type_with_the_contract_keys() -> None:
     assert set(checks.TYPES) == {entry["type"] for entry in INDEX["types"]}
     for op_type, rule in checks.TYPES.items():

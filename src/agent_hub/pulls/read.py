@@ -12,7 +12,8 @@ formats what it read: the hub answers from no copy in memory, and the client com
   repositories and the number of blocked repositories.
 - `pulls`: the pull requests of the listed repositories with every stored field of section 4 and their task, filtered
   (`Filter`), at most `PULLS_MAX` per page, newest repository row and number first; `next` names the last one for the
-  next page (`after`).
+  next page (`after`). With `counted_as` it lists exactly the open pull requests of one repository that a count of
+  the overview page of a GitHub owner counts (`agent_hub.pulls.owner`, ADR-2895).
 - `pull`: one pull request of a listed repository, addressed by its `owner/name` and number, with the checks of its
   head and its A38 review comments; while the switches `pull_decision_read` and `e93_agent_db_authority` are both on
   also its stored decision (`hub.core_pull_decision`, ADR-1869 part 1), joined by its key into the same statement.
@@ -31,7 +32,8 @@ claims for a task, the index `core_pull_unclaimed`).
 Every read is the caller's (ADR-1035 amendment 1, `agent_hub.pulls.ignores`): the pull requests the caller ignores
 are left out of the summary's counts (each repository and the answer name how many open ones were left out,
 `ignored`), of the list and of the change feed (`ignored=0`, the default); `ignored=1` lists only them (in the list
-release or not) and only their changes. Each pull request says whether the caller ignores it (`ignored`).
+release or not) and only their changes. Each pull request says whether the caller ignores it (`ignored`). The overview
+page of a GitHub owner counts for every member alike, so `counted_as` lists the ignored ones too.
 """
 
 from __future__ import annotations
@@ -45,13 +47,15 @@ from uuid import UUID
 
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
-from agent_hub.pulls import overview, review_source, tasks
+from agent_hub.pulls import overview, owner, review_source, tasks
 from agent_hub.pulls.ignores import IGNORED
 
 PULLS_MAX = 1000
 CHANGES_MAX = 1000
 CLASSES = ("release", "superseded", "draft", "conflict", "red", "merge_ready", "waiting")
 COUNTS = ("open", "draft", "conflict", "red", "merge_ready", "superseded", "release")
+COUNTED_AS = ("open", *owner.PULL_STATES)
+"""The counts of the overview page of a GitHub owner whose pull requests `counted_as` lists."""
 BLOCKING = ("develop", "staging")
 """A red CI on one of these branches blocks every merge there (ADR-1035 section 6)."""
 NO_JIT: LiteralString = overview.NO_JIT
@@ -222,7 +226,9 @@ class Filter:
     """The filters of `pulls` (03-api.md section 4.20); every one optional. `state` is `open` by default. The release
     pull requests are listed only when asked for (ADR-1035 section 6): with `release=1`, or with `class=release`;
     `release=0` leaves them out also then. `ignored` lists only the pull requests the caller ignores, release or not
-    unless `release` or `class` says otherwise; without it they are left out."""
+    unless `release` or `class` says otherwise; without it they are left out. `counted_as` (`COUNTED_AS`) takes the
+    place of `state`, `release` and `ignored` (the route refuses them together) and needs `repo`: its state is read
+    from each open pull request, so it is asked of one repository only."""
 
     repo: str | None = None
     """`owner/name` in lower case, or an alias."""
@@ -234,6 +240,7 @@ class Filter:
     author: str | None = None
     no_task: bool = False
     ignored: bool = False
+    counted_as: str | None = None
     after: UUID | None = None
 
 
@@ -367,7 +374,9 @@ def _after(connection: Any, query: LiteralString, org: UUID, after: UUID | None)
 
 def _release(found: Filter) -> bool | None:
     """Whether the list holds only the release pull requests (True) or none of them (False); None: both, for the
-    ignored ones without `release` or `class` (`Filter`)."""
+    ignored ones without `release` or `class` (`Filter`). The overview page counts none of them, whatever `class`."""
+    if found.counted_as is not None:
+        return False
     if found.release is not None:
         return found.release
     if found.pull_class is None and found.ignored:
@@ -384,8 +393,9 @@ def pulls(connection: Any, org: UUID, user: UUID, found: Filter, *, records: boo
         "r.unlisted_at IS NULL",
         "r.coordinated",
         "p.state = %(state)s",
-        IGNORED if found.ignored else "NOT " + IGNORED,
     ]
+    if found.counted_as is None:
+        clauses.append(IGNORED if found.ignored else "NOT " + IGNORED)
     params: dict[str, Any] = {
         "org": org,
         "user": user,
@@ -412,12 +422,20 @@ def pulls(connection: Any, org: UUID, user: UUID, found: Filter, *, records: boo
             params[name] = value
     if found.no_task:
         clauses.append(NO_TASK)
+    # the state a pull request counts as reads the tests of `SHOWN_JOIN`, here over the open ones of one repository
+    judged = found.counted_as not in {None, "open"}
+    if judged:
+        clauses.append(owner.PULL_STATE + " = %(counted_as)s")
+        params["counted_as"] = found.counted_as
     # the page first, the responsible task only of its rows: joined over the filter, the planner may find the task of
     # every pull request of the organization before it filters (`ignored=1`: 50,000 for 500, ADR-1137 section 7)
     query: LiteralString = (
         "SELECT "
         + (TASKLESS_COLUMNS if found.no_task else PULL_COLUMNS)
-        + " FROM (SELECT p.* FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id WHERE "
+        + ("" if found.counted_as is None else ", " + IGNORED)
+        + " FROM (SELECT p.* FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id"
+        + (SHOWN_JOIN if judged else "")
+        + " WHERE "
         + " AND ".join(clauses)
         + " ORDER BY p.repo_id DESC, p.number DESC LIMIT %(limit)s) p JOIN hub.core_repo r ON r.id = p.repo_id"
         + SHOWN_JOIN
@@ -428,7 +446,8 @@ def pulls(connection: Any, org: UUID, user: UUID, found: Filter, *, records: boo
     rows = connection.execute(query, params).fetchall()
     page = rows[:PULLS_MAX]
     items = [
-        {**_pull(row, counts), "ignored": found.ignored} for row, counts in zip(page, _ci_counts(page), strict=True)
+        {**_pull(row, counts), "ignored": found.ignored if found.counted_as is None else row[PULL_WIDTH]}
+        for row, counts in zip(page, _ci_counts(page), strict=True)
     ]
     more = len(rows) > PULLS_MAX
     return {"pulls": items, "more": more, "next": items[-1]["id"] if more else None}
