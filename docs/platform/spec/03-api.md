@@ -1850,7 +1850,7 @@ later of the session's state and the prompt's arrival; a session that holds its 
 model quota, an access order that waits, a move) does not count in any state, nor does one that is working, resuming or
 interrupted.
 The wait begins at the earliest with the connection of the device, the end of such a hold and the end of a mark for a move, since the runner could not deliver before.
-For credit that is the time its used up balance was filled up again while a price list was in force (`credit_account.refilled_at`), also by hand in the database; more credit while some is left ends no hold.
+For credit that is the time its used up balance was filled up again while a price list was in force (`credit_account.refilled_at`, for a first credit without any start credit `opened_at`), also by hand in the database; more credit while some is left ends no hold.
 A prompt that waited longer than 10 seconds and was taken up between two measurements counts for the alarm, not for the placement, also when its session ended or was paused right after.
 The hub measures it from its own rows every 15 seconds (the job `scheduler.delivery`) and keeps it in the process; a
 measurement counts for 45 seconds for the placement, and without one no device is delayed.
@@ -3645,7 +3645,7 @@ Malformed query: `400 request_invalid` with the pointer |
 | `GET /v1/me/subscriptions/usage/hours` | user | `?since[&until][&minute][&order]` → `{since,until,minute,hours:[{start,tokens}]\|null,lines:[{category,provider,tokens:[…]}]\|null,prepared?,order?}`: the token use per hour, from which the bar chart "Token use per hour" of "My subscriptions" is drawn (SUB-HOURS, ADR-896).
 The figures are ordered and their answer is fetched (SUB-HOURS-ORDER, ADR-2880 point 9), by the rules of `GET /v1/me/subscriptions/summary` and with one limit for the orders of all these reads: a request without a kept `order` leaves one and answers at once with `order:{id,state:waiting\|working}`, `hours` and `lines` null,
 and the client asks again with `order=<id>` and its other parameters unchanged until the answer holds the figures and no `order`.
-An order counts for its user, this route and its `since`, `until` and `minute` alone, named otherwise it is unknown; the figures are those of the time the work of the order begins, and a span without `until` ends then.
+An order counts for its user, this route and its `since`, `until` and `minute` alone, named otherwise it is unknown; the figures are those of the time the work of the order begins, and a span without `until` ends then, at the latest after the 2,210 hours an answer may hold.
 The span is checked when the order is left, not again when it is fetched, so one of exactly 92 days stays valid while its answer is made.
 Before the hub hands out a made answer it checks that the caller may still see every subscription in it (own record, membership, release, pool); when one is lost, the request leaves a new order and gets no figures of the old one.
 Per hour the sum of the four token counts of the rows of `hub.subscription_usage` of the subscriptions the page lists – every row of a subscription the caller owns, every row of a subscription of the caller's workspace by the sessions of its workspace organizations and the caller's rows on it – and of the caller's own rows on any other subscription of another owner,

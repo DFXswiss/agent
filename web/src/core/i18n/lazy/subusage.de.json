@@ -64,7 +64,7 @@
   "measured.at": "Gemessen",
   "measured.none": "Ohne Messwert: Für dieses Fenster liegt kein Messwert des Anbieters vor. Dann zählen die letzten 5 Stunden oder 7 Tage, und der Anteil am Kontingent lässt sich nicht schätzen.",
   "measured.range": "Für einen frei gewählten Zeitraum misst der Anbieter kein Kontingent – es werden nur Tokens gezeigt.",
-  "estimate.note": "Anthropic misst das Kontingent nur je Abo, nicht je Person. Der Anteil einer Person ist ihr Anteil an allen Tokens auf diesem Abo im selben Fenster mal der gemessenen Nutzung – geschätzt.",
+  "estimate.note": "Der Anbieter misst das Kontingent nur je Abo, nicht je Person. Der Anteil einer Person ist ihr Anteil an allen Tokens auf diesem Abo im selben Fenster mal der gemessenen Nutzung – geschätzt.",
   "explain.total": "„Tokens gesamt“ ist die Summe aus Eingabe, Ausgabe, „Cache gelesen“ und „Cache geschrieben“. Der grösste Teil ist meist „Cache gelesen“: bei jeder Anfrage wird der bisherige Verlauf der Session erneut aus dem Cache gelesen.",
   "explain.tool": "Dieselben Zahlen listet das Agent-Tool: `agent-platform subscriptions usage`.",
   "col.input": "Eingabe",
