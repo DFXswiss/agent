@@ -192,14 +192,16 @@ def readings_of(connection: Connection, records: Sequence[UUID]) -> dict[UUID, d
     return _further_readings(connection, "credential_id = ANY(%s::uuid[])", list(records))
 
 
-def readings_for(connection: Connection, records: Sequence[tuple[UUID, UUID, bool]]) -> dict[UUID, dict[str, Any]]:
+def readings_for(connection: Connection, records: Sequence[tuple[UUID, UUID, str, bool]]) -> dict[UUID, dict[str, Any]]:
     """The newest readings of any subscription records, by record (as `reading_of` gives each; a record without one is
-    missing), each given with its owner and whether it is the primary one. The further ones are read at once. An owner
-    has one primary record and it serves its owner's sessions alone, so a list holds the caller's and, rarely, one of
-    another owner that was a further one when the caller used it: each is read on its own."""
-    found = readings_of(connection, [record for record, _owner, primary in records if not primary])
-    for record, owner, primary in records:
-        reading = _primary_reading(connection, owner) if primary else None
+    missing), each given with its owner, its kind and whether it is the primary one. Where a reading is kept is
+    decided here alone: that of the first program's primary record with its owner (`_primary_reading`), that of every
+    other record of either program with the record, read at once. An owner has one primary record and it serves its
+    owner's sessions alone, so a list holds the caller's and, rarely, one of another owner: each is read on its own."""
+    with_owner = {record: owner for record, owner, kind, primary in records if primary and kind == SUBSCRIPTION}
+    found = readings_of(connection, [record for record, *_ in records if record not in with_owner])
+    for record, owner in with_owner.items():
+        reading = _primary_reading(connection, owner)
         if reading is not None:
             found[record] = reading
     return found
