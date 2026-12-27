@@ -6278,7 +6278,7 @@
    "/properties/run_id/anyOf/0/maximum": "integer"
   },
   "contracts/api/org-workflow-run-requests-post.request.json": {
-   "/properties/run_id/maximum": "integer"
+   "/oneOf/1/properties/run_id/maximum": "integer"
   },
   "contracts/api/org-workflow-run-requests-post.response.json": {
    "/properties/run/anyOf/0/properties/id/maximum": "integer",
