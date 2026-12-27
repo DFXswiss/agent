@@ -27,7 +27,7 @@ TOPICS = (
     "subagents",
     "tests",
 )
-"""The topics this file holds; the other topics name no switch."""
+"""The topics this file holds; `test_harness_reference.py` holds the pointers of every topic."""
 STATES: dict[str, frozenset[str]] = {
     "all off": frozenset(),
     "all on": harness.RULE_SWITCHES,

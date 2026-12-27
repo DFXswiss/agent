@@ -427,8 +427,9 @@ There is no count of VM slots (ADR-364): admission follows the memory the host r
   their stream go when it is closed; `tests/platform/runner/test_httpshare.py` refuses httpx's own client and a call
   that is still held without a garbage collection.
   A failure named in a frame it passed keeps that frame and every body in it the same way.
-  The packages that call other services therefore drop the name (`finally: del <name>`), and the operations pipeline
-  keeps a copy of an executor's failure without its traceback; the same file checks both.
+  The packages that call other services and those of the credentials, prompts, placed runs and VMs therefore drop the
+  name (`finally: del <name>`), and the operations pipeline keeps a copy of an executor's failure without its
+  traceback; the same file checks both.
 - Each VM's host share is counted by the device admission when the VM is admitted (§3.8): workgroup VMs (in the
   capacity, in flight and in a refused session's hold), work, browser and test VMs and pool entries
   (`vm.capacity.vm_footprint_mib`).
@@ -2247,7 +2248,8 @@ A row without it gets no line.
 - Pings: see §9; the `additionalContext` text is exactly the one of `03-api.md` §8.2.
 - Session notice (KOR-33, addon `hook_addons/notice.py`): after a resume or restore the first `PreToolUse`,
   `PostToolUse` or accepted `UserPromptSubmit` answer (normally the resumed prompt itself) carries the pending
-  notice of §8 once as `additionalContext` (`contracts/mcp/objects.json#/$defs/session_notice`), before a ping
+  notice of §8 once as `additionalContext` (`contracts/mcp/objects.json#/$defs/session_notice`; session rules that
+  changed follow in the next of these answers, ADR-3132), before a ping
   notice (joined by a blank line); what is over its 5 000 characters goes with the next such answers.
   Claude Code 2.1.330 sends no `SessionStart` hook (ADR-029), so the first decorated
   answer is the earliest point.
@@ -3163,6 +3165,10 @@ registry of what a move closes is `agent_runner.sessions.moving`.
 - Core and reference ([ADR-2944](../adr/2944-session-rules-are-a-core-with-a-reference-on-demand.md)): `RULES.md` is what every session reads at its start, the reference beside it what a session reads when it needs it, with the tool `get_reference` (`03-api.md` §8.1).
   - Files: `/opt/agent-guest/harness/topics/<topic>.md` and `/opt/agent-guest/harness/operations/<operation type>.md`, one per type of `contracts/ops/INDEX.json` but the two refused questions (`human.question`, `human.approval`, [ADR-2911](../adr/2911-sessions-ask-nothing-open-steps-for-a-person.md)), owned by root and read-only like the rules.
     The first line `<!-- when: <when to read it> -->` is the line an unknown name is answered with.
+  - Index: after the rules stands `## Topics`, one line per topic this session can read with its `when` line (`agent_guest.harness.topics_block`), by the same filter as the answer of `get_reference`; without a readable topic there is none.
+  - Roles: what holds only for a process analysis, a hosted orchestrator or the orchestrator session of a task stands in a `for` block of the core and in a topic only that role reads (`process-analysis`, `hosted-orchestrator`, `orchestrator-session`); the context block has no brief of its own.
+  - Working modes: the section "Working modes" of the core maps every mode name of the runner's line to its topic (`mode-coordinator`, `mode-monitor`, `working-modes`) or, for `auto_merge`, to its section.
+  - [session-rules-mapping.md](../session-rules-mapping.md) names for every statement that moved where it stands now.
   - Marks: the lines between `<!-- for: <terms> -->` and `<!-- for end -->` reach only the sessions for which every term holds; `!` negates a term, and an alternative is a second block.
     A `for` block may hold switch blocks (`<!-- switch: … -->`), never the other way round, and blocks of one kind do not nest.
   - Terms: `main`, `subagent`, `hosted`, `orchestrator`, `analysis`, `op:<operation type>` (the profile allows the type, or there is no profile) and `tool:<name>` (one of `Edit`, `NotebookEdit`, `Write`, `AskUserQuestion` is not withheld).
@@ -3172,7 +3178,6 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   - The process of a pull request stands in eight topics: `pull-requests`, `tests`, `ci`, `reviews`, `reviews-by-comment`, `merge`, `finish` and `subagents`.
     The core keeps the sentences a session needs before it looks one up; a topic is readable only for a session whose profile allows what it describes.
     Rules of DFXswiss/agent alone stand in its `CONTRIBUTING.md`, and `tests/platform/images/test_harness_switch_states.py` holds that no topic states the rule of a switch that is off.
-  - [Where each statement of the earlier rules stands](../session-rules-mapping.md) lists what moved and what was deleted, with the reason.
   - Size: `tests/platform/images/test_harness_reference.py` holds the most lines and bytes the platform puts into a session of each role, in every combination of the switches; the numbers only go down.
 - Generated context block (`agent_guest.harness.render`): org/workgroup/task/session names and IDs, task owner
   display name, rights, parent session (subagents), limits, the MCP tool list with one example each, and – for
@@ -3257,6 +3262,18 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   descriptions and the removed ones, and the meta file, which keeps one digest per known skill, records them with it.
   Room for the two fixed sentences of this part - the first one, and the one that asks to list the set when a skill is
   left out - is reserved before the facts; the part takes what the facts leave, at most 3 000 characters.
+- Rules that changed since the conversation began ([ADR-3132](../adr/3132-a-resumed-conversation-gets-the-current-session-rules.md), `agent_guest.rules_notice`) reach it through the same notice, once per change.
+  The rules are `RULES.md` as the session reads it, without the generated context, the skills and the personal rules.
+  - The meta file keeps one digest per section, and one of their order, of the rules in the system prompt and of the rules told last.
+    A fresh start knows the current rules; a restore, a resume into a new sandbox and an old meta file know none.
+  - The whole text goes out in parts of at most 5 000 characters with their head, one per decorated hook answer, whole sections where they fit.
+    They wait for the last notice of the facts; the first part joins it when both fit 5 000 characters, else it comes with the next answer.
+    The rules are known only once the last part went out: the hook confirms each part (`session.notice_told`) after its answer was written, one is out at a time, and a part without a confirmation goes out again after 15 seconds.
+    A hand-over that other rules cut short makes the conversation get the current ones whole, also when it knew them before.
+  - Rules above 24 000 bytes are never handed over: the notice then says that the rules of the instructions may be out of date and names the sections that differ, when they are known and fit.
+  - After a compaction (`PostCompact`) a conversation whose system prompt holds other rules gets them again.
+  - The second agent program gets all of them in front of the first prompt after which they fit its limit of 64 KiB.
+    The third one resumes no conversation.
 
 ## 9. Pings (ADR-020)
 
@@ -6387,7 +6404,7 @@ not offer the excluded tools and records an excluded operation as locally reject
 profile.
 The guest offers no file tool that writes (`Write`, `Edit`, `NotebookEdit`) to a session with the profile
 `orchestrator` or with a profile whose `withheld_tools` names one of them, and gives a main session whose profile
-carries `brief: "orchestrator_session"` the brief "Orchestrator session" of the rules (ADR-1012 §2).
+carries `brief: "orchestrator_session"` the rules of the role `orchestrator` (§8, ADR-1012 §2).
 What a device applies beyond the types is the hub's decision (rule E-76): to a runner that announced `profile.tools`
 a profile of the section `agent_profiles` and of `child_profile` carries `withheld_tools`, `brief` and
 `children_at_hub` where the hub set them (`contracts/common.json#/$defs/device_agent_profile`; for the computed
@@ -6410,7 +6427,7 @@ identical reads within 300 s in one `audit.repeat` row instead of a row each, AD
 The runner announces
 `platform.analysis` (`Agent-Features`), which the hub requires for analysis tasks.
 A session with the profile
-`analysis` is restricted like any other profile; its main session's harness names the analysis brief.
+`analysis` is restricted like any other profile; its main session reads the rules of the role `analysis` (§8).
 
 > Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a (rule [E-62](../KONZEPT.md#e-62), last steps of
 > P7): the central executor answers every platform read tool of a session on a platform device - these four and

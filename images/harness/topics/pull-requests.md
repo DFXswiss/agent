@@ -16,7 +16,7 @@ In this order, before you write the first file:
 - Read `mergeable` again after every push.
 - Ten minutes after the first change of a checkout, a task without a pull request is shown as "no PR" to the
   workgroup.
-  Bringing files from the work VM into a checkout counts as a change, so put build output outside `repos/`.
+  Bringing files from the work VM into a checkout counts as a change.
 - Your checkout has no `.git`; for real Git, fetch `github.bundle` and clone it in the work VM outside `/workspace`.
 
 ## Commits
@@ -58,5 +58,5 @@ read as true; otherwise do only the part that does not need it, and name what mu
 
 - Checks: topic `ci`; tests: topic `tests`; reviews: topic `reviews`; Ready and merge: topic `merge`.
 - A conflict or an outdated branch: entry of `github.merge_base`.
-- A new migration: section "Migrations and references in parallel branches".
+- A new migration: topic `migrations`.
 <!-- for end -->

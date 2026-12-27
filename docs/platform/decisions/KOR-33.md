@@ -169,6 +169,7 @@ The E2E run of the package found two product faults; both are fixed as a class (
    `hook_context` (the hook responses accept a session notice, optionally followed by a ping notice).
    Facts are
    compared line by line; the static rules (`RULES.md`) are not part of the notice.
+   Since [ADR-3132](../adr/3132-a-resumed-conversation-gets-the-current-session-rules.md) rules that changed follow the notice.
    Not carried in the context
    archive: what an earlier VM's conversation knew is unknown after a restore, so every fact is told.
 2. **The idle checkpoint missed the last turn.**

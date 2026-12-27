@@ -2,8 +2,20 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/approval-passkeys-list.request.json",
   "title": "GET /v1/me/approval-passkeys request",
-  "description": "query parameters",
+  "description": "query parameters: limit, the most keys of the page, both kinds together, 1 to 100 (default 100); after, next_after of the page before; first, the credential ID of a key to put at the front of the first page - ignored unless it is an active usable key of the caller; a later page names the same first",
   "type": "object",
-  "properties": {},
+  "properties": {
+    "limit": {
+      "$ref": "../common.json#/$defs/q_limit_attention"
+    },
+    "after": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]+$",
+      "maxLength": 2048
+    },
+    "first": {
+      "$ref": "../common.json#/$defs/credential_id"
+    }
+  },
   "additionalProperties": false
 }

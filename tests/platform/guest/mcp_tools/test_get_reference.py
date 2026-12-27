@@ -24,6 +24,7 @@ from agent_guest.mcp_tools import get_reference, request_operation
 from agent_guest.schema import SchemaError, SchemaSet
 from agent_guest.server import ApiHttpServer
 from agent_guest.state import Session
+from tests.platform import harness_text
 from tests.platform.guest.conftest import SESSION_ID
 from tests.platform.guest.mcp.conftest import McpClient
 from tests.platform.guest.mcp_tools.conftest import FakeRunner, contract_fixtures, forwarded
@@ -97,7 +98,7 @@ def test_every_operation_type_is_answered_with_its_entry_and_its_parameters(
         value = tool_json(result)
         assert schemas.errors(OUTPUT, value) == [], name
         assert (value["found"], value["name"], value["allowed"]) == (True, name, True)
-        assert value["text"] == harness.switched(entry.text).strip("\n")
+        assert value["text"] == harness.selected(entry.text, harness.Audience()).strip("\n")
         assert "<!--" not in value["text"]
         if name == RECURSIVE:
             continue
@@ -171,14 +172,17 @@ def test_a_topic_is_answered_with_its_text(
     assert schemas.errors(OUTPUT, value) == []
 
 
-@pytest.mark.parametrize("name", ["reviews", *HOSTILE])
+@pytest.mark.parametrize("name", ["no-such-topic", *HOSTILE])
 def test_an_unknown_topic_is_answered_with_the_topics(
     mcp: McpClient, start: Meta, schemas: SchemaSet, image: harness.Rules, name: str
 ) -> None:
     result = mcp.tool("get_reference", {"topic": name})
     value = tool_json(result)
+    # a topic of one role is named to that role alone: the session here is a main session without a profile
+    read = [e for e in image.topics.values() if harness.selected(e.text, harness.Audience()).strip()]
+    entries = [{"name": e.name, "when": e.when} for e in read]
     assert result["isError"] is False
-    assert value == {"found": False, "entries": [{"name": e.name, "when": e.when} for e in image.topics.values()]}
+    assert value == {"found": False, "entries": entries}
     assert schemas.errors(OUTPUT, value) == []
 
 
@@ -492,8 +496,9 @@ def test_a_refusal_names_no_entry_the_session_cannot_read(
 
 def test_every_refusal_fits_the_contract(image: harness.Rules, schemas: SchemaSet) -> None:
     reader = reference.Reader(image, schemas, switches=harness.RULE_SWITCHES)
-    assert set(reader.operations()) == request_operation.known_types(schemas)
-    for kind in request_operation.known_types(schemas):
+    offered = request_operation.known_types(schemas) - set(harness_text.REFUSED)
+    assert set(reader.operations()) == offered
+    for kind in offered:
         error = {"code": "params_invalid", "message": reference.params_invalid(kind, reader)}
         assert schemas.errors("ops/objects.json#/$defs/error", error) == [], kind
         shown = re.search(r"Example: (\{.*\})\. Correct", error["message"])

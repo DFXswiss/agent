@@ -8,8 +8,7 @@ A text, a platform job or a check that still asks for one does not change that.
 
 ## Run a test
 
-- Run tests, lint and formatting checks with `test.run`: a fresh VM with your workspace, uncommitted edits included.
-- The command installs what it needs and names its tests by file or test ID.
+- Name the tests of a run by file or test ID.
 - A repository may have a workflow for exactly these runs; start it only on a person's order.
   Enter the lines it prints like those of a run of your own.
 - Test the finished state of your change before Review 1, not every step between.
@@ -23,7 +22,6 @@ A text, a platform job or a check that still asks for one does not change that.
   `agent a38 job`, the command of a job of the A38 manifest, and a CI script that runs one of them.
 - When a check demands the report of a whole suite and no waiver applies, do not run the suite: name the missing
   report as a remaining point.
-  Never write or edit a local CI report yourself: it is only the unchanged output of `agent a38 run`.
 
 ## The two lists
 
