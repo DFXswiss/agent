@@ -91,8 +91,6 @@ def test_capacity_changes_the_reason_and_then_places(desk: Desk, published: Memo
     full = {
         "vm_memory_budget_mib": 8,
         "vm_memory_used_mib": 8,
-        "vm_slots_total": 8,
-        "vm_slots_free": 0,
         "pool_ready": 0,
         "memory_measured_free_mib": 0,
     }
@@ -170,8 +168,6 @@ def test_without_assigned_devices_the_reason_is_no_device(desk: Desk) -> None:
     full = {
         "vm_memory_budget_mib": 8,
         "vm_memory_used_mib": 8,
-        "vm_slots_total": 8,
-        "vm_slots_free": 0,
         "pool_ready": 0,
         "memory_measured_free_mib": 0,
     }
@@ -412,8 +408,6 @@ def test_placements_are_booked_on_the_candidates(desk: Desk) -> None:
     one = {
         "vm_memory_budget_mib": 8192,
         "vm_memory_used_mib": 0,
-        "vm_slots_total": 8,
-        "vm_slots_free": 1,
         "pool_ready": 0,
         "memory_measured_free_mib": 8192,
     }

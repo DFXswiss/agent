@@ -170,6 +170,7 @@ def runs_of(context: Any, workvms: WorkVms) -> TestRuns:
         placed=_placed_source,
         served=_placed_served,
         cancel_placement=_placement_cancel(context),
+        close_ticket=_ticket_close(context),
         files=resultfiles.Kept(
             directory=resultfiles.directory(context.config.tmp_dir),
             db=deps.db,
@@ -221,6 +222,17 @@ def _placement_cancel(context: Any) -> Any:
         )
 
     return cancel
+
+
+def _ticket_close(context: Any) -> Any:
+    """Tell the hub to close the ticket of a placed run nobody follows any more (`TestRuns.close_ticket`)."""
+
+    async def close(start: Mapping[str, Any]) -> None:
+        from agent_runner.runplace.source import WORK_START  # noqa: PLC0415 - the placed runs import the work VMs
+
+        await HubLink(context).post(WORK_START, {**start, "action": "close"})
+
+    return close
 
 
 def browsers_for(context: Any) -> Browsers | None:

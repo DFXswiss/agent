@@ -22,6 +22,7 @@ from agent_runner.sessions import reconcile as session_reconcile
 from agent_runner.sessions import records, service, tasks
 from agent_runner.sessions.service import SessionService, build_env, service_for
 from agent_runner.sessions.stop import stop_session
+from agent_runner.sync.runtime import runtime
 from agent_runner.vm import records as vm_records
 
 from .. import decided
@@ -698,6 +699,9 @@ def test_build_env_and_service_for(rig: Rig, tmp_path: Path) -> None:
         context._vm_manager = manager
         built = build_env(context)
         assert built is not None
+        sync = runtime(context)
+        assert sync is not None
+        assert built.confirm is sync.pusher.confirmations  # its starts wait for the hub (ADR-2928)
         assert built.platform_key() == KEY
         assert built.device_kind == "platform"
         assert built.catalog.policy("platform").default == "deepseek/deepseek-v4.1-flash-1017"

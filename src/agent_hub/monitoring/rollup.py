@@ -5,7 +5,7 @@ section 3), `metric_rollup` one row per entity and 5-minute bucket for 90 days.
 A bucket starts at a multiple of 300 s since the epoch and holds the samples with `bucket <= ts < bucket + 300 s`.
 Per bucket the rollup keeps
 
-- gauges (`cpu_ratio`, memory, disk, `free_vm_slots`, `free_mem_bytes`; the CPU health of CPU-HEALTH:
+- gauges (`cpu_ratio`, memory, disk, `free_mem_bytes`; the CPU health of CPU-HEALTH:
   `cpu_busy_ratio`, `cpu_job_busy_ratio`, `cpu_psi_some_avg10`, `load1`; the memory inside a VM, `MEMORY_GAUGES`):
   the average and the maximum of the non-null values (null when the bucket has none); `cpu_ratio` of the cores a
   sample measured (`cores`: the host value, else the guest's busy share times the vCPUs);
@@ -137,7 +137,6 @@ GAUGES = (
     "mem_limit_bytes",
     "disk_used_bytes",
     "disk_limit_bytes",
-    "free_vm_slots",
     "free_mem_bytes",
     "cpu_busy_ratio",
     "cpu_job_busy_ratio",
@@ -185,12 +184,11 @@ not be read (`task_unreadable`) is missing. Every
 other sample of a measured entity - also one of a runner before DISK-SERIES, which sends no status - counts as missing
 (`disk_missing`): a gap is counted, never left out - `coalesce`, so a sample without any status (NULL) is missing
 rather than neither."""
-# Integer gauges are stored rounded; the averages of `cpu_ratio`, `free_vm_slots`, the CPU health (CPU-HEALTH: busy
-# shares, CPU pressure, load) and the memory pressure inside a VM are `real` columns.
+# Integer gauges are stored rounded; the averages of `cpu_ratio`, the CPU health (CPU-HEALTH: busy shares, CPU pressure,
+# load) and the memory pressure inside a VM are `real` columns.
 _REAL_AVERAGES = frozenset(
     {
         "cpu_ratio",
-        "free_vm_slots",
         "cpu_busy_ratio",
         "cpu_job_busy_ratio",
         "cpu_psi_some_avg10",
@@ -198,10 +196,10 @@ _REAL_AVERAGES = frozenset(
         *(name for name in MEMORY_GAUGES if name.startswith("mem_psi_")),
     }
 )
-_ROUNDED_AVERAGES = _REAL_AVERAGES - {"cpu_ratio", "free_vm_slots"}
+_ROUNDED_AVERAGES = _REAL_AVERAGES - {"cpu_ratio"}
 """The `real` averages of CPU-HEALTH and of the memory inside a VM, computed in `numeric` and rounded to 6 decimals:
 the `float8` average of subnormal `real` samples (a forged tiny value) cannot be cast back to `real` and would abort
-every rollup pass. `cpu_ratio` and `free_vm_slots` keep their plain `avg`."""
+every rollup pass. `cpu_ratio` keeps its plain `avg`."""
 
 
 def cores(sample: str) -> str:
