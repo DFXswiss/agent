@@ -58,6 +58,13 @@ describe('settings', () => {
     expect(screen.getByTestId('settings.page')).toHaveAttribute('data-page', 'connections');
     expect(screen.queryByTestId('settings.sign-out')).toBeNull();
     expect(harness.router.state.location.pathname).toBe('/settings/connections');
+    // the vault's tab: its one section is the page itself, and it is on no other page
+    expect(screen.queryByTestId('settings.vault')).toBeNull();
+    fireEvent.click(screen.getByTestId('shell.subnav.settings-vault'));
+    expect(await screen.findByTestId('settings.vault')).toBeVisible();
+    expect(screen.getByTestId('settings.page')).toHaveAttribute('data-page', 'vault');
+    expect(screen.queryByTestId('settings.github')).toBeNull();
+    expect(harness.router.state.location.pathname).toBe('/settings/connections/vault');
   });
 
   it('leads every former address /settings#<section> to the new place of that section (ADR-642)', async () => {
