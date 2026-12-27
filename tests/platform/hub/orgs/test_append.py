@@ -28,6 +28,7 @@ from tests.platform.hub.orgs.support import (
     insert_platform_entries,
     new_id,
 )
+from tests.platform.hub.seeding import storing
 
 
 def _grant(draft: OrgDraft, admin: Actor, user: Actor, wg: str, access: str = "read") -> None:
@@ -79,7 +80,7 @@ def test_a_batch_appends_its_audit_rows_after_its_entries(
     wg = _new_wg(world, draft, admin)
     _granted_in_turn(draft, admin, member, wg, count)
     sent: list[str] = []
-    with world.hub.pool.connection() as connection, connection.transaction():
+    with storing(world.hub.pool) as connection:
         original = connection.execute
 
         def recorded(query: Any, *args: Any, **kwargs: Any) -> Any:

@@ -60,7 +60,7 @@ The owner's order after the activation: a `timeout_seconds` above what the VM li
    The guest and runner (`agent_guest.run_timeout.MAX_SECONDS`, `agent_runner.ci.definition.TIMEOUT_MAX`), the merge gate's copy, the build rule format and the contracts hold the same literal, which tests keep equal to the hub's.
 2. **Refused, never cut.**
    A larger `test.run` is `params_invalid` at the guest and again at the runner, with one sentence that names the limit (`agent_guest.run_timeout.SENTENCE`).
-   A larger check makes `.agent/ci.json` invalid, and its status names the limit.
+   A larger check makes `.agent/ci.json` invalid, and its status names the limit; the addendum of 2026-12-27 changes this for values up to 21600.
    A larger build rule is `build_rule_invalid` at the hub and the central executor, and the operator CLI names the limit before it signs.
 3. **Stored records stay readable.**
    The stored parameters and events of a run keep 86400, the build orders of the device state 21600 and the sealed order of a placed run 86400, so records and requests from before this addendum still read; the bound cuts such a value as before.
@@ -69,3 +69,19 @@ The owner's order after the activation: a `timeout_seconds` above what the VM li
 4. **Older guests and runners.**
    An older guest's contract takes up to 86400 and forwards a larger value, which the runner refuses with the same sentence.
    An older runner takes it and cuts the job to the VM's life, as decided above.
+
+## Addendum of 2026-12-27: a former limit on the base branch is still read
+
+The controller reads `.agent/ci.json` on the base branch of a pull request, and a change of the file counts only after its merge.
+A base branch that still asked for 5400 therefore failed the very release pull request that brings the corrected file, without a way out.
+
+1. **Read, and named.**
+   A `timeout_seconds` of `.agent/ci.json` from 5281 to 21600, the maximum before the addendum of 2026-12-24, is read as 5280, and the controller logs `ci.definition_deprecated` with the check and the value.
+   A value above 21600 was never valid and makes the file invalid as before.
+   The merge gates of the runner and of the hub read the file alike.
+2. **The base branch alone.**
+   The checks, their commands, cores and limits and the digest still come from the base branch; the file of the head is never read, so a pull request cannot loosen its own checks.
+3. **Every later stricter rule.**
+   A rule of `.agent/ci.json` that becomes stricter keeps reading what was valid before it, as this one and the former size names (ADR-1085 D10) do.
+
+A `test.run` and a new build rule are refused as before: each is a request of its own, and nothing that corrects it waits for it.
