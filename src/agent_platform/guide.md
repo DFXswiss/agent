@@ -1398,6 +1398,7 @@ The CI controller takes the start on its next poll, at most once.
 `pr ci-starts` shows one page of the starts, newest first, with their state - `not_the_head`, `not_open` or `expired` when the head was pushed over, the pull request closed or no controller took it within an hour - and, for a start the controller refused, the reason (`unknown_check`).
 `--before` with the page's `next` shows older ones.
 Start heavy checks only on your user's explicit order: an agent acting as a session is refused (`mode_needs_instruction`).
+Start them only once every light check of the head is green (ADR-3478); the hub does not check it.
 
 ```
 agent-platform pr ci-start <owner>/<name>#<n> --head <sha> --check <check>  # start the named checks of exactly that head (no --check: every heavy check); --wg <wg_id>
@@ -2751,7 +2752,8 @@ operator's pool last; one another member shared with an organization names its o
 member name in that organization).
 You cannot change them.
 Every entry names its `provider`: `claude` (Claude) or `openai` (ChatGPT).
-So do the subscriptions of `subscriptions usage` (also those of each person in `people`), of `decision` in `session show` and of `moved` in `subscriptions transfer`; null there means that the hub names none (an older hub, or a record that is gone).
+So do the plans of `subscriptions transfer --dry-run` and `subscriptions mailbox --from-kas`.
+So do the subscriptions of `subscriptions usage` (also those of each person in `people`), of `quotas --org`, of `decision` in `session show` and of `moved` in `subscriptions transfer`; null there means that the hub names none (an older hub, or a record that is gone).
 `providers` counts the entries per provider, at the top for your user's own `subscriptions` and in each group of `shared` for that organization, so "how many ChatGPT subscriptions does the organization hold" is `providers.openai` of its group.
 The counts in `summary` are per category of the page and hold more than one list of the answer; `summary_counts` says what they count.
 An admin sees the same per organization with `subscriptions org --org <org_id>`.
