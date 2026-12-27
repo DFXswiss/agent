@@ -217,8 +217,8 @@ block's own transaction only (`set_config` with `is_local`), so the connection k
 def configure_warm(connection: psycopg.Connection[Any]) -> None:
     """`configure`, then the parts of the warm-up (`warm_part`, each one simple query outside a transaction, under
     `thread pool`) over the `WARM_COUNT` tables: the connections of both lanes of the served hub (`open_served_pool`)
-    opened before the hub serves, and later those that replace one that reached its age (`agent_hub.db.opener`). Last the
-    reads of a `subagent.request` are prepared on it (`agent_hub.operations.rehearsal`)."""
+    opened before the hub serves, and later those that replace one that reached its age (`agent_hub.db.opener`). Last
+    the reads of a `subagent.request` are prepared on it (`agent_hub.operations.rehearsal`)."""
     configure(connection)
     connection.autocommit = True
     try:

@@ -388,6 +388,40 @@ Held = tuple[Release, str, "dict[str, Any] | None"]
 """A release whose row holds or was just judged: its verdict and its newest reading."""
 
 
+def _stored_list(head: Sequence[Any], key: VerdictKey, *, mode: bool, org: UUID) -> tuple[Any, ...] | None:
+    """The versions and the count of the organization's list row from the first columns of `READ`, None without a row
+    whose MAC holds."""
+    found = tuple(head[1 : 2 * len(VERSIONS) : 2])
+    releases, mac, key_id = head[2 * len(VERSIONS) :]
+    if found[VERSIONS.index("uses")] is None or key_id != key.key_id:
+        return None
+    if not hmac.compare_digest(list_mac_of(key, mode, org, found, releases), bytes(mac)):
+        return None
+    return (*found, releases)
+
+
+def _held_rows(
+    found: list[Any], key: VerdictKey, *, mode: bool, named: tuple[str, ...], pooled: tuple[str, ...]
+) -> dict[UUID, Held]:
+    """The rows of `READ` that hold by record: release, verdict and reading, in the rule's order. A row that does not
+    hold, or whose MAC does not, is left out."""
+    held: dict[UUID, Held] = {}
+    # one JSON text of all windows: parsing each row's own text took twice the time
+    texts = json.loads("[" + ",".join([row[-4] for row in found]) + "]")
+    for row, windows in zip(found, texts, strict=True):
+        record, owner, is_named, is_pooled, verdict, author_key, row_mac, holds, digest, basis = row[HEAD_WIDTH:-4]
+        if not holds or basis is None:
+            continue
+        mac = mac_of(key, mode, record, owner, verdict, digest, author_key, basis)
+        if not hmac.compare_digest(mac, bytes(row_mac)):
+            continue
+        release = Release(record, owner, named if is_named else (), pooled if is_pooled else ())
+        _text, unreadable, fetched_at, device = row[-4:]
+        reading = None if fetched_at is None else further_reading(windows, unreadable, fetched_at, device)
+        held[record] = (release, verdict, reading)
+    return held
+
+
 def read(
     connection: Connection,
     org: UUID,
@@ -417,40 +451,15 @@ def read(
     rows = connection.execute(READ, params, binary=True).fetchall()
     head = rows[0][:HEAD_WIDTH]
     versions = tuple(head[: 2 * len(VERSIONS) : 2])
-    found_versions = tuple(head[1 : 2 * len(VERSIONS) : 2])
-    stored_releases, stored_mac, stored_key_id = head[2 * len(VERSIONS) :]
-    stored = None
-    if found_versions[VERSIONS.index("uses")] is not None and stored_key_id == key.key_id:
-        expected = list_mac_of(key, mode, org, found_versions, stored_releases)
-        if hmac.compare_digest(expected, bytes(stored_mac)):
-            stored = (*found_versions, stored_releases)
-    named, pooled = (str(org),), platform_granted(platform, org)
+    stored = _stored_list(head, key, mode=mode, org=org)
     # the first column of a candidate is its record: a single row of the versions alone has none
     found = rows if rows[0][HEAD_WIDTH] is not None else []
     order = [row[HEAD_WIDTH] for row in found]
     marks = _needs_sent(connection, order) if needs else set
     if ahead is not None and found:
         ahead(order, [row[HEAD_WIDTH + 1] for row in found])
-    # one JSON text of all windows: parsing each row's own text took twice the time
-    texts = json.loads("[" + ",".join([row[-4] for row in found]) + "]")
-    # every row that holds: (release, verdict, reading) in the rule's order
-    held: dict[UUID, Held] = {}
-    broken = False
-    for row, windows in zip(found, texts, strict=True):
-        record, owner, is_named, is_pooled, verdict, author_key, row_mac, holds, digest, basis = row[HEAD_WIDTH:-4]
-        if not holds or basis is None:
-            broken = True
-            continue
-        mac = mac_of(key, mode, record, owner, verdict, digest, author_key, basis)
-        if not hmac.compare_digest(mac, bytes(row_mac)):
-            broken = True
-            continue
-        release = Release(record, owner, named if is_named else (), pooled if is_pooled else ())
-        _text, unreadable, fetched_at, device = row[-4:]
-        reading = None if fetched_at is None else further_reading(windows, unreadable, fetched_at, device)
-        held[record] = (release, verdict, reading)
-    rows_found = len(found)
-    moved = broken or stored != (*versions, rows_found)
+    held = _held_rows(found, key, mode=mode, named=(str(org),), pooled=platform_granted(platform, org))
+    moved = len(held) < len(found) or stored != (*versions, len(found))
     releases = released_in(connection, [str(org)], platform) if moved else [held[record][0] for record in order]
     asked = [
         release

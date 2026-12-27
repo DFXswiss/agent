@@ -1105,14 +1105,14 @@ PLACED = (
     " WHERE s.state NOT IN ('stopped', 'failed') AND a.applied AND a.key = ANY(%b) AND a.session_id <> %s) l"
     " ON l.key = k.key GROUP BY k.n HAVING count(l.key) > 0"
 )
-"""The other live sessions placed on some subscriptions, read from the partial index `session_live` and counted by
-the database, one row per subscription that has some with its position (from 1): how many there are, and the newest time since which
-the current order of one that runs on it (its order does not wait) holds (`decided_at`: a session that waited on it
-runs on it from then), among those since the subscription's probation began (None without a probation or without such
-a session; `_on_probation`). An ended session's order stays in `hub.session_access` for good (E-66), so the ended ones
-are never read here: they count only after a reading (`PLACED_SINCE`). The keys go in the binary format as in
-`limits._ACTIVE`; the times stay text, because mostly every one is None, and a binary array of nothing but None names
-no element type."""
+"""The other live sessions placed on some subscriptions, read from the partial index `session_live` and counted by the
+database, one row per subscription that has some with its position (from 1): how many there are, and the newest time
+since which the current order of one that runs on it (its order does not wait) holds (`decided_at`: a session that
+waited on it runs on it from then), among those since the subscription's probation began (None without a probation or
+without such a session; `_on_probation`). An ended session's order stays in `hub.session_access` for good (E-66), so the
+ended ones are never read here: they count only after a reading (`PLACED_SINCE`). The keys go in the binary format as in
+`limits._ACTIVE`; the times stay text, because mostly every one is None, and a binary array of nothing but None names no
+element type."""
 PLACED_SINCE = (
     "SELECT k.n, x.placed FROM unnest(%b::text[], %b::timestamptz[]) WITH ORDINALITY AS k(key, since, n)"
     " CROSS JOIN LATERAL (SELECT count(*) AS placed FROM hub.session_access a"
@@ -1120,11 +1120,11 @@ PLACED_SINCE = (
     " AND a.session_id <> %s AND (SELECT true FROM hub.session s WHERE s.id = a.session_id)) x WHERE x.placed > 0"
 )
 """How many other sessions, live or ended, were placed on a subscription after a time (its reading), for each pair of
-key and time that has some with its position (from 1). Each count reads only the orders placed after that time, by the partial index
-`session_access_placed` (hub migration 20261224094832_session_access_placed): the orders of the sessions placed before
-it - the whole history of the subscription - are never read (ADR-1191 section 4). An order counts only with its
-session row, looked up by the primary key for each order counted (a correlated subquery, never pulled up into a join):
-as a semi-join the planner hashed every session ever kept once per pair (18,895 sessions, twelve pairs: 17.7 ms,
+key and time that has some with its position (from 1). Each count reads only the orders placed after that time, by the
+partial index `session_access_placed` (hub migration 20261224094832_session_access_placed): the orders of the sessions
+placed before it - the whole history of the subscription - are never read (ADR-1191 section 4). An order counts only
+with its session row, looked up by the primary key for each order counted (a correlated subquery, never pulled up into a
+join): as a semi-join the planner hashed every session ever kept once per pair (18,895 sessions, twelve pairs: 17.7 ms,
 growing with the history)."""
 NO_JIT = "SET LOCAL jit = off"
 """No JIT compilation for the rest of the decision's transaction (`counted`): the planner estimates a count after a
@@ -1715,9 +1715,7 @@ def released_owners(connection: Connection, device: UUID, owners: Iterable[UUID 
     return released_owners_sent(connection, device, owners)()
 
 
-def released_owners_sent(
-    connection: Connection, device: UUID, owners: Iterable[UUID | str]
-) -> Callable[[], set[UUID]]:
+def released_owners_sent(connection: Connection, device: UUID, owners: Iterable[UUID | str]) -> Callable[[], set[UUID]]:
     """`released_owners` in two steps (as `limits.rate_limited_sent`): sent now, read by the call of the result."""
     return eligible_owners_sent(connection, device, owners)
 

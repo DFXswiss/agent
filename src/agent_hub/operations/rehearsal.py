@@ -16,8 +16,8 @@ and their plans. The registration asks for these plans (`KEEP_PLANS`): one plan 
   one line names the error by its class and SQLSTATE alone, because a message can hold a value.
 - A transaction that rolls back undoes it for its connection (`psycopg` then drops every prepared statement); the
   requests plan for themselves there until psycopg prepares the statements again.
-- Only the reads whose planning is a measurable part of the request are here; `test_registration_rehearsal.py` fails when
-  a request sends one of them with another text or other types, which would plan it anew.
+- Only the reads whose planning is a measurable part of the request are here; `test_registration_rehearsal.py` fails
+  when a request sends one of them with another text or other types, which would plan it anew.
 """
 
 from __future__ import annotations
@@ -44,9 +44,9 @@ KEEP_PLANS: LiteralString = (
     " pg_catalog.set_config('jit', 'off', true)"
 )
 """The settings of the registration's transaction, one statement that goes out in its pipeline; both end with the
-transaction. As in `agent_hub.device.routes.STATE_SNAPSHOT`: by itself PostgreSQL plans the first five uses of a prepared
-statement for their values, and a few that stay dearer in its estimate at every use; and compiling a plan takes longer
-than these reads do."""
+transaction. As in `agent_hub.device.routes.STATE_SNAPSHOT`: by itself PostgreSQL plans the first five uses of a
+prepared statement for their values, and a few that stay dearer in its estimate at every use; and compiling a plan takes
+longer than these reads do."""
 BEGIN: LiteralString = (
     "SET TRANSACTION READ ONLY; SET LOCAL jit = off; SET LOCAL plan_cache_mode = force_generic_plan;"
     " SET LOCAL lock_timeout = '10ms'; SET LOCAL statement_timeout = '90ms'"

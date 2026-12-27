@@ -4,14 +4,18 @@ call inventory, ADR-1191)."""
 from __future__ import annotations
 
 import logging
+from datetime import UTC, datetime
 from typing import Any
+from uuid import uuid4
 
 import psycopg
 import pytest
 
 from agent_core.record.connection import parse_connection_string
 from agent_hub.db import pool as pool_module
-from agent_hub.operations import rehearsal
+from agent_hub.db.kept import every_list
+from agent_hub.models import access
+from agent_hub.operations import placement
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.operations.support import Ops
 
@@ -57,7 +61,8 @@ def test_the_served_hub_has_them_on_every_connection_of_both_lanes(migrated_db: 
 
 def test_a_request_takes_the_prepared_plans(ops: Ops) -> None:
     """No statement of a `subagent.request` is one of the prepared texts with other parameter types: PostgreSQL would
-    plan it anew in the request."""
+    plan it anew in the request. And the request runs every one of them, but for reads of the decision among an
+    organization's subscriptions (`access.rehearse`): there are none here."""
     _task, parent = ops.session()
     pool = ops.hub.pool
     lent = [pool.getconn() for _ in range(int(pool.get_stats().get("pool_size", 1)))]
@@ -66,6 +71,10 @@ def test_a_request_takes_the_prepared_plans(ops: Ops) -> None:
         pool.putconn(connection)
     pool.wait()
     warmed = [pool.getconn() for _ in lent]
+    with pool_module.prepared_at_first_use(warmed[0]), every_list():
+        access.rehearse(warmed[0], uuid4(), datetime.now(UTC))
+    decision = {str(text) for text, _one, _own in warmed[0].execute(PREPARED, prepare=False)}
+    warmed[0].rollback()  # drops them again
     for connection in warmed:
         pool_module.configure_warm(connection)
     prepared = {text for text, _uses in planned(warmed[0]).items()}
@@ -73,15 +82,17 @@ def test_a_request_takes_the_prepared_plans(ops: Ops) -> None:
         pool.putconn(connection)
     response = ops.register(ops.request(parent, "subagent.request"))
     assert response.status_code == 200, response.text
-    used = 0
+    used: set[str] = set()
     for connection in [pool.getconn() for _ in lent]:
         others = {query.decode() for query, _types in connection._prepared._counts}
         assert sorted(prepared & others) == []
-        uses = planned(connection)
-        assert {uses[text][1] for text in prepared} == {0}
-        used = max(used, sum(uses[text][0] > 1 for text in prepared))
+        # a transaction that rolled back, for example one of the hub's own jobs, has dropped them for its connection
+        uses = {text: found for text, found in planned(connection).items() if text in prepared}
+        assert {own for _one, own in uses.values()} <= {0}
+        used |= {text for text, (one, _own) in uses.items() if one > 1}
         pool.putconn(connection)
-    assert used >= READS - 5
+    assert used
+    assert [text[:200] for text in sorted(prepared - used - decision)] == []
 
 
 def test_a_failure_leaves_the_connection_usable(
@@ -90,7 +101,7 @@ def test_a_failure_leaves_the_connection_usable(
     def failing(connection: psycopg.Connection[Any], *_args: Any) -> None:
         connection.execute("SELECT 1 / 0")
 
-    monkeypatch.setattr(rehearsal.placement, "rehearse", failing)
+    monkeypatch.setattr(placement, "rehearse", failing)
     with caplog.at_level(logging.WARNING, logger="agent_hub.db"), psycopg.connect(migrated_db.writer_url) as connection:
         pool_module.configure_warm(connection)
         assert connection.info.transaction_status == psycopg.pq.TransactionStatus.IDLE
