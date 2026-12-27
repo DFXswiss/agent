@@ -582,7 +582,7 @@
     "release.overview.cut": "state",
     "release.overview.failed": "error",
     "release.overview.missing": "error",
-    "release.reviews.gate": "state",
+    "release.reviews.gate": "action",
     "release.reviews.no_base": "state",
     "release.reviews.reason.no_grant": "error",
     "release.reviews.reason.not_open": "error",
