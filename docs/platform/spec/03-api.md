@@ -1788,7 +1788,9 @@ When the rule serves no organization on any candidate, the session is judged as 
 program not at all).
 Only while the switch is off are the statements the ones before (`load.ORG_OF`); while it is on, a session with an
 owner and two or more candidates whose walk reaches a subscription reads its workgroup's organization with whether it
-is private (`load.PRIVATE_ORG_OF`) instead (V6).
+is private (`load.PRIVATE_ORG_OF`) instead - for a new task's and a follow-up's main session in the scheduler's worker
+right after the answer, never in their request (#2763, ADR-2431 decision 9 as amended; §4.6.1, §4.6.3), and in the
+request of a follow-up only within `MOVE_COOLDOWN` of the end of a session a move released (V6).
 A new main session and the rescheduling of a waiting one (`load.decide`, `scheduler.reschedule`) ask only the device
 the choice without this point falls on (`load.choose_reaching`): only when it opens none are all candidates judged and
 the choice made again, so a device that opens none can stand among the eligible devices of a decision that chose
