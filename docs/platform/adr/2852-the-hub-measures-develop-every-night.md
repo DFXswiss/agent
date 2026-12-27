@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-12-26), on the owner's order of that day.
 It amends points 1 and 2 of [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): the measuring run is the one start of heavy tests without a person's order for each time; no push, pull request, label or workflow starts one.
-Built in steps: the state of a run, its start and stop by hand, the placement of its VMs, the program they run, its pull request, the nightly start, the first entries of repositories and the page are there; front-api and backend are entered once their scripts are on develop.
+Built in steps: the state of a run, its start and stop by hand, the placement of its VMs, the program they run, its pull request, the nightly start, the entries of repositories and the page are there.
 Amended by [ADR-3245](3245-two-branches-never-conflict-in-a-result-list.md) (2026-12-27): the VM that enters the results writes the rows it entered into the file, and a row only an entry has gets its line then.
 
 - [KONZEPT](../KONZEPT.md): [E-66](../KONZEPT.md#e-66), [E-67](../KONZEPT.md#e-67), [E-76](../KONZEPT.md#e-76), [E-87](../KONZEPT.md#e-87), [E-88](../KONZEPT.md#e-88)
@@ -47,6 +47,9 @@ Amended by [ADR-3245](3245-two-branches-never-conflict-in-a-result-list.md) (202
    They are the next values of exactly the two lists the owner's exception to [E-67](../KONZEPT.md#e-67) covers ([ADR-2784](2784-the-hub-reads-the-lists-of-test-runs-and-response-times.md) point 6).
    The VM that enters the results reports each line it changed, as it was and as it is, and the hub carries those lines into the lists of the newest head of develop.
    A line that is not the assigned row with the result its VM reported stays out, and the row is named as not finished.
+   So does a line that sets or extends an ignore, or whose good result did not end one.
+   The ignore a row had is the one of develop's list with its entries, because an entry may set one or take it back beside the line of the file ([ADR-3245](3245-two-branches-never-conflict-in-a-result-list.md)).
+   An ignore somebody sets or extends while the run measures takes no result away: the line comes with the ignore it had and lengthens none.
    A line somebody renewed on develop meanwhile stays, so the commit never takes a newer result back.
    The hub reads the two files from GitHub for that moment and keeps neither.
 9. Only the hub of production opens a real pull request, the first one from a run an administrator starts by hand (owner's decision).
@@ -68,6 +71,7 @@ Amended by [ADR-3245](3245-two-branches-never-conflict-in-a-result-list.md) (202
     The operation can write only the two list files, only to the branch of point 7 and only a pull request from there into develop.
     Every ID it sends is one GitHub gave the same client: the head of develop, the tree and the verified commit it made, and the open pull request of that branch (`agent_hub.dfx_app.results.Seen`).
     The commit names no author, so GitHub makes it the App's and signs it; one GitHub did not verify never reaches the branch.
+    The hub keeps the ID of its commit before the branch moves there, so a repeated pass takes up only a commit the hub wrote and never one that looks like it.
     A pass that fails is repeated; six hours after its last VM the run fails with the reason, and at once when no further pass could change it.
 16. A person merges the pull request.
     The hub orders no review and no fix for it, never takes it out of draft and never asks for its merge, because those need a model or a person's decision (`agent_hub.prflow.measured`).

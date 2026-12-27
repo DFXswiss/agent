@@ -118,26 +118,28 @@ function Starts({
     };
   }, [app, on, wg, repo, number]);
 
+  const starts = read.kind === 'ready' ? read.starts : NONE;
+  // the list calls it only while older starts follow (`hasMore`) and no page is being read (`loading`)
   const loadMore = useCallback(() => {
-    if (read.kind !== 'ready' || !read.cut || read.more) return;
-    const last = read.starts[read.starts.length - 1];
+    const last = starts[starts.length - 1];
     if (last === undefined) return;
-    setRead({ ...read, more: true, failed: false });
+    const held = { kind: 'ready', starts, cut: true } as const;
+    setRead({ ...held, more: true, failed: false });
     void listStarts(app.tasks, wg, repo, number, last.id).then(
       (page) => {
         // a start read again (the hub's page moved by a new start) is shown once
-        const seen = new Set(read.starts.map(startKey));
+        const seen = new Set(starts.map(startKey));
         setRead({
           kind: 'ready',
-          starts: [...read.starts, ...page.starts.filter((item) => !seen.has(item.id))],
+          starts: [...starts, ...page.starts.filter((item) => !seen.has(item.id))],
           cut: page.cut,
           more: false,
           failed: false,
         });
       },
-      () => setRead({ ...read, more: false, failed: true }),
+      () => setRead({ ...held, more: false, failed: true }),
     );
-  }, [app, read, wg, repo, number]);
+  }, [app, starts, wg, repo, number]);
 
   const sorts = useMemo<readonly SortDef<CiStart>[]>(
     () => [
@@ -158,7 +160,7 @@ function Starts({
       title={t('ci.starts.all.title', { name })}
       back={{ to: back, label: t('ci.starts.all.back', { name }) }}
       listId="ci.starts"
-      items={read.kind === 'ready' ? read.starts : NONE}
+      items={starts}
       getKey={startKey}
       Row={StartItem}
       text={text}

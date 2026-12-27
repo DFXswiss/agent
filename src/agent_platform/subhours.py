@@ -10,8 +10,10 @@ lists, as `subscriptions usage` shows them (ADR-896): every use of the own subsc
 subscriptions by the sessions of the user's organizations, and the user's own use of other owners' subscriptions - and
 lists every hour, also one without use, and `lines`: the same tokens per line of the chart (`category` `workspace` or
 `view`, the lines of `subscriptions summary`, and `other`, the user's own use of subscriptions the page does not list;
-`provider`), one value per hour. The answer is the hub's with the range, `total` (the sum of the hours) and per line its
-`total`; an older hub sends no lines (none are given). A malformed answer of the hub is `response_invalid`.
+`provider`, the provider family of the line's subscriptions, SUB-HOURS-PROVIDER: a category has one line per provider),
+one value per hour, in the hub's order. The answer is the hub's with the range, `total` (the sum of the hours) and per
+line its `total`; an older hub sends no lines (none are given) or names `claude` on each, which is given as sent. A
+malformed answer of the hub is `response_invalid`.
 
 `subscriptions workspace-hours --org <org> [--range] [--minute]` (WS-HOURS, ADR-896 section 8; twin of
 `web/src/core/subscriptions/workspace-hours.ts` and the chart of a workspace on "My subscriptions") reads `GET

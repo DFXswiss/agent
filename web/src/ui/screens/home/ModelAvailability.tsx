@@ -57,7 +57,8 @@ export function ModelAvailability({
   const { t, locale } = useTexts();
   const titleId = useId();
   const { page, now, rangeId, onRange, use } = state;
-  const at = page === null ? null : (state.read.summary?.at ?? null);
+  // the page holds the figures of the summary, so both are there or neither (`useSubscriptionsRead`)
+  const at = page === null ? null : state.read.summary!.at;
   const timeZone = localTimeZone();
   const workspace = page === null ? null : workspaceOf(page.variant);
   const headline = workspace?.headline ?? null;

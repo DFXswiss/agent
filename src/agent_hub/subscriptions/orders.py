@@ -1,14 +1,16 @@
-"""The orders of the summary: accept and return (ADR-1191 section 4, ADR-2721 point 10, SUB-SUMMARY-ORDER).
+"""The orders of the summary and of who used how much: accept and return (ADR-1191 section 4, ADR-2721 point 10,
+SUB-SUMMARY-ORDER, SUB-USAGE-ORDER).
 
 `GET /v1/me/subscriptions/summary` reads, computes and encodes nothing itself. A request without a kept order leaves one
 here (`place`) and answers at once with its ID and its state; one thread of this process makes the answer after it
-(`WORKERS`), and the client fetches it with a request that names the order (`find`).
+(`WORKERS`), and the client fetches it with a request that names the order (`find`). `GET /v1/me/subscriptions/usage`
+does the same for a chosen span and for every request with `order`.
 
 - **No figure is older than its request.** An order never takes the answer of one that was already being made when the
   request came: the work reads the database after the request placed its order. Requests of one user for the same
   figures share an order that has not begun, so the same work never runs twice for requests that wait together.
-- **An order belongs to its user** and to the hub that took it: named by anybody else it is as unknown as one that does
-  not exist, and the request then leaves an order of its own.
+- **An order belongs to its user**, to the hub that took it and to what it was left for (`Scope`): named by anybody else
+  or on another route it is as unknown as one that does not exist, and the request then leaves an order of its own.
 - **The order of arrival.** Every order is worked off in it; none is refused and none has a time limit. A user with more
   than `WAITING` orders not begun yet - more than any client leaves - loses the oldest of them, and a request that still
   asks for that one leaves a new order.
@@ -18,6 +20,10 @@ here (`place`) and answers at once with its ID and its state; one thread of this
 - **The answers** lie only in the memory of the process (exactly one hub process serves a database): `KEPT_SECONDS`
   after they were made and at most `KEPT` of them. What is no longer kept, also after a restart of the hub, is an
   unknown order: the client's next request leaves a new one.
+- **A client that names no order** (one from before SUB-USAGE-ORDER) is told to repeat its request unchanged
+  (`repeated`): the order is found by what it asks for, and its answer is given once. The repetition belongs to the
+  request that left the order, so it also takes an answer whose work began before it. Such an order is never shared
+  with a client that names its orders.
 - A failure of the work is the answer of the request that fetches it.
 - A hub that stops waits for the order being made, before its pool closes, and drops the others (`stop`)."""
 
@@ -38,7 +44,7 @@ from agent_hub.errors import HubError
 from agent_hub.http import timing
 
 OWNER = "me.subscriptions.summary"
-"""The owner of the statements of an order (`task me.subscriptions.summary`, `agent_hub.http.timing`)."""
+"""The owner of the statements of a summary's order (`Scope.owner`)."""
 WORKERS = 1
 """One: the interpreter runs one thread at a time, so more of them make the same answers no sooner and take more of it
 from the requests beside them."""
@@ -50,13 +56,28 @@ monotonic = time.monotonic
 """The clock of the expiry (a test sets its own)."""
 
 
+@dataclass(frozen=True)
+class Scope:
+    """What an order is for: the read it answers, which also owns its statements (`task <owner>`,
+    `agent_hub.http.timing`)."""
+
+    owner: str
+
+
+SUMMARY = Scope(OWNER)
+USAGE = Scope("me.subscriptions.usage")
+UNNAMED = "unnamed"
+"""Marks what a request without an order asks for (`repeated`)."""
+
+
 @dataclass(eq=False)
 class Order:
-    """One answer asked for: whose, by which hub (`context`), for which figures (`asked`)."""
+    """One answer asked for: whose, by which hub (`context`), of which read (`scope`), for which figures (`asked`)."""
 
     id: str
     context: Any
     user: UUID
+    scope: Scope
     asked: Hashable
     work: Callable[[], bytes] | None
     """What makes the answer; None once the thread took it."""
@@ -131,19 +152,19 @@ def _make(order: Order, work: Callable[[], bytes] | None) -> None:
         order.answer.set_exception(failure)
 
 
-def place(context: Any, user: UUID, asked: Hashable, work: Callable[[], bytes]) -> Order:
-    """The order of `user` for the figures `asked`: one that waits already, else a new one, whose `work` makes the
-    answer after this request. It never waits for an order."""
+def place(context: Any, user: UUID, asked: Hashable, work: Callable[[], bytes], *, scope: Scope = SUMMARY) -> Order:
+    """The order of `user` for the figures `asked` of `scope`: one that waits already, else a new one, whose `work`
+    makes the answer after this request. It never waits for an order."""
     with _LOCK:
         _tidy()
         waiting = [order for order in _WAITING if order.context is context and order.user == user]
         for order in waiting:
-            if order.asked == asked:
+            if (order.scope, order.asked) == (scope, asked):
                 return order
         for order in waiting[: max(0, len(waiting) - WAITING + 1)]:
             _drop(order)
-        # the thread carries no context: its statements count under `OWNER` and not under this request
-        order = Order(secrets.token_urlsafe(16), context, user, asked, timing.owned("task", OWNER, work))
+        # the thread carries no context: its statements count under the read's own name and not under this request
+        order = Order(secrets.token_urlsafe(16), context, user, scope, asked, timing.owned("task", scope.owner, work))
         _ORDERS[order.id] = order
         _WAITING.append(order)
         if not _busy[0]:
@@ -152,8 +173,9 @@ def place(context: Any, user: UUID, asked: Hashable, work: Callable[[], bytes]) 
     return order
 
 
-def find(context: Any, user: UUID, name: str | None) -> Order | None:
-    """The kept order `name` of `user`, None for an unknown one; `400 request_invalid` for a malformed name."""
+def find(context: Any, user: UUID, name: str | None, *, scope: Scope = SUMMARY) -> Order | None:
+    """The kept order `name` of `user` for `scope`, None for an unknown one; `400 request_invalid` for a malformed
+    name."""
     if name is None:
         return None
     if ORDER_RE.fullmatch(name) is None:
@@ -161,7 +183,28 @@ def find(context: Any, user: UUID, name: str | None) -> Order | None:
     with _LOCK:
         _tidy()
         order = _ORDERS.get(name)
-    return order if order is not None and order.context is context and order.user == user else None
+    if order is None or order.context is not context or (order.user, order.scope) != (user, scope):
+        return None
+    return order
+
+
+def repeated(
+    context: Any, user: UUID, asked: Hashable, leave: Callable[[], Callable[[], bytes]], *, scope: Scope
+) -> Future[bytes] | None:
+    """For a client that repeats its request instead of naming an order: the made answer of the order its request
+    before left, which is then no longer kept; None while that order is not made, or once a new one is left
+    (`place`). `leave` checks the request and gives the work of that new order. It is not called for a repetition,
+    which was checked when its order was left: a span that ends now would grow with every repetition."""
+    asked = (UNNAMED, asked)
+    with _LOCK:
+        _tidy()
+        for order in _ORDERS.values():
+            if order.context is context and (order.user, order.scope, order.asked) == (user, scope, asked):
+                if not order.answer.done():
+                    return None
+                return _ORDERS.pop(order.id).answer
+    place(context, user, asked, leave(), scope=scope)
+    return None
 
 
 def stop(context: Any) -> None:

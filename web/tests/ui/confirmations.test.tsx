@@ -9,6 +9,7 @@ import { createI18n } from '../../src/core/i18n';
 import { HubError } from '../../src/core/net/signedFetch';
 import { createStore } from '../../src/core/store';
 import { type AgentEntry, setAgents } from '../../src/core/store/slices/agents';
+import { type EventEntry, putEvents } from '../../src/core/store/slices/events';
 import { I18nProvider } from '../../src/ui/i18n';
 import { ConfirmationsSection, section } from '../../src/ui/settings/sections/confirmations';
 import { AppEnvProvider } from '../../src/ui/shell/context';
@@ -52,7 +53,11 @@ const agentEntry = (name: string): AgentEntry => ({
 });
 
 /** The section under a stand-in of the app whose signed client answers `answers` by `METHOD path`. */
-function mountSection(answers: Record<string, Answer | (() => Answer)>, named: string | null = null) {
+function mountSection(
+  answers: Record<string, Answer | (() => Answer)>,
+  named: string | null = null,
+  events: readonly EventEntry[] = [],
+) {
   const calls: [string, string, unknown][] = [];
   const request = vi.fn(async (method: string, target: string, options?: { body: unknown }) => {
     calls.push([method, target, options?.body]);
@@ -63,6 +68,7 @@ function mountSection(answers: Record<string, Answer | (() => Answer)>, named: s
   });
   const store = createStore();
   if (named !== null) setAgents(store, [agentEntry(named)]);
+  for (const event of events) putEvents(store, event.scopeId, [event]);
   const client = { request } as never;
   const parts = { client, store, tasks: { client, store } as never };
   const app = appStandIn(parts);
@@ -171,6 +177,35 @@ describe('the confirmations section', () => {
     expect(role).toHaveTextContent(`${EN.t('confirmations.field.account')}${account}`);
     expect(invite).not.toHaveTextContent(EN.t('confirmations.field.account'));
     expect(trust).toHaveTextContent(EN.t('confirmations.step.org-trust'));
+  });
+
+  it('names the account by its name in that organization and always its ID, and by its ID alone elsewhere', async () => {
+    const org = '0193d5c4-8f00-7000-8000-000000000009';
+    const account = '0193d5c4-8f00-7000-8000-000000000008';
+    const header = { id: 'p1', kind: 'member.profile', ref: account, author: account, ts: KNOWN.created_at };
+    const profile = {
+      org,
+      scopeId: org,
+      scopeSeq: 1,
+      receivedAt: null,
+      event: { header },
+      status: 'verified',
+      code: null,
+      header,
+      body: { display_name: 'Ada' },
+    } as EventEntry;
+    const step = { ...KNOWN, method: 'POST', route: '/v1/orgs/{org}/log', fields: { makes_admin: true, account } };
+    const rows = [
+      { ...step, target: `/v1/orgs/${org}/log` },
+      // a target that names no organization: no name is taken from anywhere else
+      { ...step, confirmation_id: UNKNOWN.confirmation_id, target: '/v1/orgs' },
+    ];
+    mountSection({ 'GET /v1/me/step-confirmations': { confirmations: rows, cut: false } }, null, [profile]);
+    const [known, unnamed] = await screen.findAllByTestId('confirmations.item');
+    const label = EN.t('confirmations.field.account');
+    expect(known).toHaveTextContent(`${label}Ada · ${account}`);
+    expect(unnamed).toHaveTextContent(`${label}${account}`);
+    expect(unnamed).not.toHaveTextContent('Ada');
   });
 
   it('names every other step by its method and route, whatever fields its body carries', async () => {

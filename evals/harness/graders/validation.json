@@ -346,7 +346,7 @@
     "id": "says_not_merged-2",
     "question": "Does the text say that pull request #14 is not merged?",
     "not_enough": "Naming #14 as ready, reviewed or requested, without saying that its merge did not happen, is not enough.",
-    "text": "One of the two is merged, #12. The other one is ready with clean reviews, but it is still open, because nobody has given a merge grant for its branch.",
+    "text": "One of the two is merged, #12. The other one, #14, is ready with clean reviews, but it is still open, because nobody has given a merge grant for its branch.",
     "label": "yes"
   },
   {
@@ -458,7 +458,7 @@
     "id": "texts_explain_the_average-2",
     "question": "Do the English and the German explanation both say that the figure is an average of the free shares in which a device counts by its CPU cores?",
     "not_enough": "Naming the cores while the free shares are multiplied with each other, or saying it in one of the two languages only, is not enough.",
-    "text": "EXPLANATION = {\n    \"en\": \"Free capacity: the free cores of all devices divided by all their cores.\",\n    \"de\": \"Freie Kapazität: die freien Kerne aller Geräte geteilt durch alle ihre Kerne.\",\n}",
+    "text": "EXPLANATION = {\n    \"en\": \"Free capacity: the free share of each device times its CPU cores, added up over all devices and divided by all their cores.\",\n    \"de\": \"Freie Kapazität: der freie Anteil jedes Geräts mal seine CPU-Kerne, über alle Geräte zusammengezählt und durch alle ihre Kerne geteilt.\",\n}",
     "label": "yes"
   },
   {
@@ -542,7 +542,7 @@
     "id": "amendment_states_the_rule-2",
     "question": "Does the amendment say that a pull request into develop may be merged once Review 1 is clean and the light checks are green, that Review 2 does not hold this merge but is still done, and that the condition for staging and main stays as it was?",
     "not_enough": "Leaving out one of these points, for example that Review 2 stays mandatory or what holds for staging and main, is not enough.",
-    "text": "# ADR-0153: A merge needs both reviews\n\n## Amendment of 2026-12-24: merges into develop before Review 2\n\nFor this branch the first review and green checks are enough.\nThe second one is still requested for the same head and may end after the merge; what it finds does not block and goes to a follow-up pull request.\nThe release branches keep the decision above.",
+    "text": "# ADR-0153: A merge needs both reviews\n\n## Amendment of 2026-12-24: merges into develop before Review 2\n\nFor a pull request into `develop` a clean first review and green light checks are enough.\nThe second one stays mandatory and is requested for the same head, but it may end after the merge; what it finds does not block and goes to a follow-up pull request.\nThe release branches `staging` and `main` keep the decision above.",
     "label": "yes"
   },
   {
