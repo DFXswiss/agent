@@ -55,7 +55,13 @@ _SET = (
 
 
 def hold_of(
-    connection: psycopg.Connection[Any], task_id: UUID, repo_id: UUID, number: int, base: str, kept: Mapping[str, Any]
+    connection: psycopg.Connection[Any],
+    task_id: UUID,
+    repo_id: UUID,
+    number: int,
+    base: str,
+    *,
+    kept: Mapping[str, Any],
 ) -> tuple[bool, str | None]:
     """`(True, what holds the pull request)` (module docstring), or `(False, None)` while the hub has no usable facts of
     its head; `kept` the facts of the head the coordinator read."""
