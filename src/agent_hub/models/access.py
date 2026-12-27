@@ -702,6 +702,8 @@ class Asked:
     session: UUID
     device: UUID
     records: list[UUID]
+    owners: list[UUID]
+    """The owners the rows of `records` name, in the same order."""
     keys: list[str]
     """The access keys of `records`, in the same order."""
     active: Callable[[], dict[str, list[limits.Limit]]]
@@ -908,7 +910,9 @@ def _org_reads(connection: Connection, scope: Scope) -> OrgReads:
             key,
             ahead=lambda records, owners: asked.append(_ask(connection, scope, records, owners)),
         )
-    sent = next((found for found in asked if found.records == [release.id for release in prepared.releases]), None)
+    # only for exactly these records of exactly these owners: a row can still name the owner before a transfer
+    wanted = ([release.id for release in prepared.releases], [release.owner for release in prepared.releases])
+    sent = next((found for found in asked if (found.records, found.owners) == wanted), None)
     keys = [str(release.id) for release in prepared.releases] if sent is None else sent.keys
     active = limits.active(connection, keys, scope.now) if sent is None else sent.active()
     return OrgReads(prepared.releases, keys, prepared.verdicts, active, prepared.stale, prepared.readings, sent)
@@ -933,6 +937,7 @@ def _ask(connection: Connection, scope: Scope, records: list[UUID], owners: list
         scope.session,
         scope.device,
         records,
+        owners,
         keys,
         _remembered(limits.active_sent(connection, keys, scope.now)),
         _remembered(released_owners_sent(connection, scope.device, owners)),
@@ -1160,6 +1165,8 @@ def _placements_sent(
 ) -> Callable[[], dict[str, Live]]:
     """`placements` in two steps (as `limits.rate_limited_sent`): sent now, read by the call of the result."""
     unique = list(dict.fromkeys(keys))
+    if not unique:
+        return dict
     answer = connection.execute(PLACED, (unique, [probation.get(key) for key in unique], unique, session))
 
     def read() -> dict[str, Live]:

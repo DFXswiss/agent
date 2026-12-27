@@ -56,8 +56,8 @@ BEGIN: LiteralString = (
 
 
 def prepare(connection: psycopg.Connection[Any]) -> None:
-    """Prepare the reads on an idle connection and leave it idle (module docstring). An error of the database is only
-    written, unless the connection broke: then it is raised, and the pool opens another one."""
+    """Prepare the reads on an idle connection and leave it idle (module docstring). An error is only written,
+    unless the connection broke: then it is raised, and the pool opens another one."""
     unknown, now = uuid4(), datetime.now(UTC)
     try:
         with prepared_at_first_use(connection), every_list(), connection.transaction():
@@ -69,7 +69,8 @@ def prepare(connection: psycopg.Connection[Any]) -> None:
             rows.session_frames(connection, [unknown])
             rows.tasks_json(connection, [unknown])
             attention.rehearse(connection, unknown, now)
-    except psycopg.Error as error:
+    except Exception as error:
         if connection.closed:
             raise
-        LOG.warning("rehearsal of a registration's reads failed: %s:%s", type(error).__name__, error.sqlstate or "-")
+        state = getattr(error, "sqlstate", None) or "-"
+        LOG.warning("rehearsal of a registration's reads failed: %s:%s", type(error).__name__, state)
