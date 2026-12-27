@@ -10,7 +10,7 @@
 // 2026-12-27: the same card is every subscription of an organization (`item.owned`, `core/subscriptions/orgmanage.ts`)
 // as its active admin manages it: no use (an organization's subscription serves its own sessions) and "Move back to
 // me"; an own one offers "Move to an organization" to an admin of one (`MoveSubscription.tsx`). Every card names its
-// provider beside the state; a mailbox is the first provider's only, whose login reads one.
+// provider beside the state; a mailbox is the first provider's only until #3379 builds the second one's automatic login.
 import { type FormEvent, useState } from 'react';
 import { removeSubscription, type Subscription, type SubscriptionStatus } from '../../core/credentials/subscriptions';
 import { isLabel } from '../../core/requests/bodies';
@@ -260,7 +260,7 @@ export function SubscriptionCard({
                       // the use of a further one alone is a choice: a primary one serves the own sessions, an
                       // organization's its own
                       ...(item.use === null ? [] : [action('use', t('subscription-login.use.open'))]),
-                      // the second provider's login reads no mailbox
+                      // the second provider's automatic login from a mailbox comes with #3379
                       ...(item.provider === 'openai' ? [] : [action('mailbox', t('subscription-login.mailbox'))]),
                       ...(owned !== undefined
                         ? [action('move', t('subscription-login.move.back'))]

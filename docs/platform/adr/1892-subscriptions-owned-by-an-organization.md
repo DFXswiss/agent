@@ -161,7 +161,7 @@ This replaces the election above and the sentence of section 2 that the organiza
 
 After the device choice (section 3) an admitted admin still could not take a waiting subscription to measured; the path is fixed end to end, for every active admin alike, with or without own consent or workgroup access.
 
-- The web lists it: `/subscriptions/orgs` ([ADR-796](796-calm-pages.md) section 13) shows an active admin exactly the subscriptions `owner_requests` of `GET /v1/orgs/{org}/subscriptions` names (the rule of the tile "Needs a decision", `summary.org_owner_keys`).
+- The web lists it: `/subscriptions/orgs` ([ADR-796](796-calm-pages.md) section 13) shows an active admin exactly the subscriptions `owner_requests` of `GET /v1/orgs/{org}/subscriptions` names (the rule of the tile "Needs a decision", `summary.org_asking`).
   Each has its name and address opened with the organization's key (`web/src/core/subscriptions/orgs.ts`).
 - The web logs it in: "Log in now" sends `claude.login` naming the organization (`owner`, `org_id`) to a device the hub names for the organization's key and its verified log confirms, and every follow-up - the code, the click into the check for humans, the relay - names it as well (`web/src/core/requests/client.ts`).
 - The device takes the admin's click: a login of an organization's subscription acts for the organization, so its requester is never its owner; the device now takes the click, the consents and the screen of an active admin's own identity (`Incoming.person`, runner version 9), never those of an agent;

@@ -4935,8 +4935,9 @@ A record that does not verify says "Nicht prüfbar" with its code and the error 
 offers only "Remove"; one whose author the logs do not name while a log of the user's organizations, or the platform
 log one of them needs, is missing is "Noch nicht geprüft" and offers nothing until it is checked (ADR-091 §1, ADR-082
 §9.14).
-A subscription of the second provider logs in with its link and code, needs no mailbox, and serves the own sessions, so it offers neither "Mailbox" nor "Use".
-"Add a subscription" adds one of the first provider; the own one of the second provider is first logged in on "Model access".
+A subscription of the second provider logs in with its link and code and serves the own sessions; it offers neither "Mailbox" nor "Use" yet.
+Its automatic login with a mailbox of its own comes with #3379, its sharing with #3378.
+"Add a subscription" adds one of the first provider; the own one of the second provider is first logged in on "Model access", until #3378 and #3379 add it here too.
 "Add a subscription" and "Add several" are on this page only; "Add subscription" of the page "My
 subscriptions" (KOR-68) leads here (ADR-642), and its "Log in now" of a further subscription that is not logged in or
 not readable opens the same login dialog.

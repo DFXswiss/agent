@@ -714,8 +714,8 @@ The owner decision of 2026-12-24 in point 1 of "Design"; it had to be built befo
      They are handed over once the last byte of the answer is sent (`checks.answered`); a thread started before would run beside the rest of the same request.
      The next read finds them kept.
      A check that failed is logged (`subscriptions.check_signatures`), its record stays named, and the read that names it hands it over again.
-   - Only the list asks without a check.
-     The tile "Needs a decision", the figures of "My subscriptions", the choice of a session's subscription and the health count make a missing check themselves, as before, and never meet `unchecked`; a renewal, a transfer and a rotation check the signature of every record they write.
+   - Only the list asks without a check; amended by #3381 for the tile "Needs a decision" and the use per hour ("Built: one list and one shape" point 8).
+     The figures of "My subscriptions", the choice of a session's subscription and the health count make a missing check themselves, as before, and never meet `unchecked`; a renewal, a transfer and a rotation check the signature of every record they write.
    - The admin's web page says how many checks are open and offers to read again; `subscriptions org` names the subscriptions in `unchecked` while there are any.
      Both check the signature of a record themselves before they open it, whatever the hub says.
    - Not chosen: more kept checks (a changed key still leaves none), stored results (a new statement of trust in the database, see "Decisions of the orchestrator"), and a part of the checks in the request (the request would still make some).
@@ -910,12 +910,21 @@ A person's own login of the second provider was in the figures alone, with the s
    The list has one order for both providers, the newest change first, and no primary one before the others.
    So a second login of one account is marked on the later entry of that order (`same_account_as`).
 7. **The switches** stay as they are: while `multi_agent` is off a person's list and routes by ID name no record of the second provider, and its removal works.
+8. **No signature check in a person's requests.**
+   With #3378 a person holds up to 401 records of both providers, as an organization does; right after their author's signing key changed no check of them is kept.
+   At 0.12 to 0.24 s per 1,000 checks ([V7](../hub-call-inventory/V7.md)) that is about 50 to 96 ms for the checks alone.
+   - `GET /v1/me/subscriptions` asks for no verdict, and the figures of `GET /v1/me/subscriptions/summary` are made outside every request ([ADR-2721](2721-read-the-course-from-prepared-rows-only.md) point 10).
+   - The tile "Needs a decision" (`GET /v1/me/attention/summary`) and the use per hour (`GET /v1/me/subscriptions/usage/hours`) checked in their request.
+     They now do what the organization's list does (point 7 of "Built: a limit per program"): they ask with `check` off, say how many checks are missing in `unchecked`, and hand the records over by owner to the same thread once the answer is sent.
+   - The tile counts such a record not yet, the hours count its tokens in `workspace` as those of a record that does not verify, and neither calls it verified.
+   - `unchecked` is a number and is sent only while a check is missing: the tile and the hours name no record, and the ordinary answer stays as it was.
+   - Not chosen, for the reasons of that point 7: more kept checks, stored results and a part of the checks in the request.
 
 ### Not built yet
 
-- A person holds one record of the second provider, and its `use`, mailbox and duplicate check are missing: these belong to the changes of the limits, the sharing and the logins of the same order.
-- Records, routes, contracts, tool and web still carry the mark `primary` and store that record apart; removing it for both programs, with the migration of the stored records, is the next change of this order.
-- The login options, `use` and `mailbox` of the second program and the display follow after it.
+- A person holds one record of the second provider, without a `use` and without the check for a duplicate: #3378 builds the further records, the sharing and that check.
+- The second provider's automatic login with a mailbox of its own, and its login commands, are #3379; until then `mailbox` refuses its records, which is no lasting difference.
+- Records, routes, contracts, tool and web still carry the mark `primary` and store that record apart; #3322 removes it for both programs, with the migration of the stored records.
 
 ## What remains before the preferred model applies
 

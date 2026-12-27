@@ -897,7 +897,7 @@ export function setSubscriptionMailbox(
     context,
     id,
     (body, provider) => {
-      // the second provider's login reads no mailbox
+      // the second provider's automatic login from a mailbox comes with #3379
       if (provider === 'openai') refuse('invalid_argument');
       delete body.mailbox;
       if (mailbox !== null) body.mailbox = { ...mailbox };
