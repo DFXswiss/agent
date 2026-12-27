@@ -23,7 +23,8 @@
    "MESSAGE_MAX": "size"
   },
   "src/agent_hub/capacity/starts.py": {
-   "ROLLOUT_MAX": "time"
+   "ROLLOUT_MAX": "time",
+   "max_tokens": "integer"
   },
   "src/agent_hub/tasks/hub_outcomes.py": {
    "BOOK_MAX": "page",
@@ -3147,9 +3148,6 @@
   },
   "src/agent_hub/central/runs.py": {
    "LIMIT": "answer"
-  },
-  "src/agent_hub/capacity/starts.py": {
-   "max_tokens": "integer"
   },
   "src/agent_hub/orchestration/gate.py": {
    "NUMBER_MAX": "integer"
