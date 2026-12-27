@@ -2752,9 +2752,12 @@ async def _carry(context: Any, read: AppRead, state: _Pass, job: _Job) -> bool:
 
     pull, key = job.pull, (job.pull.repo_id, job.pull.number)
     times, drafted = TOLD.readied_of(key), readied.DRAFTS.of(key)
-    if times is None or drafted is None or job.tips.get(drafted.base) != drafted.tip:
-        return False
-    if drafted.inputs != _inputs(context, job):
+    if (
+        times is None
+        or drafted is None
+        or job.tips.get(drafted.base) != drafted.tip
+        or drafted.inputs != _inputs(context, job)
+    ):
         return False
     aged = job.at - timedelta(seconds=REBUILD_S)
     with transaction(context.pool) as connection:
