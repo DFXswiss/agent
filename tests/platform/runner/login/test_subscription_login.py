@@ -18,6 +18,7 @@ import pytest
 
 from agent_doubles.login_cli import codes
 from agent_doubles.login_cli.authpage import CHALLENGE_BOX, Scenario
+from agent_runner.quota import after_login
 
 from ..credentials.kit import ALICE
 from ..credentials.subscription_kit import SubscriptionHub, subscription_body
@@ -27,7 +28,17 @@ from .conftest import FAST, USER, Login, Run, code_for, full_argv, mailbox_body,
 RECORD = "01930099-0000-7000-8000-0000000000b1"
 
 
-def test_a_login_fills_the_named_subscription(store_dsn: str, tmp_path: Path, doubles: Callable[..., Login]) -> None:
+@pytest.fixture(autouse=True)
+def read(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The owners whose first reading a login asked for (`quota.after_login`)."""
+    found: list[str] = []
+    monkeypatch.setattr(after_login, "soon", lambda _context, owner: found.append(owner))
+    return found
+
+
+def test_a_login_fills_the_named_subscription(
+    store_dsn: str, tmp_path: Path, doubles: Callable[..., Login], read: list[str]
+) -> None:
     login = doubles()
 
     async def check(run: Run) -> None:
@@ -37,6 +48,7 @@ def test_a_login_fills_the_named_subscription(store_dsn: str, tmp_path: Path, do
         follow = await run.follow({"code": pasted})
         await run.settle()
         assert run.bodies(follow) == [{"step": "done"}]
+        assert read == [ALICE]  # the login brings the first reading with it
         token, refresh = codes.access_token(codes.DEFAULT_SEED, 1), codes.refresh_token(codes.DEFAULT_SEED, 1)
         stored = hub.opened(RECORD)
         expires = stored.pop("expires_at")
@@ -103,7 +115,9 @@ double's `auth login` with a failing lookup shows the same, `doubles/login_cli/t
 its private `security` answers lookups with 44, so the double cannot fail there and a one-off stands for it)."""
 
 
-def test_a_failed_save_of_the_full_login_stays_login_cli_failed(store_dsn: str, tmp_path: Path) -> None:
+def test_a_failed_save_of_the_full_login_stays_login_cli_failed(
+    store_dsn: str, tmp_path: Path, read: list[str]
+) -> None:
     """The other arm of CLI-355 decision 7: a full login that ends non-zero without the refusal text is no refused code;
     the relay answers `login_cli_failed` and stores nothing."""
 
@@ -114,7 +128,7 @@ def test_a_failed_save_of_the_full_login_stays_login_cli_failed(store_dsn: str, 
         follow = await run.follow({"code": "some#code"})
         await run.settle()
         assert run.bodies(follow) == [{"step": "failed", "code": "login_cli_failed"}]
-        assert hub.puts == []
+        assert (hub.puts, read) == ([], [])
 
     body = {"mode": "manual", "subscription_id": RECORD}
     argv = script_argv(FULL_THEN)
