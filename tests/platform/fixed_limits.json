@@ -3317,6 +3317,9 @@
   },
   "src/agent_hub/orchestration/jobs.py": {
    "SWEEP_LIMIT": "page"
+  },
+  "src/agent_hub/credentials/given.py": {
+   "MAX_ADDRESSES": "answer"
   }
  },
  "slices": {
@@ -4632,7 +4635,8 @@
    "/properties/total/maximum": "page"
   },
   "contracts/api/subscription-put.request.json": {
-   "/properties/use/properties/orgs/maxItems": "open"
+   "/properties/use/properties/orgs/maxItems": "open",
+   "/properties/addresses/maxItems": "answer"
   },
   "contracts/api/subscriptions-list.response.json": {
    "/properties/own_addresses/maxItems": "open",
@@ -6742,6 +6746,19 @@
   "contracts/audit/orchestration.pass.json": {
    "/properties/events/maximum": "answer",
    "/properties/led/maximum": "answer"
+  },
+  "contracts/api/device-credential-put.request.json": {
+   "/oneOf/0/properties/addresses/maxItems": "answer",
+   "/oneOf/1/properties/addresses/maxItems": "answer"
+  },
+  "contracts/api/device-subscription-put.request.json": {
+   "/properties/addresses/maxItems": "answer"
+  },
+  "contracts/api/me-credential-put.request.json": {
+   "/properties/addresses/maxItems": "answer"
+  },
+  "contracts/api/org-subscription-transfer-item.request.json": {
+   "/properties/addresses/maxItems": "answer"
   }
  }
 }

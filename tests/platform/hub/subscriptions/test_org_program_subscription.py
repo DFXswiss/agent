@@ -43,6 +43,7 @@ from tests.platform.hub.credentials.test_device import (
 )
 from tests.platform.hub.github.support import Studio
 from tests.platform.hub.seeding import storing
+from tests.platform.hub.subscription_addresses import SEALED
 from tests.platform.hub.subscriptions.outcome_support import all_measured, seen
 from tests.platform.hub.subscriptions.test_org_owned import (
     _first_key,
@@ -1008,7 +1009,11 @@ def _author(connection: Any, person: Any) -> Any:
 
 def _put_item(studio: Studio, person: Any, job: str, record: Json, expected: int) -> Any:
     """`orgowned.put_item` of one record, as the route calls it."""
+    from agent_hub.credentials.given import Given  # noqa: PLC0415
     from agent_hub.subscriptions import orgowned  # noqa: PLC0415
+
+    epoch = record["header"]["epoch"]
+    given = Given((epoch, SEALED), ((studio.org, 1, SEALED),), needed=True)
 
     def put(connection: Any) -> Any:
         return orgowned.put_item(
@@ -1022,6 +1027,7 @@ def _put_item(studio: Studio, person: Any, job: str, record: Json, expected: int
             author=_author(connection, person),
             now=studio.hub.clock(),
             root_key=studio.hub.config.platform_root_key,
+            given=given,
         )
 
     return put

@@ -195,7 +195,7 @@ def shares(found: FKit, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
 
     monkeypatch.setattr(operator, "_shared_entry", read)
     monkeypatch.setattr(ordered, "_org_opened", org_opened)
-    found.pool.shared[SHARED] = Entry((0, 0, 1, 0), token(7))
+    found.pool.shared[SHARED] = Entry((0, 0, 1, 0), token(7), None)
     found.pool.uses[SHARED] = Use(ALICE, False, frozenset({ORG}), 1)
     row = {"subscription_id": RECORD, "owner_id": ALICE, "orgs": [ORG]}
     return {"api": 6, "shared": [row], "usage_unknown": True}

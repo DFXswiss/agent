@@ -360,7 +360,7 @@
     {
       "adaptations": [],
       "copy": "src/agent_runner/crypto/subaddress.py",
-      "sha256": "930e60a8c37774bde33011426356e62b6dc848c36a7943276a55e11db6c98bf4",
+      "sha256": "16e01ea0030daf4b0b6c59d9cee0e6c0a2f72dbfbd8a2c25ecd0facaabc1f562",
       "source": "src/agent_hub/crypto/subaddress.py"
     },
     {
@@ -616,8 +616,8 @@
     },
     {
       "copy": "tests/platform/runner/crypto/test_subaddress.py",
-      "copy_sha256": "106219f690c8367b3d2f80aee6114b6c26b098148d6e29f4f75ffaef79a2e6f5",
-      "sha256": "4f2fc3570af6d82b31cb22d87509d30b0667f7902fdde176c490426c0b40a320",
+      "copy_sha256": "60fea9d91d92eac8b737e8c9293b612c3c9165eff3fbb011353ef2310795659a",
+      "sha256": "49fe8b107aa96efa0ca71b2025c7eb31fb4f88d45c89d170474e01848d968eb7",
       "source": "tests/platform/hub/crypto/test_subaddress.py"
     },
     {

@@ -1017,7 +1017,7 @@ def test_an_unknown_address_is_a_need_of_every_reading_and_yields_to_the_token(s
 
 def test_a_logged_out_record_with_an_unknown_address_is_reported_and_never_watched(store_dsn: str) -> None:
     async def body(env: Env, hub: SubscriptionHub, double: UsageDouble) -> None:
-        record = hub.add({"email": None, "kind": "oauth_login", "mailbox": MAILBOX}, owner=ALICE)
+        record = hub.add(EMPTY | {"relogin": "logged_out"}, owner=ALICE)
         need.unnamed(env.context)[ALICE] = {record: 1}
         logins = Logins()
         polls = poller(env, double, logins)
@@ -1032,7 +1032,8 @@ def test_a_logged_out_record_with_an_unknown_address_is_reported_and_never_watch
 @pytest.mark.parametrize("token", [True, False])
 def test_the_primary_record_with_an_unknown_address_needs_a_login(store_dsn: str, token: bool) -> None:
     async def body(env: Env, _hub: SubscriptionHub, double: UsageDouble) -> None:
-        fields = login_token(NOW + 86_400) if token else {"email": None, "kind": "oauth_login"}
+        ended = {"email": None, "kind": "oauth_login", "relogin": "logged_out"}
+        fields = login_token(NOW + 86_400) if token else ended
         store_record(env, "claude_subscription", fields)
         await cache.fetch(env.context, ALICE, "claude_subscription")
         record = env.hub.records[(ALICE, "claude_subscription")]["header"]["id"]

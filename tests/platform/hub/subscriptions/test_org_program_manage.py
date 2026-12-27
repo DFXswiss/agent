@@ -24,6 +24,7 @@ import pytest
 from psycopg.types.json import Jsonb
 
 from agent_hub.credentials import records
+from agent_hub.credentials.given import Given
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
@@ -38,6 +39,7 @@ from tests.platform.hub.agents.test_own_identity_areas import admin_agent
 from tests.platform.hub.credentials.test_device import LOGIN_BODY, PROGRAM_LOGIN, program_device
 from tests.platform.hub.github.support import Studio
 from tests.platform.hub.seeding import storing
+from tests.platform.hub.subscription_addresses import SEALED
 from tests.platform.hub.subscriptions import test_org_kas as kas
 from tests.platform.hub.subscriptions import test_org_owned as first_program
 from tests.platform.hub.subscriptions.outcome_support import all_measured, seen
@@ -837,6 +839,7 @@ def _creating(studio: Studio, kind: str) -> Callable[[Any], Any]:
             root_key=studio.hub.config.platform_root_key,
             kind=kind,
             org_subscriptions=True,
+            given=Given(address=(1, SEALED)),
         )
 
     return create

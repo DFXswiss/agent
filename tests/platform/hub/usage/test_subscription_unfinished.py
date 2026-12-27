@@ -147,9 +147,7 @@ def test_a_working_login_nobody_names_asks_its_owner_and_stays_stored(
     assert _stored(meter, record)
 
 
-def test_the_owner_of_a_record_that_leaves_the_lists_is_told_once(
-    meter: Meter, owner: psycopg.Connection[Any]
-) -> None:
+def test_the_owner_of_a_record_that_leaves_the_lists_is_told_once(meter: Meter, owner: psycopg.Connection[Any]) -> None:
     """Also when an older notification, long read, named the same blocker."""
     writer, context = meter.scene.writer, meter.hub.app.state.hub
     record, fine = _record(meter, writer), _record(meter, writer)

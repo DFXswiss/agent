@@ -1,5 +1,5 @@
 {
-  "ceiling": 16,
+  "ceiling": 15,
   "names": {
     "agent_runner.credentials.cache": {
       "PUT_ATTEMPTS": "CR-06"
