@@ -624,11 +624,11 @@ def test_no_pull_request_table(ops: Ops) -> None:
     core repositories: exactly the `hub.core_*` tables of ADR-1137 and its follow-up are allowed, and each keeps state
     only of a listed core repository (`repo_id` references `hub.core_repo`) of one organization (`org_id`). Beside them
     the organization settings of `CORE_SETTINGS` (ADR-1516) and the hub-wide counts of `CORE_COUNTS` (ADR-2939) carry
-    the prefix, each with exactly its columns and no reference, so no pull request state. Of the outcome comparison of ADR-1316 P8, `pr_link_outcome_compare` keys its
-    rows by a link's opaque tag, `pr_link_outcome_compare_day` by day and kind and `pr_link_outcome_compare_cycle` by
-    the job's name. ADR-1316 D-2 (ADR-014 amendment of 2026-12-22) names one link table of any repository,
-    `pr_link_pull`, with exactly its repository and number in the clear (`NAMED_PULLS`). Everywhere else ADR-014 still
-    holds, with two declared exceptions: `pr_link_pull` and the GitHub mirror of ADR-2032
+    the prefix, each with exactly its columns and no reference, so no pull request state. Of the outcome comparison of
+    ADR-1316 P8, `pr_link_outcome_compare` keys its rows by a link's opaque tag, `pr_link_outcome_compare_day` by day
+    and kind and `pr_link_outcome_compare_cycle` by the job's name. ADR-1316 D-2 (ADR-014
+    amendment of 2026-12-22) names one link table of any repository, `pr_link_pull`, with exactly its repository and
+    number in the clear (`NAMED_PULLS`). Everywhere else ADR-014 still holds, with two declared exceptions: `pr_link_pull` and the GitHub mirror of ADR-2032
     (`ADR_2032_MIRROR_DEVIATION`), which keeps plaintext pull request data while the owner's decision O-2 of ADR-2032 is
     open. The records of docs/platform/pull-request-records.md (`pull_record`, `pull_finding`, and `task_todo_item`
     outside the name filter) keep clear facts of a pull request of a listed core repository (`CORE_REPO_REFERRERS`),
