@@ -369,6 +369,8 @@ def test_the_fleet_serves_the_figures_of_the_shared_fixture(watch: Watch, monkey
         "active_test_vms": {"ci": 0, "test_run": 0},
         # the VMs per group of the uncut lists: what the devices' `group_counts` add up to
         "groups": {group: sum(item["group_counts"][group] for item in found["devices"]) for group in fleet.GROUPS},
+        # ADR-3035: the devices per state of the uncut lists
+        "states": fleet_state.counts_of(found["devices"]),
     }
     assert (summary["active_vms"], summary["active_sessions"]) == (3, 1)
     assert found["summary"] == summary
@@ -1558,7 +1560,7 @@ def test_one_state_per_device_and_the_states_add_up(watch: Watch, monkeypatch: p
 def test_every_device_carries_its_load_figure(watch: Watch) -> None:
     """ADR-3035: `load_use` is 100 less the stored free figure of the newest measurement, null without one."""
     reader = admin(watch)
-    now = watch.now()
+    now = watch.now() - timedelta(seconds=1)  # the scene's heartbeat stored a measurement at the hub's time itself
     watch.desk.execute(
         "INSERT INTO hub.device_load (device_id, measured_at, cpu_use_pct, memory_use_pct, score, free_milli,"
         " free_binding, free_cpu_milli, free_memory_milli, free_disk_milli) VALUES (%s, %s, 30, 80, 80, 150,"

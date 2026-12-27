@@ -77,7 +77,7 @@ def work(watch: Watch, device: str, ts: datetime, cpu_ratio: float, samples: int
     watch.desk.execute(
         "INSERT INTO hub.metric_rollup (entity_kind, entity_id, ts, device_id, samples, cpu_ratio_avg, reachable,"
         " state) VALUES ('session', %s, %s, %s, %s, %s, true, 'working')",
-        f"session-{device[:8]}-{int(ts.timestamp())}",
+        f"session-{device}-{int(ts.timestamp())}",  # two devices made in one millisecond share their first digits
         ts,
         device,
         samples,
@@ -312,7 +312,7 @@ def test_only_platform_admins_read_the_series(watch: Watch) -> None:
     reader = admin(watch)
     for path in (ROUTE, f"/v1/platform/fleet/{watch.own.id}/series"):
         for bad in ({}, {"range": "2h"}):
-            response = reader.browser.get(path, params=bad)
+            response = reader.browser.get(path, params=bad, extensions={"contract": False})  # invalid on purpose
             assert (response.status_code, response.json()["error"]) == (400, "request_invalid")
     removed = watch.world.device().id
     watch.desk.execute("UPDATE hub.device SET state = 'removed' WHERE id = %s", removed)

@@ -5,7 +5,7 @@ recomputes the recent steps and back-fills one longest step, with the 5-minute r
 
 The estate, written before the measurement (`_estate`), its rows counted and asserted:
 
-- `DEVICES` runner devices (the scene's two and copies of one of them);
+- `DEVICES` runner devices (the scene's own and copies of one of them up to that count);
 - `hub.fleet_device_step`: per device a stored step of every step length for `DAYS` days, `STEP_ROWS` rows per device;
 - `hub.fleet_platform_step`: the platform's steps over the same days, `STEP_ROWS` rows;
 - `hub.device_load`: one measurement per device and 15 s over the last `RECENT_HOURS` hours and over the longest step
@@ -92,7 +92,7 @@ FROM (SELECT id FROM hub.device WHERE id = ANY(%(ids)s::uuid[])) d CROSS JOIN ge
 """
 _ROLLUPS = f"""
 INSERT INTO hub.metric_rollup (entity_kind, entity_id, ts, device_id, samples, cpu_ratio_avg, reachable, state)
-SELECT CASE WHEN k % 2 = 0 THEN 'session' ELSE 'workvm' END,
+SELECT CASE WHEN k %% 2 = 0 THEN 'session' ELSE 'workvm' END,
   'e-' || d.id::text || '-' || k || '-' || floor(extract(epoch FROM b) / ({LIFE} * 300))::bigint, b, d.id, 20, 0.5,
   true, 'running'
 FROM (SELECT id FROM hub.device WHERE id = ANY(%(ids)s::uuid[])) d
@@ -120,8 +120,9 @@ def _estate(watch: Watch, owner: psycopg.Connection[Any], migrated_db: HubDataba
     now = watch.now()
     fine = floor_to(now, 300)
     backfill_before = floor_to(now - BACKFILL_AGO, LONGEST)
+    scene = len(owner.execute("SELECT id FROM hub.device WHERE state <> 'removed'").fetchall())
     with owner.transaction():
-        owner.execute(_DEVICES, {"device": watch.own.id, "count": DEVICES - 2})
+        owner.execute(_DEVICES, {"device": watch.own.id, "count": DEVICES - scene})
     ids = [str(row[0]) for row in owner.execute("SELECT id FROM hub.device WHERE state <> 'removed'").fetchall()]
     assert len(ids) == DEVICES
     rollups_since = fine - timedelta(days=ROLLUP_DAYS)
