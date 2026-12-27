@@ -192,7 +192,7 @@ def test_the_work_start_names_the_operation_and_the_declaration() -> None:
     order = Order(**{**ORDER.__dict__, "cpus": 4, "declared": declared})
     with pytest.raises(OperationFailed):
         go(made, Path("unused"), order=order)
-    ((_path, body),) = hub.sent
+    (_path, body), _closed = hub.sent
     assert {key: body[key] for key in ("kind", "cpus", "operation_id", "declared")} == {
         "kind": "run",
         "cpus": 4,
@@ -248,14 +248,109 @@ def test_a_hub_that_is_away_or_busy_is_asked_again_and_a_refusal_ends_the_run() 
     with pytest.raises(OperationFailed) as failed:
         go(made, Path("unused"))
     assert (failed.value.code, failed.value.retryable) == ("workvm_unavailable", True)
-    assert hub.actions() == ["poll"] * 4
+    assert hub.actions() == [*["poll"] * 4, "close"]
 
 
-def test_a_run_stopped_before_any_attempt_cancels_nothing() -> None:
+def test_a_run_stopped_before_its_first_ask_sends_nothing() -> None:
     hub = Hub([{"state": "unplaced", "reason": "busy"}])
     made, _logs = make(hub)
     assert go(made, Path("unused"), stopped=lambda: "session_ended")["state"] == "cancelled"
     assert hub.sent == []
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_a_run_stopped_while_it_waits_closes_its_ticket(fails: bool) -> None:
+    """The hub may have placed the run after its last answer (ML-19), so the ticket is closed although the source knows
+    no attempt; a close that fails is logged, and the hub's lease ends the ticket."""
+    hub = Hub([{"state": "unplaced", "reason": "pending", "poll_after_ms": 250}], fail={"close"} if fails else None)
+    made, logs = make(hub)
+    calls = iter([None, "session_ended"])
+    ended = go(made, Path("unused"), stopped=lambda: next(calls))
+    assert (ended["state"], ended["reason"]) == ("cancelled", "session_ended")
+    assert hub.actions() == ["poll", "close"]
+    assert hub.sent[1][1] == {**hub.sent[0][1], "action": "close"}  # the same ticket
+    assert logs == (["runner.runplace close_failed error=HubTransportError"] if fails else [])
+
+
+@pytest.mark.parametrize("away", [HubTransportError("unreachable"), HubRefusal(503, "busy")])
+def test_a_run_stopped_while_the_hub_is_away_is_not_asked_for_again(away: Exception) -> None:
+    hub = Hub([away, {"state": "unplaced", "reason": "busy"}])
+    made, _logs = make(hub)
+    calls = iter([None, "session_ended"])
+    ended = go(made, Path("unused"), stopped=lambda: next(calls))
+    assert (ended["state"], ended["reason"]) == ("cancelled", "session_ended")
+    assert hub.actions() == ["poll", "close"]
+
+
+@pytest.mark.parametrize("cancels", [1, 2])
+@pytest.mark.parametrize("reason", ["session_ended", None])
+@pytest.mark.parametrize("known", [False, True])
+def test_a_cancel_of_the_daemon_during_the_end_loses_no_request(known: bool, reason: str | None, cancels: int) -> None:
+    """The run ends by a stop (`reason`) or by a cancel of the daemon (None), and the daemon cancels it while the first
+    request of that end is on its way: the run ends only after both requests, each sent once, so no request is left to
+    the daemon's sweep of stray tasks (`agent_runner.lifecycle`)."""
+    hub = Hub([placed("placed") if known else {"state": "unplaced", "reason": "pending", "poll_after_ms": 250}])
+    made, _logs = make(hub)
+
+    async def scene() -> None:
+        waits, ending, answers = (asyncio.Event() for _ in range(3))
+
+        async def sleep(_seconds: float) -> None:
+            waits.set()
+            if reason is None:
+                await asyncio.Event().wait()
+
+        async def post(path: str, body: Mapping[str, Any]) -> Mapping[str, Any]:
+            if body.get("action") != "poll":
+                ending.set()
+                await answers.wait()
+            return await hub.post(path, body)
+
+        made.sleep, made.post = sleep, post
+        running = asyncio.ensure_future(
+            made.run("run-1", ORDER, Path("unused"), stopped=lambda: reason if waits.is_set() else None)
+        )
+        await waits.wait()
+        if reason is None:
+            running.cancel()
+        await ending.wait()
+        for _ in range(cancels):
+            running.cancel()
+            for _ in range(5):
+                await asyncio.sleep(0)
+            assert not running.done()
+        answers.set()
+        with pytest.raises(asyncio.CancelledError):
+            await running
+
+    asyncio.run(asyncio.wait_for(scene(), 5))
+    assert hub.actions() == ["poll", *([f"cancel:{reason or 'operation_ended'}"] if known else []), "close"]
+
+
+def test_a_stop_of_the_daemon_that_cancels_the_end_itself_ends_the_run() -> None:
+    """The daemon's last sweep cancels the task of the end as well, so a hub that never answers holds no stop."""
+    made, _logs = make(Hub([{"state": "unplaced", "reason": "busy"}]))
+
+    async def scene() -> None:
+        ending, before = asyncio.Event(), asyncio.all_tasks()
+
+        async def post(_path: str, body: Mapping[str, Any]) -> Mapping[str, Any]:
+            if body["action"] == "poll":
+                return {"state": "unplaced", "reason": "busy"}
+            ending.set()
+            await asyncio.Event().wait()
+            return {}
+
+        made.post = post
+        calls = iter([None, "session_ended"])
+        running = asyncio.ensure_future(made.run("run-1", ORDER, Path("unused"), stopped=lambda: next(calls)))
+        await ending.wait()
+        for task in asyncio.all_tasks() - before:
+            task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await running
+
+    asyncio.run(asyncio.wait_for(scene(), 5))
 
 
 @pytest.mark.parametrize(("reason", "wire"), [("task_closed", "task_closed"), ("restart", "operation_ended")])
@@ -265,7 +360,7 @@ def test_a_run_stopped_after_its_attempt_cancels_it_with_its_reason(reason: str,
     calls = iter([None, reason])
     ended = go(made, exported(tmp_path), stopped=lambda: next(calls))
     assert (ended["state"], ended["reason"]) == ("cancelled", reason)
-    assert hub.actions() == ["poll", "cancel:" + wire]
+    assert hub.actions() == ["poll", "cancel:" + wire, "close"]  # the close ends the attempt when the cancel fails
     assert logs == ["runner.runplace cancel_failed error=HubTransportError"]
 
 
@@ -273,10 +368,13 @@ def test_a_run_stopped_after_its_attempt_cancels_it_with_its_reason(reason: str,
     ("state", "message"), [("accepted", source.CARRIED), ("lost", source.STARTED), ("cancelled", source.STARTED)]
 )
 def test_a_duplicate_start_never_runs_twice_and_says_what_became_of_the_other(state: str, message: str) -> None:
-    made, _logs = make(Hub([placed(state, duplicate=True)]))
+    """The attempt belongs to the other start's ticket, so only the ticket of this one ends."""
+    hub = Hub([placed(state, duplicate=True)])
+    made, _logs = make(hub)
     with pytest.raises(OperationFailed) as failed:
         go(made, Path("unused"))
     assert (failed.value.code, failed.value.retryable, failed.value.message) == ("upstream_error", False, message)
+    assert hub.actions() == ["poll", "close"]
 
 
 @pytest.mark.parametrize("goes_on", [True, False])

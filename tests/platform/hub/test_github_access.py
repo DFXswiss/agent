@@ -821,6 +821,9 @@ class HeadApp:
         self.guard = RateGuard()
         self.guard.observe(4999, 1797440400.0, now=1797440000.0, limit=5000)
 
+    def guard_on(self, _repo: str) -> RateGuard:
+        return self.guard
+
     async def rest(self, path: str) -> RestAnswer:
         self.paths.append(path)
         return RestAnswer(data={"commit": {"sha": HEAD}})

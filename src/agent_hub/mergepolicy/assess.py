@@ -25,10 +25,10 @@ The rules of a stage, in their order:
   gate the hub declares for the base, such as `release gate` of `main` (`inputs.DECLARED_GATES`), and every check its
   rulesets require: `Inputs.release_gate`, kept by the hub's reader, `agent_hub.mergepolicy.inputs`; ADR-1658 D-6
   closed by ADR-1688), `migrations`,
-  `not_mergeable`, `changes_requested`, `merge_method`. The authorization is always `person_order`: the release rules
-  of today let only a person merge a release pull request (CONTRIBUTING.md, "Release flow"; the policy's
-  `merge: human` of `main`), and the mandate keeps that stricter rule - the person orders it through the Agent, the hub
-  carries it out.
+  `not_mergeable`, `changes_requested`, `merge_method`. The authorization is always `person_order`: the hub merges
+  no release pull request by itself, it carries out a merge request under a release grant (ADR-1660). An agent merges
+  the one into `staging` that way for its person, and only a person the one into `main` (CONTRIBUTING.md, "Release
+  flow"; the policy's `merge: human` of `main`).
 - `main_direct`: `closed`, `draft`, `fork`, `checks_without_ci` (no CI is declared: a head on which nothing ran
   passes, a check that ran must pass), `not_mergeable`, `changes_requested`, `pr_text`, `merge_method`; always
   `person_order`.
