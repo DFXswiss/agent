@@ -95,7 +95,10 @@ describe('the working modes of a new task', () => {
       'merge_lane',
       'test',
     ]);
-    expect(screen.getAllByTestId('composer.mode')[1]).toHaveTextContent('Über Merge-Spur');
+    expect(screen.getByRole('group', { name: 'Arbeitsweisen' })).toBe(field);
+    // what each mode does stands behind the one (i) of the field, not on the page
+    expect(screen.getAllByTestId('composer.mode')[1]).not.toHaveTextContent('Über Merge-Spur');
+    expect(explained('composer.modes.info')).toContain('Merge-Spur: Über Merge-Spur');
     // the needs of a mode are named, nothing is added without the click
     expect(screen.getByTestId('composer.mode.needs')).toHaveTextContent('Braucht: A38');
     fireEvent.click(checks[1]!);
@@ -242,7 +245,7 @@ describe('the coordinator as the chosen default of a new task (ADR-1417, coordin
   it('path 1, first send: coordinator ticked, which the person sees, is sent as the chosen mode', async () => {
     const t = await composer(true, WITH_COORDINATOR);
     await screen.findByTestId('composer.modes');
-    expect(screen.getByTestId('composer.modes')).toHaveTextContent('was angehakt ist, geht mit der Aufgabe');
+    expect(explained('composer.modes.info')).toContain('Was angehakt ist, geht mit der Aufgabe');
     await waitFor(() => expect(ticked().map((row) => row.dataset.mode)).toEqual(['coordinator']));
     expect((await send(t)).modes).toEqual(['coordinator']);
   });
