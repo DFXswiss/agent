@@ -210,6 +210,10 @@
    "MAX_EVENTS_BYTES": "size",
    "WINDOW_LIMIT": "page"
   },
+  "src/agent_hub/measuring/text.py": {
+   "MAX_NAME": "size",
+   "MAX_ROWS": "answer"
+  },
   "src/agent_hub/measuring/rules.py": {
    "MAX_LINE_BYTES": "size",
    "MAX_LOSSES": "retry",
@@ -3187,6 +3191,9 @@
   }
  },
  "slices": {
+  "src/agent_hub/measuring/publish.py": {
+   "('github_' + re.sub('[^a-z0-9_]', '_', code.lower()))[:64]": "size"
+  },
   "src/agent_hub/automerge/release_hold.py": {
    "(RULE + re.sub('[^a-z_]', '_', unknown[0].lower()))[:40]": "size"
   },
@@ -5831,6 +5838,7 @@
    "/$defs/order/properties/timeout_seconds/maximum": "time"
   },
   "contracts/api/device-measuring-jobs-end-post.request.json": {
+   "/properties/changes/maxItems": "size",
    "/properties/rows/maxItems": "size"
   },
   "contracts/api/repo-watches-add.request.json": {
