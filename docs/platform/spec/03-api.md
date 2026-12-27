@@ -1752,19 +1752,22 @@ the count of the candidates is read from the session and operation rows (partial
 the hub's textfile reports it per device (`agent_hub_device_start_failures`, alert `agent-hub-device-start-failing`,
 `08-monitoring.md`).
 (9) **Its runner is not delayed while another device delivers** (`agent_hub.scheduler.delivery`): a device on which at
-least three prompts wait longer than 10 seconds for their delivery is no candidate while a device that passed the
-points before has fewer than three; when every such device has that many, all stay eligible.
+least three prompts wait longer than 10 seconds for their delivery is no candidate of a new session while a device that
+passed the points before has fewer than three; when every such device has that many, all stay eligible.
+A move, a child, a placed test run and a placed work VM are tested for their room only after the order, so there such a
+device comes after every other one instead: it still takes the work when no other device has the room for it.
+A move that only evens out idle work (ADR-1452) never goes to such a device.
 A prompt waits for a session on a connected device that could take it now: a session in `prompt_delivering` (a main
-session only with an undelivered prompt of the queue) or an `idle` main session with one, from the later of the
-session's state and the prompt's arrival; a session that holds its prompts on purpose (credit, budget, model quota, a
-move) does not count, nor does one that is working, suspended, resuming or interrupted.
+session only with an undelivered prompt of the queue) or an `idle` or `suspended` main session with one, from the
+later of the session's state and the prompt's arrival; a session that holds its prompts on purpose (credit, budget,
+model quota, an access order that waits, a move) does not count in any state, nor does one that is working, resuming or
+interrupted.
 The hub measures it from its own rows every 15 seconds (the job `scheduler.delivery`) and keeps it in the process; a
-measurement counts for 45 seconds, and without one no device is delayed.
+measurement counts for 45 seconds for the placement, and without one no device is delayed.
 The device reports nothing for it, and its load score does not show it: the runner is one process, so it can be at its
 limit while the machine is free (2026-12-26).
-The hub's textfile reports it per device (`agent_hub_device_prompts_waiting`, `agent_hub_device_prompt_wait_seconds`,
-alert `agent-hub-device-prompts-late`, `08-monitoring.md`).
-Points (8) and (9) hold for a placed test run and a placed work VM as well.
+The hub's textfile reports the worst of the last 4 minutes per device (`agent_hub_device_prompts_waiting`,
+`agent_hub_device_prompt_wait_seconds`, alert `agent-hub-device-prompts-late`, `08-monitoring.md`).
 **The platform's next attempt after a failed start goes to another device**: the attempt of
 ADR-371 (`session.recovery_of`, main sessions only) whose failed session had one of those causes before it ever worked
 (a start without a model access because of the device gets that attempt also when its owner holds no model
@@ -4000,10 +4003,14 @@ Follow-up requests
   - Right: org:member
   - Request → Response:
     `?org=&range=` (`range` one of `1h`, `5h`, `24h`, `7d`, `30d`, `90d`) →
-    `{from,to,step,rollup,points:[[ts,free_percent|null]],available:[[ts,count]],devices:[{device_id,name_hint?,cpus|null,points:[[ts,free_percent|null]]}],devices_truncated,device_points}`: the free device capacity of the organization over time (08-monitoring.md §6.3).
+    `{from,to,step,rollup,points:[[ts,free_percent|null]],available:[[ts,count]],total_missing:{steps,all,devices:[{device_id,name_hint?,reason,steps}],devices_total}|null,devices:[{device_id,name_hint?,cpus|null,points:[[ts,free_percent|null]]}],devices_truncated,device_points}`: the free device capacity of the organization over time (08-monitoring.md §6.3).
     `points` holds one entry per step of the window `[from, to)`, `ts` the step's start; `free_percent` (0..100) is the average of the device-free values of the devices available in the step, each weighted by its CPU cores (sum(cpus x free) / sum(cpus)), null for a gap; it is measured headroom, not schedulable capacity.
     `available` holds the number of devices available in each step (0 where none was), `devices` each device that was a device of the organization in the window with its own device-free value per step (null where it was not available or had no figure), in the order of the device list.
     A device counts only in the steps that lie wholly within one of its memberships and start before it was retired (08-monitoring.md §6.3).
+    The central executor's host is no device of this answer: a device that announced `host.central_executor` or that any stored central certificate names, removed and retired ones included, is not in `devices`, not counted in `available` or the total, in no step, and takes no place under the cap of `devices`.
+    `total_missing` is null when every step with an available device has a total; else `steps` counts the steps that have an available device but no total, and `all` is true when no step of the window has a total.
+    Its `devices` names at most 10 devices without a figure in those steps (most steps first, then in the order of `devices`; `devices_total` before the cut), each with its `reason` and its `steps`.
+    The `reason` is `no_cores` when the device's reported capacity names no positive number of cores, and `no_measurement` when its samples of the step gave no CPU or memory share.
     `device_points` false when more devices are listed than the chart draws lines for (3, `agent_hub.monitoring.capacity.DEVICE_LINES`): then every device's `points` is empty, so the answer holds at most 3 devices times the window's steps of device points.
     `step` in seconds (300, 1800, 7200 or 21600), `rollup` true when the window was read from the 5-minute rollups.
     `400 request_invalid` with the pointer `/org` or `/range` for a missing or malformed value; `404 not_found` for an unknown organization or one the caller is no member of; read log `read.monitoring.capacity`.

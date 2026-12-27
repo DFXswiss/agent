@@ -781,7 +781,7 @@ GET /v1/me/vault-confirmations,1.9,2026-12-26T11:00:33.617Z,
 
 GET /v1/modes,1.8,2026-12-26T09:29:17.129Z,
 
-GET /v1/monitoring/capacity,3.5,2026-12-26T11:00:34.230Z,
+GET /v1/monitoring/capacity,7.4,2026-12-26T22:32:21.755Z,
 
 GET /v1/monitoring/job,3.2,2026-12-26T11:00:34.784Z,
 
