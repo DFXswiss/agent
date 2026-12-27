@@ -619,7 +619,7 @@ def test_a_reload_that_cannot_start_fails_the_import_and_the_next_import_works(
         orch.import_state(SESSION_ID, STATE)
     assert code(error) == "unavailable"
     assert orch.record() is None
-    assert not tool.serving
+    assert tool.stops == 1
     assert not orch.awaits_tools(SESSION_ID)
     assert orch._reloads == {}
     with pytest.raises(OrchestratorError) as error:

@@ -752,7 +752,8 @@ class Orchestrator:
     def _wait_until(self) -> float:
         """The end of a wait that begins now: the control process's own limit for an agent to list its tools
         (``AGENT_GUEST_TOOLS_SECONDS``)."""
-        return self.monotonic() + self.context.config.tools_seconds
+        limit: float = self.context.config.tools_seconds
+        return self.monotonic() + limit
 
     def tools_listed(self, session_id: str, token_sha256: str) -> None:
         """The agent of ``session_id`` listed the orchestrator's tools with the token of ``token_sha256`` (op
