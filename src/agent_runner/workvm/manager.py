@@ -222,6 +222,7 @@ from agent_runner.workvm import test_rule as tests_rule
 from agent_runner.workvm.jobs import JobView, Shell, WorkVmError
 from agent_runner.workvm.records import Pooled, WorkVm
 from agent_runner.workvm.resources import Choice, Need
+from agent_runner.workvm.shell import EXIT_REFUSED
 
 if TYPE_CHECKING:
     from agent_runner.workvm.placed_source import PlacedSource  # it imports this module
@@ -405,9 +406,20 @@ COMMAND: dict[bool | None, str] = {
     False: "The command did not run",
     None: "It is not known whether the command ran",
 }
-"""What the session hears of a command whose call got no answer from another device (`jobs.Lost.ran`)."""
+"""What the session hears of a command whose VM ended on another device before its answer came (`jobs.Lost.ran`)."""
+UNANSWERED: dict[bool | None, str] = {
+    True: "The command started as job {job_id}, but the device of its work VM did not answer. workvm_output with this"
+    " job_id gives its result.",
+    False: "The command did not run: the device of its work VM did not take it. Run it again.",
+    None: "It is not known whether the command ran: the device of its work VM gave no word on its start. Ask"
+    " workvm_output for the job {job_id} before you run it again: if the command ran, that gives its result.",
+}
+"""The same while its VM may still run: a job that started, or may have, can be asked for there."""
 VM_ENDED = "the work VM ended on its device with everything in it."
-NEW_VM = "The next workvm_exec starts a new work VM."
+NEW_VM = "workvm_exec starts a new work VM once the platform has closed this one."
+"""Not at the next call: a hub that does not take the end keeps the old VM `deleting` until it does."""
+JOBS_UNREAD = "The jobs of the work VM could not be read from its device. Call workvm_status again."
+"""`workvm_status` of a VM on another device: an empty list would say that no command runs there."""
 UNCLAIMED_SECONDS = 120.0
 """How long the result of a mirror whose call answered `MIRRORING` serves the repetition (`_push_within`)."""
 MIRRORING = (
@@ -1116,6 +1128,9 @@ class NoBoundary(LimaError):
 class CallFailed(Exception):
     """A tool call that ends with a tool error (`mcp/objects.json#/$defs/tool_error`)."""
 
+    ran: bool | None = False
+    """Of a call on another device: whether its command ran; False until its start was sent, None: not known."""
+
     def __init__(self, error: str, message: str) -> None:
         super().__init__(error)
         self.error = error
@@ -1125,17 +1140,15 @@ class CallFailed(Exception):
 class CommandLost(CallFailed):
     """The device of a placed VM gave no answer about the start of a command, or about one that had started (ML-18): the
     tool error says once whether it ran, did not run or may have run, and never asks to try again what may have run.
-    `ended`: its VM ended there."""
+    `job_id`: its job, to be asked for while its VM may still run; None: its VM ended there."""
 
-    def __init__(self, ran: bool | None, *, ended: bool = False) -> None:
-        cause = VM_ENDED if ended else "the device of its work VM did not answer."
-        if ran is False:
-            advice = NEW_VM if ended else "Run it again."
-        elif ended:
-            advice = f"Check what it did outside the work VM before you run it again. {NEW_VM}"
+    def __init__(self, ran: bool | None, job_id: str | None) -> None:
+        if job_id is not None:
+            message = UNANSWERED[ran].format(job_id=job_id)
         else:
-            advice = "Look for its job with workvm_status before you run it again."
-        super().__init__("unavailable", f"{COMMAND[ran]}: {cause} {advice}")
+            check = "" if ran is False else " Check what it did outside the work VM before you run it again."
+            message = f"{COMMAND[ran]}: {VM_ENDED}{check} {NEW_VM}"
+        super().__init__("unavailable", message)
         self.ran = ran
 
 
@@ -3795,6 +3808,7 @@ class WorkVms:
         began: str | None = None,
         ask: bool = True,
         claim: Literal["age", "disk"] | None = None,
+        lost: bool = False,
     ) -> bool:
         """Tear the VM down (temporary VMs, ADR-059 decision 8): record its runs, keep their logs, delete it, record
         its runtime. Shielded: a cancelled caller never leaves a VM half torn down. True when this call deleted it (a
@@ -3814,7 +3828,9 @@ class WorkVms:
         `claim` (a stopped VM that goes for its `age` or for its `disk`) only a VM goes that is still stopped since the
         stop the caller read and that no call waits for, while the network boundary holds and no round of its guard
         runs: a call may have started it again meanwhile, and the guard renews its keep time (`_mark_deleting`). For its
-        age it must still be past its keep time then (`_expired`)."""
+        age it must still be past its keep time then (`_expired`). `lost`: the hub said that the VM's placement on
+        another device ended, so its jobs are not asked and what became of them is not known (`Ended.lost`); a VM of
+        another placement under its ID stays, looked at under the VM's lock."""
         work = self._delete(
             vm,
             reason=reason,
@@ -3826,6 +3842,7 @@ class WorkVms:
             began=began,
             ask=ask,
             claim=claim,
+            lost=lost,
         )
         return await asyncio.shield(asyncio.create_task(self._deleting(vm, work), name=f"{TEARDOWN}{vm.id}"))
 
@@ -3854,6 +3871,7 @@ class WorkVms:
         began: str | None = None,
         ask: bool = True,
         claim: Literal["age", "disk"] | None = None,
+        lost: bool = False,
     ) -> bool:
         found: set[str] = set() if holders is None else holders
         async with self._lock(vm.id):
@@ -3863,6 +3881,7 @@ class WorkVms:
                 current is None
                 or current.state == "deleted"
                 or self._newer_start(vm, began)
+                or (lost and current.remote_placement != vm.remote_placement)
                 or (claim and (current.state != "stopped" or current.stopped_at != vm.stopped_at))
                 or (saved_for is not None and (current.stopped_at != vm.stopped_at or not self._saved(current)))
             ):
@@ -3887,9 +3906,8 @@ class WorkVms:
                     return False
                 raise InUse
             if current.state == "running" and not self._beyond(current):
-                lost = current.remote_placement is not None and vm.id in self.alerted  # `PlacedSource._silent`
                 ended = Ended(vm.id, vm.task_id, "deleted", reason, by, lost)
-                await self._settle_runs(current, ended=ended, ask=ask)
+                await self._settle_runs(current, ended=ended, ask=ask and not lost)
             await self.wait_captures(vm.id)
             if not await self._remove(current, reason=reason, by=by):
                 return False
@@ -4148,7 +4166,7 @@ class WorkVms:
         if silent or run.workvm_id in self.alerted:
             self.deps.log(f"runner.workvm job_memory_missing job_id={job_id} reason=unresponsive")
             return
-        task = asyncio.ensure_future(self._remembered(run, job_id))
+        task = jobs.outliving(self._remembered(run, job_id))
         self.captures.setdefault(run.workvm_id, set()).add(task)
         task.add_done_callback(lambda done: self.captures.get(run.workvm_id, set()).discard(done))
 
@@ -6346,8 +6364,8 @@ class WorkVms:
     ) -> AsyncIterator[None]:
         """The part of a tool call that reaches its VM. For a VM on another device (ML-18) the calls without a stream
         end while the guest still waits for the answer (`jobs.ANSWER_BY`), and once the hub said that the placement
-        ended, the VM ends here and the tool error says so: of a command whether it ran (`CommandLost`; a failure
-        before its start is one that did not run), of a job what `lost_jobs` keeps (`call`)."""
+        ended, the VM ends here and the tool error says so: of a command whether it ran (`CallFailed.ran`, marked from
+        the moment its start is sent), of a job what `lost_jobs` keeps (`call`)."""
         placed = self.deps.placed
         if vm.remote_placement is None or placed is None:
             yield
@@ -6362,20 +6380,24 @@ class WorkVms:
             if tool in ("workvm_output", "workvm_kill"):
                 raise CallFailed("not_found", NO_VM) from None
             if tool in IMPLICIT_TOOLS:
-                raise CommandLost(failed.ran if isinstance(failed, CommandLost) else False, ended=True) from None
+                raise CommandLost(failed.ran, None) from None
             raise CallFailed("unavailable", f"The call has no result: {VM_ENDED} {NEW_VM}") from None
         finally:
             jobs.ANSWER_BY.reset(due)
 
     @contextlib.contextmanager
-    def _started_there(self, vm: WorkVm) -> Iterator[None]:
-        """After the start of a command: a failure must not read as if a command on another device had not run."""
+    def _started_there(self, vm: WorkVm, job_id: str) -> Iterator[None]:
+        """After the start of a command: a failure must not read as if a command on another device had not run. A tool
+        error of the session's workspace keeps its own sentence (the path of a screenshot) while the VM runs."""
         try:
             yield
+        except CallFailed as failed:
+            failed.ran = True
+            raise
         except WorkVmError:
             if vm.remote_placement is None:
                 raise
-            raise CommandLost(True) from None
+            raise CommandLost(True, job_id) from None
 
     async def _call_size(
         self, env: Any, session: LocalSession, tool: str, arguments: Mapping[str, Any]
@@ -6785,14 +6807,19 @@ class WorkVms:
         timeout: int | None,
         job_id: str | None = None,
     ) -> str:
+        """Start the job; on another device a failure says what is known of it (`CommandLost`): any answer but a success
+        may come after the start (a time-out there, a broken channel to the VM), only `EXIT_REFUSED` proves that no
+        process was started."""
         job_id = job_id or jobs.new_job_id()
         started = await self.deps.shell_for(vm)(
             jobs.start_argv(job_id, cwd, timeout), stdin=spec, timeout=30.0, limit=jobs.HEADER_LIMIT
         )
-        if started.lost is not None:
-            raise CommandLost(started.lost.ran)
         if started.returncode != 0:
-            raise WorkVmError("workvm_answer_invalid")
+            if vm.remote_placement is None:
+                raise WorkVmError("workvm_answer_invalid")
+            if started.lost is not None:
+                raise CommandLost(started.lost.ran, job_id)
+            raise CommandLost(False if started.returncode == EXIT_REFUSED else None, job_id)
         self._started(vm, session, job_id, command)
         return job_id
 
@@ -6846,8 +6873,11 @@ class WorkVms:
                 timeout=arguments.get("timeout_seconds"),
                 job_id=job_id,
             )
-        except BaseException:
-            if forwarding is not None:  # the job did not start: its agent connection ends at once
+        except BaseException as failed:
+            # the job did not start: its agent connection ends at once. One that may run on another device keeps its
+            # keys; its relay ends with it, or by itself when no job starts (`workvm-job agent`)
+            may_run = isinstance(failed, CommandLost) and failed.ran is not False
+            if forwarding is not None and not may_run:
                 await forwarding.stop("not_started")
             raise
         if placed:
@@ -6856,7 +6886,7 @@ class WorkVms:
         if choice.reason == resources.ENLARGED:
             self.enlarged.pop(vm.id, None)  # the first job on the replacement VM started: the mark is used
         wait = _remaining(float(arguments.get("wait_seconds", 30)), begun, ANSWER_RESERVE)
-        with self._started_there(vm):
+        with self._started_there(vm, job_id):
             view = await self._wait(vm, {"job_id": job_id, "wait_seconds": wait}, command)
         self._record(job_id, view)
         result = view.result()
@@ -6945,7 +6975,7 @@ class WorkVms:
         kept = mirrors.unclaimed.pop(key, None)
         if kept is not None and kept[2] == command and time.monotonic() - kept[1] <= UNCLAIMED_SECONDS:
             return kept[0]
-        task = asyncio.ensure_future(self.push(env, vm, session, "."))
+        task = jobs.outliving(self.push(env, vm, session, "."))
         mirrors.commands[task] = command
         mirrors.pushing[key] = task
         mirrors.background.add(task)
@@ -6993,7 +7023,7 @@ class WorkVms:
             timeout=BROWSE_TIMEOUT,
         )
         wait = _remaining(30.0, begun, BROWSE_RESERVE)
-        with self._started_there(vm):
+        with self._started_there(vm, job_id):
             view = await self._wait(vm, {"job_id": job_id, "wait_seconds": wait, "limit": jobs.OUTPUT_LIMIT}, command)
             self._record(job_id, view)
             answer = _browse_answer(view)
@@ -7095,7 +7125,10 @@ class WorkVms:
     async def _status(self, session: LocalSession) -> dict[str, Any]:
         """The session's VM and its jobs; an implicit start in flight is reported `starting` before its row exists,
         with `started_at` and `queue_position` for a guest from `START_ANSWER` (an older one refuses fields its
-        contracts do not know). It looks where the session's tool calls look (`_own_scope`)."""
+        contracts do not know). It looks where the session's tool calls look (`_own_scope`). The jobs of a VM on another
+        device that could not be read are the tool error `unavailable` (`JOBS_UNREAD`), in time for the guest, and a VM
+        that ended there ends here, as for every other tool (`_placed_call`)."""
+        begun = time.monotonic()
         vm = await self._scoped_vm(session, self._own_scope(session))
         start = self._in_flight(session, vm)
         if vm is None:
@@ -7104,9 +7137,13 @@ class WorkVms:
             vm = start.vm
         found: list[dict[str, Any]] = []
         if vm.state == "running":
-            with contextlib.suppress(WorkVmError):  # the jobs lie on the task volume (`volume_ready`)
-                await self.volume_ready(vm, session.task_id)
-                found = [{**job, "started_at": _time(job["started_at"])} for job in await self._jobs(vm)]
+            async with self._placed_call(vm, "workvm_status", {}, begun):
+                try:
+                    await self.volume_ready(vm, session.task_id)  # the jobs lie on the task volume
+                    found = [{**job, "started_at": _time(job["started_at"])} for job in await self._jobs(vm)]
+                except WorkVmError:
+                    if vm.remote_placement is not None:
+                        raise CallFailed("unavailable", JOBS_UNREAD) from None
         state = vm.state if vm.state in ("starting", "running", "stopped") else "stopping"
         last = max(vm.last_used_at, self.last_call.get(vm.id, vm.last_used_at))
         workvm: dict[str, Any] = {

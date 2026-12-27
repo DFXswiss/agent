@@ -1411,9 +1411,11 @@ machine-id at first boot (cloud-init new instance-id).
   Once a minute a device that announced `work.placed` also reports every placement it holds, one call per device, and the hub ends a running one that two reports in a row do not name (`source_forgot`, 03-api.md §6.1): a runner that crashed before it recorded the VM, or lost its store, leaves no VM behind on another device.
   That task also asks the hub every 60 s how each placement stands, takes up the placed VMs again after a restart of the runner, and ends a VM whose placement ended with the reason `failed`, its running jobs `lost`.
   A call whose stream broke asks the hub every 2 s how the placement stands, and ends as soon as the hub says that it ended, else in time for the answer of its tool call; one whose stream holds is left to its own time.
-  The VM of an ended placement is deleted with that call, not at the next pass, so the next `workvm_exec` starts a new one.
-  The session hears once what became of a command whose call got no answer: it did not run, it ran and its result is lost, or it is not known whether it ran.
-  Only a command that did not run may be run again without a look at what it did.
+  The VM of an ended placement is deleted with that call, not at the next pass; `workvm_exec` starts a new one once the hub took that end.
+  The session hears once what became of a command whose call got no answer: it did not run, it ran, or it is not known whether it ran.
+  "Did not run" is said only when its start was not sent whole or its device started no process for it; only such a command may be run again without a look at what it did.
+  While its VM may still run, the sentence names the job, whose result `workvm_output` gives; only the end of the VM makes a result lost.
+  `workvm_status` answers `unavailable` when the job list could not be read from the device, never an empty list.
   `workvm_output` and `workvm_kill` of a job whose VM ended there answer `not_found` and say that its end is not known.
   No long-lived process reaches a placed VM yet: the live picture of a browser and an SSH agent connection answer `workvm_unavailable` there.
 - **Not written any more** ([ADR-3022](../adr/3022-what-the-hub-stops-keeping.md)): a work VM is not logged.

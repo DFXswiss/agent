@@ -98,7 +98,8 @@ known, and a repeated ID whose result was given up is refused `call_expired`, ne
 stream, opens the stream again and repeats the call under the same ID (`RemoteShell`, at most `ATTEMPTS` times).
 The IDs are in the memory of the target's runner only, so after its restart it takes no placement up again
 (`placed_target`) and a repetition finds nobody: no call runs twice. What the source still knows of such a call is in
-`Sent`: it did not run (its last record was never begun), it ran (a record of its result came), or neither is known.
+`Sent`: it did not run (its last record was never begun), it ran (a record of its result or `call_expired` came), or
+neither is known.
 
 **The target's scratch files** - the input of a call until it ran, its kept output - are sealed with the key of the
 placement's task (`agent_runner.sealfile`, ADR-776 section 2b): the target binds the scratch directory to the task,
@@ -422,11 +423,14 @@ class Sent:
     """The call's last record was begun once: the target may have all of it, and only then it runs the call."""
     heard: bool = False
     """A record of the call's result came: it ran."""
+    refused: str | None = None
+    """The word of the target's `x` record that refused the call: `call_expired` for one that ran, any other also for
+    one whose kept answer it may not read any more (module docstring, "The target's scratch files")."""
 
     @property
     def ran(self) -> bool | None:
         """Whether the target ran the call; None: that is not known."""
-        if self.heard:
+        if self.heard or self.refused == "call_expired":
             return True
         return None if self.whole else False
 
@@ -987,6 +991,7 @@ class RemoteShell:
             # when the kept output could not be read to its end (module docstring)
             pending.done.set_exception(CallFailed(str(header.get("detail") or "")))
         elif kind == REFUSED and number == 0:
+            pending.sent.refused = str(header.get("error"))
             pending.done.set_result(ShellResult(self.refused, b"", False))
         else:
             raise LinkBroken("record_invalid")

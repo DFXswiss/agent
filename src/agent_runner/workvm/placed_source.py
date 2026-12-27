@@ -173,36 +173,40 @@ class PlacedShell:
                 await asyncio.wait(both, return_when=asyncio.FIRST_COMPLETED)
             if not call.done():
                 raise WorkVmError("workvm_unavailable")
-            return call.result()
+            found = call.result()
+            return found if sent.refused is None else dataclasses.replace(found, lost=Lost(sent.ran, False))
         except (remote.LinkBroken, remote.CallFailed, TimeoutError, CryptoError, WorkVmError) as error:
             await _stopped(call)
             ended = watch.result() if watch.done() else await self._ended()
             self.log(f"error={type(error).__name__}")
             return ShellResult(EXIT_TIMEOUT, b"", False, Lost(sent.ran, ended))
         finally:
-            await _stopped(call, watch)
-            if sink is not None:
-                sink.close()
+            try:
+                await _stopped(call, watch)
+            finally:  # also when the caller is cancelled once more meanwhile
+                if sink is not None:
+                    sink.close()
 
     async def _hopeless(self, sent: remote.Sent) -> bool:
         """Returns once a call without a stream need not be tried any longer: True when its placement ended, False when
         the answer of its tool call is due (`jobs.ANSWER_BY`), so the session still hears what became of it."""
-        due = jobs.ANSWER_BY.get()
         while True:
-            await asyncio.sleep(QUEUE_POLL)
+            await asyncio.sleep(QUEUE_POLL if sent.linked else max(_left(), 0.0))
             if sent.linked:
                 continue
             if await self._ended():
                 return True
-            if due is not None and time.monotonic() + QUEUE_POLL >= due:
+            if _left() <= 0 and not sent.linked:  # it may have got its stream while the hub was asked
                 return False
 
     async def _ended(self) -> bool:
-        """Whether the hub says that the placement ended; False without its word."""
-        if self.ended is None:
+        """Whether the hub says that the placement ended; False without its word, and unasked once the answer of the
+        tool call is due."""
+        left = _left()
+        if self.ended is None or left <= 0:
             return False
         try:
-            async with asyncio.timeout(QUEUE_POLL):
+            async with asyncio.timeout(left):
                 return await self.ended()
         except Exception as error:
             self.log(f"asked_error={type(error).__name__}")
@@ -217,13 +221,22 @@ class PlacedShell:
             await self.remote.close()
 
 
+def _left() -> float:
+    """How long one step of a call without a stream may take: `QUEUE_POLL`, and not beyond the due answer of its tool
+    call (`jobs.ANSWER_BY`)."""
+    due = jobs.ANSWER_BY.get()
+    return QUEUE_POLL if due is None else min(QUEUE_POLL, due - time.monotonic())
+
+
 async def _stopped(*tasks: asyncio.Future[Any]) -> None:
-    """End the tasks of a call. A cancellation that comes while `RemoteShell` drops a broken stream is swallowed there
-    with the end of the stream's reader, so it is given again until the task ended."""
-    for task in tasks:
-        while not task.done():
+    """End the tasks of a call, every one cancelled before the first wait. A cancellation that comes while `RemoteShell`
+    drops a broken stream is swallowed there with the end of the stream's reader, so it is given again until the task
+    ended."""
+    while going := [task for task in tasks if not task.done()]:
+        for task in going:
             task.cancel()
-            await asyncio.wait({task}, timeout=QUEUE_POLL)
+        await asyncio.wait(going, timeout=QUEUE_POLL)
+    for task in tasks:
         if not task.cancelled():
             task.exception()  # retrieved
 
@@ -253,8 +266,8 @@ class PlacedSource:
     ask: Callable[[Mapping[str, Any]], Awaitable[Any]] | None = None
     """The hub's route of the work starts (`Deps.start_request`), for a call without a stream (`PlacedShell`)."""
     over: dict[str, str] = field(default_factory=dict)
-    """How the hub said that a placement ended, by its ID, as a call of its VM heard it (`lost`); `settle` drops the
-    ones held no more."""
+    """How the hub said that a placement ended, by its ID, as a call of its VM (`lost`) or the pass (`_over`) heard it;
+    `settle` drops the ones held no more."""
 
     # -- calls -------------------------------------------------------------------------------------------------
 
@@ -288,7 +301,7 @@ class PlacedSource:
         row = await records.get(self.db, vm.id)
         if row is not None and row.state == RUNNING and row.remote_placement == vm.remote_placement:
             self._silent(vms, vm, state)
-            await vms._step("placed_lost", f"workvm_id={vm.id}", vms.delete(vm, reason="failed"))
+            await vms._step("placed_lost", f"workvm_id={vm.id}", vms.delete(vm, reason="failed", lost=True))
         return True
 
     async def _connect(self, vm: WorkVm) -> remote.RemoteShell:
@@ -521,7 +534,7 @@ class PlacedSource:
         else:
             reason = await self._over(vms, vm)
         if reason is not None:
-            if await vms.delete(vm, reason=reason):
+            if await vms.delete(vm, reason=reason, lost=str(vm.remote_placement) in self.over):
                 ended.append(vm.id)
         elif await self._idle(vms, vm):
             ended.append(vm.id)
@@ -541,11 +554,12 @@ class PlacedSource:
         state = await self._state(vms.deps.start_request, vm)
         if state is None:
             return None
+        self.over[str(vm.remote_placement)] = state
         self._silent(vms, vm, state)
         return "failed"
 
     def _silent(self, vms: WorkVms, vm: WorkVm, state: str) -> None:
-        """The placement ended: nobody answers there, so the VM's jobs end `lost` without being asked."""
+        """The placement ended: nobody answers there, so the browser and the test run of the VM do not ask it either."""
         self.log(f"runner.workvm placed_lost workvm_id={vm.id} placement={vm.remote_placement} {state}")
         vms.alerted.add(vm.id)
 
