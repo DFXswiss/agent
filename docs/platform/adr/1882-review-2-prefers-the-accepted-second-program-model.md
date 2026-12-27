@@ -15,6 +15,7 @@ Amended on 2026-12-25 on the owner's order to manage them completely (section "B
 Amended on 2026-12-26 (section "Built: a limit per program" point 7): the organization's list makes no signature check in its request; a record whose check is not made yet is named as such, and the hub makes the check right after the answer.
 Amended on 2026-12-26 (section "Amendment of 2026-12-26: a reviewer waits for a device of its program"): devices that are closed for new sessions, offline or full are no reason to fall back; `no_device` means that no other device of the workgroup could ever start the reviewer.
 Amended on 2026-12-27 (section "Built: a limit per program" point 5): a rotation in one request takes at most 1 MiB of ciphertext; more comes in parts, like more than 222 records.
+Amended on 2026-12-27 by the owner's decision that no subscription is a primary one (section "Amendment of 2026-12-27: every subscription is an equal record"): every record of the second program is measured by its ID, at once after its login.
 Amends [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md) decision 3 (the model of Review 2) and, for one narrow case, [ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) section 6 (the pin of a task's sessions);
 its amendment of 2026-12-21 also amends ADR-1027's amendment of 2026-12-14 point 2, the amendment of 2026-12-14 of [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) and section 1 of [ADR-1892](1892-subscriptions-owned-by-an-organization.md);
 builds on [ADR-021](021-single-agent-software-v1.md) (the attack-suite gate) and keeps [ADR-775](775-production-logs-through-the-hub.md) section 3 (as amended on 2026-12-23: the second program's family is a permitted provider family).
@@ -827,6 +828,46 @@ The session that runs this task took these decisions under the owner's order; th
 
 Until the runner's part runs on every device that holds the organization's key, no further record may exist, because of the pending renewal of point 5.
 While the switch `org_program_subscriptions` is off, neither a login nor a move creates one.
+
+## Amendment of 2026-12-27: every subscription is an equal record
+
+### Defect
+
+- The central executor read the quota of one second-program record per owner, the one of `/v1/device/credentials`; the hub refused `quota.family` with a record ID.
+  A further record of an organization was therefore never measured: its reading and its state stayed empty, and the list called it not measured.
+- When the measured record was removed while a further one existed, nothing measured the one that was left.
+- The first reading after a login waited for the next round of the task `quota`, for both programs.
+
+### Owner decision (2026-12-27)
+
+- The platform handles the subscriptions of the second program exactly like those of the first program.
+- There is no primary subscription: every subscription of an owner is an equal record with its own ID, measured, renewed, used and shown the same way.
+  It holds for both programs, a person's own first-program record included.
+- Where a rule needs exactly one record for a purpose, that is a use of a record and never a kind of record.
+
+### Built: the measurement
+
+1. `quota.family` names its record with `subscription_id` (`subscriptions.api` 10); the hub keeps the reading, the history and the limits with exactly that record (`agent_hub.subscriptions.store.record_keys`, `history.record_program_reading`).
+2. The central executor measures every record of an owner by its ID with the schedule of the first program's further records (`agent_runner.quota.program_quota`): one that does not answer or open stops no other.
+3. A login brings the first reading with it (`agent_runner.quota.after_login`), for both programs: the device the hub names for the owner reads as soon as it knows the record version.
+   When its last desired state is older than the owner's first subscription, a central executor fetches the state first.
+4. Only a central executor reads the second program's quota, as decided on 2026-12-22 ([ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) section 2); the first program is measured by one wherever one is eligible, so this is no difference that keeps a subscription unmeasured.
+
+### Built: the use of a subscription and the family of a session
+
+1. The runner named no record for the requests of a second-program session, and the hub kept only records of the first program, so every view of the use left these subscriptions out.
+   Now the runner keeps the record its last carried out order names or was opened from (`runner.session.served_record`) and names it with each `usage` item, also in the relay form.
+2. The hub keeps the use of a second-program record its owner's sessions run on, a person's or an organization's (`agent_hub.subscriptions.shared.OWN_RECORD`, `agent_hub.subscriptions.outbox`), and counts it as `own_subscription` or `shared`.
+   The use of the time before stays without a record: no stored fact names it.
+3. A session row names the provider family of the session's combination, else of its task's ([ADR-791](791-one-model-and-provider-family-per-session.md) as amended by [ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md)).
+   `hub.session.bound_family` comes from the access kind, whose names are the same for every family, so it said the first program's family for each of them.
+   A session bound to DFX access keeps `openrouter`.
+   The column and the device state keep their two values: every decision that needs the family reads the combination.
+
+### Not built yet
+
+- Records, routes, contracts, tool and web still carry the mark `primary` and store that record apart; removing it for both programs, with the migration of the stored records, is the next change of this order.
+- The login options, `use` and `mailbox` of the second program and the display follow after it.
 
 ## What remains before the preferred model applies
 
