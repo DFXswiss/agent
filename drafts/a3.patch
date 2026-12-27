@@ -33,7 +33,7 @@ index c5a80ea43..28c873b37 100644
  
  GET /o/{org}/pulls/repos,0.6,2026-12-26T10:15:18.505Z,
 diff --git a/docs/platform/spec/06-web.md b/docs/platform/spec/06-web.md
-index 6b5078fd8..965948207 100644
+index 6b5078fd8..0d69c050f 100644
 --- a/docs/platform/spec/06-web.md
 +++ b/docs/platform/spec/06-web.md
 @@ -276,7 +276,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
@@ -71,6 +71,14 @@ index 6b5078fd8..965948207 100644
      - volume: at most ten rows per list keep the page within the budget of the volume gate; the list pages of pull requests keep the window of heavy rows (`PULLS_MAX_ROWS`, §5.6 "Volume")
      - age filter: while the feature `pulls_age_filter` is also on, the filter "Age" (All, > 24h, > 3d, > 7d; the segmented control, `age.tsx`) stands beside "Responsible person" (ADR-1516 section 11)
      - the chosen age stands in the address as `?age=` (`24h`, `3d`, `7d`, `all`; the former `stale` reads as `24h`), goes with the links between the pages and reaches every read of the page as the query `age` (contracts/changes/PULLS-AGE-FILTER.md)
+@@ -2058,6 +2057,7 @@ A row in the state `noagent` whose record is `done/pull_*` shows the words of th
+ A filter by one of the five states (the Home tiles, the status select of the filter bar) is the hub's query parameter `work_state` of the list and of the counters (filter key `work_state`); the hub decides which rows such a list holds, so a changed row does not move into it from a frame and the list loads again instead.
+ Each entry of the hub's `people` names the person's open tasks per state (`by_work_state`); "Members" shows Open, Waiting and Running per person from it and adds up nothing.
+ The tile "Finished today" opens the list with the hub's query parameter `done_today`, the zone of the reader's day the counters counted in (`UTC` for counters read without `tz`; filter key `done_today`, `withDoneToday`), so the list holds exactly the tasks `done_today` counts; the hub decides its rows, as for `work_state`.
++The task overview takes the same filter from its address (`/o/:org/tasks?done_today=1`, in the hub's UTC day), names it in words above "More filters and counts" and clears it there or with "Reset"; its counters leave the filter out.
+ "More filters" of the filter bar contains those counters and the remaining
+ filters.
+ Sort: latest activity (default), newest, most urgent (`order=urgency`), and by consumption
 diff --git a/src/agent_hub/static_routes.py b/src/agent_hub/static_routes.py
 index 5fad34e45..b1f6ab434 100644
 --- a/src/agent_hub/static_routes.py
@@ -340,10 +348,37 @@ index d45c9e55a..0db8f0150 100644
      '/o/:org/pulls/repos/:owner/:name',
      '/o/:org/w/:wg/pulls',
 diff --git a/web/src/core/pulls/links.ts b/web/src/core/pulls/links.ts
-index ba764de19..c2b3484ad 100644
+index ba764de19..fcd286581 100644
 --- a/web/src/core/pulls/links.ts
 +++ b/web/src/core/pulls/links.ts
-@@ -97,6 +97,7 @@ import { sendErrorCode } from '../tasks/send';
+@@ -52,10 +52,10 @@
+ //   as the hub decided it; a malformed one refuses the row. A merged link is no open link, so the workgroup's open list
+ //   never holds one: the links whose obligation is open are their own list (`state=obligation`, `obligationsKey`),
+ //   which the sub-page "Merged, reviews or fixes pending" reads (`ui/screens/pulls/PullsObligationsScreen.tsx`).
+-// - While the hub has the feature `pulls_one_page` on (contracts/changes/PULLS-ONE-PAGE.md) the one page "Pull
+-//   Requests" reads the open list and the list of open obligations of one responsible person with the query `person`:
+-//   each is a list of its own (`personListKey`), with the hub's figures of that person, read anew with the others
+-//   (`refreshCounts`) and, after a change of a link's person, read anew as a whole (`setAssignee`).
++// - `loadQuery`: while the hub has the feature `pulls_one_page` on (contracts/changes/PULLS-ONE-PAGE.md) the one page
++//   "Pull Requests" and its list pages read lists the hub orders, filters and counts, each under its own query
++//   (`core/pulls/queries.ts`); those on the screen are read anew as a whole after a link, an unlink or a change of a
++//   link's person (`rereadQueries`).
+ import { openPrLinkBody, prLinkBodyKey, prLinkKey, prLinkTag, sealPrLink } from '../crypto/context';
+ import type { Secret } from '../crypto/secret';
+ import { isUuid7 } from '../encoding/ids';
+@@ -72,11 +72,6 @@ import {
+   type ListFigures,
+   listPage,
+   obligationsKey,
+-  figuresAgeOf,
+-  figuresKey,
+-  filteredListKey,
+-  filtersOf,
+-  isPersonListOf,
+   type PullLink,
+   removeLink,
+   setLinkAssignee,
+@@ -97,6 +92,7 @@ import { sendErrorCode } from '../tasks/send';
  import type { PullRef } from './address';
  import { readAutoFix } from './autoFix';
  import { isAutoMergeField, parseAutoMerge } from './autoMerge';
@@ -351,7 +386,7 @@ index ba764de19..c2b3484ad 100644
  
  /** Links per page of a list (the hub's default; at most 200). */
  export const LIST_LIMIT = 100;
-@@ -217,15 +218,28 @@ export function parseCounts(value: unknown): PullCounts | null | undefined {
+@@ -217,15 +213,28 @@ export function parseCounts(value: unknown): PullCounts | null | undefined {
    return COUNT_KEYS.every((key) => counts[key] <= counts.open) ? counts : undefined;
  }
  
@@ -383,12 +418,32 @@ index ba764de19..c2b3484ad 100644
        : null,
    );
    if (people.some((item) => item === null)) return undefined;
-@@ -344,7 +358,17 @@ async function readPage(
-   person: string | null = null,
-   age: string | null = null,
+@@ -308,16 +317,10 @@ function listQuery(
+   cursor: string | null,
+   limit: number,
+   obligations = false,
+-  person: string | null = null,
+-  age: string | null = null,
+ ): string {
+   const params = new URLSearchParams();
+   if (task !== null) params.set('task', task);
+   else params.set('state', obligations ? 'obligation' : 'open');
+-  // only the one page asks for one person's list (the feature `pulls_one_page`, PULLS-ONE-PAGE) and for the pull
+-  // requests older than an age (the feature `pulls_age_filter`, PULLS-AGE-FILTER)
+-  if (person !== null) params.set('person', person);
+-  if (age !== null) params.set('age', age);
+   if (cursor !== null) params.set('cursor', cursor);
+   params.set('limit', String(limit));
+   return params.toString();
+@@ -341,10 +344,18 @@ async function readPage(
+   cursor: string | null,
+   limit: number,
+   obligations = false,
+-  person: string | null = null,
+-  age: string | null = null,
  ): Promise<Page> {
 -  const query = listQuery(task, cursor, limit, obligations, person, age);
-+  return readLinks(context, org, wg, listQuery(task, cursor, limit, obligations, person, age), task);
++  return readLinks(context, org, wg, listQuery(task, cursor, limit, obligations), task);
 +}
 +
 +/** One page of links as the hub answers the query string `query` (of one task with `task`). */
@@ -402,7 +457,7 @@ index ba764de19..c2b3484ad 100644
    const body = await context.client.request('GET', `/v1/workgroups/${encodeURIComponent(wg)}/pr-links?${query}`);
    const counts = isRecord(body) ? parseCounts(body.counts) : undefined;
    const stalePeople = isRecord(body) ? parseStalePeople(body.stale_people) : undefined;
-@@ -357,7 +381,9 @@ async function readPage(
+@@ -357,7 +368,9 @@ async function readPage(
      !(body.next_cursor === null || typeof body.next_cursor === 'string') ||
      counts === undefined ||
      stalePeople === undefined ||
@@ -413,7 +468,7 @@ index ba764de19..c2b3484ad 100644
    ) {
      throw new HubError('unavailable', 200);
    }
-@@ -366,7 +392,14 @@ async function readPage(
+@@ -366,7 +379,14 @@ async function readPage(
      (row) => task === null || row.task_id === task || row.watching_task_id === task,
    );
    const items = await Promise.all(rows.map((row) => openLink(context.store, org, wg, row.epoch!, row.tag!, row)));
@@ -429,7 +484,47 @@ index ba764de19..c2b3484ad 100644
  }
  
  /** The number of the newest read of each list of a store (module comment: only the newest read writes its list). */
-@@ -429,6 +462,40 @@ export async function loadLinks(
+@@ -386,10 +406,9 @@ function beginRead(store: Store, key: string): () => boolean {
+ 
+ /**
+  * The first page (`more` false) or the next page of the links of `wg` (of one task with `task`; with `obligations`
+- * the workgroup's links whose merge obligation is open, under `obligationsKey`; with `person` the workgroup's open or
+- * obligations list of that responsible person as the hub filters it, under `personListKey`); a list that is loading
+- * or has no further page is left alone. With `autoFix` the page is followed by the read of its pull requests'
+- * auto-fix (module comment).
++ * the workgroup's links whose merge obligation is open, under `obligationsKey`); a list that is loading or has no
++ * further page is left alone. With `autoFix` the page is followed by the read of its pull requests' auto-fix (module
++ * comment).
+  */
+ export async function loadLinks(
+   context: TasksContext,
+@@ -400,15 +419,11 @@ export async function loadLinks(
+   options: {
+     readonly autoFix?: boolean;
+     readonly obligations?: boolean;
+-    readonly person?: string | null;
+-    readonly age?: string | null;
+   } = {},
+ ): Promise<void> {
+   const { store } = context;
+   const obligations = options.obligations === true;
+-  const person = task === null ? (options.person ?? null) : null;
+-  const age = task === null ? (options.age ?? null) : null;
+-  const key = filteredListKey(wg, person, age, obligations) ?? (obligations ? obligationsKey(wg) : listKey(wg, task));
++  const key = obligations ? obligationsKey(wg) : listKey(wg, task);
+   const known = store.getState().pulls.lists[key];
+   if (more && (known === undefined || known.status === 'loading' || known.nextCursor === null)) return;
+   const generation = store.generation;
+@@ -419,7 +434,7 @@ export async function loadLinks(
+   let page: Page;
+   try {
+     const cursor = more ? known!.nextCursor : null;
+-    page = await readPage(context, org, wg, obligations ? null : task, cursor, LIST_LIMIT, obligations, person, age);
++    page = await readPage(context, org, wg, obligations ? null : task, cursor, LIST_LIMIT, obligations);
+   } catch (error) {
+     if (current()) listFailed(store, key, sendErrorCode(error));
+     return;
+@@ -429,6 +444,40 @@ export async function loadLinks(
    if (options.autoFix === true) await readAutoFix(context, org, pullsOf(page.items));
  }
  
@@ -470,7 +565,7 @@ index ba764de19..c2b3484ad 100644
  /** The epochs of `wg` whose key the browser holds, newest first. */
  export function heldEpochs(store: Store, org: string, wg: string): number[] {
    const prefix = epochKey(WG, wg, 0).slice(0, -1);
-@@ -517,6 +584,8 @@ export async function linkPull(
+@@ -517,6 +566,8 @@ export async function linkPull(
      await refreshCounts(context, org, wg);
      // the new row shows its pull request's auto-fix as the hub holds it (module comment)
      if (store.generation === generation) await readAutoFix(context, org, pullsOf([link]));
@@ -479,7 +574,63 @@ index ba764de19..c2b3484ad 100644
    }
    return answer.created ? { status: 'created', link } : { status: 'exists', links: [link] };
  }
-@@ -588,6 +657,7 @@ export async function unlinkPull(context: TasksContext, link: PullLink): Promise
+@@ -526,48 +577,15 @@ export async function linkPull(
+  *  `stale_people` (the client computes no figure, CONTRIBUTING "The frontend shows what the database holds"). Nothing
+  *  is read for a list that is not loaded or has no figures (an older hub); a failed read keeps the figures it had. */
+ export async function refreshCounts(context: TasksContext, org: string, wg: string): Promise<void> {
+-  // the workgroup's open list and every loaded open list of one person (`personListKey`, only the one page reads them)
+-  const lists = context.store.getState().pulls.lists;
+-  const keys = Object.keys(lists).filter(
+-    (key) =>
+-      (key === listKey(wg, null) || figuresAgeOf(key, wg) !== undefined || isPersonListOf(key, wg)) &&
+-      lists[key]?.counts !== undefined,
+-  );
+-  await Promise.all(keys.map((key) => refreshListCounts(context, org, wg, key)));
+-}
+-
+-/** The hub's figures of the workgroup's whole open list, for every person (`counts`, `stale_people`, `open_people`),
+- *  under `figuresKey`: one row of the first page, whose row is not kept; the one page reads them for its numbers per
+- *  person, while no person is chosen (PULLS-ONE-PAGE). With `age` (the feature `pulls_age_filter`, PULLS-AGE-FILTER)
+- *  the figures of the pull requests older than it, under their own key. A failed read keeps the figures it had. */
+-export async function loadFigures(
+-  context: TasksContext,
+-  org: string,
+-  wg: string,
+-  age: string | null = null,
+-): Promise<void> {
+-  const generation = context.store.generation;
+-  const key = figuresKey(wg, age);
+-  const newest = beginRead(context.store, key);
+-  try {
+-    const page = await readPage(context, org, wg, null, null, 1, false, null, age);
+-    if (context.store.generation !== generation || !newest()) return;
+-    listPage(context.store, key, [], null, true, page.figures);
+-  } catch (error) {
+-    if (context.store.generation === generation && newest()) listFailed(context.store, key, sendErrorCode(error));
+-  }
+-}
+-
+-/** `refreshCounts` of one list: the person and the age of a filtered list (`filtersOf`) or of a list of figures
+- *  (`figuresAgeOf`) go with its read. */
+-async function refreshListCounts(context: TasksContext, org: string, wg: string, key: string): Promise<void> {
+-  const generation = context.store.generation;
+-  const filters = filtersOf(key, wg) ?? { person: null, age: figuresAgeOf(key, wg) ?? null };
++  const { store } = context;
++  const key = listKey(wg, null);
++  if (store.getState().pulls.lists[key]?.counts === undefined) return;
++  const generation = store.generation;
+   try {
+-    const page = await readPage(context, org, wg, null, null, 1, false, filters.person, filters.age);
++    const page = await readPage(context, org, wg, null, null, 1);
+     // an answer after a sign-out writes nothing into the next person's store
+-    if (context.store.generation !== generation) return;
+-    if (page.figures.counts !== null) setListCounts(context.store, key, page.figures);
++    if (store.generation !== generation) return;
++    if (page.figures.counts !== null) setListCounts(store, key, page.figures);
+   } catch {
+     // the figures stay as the last read gave them
+   }
+@@ -588,6 +606,7 @@ export async function unlinkPull(context: TasksContext, link: PullLink): Promise
    // an answer after a sign-out writes nothing into the next person's store
    if (context.store.generation !== generation) return;
    removeLink(context.store, link);
@@ -487,10 +638,31 @@ index ba764de19..c2b3484ad 100644
  }
  
  /** Sets the responsible person of a link (null: the one of its task again; module comment) of organization `org`: the
-@@ -638,6 +708,7 @@ export async function setAssignee(
-       ...filtersOf(key, link.wg, true),
-     });
+@@ -619,25 +638,11 @@ export async function setAssignee(
+   setLinkAssignee(context.store, link, answer.assignee_id as string | null, person);
+   // the counts do not change with a link's person, only its breakdown per person: read anew only for a list that holds
+   // the hub's breakdown, so a hub with the feature off gets no request more than before
+-  const lists = context.store.getState().pulls.lists;
+-  const persons = Object.keys(lists).filter((key) => isPersonListOf(key, link.wg));
+-  const figures = lists[figuresKey(link.wg)]?.stalePeople !== undefined;
+-  if (lists[listKey(link.wg, null)]?.stalePeople !== undefined || figures || persons.length > 0) {
++  if (context.store.getState().pulls.lists[listKey(link.wg, null)]?.stalePeople !== undefined) {
+     await refreshCounts(context, org, link.wg);
    }
+-  // a list of one person (only the one page reads them), the open list and the list of open obligations alike, holds
+-  // other links once a link's person changed: read anew (`loadLinks` writes nothing after a sign-out)
+-  for (const key of persons) {
+-    await loadLinks(context, org, link.wg, null, false, { autoFix: true, ...filtersOf(key, link.wg) });
+-  }
+-  const owed = Object.keys(lists).filter((key) => isPersonListOf(key, link.wg, true));
+-  for (const key of owed) {
+-    await loadLinks(context, org, link.wg, null, false, {
+-      autoFix: true,
+-      obligations: true,
+-      ...filtersOf(key, link.wg, true),
+-    });
+-  }
++  // the hub decides which of the lists it orders and filters hold the link now
 +  if (context.store.generation === generation) await rereadQueries(context.store, link.wg);
  }
  
@@ -584,10 +756,51 @@ index 000000000..18bb41dd1
 +  }
 +}
 diff --git a/web/src/core/pulls/state.ts b/web/src/core/pulls/state.ts
-index 3f7f2a528..149ef6c46 100644
+index 3f7f2a528..419a0dd74 100644
 --- a/web/src/core/pulls/state.ts
 +++ b/web/src/core/pulls/state.ts
-@@ -106,15 +106,26 @@ export interface ListFigures {
+@@ -39,40 +39,6 @@ export const linkId = (wg: string, epoch: number, tag: string): string => `${wg}
+ export const listKey = (wg: string, task: string | null): string => `${wg} ${task ?? ''}`;
+ /** The workgroup's list of the links whose merge obligation is open (ADR-1153, `state=obligation`). */
+ export const obligationsKey = (wg: string): string => `${wg} obligation`;
+-/** The workgroup's open list (or with `obligations` its list of open obligations) of one responsible person, as the
+- *  hub filters it (the query `person`, contracts/changes/PULLS-ONE-PAGE.md): a list of its own, never a part of the
+- *  whole list's IDs or figures. */
+-export const personListKey = (wg: string, person: string, obligations = false): string =>
+-  `${wg} ${obligations ? 'obligation' : 'open'} person ${person}`;
+-/** The workgroup's open list (or its list of open obligations) as the hub filters it by the page's filters at the top:
+- *  the responsible person (null: every person) and the age (null: every age, the query `age` of the feature
+- *  `pulls_age_filter`, ADR-1516 section 11). Without an age it is `personListKey`; with one a list of its own as well. */
+-export const filteredListKey = (
+-  wg: string,
+-  person: string | null,
+-  age: string | null,
+-  obligations = false,
+-): string | null => {
+-  if (age === null) return person === null ? null : personListKey(wg, person, obligations);
+-  return `${wg} ${obligations ? 'obligation' : 'open'} age ${age} person ${person ?? ''}`;
+-};
+-/** Whether `key` is a list of `wg` the page's filters at the top keep (`filteredListKey`, the open or the obligations
+- *  list). */
+-export const isPersonListOf = (key: string, wg: string, obligations = false): boolean =>
+-  key.startsWith(`${wg} ${obligations ? 'obligation' : 'open'} person `) ||
+-  key.startsWith(`${wg} ${obligations ? 'obligation' : 'open'} age `);
+-/** The person and the age of a list `filteredListKey` made, null for any other key. */
+-export function filtersOf(
+-  key: string,
+-  wg: string,
+-  obligations = false,
+-): { readonly person: string | null; readonly age: string | null } | null {
+-  const kind = `${wg} ${obligations ? 'obligation' : 'open'} `;
+-  if (key.startsWith(`${kind}person `)) return { person: key.slice(`${kind}person `.length), age: null };
+-  const found = key.startsWith(`${kind}age `) ? /^(\S+) person (.*)$/.exec(key.slice(`${kind}age `.length)) : null;
+-  if (found === null) return null;
+-  return { age: found[1]!, person: found[2] === '' ? null : found[2]! };
+-}
+ /** `wg` and the pull request's key (`core/pulls/address.ts` `pullKey`). */
+ export const statusKey = (wg: string, key: string): string => `${wg} ${key}`;
+ 
+@@ -106,28 +72,28 @@ export interface ListFigures {
    readonly stalePeople: readonly StalePerson[] | null;
    /** The open pull requests per person (`open_people`, PULLS-ONE-PAGE); absent from a hub without it. */
    readonly openPeople?: readonly StalePerson[] | null;
@@ -614,8 +827,21 @@ index 3f7f2a528..149ef6c46 100644
 +  ...(openPeopleTotal !== null && { openPeopleTotal }),
  });
  
- /** The list that holds only the figures of a workgroup's whole open list, for every person (the one page "Pull
-@@ -155,6 +166,8 @@ export function listPage(
+-/** The list that holds only the figures of a workgroup's whole open list, for every person (the one page "Pull
+- *  Requests" reads them for its numbers per person, while no person is chosen; PULLS-ONE-PAGE). */
+-export const figuresKey = (wg: string, age: string | null = null): string =>
+-  age === null ? `${wg} figures` : `${wg} figures ${age}`;
+-
+-/** The age of a list of figures (`figuresKey`) of `wg`: null for the figures of every age, undefined for another key. */
+-export function figuresAgeOf(key: string, wg: string): string | null | undefined {
+-  if (key === figuresKey(wg)) return null;
+-  return key.startsWith(`${figuresKey(wg)} `) ? key.slice(figuresKey(wg).length + 1) : undefined;
+-}
+-
+ /** A page of a list: the links enter `links`; the first page replaces the IDs and the hub's figures (`counts` and
+  *  `stalePeople`, each absent from an older hub), a further one appends and keeps them. A link whose kept state changed
+  *  supersedes the device answer of its pull request (`supersede`). */
+@@ -155,6 +121,8 @@ export function listPage(
            counts: known.counts ?? null,
            stalePeople: known.stalePeople ?? null,
            openPeople: known.openPeople ?? null,
@@ -624,6 +850,24 @@ index 3f7f2a528..149ef6c46 100644
          };
      return {
        ...state,
+@@ -196,14 +164,13 @@ export function setListCounts(store: Store, key: string, figures: ListFigures):
+   });
+ }
+ 
+-/** A new link enters every loaded list it belongs to (the workgroup's, its task's and, when the hub named its person,
+- *  that person's open list) at the top. */
++/** A new link enters every loaded list it belongs to (the workgroup's and its task's) at the top. A list the hub orders
++ *  and filters is read again instead (`core/pulls/queries.ts` `rereadQueries`). */
+ export function addLink(store: Store, link: PullLink): void {
+   const id = idOf(link);
+   store.update('pulls', (state) => {
+     const lists = { ...state.lists };
+-    const own = link.personId === undefined ? [] : [personListKey(link.wg, link.personId)];
+-    for (const key of [listKey(link.wg, null), listKey(link.wg, link.taskId), ...own]) {
++    for (const key of [listKey(link.wg, null), listKey(link.wg, link.taskId)]) {
+       const list = state.lists[key];
+       if (list !== undefined) lists[key] = { ...list, ids: [id, ...list.ids.filter((other) => other !== id)] };
+     }
 diff --git a/web/src/core/repos/openAll.ts b/web/src/core/repos/openAll.ts
 index 4ef42f31f..f69beee0d 100644
 --- a/web/src/core/repos/openAll.ts
@@ -856,6 +1100,64 @@ index 6174c04f6..29c86c7d2 100644
            loaded={items.length}
            empty={
              partial ? (
+diff --git a/web/src/ui/pulls/LinkList.tsx b/web/src/ui/pulls/LinkList.tsx
+index 7a0fb92a9..8d5dbf764 100644
+--- a/web/src/ui/pulls/LinkList.tsx
++++ b/web/src/ui/pulls/LinkList.tsx
+@@ -14,7 +14,6 @@ import {
+   linkList,
+   listKey,
+   obligationsKey,
+-  filteredListKey,
+   type PullLink,
+ } from '../../core/pulls/state';
+ import type { StoreState } from '../../core/store/store';
+@@ -55,11 +54,9 @@ export interface Links {
+ 
+ /**
+  * The links of `wg` (of one task with `task`; with `obligations` the workgroup's links whose merge obligation is open,
+- * ADR-1153; with `person` the workgroup's list of that responsible person as the hub filters it, PULLS-ONE-PAGE; with
+- * `age` only the pull requests older than it, PULLS-AGE-FILTER), the
+- * first page loaded when the list is shown (module comment). With `read` false (the workgroup is being unlocked: no
+- * key of its current epoch, ADR-058 section 2) nothing is read, since no body could be opened; the first page is read
+- * once `read` turns true.
++ * ADR-1153), the first page loaded when the list is shown (module comment). With `read` false (the workgroup is being
++ * unlocked: no key of its current epoch, ADR-058 section 2) nothing is read, since no body could be opened; the first
++ * page is read once `read` turns true.
+  */
+ export function useLinks(
+   org: string,
+@@ -67,12 +64,9 @@ export function useLinks(
+   task: string | null,
+   read = true,
+   obligations = false,
+-  person: string | null = null,
+-  age: string | null = null,
+ ): Links {
+   const { app } = useAppEnv();
+-  const filtered = task === null ? filteredListKey(wg, person, age, obligations) : null;
+-  const key = filtered ?? (obligations ? obligationsKey(wg) : listKey(wg, task));
++  const key = obligations ? obligationsKey(wg) : listKey(wg, task);
+   const list = useStore((state) => linkList(state.pulls, key), app.store);
+   const select = useMemo(() => selectLinks(key), [key]);
+   const items = useStore(select, app.store);
+@@ -80,12 +74,12 @@ export function useLinks(
+   // read anew when the hub switches the feature on
+   const fixOn = useStore(autoFixOn, app.store);
+   const more = useCallback(
+-    () => void loadLinks(app.tasks, org, wg, task, true, { autoFix: true, obligations, person, age }),
+-    [app, org, wg, task, obligations, person, age],
++    () => void loadLinks(app.tasks, org, wg, task, true, { autoFix: true, obligations }),
++    [app, org, wg, task, obligations],
+   );
+   const reload = useCallback(
+-    () => void loadLinks(app.tasks, org, wg, task, false, { autoFix: true, obligations, person, age }),
+-    [app, org, wg, task, obligations, person, age],
++    () => void loadLinks(app.tasks, org, wg, task, false, { autoFix: true, obligations }),
++    [app, org, wg, task, obligations],
+   );
+   useEffect(() => {
+     if (read) reload();
 diff --git a/web/src/ui/pulls/useLinkQuery.ts b/web/src/ui/pulls/useLinkQuery.ts
 new file mode 100644
 index 000000000..de2c49e5d
@@ -2975,6 +3277,106 @@ index efb1e60f8..102c98bf0 100644
 +  { path: '/o/:org/pulls/obligations', element: <DefaultWorkgroup page="obligations" /> },
 +  { path: '/o/:org/w/:wg/pulls/obligations', element: <PullsObligationsScreen /> },
  ];
+diff --git a/web/src/ui/screens/tasks/OverviewScreen.tsx b/web/src/ui/screens/tasks/OverviewScreen.tsx
+index d8fcde1b7..c0d00f0b9 100644
+--- a/web/src/ui/screens/tasks/OverviewScreen.tsx
++++ b/web/src/ui/screens/tasks/OverviewScreen.tsx
+@@ -41,7 +41,7 @@ import { Link, useParams } from 'react-router-dom';
+ import { QUERY_TEXT_KEY, SEARCH_KEY, SORT_KEY } from '../../../core/calm/query';
+ import { isSituation, SITUATIONS, situationList } from '../../../core/attention/situation';
+ import { countsScope } from '../../../core/tasks/counts';
+-import { isWorkState, withWorkState } from '../../../core/tasks/workStates';
++import { isWorkState, withDoneToday, withWorkState } from '../../../core/tasks/workStates';
+ import { NONE, ORDERS, type Order, parseFilter, withOpen, withQuery } from '../../../core/tasks/filters';
+ import { groupingFor, toggleCollapsed } from '../../../core/tasks/grouping';
+ import { HANDLING_COLUMN, taskHandlingOn, viewColumns } from '../../../core/tasks/handling';
+@@ -174,11 +174,25 @@ const VIEW_KEYS = [
+ ] as const;
+ /** The task state (`?work_state=`, one of the five states of the DFX Work design, `core/tasks/workStates.ts`). */
+ const WORK_STATE = 'work_state';
++/** "Finished today" (`?done_today=1`): the tasks the tile of the organization's card counts, in the hub's UTC day
++ *  (`withDoneToday`). It has no field of its own: the page names it in words with what clears it (`active`). */
++const DONE_TODAY = 'done_today';
+ /** The text of a query of the query language (`#query=`, ADR-906 section 6, WM-11): in the fragment, like the search
+  *  text, because it names sealed names and title words (`FRAGMENT_KEYS`); only while the hub has work management on; a
+  *  saved view keeps none (the saved filter keeps a query, `QueryBar`). */
+ const QUERY = QUERY_TEXT_KEY;
+-const KEYS: readonly string[] = [...VIEW_KEYS, SITUATION, OPEN, CAPTURE, VIEW, GROUP, KEPT, WORK_STATE, QUERY];
++const KEYS: readonly string[] = [
++  ...VIEW_KEYS,
++  SITUATION,
++  OPEN,
++  CAPTURE,
++  VIEW,
++  GROUP,
++  KEPT,
++  WORK_STATE,
++  DONE_TODAY,
++  QUERY,
++];
+ /** A button among the tools of the page's head (the design's quiet button). */
+ const HEAD_BUTTON =
+   'inline-flex min-h-11 items-center rounded border border-gray-300 bg-white px-4 text-sm font-medium text-gray-900 ' +
+@@ -384,6 +398,8 @@ export function OverviewScreen() {
+   // the task state of the filter bar (`?work_state=`): the hub's filter of the list key, so the list and the counters
+   // hold exactly the tasks of that state (`withWorkState`)
+   const workState = isWorkState(address[WORK_STATE]) ? address[WORK_STATE] : null;
++  // "Finished today" is a filter of the list alone: the counters leave it out (`countsTarget`)
++  const doneToday = address[DONE_TODAY] === YES;
+   // the query of the query language (ADR-906 section 6, WM-11): its hub part joins the list key, its browser part
+   // narrows the loaded rows (`useQuery`); a text that is no query applies nothing and says why
+   const queryText = personOn ? address[QUERY]! : '';
+@@ -393,8 +409,9 @@ export function OverviewScreen() {
+   // the browser's own (`useRangeMode`), else it stays the browser's and the counters count without it, as before;
+   // joined beyond the bounds of a hub tree they stay the browser's (`hubRangesFit`)
+   const rangeMode = useRangeMode();
++  const states = withWorkState(withOpen(hubKey(filter, activeTickets, listOrder, mine), openOnly), workState);
+   const key = withQuery(
+-    withWorkState(withOpen(hubKey(filter, activeTickets, listOrder, mine), openOnly), workState),
++    withDoneToday(states, doneToday ? null : false),
+     withTableQuery(query.hub, table.filters, rangeMode, openOnly),
+   );
+   // the fit counts what the list and the counters send: the open clause the key adds is part of the hub's tree
+@@ -539,6 +556,7 @@ export function OverviewScreen() {
+     labels.length > 0 ||
+     table.filters.length > 0 ||
+     table.notUnique ||
++    doneToday ||
+     ticketFiltered(activeTickets);
+   const filtered =
+     others || mine || workState !== null || situation !== null || search.trim() !== '' || queryText.trim() !== '';
+@@ -554,6 +572,7 @@ export function OverviewScreen() {
+     [MINE]: null,
+     [SITUATION]: null,
+     [WORK_STATE]: null,
++    [DONE_TODAY]: null,
+     [SORT_KEY]: null,
+     [QUERY]: null,
+     ...ticketChanges(NO_FILTERS),
+@@ -634,10 +653,20 @@ export function OverviewScreen() {
+     if (field === null) return t(`ticketing.column.${column}`);
+     return fieldNames.get(field) ?? t('ticketing.field.unknown');
+   };
+-  // the filters without a field of their own on the page - of a column the table does not show (a saved view's, or of
+-  // a column taken out of the table), and "Only not unique" without its column: each named in words with what clears
+-  // it, below "More filters and counts" (no chips: the design has none)
++  // the filters without a field of their own on the page - "Finished today", a filter of a column the table does not
++  // show (a saved view's, or of a column taken out of the table), and "Only not unique" without its column: each named
++  // in words with what clears it, above "More filters and counts" (no chips: the design has none)
+   const active: readonly ActiveFilter[] = [
++    ...(doneToday
++      ? [
++          {
++            key: DONE_TODAY,
++            label: t('attention.overview.done'),
++            value: t('ticketing.bool.yes'),
++            onRemove: () => write({ [DONE_TODAY]: null }),
++          },
++        ]
++      : []),
+     ...table.filters
+       .filter((item) => !HUB_COLUMNS.has(item.column) && !headerColumns.has(item.column))
+       .map((item) => ({
 diff --git a/web/tests/core/pulls/queries.test.ts b/web/tests/core/pulls/queries.test.ts
 new file mode 100644
 index 000000000..028d6ddc2
@@ -3229,18 +3631,28 @@ index fd24cc2ec..ff8cc84c4 100644
          if (asksFor(text, all) > MOST) add(file, 'request', file, 1);
          for (const module of new Set(imports(file, text, sources)))
 diff --git a/web/tests/ui/age-filter.test.tsx b/web/tests/ui/age-filter.test.tsx
-index 7ca91f906..f5f5104d7 100644
+index 7ca91f906..de2824706 100644
 --- a/web/tests/ui/age-filter.test.tsx
 +++ b/web/tests/ui/age-filter.test.tsx
-@@ -8,6 +8,7 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-libra
+@@ -7,16 +7,7 @@
+ import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
  import { afterEach, describe, expect, it, vi } from 'vitest';
  import { AGE_CHOICES, ageOf } from '../../src/core/pulls/age';
- import { loadFigures, loadLinks, refreshCounts } from '../../src/core/pulls/links';
+-import { loadFigures, loadLinks, refreshCounts } from '../../src/core/pulls/links';
+-import {
+-  figuresAgeOf,
+-  figuresKey,
+-  filteredListKey,
+-  filtersOf,
+-  isPersonListOf,
+-  linkList,
+-  personListKey,
+-} from '../../src/core/pulls/state';
 +import { linkSearch, queryKey } from '../../src/core/pulls/queries';
- import {
-   figuresAgeOf,
-   figuresKey,
-@@ -72,7 +73,7 @@ async function scene(t: TaskWorld) {
+ import { loadOpenCounts, loadOpenList } from '../../src/core/repos/openCounts';
+ import { historyTarget, loadOpenHistory } from '../../src/core/repos/openHistory';
+ import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
+@@ -72,7 +63,7 @@ async function scene(t: TaskWorld) {
    t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_after: null, head: 0 }));
    t.client.on(`GET /v1/orgs/${t.org}/pulls/open-counts`, (_body: unknown, target: string) => {
      const open = OPEN[ageIn(target)]!;
@@ -3249,7 +3661,7 @@ index 7ca91f906..f5f5104d7 100644
    });
    t.client.on(`GET /v1/orgs/${t.org}/pulls/open-list`, (_body: unknown, target: string) => ({
      repo: 'example-org/app',
-@@ -105,15 +106,17 @@ async function scene(t: TaskWorld) {
+@@ -105,15 +96,17 @@ async function scene(t: TaskWorld) {
      person_id: t.me.id,
    };
    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, (_body: unknown, target: string) => {
@@ -3268,7 +3680,7 @@ index 7ca91f906..f5f5104d7 100644
      };
    });
  }
-@@ -259,7 +262,8 @@ describe('the age filter (switch on)', () => {
+@@ -259,7 +252,8 @@ describe('the age filter (switch on)', () => {
          reads(t, '/open-counts').some((target) => ageIn(target) === '24h' && target.includes(`person=${t.me.id}`)),
        ).toBe(true),
      );
@@ -3278,6 +3690,64 @@ index 7ca91f906..f5f5104d7 100644
      // the repository's link carries the person and the age, and its page reads and keeps them
      const link = await screen.findByTestId('open-pulls.name');
      const href = link.getAttribute('href')!;
+@@ -368,7 +362,7 @@ describe('the age filter without the one page', () => {
+ });
+ 
+ describe('the age in the core', () => {
+-  it('reads the address, keys the lists and names the age in every read', async () => {
++  it('reads the address and names the age in every read', async () => {
+     expect(AGE_CHOICES).toEqual(['24h', '3d', '7d']);
+     expect([ageOf('24h'), ageOf('3d'), ageOf('7d'), ageOf('stale'), ageOf(''), ageOf('30d')]).toEqual([
+       '24h',
+@@ -378,26 +372,6 @@ describe('the age in the core', () => {
+       null,
+       null,
+     ]);
+-    const wg = 'w';
+-    expect(filteredListKey(wg, null, null)).toBeNull();
+-    expect(filteredListKey(wg, 'p', null)).toBe(personListKey(wg, 'p'));
+-    const both = filteredListKey(wg, 'p', '3d', true)!;
+-    const ageOnly = filteredListKey(wg, null, '7d')!;
+-    expect(filtersOf(both, wg, true)).toEqual({ person: 'p', age: '3d' });
+-    expect(filtersOf(ageOnly, wg)).toEqual({ person: null, age: '7d' });
+-    expect(filtersOf(personListKey(wg, 'p'), wg)).toEqual({ person: 'p', age: null });
+-    expect(filtersOf('w open', wg)).toBeNull();
+-    expect(filtersOf('w open age bad', wg)).toBeNull();
+-    expect([isPersonListOf(ageOnly, wg), isPersonListOf(both, wg, true), isPersonListOf(both, wg)]).toEqual([
+-      true,
+-      true,
+-      false,
+-    ]);
+-    expect([figuresAgeOf(figuresKey(wg), wg), figuresAgeOf(figuresKey(wg, '24h'), wg), figuresAgeOf('x', wg)]).toEqual([
+-      null,
+-      '24h',
+-      undefined,
+-    ]);
+     expect(historyTarget('o', 7, null, '3d')).toBe('/v1/orgs/o/pulls/open-history?days=7&age=3d');
+     expect(historyTarget('o', 7, 'p')).toBe('/v1/orgs/o/pulls/open-history?days=7&person=p');
+     const t = await taskWorld();
+@@ -423,21 +397,4 @@ describe('the age in the core', () => {
+     await expect(loadOpenHistory(t.context, t.org, 30, null, '3d')).rejects.toThrow();
+     await expect(loadOpenHistory(t.context, t.org, 30, null)).rejects.toThrow();
+   });
+-
+-  it('loads, refreshes and keeps the lists and figures of an age apart', async () => {
+-    const t = await taskWorld();
+-    await scene(t);
+-    await loadLinks(t.context, t.org, t.wg, null, false, { age: '3d' });
+-    await loadLinks(t.context, t.org, t.wg, null, false, { age: '3d', person: t.me.id, obligations: true });
+-    await loadFigures(t.context, t.org, t.wg, '7d');
+-    await loadFigures(t.context, t.org, t.wg);
+-    const lists = () => t.store.getState().pulls.lists;
+-    expect(linkList(t.store.getState().pulls, filteredListKey(t.wg, null, '3d')!).ids).toHaveLength(1);
+-    expect(lists()[figuresKey(t.wg, '7d')]?.counts?.open).toBe(1);
+-    expect(lists()[figuresKey(t.wg)]?.counts?.open).toBe(2);
+-    const before = reads(t, '/pr-links?').length;
+-    await refreshCounts(t.context, t.org, t.wg);
+-    const refreshed = reads(t, '/pr-links?').slice(before);
+-    expect(refreshed.map(ageIn).sort()).toEqual(['', '3d', '7d']);
+-  });
+ });
 diff --git a/web/tests/ui/calm/full-list-page.test.tsx b/web/tests/ui/calm/full-list-page.test.tsx
 index f0a9bfe6a..c1f27cce8 100644
 --- a/web/tests/ui/calm/full-list-page.test.tsx
@@ -3741,7 +4211,7 @@ index daf932795..3be6973ee 100644
      landing: '/o/:org/pulls',
      module: 'src/ui/screens/open-pulls/RepoPullsScreen.tsx',
 diff --git a/web/tests/ui/one-pulls-page.test.tsx b/web/tests/ui/one-pulls-page.test.tsx
-index 1d56e5e06..8719e342f 100644
+index 1d56e5e06..0e3388b8e 100644
 --- a/web/tests/ui/one-pulls-page.test.tsx
 +++ b/web/tests/ui/one-pulls-page.test.tsx
 @@ -1,19 +1,20 @@
@@ -3761,9 +4231,11 @@ index 1d56e5e06..8719e342f 100644
  import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
  import { afterEach, describe, expect, it } from 'vitest';
  import { HubError } from '../../src/core/net/signedFetch';
- import { loadFigures, loadLinks, refreshCounts, setAssignee } from '../../src/core/pulls/links';
-+import { linkSearch, queryKey, rereadQueries } from '../../src/core/pulls/queries';
- import { addLink, figuresKey, isPersonListOf, linkList, listKey, personListKey } from '../../src/core/pulls/state';
+-import { loadFigures, loadLinks, refreshCounts, setAssignee } from '../../src/core/pulls/links';
+-import { addLink, figuresKey, isPersonListOf, linkList, listKey, personListKey } from '../../src/core/pulls/state';
++import { loadLinks, loadQuery, setAssignee } from '../../src/core/pulls/links';
++import { linkSearch, queryKey, rereadQueries, watchQuery } from '../../src/core/pulls/queries';
++import { linkList, listKey } from '../../src/core/pulls/state';
  import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
  import { featureOn, PULLS_ONE_PAGE } from '../../src/core/work/features';
 -import { ONE_PAGE_MAX_ROWS, onePageAddress, sectionOf } from '../../src/ui/screens/open-pulls/onePage';
@@ -3941,7 +4413,7 @@ index 1d56e5e06..8719e342f 100644
    });
  
    it.each(['mine', '0190f000-0000-7000-8000-0000000000e1'])(
-@@ -211,111 +236,157 @@ describe('the one page "Pull Requests" (switch on)', () => {
+@@ -211,160 +236,181 @@ describe('the one page "Pull Requests" (switch on)', () => {
      },
    );
  
@@ -4166,8 +4638,113 @@ index 1d56e5e06..8719e342f 100644
 -    expect(screen.queryByTestId('pulls.all.load-all')).toBeNull();
    });
  
-   it('keeps the lists of one person with a new link and with a change of a link person', async () => {
-@@ -428,15 +499,9 @@ describe('the remaining states', () => {
+-  it('keeps the lists of one person with a new link and with a change of a link person', async () => {
++  it('reads the lists on the screen again after a change of a link person', async () => {
+     const t = await taskWorld();
+     await scene(t);
+-    await loadLinks(t.context, t.org, t.wg, null, false, { person: t.me.id });
+-    const key = personListKey(t.wg, t.me.id);
++    const search = linkSearch({ person: t.me.id, limit: 10 });
++    await loadQuery(t.context, t.org, t.wg, search);
++    const key = queryKey(t.wg, search);
+     const [first] = linkList(t.store.getState().pulls, key).ids;
+     const link = t.store.getState().pulls.links[first!]!;
+-    // a new link of the person enters the person's list at the top; one without a person enters none
+-    addLink(t.store, { ...link, tag: 'new-tag' });
+-    expect(linkList(t.store.getState().pulls, key).ids[0]).toBe(`${t.wg} 1 new-tag`);
+-    const { personId: _person, ...nobody } = link;
+-    addLink(t.store, { ...nobody, tag: 'other-tag' });
+-    expect(linkList(t.store.getState().pulls, key).ids).not.toContain(`${t.wg} 1 other-tag`);
+-    // a change of a link's person reads the figures and the person's list anew
+-    t.client.on(`PUT /v1/workgroups/${t.wg}/pr-links/1/${link.tag}/assignee`, () => ({
+-      assignee_id: null,
+-      person_id: t.me.id,
+-    }));
++    t.client.on(`PUT /v1/workgroups/${t.wg}/pr-links/1/${link.tag}/assignee`, () => ({ assignee_id: null }));
++    // the hub no longer lists the link for the person
++    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => NONE);
++    const forget = watchQuery(t.store, t.wg, () => loadQuery(t.context, t.org, t.wg, search));
+     const before = linkReads(t).length;
+     await setAssignee(t.context, t.org, link, null);
++    // the workgroup's own list is not loaded: its figures are not read
+     const reads = linkReads(t).slice(before);
+-    expect(reads.map((call) => call.target)).toEqual([
+-      expect.stringContaining('limit=1'),
+-      expect.stringContaining(`person=${t.me.id}`),
+-    ]);
+-    expect(reads.every((call) => call.target.includes(`person=${t.me.id}`))).toBe(true);
+-    expect(linkList(t.store.getState().pulls, key).ids).toHaveLength(2);
+-    // the person's list of open obligations is read anew as well: a merged row whose person changed leaves it
+-    const merged = { ...(await sealedRow(t, { task: TASK, ref: B, outcome: 'merged' })), person_id: t.me.id };
+-    let owed: unknown[] = [merged];
+-    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, (_body, target) =>
+-      target.includes('state=obligation')
+-        ? { items: owed, next_cursor: null }
+-        : { items: [], next_cursor: null, counts: { open: 0, conflict: 0, untold: 0, waiting: 0, stale: 0 } },
+-    );
+-    await loadLinks(t.context, t.org, t.wg, null, false, { obligations: true, person: t.me.id });
+-    const owedKey = personListKey(t.wg, t.me.id, true);
+-    expect(linkList(t.store.getState().pulls, owedKey).ids).toHaveLength(1);
+-    owed = [];
+-    const start = linkReads(t).length;
++    expect(reads.map((call) => queryIn(call.target).get('person'))).toEqual([t.me.id]);
++    expect(linkList(t.store.getState().pulls, key).ids).toEqual([]);
++    // a list that left the screen is read no more
++    forget();
+     await setAssignee(t.context, t.org, link, null);
+-    expect(
+-      linkReads(t)
+-        .slice(start)
+-        .some((call) => call.target.includes('state=obligation') && call.target.includes(`person=${t.me.id}`)),
+-    ).toBe(true);
+-    expect(linkList(t.store.getState().pulls, owedKey).ids).toEqual([]);
++    expect(linkReads(t)).toHaveLength(before + 1);
+   });
+ });
+ 
+@@ -372,22 +418,24 @@ describe('the remaining states', () => {
+   it('reads the figures of every person, keeps them after a failure and drops an overtaken answer', async () => {
+     const t = await taskWorld();
+     await scene(t);
+-    await loadFigures(t.context, t.org, t.wg);
+-    const figures = () => linkList(t.store.getState().pulls, figuresKey(t.wg));
+-    expect(figures().openPeople).toEqual([{ person: t.me.id, count: 2 }]);
++    const search = linkSearch({ people: 10, limit: 1 });
++    const read = () => loadQuery(t.context, t.org, t.wg, search, false, false);
++    await read();
++    const figures = () => linkList(t.store.getState().pulls, queryKey(t.wg, search));
++    expect(figures().openPeople).toEqual([{ person: t.me.id, count: 2, stale: 1 }]);
+     // the figures list holds no row of its own
+     expect(figures().ids).toEqual([]);
+     // a failed read marks the list and keeps the figures it had
+     t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => {
+       throw new HubError('unavailable', 503);
+     });
+-    await loadFigures(t.context, t.org, t.wg);
++    await read();
+     expect([figures().status, figures().code, figures().openPeople?.length]).toEqual(['error', 'unavailable', 1]);
+     // an answer a newer read overtook writes nothing, also not its failure
+     const answers: ((value: unknown) => void)[] = [];
+     t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => new Promise((resolve) => answers.push(resolve)));
+-    const older = loadFigures(t.context, t.org, t.wg);
+-    const newer = loadFigures(t.context, t.org, t.wg);
++    const older = read();
++    const newer = read();
+     const empty = { open: 0, conflict: 0, untold: 0, waiting: 0, stale: 0 };
+     answers[1]!({ items: [], next_cursor: null, counts: empty, stale_people: [], open_people: [] });
+     await newer;
+@@ -395,8 +443,8 @@ describe('the remaining states', () => {
+     await older;
+     expect(figures().counts?.open).toBe(0);
+     t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => new Promise((_resolve, reject) => answers.push(reject)));
+-    const failing = loadFigures(t.context, t.org, t.wg);
+-    const winning = loadFigures(t.context, t.org, t.wg);
++    const failing = read();
++    const winning = read();
+     answers[3]!(new HubError('unavailable', 503));
+     await winning;
+     answers[2]!(new HubError('unavailable', 503));
+@@ -428,15 +476,9 @@ describe('the remaining states', () => {
      t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, (_body, target) => {
        if (target.includes('state=obligation')) {
          if (failOwed) throw new HubError('unavailable', 503);
@@ -4185,7 +4762,7 @@ index 1d56e5e06..8719e342f 100644
      });
      switches(t, true);
      mount(t, ROUTES, `/o/${t.org}/pulls?person=all`);
-@@ -445,7 +510,7 @@ describe('the remaining states', () => {
+@@ -445,7 +487,7 @@ describe('the remaining states', () => {
        expect(within(screen.getByTestId('pulls.obligations')).getAllByTestId('pulls.item')).toHaveLength(1),
      );
      failOwed = true;
@@ -4194,7 +4771,7 @@ index 1d56e5e06..8719e342f 100644
      const obligations = screen.getByTestId('pulls.obligations');
      expect(within(obligations).getByTestId('pulls.error.list')).toHaveAttribute('data-code', 'unavailable');
      expect(within(obligations).getAllByTestId('pulls.item')).toHaveLength(1);
-@@ -503,6 +568,7 @@ describe('the rest of the one page', () => {
+@@ -503,6 +545,7 @@ describe('the rest of the one page', () => {
      switches(s, true);
      s.client.on(`GET /v1/orgs/${s.org}/pulls/open-counts`, () => ({
        repos: [{ repo: 'example-org/unread', open: null }],
@@ -4202,7 +4779,7 @@ index 1d56e5e06..8719e342f 100644
        total: null,
        uncounted: 1,
      }));
-@@ -513,7 +579,12 @@ describe('the rest of the one page', () => {
+@@ -513,7 +556,12 @@ describe('the rest of the one page', () => {
        'warn',
      );
      cleanup();
@@ -4216,7 +4793,7 @@ index 1d56e5e06..8719e342f 100644
      mount(s, ROUTES, `/o/${s.org}/pulls`);
      expect(await screen.findByTestId('open-pulls.empty')).toBeInTheDocument();
    });
-@@ -526,16 +597,19 @@ describe('the rest of the one page', () => {
+@@ -526,16 +574,19 @@ describe('the rest of the one page', () => {
      const young = { ...(await sealedRow(t, { task: TASK, ref: B })), stale: false, person_id: other };
      t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, (_body, target) =>
        target.includes('state=obligation')
@@ -4240,6 +4817,40 @@ index 1d56e5e06..8719e342f 100644
            },
      );
      switches(t, true);
+@@ -622,7 +673,7 @@ describe('the pages of before (switch off)', () => {
+   });
+ });
+ 
+-describe('the addresses and the lists of one person', () => {
++describe('the addresses of the one page', () => {
+   it('builds the address of a section and finds it again', () => {
+     expect(onePageAddress('o 1', 'w', '?state=conflict', '#q=a', 'list')).toBe(
+       '/o/o%201/pulls?state=conflict&wg=w#list&q=a',
+@@ -634,24 +685,4 @@ describe('the addresses and the lists of one person', () => {
+     expect(sectionOf('#q=list')).toBeNull();
+     expect(sectionOf('')).toBeNull();
+   });
+-
+-  it('reads a list of one person under its own key and reads its figures anew with the others', async () => {
+-    const t = await taskWorld();
+-    await scene(t);
+-    await loadLinks(t.context, t.org, t.wg, null, false, { person: t.me.id });
+-    const key = personListKey(t.wg, t.me.id);
+-    expect(isPersonListOf(key, t.wg)).toBe(true);
+-    expect(isPersonListOf(key, t.wg, true)).toBe(false);
+-    expect(isPersonListOf(listKey(t.wg, null), t.wg)).toBe(false);
+-    expect(linkList(t.store.getState().pulls, key).ids).toHaveLength(2);
+-    expect(linkList(t.store.getState().pulls, listKey(t.wg, null)).status).toBe('loading');
+-    // a task's list never takes the person
+-    await loadLinks(t.context, t.org, t.wg, TASK, false, { person: t.me.id });
+-    expect(linkReads(t).at(-1)!.target).not.toContain('person=');
+-    const before = linkReads(t).length;
+-    await refreshCounts(t.context, t.org, t.wg);
+-    const refreshed = linkReads(t).slice(before);
+-    expect(refreshed.map((call) => call.target)).toEqual([expect.stringContaining(`person=${t.me.id}`)]);
+-    expect(refreshed[0]!.target).toContain('limit=1');
+-  });
+ });
 diff --git a/web/tests/ui/open-pull-history.test.tsx b/web/tests/ui/open-pull-history.test.tsx
 index 80498f5ce..dd326e346 100644
 --- a/web/tests/ui/open-pull-history.test.tsx
@@ -4377,6 +4988,39 @@ index 2421141b8..e33cc4995 100644
          total: app + lib,
          uncounted: 0,
        };
+diff --git a/web/tests/ui/overview.test.tsx b/web/tests/ui/overview.test.tsx
+index 4a14d8653..1077f56ee 100644
+--- a/web/tests/ui/overview.test.tsx
++++ b/web/tests/ui/overview.test.tsx
+@@ -733,6 +733,28 @@ describe('task overview', () => {
+     expect(screen.queryByTestId('tasks.filter.reset')).toBeNull();
+   });
+ 
++  it('lists the tasks finished today for its address, names that filter and clears it', async () => {
++    const { t } = await world();
++    const router = mount(t, 'en', '?done_today=1');
++    const asked = () => t.client.calls.filter((call) => call.target.includes('done_today=UTC'));
++    await waitFor(() => expect(asked().some((call) => call.target.includes(`${t.wg}/tasks?`))).toBe(true));
++    // the counters name the figure themselves and take no such filter
++    expect(asked().some((call) => call.target.includes('/tasks/counts'))).toBe(false);
++    const named = screen.getByTestId('tasks.filter.active');
++    expect(named).toHaveTextContent('Finished today');
++    expect(screen.getByTestId('tasks.filter.reset')).toBeInTheDocument();
++    fireEvent.click(named);
++    await waitFor(() => expect(router.state.location.search).toBe(''));
++    expect(screen.queryByTestId('tasks.filter.active')).toBeNull();
++    // another value is no filter
++    await act(() => router.navigate(`/o/${t.org}/tasks/all?done_today=2`));
++    expect(screen.queryByTestId('tasks.filter.active')).toBeNull();
++    // "Reset" clears it with every other filter
++    await act(() => router.navigate(`/o/${t.org}/tasks/all?done_today=1`));
++    fireEvent.click(await screen.findByTestId('tasks.filter.reset'));
++    await waitFor(() => expect(router.state.location.search).toBe(''));
++  });
++
+   it('falls back to all workgroups when the chosen one is no longer readable', async () => {
+     const { t, research, before } = await world();
+     mount(t);
 diff --git a/web/tests/ui/pulls-default-filters.test.tsx b/web/tests/ui/pulls-default-filters.test.tsx
 index 46c88c1dd..77242d19c 100644
 --- a/web/tests/ui/pulls-default-filters.test.tsx

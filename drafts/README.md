@@ -1,6 +1,11 @@
-Both patches are drafts: nothing of them was linted, formatted, type-checked, tested or measured.
+# Drafts of the web parts of "Lists show at most 10 entries"
 
-m0 = 4b11ee5f969d04d34e285acb2cef2c930d8f5e8e (#2819) with develop 76f35fd55812c46ca1c2378aa0eb94eb113aa868 merged in.
+Backup only; no pull request comes from this branch. Each `<part>.patch` is a binary git diff with its draft text beside it. Fresh branches from `develop` follow after the named merges.
 
-- a3.patch: on m0. Needs #2819 and #2843.
-- a4.patch: on m0 with 6e617eb3b3c39469f50ba98ab7ad582b0dada7af (#2856) merged in. Needs #2819 and #2856. Text: a4-pr-text.md.
+- `a3.patch`: page "Pull Requests"; on the head of #2819 (4b11ee5f) with `develop` 76f35fd5; needs #2819 and #2843.
+- `a4.patch`: the same base with #2856; needs #2819 and #2856.
+- `a7b.patch`: home views; the base of `a3.patch`; needs #2819.
+- `a8.patch`: merge views; the base of `a3.patch` with #2857; needs #2819 and #2857.
+- `a9.patch`: release and deploy target views; on top of `a8.patch`; needs #2819, #2857 and A8.
+
+Not run for any of them: lint, types, format, tests, measurements.
