@@ -185,6 +185,7 @@ export function OrgEntryRow({ entry, now }: { readonly entry: OrgEntry; readonly
           }}
           onDone={done}
           onClose={toggleLogin}
+          onLeft={onChanged}
         />
       )}
       {running?.what === 'mailbox' && (

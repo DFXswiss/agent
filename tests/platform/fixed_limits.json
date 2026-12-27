@@ -3244,6 +3244,9 @@
    "NUMBER_MAX": "integer",
    "POSITION_MAX": "integer"
   },
+  "src/agent_hub/cistart/jobs.py": {
+   "PASS_LIMIT": "page"
+  },
   "src/agent_hub/cistart/models.py": {
    "CHECKS_MAX": "answer"
   },

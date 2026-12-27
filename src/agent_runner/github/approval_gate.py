@@ -297,8 +297,6 @@ def summary(decision: Decision, head_sha: str) -> tuple[str, str]:
     if decision.approve:
         title = f"Approved by agent.dfx.swiss for {short}"
         lines = ["Every condition of the approval policy holds for this head."]
-        if decision.merge == "human":
-            lines.append("A person merges into this base.")
     else:
         title = f"Not approved for {short}: {len(decision.reasons)} condition(s) open"
         lines = [f"- {reason}" for reason in decision.reasons]

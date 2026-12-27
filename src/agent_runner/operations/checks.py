@@ -1194,16 +1194,12 @@ def _pull_update_check(params: Mapping[str, Any]) -> None:
 
 
 def _notice_check(op_type: str, params: Mapping[str, Any]) -> None:
-    """A `notice` records what the update does (`notice_record.fits`): the close of the pull request, or the person a
-    `waits-for:<login>` label names."""
+    """A `notice` records what the update does (`notice_record.fits`): the close of the pull request."""
     if notice_record.PARAM in params and not notice_record.fits(op_type, params):
         raise CheckFailed(
             "params_invalid",
             pointers=[_pointer(notice_record.PARAM)],
-            message=(
-                "A notice goes with github.update_issue of state closed alone or with github.update_pull_request of a"
-                " label waits-for:<login>."
-            ),
+            message="A notice goes only with github.update_issue of state closed alone.",
         )
 
 
