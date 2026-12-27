@@ -87,6 +87,11 @@ def posted(page: Page) -> list[bool]:
     ]
 
 
+def belongs(page: Page, task: str, number: int) -> None:
+    """The review is one of the release pull request `number`: one pull request of a head is open at a time."""
+    page.desk.execute("UPDATE hub.release_review_run SET number = %s WHERE task_id = %s", number, task)
+
+
 # ---------------------------------------------------------------------------------------------------- what is written
 
 
@@ -154,25 +159,66 @@ def test_the_newest_review_of_the_commit_decides_whichever_pull_request_it_is_of
     """Two release pull requests of the same head, one after the other: the pass of the first never reached GitHub, the
     newer failure of the second did. The first opens again: its older pass is not written over the failure."""
     writer = Writer(page)
-
-    def belongs(task: str, number: int) -> None:
-        page.desk.execute("UPDATE hub.release_review_run SET number = %s WHERE task_id = %s", number, task)
-
     first, session = page.start()
     page.result(session)
-    belongs(first, NUMBER + 1)
+    belongs(page, first, NUMBER + 1)
     page.desk.hub.clock.advance(MINUTE)
     second, session = page.start()
     page.result(session, findings=1)
     assert run(page, writer) == {machine.DONE_WRITE: 1}
     assert writer.sent == [(HEAD, CONTEXTS[RELEASE], FAIL)]
-    belongs(first, NUMBER)
-    belongs(second, NUMBER + 1)
+    belongs(page, first, NUMBER)
+    belongs(page, second, NUMBER + 1)
     assert run(page, writer) == {}
     page.desk.execute("UPDATE hub.release_review_run SET posted_at = NULL")
     assert run(page, writer) == {machine.DONE_WRITE: 1}  # the newest of the commit, also of the other pull request
     assert [state for _head, _context, state in writer.sent] == [FAIL, FAIL]
     assert posted(page) == [False, True]
+    # the link shows the page with this result, not the one of the open pull request
+    assert [body["target_url"].rpartition("/")[2] for body in writer.bodies] == [str(NUMBER), str(NUMBER + 1)]
+
+
+def test_a_failure_that_comes_after_a_later_started_pass_is_written_over_it(page: Page) -> None:
+    """Two release pull requests of the same head: the review of the first starts first and fails after the review of
+    the second passed."""
+    writer = Writer(page)
+    first, slow = page.start()
+    belongs(page, first, NUMBER + 1)
+    page.desk.hub.clock.advance(MINUTE)
+    second, quick = page.start()
+    page.result(quick)
+    assert run(page, writer) == {machine.DONE_WRITE: 1}
+    belongs(page, second, NUMBER + 1)
+    belongs(page, first, NUMBER)
+    page.desk.hub.clock.advance(MINUTE)
+    page.result(slow, findings=1)
+    assert run(page, writer) == {machine.DONE_WRITE: 1}
+    assert [state for _head, _context, state in writer.sent] == [PASS, FAIL]
+    assert run(page, writer) == {}
+
+
+def test_a_pass_that_was_started_before_a_failure_never_takes_it_away(page: Page) -> None:
+    """Two release pull requests of the same head: the review of the first starts first and passes after the review of
+    the second failed. Nobody reviewed the commit again after the failure, so it stands until somebody does."""
+    writer = Writer(page)
+    first, slow = page.start()
+    belongs(page, first, NUMBER + 1)
+    page.desk.hub.clock.advance(MINUTE)
+    second, quick = page.start()
+    page.result(quick, findings=1)
+    assert run(page, writer) == {machine.DONE_WRITE: 1}
+    belongs(page, second, NUMBER + 1)
+    belongs(page, first, NUMBER)
+    page.desk.hub.clock.advance(MINUTE)
+    page.result(slow)
+    assert run(page, writer) == {}
+    belongs(page, first, NUMBER + 1)
+    belongs(page, second, NUMBER)
+    page.desk.hub.clock.advance(MINUTE)
+    _again, session = page.start()
+    page.result(session)
+    assert run(page, writer) == {machine.DONE_WRITE: 1}
+    assert [state for _head, _context, state in writer.sent] == [FAIL, PASS]
 
 
 @pytest.mark.parametrize("change", [{"state": "closed"}, {"state": "merged"}, {"base": "staging"}, {"release": False}])
