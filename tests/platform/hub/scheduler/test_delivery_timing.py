@@ -5,10 +5,15 @@ statement that stores the steps with `ready_since` (`sessions.transitions`), for
 
 The estate is that of the scheduler's timing test (100,000 tasks, 520,000 main sessions on 300 devices); `CROWD` resting
 sessions of it stand on one connected device, more than the largest device held on 2026-12-26 (128), every second one
-suspended for model quota, each with `STEPS` transitions and `CREDITS` bookings of its organization, so the statement
-reads the newest of many. Every step to `working` names since when its session could have taken a prompt, as the hub
-stores it. For `delivered` every one of them took a turn up just before, after a long rest, and `LONG` of them have the
-longest history of production (933 steps on 2026-12-25)."""
+suspended for model quota, each with `STEPS` transitions, so the statement reads the newest of many. Every step to
+`working` names since when its session could have taken a prompt, as the hub stores it. For `delivered` every one of
+them took a turn up just before, after a long rest, and `LONG` of them have the longest history of production (933
+steps on 2026-12-25).
+
+Two calls that store such steps are measured as a whole at the hub (ADR-1191 section 2, `HubTime`), each call for
+another session with such a history: `POST /v1/device/outbox` with a paused session's step to `resuming`, which reads
+all of `ready_since`, and `POST /v1/tasks/{task}/close`, whose step to `stopping` reads none of it. Every other call
+that stores a step does so by the same statement."""
 
 from __future__ import annotations
 
@@ -24,15 +29,25 @@ from agent_hub.scheduler import delivery, load
 from agent_hub.sessions import transitions
 from tests.platform.hub.billing.support import price_list
 from tests.platform.hub.conftest import HubDatabase
-from tests.platform.hub.device.support import org_device_scene
+from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.orgs.support import World
+from tests.platform.hub.outbox.support import Outbox
 from tests.platform.hub.quiet import quiet
-from tests.platform.hub.scheduler.test_runner_version_timing import BOUND, SEEDED, _estate, _slowest
+from tests.platform.hub.scheduler.test_runner_version_timing import (
+    BOUND,
+    SEEDED,
+    TRIES,
+    HubTime,
+    _at_hub,
+    _estate,
+    _ok,
+    _slowest,
+)
 from tests.platform.hub.tasks.support import Desk
 
 CROWD = 200
 STEPS = 40
-LONG = 5
+LONG = 2 * TRIES
 LONG_STEPS = 933
 
 
@@ -73,10 +88,50 @@ def _stored(desk: Desk, owner: psycopg.Connection[Any], crowd: list[UUID]) -> di
     return figures
 
 
+def _called(
+    desk: Desk, fleet: Fleet, crowd: list[UUID], tasks: dict[UUID, UUID], monkeypatch: pytest.MonkeyPatch
+) -> dict[str, list[float]]:
+    """The durations at the hub of the two calls (module docstring): the paused and the idle sessions of the crowd with
+    the longest history, one per call."""
+    outbox, stack = Outbox(desk, fleet), desk.hub.app.middleware_stack
+    assert stack is not None
+    hub_time = HubTime(stack)
+    monkeypatch.setattr(desk.hub.app, "middleware_stack", hub_time)
+    paused, idle = iter(crowd[:LONG:2]), iter(crowd[1:LONG:2])
+    seq = outbox.position()
+
+    def resumed() -> None:
+        nonlocal seq
+        seq += 1
+        response = outbox.push(outbox.transition(seq, str(next(paused)), "resuming"))
+        _ok(response)
+        assert [result["status"] for result in response.json()["results"]] == ["ok"]
+
+    def closed() -> None:
+        desk.hub.clock.advance(1)
+        _ok(desk.scene.writer.browser.post(f"/v1/tasks/{tasks[next(idle)]}/close", json={}))
+
+    figures = {
+        "POST /v1/device/outbox": _at_hub(hub_time, resumed)[0],
+        "POST /v1/tasks/{task}/close": _at_hub(hub_time, closed)[0],
+    }
+    newest = desk.rows(
+        "SELECT DISTINCT ON (session_id) state, ready_since IS NULL FROM hub.session_transition"
+        " WHERE session_id = ANY(%s) ORDER BY session_id, seq DESC",
+        crowd[:LONG],
+    )
+    assert sorted(newest) == [("resuming", False)] * TRIES + [("stopping", True)] * TRIES
+    return figures
+
+
 @pytest.mark.timing
 @pytest.mark.timeout(900)
 def test_the_late_prompts_are_measured_within_100_ms_at_production_volume(
-    world: World, migrated_db: HubDatabase, owner: psycopg.Connection[Any]
+    world: World,
+    fleet: Fleet,
+    migrated_db: HubDatabase,
+    owner: psycopg.Connection[Any],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     desk = Desk(org_device_scene(world))
     task, session = _estate(desk, owner)
@@ -145,6 +200,9 @@ def test_the_late_prompts_are_measured_within_100_ms_at_production_volume(
         assert delivery.delivered(connection, after, since) == {str(device): delivery.Waits(1, 60.0)}
         figures["delivery.delivered"] = _slowest(lambda: delivery.delivered(connection, after, since))
     figures |= _stored(desk, owner, crowd)
+    tasks = dict(owner.execute("SELECT id, task_id FROM hub.session WHERE id = ANY(%s)", (crowd,)).fetchall())
+    quiet(migrated_db, *SEEDED, "hub.session_transition")
+    figures |= _called(desk, fleet, crowd, tasks, monkeypatch)
     for name, found in figures.items():
         print(f"{name}: {max(found) * 1000:.1f} ms; every call ms {[round(value * 1000, 1) for value in found]}")
     assert all(value < BOUND for found in figures.values() for value in found), figures
