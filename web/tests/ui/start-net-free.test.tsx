@@ -1252,6 +1252,18 @@ describe('the chart "GitHub quota" of "Model availability" (the owner\'s order o
     await waitFor(() => expect(t.client.of(QUOTA).at(-1)?.target).toBe('/v1/platform/github-quota?range=90d'));
   });
 
+  it('is read again every minute while the page is open', async () => {
+    vi.useFakeTimers({ now: NOW, toFake: ['Date', 'setInterval', 'clearInterval'] });
+    const t = await world();
+    asPlatformAdmin(t);
+    t.client.on(QUOTA, () => quotaOf([HALF_ACCOUNT], 'account:7'));
+    start(t);
+    await screen.findByTestId('subscriptions.github.held');
+    const reads = t.client.of(QUOTA).length;
+    await act(async () => vi.advanceTimersByTime(60_000));
+    expect(t.client.of(QUOTA)).toHaveLength(reads + 1);
+  });
+
   it('writes the zero and its time in the data table', async () => {
     const t = await world();
     asPlatformAdmin(t);

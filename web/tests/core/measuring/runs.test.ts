@@ -125,6 +125,18 @@ describe('the writes of the measuring runs', () => {
     expect(sent).toEqual([{ repo: 'api' }, {}, { task_id: TASK, free_percent: 40 }]);
   });
 
+  it('refuses the answer of a start that does not say whether it joined a run', async () => {
+    const t = await taskWorld();
+    t.client.on(`POST /v1/orgs/${t.org}/measuring-runs`, () => ({
+      runs: [{ repo: null, alias: 'api', id: RUN, joined: null, reason: null }],
+    }));
+    await expect(startRuns(t.context, t.org, 'api')).rejects.toMatchObject({ code: 'response_invalid' });
+  });
+
+  it('has no name for a repository with neither of the two', () => {
+    expect(nameOf({ repo: null, alias: null })).toBe('');
+  });
+
   it('finds the task in its address', () => {
     expect(taskIn(TASK)).toBe(TASK);
     expect(taskIn(` https://agent.dfx.swiss/o/x/t/${TASK}?tab=1#a `)).toBe(TASK);

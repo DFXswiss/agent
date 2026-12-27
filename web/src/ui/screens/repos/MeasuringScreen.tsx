@@ -171,7 +171,8 @@ function SettingDialog({ org, setting, onClose, onDone }: DialogProps & { readon
       testId="measuring.setting.dialog"
       confirmLabel={t('measuring.setting.save')}
       ready={ready}
-      run={() => (ready ? saveSetting(app.tasks, org, { taskId, freePercent }) : Promise.resolve())}
+      // it runs only while `ready`: then both are named
+      run={() => saveSetting(app.tasks, org, { taskId: taskId!, freePercent: freePercent! })}
       onDone={onDone}
       onClose={onClose}
       errorText={(code) => (code === 'not_found' ? t('measuring.setting.no-task') : error(code).title)}

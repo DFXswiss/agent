@@ -2,15 +2,17 @@
 // against the core test world and a fake hub - the newest runs with state, counts, reason and pull request and the way
 // to every one, the start of one repository and of all with what each gave, the stop, the setting, what a member who is
 // no administrator sees, the search, filters and further pages of the list, the read again and its failure.
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, useRoutes } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createI18n } from '../../src/core/i18n';
 import { HubError } from '../../src/core/net/signedFetch';
 import { I18nProvider } from '../../src/ui/i18n';
 import { routes } from '../../src/ui/screens/repos/routes';
+import { useRuns } from '../../src/ui/screens/repos/useRuns';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { OLDER, OLDEST, RUN, runPage, runRow, TASK } from '../core/measuring/answers';
+import { putVerified } from '../core/records/fixtures';
 import { type TaskWorld, taskWorld, type WorldOptions } from '../core/tasks/world';
 import { appStandIn } from './app-stand-in';
 
@@ -117,6 +119,62 @@ describe('the page of the measuring runs', () => {
     expect(screen.queryByRole('link', { name: 'Show all measuring runs' })).toBeNull();
   });
 
+  it('names who started a run by hand and who stopped it', async () => {
+    const { t, answer } = await open(runPage([]));
+    const by = { night: null, started_by: t.me.id, stopped_by: t.me.id };
+    act(() => {
+      putVerified(t, 'member.profile', { ref: t.me.id, author: t.me.id }, { display_name: 'Ada' }, t.org);
+    });
+    answer.now = runPage([runRow(RUN, { ...by, state: 'stopped', number: null })]);
+    again();
+    const run = await screen.findByTestId('measuring.run');
+    expect(run).toHaveTextContent('Started by Ada');
+    expect(run).toHaveTextContent('Stopped by Ada');
+  });
+
+  it('drops the answer and the failure of a read a newer one replaced', async () => {
+    for (const fails of [false, true]) {
+      let settle: () => void = () => undefined;
+      const late = new Promise<unknown>((resolve, reject) => {
+        settle = () => (fails ? reject(new HubError('unavailable', 503)) : resolve(runPage([runRow(OLDER)])));
+      });
+      const { answer, reads } = await open(late);
+      await waitFor(() => expect(reads).toHaveLength(1));
+      answer.now = runPage([runRow(RUN, { number: 8 })]);
+      again();
+      expect(await screen.findByText('Pull request #8')).toBeInTheDocument();
+      await act(async () => {
+        settle();
+        await late.catch(() => undefined);
+      });
+      expect(screen.getAllByTestId('measuring.run')).toHaveLength(1);
+      expect(screen.getByText('Pull request #8')).toBeInTheDocument();
+      expect(screen.queryByTestId('measuring.failed')).toBeNull();
+      cleanup();
+    }
+  });
+
+  it('asks for no further page before the first one is there', async () => {
+    const t = await taskWorld();
+    const reads: string[] = [];
+    t.client.on(`GET /v1/orgs/${t.org}/measuring-runs`, (_body, target) => {
+      reads.push(target);
+      return runPage([runRow(RUN)]);
+    });
+    const app = appStandIn({ store: t.store, tasks: t.context });
+    const { result } = renderHook(() => useRuns(t.org, true), {
+      wrapper: ({ children }) => (
+        <AppEnvProvider value={{ app, credentials: {} as never, origin: 'https://hub.example' }}>
+          {children}
+        </AppEnvProvider>
+      ),
+    });
+    act(() => result.current.loadMore());
+    expect(result.current.more).toBe('idle');
+    await waitFor(() => expect(result.current.page?.runs).toHaveLength(1));
+    expect(reads).toEqual([`/v1/orgs/${t.org}/measuring-runs`]);
+  });
+
   it('shows the five newest runs and leads to every one', async () => {
     const id = (n: number) => `${RUN.slice(0, -2)}c${n}`;
     const { reads } = await open(runPage([0, 1, 2, 3, 4, 5].map((n) => runRow(id(n)))));
@@ -188,6 +246,18 @@ describe('the page of the measuring runs', () => {
     expect(outcome).toHaveTextContent('odd_one');
   });
 
+  it('offers no code while a start gave neither a run nor a reason', async () => {
+    const { t } = await open(runPage([]));
+    t.client.on(`POST /v1/orgs/${t.org}/measuring-runs`, () => ({
+      runs: [{ repo: null, alias: 'api', id: null, joined: false, reason: null }],
+    }));
+    fireEvent.click(await screen.findByTestId('measuring.start.all'));
+    fireEvent.click(screen.getByTestId('measuring.start.dialog.confirm'));
+    const outcome = await screen.findByTestId('measuring.outcome');
+    expect(outcome).toHaveTextContent('api: not started, for a reason this page has no sentence for.');
+    expect(within(outcome).queryByRole('button')).toBeNull();
+  });
+
   it.each(['', '/runs/all'])('stops a run after the question (page "%s")', async (page) => {
     const running = runRow(RUN, { state: 'listing', number: null, ended_at: null });
     const { t } = await open(runPage([running]), {}, 'en', page);
@@ -214,8 +284,10 @@ describe('the page of the measuring runs', () => {
       fireEvent.change(screen.getByTestId(`measuring.setting.dialog.${field}`), { target: { value } });
     type('task', `https://agent.dfx.swiss/o/x/t/${TASK}`);
     expect(confirm).toBeEnabled();
-    type('free', '91');
-    expect(confirm).toBeDisabled();
+    for (const refused of ['91', 'half']) {
+      type('free', refused);
+      expect(confirm).toBeDisabled();
+    }
     type('free', '40');
     // what it costs stands in the dialog, not behind a symbol
     expect(screen.getByTestId('measuring.setting.dialog')).toHaveTextContent('are billed to this task');
