@@ -67,6 +67,7 @@ from uuid import UUID
 from psycopg.types.json import Jsonb
 
 from agent_hub import collector
+from agent_hub.db import advisory
 from agent_hub.errors import HubError
 from agent_hub.http import timing
 from agent_hub.platform import fleet
@@ -75,6 +76,10 @@ LOG = logging.getLogger("agent_hub.platform")
 
 LOCK_KEY = 1191_0001
 """The session advisory lock a builder holds while it claims and builds (module docstring)."""
+UNLOCK_SQL = "SELECT pg_advisory_unlock(%s)"
+"""Gives `LOCK_KEY` back through `agent_hub.db.advisory.unlock`: a failed unlock closes the connection."""
+OWNER = "platform.fleet_answer"
+"""The owner of `LOCK_KEY` in the log line of a failed unlock."""
 TICK_SECONDS = 1.0
 """The builds begin at most once per second, by the database's clock (`CLAIM_SQL`)."""
 OUTDATED_SECONDS = 5.0
@@ -384,7 +389,10 @@ class Builds:
                     if found is not None:
                         return "wait", float(found[1])
                 finally:
-                    connection.execute("SELECT pg_advisory_unlock(%s)", (LOCK_KEY,))
+                    # a failed unlock closes the connection, so the lock never stays on a pooled one
+                    released = advisory.unlock(connection, UNLOCK_SQL, (LOCK_KEY,), key=LOCK_KEY, owner=OWNER)
+                if not released:
+                    return "failed", TICK_SECONDS
                 wanted = connection.execute(WANTED_SQL).fetchone()
                 return ("again", 0.0) if wanted is not None and wanted[0] else ("idle", 0.0)
             finally:
