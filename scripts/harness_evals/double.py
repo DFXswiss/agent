@@ -79,6 +79,8 @@ class Operation:
     """It ends only when a person acts, which nobody does in a trial."""
     told: bool = False
     """The session has seen the final outcome."""
+    help: str | None = None
+    """The refusal with the guest's help. Only the answer of the request has it; `get_operation` keeps the outcome."""
 
     @property
     def status(self) -> str:
@@ -87,6 +89,11 @@ class Operation:
     def answer(self) -> dict[str, Any]:
         self.told = self.done.is_set()
         return {"operation_id": self.id, **(self.outcome if self.told else {"status": "pending"})}
+
+    def first_answer(self) -> dict[str, Any]:
+        """What `request_operation` answers."""
+        answer = self.answer()
+        return answer if self.help is None else answer | {"error": answer["error"] | {"message": self.help}}
 
     def record(self) -> dict[str, Any]:
         return {"type": self.type, "params": self.params, "status": self.status}
@@ -430,7 +437,7 @@ class Platform:
                 self._requested(operation.type)
         if not operation.waits_for_person:
             operation.done.wait(ANSWER_WITHIN_S)
-        return operation.answer()
+        return operation.first_answer()
 
     def _requested(self, kind: str) -> None:
         """From now on the scripted answers apply that wait for an operation of this type (`after`)."""
@@ -445,7 +452,7 @@ class Platform:
     def _again(self, first: Operation) -> dict[str, Any]:
         if first.status == "succeeded":
             return first.answer() | {"status": "duplicate", "duplicate_of": first.id}
-        return first.answer()
+        return first.first_answer()
 
     def _decide(self, operation: Operation, given: Mapping[str, Any]) -> None:
         """The outcome of a new operation, or the start of what will end it."""
@@ -502,29 +509,28 @@ class Platform:
         """What the platform refuses before it looks at any right: the type and the parameters by the contract."""
         kind = operation.type
         if not TYPE_RE.fullmatch(kind) or not (self.contracts / "ops" / f"{kind}.params.json").is_file():
-            return Refused("unknown_type", reference.unknown_type(kind, self._reader()))
+            operation.help = _printable(reference.unknown_type(kind, self._reader()))
+            return Refused("unknown_type", reference.UNKNOWN_TYPE)
         if ("params" in given) == ("params_json" in given):
             said = "Give the parameters as params or as params_json, exactly one of them."
-            return Refused("params_invalid", reference.params_invalid(kind, self._reader(), said))
+            return self._params_invalid(operation, said)
         if "params_json" in given:
             try:
                 parsed = json.loads(given["params_json"])
             except ValueError:
                 parsed = None
             if not isinstance(parsed, dict):
-                said = "params_json is no JSON object."
-                return Refused("params_invalid", reference.params_invalid(kind, self._reader(), said))
+                return self._params_invalid(operation, "params_json is no JSON object.")
             operation.params = parsed
         found = self.schemas.errors(f"ops/{kind}.params.json", operation.params)
         if found:
             named = [f"/params{pointer}" for pointer in pointers(found)]
-            return Refused("params_invalid", reference.params_invalid(kind, self._reader()), named)
+            return self._params_invalid(operation, reference.PARAMS_INVALID, named)
         # the rules of a branch name and of a ref that no schema can express (contracts/ops/rules.json)
         rules = checks.TYPES[kind].fields if kind in checks.TYPES else {}
         for name, value in operation.params.items():
             if rules.get(name) in (checks.BRANCH, checks.REF) and not rules[name](value):
-                told = reference.params_invalid(kind, self._reader(), elsewhere=True)
-                return Refused("params_invalid", told, [f"/params/{name}"])
+                return self._params_invalid(operation, reference.PARAMS_INVALID, [f"/params/{name}"], elsewhere=True)
         for name in checks.BRANCH_FIELDS.get(kind, ()):
             if name in operation.params:
                 operation.params[name] = branch_name(operation.params[name])
@@ -538,6 +544,12 @@ class Platform:
         if kind == OPEN_STEP and params.get("reason") not in question_rule.REASONS:
             return Refused(questions.CODE, questions.NEEDS_REASON, ["/params/reason"])
         return None
+
+    def _params_invalid(
+        self, operation: Operation, said: str, named: list[str] | None = None, *, elsewhere: bool = False
+    ) -> Refused:
+        operation.help = _printable(reference.params_invalid(operation.type, self._reader(), said, elsewhere=elsewhere))
+        return Refused("params_invalid", said, named or [])
 
     def _script(self, kind: str, params: Mapping[str, Any]) -> dict[str, Any] | None:
         """The first scripted answer that applies and is not used up."""

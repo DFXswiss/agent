@@ -16,7 +16,7 @@ from agent_hub.orgs.logs import StoredLogInvalid
 from agent_hub.subscriptions import rehearsal, stepcourse, steps, summary
 from tests.platform.hub.models.steps_support import filled
 from tests.platform.hub.models.support import Keys
-from tests.platform.hub.models.test_subscription_step_course import _last_page, _Scene, _window
+from tests.platform.hub.models.test_subscription_step_course import _answer, _Scene, _window
 
 
 @pytest.fixture
@@ -104,7 +104,7 @@ def test_a_request_sends_no_read_the_rehearsal_did_not_send(
     assert rehearsed
     sent.clear()
     params = {"names": scene.query["names"], **_window(keys.hub.clock(), 86_400, 300)}
-    _last_page(scene.writer, params)
+    _answer(scene.writer, params)
     left = {shape.text for shape in sent if shape.digest not in rehearsed}
     reads = {text for text in left if text.lstrip().upper().startswith(("SELECT", "WITH")) and " hub." in text}
     assert reads == set(), reads

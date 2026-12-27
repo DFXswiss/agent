@@ -15,7 +15,7 @@ from agent_runner.store.migrate import migrate
 from agent_runner.vm.lima import START_ATTEMPTS, LimaError
 from agent_runner.workvm import records
 from agent_runner.workvm.jobs import WorkVmError
-from agent_runner.workvm.manager import NOT_STARTED, RESUME_KEEPS, WorkVms, not_started
+from agent_runner.workvm.manager import NOT_STARTED, RESUME_KEEPS, START_KEPT, WorkVms, not_started
 
 from .kit import World, session
 
@@ -54,7 +54,11 @@ def test_a_stopped_vm_whose_start_failed_under_load_keeps_its_disk(world: World)
             messages.append((kept.value.code, kept.value.retryable, kept.value.message))
             assert states(world) == ["stopped"]
         world.fail.discard("stop")
-        gone = await vms._resume(vm)  # one failure too many: deleted like any failed start
+        with pytest.raises(OperationFailed) as held:  # one failure too many: it may hold unsaved work, so it stays
+            await vms._resume(vm)
+        assert (held.value.code, held.value.message, states(world)) == ("workvm_unavailable", START_KEPT, ["stopped"])
+        vms.nothing_unsaved.add(vm.id)
+        gone = await vms._resume(vm)  # with nothing unsaved it is deleted like any failed start
         return [messages, gone, vms.start_times.failures]
 
     messages, gone, failures = world.run(body)
@@ -65,8 +69,8 @@ def test_a_stopped_vm_whose_start_failed_under_load_keeps_its_disk(world: World)
     assert "/var/lima" not in message  # Lima's own text (paths of the device) never reaches the session
     assert gone is None
     assert states(world) == ["deleted"]
-    assert failures == RESUME_KEEPS + 1
-    kept = [line for line in world.logs if "resume_kept" in line]
+    assert failures == RESUME_KEEPS + 2
+    kept = [line for line in world.logs if "resume_kept" in line and "reason=" in line]
     assert len(kept) == RESUME_KEEPS
     assert "reason=hostagent_slow failures=1" in kept[0]
     assert any("resume_failed" in line and "reason=hostagent_slow attempts=1" in line for line in world.logs)
