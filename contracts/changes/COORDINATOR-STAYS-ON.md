@@ -12,5 +12,6 @@ Decision: [ADR-1417](../../docs/platform/adr/1417-coordinator-mode-the-pull-requ
 - The operation `task.mode` ends `rights_denied` with a message that starts with `mode_rule=mode_stays_on`; no new operation error code.
 
 ## Compatibility
-- A new hub with an older runner: the runner maps every `403` of this route to `rights_denied`, so the session is refused, without the text.
+- A new hub with an older runner: the mode stays on, but the runner does not know the code and takes the answer for a transport error (`response_invalid`).
+  It repeats the request three times, after 2, 8 and 30 s, and the operation ends `hub_unreachable` instead of `rights_denied`; so this change raises the runner version (`runner_raises/PR-3303.json`, kind `rule`).
 - A new runner with an older hub: the hub never sends the code.

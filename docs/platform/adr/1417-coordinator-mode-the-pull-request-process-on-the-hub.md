@@ -647,7 +647,9 @@ This addendum follows an order of the orchestrator in the task of DFXswiss/agent
   The hub refuses it with `403 mode_stays_on` and changes nothing.
 - **What the session is told.**
   The operation ends `rights_denied` with `mode_rule=mode_stays_on` and the text to work on with the mode (`agent_runner.modes.executors.STAYS_ON`).
-  It is no new error code of an operation, so no older runner, guest or client has to know one; an older runner reports `rights_denied` without the text.
+  It is no new error code of an operation, so no guest or client has to know one.
+  An older runner does not know the hub's code: the mode stays on there too, but the runner takes the answer for a transport error, repeats the request three times and ends the operation `hub_unreachable`.
+  So this change raises the runner version (`runner_raises/PR-3303.json`, kind `rule`, [ADR-1299](1299-no-work-for-a-device-below-the-minimum-runner-version.md)); the minimum stays as it is ([ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md)).
 - **Which pull requests count.**
   Every open one the task created or names in its title, in a listed, coordinated repository (`store.has_open_pull`), also one it handed back or another task drives.
   A pull request of any other repository does not count, because the mode never drives it.
