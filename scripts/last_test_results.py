@@ -26,7 +26,8 @@ of one row changes no other line. `--column` gives the header and every row the 
 
 resolves the conflict markers a merge left in the file: each run gets the row of the side that changed it, and of its
 newer run when both sides did (`ours_stays`), and `ignored_until` as `kept_until` of `scripts/response_times.py` says.
-Markers that do not show the common ancestor do not tell who changed a row: then the newer run stays.
+Markers that do not show the common ancestor do not tell who changed a row: then the newer run stays. A row outside of
+the markers was merged by git and stays as it is, also with a time in the future.
 
 A `<report>` is what a runner wrote about its tests; the format is read from the content:
 
