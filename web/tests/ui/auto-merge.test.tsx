@@ -101,7 +101,7 @@ describe('the auto-merge of a linked pull request', () => {
     fireEvent.click(opened().getByTestId('pulls.auto-merge.settings.toggle'));
     const form = await waitFor(() => opened().getByTestId('pulls.auto-merge.form'));
     expect(form).not.toHaveTextContent('changes nothing in production');
-    expect(explained('pulls.auto-merge.info', form)).toContain('every merge into staging or main');
+    expect(explained('pulls.auto-merge.info', form)).toContain('every merge into the production branch');
     expect(within((openAll(), form)).getByTestId('pulls.auto-merge.setting')).toHaveValue('on');
     const route = `PUT /v1/workgroups/${t.wg}/pr-links/1/${row.tag}/auto-merge`;
     t.client.on(route, (body) => {

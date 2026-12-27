@@ -24,19 +24,27 @@ keys the source reads from its own verified logs) and have a known class. Every 
 - `accepted`: its physical check obtained the VM (sized by its own class table); the ticket's grant goes back in the
   same statement, so the boot never holds the target's other starts. A refusal (`refused`) or a lease that ran out
   before the start (`lost`) ends only this placement: the next poll of the source places the start again with that
-  device left out for `REFUSAL_HOLD`.
+  device left out for `REFUSAL_HOLD`. The source's own device is left out the same way while its request says that it
+  can start no work VM now (`starts.Request.unready`, `admit`).
 - `running`: the VM booted (`started`); the ticket closes, and the source's poll of the closed ticket answers the
   placement (`closed_answer`), so the source records the target with the VM. The target reports `alive` within
   `ATTEMPT_LEASE`. A lease that runs out while running ends the placement `lost`: the source's VM is lost, as a VM whose
   host went silent on its own device.
 - `ended`: the target deleted the VM (`ended`); or `cancelled` by the source (`cancel`: the VM's release or stop, the
   end of its session), or by the hub on the target's next report once the source is gone (`source_gone`: its session
-  ended or its task closed; before the start also its ticket's time lapsed), or `withdrawn` before its start when its
-  ticket comes back on the path of today's answers (the switch went off, or the source no longer announces
-  `work.placed`; `withdraw`, called by `agent_hub.capacity.starts.dispatch`).
+  ended or its task closed; before the start also its ticket's time lapsed), or because the source no longer knows it
+  (`held`), or `withdrawn` before its start when its ticket comes back on the path of today's answers (the switch went
+  off, or the source no longer announces `work.placed`; `withdraw`, called by `agent_hub.capacity.starts.dispatch`).
 
-The switch gates only new placements (`admit` runs only while it is on): `report`, `cancel` and `orders` serve every
-placement that exists, so a placement made while it was on is settled after it went off. While it is off the job
+**A placement never outlives its source's record.** The target's reports renew a running placement for as long as its
+VM runs, whether or not the source still knows it: a source that crashed before it recorded the VM, or lost its record,
+would leave the VM running until its session ends. So the source reports every minute the complete list of the
+placements it holds (`held`). A running one that two reports in a row do not name ends `cancelled` with the reason
+`SOURCE_FORGOT`. Only reports end it: one missing report, a source that is offline and a source that sends no such list
+(an older runner, or one that does not announce `work.placed`) end nothing.
+
+The switch gates only new placements (`admit` runs only while it is on): `report`, `cancel`, `held` and `orders` serve
+every placement that exists, so one made while it was on is settled after it went off. While it is off the job
 `workplace.switched_off` (`agent_hub.workplace.jobs`) ends every running placement, whose VM no session can call then,
 and an unstarted one whose source fell silent: `cancelled` with the reason `switched_off`.
 
@@ -93,6 +101,13 @@ the next device to be asked first, never for good."""
 REASON_LOST = "device_lost"
 SOURCE_GONE = "source_gone"
 """The reason of a placement ended before its start because its source no longer holds its ticket."""
+SOURCE_FORGOT = "source_forgot"
+"""The reason of a running placement its source no longer named in two reports in a row (`held`)."""
+FORGOTTEN_AFTER = timedelta(seconds=45)
+"""How long after the first report without a placement a later one counts as the next in a row: below the source's
+interval of 60 s, above every repetition of the same report."""
+HELD_STEP = 100
+"""The placements one report changes at most; the next report takes the rest."""
 INELIGIBLE = "ineligible"
 """The reason of a ticket no device of the workgroup may take as a placed work VM now (`admit`); judged again every
 retry (migration `20261219103000_run_placement` admitted it in `hub.work_start.reason` for the placed runs; a placed
@@ -175,6 +190,8 @@ def ranked(candidates: Iterable[Candidate], now: datetime) -> list[Candidate]:
 
 
 Verdict = tuple[str, str | None]
+CLOSED = "closed"
+"""The verdict of `admit` on a start whose own device cannot take it now and that no other device could ever take."""
 
 
 def admit(
@@ -188,6 +205,7 @@ def admit(
     now: datetime,
     online: int,
     turn: bool,
+    unready: bool = False,
 ) -> tuple[Verdict, dict[str, Any] | None]:
     """A start of kind `work` placed on any eligible device (module docstring): the same checks for every device, the
     caller's own among them, in the order of ADR-1452 (`ranked`) - it offers the size in its own class and may take a
@@ -201,7 +219,12 @@ def admit(
     device may take it: the feature, the keys, the class), `refused` (only a device held back after its refusal could),
     `disk` (no eligible device holds the disk now), `busy` (one does, but its grant, CPU or RAM holds it back) - and
     is judged again after the retry time; `impossible` only when no eligible device can ever hold the disk. Nothing of
-    this moves a session or a task."""
+    this moves a session or a task.
+
+    `unready`: the caller's own device said with this request that it can start no work VM now (`starts.Request.
+    unready`). It is left out like a device that refused the ticket (`REFUSAL_HOLD`), for as long as the ticket's
+    requests say so; one without it judges the device like every other again. Where no other device could ever take the
+    start the verdict is `CLOSED`: a wait could end only at the caller, whose runner knows the reason and names it."""
     from agent_hub.capacity import starts  # noqa: PLC0415 - starts calls this module from its dispatch
 
     caller = str(device)
@@ -213,6 +236,9 @@ def admit(
     reads = disk.Reads(db, now)
     candidates = load.candidates(db, task.wg_id, now, online, reads=reads)
     classes, held = eligible(db, caller, [item.device_id for item in candidates], seq, now, org=task.org_id)
+    if unready:  # it is no candidate, neither now nor as the device a wait could end at
+        classes.pop(caller, None)
+        held.pop(caller, None)
     sized = {
         item.device_id: cls
         for item in candidates
@@ -220,6 +246,8 @@ def admit(
     }
     if not sized:
         wanted = any(cpus in CLASSES[cls].cpus for cls in held.values())
+        if unready and not wanted:
+            return (CLOSED, INELIGIBLE), None
         return ("waiting", starts.REFUSED if wanted else INELIGIBLE), None
     offering = starts._offering(db, list(sized), cpus, now)
     # the occupancy under the placement lock (the caller holds it) and this decision's round, then the reservations
@@ -262,8 +290,8 @@ def admit(
         if item.device_id in judged
         and disk.judge(item.capacity, disk.need_mib(cpus, judged[item.device_id])) != disk.NEVER
     }
-    if not ever:
-        return (starts.IMPOSSIBLE, starts.DISK), None
+    if not ever:  # with `unready` the caller was not judged, so nothing is said of it
+        return (CLOSED if unready else starts.IMPOSSIBLE, starts.DISK), None
     held_only = not fits_somewhere and ever <= set(held)
     return ("waiting", starts.REFUSED if held_only else starts.BUSY if fits_somewhere else starts.DISK), None
 
@@ -529,6 +557,60 @@ def cancel(db: Connection, device: UUID, *, placement_id: UUID, reason: str, now
     return {**_state(db, found.id), "target": str(found.target)}
 
 
+HELD_SQL = (
+    "SELECT p.id, p.id = ANY(%(held)s::uuid[]), p.missing_since IS NULL"
+    " FROM hub.work_placement p JOIN hub.work_start w ON w.seq = p.work_start"
+    " WHERE p.source = %(source)s AND p.state = 'running' AND CASE WHEN p.id = ANY(%(held)s::uuid[])"
+    " THEN p.missing_since IS NOT NULL ELSE p.missing_since IS NULL OR p.missing_since <= %(due)s END"
+    " ORDER BY w.seq LIMIT %(step)s FOR UPDATE OF w SKIP LOCKED"
+)
+"""The running placements of a source its report changes (`held`), each with whether the report names it and whether it
+is unmarked, their tickets locked: read from the live placements (the partial indexes `work_placement_live` and
+`work_placement_target`; the planner chooses) and the tickets' primary key."""
+NAMED_AGAIN = (
+    "UPDATE hub.work_placement SET missing_since = NULL WHERE id = ANY(%(ids)s::uuid[]) AND missing_since IS NOT NULL"
+)
+MISSING = (
+    "UPDATE hub.work_placement SET missing_since = %(now)s"
+    " WHERE id = ANY(%(ids)s::uuid[]) AND state = 'running' AND missing_since IS NULL"
+)
+FORGOTTEN = (
+    "UPDATE hub.work_placement SET state = 'cancelled', reason = %(reason)s, ended_at = %(now)s"
+    " WHERE id = ANY(%(ids)s::uuid[]) AND state = 'running' AND missing_since <= %(due)s RETURNING id, target"
+)
+
+
+def held(db: Connection, device: UUID, *, placements: Sequence[UUID], now: datetime) -> list[tuple[str, UUID]]:
+    """The source's report of every placement it holds (module docstring, "A placement never outlives its source's
+    record"): `(placement, target)` of those this report ended. A running placement of the source the report does not
+    name is marked (`missing_since`); one that is marked for `FORGOTTEN_AFTER` ends; one it names again loses its mark.
+    An unstarted placement is not judged here: its ticket's time ends it (`source_gone`). A placement of another source
+    is never read, whatever the report names.
+
+    One statement while nothing changes, at most three more. The tickets first, then their placements, as everywhere in
+    this module (`_locked`), and a ticket another transaction holds is left to the next report: the report never waits
+    for a row and never deadlocks. The ticket of a running placement is closed already.
+
+    So a marked placement that is named while its ticket is held keeps its mark until a later report names it, and one
+    that misses it before that ends it. Accepted: whoever holds the ticket holds the placement's row as well, so
+    clearing the mark would wait for it, and a source names every placement of its store, so it leaves out none it
+    still holds."""
+    served(now)
+    due = now - FORGOTTEN_AFTER
+    found = db.execute(HELD_SQL, {"held": list(placements), "source": device, "due": due, "step": HELD_STEP}).fetchall()
+    again = [row[0] for row in found if row[1]]
+    missing = [row[0] for row in found if not row[1] and row[2]]
+    forgotten = [row[0] for row in found if not row[1] and not row[2]]
+    if again:
+        db.execute(NAMED_AGAIN, {"ids": again})
+    if missing:
+        db.execute(MISSING, {"ids": missing, "now": now})
+    if not forgotten:
+        return []
+    ended = db.execute(FORGOTTEN, {"ids": forgotten, "now": now, "due": due, "reason": SOURCE_FORGOT}).fetchall()
+    return [(str(row[0]), UUID(str(row[1]))) for row in ended]
+
+
 # -- the source's ticket (`agent_hub.capacity.starts.dispatch`) --------------------------------------------------------
 
 
@@ -716,6 +798,7 @@ def dispatch(  # noqa: PLR0911 - closed, placed, waiting, ended and unjudged tic
         now=now,
         online=online,
         turn=ahead is not None,
+        unready=req.unready is not None,
     )
     if placed is not None:
         db.execute("UPDATE hub.work_start SET retry_at = %s WHERE seq = %s", (now + starts.RETRY, seq))
@@ -723,8 +806,9 @@ def dispatch(  # noqa: PLR0911 - closed, placed, waiting, ended and unjudged tic
             effects.hint(placed["device_id"], "reconcile", {})  # the target learns of it at once, after the commit
         return placed
     # without a placement no other device had room for the start now: nothing waits for the session's device alone
-    if result == starts.IMPOSSIBLE:
-        return starts._end(db, seq, reason, starts.impossible(None, disk_need, req.cpus), now, elsewhere=False)
+    if result in (CLOSED, starts.IMPOSSIBLE):
+        ended = {"state": CLOSED} if result == CLOSED else starts.impossible(None, disk_need, req.cpus)
+        return starts._end(db, seq, reason, ended, now, elsewhere=False)
     rollout, counted_from = starts._rollout(db, seq, created, now)
     if reason in starts.BOUNDED and now - counted_from >= starts.BACKSTOP:
         answered = starts.waited(None, disk_need, req.cpus, now - created, reason)

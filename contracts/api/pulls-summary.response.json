@@ -334,6 +334,72 @@
     "ignored": {
       "type": "integer",
       "minimum": 0
+    },
+    "repos_total": {
+      "description": "contracts/changes/LISTS-REPOSITORIES.md: only with limit - the repositories of the query, not only the ones answered; absent from an older hub",
+      "type": "integer",
+      "minimum": 0
+    },
+    "reader": {
+      "description": "contracts/changes/LISTS-REPOSITORIES.md: only with limit - the state of the first listed repository whose reader does not read, null while every one reads; absent from an older hub",
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "state": {
+              "type": "string",
+              "enum": [
+                "ok",
+                "throttled",
+                "not_configured"
+              ]
+            },
+            "reconcile_seconds": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "enum": [
+                    60,
+                    300
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "reset_at": {
+              "anyOf": [
+                {
+                  "$ref": "../common.json#/$defs/time"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "state",
+            "reconcile_seconds",
+            "reset_at"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "blocked_repos": {
+      "description": "contracts/changes/LISTS-REPOSITORIES.md: only with limit - the names (or aliases) of the first blocked repositories, at most 10 of the blocked ones; absent from an older hub",
+      "type": "array",
+      "maxItems": 10,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 140
+      }
     }
   },
   "required": [

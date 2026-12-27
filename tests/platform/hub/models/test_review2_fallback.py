@@ -75,14 +75,15 @@ def _used_up(keys: Keys) -> None:
     )  # fmt: skip
 
 
-def _start_failed(keys: Keys, ops: Any, task: str, session: str, why: str = "sandbox_failed") -> None:
-    """A reviewer of the preferred model started for the task and failed before it worked, for the reason `why`."""
+def _start_failed(keys: Keys, ops: Any, task: str, session: str, why: str = "sandbox_failed", *steps: str) -> None:
+    """A reviewer of the preferred model started for the task and failed before it worked, for the reason `why`, in
+    `vm_assigning` or after the further `steps`."""
     operation, answer = _review(ops, session, ASTRA)
     assert ops.operation(operation)[:2] == ("accepted", None)
     child = str(answer["child_session_id"])
     desk = _desk(keys)
     keys.bill.scene.sessions[child] = (task, desk.wg)
-    desk.walk(child, "vm_assigning", device=keys.issuer)
+    desk.walk(child, "vm_assigning", *steps, device=keys.issuer)
     desk.transition(child, "failed", why, device=keys.issuer)
 
 
@@ -250,6 +251,24 @@ def test_a_reviewer_refused_for_lack_of_room_is_no_failed_start(keys: Keys, monk
     child = str(answer["child_session_id"])
     assert keys.rows("SELECT model_id FROM hub.session_combination WHERE session_id = %s", child) == [(ASTRA,)]
     assert _fallbacks(keys, task) == []
+
+
+@pytest.mark.parametrize(("steps", "reasons"), [((), []), (("vm_ready",), [review2_fallback.START_FAILED])])
+def test_a_reviewer_whose_device_gave_it_no_vm_is_no_failed_start(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, steps: tuple[str, ...], reasons: list[str]
+) -> None:
+    """`START_FAILED_SQL` (ADR-2928): a start the hub ended `stalled` before its VM was ready says something about the
+    device alone, so the task's next reviewer keeps the preferred model; one that stalled in its ready VM falls back."""
+    _accepted(monkeypatch, accepted=True)
+    task, session, ops = _main(keys)
+    _record(keys, keys.bill.scene.writer.id, "openai_subscription")
+    _start_failed(keys, ops, task, session, "stalled", *steps)
+    operation, answer = _review(ops, session, ASTRA)
+    assert ops.operation(operation)[:2] == ("accepted", None)
+    child = str(answer["child_session_id"])
+    kept = keys.rows("SELECT model_id FROM hub.session_combination WHERE session_id = %s", child)
+    assert kept == ([] if reasons else [(ASTRA,)])
+    assert [row[3] for row in _fallbacks(keys, task)] == reasons
 
 
 def test_the_preferred_model_is_tried_again_once_the_reason_has_passed(

@@ -155,6 +155,7 @@ from agent_runner.github import (
     reach,
     ready_target,
     review_once,
+    rights,
 )
 from agent_runner.github.client import GitHubError
 from agent_runner.guestlink.errors import GuestError, GuestRefused
@@ -1022,6 +1023,7 @@ class Pipeline:
                         taken=record_fields.taken(self.env.desired),
                         todo_facts=register.hub_takes_todos(self.env.desired),
                         page_facts=pull_page.hub_takes(self.env.desired),
+                        mirror_targets=rights.hub_takes(self.env.desired),
                     )
                     if built.size_exceeded and error is None:
                         error = {"code": "size_exceeded", "message": "The parameters are too large."}

@@ -11,6 +11,7 @@ import {
   type ListFile,
   type ListName,
   type ReadFacts,
+  SKIPPED,
   TESTS,
 } from '../../../core/github/owner';
 import { formatNumber, localTimeZone } from '../../../core/i18n';
@@ -47,7 +48,7 @@ export interface EntriesAddress {
   readonly org: string;
   readonly repo?: string;
   readonly branch?: ListBranch;
-  readonly state?: EntryFilter;
+  readonly state?: EntryFilter | typeof SKIPPED;
 }
 
 /** The address of the rows behind a figure; `org` is the organization the figure is of. */

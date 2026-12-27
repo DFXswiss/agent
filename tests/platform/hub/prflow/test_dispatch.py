@@ -86,6 +86,10 @@ class Provider:
         self.clients: list[tuple[str, str, str, str]] = []
         self.answers = answers or {}
         self.refuse = refuse
+        self.pausing = False
+
+    def paused(self) -> bool:
+        return self.pausing
 
     def role(self, role: str) -> Any:
         def client(operation: str, repo: str, *, tenant: str) -> Client:
@@ -203,6 +207,9 @@ def test_the_hub_holds_what_it_cannot_write_now() -> None:
     assert _dispatcher(Provider()).held(UUID(int=7)) == "other_org"
     assert _dispatcher(Provider(), Coordinating(known=False)).held(ORG) == "scope_unknown"
     assert [_dispatcher(Provider()).decides(repo) for repo in (REPO, UNDECIDED)] == [True, False]
+    limited = Provider()
+    limited.pausing = True  # a rate limit: the start waits instead of being spent on it
+    assert _dispatcher(limited).held(ORG) == "throttled"
 
 
 def test_the_dispatcher_answers_its_availability_and_the_light_list() -> None:
@@ -255,6 +262,24 @@ def test_a_refusal_of_github_or_the_provider_is_recorded_by_its_code(answer: Any
     provider = Provider({_path(REPO, "pr-check.yml"): answer})
     with pytest.raises(WriteRefused, match=f"^{code}$"):
         _dispatcher(provider).write(_write())
+
+
+@pytest.mark.parametrize(
+    ("provider", "unsent"),
+    [
+        (None, True),  # gone since the hold was read
+        (Provider(refuse=DfxAppError("timeout")), True),  # no token, so no request
+        (Provider(refuse=DfxAppError("cross_tenant")), False),  # it stays
+        (Provider({_path(AGENT, "platform-pr-check.yml"): DfxAppError("throttled", unsent=True)}), True),
+        (Provider({_path(AGENT, "platform-pr-check.yml"): DfxAppError("timeout")}), False),  # perhaps sent
+        (Provider({_path(AGENT, "platform-pr-check.yml"): 422}), False),
+    ],
+)
+def test_a_start_that_never_left_the_hub_is_refused_as_unsent(provider: Provider | None, *, unsent: bool) -> None:
+    """The provider's `unsent` reaches the outcome, so the planner may record the start again."""
+    with pytest.raises(WriteRefused) as raised:
+        _dispatcher(provider).write(_write(repo=AGENT))
+    assert raised.value.unsent is unsent
 
 
 def test_the_call_sends_nothing_but_a_dispatch() -> None:
@@ -405,7 +430,7 @@ def test_a_held_start_gets_no_record_and_is_tried_again(
 ) -> None:
     """Limit 3 of the order of #2441: without the provider, for another organization or before the scope is known the
     start is held - counted and logged, no claim - and every pass tries it again; once the hub can write, it is
-    carried out. After `store.LIVE_WINDOW` the planner recovers it and asks (`test_facts`)."""
+    carried out. After `store.LIVE_WINDOW` the planner records it again (`test_facts`)."""
     repo = _seed(owner)
     start = _start(owner, repo, clock())
     dispatcher = Dispatching("scope_unknown")

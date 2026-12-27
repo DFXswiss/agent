@@ -34,7 +34,7 @@
 //   has it); nothing is read.
 //
 // In the DFX Work design: the page head with "Open on GitHub" as its tool, the links as the card table of the pull
-// request lists (`PullRow` with `table` under `PullHead`: state and checks as rings, every action in the row's menu,
+// request lists (`PullRow` under `PullHead`: state and checks as rings, every action in the row's menu,
 // the details in the row's dialog), each with its organization and workgroup above it, and one card per organization
 // that names who is responsible.
 //
@@ -172,7 +172,7 @@ function Hit({ item }: RowProps<DeepLinkHit>) {
       data-task={link.taskId}
     >
       <Place org={item.org} wg={link.wg} />
-      <PullRow org={item.org} link={link} writer={item.writer} showTask table />
+      <PullRow org={item.org} link={link} writer={item.writer} showTask />
     </div>
   );
 }

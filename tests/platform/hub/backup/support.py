@@ -602,6 +602,16 @@ class Estate:
                 (org, core_repo, now, now),
             ),
             (
+                # the read of the tests its code skips, with one marker (ADR-3234)
+                "INSERT INTO hub.core_skip_read (org_id, repo_id, branch, started_at, head_sha, markers, read_at)"
+                " VALUES (%s, %s, 'develop', %s, %s, 1, %s)",
+                (org, core_repo, now, "a" * 40, now),
+            ),
+            (
+                "INSERT INTO hub.core_skip (org_id, repo_id, path, line, kind) VALUES (%s, %s, 'tests/a', 3, 'skip')",
+                (org, core_repo),
+            ),
+            (
                 "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, labels, state, base,"
                 " head, head_sha, created_at, updated_at, review_decision, mergeable, mergeable_head_sha, class,"
                 " counted, merge_ready, release, read_at, written_by) VALUES (%s, %s, %s, 7, 'Fix a typo', 'someone',"
@@ -637,9 +647,9 @@ class Estate:
             (
                 # the comparison that let that review lapse at a later head (ADR-2930)
                 "INSERT INTO hub.pull_record_comparison (org_id, repo_id, number, head_sha, run, reviewed_head,"
-                " record_id, reason, old_base, new_base, at)"
-                " VALUES (%s, %s, 7, %s, 2, %s, %s, 'own_change', %s, %s, %s)",
-                (org, core_repo, "e" * 40, "b" * 40, pull_record, "c" * 40, "d" * 40, now),
+                " record_id, reason, old_base, new_base, kept_base, at)"
+                " VALUES (%s, %s, 7, %s, 2, %s, %s, 'own_change', %s, %s, %s, %s)",
+                (org, core_repo, "e" * 40, "b" * 40, pull_record, "c" * 40, "d" * 40, "f" * 40, now),
             ),
             (
                 "INSERT INTO hub.task_todo_item (id, org_id, wg_id, task_id, position, origin, record_id,"

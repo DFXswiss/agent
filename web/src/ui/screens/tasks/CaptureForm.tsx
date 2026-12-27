@@ -39,6 +39,7 @@ import { HandlingChoice, useHandling } from '../../composer/HandlingChoice';
 import { useStore } from '../../hooks/useStore';
 import { Info, InfoRow } from '../../calm/Info';
 import { useI18n } from '../../i18n';
+import { PickerSelect } from '../../lists/PickerSelect';
 import { useAppEnv } from '../../shell/context';
 import { useWorkOn } from '../../work/hooks';
 import {
@@ -653,24 +654,19 @@ export function CaptureForm({
             <label htmlFor={wgId} className="text-sm font-medium">
               {t('tickets.field.workgroup')}
             </label>
-            <select
+            <PickerSelect
               id={wgId}
               className={INPUT}
+              options={wgs.map((id) => ({ value: id, label: name(id) }))}
               value={wg}
               disabled={fixed}
-              onChange={(event) => {
-                setChosen(event.target.value);
+              onChange={(next) => {
+                setChosen(next);
                 // a tree lives in one workgroup: a parent of another workgroup does not fit
                 if (work.parent !== null) setWork({ ...work, parent: null });
               }}
-              data-testid="tickets.capture.wg"
-            >
-              {wgs.map((id) => (
-                <option key={id} value={id}>
-                  {name(id)}
-                </option>
-              ))}
-            </select>
+              testId="tickets.capture.wg"
+            />
           </div>
         )}
         <TicketForm

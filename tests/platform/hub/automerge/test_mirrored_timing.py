@@ -10,11 +10,12 @@ module of its own: its seeding is heavy. Marked `timing`: CI runs it without cov
 from __future__ import annotations
 
 import gc
+from datetime import timedelta
 from typing import Any
 
 import pytest
 
-from agent_hub.automerge import mirrored, standing, unchanged
+from agent_hub.automerge import buildhours, mirrored, standing, unchanged
 from agent_hub.deliveryledger import ledger
 from agent_hub.http import timing
 from tests.platform.hub.autofix.test_autofix_timing import BOUND_SECONDS
@@ -112,6 +113,16 @@ def test_each_statement_of_a_build_from_the_mirror_stays_below_100_ms(
         assert held.answer(f"{base}/commits/{MERGE}/check-runs", (), MERGE) == []
         assert held.merge_of(CHECKED) is None  # the hub knows checks the mirror does not
         assert held.still()
+        # why the reader's row was not read, for the count of the builds (`buildhours`)
+        late, proof = scene.clock() + timedelta(seconds=mirrored.RECONCILED_S + 60), buildhours.Proof()
+        with scene.stored.desk.hub.pool.connection() as connection:
+            assert (
+                mirrored.load(
+                    scene.stored.desk.hub.pool, connection, scene.stored.repo, NUMBER, late, hooks={HOOK}, proof=proof
+                )
+                is None
+            )
+        assert proof.reason == buildhours.NOT_RECONCILED
         with scene.stored.desk.hub.pool.connection() as connection:
             key = (scene.stored.repo, 1000 + FACTS)
             assert unchanged.renew(connection, key, seen, now, now, proven_at=now, aged_s=1) == now

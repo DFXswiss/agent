@@ -112,6 +112,9 @@ const VIEWS: Readonly<Record<string, string>> = {
   WorkLogsPage: 'src/ui/screens/task/work/WorkLogsScreen.tsx',
   // ADR-1012: how a task is handled, its one line and change on the tab "Details"
   TaskHandling: 'src/ui/task-tabs/details/DetailsTab.tsx',
+  // ADR-3234: how many measurements and tests each repository ignores, on the overview page of a GitHub owner only; the
+  // card of a repository below it names the ignored rows of one list beside its other states, by the owner's order
+  IgnoredTable: 'src/ui/screens/github-owner/OwnerScreen.tsx',
   // ADR-1516: GitHub's open pull requests per repository of the organization's setting, on its own page only - a
   // figure of its own, not the count "Open" of the repositories page, so no second rendering and no exception to E-61
   // (owner decision of 2026-12-18) -, and the setting on its page of the category "Organization"
@@ -220,9 +223,8 @@ const VIEWS: Readonly<Record<string, string>> = {
   // tab "Pull requests" (`/o/:org/t/:task/pulls`, which the tab's table links as the way to the cards), the hub's facts of the core pull requests that no other
   // view shows (branches, the A38 review comments on the head, CI, ready to merge, stages on the release branches,
   // revert), around the identity of the pull request that its row renders (`PullName`, `KEPT`); the cards are the one
-  // place of the state word and the conflict state of the pull requests they list - their rows leave both out
-  // (`GlanceListed`) - and the tab stays the one place of the task's review verdict, the actions, the migration check
-  // and the responsible person
+  // place of the state word and the conflict state of the pull requests they list on that sub-page, and the tab stays
+  // the one place of the task's review verdict, the actions, the migration check and the responsible person
   GlanceWaiting: 'src/ui/screens/task/TaskScreen.tsx',
   PullCard: 'src/ui/screens/task/glance/GlancePullsScreen.tsx',
 };
@@ -727,6 +729,14 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
     'src/ui/screens/open-pulls/OpenPullsScreen.tsx',
     'src/ui/screens/pull-overview/PullOverviewScreen.tsx',
   ],
+  // the measuring runs (ADR-2852): from the head of the repository overview, and the way back of their full list; the
+  // page itself builds the address of that list from its own, and `parts.tsx` holds the address
+  '/o/:org/repos/measuring': [
+    'src/ui/screens/repos/AllMeasuringScreen.tsx',
+    'src/ui/screens/repos/MeasuringScreen.tsx',
+    'src/ui/screens/repos/ReposScreen.tsx',
+    'src/ui/screens/repos/parts.tsx',
+  ],
   // the full to-do list of a task: "Show all" of the compact list, on the task page and on the page of a pull request
   '/o/:org/t/:task/todos': ['src/ui/records/TodoList.tsx'],
   // the pull requests of a workgroup, a secondary page of that entry: from its landing page, and from the deep link of
@@ -800,13 +810,11 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
     'src/ui/screens/home/Overview.tsx',
   ],
   // every person with open main agents: "By person" of the situations and Home's redirect of `?by=person`
-  // (`HomeScreen.tsx`, `NetFreeScreen.tsx`), the other organizations of the situations' overview (`Overview.tsx`) and
-  // of its own sub-page (`PeopleScreen.tsx`), and, while the start page of net free is on (ADR-1189), the link "By
-  // person" of the Tasks page
+  // (`HomeScreen.tsx`, `NetFreeScreen.tsx`), the other organizations of its own sub-page (`PeopleScreen.tsx`), and,
+  // while the start page of net free is on (ADR-1189), the link "By person" of the Tasks page
   '/o/:org/people': [
     'src/ui/screens/home/HomeScreen.tsx',
     'src/ui/screens/home/NetFreeScreen.tsx',
-    'src/ui/screens/home/Overview.tsx',
     'src/ui/screens/home/people/PeopleScreen.tsx',
     'src/ui/screens/tasks/OverviewScreen.tsx',
   ],
@@ -1160,6 +1168,7 @@ const LINK_HELPERS: Readonly<Record<string, string>> = {
   notificationTarget: 'src/core/notifications/text.ts',
   conversationPath: 'src/ui/screens/messages/paths.ts',
   approvalPath: 'src/core/deploy/openRequest.ts',
+  measuringPath: 'src/ui/screens/repos/parts.tsx',
 };
 
 /** The modules that hold the navigation itself (its entries, the settings pages and the redirects of ADR-642 section

@@ -14,6 +14,7 @@ A work VM the hub placed on another device (`WorkVm.remote_placement`, migration
 `agent_runner.workvm.placed_source`) is a row of its session's device as well, without a slot (`NO_SLOT`), RAM or disk
 of this device: `live` and every figure of the device's slots, memory and disk leave it out, `placed` names only such
 VMs, `every` both kinds; the lookups of one VM or of a scope (`get`, `for_scope`, `for_session`) find both.
+`runner.workvm_placement_end` keeps the end of a placement that has no such row until the hub took it.
 
 All queries take the daemon's `psycopg_pool.AsyncConnectionPool` (`db`). Column names in `update` are keyword names
 of the code, never input.
@@ -221,13 +222,14 @@ async def remote_key(db: Any, workvm_id: str) -> bytes | None:
     return bytes(rows[0]["remote_key"]) if rows and rows[0]["remote_key"] is not None else None
 
 
-async def forget_placed(db: Any, workvm_id: str) -> None:
+async def forget_placed(db: Any, workvm_id: str, state: str = "starting") -> None:
     """Remove the row of a placed VM that never started: the hub gave its placement up and grants the start to this
-    device, whose VM takes the ID (`placed_source.PlacedSource.moved_here`)."""
+    device, whose VM takes the ID (`placed_source.PlacedSource.moved_here`). `state` `deleted`: the start ended there
+    first, and its caller asks for this device under the same ID (`manager.WorkVms.obtain`)."""
     await _rows(
         db,
-        "DELETE FROM runner.workvm WHERE id = %s AND state = 'starting' AND remote_placement IS NOT NULL RETURNING id",
-        (workvm_id,),
+        "DELETE FROM runner.workvm WHERE id = %s AND state = %s AND remote_placement IS NOT NULL RETURNING id",
+        (workvm_id, state),
     )
 
 
@@ -493,6 +495,31 @@ async def set_image(db: Any, name: str, state: str, at: datetime) -> None:
             " ON CONFLICT (name) DO UPDATE SET state = excluded.state, built_at = excluded.built_at",
             (name, state, at),
         )
+
+
+async def placement_end_add(db: Any, placement: str, reason: str, at: datetime) -> None:
+    """Keep the end of a placement that has no row in `runner.workvm`, until the hub took it (migration
+    `20261227132219_workvm_placement_end`, `placed_source.PlacedSource`); the first reason stays."""
+    async with db.connection() as conn:
+        await conn.execute(
+            "INSERT INTO runner.workvm_placement_end (placement, reason, given_up_at) VALUES (%s, %s, %s)"
+            " ON CONFLICT (placement) DO NOTHING",
+            (placement, reason, at),
+        )
+
+
+async def placement_ends(db: Any) -> list[tuple[str, str]]:
+    """The kept ends, oldest first: the placement and its reason."""
+    rows = await _rows(
+        db,
+        "SELECT placement::text AS placement, reason FROM runner.workvm_placement_end ORDER BY given_up_at, placement",
+    )
+    return [(row["placement"], row["reason"]) for row in rows]
+
+
+async def placement_end_remove(db: Any, placement: str) -> None:
+    async with db.connection() as conn:
+        await conn.execute("DELETE FROM runner.workvm_placement_end WHERE placement = %s", (placement,))
 
 
 async def wait_add(db: Any, ticket: str, slot: int | None, at: datetime) -> None:

@@ -4,9 +4,9 @@ its audit rows, and the settle job's announcements (12-billing.md sections 3 and
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 from decimal import Decimal
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -212,3 +212,74 @@ def test_due_lists_every_kind_of_work(bill: Bill) -> None:
     bill.add_prices()
     with _connection(bill) as connection:
         assert bill.org in credit.due(connection, now)
+
+
+def _refilled(bill: Bill) -> datetime | None:
+    [(found,)] = bill.rows("SELECT refilled_at FROM hub.credit_account WHERE org_id = %s", bill.org)
+    return cast(datetime | None, found)
+
+
+def test_the_account_keeps_when_used_up_credit_was_filled_up_again(bill: Bill) -> None:
+    """Reviews 2 of #3290: only a booking that ends used up credit while billing is active, not one that comes while
+    some is left, one that leaves none, nor the start credit."""
+
+    def book(usd: str, *, target: bool = False) -> datetime | None:
+        bill.hub.clock.advance(1)
+        with _connection(bill) as connection, connection.transaction():
+            booking = credit.set_balance if target else credit.grant
+            booking(connection, bill.org, Decimal(usd), "test", bill.hub.clock())
+        return _refilled(bill)
+
+    assert book("0", target=True) is None
+    assert book("1") is None  # billing is not active
+    bill.add_prices()
+    assert book("1") is None  # some was left
+    assert book("0", target=True) is None
+    first = book("1")
+    assert first == bill.hub.clock()
+    assert book("1") == first
+    assert book("-5") == first
+    assert book("1") == first  # still used up
+    second = book("4", target=True)
+    assert second == bill.hub.clock()
+    bill.settle()
+    assert _refilled(bill) == second
+
+
+@pytest.mark.parametrize("start_credit", ["0"])
+def test_the_first_credit_of_an_organization_without_any_fills_it_up(bill: Bill) -> None:
+    bill.add_prices()
+    bill.settle()
+    assert _refilled(bill) is None
+    with _connection(bill) as connection, connection.transaction():
+        credit.purchase(connection, bill.org, Decimal(1), "test", bill.hub.clock())
+    assert _refilled(bill) == bill.hub.clock()
+
+
+def test_a_balance_changed_by_hand_fills_up_at_the_change(bill: Bill) -> None:
+    """Review 2 of #3290: the settle finds the change later, so the database keeps its time, less what still waits for
+    its booking."""
+
+    def by_hand(micro_usd: int) -> datetime | None:
+        bill.execute("UPDATE hub.credit_account SET balance_micro_usd = %s WHERE org_id = %s", micro_usd, bill.org)
+        return _refilled(bill)
+
+    bill.platform()
+    with _connection(bill) as connection, connection.transaction():
+        credit.set_balance(connection, bill.org, Decimal(0), "test", bill.hub.clock())
+    assert by_hand(1000) is None  # billing is not active
+    bill.add_prices()
+    bill.settle()
+    assert _refilled(bill) is None
+    _task, session = bill.meter.session("platform")
+    assert bill.runtime(session, 30_000) == ("ok", None)
+    assert bill.pending() == 3000
+    assert by_hand(2000) is None  # still used up with the pending charge
+    found = by_hand(5000)
+    assert found is not None
+    [(late,)] = bill.rows("SELECT now() - %s::timestamptz", found)
+    assert timedelta(0) <= late < timedelta(minutes=5)
+    assert by_hand(6000) == found
+    bill.settle()
+    assert bill.account() == (3000, 3000)
+    assert _refilled(bill) == found

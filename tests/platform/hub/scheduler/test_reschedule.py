@@ -9,9 +9,11 @@ from types import SimpleNamespace
 from typing import Any, cast
 from uuid import UUID
 
+import psycopg
 import pytest
 
 from agent_hub import signals
+from agent_hub.device.features import AGENT_CODEX
 from agent_hub.jobs import check_jobs
 from agent_hub.registry import JOBS, SIGNAL_SUBSCRIBERS, concat_sequences, discover
 from agent_hub.scheduler import jobs, load, reschedule
@@ -22,33 +24,33 @@ from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.failover.test_keyless import EPOCH, _check, _wrap
 from tests.platform.hub.failover.test_outdated import _monitor_on
 from tests.platform.hub.failover.test_sweep import two
-from tests.platform.hub.orgs.support import World, new_id
+from tests.platform.hub.orgs.support import Actor, World, new_id
 from tests.platform.hub.starts.support import agent
-from tests.platform.hub.tasks.support import CAPACITY, Desk, hints
+from tests.platform.hub.tasks.support import CAPACITY, CODEX, Desk, hints
 
 __all__ = ["two"]
 
 
 def test_candidates_come_from_assignments_presence_capacity_and_vms(desk: Desk) -> None:
     device, other = desk.scene.device, desk.scene.other_device
-    desk.vm(other, "stopped")
+    desk.vm(other, "assigning")
     desk.vm(other, "deleted")
     desk.vm(device, "pool", wg=desk.scene.draft.default_wg)
     with desk.hub.pool.connection() as connection:
         found = load.candidates(connection, desk.wg, desk.hub.clock(), 30)
         assert [(item.device_id, item.online, [vm.state for vm in item.vms]) for item in found] == sorted(
-            [(device.id, True, []), (other.id, True, ["stopped"])]
+            [(device.id, True, []), (other.id, True, ["other"])]
         )
-        # both report the same score: the smaller device ID decides, the stopped VM of the workgroup attracts nothing
+        # both report the same score: the smaller device ID decides, a VM that does not run yet attracts nothing
         first = min(device.id, other.id)
         assert load.decide(connection, desk.wg, desk.hub.clock(), 30) == Placement(
-            first, 6500 if first == other.id else 3000
+            first, 8000 if first == other.id else 3000
         )
         assert [item.load.score for item in found if item.load is not None] == [25, 25]
-    # the stored score decides: the lower one takes the session, with its own estimate
+    # the stored score decides: the lower one takes the session
     desk.measure(other, 10, 5)
     with desk.hub.pool.connection() as connection:
-        assert load.decide(connection, desk.wg, desk.hub.clock(), 30) == Placement(other.id, 6500)
+        assert load.decide(connection, desk.wg, desk.hub.clock(), 30) == Placement(other.id, 8000)
     desk.measure(device, 3, 9)
     with desk.hub.pool.connection() as connection:
         assert load.decide(connection, desk.wg, desk.hub.clock(), 30) == Placement(device.id, 3000)
@@ -66,10 +68,10 @@ def test_removed_or_inactive_devices_are_no_candidates(desk: Desk) -> None:
         assert load.candidates(connection, desk.wg, desk.hub.clock(), 30) == []
 
 
-def waiting(desk: Desk) -> tuple[str, str]:
+def waiting(desk: Desk, program: dict[str, Any] | None = None) -> tuple[str, str]:
     desk.offline(desk.scene.device)
     desk.offline(desk.scene.other_device)
-    return desk.started()
+    return desk.started(program=program)
 
 
 def test_presence_places_waiting_sessions(desk: Desk, published: MemoryPublisher) -> None:
@@ -90,8 +92,6 @@ def test_capacity_changes_the_reason_and_then_places(desk: Desk, published: Memo
     full = {
         "vm_memory_budget_mib": 8,
         "vm_memory_used_mib": 8,
-        "vm_slots_total": 8,
-        "vm_slots_free": 0,
         "pool_ready": 0,
         "memory_measured_free_mib": 0,
     }
@@ -151,14 +151,14 @@ def test_a_session_that_changed_meanwhile_is_skipped(desk: Desk, monkeypatch: py
     _, session = waiting(desk)
     desk.online(desk.scene.device)
     context = desk.hub.app.state.hub
-    real = transitions.lock_session
+    real = transitions.try_lock_session
 
     def concurrent(connection: Any, session_id: Any) -> Any:
         """Another writer placed the session between the list and the lock."""
         connection.execute("UPDATE hub.session SET state = 'failed' WHERE id = %s", (session_id,))
         return real(connection, session_id)
 
-    monkeypatch.setattr(reschedule, "lock_session", concurrent)
+    monkeypatch.setattr(reschedule, "try_lock_session", concurrent)
     assert reschedule.reschedule(context, [UUID(desk.wg)]) == 0
     assert desk.session(session)["device_id"] is None
     with desk.hub.pool.connection() as connection:
@@ -169,8 +169,6 @@ def test_without_assigned_devices_the_reason_is_no_device(desk: Desk) -> None:
     full = {
         "vm_memory_budget_mib": 8,
         "vm_memory_used_mib": 8,
-        "vm_slots_total": 8,
-        "vm_slots_free": 0,
         "pool_ready": 0,
         "memory_measured_free_mib": 0,
     }
@@ -190,7 +188,8 @@ def test_signals_without_context_or_with_a_closed_pool_do_nothing(desk: Desk, mo
     signals.emit("device.presence", device_id=UUID(desk.scene.device.id), online=1)
     # ADR-2431: the attempts a credential write left for the worker wait for the job's `catch_up` as well
     signals.emit("sessions.model_retry", owner_id=UUID(desk.scene.writer.id))
-    assert not scheduler_signals._pending
+    assert not scheduler_signals._PLACING.pending
+    assert not scheduler_signals._WRITING.pending
 
     class Closed:
         closed = True
@@ -248,6 +247,7 @@ def test_a_failing_catch_up_is_logged_and_the_sweep_still_places(
     monkeypatch.setattr(model_retry, "catch_up", broken)
     with caplog.at_level(logging.ERROR, logger="agent_hub.scheduler"):
         assert jobs.sweep(desk.hub.app.state.hub) == 1
+        scheduler_signals.wait()
     assert "could not be caught up" in caplog.text
     assert desk.session(session)["device_id"] == desk.scene.device.id
 
@@ -273,8 +273,8 @@ def test_a_failing_signal_entry_is_logged_and_the_drain_goes_on(
         scheduler_signals.wait()
     assert "scheduler.signal_failed work=run" in caplog.text
     assert ran == [(reschedule.BY_WG, (wg,))]
-    assert not scheduler_signals._pending
-    assert not scheduler_signals._drain
+    assert not scheduler_signals._PLACING.pending
+    assert not scheduler_signals._PLACING.drain
 
 
 def test_registrations_are_discovered() -> None:
@@ -387,37 +387,58 @@ def test_a_waiting_session_goes_to_the_device_that_keeps_the_parked_orchestrator
     assert desk.session(session)["device_id"] == keeper.id
 
 
+def runs_both(desk: Desk, device: Actor) -> None:
+    """The device's runner announces the second program as well."""
+    desk.execute("UPDATE hub.device SET features = %s WHERE id = %s", [AGENT_CODEX], device.id)
+
+
+def in_turn(desk: Desk, *programs: dict[str, Any] | None) -> list[tuple[str, str]]:
+    """A waiting task with its session per program (None: the first one), placed in this order: each a second younger
+    than the one before."""
+    found = []
+    for program in programs:
+        found.append(waiting(desk, program))
+        desk.hub.clock.advance(1)
+    return found
+
+
 def test_placements_are_booked_on_the_candidates(desk: Desk) -> None:
-    """Three waiting sessions and two devices with free RAM for one session VM each: every placement promises the
-    RAM of its new VM, so the device with the lowest score gets one session, the other
-    device the next one, and the third waits. That is room (eligibility), not order."""
+    """Four waiting sessions - of the first program, the second, the first and the second - and two devices, one of them
+    with free RAM for one session VM: the first session's VM is booked there, so no second one fits and the sessions of
+    the other program wait; the third session joins the first one's VM and is booked nothing (ADR-3028)."""
     one = {
         "vm_memory_budget_mib": 8192,
         "vm_memory_used_mib": 0,
-        "vm_slots_total": 8,
-        "vm_slots_free": 1,
         "pool_ready": 0,
         "memory_measured_free_mib": 8192,
     }
-    found = sorted(waiting(desk) for _ in range(3))  # same creation time: placed in session ID order
-    sessions = sorted(session for _task, session in found)
+    found = in_turn(desk, None, CODEX, None, CODEX)
+    sessions = [session for _task, session in found]
     low, high = desk.scene.other_device, desk.scene.device
-    desk.online(low, one, load=(10, 20))
-    desk.online(high, one, load=(60, 20))
+    for device, free, measured in ((low, 8192, (10, 20)), (high, 0, (60, 20))):
+        desk.online(device, {**one, "memory_measured_free_mib": free}, load=measured)
+        runs_both(desk, device)
     assert reschedule.reschedule(desk.hub.app.state.hub, [UUID(desk.wg)]) == 2
-    assert [desk.session(session)["device_id"] for session in sessions] == [low.id, high.id, None]
-    waits = next(task for task, session in found if session == sessions[2])
-    assert desk.task(waits)["state_reason"] == "capacity_exhausted"
+    assert [desk.session(session)["device_id"] for session in sessions] == [low.id, None, low.id, None]
+    assert [desk.task(task)["state_reason"] for task, _session in found[1::2]] == ["capacity_exhausted"] * 2
+    # with room for a VM of its own the first of them starts one, and the second joins it
+    desk.online(high, one, load=(60, 20))
+    runs_both(desk, high)
+    assert reschedule.reschedule(desk.hub.app.state.hub, [UUID(desk.wg)]) == 2
+    assert [desk.session(session)["device_id"] for session in sessions] == [low.id, high.id, low.id, high.id]
 
 
 def test_a_round_spreads_over_the_devices_by_their_occupancy(desk: Desk, caplog: pytest.LogCaptureFixture) -> None:
     """ADR-1452 (amending ADR-819 section 7): the stored scores do not move within a round, but each session's
-    transaction counts the sessions placed before it (`load.refreshed`), so the round spreads: the first goes to the
-    lower score, the second to the other device (fewer units), the third to the lower score again (equal units)."""
-    sessions = sorted(waiting(desk)[1] for _ in range(3))  # same creation time: placed in ID order
+    transaction counts the sessions placed before it (`load.refreshed`), so the VMs of the round spread: the first
+    goes to the lower score, the second - of the other program, which needs a VM of its own (ADR-3028) - to the other
+    device (fewer units), the third joins the VM of the first."""
+    sessions = [session for _task, session in in_turn(desk, None, CODEX, None)]
     cool, warm = desk.scene.other_device, desk.scene.device
     desk.online(cool, {**CAPACITY, "cpus": 16}, load=(50, 30))
     desk.online(warm, {**CAPACITY, "cpus": 16}, load=(30, 70))
+    runs_both(desk, cool)
+    runs_both(desk, warm)
     assert desk.load(cool) is not None
     assert desk.load(warm) is not None
     caplog.set_level(logging.INFO, logger="agent_hub.scheduler")
@@ -428,16 +449,49 @@ def test_a_round_spreads_over_the_devices_by_their_occupancy(desk: Desk, caplog:
     rounds = [int(line.rsplit(" round=", 1)[1]) for line in lines]
     assert rounds == list(range(rounds[0], rounds[0] + len(rounds)))
     placed = [line.rsplit(" round=", 1)[0] for line in lines]
-    # the third is a pending session of the workgroup with room in the VM the first one needs
+    # the third joins the VM the first one waits for, so the other device is left out
     assert placed == [
         f"scheduler.placed session={sessions[0]} device={cool.id} score=50 new_vm=yes pinned=no"
         f" candidates={cool.id}:50,{warm.id}:70 occupied={cool.id}:0/16,{warm.id}:0/16 not_eligible=-",
         f"scheduler.placed session={sessions[1]} device={warm.id} score=70 new_vm=yes pinned=no"
         f" candidates={warm.id}:70,{cool.id}:50 occupied={warm.id}:0/16,{cool.id}:1/16 not_eligible=-",
         f"scheduler.placed session={sessions[2]} device={cool.id} score=50 new_vm=no pinned=no"
-        f" candidates={cool.id}:50,{warm.id}:70 occupied={cool.id}:1/16,{warm.id}:1/16 not_eligible=-",
+        f" candidates={cool.id}:50 occupied={cool.id}:1/16 not_eligible={warm.id}:running_vm_elsewhere",
     ]
     # nothing was added to the stored score
     stored = desk.load(cool)
     assert stored is not None
     assert stored[0] == 50
+
+
+def test_a_failing_session_does_not_end_the_pass(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Three waiting sessions; the first one's row is held in the first round, the middle one's turn fails with an
+    unexpected error: the error is logged with the session and its task, the other two are placed in the same pass (the
+    first in its second round), and the failing one is not taken up again in that round."""
+    (_, first), (failing_task, failing), (_, last) = in_turn(desk, None, None, None)
+    desk.online(desk.scene.device, {**CAPACITY, "cpus": 16})
+    real = reschedule._one
+    calls: dict[str, int] = {first: 0, failing: 0, last: 0}
+
+    def flaky(connection: Any, task: Any, waiting: tuple[UUID, UUID, Any], **kwargs: Any) -> int:
+        session_id = str(waiting[0])
+        calls[session_id] += 1
+        if session_id == first and calls[session_id] == 1:
+            raise psycopg.errors.LockNotAvailable("another transaction holds the row")
+        if session_id == failing:
+            raise RuntimeError("unexpected")
+        return real(connection, task, waiting, **kwargs)
+
+    monkeypatch.setattr(reschedule, "_one", flaky)
+    with caplog.at_level(logging.ERROR, logger="agent_hub.scheduler"):
+        assert reschedule.reschedule(desk.hub.app.state.hub, [UUID(desk.wg)]) == 2
+    assert desk.session(first)["device_id"] == desk.scene.device.id
+    assert desk.session(last)["device_id"] == desk.scene.device.id
+    assert desk.session(failing)["device_id"] is None
+    assert calls == {first: 2, failing: 1, last: 1}
+    failed = [record for record in caplog.records if record.getMessage().startswith("reschedule.failed")]
+    assert [record.getMessage() for record in failed] == [f"reschedule.failed session={failing} task={failing_task}"]
+    assert failed[0].levelno == logging.ERROR
+    assert failed[0].exc_info is not None

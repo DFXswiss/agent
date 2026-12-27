@@ -369,7 +369,8 @@ The second review of this ADR's first pull request found seven defects, and the 
   - Such an attempt uses up none of the attempts below, so an outage loses no write however long it lasts.
     The next one of the same kind and head waits instead (`plan.unsent_wait`): 1, 2, 4, 8 and 16 minutes, then 30 each time, about 48 rows a day of one kind of a head.
   - The planner reads the newest 500 intents of a head (`store.KEYS_LIMIT`), so the attempts of one kind end after about ten days without any connection, sooner with several kinds.
-  - A start of the light checks marked `records` is no write of this job: `prflow.dispatch` keeps its one key, recovers it once and then asks a person, as before.
+  - A start of the light checks marked `records` is no write of this job but of `prflow.dispatch`.
+    Since 2026-12-27 it follows the same rule: one that surely never left the hub is planned again under a new key, also while `hub_pr_live` is off (section "A lost start of the light checks").
 - The planner also records a next attempt of a live write that expired without a run or was `stale`, while it still wants it: at most 24 such attempts (`plan.TRIES`); a status and a draft hold have their own bounds.
   A lost re-run gets at most 3 (`plan.RERUN_TRIES`), then the red head is fixed; a re-run GitHub took is never planned again.
   The live job claims nothing in the last minute of an intent's hour, so an attempt and its successor never both run.
@@ -377,7 +378,7 @@ The second review of this ADR's first pull request found seven defects, and the 
   - In the first hour every open pull request gets its status once, and a hold, a cancellation or an approval that is due now is planned anew.
     The pace bounds them as at any time: 20 requests at once and 380 in the hour, every other kind before the statuses, so with more open pull requests than that the last statuses come later.
     A status that finds no room for an hour expires and is planned again.
-  - No start and no re-run is repeated: a start marked `records` keeps its one key, an unmarked one needs light checks that are missing, and a re-run takes only runs whose newest attempt in the mirror is the first.
+  - No start and no re-run is repeated: a start marked `records` gets another key only when it never left the hub, an unmarked one needs light checks that are missing, and a re-run takes only runs whose newest attempt in the mirror is the first.
     A cancellation names only runs that still go, so for a head left long ago it sends nothing.
 - When `hub_pr_live` goes off, `prflow.live` stops at once, and new intents are recorded `shadow`.
   A `live` intent that did not run expires after an hour and is never written when the switch stays off for that hour.
@@ -406,7 +407,7 @@ The second review of this ADR's first pull request found seven defects, and the 
     A recovery counts the attempts of the dispatch as its own, within the same head and open cycle (`live.START_KINDS`).
     With none left the write sends nothing and is `done`; while the mirror is off, behind or without the row, nothing is started.
     One planned in an earlier open cycle is `stale` before its claim, also when marked `records`, since the reopened pull request gets a dispatch of its own (`live.CYCLE_KINDS`).
-- A start marked `records` keeps its one key and its own recovery (`prflow.dispatch`), as before.
+- A start marked `records` of which a request was sent keeps its key and its own recovery (`prflow.dispatch`), as before.
 - **A Ready that never left the hub uses up none of its three attempts**; [ADR-1939](1939-the-hub-decides-and-writes-ready.md) says how it waits.
 - **A re-run and an approval are judged again right before the write** (`live.RECHECK`), on the hub's newest facts of the head, by what the planner asked of them.
   - A re-run needs failed light checks that may be re-run, a clean Review 1 and no hold; an approval needs `fork_approval_allowed`, no hold and the open cycle it was planned in.
@@ -424,7 +425,20 @@ The second review of this ADR's first pull request found seven defects, and the 
   - When a session already got the job for the head, the hub's recorded re-run is `stale` (`coordinator.machine.ordered_rerun`).
   - A decision of the coordinator locks the driver state of its task, and the claim of a re-run holds the same rows, so of the two one is always first and the other one reads it; a claim that finds a row locked waits for the next pass.
 
-## Addendum: the parity comparison (section 6 step 3, pull request #3287)
+## A lost start of the light checks (2026-12-27)
+
+The clean Review 1 record of DFXswiss/agent#3218 came at 09:57:34Z while the hub waited out GitHub's rate limit until 10:00:56Z.
+The start of the light checks was refused before any request, counted as carried out and had one key for good; that repository gets no recovery (`light.manual_retry`), so the head stood until a person started the checks at 12:43Z.
+
+- `prflow.dispatch` holds a start as `held:throttled` while the provider waits out a rate limit, without a record, and tries it again every pass.
+- A start refused before its first request is recorded as `refused:unsent_<code>`.
+  It, a `stale` one and one held until `store.LIVE_WINDOW` ended are not carried out (`store.read_done`).
+- The planner then records the next start under a new key while the head still wants it (`plan.standing_key`), after the waits of `plan.unsent_wait` and with the limit `plan.TRIES` of every other write.
+- This is no retry of CI: no run of the head was ever asked for.
+  A start of which one request was sent, or that GitHub answered, is never sent again this way, so no head gets two starts.
+- "No CI before Review 1" stays as it is: every start is judged anew against the record of exactly its head.
+
+## Addendum: the parity comparison (section 6 step 3, pull requests #3287 and #3354)
 
 This addendum gives the means of step 3, not its evidence: no parity is shown until the released comparison has run in production and its result was read.
 DEV and STG cannot give it, since they have no access to the core repositories (ADR-1759 section 0).
@@ -432,23 +446,34 @@ DEV and STG cannot give it, since they have no access to the core repositories (
 - The job `prflow.parity` (`agent_hub.prflow.parity_store`) compares, per listed and coordinated repository, one ended UTC day after another, each at least six hours after its end.
   It runs outside every request while `hub_pr_orchestration` is on, reads the hub's own tables alone and changes no decision.
 - `agent_hub.prflow.parity` compares in both directions: a recorded intent without what it asks for, and something that happened without an intent.
-  - A review is compared with the reviews of the head and the coordinator's jobs, a fix or a conflict with those jobs and the auto-fix orders.
+  - A review is compared with the reviews of the head and the coordinator's jobs, a fix or a conflict with those jobs and the auto-fix orders issued for the pull request.
+  - A review the hub carried over from an earlier head (ADR-2930) is no review of the head: it explains an intent (`review_carried`) and is no case without one.
   - A start, re-run or cancel is compared with the mirrored runs of the light workflows.
+    A start has to dispatch every light workflow, and each departure from a head is a cancel of its own; one that did only a part is `partly_followed`, never an agreement.
   - Ready and a draft hold are compared with the draft changes the reader kept, a merge request with the merge of exactly its head.
+  - A fact stands for one intent at most, and only when it came after the intent, in the same open cycle, before the pull request left the head and before the step was undone or planned again.
+    Only a job of the coordinator may come first, unless a review had answered it already.
 - Every case is one of four results:
   - `agree`, with the cause `own_write` where the hub carried the intent out itself, which shows the write and not that another path decided the same;
     an intent whose own write ended `stale`, refused or failed never agrees with a fact and is judged by that end;
   - `explained`, only by an entry of the closed catalogue `parity.EXPLAINED`, which names the rule that intends the difference and which the kept rows must prove;
   - `unexplained`, every other difference;
   - `not_judged`, where the hub keeps no fact that decides, never counted as agreement.
+    While the mirror is not current, that holds for every run and for who set Ready, returned a pull request to draft or merged it.
 - Never judged are `status` (nobody else writes it), `ask` (the coordinator's row keeps no reason) and `ci_approve` (the mirror keeps no approval).
 - A step whose state lasted less than one pass of the planner is not judged either (`between_passes`): the hub often merges within seconds of Ready, and the planner looks once a minute.
   It is no explained difference, so a day with many of them shows few compared cases instead of parity.
+  A Review 2 that follows a merge (ADR-1153) is judged by the same rule: the planner orders it once the light checks are green, so it is a difference only when they were green for a pass before the merge.
+- The planner orders no review and no fix of a release pull request and writes nothing to its runs, so what happens there is explained (`release_step`).
 - The result is recorded as audit rows `pr.parity` in the default workgroup of the repository's organization, whose members read the same intents already; so a session of that workgroup reads it with `list_audit`.
   - Per day and repository: the count of every kind, result and cause, at most 100 unexplained cases with number, head, kind, cause and time, and last the totals (`compared`).
   - `no_data` marks a day without a compared case, and `unread` counts the pull requests that were not judged since they have more rows than a statement reads; neither is parity.
-  - Any other error records nothing: the repository's day stays due, and a later pass compares it whole, up to seven days back.
-- Limits: the mirror does not keep who started, re-ran or cancelled a run, so such an act without an intent stays unexplained where no rule covers it, and a session's act under a person's account reads as the person's.
+  - Any other error records nothing of the day: it stays due, and a later pass compares it whole, up to seven days back.
+    The first day of a repository is recorded before it is compared (`begun`), so it stays due like every other one.
+- Limits: the mirror does not keep who started, re-ran or cancelled a run.
+  A start without an intent is therefore a difference only where a clean Review 1 had stood at the head for a pass, or where an intent of the hub was lost; every other start and every re-run without an intent is not judged (`starter_not_kept`).
+  A re-run the planner failed to plan is one of them, so the evidence of `ci_rerun` rests on its recorded intents alone.
+  A session's act under a person's account reads as the person's, and a pull request of a fork is judged like any other, although the planner writes nothing to its runs.
 
 ## Consequences
 

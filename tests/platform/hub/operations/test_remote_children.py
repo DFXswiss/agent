@@ -12,7 +12,6 @@ from __future__ import annotations
 import json
 import logging
 import threading
-import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import timedelta
@@ -24,8 +23,7 @@ import psycopg
 import pytest
 
 from agent_hub import config
-from agent_hub.audit import chain
-from agent_hub.audit.chain import AUDIT_LOCK, brief_audit_lock, try_audit_lock
+from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.capacity import room as capacity_room
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
@@ -42,7 +40,7 @@ from agent_hub.scheduler import delivery, diskroom, jobs, load
 from agent_hub.scheduler import reschedule as scheduler_reschedule
 from agent_hub.scheduler import signals as scheduler_signals
 from agent_hub.scheduler.core import Candidate, Capacity
-from agent_hub.sessions import child_retry, taskstate
+from agent_hub.sessions import child_retry
 from agent_hub.sessions.taskstate import lock_task
 from agent_hub.stream.publish import MemoryPublisher
 from agent_hub.usage import binding
@@ -70,6 +68,7 @@ def _capacity(ops: Ops, device: Actor, *, children: float, low: bool = False) ->
         **CAPACITY,
         "vm_memory_budget_mib": LOW_BUDGET if low else BUDGET,
         "memory_free_mib": int(children * placement.CHILD_MIB),
+        "memory_measured_free_mib": int(children * placement.CHILD_MIB),
     }
     ops.desk.set_capacity(device, capacity)
 
@@ -166,6 +165,7 @@ def _strained(ops: Ops, device: Actor, *, queued: int, children: float = 3) -> N
             **CAPACITY,
             "vm_memory_budget_mib": BUDGET,
             "memory_free_mib": int(children * placement.CHILD_MIB),
+            "memory_measured_free_mib": int(children * placement.CHILD_MIB),
             "vms_queued": queued,
             "memory_queued_mib": queued * 1024,
         },
@@ -624,7 +624,7 @@ def test_a_child_goes_to_a_device_with_room_when_its_parents_device_is_short(
     ops: Ops, published: MemoryPublisher
 ) -> None:
     task, parent = ops.session()
-    vm = ops.desk.vm(ops.device, "running")
+    vm = ops.desk.full_vm(ops.device)  # its own VM has no room for the child either (ADR-3028)
     ops.desk.execute("UPDATE hub.session SET vm_id = %s WHERE id = %s", vm, parent)
     _short(ops, ops.device)
     _capacity(ops, ops.scene.other_device, children=3)
@@ -688,6 +688,7 @@ def test_a_child_on_the_subagent_setting_goes_only_to_a_device_that_starts_it_on
     ops.desk.execute("UPDATE hub.device SET features = %s WHERE id = %s", [MODEL_ACCESS_ORDER, CAPACITY_MOVE], other)
     jobs.sweep(ops.hub.app.state.hub)
     assert _waiting(ops, kept["child_session_id"])[0] == other
+    ops.unawaited()
     _operation, moved = ops.decide(parent, SUBAGENT)
     assert moved.get("child_elsewhere") is True
     assert _device_of(ops, moved["child_session_id"]) == other
@@ -846,6 +847,7 @@ def test_a_closed_parent_device_has_no_room_for_a_new_child(ops: Ops) -> None:
     answer = ops.decide(parent, SUBAGENT)[1]
     assert answer.get("child_elsewhere") is True
     assert _device_of(ops, answer["child_session_id"]) == ops.scene.other_device.id
+    ops.unawaited()
     _capacity(ops, ops.scene.other_device, children=0.5)  # no room elsewhere any more
     answer = ops.decide(parent, SUBAGENT)[1]
     assert answer.get("child_elsewhere") is True
@@ -896,6 +898,7 @@ def test_a_task_with_a_dedicated_mac_keeps_its_children_on_its_device(ops: Ops) 
     ops.hub.clock.advance(1)
     release = ops.decide(parent, "mac.release")[0]
     ops.finish(release)
+    ops.unawaited()
     answer = ops.decide(parent, SUBAGENT)[1]
     assert _device_of(ops, answer["child_session_id"]) == ops.scene.other_device.id
     assert task == ops.scene.sessions[parent][0]
@@ -1008,10 +1011,11 @@ def test_the_bookings_of_a_childs_candidates_are_read_at_once(ops: Ops, setting:
     assert other.id not in found, found
     assert ops.device.id in found, found
     assert len(found) == 1 + 2 * 298 // 3, len(found)
-    # the filter of a child placed later reads every condition for all candidates at once as well; the parent's device
-    # is left out, and devices the hub does not know announced nothing it would leave out
+    # the filter of a child placed later reads every condition for all candidates at once as well; whether the parent's
+    # device takes one is one read more, whatever their number (`child_retry.taking`), and devices the hub does not know
+    # announced nothing it would leave out
     fitting = child_retry.fitting
-    one, _ = sent(lambda connection: fitting(connection, many[2:3], ops.device.id, now, setting=setting, attempt=False))
+    one, _ = sent(lambda connection: fitting(connection, many[1:3], ops.device.id, now, setting=setting, attempt=False))
     alls, _ = sent(lambda connection: fitting(connection, many[1:], ops.device.id, now, setting=setting, attempt=False))
     assert len(alls) == len(one), (one, alls)
     # five more tasks a move books on the other device: their needs are read in one batch (`capacity_room.need_many`),
@@ -1057,6 +1061,7 @@ def test_a_move_booked_on_a_device_leaves_a_child_no_room_there(ops: Ops) -> Non
     first = ops.decide(parent, SUBAGENT)[1]
     assert (first.get("child_elsewhere"), _device_of(ops, first["child_session_id"])) == (None, ops.device.id)
     ops.desk.execute("UPDATE hub.session SET release_closed_at = %s WHERE id = %s", now, moving_session)
+    ops.unawaited()
     second = ops.decide(parent, SUBAGENT)[1]
     assert (second.get("child_elsewhere"), _device_of(ops, second["child_session_id"])) == (True, other.id)
     with ops.hub.pool.connection() as connection:
@@ -1074,6 +1079,7 @@ def test_children_spread_as_their_bookings_fill_the_devices(ops: Ops) -> None:
     ops.occupy(ops.device, 8)  # the parent's device comes after `other_device` in the order (ADR-1452)
     _capacity(ops, other, children=1.5)
     first = ops.decide(parent, SUBAGENT)[1]["child_session_id"]
+    ops.unawaited()
     second = ops.decide(parent, SUBAGENT)[1]["child_session_id"]
     assert (_device_of(ops, first), _device_of(ops, second)) == (other.id, ops.device.id)
     with ops.hub.pool.connection() as connection:
@@ -1091,12 +1097,19 @@ def test_children_spread_as_their_bookings_fill_the_devices(ops: Ops) -> None:
     fourth = ops.decide(parent, SUBAGENT)[1]["child_session_id"]
     assert (_device_of(ops, third), _device_of(ops, fourth)) == (ops.device.id, ops.device.id)
     # the device's next capacity report shows the child's VM: its booking ends
+    ops.desk.execute("UPDATE hub.session SET vm_id = %s WHERE id = %s", ops.desk.vm(other, "running"), first)
     ops.hub.clock.advance(1)
     _settled(ops)
     ops.desk.online(
         other,
-        {**CAPACITY, "vm_memory_budget_mib": BUDGET, "memory_free_mib": int(1.5 * placement.CHILD_MIB)},
+        {
+            **CAPACITY,
+            "vm_memory_budget_mib": BUDGET,
+            "memory_free_mib": int(1.5 * placement.CHILD_MIB),
+            "memory_measured_free_mib": int(1.5 * placement.CHILD_MIB),
+        },
     )
+    ops.desk.execute("UPDATE hub.device SET updated_at = %s WHERE id = %s", ops.hub.clock(), other.id)
     fifth = ops.decide(parent, SUBAGENT)[1]["child_session_id"]
     assert _device_of(ops, fifth) == other.id
 
@@ -1157,6 +1170,7 @@ def test_the_hub_takes_a_child_prompt_only_from_the_parents_device_for_its_own_c
     _capacity(ops, ops.device, children=3)
     ops.desk.execute("DELETE FROM hub.device_vm_queue")
     ops.occupy(ops.scene.other_device, 3)  # the parent's device is the less occupied one (ADR-1452)
+    ops.unawaited()
     local = ops.decide(parent, SUBAGENT)[1]["child_session_id"]
     assert _device_of(ops, local) == ops.device.id
     other_instruct = ops.decide(parent, "subagent.instruct")[0]
@@ -1279,6 +1293,7 @@ def test_a_working_remote_child_or_an_unaccepted_instruction_keeps_the_task(ops:
     _capacity(ops, ops.device, children=3)
     ops.desk.execute("DELETE FROM hub.device_vm_queue")
     ops.occupy(ops.scene.other_device, 3)  # the parent's device is the less occupied one (ADR-1452)
+    ops.unawaited()
     local = ops.decide(parent, SUBAGENT)[1]["child_session_id"]
     ops.desk.execute("UPDATE hub.session SET state = 'working' WHERE id = %s", local)
     assert busy() is None
@@ -1351,6 +1366,7 @@ def test_a_job_of_an_idle_remote_child_keeps_the_task(ops: Ops) -> None:
     _capacity(ops, ops.device, children=3)
     ops.desk.execute("DELETE FROM hub.device_vm_queue")
     ops.occupy(ops.scene.other_device, 3)  # the parent's device is the less occupied one (ADR-1452)
+    ops.unawaited()
     local = ops.decide(parent, SUBAGENT)[1]["child_session_id"]
     seq = ops.outbox.position() + 1
     assert ops.outbox.statuses(ops.outbox.transition(seq, local, "vm_assigning", jobs=True)) == [(seq, "ok", None)]
@@ -1508,6 +1524,7 @@ def test_the_booking_hook_counts_every_child_on_its_device_until_it_shows(ops: O
     _capacity(ops, ops.device, children=3)
     ops.desk.execute("DELETE FROM hub.device_vm_queue")
     ops.occupy(ops.scene.other_device, 3)  # the parent's device is the less occupied one (ADR-1452)
+    ops.unawaited()
     local = ops.decide(parent, SUBAGENT)[1]["child_session_id"]
     assert _device_of(ops, local) == ops.device.id
     with ops.hub.pool.connection() as connection:
@@ -1532,11 +1549,12 @@ def test_the_booking_hook_counts_every_child_on_its_device_until_it_shows(ops: O
         assert placement.booked_mib(connection, ops.scene.other_device.id) == 0
 
 
-def test_many_requests_on_a_parents_device_with_room_for_one_spread(ops: Ops) -> None:
-    """Review 2 of #675: the parent's device is not short and has room for one child (1.5), another device for four;
-    five requests in a row keep the first with its parent and send the next four to the other device, because the
-    first is booked on the parent's device until that device shows it. Each child counts once there: its booking, not
-    also the reservation of a session without a VM (`diskroom.Reserved.booked_memory_mib`)."""
+def test_many_requests_in_a_row_share_the_vm_the_first_one_waits_for(ops: Ops) -> None:
+    """ADR-3028: the parent's device is not short and has room for one session VM (1.5), another device for four; five
+    requests in a row stay with their parent, because the next four join the VM the first one waits for, and the five
+    book that one VM. Once it is awaited no more the next child needs a VM of its own, which only the other device
+    holds. Each VM counts once: its booking, not also the reservation of the sessions without a VM
+    (`diskroom.Reserved.booked_memory_mib`)."""
     _task, parent = ops.session()
     other = ops.scene.other_device
     _capacity(ops, ops.device, children=1.5)
@@ -1544,10 +1562,12 @@ def test_many_requests_on_a_parents_device_with_room_for_one_spread(ops: Ops) ->
     ops.occupy(other, 1)  # as occupied as the parent's device: the first child stays (ADR-1452)
     _settled(ops)
     children = [ops.decide(parent, SUBAGENT)[1]["child_session_id"] for _ in range(5)]
-    assert [_device_of(ops, child) for child in children] == [ops.device.id, *[other.id] * 4]
+    assert [_device_of(ops, child) for child in children] == [ops.device.id] * 5
+    ops.unawaited()
+    assert _device_of(ops, ops.decide(parent, SUBAGENT)[1]["child_session_id"]) == other.id
     with ops.hub.pool.connection() as connection:
         assert placement.booked_mib(connection, ops.device.id) == placement.CHILD_MIB
-        assert placement.booked_mib(connection, other.id) == 4 * placement.CHILD_MIB
+        assert placement.booked_mib(connection, other.id) == placement.CHILD_MIB
 
 
 # --- the parent's device kept on the child (hub migration 20261224133000_session_parent_device_kept) -----------------
@@ -1677,6 +1697,7 @@ def test_a_child_on_the_subagent_setting_goes_only_to_a_device_that_starts_it_sw
     # once the other device announced the feature, the next child goes there
     other = ops.scene.other_device.id
     ops.desk.execute("UPDATE hub.device SET features = %s WHERE id = %s", [MODEL_ACCESS_ORDER, CAPACITY_MOVE], other)
+    ops.unawaited()
     _operation, moved = ops.decide(parent, SUBAGENT)
     assert moved.get("child_elsewhere") is True
     assert _device_of(ops, moved["child_session_id"]) == other
@@ -1707,6 +1728,7 @@ def test_a_closed_parent_device_has_no_room_for_a_new_child_switch_off(ops: Ops)
     answer = ops.decide(parent, SUBAGENT)[1]
     assert answer.get("child_elsewhere") is True
     assert _device_of(ops, answer["child_session_id"]) == ops.scene.other_device.id
+    ops.unawaited()
     _capacity(ops, ops.scene.other_device, children=0.5)  # no room elsewhere any more
     answer = ops.decide(parent, SUBAGENT)[1]
     assert "child_elsewhere" not in answer
@@ -1754,6 +1776,7 @@ def test_a_move_booked_on_a_device_leaves_a_child_no_room_there_switch_off(ops: 
     first = ops.decide(parent, SUBAGENT)[1]
     assert (first.get("child_elsewhere"), _device_of(ops, first["child_session_id"])) == (None, ops.device.id)
     ops.desk.execute("UPDATE hub.session SET release_closed_at = %s WHERE id = %s", now, moving_session)
+    ops.unawaited()
     second = ops.decide(parent, SUBAGENT)[1]
     assert (second.get("child_elsewhere"), _device_of(ops, second["child_session_id"])) == (True, other.id)
     with ops.hub.pool.connection() as connection:
@@ -1990,7 +2013,7 @@ def test_placement_requests_while_the_signal_worker_is_blocked_keep_one_entry_pe
         response = browser.put(f"/v1/tasks/{task}/placement", json={"device_id": None, "vm_id": None})
         assert response.status_code == 200, response.text
         scheduler_signals.on_workgroup(other)
-    by_wg = [entry[1:] for entry in scheduler_signals._pending if entry[1] == scheduler_reschedule.BY_WG]
+    by_wg = [entry[1:] for entry in scheduler_signals._PLACING.pending if entry[1] == scheduler_reschedule.BY_WG]
     assert by_wg == [(scheduler_reschedule.BY_WG, (wg,)), (scheduler_reschedule.BY_WG, (other,))]
     release.set()
     scheduler_signals.wait()
@@ -1999,7 +2022,7 @@ def test_placement_requests_while_the_signal_worker_is_blocked_keep_one_entry_pe
         (scheduler_reschedule.BY_WG, (wg,)),
         (scheduler_reschedule.BY_WG, (other,)),
     ]
-    assert not scheduler_signals._pending
+    assert not scheduler_signals._PLACING.pending
 
 
 def test_with_the_switch_off_choosing_a_task_device_also_leaves_the_pass_to_the_signal_thread(
@@ -2214,11 +2237,11 @@ def test_with_the_switch_off_a_leftover_whose_row_another_transaction_holds_hold
     held: str,
 ) -> None:
     """Review 2 of #2046 at 99402563, finding 2: before the pass starts, another transaction holds the task row or the
-    session row of the oldest leftover (`held`). The pass only tries the rows (`reschedule._locked` with `tried`,
-    `NOWAIT`): it rolls that leftover back, logs `reschedule.leftover_held`, ends the later leftover of another task and
-    goes on to the placement of the waiting sessions, never waiting for the row. Its position has moved past the held
-    leftover (`LEFTOVERS_PER_PASS` 2: the next pass reads nothing after it and begins with the oldest again), so after
-    the holder committed, the pass after that ends it."""
+    session row of the oldest leftover (`held`). The pass only tries the rows (`reschedule._locked`, `NOWAIT`): it
+    rolls that leftover back, logs `reschedule.leftover_held`, ends the later leftover of another task and goes on to
+    the placement of the waiting sessions, never waiting for the row. Its position has moved past the held leftover
+    (`LEFTOVERS_PER_PASS` 2: the next pass reads nothing after it and begins with the oldest again), so after the
+    holder committed, the pass after that ends it."""
     first = _requested(ops, _leftover_parent(ops), 1, monkeypatch)
     later = _requested(ops, _leftover_parent(ops), 1, monkeypatch)
     children = first + later
@@ -2251,16 +2274,16 @@ def test_with_the_switch_off_a_leftover_whose_row_another_transaction_holds_hold
 
 
 def test_a_tried_turn_passes_over_a_task_or_session_that_does_not_exist(ops: Ops) -> None:
-    """`reschedule._turn` with `tried` (the leftovers' pass): an unknown task, or an unknown session of a known task,
-    is no row to hold - 0, and nothing is done for it."""
+    """`reschedule._turn` (here with `audited`, the leftovers' pass): an unknown task, or an unknown session of a known
+    task, is no row to hold - 0, and nothing is done for it."""
     task, _parent = ops.session()
     hub = ops.hub.app.state.hub
 
     def act(*_args: Any) -> int:
         raise AssertionError("nothing is done for a row that does not exist")
 
-    assert scheduler_reschedule._turn(hub, UUID(new_id()), UUID(new_id()), act, tried=True) == 0
-    assert scheduler_reschedule._turn(hub, UUID(task), UUID(new_id()), act, tried=True) == 0
+    assert scheduler_reschedule._turn(hub, UUID(new_id()), UUID(new_id()), act, audited=True) == 0
+    assert scheduler_reschedule._turn(hub, UUID(task), UUID(new_id()), act, audited=True) == 0
 
 
 @pytest.mark.parametrize("held", ["task", "session"])
@@ -2273,9 +2296,9 @@ def test_with_the_switch_on_a_first_child_whose_row_another_transaction_holds_ho
 ) -> None:
     """Review 2 of #2046 at 76f27565, finding 3: with the switch on, another transaction holds the task row or the
     session row (`held`) of the older of two first children of two tasks that wait while a device has room for both.
-    The pass only tries a first child's rows (`reschedule.FIRST`, `_turn` with `tried`, `NOWAIT`): it rolls that child
-    back, logs `reschedule.child_held` and places the later child in the same pass, never waiting for the row; once the
-    holder committed, the next pass places the held one."""
+    The pass only tries the rows (`reschedule._locked`, `NOWAIT`): it rolls that child back, comes back to it in each
+    of its rounds, logs `reschedule.held` with the lock and places the later child in the same pass, never waiting
+    for the row; once the holder committed, the next pass places the held one."""
     first = _requested(ops, _leftover_parent(ops), 1, monkeypatch)
     later = _requested(ops, _leftover_parent(ops), 1, monkeypatch)
     hub, wg, other = ops.hub.app.state.hub, [UUID(ops.desk.wg)], ops.scene.other_device
@@ -2288,8 +2311,8 @@ def test_with_the_switch_on_a_first_child_whose_row_another_transaction_holds_ho
             assert [_waiting(ops, child)[0] for child in first + later] == [None, other.id]
         assert scheduler_reschedule.reschedule(hub, wg) == 1
     assert _waiting(ops, first[0])[0] == other.id
-    logged = [record.getMessage() for record in caplog.records if "child_held" in record.getMessage()]
-    assert logged == [f"reschedule.child_held session={first[0]}"]
+    logged = [record.getMessage() for record in caplog.records if "reschedule.held" in record.getMessage()]
+    assert logged == [f"reschedule.held session={first[0]} lock=row"]
 
 
 def test_with_the_switch_on_the_sweep_ends_a_first_child_that_waits_too_long_once(
@@ -2574,18 +2597,13 @@ def test_the_sweep_never_waits_for_the_audit_lock_of_a_registration_that_waits_f
     anywhere: bool,
 ) -> None:
     """Review 2 of #2046 at 47a5b110, defect 1: a registration takes the global audit lock and then its task's row
-    (`agent_hub.operations.register.register`: `pg_advisory_xact_lock`, then `lock_task`). The sweep took the child's
-    task and session rows first and then that lock; since #2562 it takes the lock first like every writer of a task
-    (`taskstate.try_lock_task`), so it never holds the row while it comes to the lock. Here a registration of the
-    child's task (the test's `holder`, with the same two calls) holds the audit lock and asks for the task row at the
-    moment the sweep comes to the lock: it gets the row at once, the sweep only tries the lock
-    (`audit.chain.try_audit_lock`; on, it waits `BRIEF_WAIT_MS` for it, `brief_audit_lock`, ADR-2928), rolls the
-    child's transaction back, logs `reschedule.held` and leaves the child as
-    it was, on (`reschedule.reschedule`) and off (`reschedule.end_leftovers`, whose position does not pass it). Every
-    writer of an operation's state takes the lock first (`agent_hub.outbox.handlers_operation.handle`,
-    `agent_hub.operations.jobs`): the holder ends the request and commits, and the next pass reads the ended request
-    under the lock and ends the child `stopped` without a reason - on never placed on a device with room, off never
-    with the reason of a live request (`child_retry.REASON`)."""
+    (`agent_hub.operations.register.register`: `pg_advisory_xact_lock`, then `lock_task`). Here a registration of the
+    child's task (the test's `holder`, with the same two calls) holds both and ends the child's request, uncommitted.
+    The sweep waits for neither: on (`reschedule.reschedule`, which takes no audit lock, ADR-2964) it finds the task row
+    held, off (`reschedule.end_leftovers`) the audit lock. It rolls the child's transaction back, logs `reschedule.held`
+    with that lock and leaves the child as it was. Once the holder committed, the next pass reads the ended request and
+    ends the child `stopped` without a reason - on never placed on a device with room, off never with the reason of a
+    live request (`child_retry.REASON`)."""
     task, operation, child = _first_child_waiting(ops)
     ops.desk.execute("DELETE FROM hub.device_vm_queue")
     _capacity(ops, ops.device, children=5)
@@ -2602,73 +2620,18 @@ def test_the_sweep_never_waits_for_the_audit_lock_of_a_registration_that_waits_f
         return scheduler_reschedule.end_leftovers(hub)
 
     with psycopg.connect(migrated_db.writer_url) as holder:
-        registering = threading.Thread(target=lambda: lock_task(holder, task))
-        real = brief_audit_lock if anywhere else try_audit_lock
-
-        def tried(connection: Any) -> None:
-            """The sweep comes to the audit lock: the registration asks for the task row and gets it, then the sweep
-            tries the lock, or waits its brief time for it."""
-            registering.start()
-            registering.join(timeout=30)
-            assert not registering.is_alive(), "the sweep took the task row before the audit lock and holds it"
-            real(connection)
-
-        with holder.transaction():
-            holder.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
-            # wherever the sweep comes to the lock first: before the rows, or after them as before #2562
-            name = "brief_audit_lock" if anywhere else "try_audit_lock"
-            modules = (scheduler_reschedule,) if anywhere else (taskstate, scheduler_reschedule)
-            for module in modules:
-                monkeypatch.setattr(module, name, tried)
-            with caplog.at_level(logging.INFO, logger="agent_hub.scheduler"):
-                assert sweep() == 0
-            for module in modules:
-                monkeypatch.setattr(module, name, real)
-            registering.join(timeout=60)
-            assert not registering.is_alive()
-            assert _waiting(ops, child)[:3] == (None, "requested", "capacity_exhausted")
-            holder.execute("UPDATE hub.operation SET state = 'failed', finished_at = now() WHERE id = %s", (operation,))
+        holder.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+        lock_task(holder, task)
+        holder.execute("UPDATE hub.operation SET state = 'failed', finished_at = now() WHERE id = %s", (operation,))
+        with caplog.at_level(logging.INFO, logger="agent_hub.scheduler"):
+            assert sweep() == 0
+        assert _waiting(ops, child)[:3] == (None, "requested", "capacity_exhausted")
     held = [record.getMessage() for record in caplog.records if "reschedule.held" in record.getMessage()]
-    assert held == [f"reschedule.held session={child}"]
+    assert held == [f"reschedule.held session={child} lock={'row' if anywhere else 'audit'}"]
     sweep()
     assert ops.desk.rows("SELECT state, state_reason, device_id FROM hub.session WHERE id = %s", child) == [
         ("stopped", None, None)
     ]
-
-
-def test_a_waiting_child_queues_for_the_busy_audit_lock_and_is_placed_in_the_same_pass(
-    ops: Ops, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
-) -> None:
-    """ADR-2928: a waiting child whose turn finds the global audit lock held by another transaction waits in the lock's
-    queue (`audit.chain.brief_audit_lock`) and is placed once that transaction ends, in the same pass; before, a try
-    left it unjudged (`reschedule.held`) pass after pass while the hub was busy. The wait stays below the 100 ms of
-    every statement; the test lengthens it, so a slow machine does not end it."""
-    assert chain.BRIEF_WAIT_MS < 100
-    monkeypatch.setattr(chain, "BRIEF_WAIT_MS", 30_000)
-    [child] = _requested(ops, _leftover_parent(ops), 1, monkeypatch)
-    hub, other = ops.hub.app.state.hub, ops.scene.other_device
-    _capacity(ops, other, children=3)
-    placed: list[int] = []
-    queued = (
-        "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted"
-        " AND database = (SELECT oid FROM pg_database WHERE datname = current_database())"
-    )
-    with psycopg.connect(migrated_db.writer_url) as holder, caplog.at_level(logging.INFO, "agent_hub.scheduler"):
-        with holder.transaction():
-            holder.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
-            sweep = threading.Thread(
-                target=lambda: placed.append(scheduler_reschedule.reschedule(hub, [UUID(ops.desk.wg)]))
-            )
-            sweep.start()
-            end = time.monotonic() + 25
-            while ops.desk.rows(queued) == [(0,)] and time.monotonic() < end:
-                time.sleep(0.01)
-            assert ops.desk.rows(queued) == [(1,)]
-            assert placed == []
-        sweep.join(timeout=60)
-    assert placed == [1]
-    assert _waiting(ops, child)[0] == other.id
-    assert not [record for record in caplog.records if "reschedule.held" in record.getMessage()]
 
 
 @pytest.mark.usefixtures("child_anywhere_off")
@@ -2680,6 +2643,7 @@ def test_children_spread_as_their_bookings_fill_the_devices_switch_off(ops: Ops)
     _short(ops, ops.device)
     _capacity(ops, other, children=1.5)
     first = ops.decide(parent, SUBAGENT)[1]["child_session_id"]
+    ops.unawaited()
     second = ops.decide(parent, SUBAGENT)[1]["child_session_id"]
     assert (_device_of(ops, first), _device_of(ops, second)) == (other.id, ops.device.id)
     with ops.hub.pool.connection() as connection:
@@ -2697,11 +2661,18 @@ def test_children_spread_as_their_bookings_fill_the_devices_switch_off(ops: Ops)
     fourth = ops.decide(parent, SUBAGENT)[1]["child_session_id"]
     assert (_device_of(ops, third), _device_of(ops, fourth)) == (ops.device.id, ops.device.id)
     # the device's next capacity report shows the child's VM: its booking ends
+    ops.desk.execute("UPDATE hub.session SET vm_id = %s WHERE id = %s", ops.desk.vm(other, "running"), first)
     ops.hub.clock.advance(1)
     _settled(ops)
     ops.desk.online(
         other,
-        {**CAPACITY, "vm_memory_budget_mib": BUDGET, "memory_free_mib": int(1.5 * placement.CHILD_MIB)},
+        {
+            **CAPACITY,
+            "vm_memory_budget_mib": BUDGET,
+            "memory_free_mib": int(1.5 * placement.CHILD_MIB),
+            "memory_measured_free_mib": int(1.5 * placement.CHILD_MIB),
+        },
     )
+    ops.desk.execute("UPDATE hub.device SET updated_at = %s WHERE id = %s", ops.hub.clock(), other.id)
     fifth = ops.decide(parent, SUBAGENT)[1]["child_session_id"]
     assert _device_of(ops, fifth) == other.id

@@ -22,6 +22,7 @@ import pytest
 from agent_hub import features
 from agent_hub.automerge.rules import checks
 from agent_hub.coordinator import light, machine
+from agent_hub.coordinator import store as coordinator
 from agent_hub.coordinator.writes import RATE_LIMITED, SENT
 from agent_hub.crypto.ids import uuid7
 from agent_hub.dfx_app.provider import DfxAppError
@@ -40,6 +41,7 @@ MIRROR_ID = 70
 FLOW = ".github/workflows/ci.yml"
 OTHER_FLOW = ".github/workflows/static.yml"
 Connection = psycopg.Connection[Any]
+UNLED = "no task leads this pull request; the start is due"
 
 
 class Posting:
@@ -192,7 +194,7 @@ def test_the_entry_waits_runs_and_ends_with_its_run_and_each_state_is_posted_onc
     _pass(hub_pool, now, writer)
     assert _pass(hub_pool, now, writer) == {}
     assert writer.posts == [
-        (HEAD, Entry("pending", cistatus.NO_TASK, PAGE_URL)),
+        (HEAD, Entry("pending", UNLED, PAGE_URL)),
         (HEAD, Entry("pending", "the start is due", PAGE_URL)),
         (HEAD, Entry("pending", "started, waits for the run", PAGE_URL)),
         (HEAD, Entry("pending", "runs", _run_url(901), 901)),
@@ -293,7 +295,7 @@ def test_a_head_its_own_task_works_on_gets_no_entry_until_it_waits_for_something
     _coordinated(owner, task, {**works, "wait_reason": machine.MERGE_UNKNOWN})
     assert _shown(hub_pool, now)[1] == "waits for a person"
     owner.execute("UPDATE hub.core_pull SET labels = '{waits-for: }'")  # names nobody
-    assert _shown(hub_pool, now)[1] == "not started: Review 1 is not ordered yet"
+    assert _shown(hub_pool, now)[1] == "not started: no clean Review 1 yet"
     _coordinated(owner, task, works)
     assert _pass(hub_pool, now, Posting()) == {}
     _coordinated(owner, task, works, state="off")
@@ -311,7 +313,7 @@ def test_only_an_open_task_with_a_link_of_its_own_leads_and_a_new_pull_request_h
     _task(owner, repo, role="read")
     owner.execute("UPDATE hub.core_pull SET created_at = %s", (now,))
     assert _pass(hub_pool, now + cistatus.SETTLE - timedelta(seconds=1), Posting()) == {}
-    assert _shown(hub_pool, now + cistatus.SETTLE)[1] == "no task leads this pull request"
+    assert _shown(hub_pool, now + cistatus.SETTLE)[1] == UNLED
 
 
 def test_a_conflict_is_the_author_s_work_also_after_review_1(
@@ -340,6 +342,71 @@ def test_the_task_in_the_mode_leads_before_a_newer_one_without_it(
     _coordinated(owner, first, {**newest, "others": {f"{REPO}#7": kept}})
     _coordinated(owner, _task(owner, repo), None, state="off")
     assert _shown(hub_pool, clock())[1] == "Review 1 runs"
+
+
+def test_a_task_that_handed_the_pull_request_back_works_on_it_itself_and_hides_no_task_that_drives_it(
+    hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID
+) -> None:
+    drives, handed = _task(owner, repo), _task(owner, repo)
+    owner.execute("UPDATE hub.core_pull SET responsible_task = %s", (handed,))
+    # the state it kept of the pull request before it handed it back says nothing any more
+    before = _kept_state(clock, step=machine.ASKED, wait_reason=machine.PERSON_ASKED)
+    back = {f"{coordinator.HANDED}1:invented": _kept_state(clock, step=machine.HANDED_BACK)}
+    _coordinated(owner, handed, {**before, "others": back})
+    assert _pass(hub_pool, clock(), Posting()) == {}
+    _coordinated(owner, drives, _kept_state(clock, step=machine.OBSERVE, wait_reason=machine.REVIEW_RUNNING))
+    assert _shown(hub_pool, clock())[1] == "Review 1 runs"
+
+
+@pytest.mark.parametrize("step", [machine.QUICK, machine.FIXING, machine.CONFLICT, machine.OBSERVE])
+def test_a_wait_for_a_person_shows_once_no_session_of_the_task_works(
+    hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID, step: str
+) -> None:
+    """The coordinator keeps the step of the last job, and names the wait for a person also during a turn."""
+    task = _task(owner, repo, state="working")
+    owner.execute("UPDATE hub.core_pull SET labels = '{waits-for:dev-two}'")
+    _coordinated(owner, task, _kept_state(clock, step=step, wait_reason=machine.PERSON_WAIT))
+    assert _pass(hub_pool, clock(), Posting()) == {}
+    owner.execute("UPDATE hub.task SET state = 'idle'")
+    assert _shown(hub_pool, clock())[1] == "waits for a person"
+    owner.execute("UPDATE hub.task SET state = 'working'")
+    assert _pass(hub_pool, clock(), Posting()) == {}  # the entry that is there stays true and costs no request
+
+
+def test_an_entry_never_turns_into_a_wait_for_a_person_while_the_task_works(
+    hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID
+) -> None:
+    """Review 2 of #3297: the entry of a merge blocker the session is fixing keeps saying so beside the label."""
+    task = _task(owner, repo, state="working")
+    _reviewed(owner, repo, "defects")
+    _coordinated(owner, task, _kept_state(clock, step=machine.FIXING, wait_reason=machine.PERSON_WAIT))
+    owner.execute(
+        "INSERT INTO hub.core_head_light (repo_id, head_sha, org_id, number, workflows, state, description, target_url,"
+        " posted_at) VALUES (%s, %s, %s, 7, '{ci.yml}', 'pending', %s, %s, now())",
+        (repo, HEAD, ORG, "not started: Review 1 found a merge blocker", PAGE_URL),
+    )
+    owner.execute("UPDATE hub.core_pull SET labels = '{waits-for:dev-two}'")
+    assert _pass(hub_pool, clock(), Posting()) == {}
+    owner.execute("UPDATE hub.task SET state = 'idle'")
+    assert _shown(hub_pool, clock())[1] == "waits for a person"
+
+
+@pytest.mark.parametrize("mode", ["never", "off", "handed back"])
+def test_the_label_shows_a_wait_only_after_the_work_also_without_the_coordinator(
+    hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID, mode: str
+) -> None:
+    task = _task(owner, repo, state="working")
+    if mode == "off":
+        _coordinated(owner, task, None, state="off")
+    elif mode == "handed back":
+        back = {f"{coordinator.HANDED}1:invented": _kept_state(clock, step=machine.HANDED_BACK)}
+        _coordinated(owner, task, {**_kept_state(clock, number=9, step=machine.OBSERVE), "others": back})
+    owner.execute("UPDATE hub.core_pull SET labels = '{waits-for:dev-two}'")
+    assert _pass(hub_pool, clock(), Posting()) == {}
+    owner.execute("UPDATE hub.task SET state = 'idle'")
+    assert _shown(hub_pool, clock())[1] == "waits for a person"
+    owner.execute("UPDATE hub.task SET state = 'working'")
+    assert _pass(hub_pool, clock(), Posting()) == {}  # the entry that is there stays
 
 
 def test_a_running_review_1_is_named_with_the_time_its_job_reached_the_session_and_posted_once(
@@ -396,6 +463,36 @@ def test_each_wait_of_the_coordinator_has_its_words_or_no_entry(
     assert (None if found is None else found.description) == said
 
 
+def test_a_head_whose_leader_or_order_is_not_known_gets_no_entry(clock: FixedClock) -> None:
+    untimed = cistatus.Lead(clock(), mode="on", head=HEAD, step=machine.REVIEW_1, job=machine.REVIEW_1)
+    for lead in (None, untimed):
+        assert cistatus.waiting(_head(lead=lead), clock(), PAGE_URL) is None
+
+
+def test_one_pass_reads_no_more_than_its_pages(
+    hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(cistatus, "PAGE", 1)
+    monkeypatch.setattr(cistatus, "PAGES", 1)
+    owner.execute(
+        "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
+        " created_at, updated_at, class, counted, merge_ready, release, read_at, written_by) SELECT %s, org_id,"
+        " repo_id, 8, title, author, draft, state, base, 'other', %s, created_at, now(), class, counted, merge_ready,"
+        " release, now(), written_by FROM hub.core_pull",
+        (uuid7(), NEXT),
+    )
+    owner.execute(
+        "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,"
+        " source_read_at) SELECT repo_id, 8, org_id, %s, base_ref, facts, true, now(), now() FROM hub.core_pull_facts",
+        (NEXT,),
+    )
+    assert _shown(hub_pool, clock())[2] == PAGE_URL
+    monkeypatch.setattr(cistatus, "PAGES", 2)
+    writer = Posting()
+    _pass(hub_pool, clock(), writer)
+    assert [sha for sha, _ in writer.posts] == [NEXT]
+
+
 def test_the_true_reason_of_a_reviewed_head_without_a_run(
     hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID
 ) -> None:
@@ -416,6 +513,28 @@ def test_the_true_reason_of_a_reviewed_head_without_a_run(
     assert _shown(hub_pool, late)[1] == "started by the hub, but GitHub shows no run"
 
 
+def test_a_head_no_task_leads_shows_the_start_it_gets_without_a_review(
+    hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID
+) -> None:
+    """ADR-1921, amendment of 2026-12-27, point 7 (`prflow.unled`)."""
+    now, alone = clock(), "no task leads this pull request"
+    assert _shown(hub_pool, now)[1] == f"{alone}; the start is due"
+    _facts(owner, repo, draft_hold="held", draft_held_at="2999-01-01T00:00:00Z")
+    assert _shown(hub_pool, now)[1] == f"{alone}; not started: a person holds the draft"
+    _facts(owner, repo)
+    _started(owner, repo, now, "claimed", "refused:http_422")
+    assert _shown(hub_pool, now)[1] == f"{alone}; not started: the start was refused (http_422)"
+    _started(owner, repo, now + timedelta(seconds=1), "claimed", "done")
+    assert _shown(hub_pool, now)[1] == f"{alone}; started, waits for the run"
+    owner.execute(
+        "UPDATE hub.core_pull SET mergeable = 'conflict', mergeable_current = true, mergeable_head_sha = head_sha"
+    )
+    assert _shown(hub_pool, now)[1] == alone  # no start comes before the conflict is resolved
+    owner.execute("UPDATE hub.core_pull SET mergeable = 'clean'")
+    _reviewed(owner, repo, "defects")
+    assert _pass(hub_pool, now, Posting()) == {}  # nor past a merge blocker: the words stay
+
+
 def test_a_new_head_starts_again_and_takes_over_no_result(
     hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID
 ) -> None:
@@ -425,7 +544,7 @@ def test_a_new_head_starts_again_and_takes_over_no_result(
     _push(owner, repo, NEXT)
     writer = Posting()
     _pass(hub_pool, clock(), writer)
-    assert writer.posts == [(NEXT, Entry("pending", cistatus.NO_TASK, PAGE_URL))]
+    assert writer.posts == [(NEXT, Entry("pending", UNLED, PAGE_URL))]
 
 
 def test_a_carried_review_is_named_and_the_head_still_needs_its_own_run(clock: FixedClock) -> None:
@@ -466,7 +585,7 @@ def test_a_head_that_moves_during_the_run_leaves_the_run_to_its_own_entry(
     _pass(hub_pool, now, writer)
     assert writer.posts == [
         (HEAD, Entry("pending", "runs", _run_url(901), 901)),
-        (NEXT, Entry("pending", cistatus.NO_TASK, PAGE_URL)),
+        (NEXT, Entry("pending", UNLED, PAGE_URL)),
         (HEAD, Entry("error", "ended without a result (cancelled): ci.yml", _run_url(901), 901)),
     ]
     assert _pass(hub_pool, now, writer) == {}
@@ -481,7 +600,7 @@ def test_a_start_of_the_head_before_that_ran_on_the_next_one_says_nothing_about_
     _push(owner, repo, NEXT)
     _run(owner, 901, "completed", now + timedelta(seconds=3), conclusion="failure", head=NEXT)
     _pass(hub_pool, now, writer)
-    assert writer.posts == [(NEXT, Entry("pending", cistatus.NO_TASK, PAGE_URL))]
+    assert writer.posts == [(NEXT, Entry("pending", UNLED, PAGE_URL))]
     # a run by hand later counts, and so does one the head's own start explains
     later = now + cistatus.MOVED + timedelta(seconds=1)
     _run(owner, 902, "completed", later, conclusion="failure", head=NEXT)
@@ -590,7 +709,7 @@ def test_a_start_of_the_head_before_leaves_a_run_out_only_where_it_may_have_star
     _push(owner, repo, NEXT)
     _run(owner, 901, "completed", now + timedelta(seconds=3), conclusion="failure", head=NEXT)
     _pass(hub_pool, now, writer)
-    failed, waits = Entry("failure", "failed: ci.yml", _run_url(901), 901), Entry("pending", cistatus.NO_TASK, PAGE_URL)
+    failed, waits = Entry("failure", "failed: ci.yml", _run_url(901), 901), Entry("pending", UNLED, PAGE_URL)
     assert writer.posts == [(NEXT, failed if shows else waits)]
 
 
@@ -609,7 +728,7 @@ def test_a_run_by_hand_right_after_a_start_that_ran_on_its_own_head_shows(
 def test_a_run_by_hand_shows_in_the_same_entry_also_without_a_review(
     hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID
 ) -> None:
-    assert _shown(hub_pool, clock())[1] == cistatus.NO_TASK
+    assert _shown(hub_pool, clock())[1] == UNLED
     _run(owner, 901, "in_progress", clock())
     assert _shown(hub_pool, clock()) == ("pending", "runs", _run_url(901))
     # a newer run by hand takes the place of an ended one
@@ -649,7 +768,7 @@ def test_a_run_of_another_workflow_of_another_owner_or_of_another_head_says_noth
     _run(owner, 902, "completed", clock(), conclusion="success", head=NEXT)
     _run(owner, 903, "completed", clock(), conclusion="success")
     owner.execute("UPDATE hub.gh_workflow_run SET owner = 'forger' WHERE id = 903")
-    assert _shown(hub_pool, clock())[1] == cistatus.NO_TASK
+    assert _shown(hub_pool, clock())[1] == UNLED
 
 
 def test_two_light_workflows_are_green_only_together(
@@ -749,7 +868,7 @@ def test_the_mirror_of_the_pull_request_decides_whether_it_is_a_fork_s(
     )
     assert _pass(hub_pool, clock(), Posting()) == {}
     owner.execute("UPDATE hub.gh_pull SET head_repository_id = repository_id")
-    assert _shown(hub_pool, clock())[1] == cistatus.NO_TASK
+    assert _shown(hub_pool, clock())[1] == UNLED
 
 
 @pytest.mark.parametrize("lifecycle", [None, "text", {}, {"required_workflows": None}])

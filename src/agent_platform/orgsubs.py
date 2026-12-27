@@ -1050,7 +1050,7 @@ def _rotate(account: Account, org: str, epoch: int, opened: list[tuple[str, int,
     return epoch, key
 
 
-ROTATED_AT_ONCE = 222
+ROTATED_AT_ONCE = 100
 """The most records of one `POST .../credentials/rotate`; more go in parts (ADR-1882, "Built: a limit per program")."""
 PART_RECORDS = 100
 """The most records of one part (`org-credentials-rotation-records.request.json`)."""

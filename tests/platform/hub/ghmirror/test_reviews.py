@@ -88,6 +88,11 @@ def test_a_review_keeps_what_its_readers_read_and_no_text(writer: Connection) ->
     ]
     assert counts(writer)[("projected", "pull_request_review")] == 1
     assert rows(writer, OPEN) == []
+    edited = "SELECT edited, seq FROM hub.gh_review"
+    assert rows(writer, edited) == [(False, 1)]
+    # GitHub keeps the submission time: the same fact writes nothing, but its text is another
+    deliver(writer, [review(double(), "edited", 2000, "changes_requested")], NOW)
+    assert rows(writer, edited) == [(True, 1)]
 
 
 def test_the_later_submission_wins_and_a_dismissal_is_final(writer: Connection) -> None:
@@ -271,6 +276,7 @@ def test_a_dismissal_is_final_in_every_order_whatever_its_state_field_holds(writ
             deliver(writer, list(order), NOW)
             before = held(writer)
             assert [(row[6], row[8]) for row in before[0]] == [("DISMISSED", at(2000))], order
+            assert rows(writer, "SELECT edited FROM hub.gh_review") == [(True,)], order
             assert before[1] == [], order
             assert_two_rebuilds_keep(writer, before)
 

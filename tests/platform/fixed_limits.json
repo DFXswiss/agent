@@ -240,6 +240,9 @@
    "ETAGS_MAX_ANSWER_BYTES": "size",
    "limit": "external"
   },
+  "src/agent_hub/pulls/etag_figures.py": {
+   "DROPPED_MAX": "resource"
+  },
   "src/agent_hub/loki/answer.py": {
    "MAX_ANSWER_BYTES": "size",
    "MAX_LINE": "size",
@@ -1010,6 +1013,9 @@
   "src/agent_hub/scheduler/core.py": {
    "MAX_COUNT": "integer"
   },
+  "src/agent_hub/scheduler/sessionroom.py": {
+   "LOAD_MAX": "setting"
+  },
   "src/agent_hub/scheduler/waiting.py": {
    "WAITING_MAX": "time"
   },
@@ -1743,6 +1749,9 @@
   "src/agent_runner/model/revocation.py": {
    "MAX_TRIES": "retry"
   },
+  "src/agent_runner/model/served.py": {
+   "MAX_RECORDS": "answer"
+  },
   "src/agent_runner/model/uncounted.py": {
    "MAX_ITEMS": "page"
   },
@@ -2083,6 +2092,10 @@
   },
   "src/agent_runner/vm/golden.py": {
    "MAX_SUFFIX": "size"
+  },
+  "src/agent_runner/vm/golden_chroot.py": {
+   "MAX_IMAGE_BYTES": "size",
+   "max_bytes": "size"
   },
   "src/agent_runner/vm/golden_switch.py": {
    "MAX_HOLDS": "answer",
@@ -2708,6 +2721,9 @@
    "LOGS_TOTAL_MAX": "page",
    "LOG_MAX": "time"
   },
+  "src/agent_hub/workplace/routes.py": {
+   "HELD_MAX": "answer"
+  },
   "src/agent_hub/glance/read.py": {
    "LIMIT": "answer"
   },
@@ -2730,7 +2746,10 @@
   },
   "src/agent_hub/pulls/read.py": {
    "CHANGES_MAX": "answer",
-   "PULLS_MAX": "answer"
+   "PULLS_MAX": "answer",
+   "ROWS_MAX": "page",
+   "TOTAL_MAX": "page",
+   "limit": "page"
   },
   "src/agent_hub/pulls/linked.py": {
    "NAMES_MAX": "answer",
@@ -2924,6 +2943,11 @@
   },
   "src/agent_hub/automerge/orders.py": {
    "MAX_OPEN": "open"
+  },
+  "src/agent_hub/pulls/skips.py": {
+    "MAX_ARCHIVE_BYTES": "size",
+    "MAX_FILE_BYTES": "size",
+    "MAX_MARKERS": "answer"
   },
   "src/agent_hub/pulls/lists.py": {
    "MAX_ROWS": "answer",
@@ -5660,6 +5684,9 @@
    "/properties/valid_seconds/maximum": "time",
    "/properties/retry_after_seconds/anyOf/0/maximum": "time"
   },
+  "contracts/api/device-work-placements-cancel.request.json": {
+   "/oneOf/1/properties/held/maxItems": "answer"
+  },
   "contracts/api/device-loki-claim.request.json": {
    "/properties/position/maximum": "integer"
   },
@@ -6157,9 +6184,13 @@
    "/properties/ignores/items/properties/number/maximum": "integer",
    "/properties/ignores/maxItems": "open"
   },
+  "contracts/api/pulls-summary.response.json": {
+   "/properties/blocked_repos/maxItems": "answer"
+  },
   "contracts/api/pulls.response.json": {
    "/properties/pulls/items/properties/number/maximum": "integer",
-   "/properties/pulls/maxItems": "answer"
+   "/properties/pulls/maxItems": "answer",
+   "/properties/total/maximum": "page"
   },
   "contracts/api/subscription-limits.response.json": {
    "/properties/limits/maxItems": "page",

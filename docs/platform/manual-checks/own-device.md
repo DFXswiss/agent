@@ -36,7 +36,7 @@ that serves a release (runbook `own-device-release.md`).
   - Expected: the Mac is listed as own device, online, in the workgroup
 - #: 3
   - Step: A task in that workgroup, created right after step 1
-  - Expected: it waits (task `scheduling`, `waiting: capacity_exhausted`; the Mac reports no free slot until its golden is ready) while the golden is built, then starts on the Mac by itself and answers; it never ends `vm_start_failed`; `device add --this-computer --wait` returns `ready: true` once it is built (KOR-67)
+  - Expected: it waits (task `scheduling`, `waiting: capacity_exhausted`; the Mac reports no free RAM until its golden is ready) while the golden is built, then starts on the Mac by itself and answers; it never ends `vm_start_failed`; `device add --this-computer --wait` returns `ready: true` once it is built (KOR-67)
 - #: 4
   - Step: System Settings → General → Login Items
   - Expected: `dfx-agent-runner` listed; switching it off makes `state.json` show `disabled_in_login_items: true` and the agent open that pane on its next `device add`

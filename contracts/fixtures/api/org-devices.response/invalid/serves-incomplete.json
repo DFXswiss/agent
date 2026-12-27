@@ -10,17 +10,13 @@
       "capacity": {
         "vm_memory_budget_mib": 65536,
         "vm_memory_used_mib": 8192,
-        "vm_slots_total": 8,
-        "vm_slots_free": 6,
         "pool_ready": 2,
         "cpus": 18,
         "memory_total_mib": 131072,
         "disk_free_mib": 500000,
         "vms_running": 1,
         "sessions_active": 2,
-        "work_vms_running": 0,
-        "sessions_per_vm": 16,
-        "vms_max": 0
+        "work_vms_running": 0
       },
       "capacity_low": false,
       "capacity_reasons": [],
@@ -32,7 +28,6 @@
         "low_below_mib": 6553.6
       },
       "load": null,
-      "session_limit": 16,
       "assigned_wgs": [
         "01930002-0000-7000-8000-000000000002"
       ],

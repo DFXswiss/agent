@@ -16,6 +16,8 @@ its input.
   - Content: Lima system provisioning: slim steps of Spike A, guarded by `/var/lib/agent-golden/slim.done`
 - Path: `provision/install.sh`
   - Content: Stage-2 installer (below), guarded by `/var/lib/agent-golden.done`
+- Path: `provision/chroot-build.sh`
+  - Content: The builder of the golden in a Linux build VM without KVM (ML-05 part 2 step 3, `agent_runner.vm.golden_chroot`): the pinned base image as a raw disk, the two steps above run unchanged in a chroot of it, a compressed qcow2 with its SHA-256 and size; called by nothing yet
 - Path: `files/etc/…`, `files/usr/…`
   - Content: Installed verbatim (root, 0644, scripts 0755): nftables, systemd units, tmpfiles, the harden script and its sudoers template
 - Path: `files/fragments/`

@@ -272,12 +272,17 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             # a deleted record ends its pending transfer items (ADR-1882 amendment, migration
             # 20261223172212_subscription_transfer_item_further)
             ("credential_ends_transfer_items",),
+            # #3290, migration 20261227164500_credit_account_refilled: when a change by hand filled up used up credit
+            ("credit_account_refilled",),
             ("device_presence_kept",),
             # a write of the previous hub code keeps a login request's binding (Review 2 of #2401, migration
             # 20261224012514_request_binding_kept)
             ("device_request_binding_kept",),
             ("device_retired_final",),
             ("direct_message_kept",),  # ADR-1050: only the read time changes, once (E-66)
+            # the history of updated credential records, once per statement (ADR-1191, migration
+            # 20261227125214_credential_update_history)
+            ("keep_credential_updates",),
             ("keep_in_place",),
             ("keep_row",),
             # the revision of a freeze, moved by every change (ADR-2363 point 5, migration
@@ -691,6 +696,7 @@ def test_public_has_no_rights(migrated_db: HubDatabase, owner: psycopg.Connectio
         "prune_audit_reads",  # ADR-063 addendum of 2026-12-15: only the owner calls it, nobody else is granted it
         "device_presence_kept",
         "keep_row",
+        "keep_credential_updates",
         "keep_in_place",
         "nonce_owner",
         "request_nonce_owner",
