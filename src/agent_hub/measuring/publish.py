@@ -115,22 +115,35 @@ def _before(row: lists.Row, now: lists.Row | None) -> bool:
     return row.at is not None and now is not None and now.at is not None and row.at < now.at
 
 
+def _ignored(row: lists.Row) -> tuple[datetime | None, bool]:
+    return row.ignored_until, row.ignored_unreadable
+
+
 def _ignore(before: lists.Row, after: lists.Row, develop: lists.Row | None) -> bool:
     """Whether the line treats the ignore of its row as every repository's scripts do: a good result ends it, any other
     one keeps it as it was. A measuring run neither sets nor extends one. As it was is what develop's list says with
     its entries, because one may set an ignore or take it back beside the line of the file (ADR-3245). Where develop
     has this run already, or a newer one, the line of the file may say it as well."""
-
-    def ignored(row: lists.Row) -> tuple[datetime | None, bool]:
-        return row.ignored_until, row.ignored_unreadable
-
     if _good(after):
-        return ignored(after) == (None, False)
+        return _ignored(after) == (None, False)
     if develop is None:
-        return ignored(after) == ignored(before)
+        return _ignored(after) == _ignored(before)
+    if _ignored(after) == _ignored(develop):
+        return True
     if develop.at is None or _before(develop, after):
-        return ignored(after) == ignored(develop)
-    return ignored(after) in (ignored(develop), ignored(before))
+        return _set_meanwhile(before, after, develop)
+    return _ignored(after) == _ignored(before)
+
+
+def _set_meanwhile(before: lists.Row, after: lists.Row, develop: lists.Row) -> bool:
+    """Whether the ignores differ because somebody set or extended the one of develop since the commit the run measured.
+    The line then has an earlier end or none, and it stays sound: it keeps no row ignored any longer, and an ignore an
+    entry set stays beside it. A line whose file had an ignore never loses it."""
+    if after.ignored_unreadable or develop.ignored_until is None:
+        return False
+    if after.ignored_until is None:
+        return _ignored(before) == (None, False)
+    return after.ignored_until <= develop.ignored_until
 
 
 def sound(

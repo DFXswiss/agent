@@ -347,12 +347,15 @@ def test_a_good_result_ends_the_ignore_of_its_row_and_any_other_keeps_it(
 @pytest.mark.parametrize(
     ("line", "at", "held", "kept"),
     [
-        ("", OLD, SOON, {SOON}),  # an entry set the ignore
+        ("", OLD, SOON, {"", SOON}),  # an entry set the ignore, before the run or during it
+        (SOON, OLD, SOON, {SOON}),  # no line loses the ignore of its row
         (SOON, OLD, "", {""}),  # an entry took it back
-        (SOON, OLD, LATER, {LATER}),
+        ("", OLD, "", {""}),
+        (SOON, OLD, LATER, {SOON, LATER}),  # an entry extended it
+        (LATER, OLD, SOON, {SOON}),  # or shortened it
         ("", AT, SOON, {"", SOON}),  # develop has this run already
         (SOON, LATER, "", {"", SOON}),  # or a newer one
-        ("", None, SOON, {SOON}),  # an ignored row that never ran
+        ("", None, SOON, {"", SOON}),  # an ignored row that never ran
     ],
 )
 def test_the_ignore_of_a_row_is_the_one_of_the_list_with_its_entries(
@@ -385,6 +388,18 @@ def test_a_red_result_of_a_row_whose_ignore_only_an_entry_changed_is_entered(sce
     body = scene.body()
     assert {"- Test runs: 0 green, 2 red", "**From good to bad: 1**", "| `green` |"} <= set(body)
     assert not any("Not finished: 1" in line for line in body)
+
+
+def test_a_red_result_stays_when_somebody_ignored_its_row_during_the_run(scene: Scene) -> None:
+    """Also that of an earlier run in the same pull request."""
+    scene.run(result("red", "fail", "pass"))
+    assert scene.publish() == 1
+    scene.develop("red", "pass", SOON)
+    scene.develop("green", "fail", SOON)
+    scene.run(result("green", "fail", "fail"))
+    assert scene.publish() == 1
+    lines = scene.github.branch().files[TESTS].split("\n")
+    assert lines[1:3] == [ran("red", AT, "fail"), ran("green", AT, "fail")]
 
 
 def test_a_line_that_is_not_sound_never_hides_the_result_of_an_earlier_run(scene: Scene) -> None:
