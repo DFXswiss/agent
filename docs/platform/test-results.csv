@@ -87,7 +87,7 @@ hub/contexts: pull request watch,2026-12-26T23:40:46Z,332.157,2,pass,
 
 hub/coordinator,2026-12-26T19:10:23Z,429.525,2,fail,2027-01-10T00:00:00Z
 
-hub/core,2026-12-26T20:39:32Z,375.217,4,pass,
+hub/core,2026-12-27T02:24:55Z,268.288,4,fail,2027-01-10T00:00:00Z
 
 hub/credentials,2026-12-26T18:07:13Z,124.653,2,fail,2027-01-10T00:00:00Z
 
@@ -129,7 +129,7 @@ hub/merging,2026-12-26T19:20:48Z,360.612,4,pass,
 
 hub/merging: merge managers,2026-12-25T02:47:11Z,113.112,4,pass,
 
-hub/messages,2026-12-26T15:14:29Z,83.709,1,pass,
+hub/messages,2026-12-27T02:33:24Z,81.900,4,pass,
 
 hub/milestones and modes,2026-12-26T19:40:33Z,269.569,2,pass,
 
@@ -403,7 +403,7 @@ tool/sessions,2026-12-26T21:51:01Z,168.153,2,pass,
 
 tool/setup,2026-12-25T00:03:43Z,156.046,4,pass,
 
-tool/subscriptions,2026-12-26T22:20:08Z,344.193,2,pass,
+tool/subscriptions,2026-12-27T02:21:53Z,329.317,4,pass,
 
 tool/tasks,2026-12-26T18:26:34Z,102.667,4,pass,
 
@@ -417,13 +417,13 @@ web core/account and organization,2026-12-26T17:35:55Z,7.316,4,pass,
 
 web core/agents and chat,2026-12-26T22:24:18Z,8.767,4,pass,
 
-web core/basics,2026-12-26T20:43:13Z,6.293,4,pass,
+web core/basics,2026-12-27T02:18:25Z,3.635,4,pass,
 
-web core/costs and subscriptions,2026-12-26T23:56:42Z,4.410,2,pass,
+web core/costs and subscriptions,2026-12-27T02:17:43Z,5.289,4,pass,
 
 web core/crypto and log,2026-12-26T21:54:28Z,16.603,4,pass,
 
-web core/monitoring and release,2026-12-27T00:28:45Z,1.623,4,pass,
+web core/monitoring and release,2026-12-27T02:17:59Z,1.310,4,pass,
 
 web core/net and store,2026-12-26T15:22:46Z,1.287,4,pass,
 
@@ -431,7 +431,7 @@ web core/pulls and records,2026-12-27T00:13:19Z,5.494,4,pass,
 
 web core/tasks,2026-12-26T15:23:01Z,6.648,4,pass,
 
-web core/work management,2026-12-26T23:57:13Z,1.392,2,pass,
+web core/work management,2026-12-27T02:18:12Z,1.661,4,pass,
 
 web e2e devices/agents,2026-12-19T07:26:57Z,525.582,4,pass,2027-01-24T00:00:00Z
 
@@ -501,15 +501,15 @@ web e2e/work management,2026-12-27T00:17:29Z,427.978,4,pass,
 
 web ui/agents and chat,2026-12-24T15:58:45Z,31.184,4,pass,
 
-web ui/basics,2026-12-27T00:13:40Z,104.439,4,pass,
+web ui/basics,2026-12-27T02:19:14Z,86.271,4,pass,
 
-web ui/calm pages and shell,2026-12-27T00:08:12Z,5.800,4,pass,
+web ui/calm pages and shell,2026-12-27T02:20:15Z,4.860,4,pass,
 
-web ui/costs and subscriptions,2026-12-26T23:59:27Z,44.265,2,pass,
+web ui/costs and subscriptions,2026-12-27T02:18:40Z,46.165,4,pass,
 
 web ui/monitoring and devices,2026-12-25T12:21:57Z,12.310,4,pass,
 
-web ui/organization and members,2026-12-26T23:59:51Z,27.683,4,pass,
+web ui/organization and members,2026-12-27T02:20:34Z,27.820,4,pass,
 
 web ui/pulls and release,2026-12-27T00:14:53Z,26.053,4,pass,
 
