@@ -30,8 +30,9 @@ device state carries `subscriptions.api >= 1` (an older hub would refuse the ite
   instead, and a central executor first takes the ones handed to it (`central.renewals`, ADR-538 step P2);
   then a full login (`kind: "oauth_login"` with both tokens) of a measured owner is renewed `RENEW_BEFORE_S` before
   its `expires_at`, and a `401` of the usage endpoint for such a record renews it at once instead of marking it not
-  readable (a record that was renewed is measured at the next tick, with the new token). The expiry of each record
-  version is read once (`expiry`).
+  readable (a record that was renewed is measured at the next tick, with the new token). When that renewal failed for a
+  passing reason (`renewal.Renewer.waits`), nothing is reported and what was reported stays; the record is read and
+  renewed again after `EARLY_RETRY_S`, then with its round. The expiry of each record version is read once (`expiry`).
 - **account** (HOT-39, ADR-081 section 8): towards a hub with `subscriptions.api >= 3` the windows item carries
   `account_ref`, read from the profile endpoint once per record version after a `200` (`quota.account`), so the hub
   can tell which own subscriptions duplicate this one.
@@ -172,6 +173,11 @@ class FurtherPoller:
         if known[1] is None or not (force or now >= known[1] - renewal.RENEW_BEFORE_S):
             return False
         return await self.renewals().renew(item, now, force=force)
+
+    def renewal_waits(self, item: subscriptions.Subscription, now: float) -> bool:
+        """The renewal of this full login failed for a passing reason (`renewal.Renewer.waits`)."""
+        known = self.expiry.get(item.id)
+        return known is not None and known[1] is not None and self.renewals().waits(item.id, now)
 
     async def tick(self, desired: Mapping[str, Any] | None, now: float) -> None:
         self.desired = desired
@@ -406,6 +412,11 @@ class FurtherPoller:
         base = {"owner_id": item.owner, "subscription_id": item.id}
         if status == 401 and await self.renew_due(item, now, force=True):
             state.next_at = now  # measured again at the next tick, with the new token
+            return
+        if status == 401 and self.renewal_waits(item, now):
+            self.line(f"renewal_waits id={item.id}")
+            self.early.setdefault(item.id, (item.version, 0))
+            self.again(item, state, now)
             return
         if status in (401, 403):
             self.early.pop(item.id, None)  # settled: the token is refused

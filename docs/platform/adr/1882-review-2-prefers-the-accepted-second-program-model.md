@@ -893,7 +893,10 @@ The owner's order of 2026-12-27: the subscriptions of both programs are treated 
 2. Now the renewing device reports the need of every record by its ID, for a person and an organization, by the rule of the first program's primary records (`agent_runner.quota.need.judge_primary`).
    The causes are the same four: `token_expiring`, `token_expired`, `token_refused`, `renewal_failed`.
 3. Every settled reading of the usage endpoint counts at once.
-   After a `401` the login is renewed once before the refusal counts, as the first program's further subscriptions are, so `renewal_failed` never names a login nobody tried to renew.
+   After a `401` the login is renewed once before the refusal counts, as the first program's further subscriptions are.
+   Only an answer `400` or `401` of the token endpoint, or a renewed login the usage endpoint refuses as well, counts then.
+   A renewal that failed for a passing reason (a network error, a timeout, `429`, `5xx`) reports nothing, so the record stays in service, and it is tried again soon.
+   Until this change the first program's further subscriptions reported such a failure as `renewal_failed` for up to 24 hours; now both programs follow the one rule (`agent_runner.quota.renewal`, step 5a).
 4. Only a settled reading of the current version withdraws a need where the device reads the quota, as with the first program.
    So `since` stays through a restart and through a new login the endpoint refuses as well.
 5. The summary, the tile "Needs a decision", the agent tool and the web show the stored need of a person's record; it goes before what the hub concludes from a block or an unreadable reading.

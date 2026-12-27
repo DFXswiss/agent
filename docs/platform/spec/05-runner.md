@@ -4192,6 +4192,10 @@ The records of the second agent program are judged by the same rule, a person's 
 The device that renews them reports by record ID towards a hub with `subscriptions.api >= 9`: `quota {owner_id, subscription_id, unavailable: true, fetched_at, need?}` without `family`, an item of its own beside the reading, which carries no `need`.
 Every settled reading of the usage endpoint counts at once (`ProgramRenewer.usage_settled`): a refusal names the need, windows withdraw it.
 After a `401` the login is renewed once before the refusal counts, and the renewed login is read at the next tick.
+A further record of the first program is handled the same way.
+Only an answer `400` or `401` of the token endpoint, or a renewed login the usage endpoint refuses as well, settles that the login is refused.
+A renewal that failed for a passing reason (a network error, a timeout, `429`, `5xx`, any other answer, a hub that is not reached) reports nothing, and what was reported before stays (`renewal.Outcome`).
+The login is then read and renewed again after 30, 60, 120 and 240 s, and after that with every round of 900 s, never only after 24 h.
 Where the device reads the quota, only a settled reading of the current version withdraws a need, so neither a restart nor a new login the endpoint refuses as well ends it.
 
 ### 10.7 Fallback, exhaustion and waits (ADR-081 sections 1–5)

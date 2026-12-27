@@ -30,6 +30,7 @@ from agent_runner.crypto import credential as credential_format
 from agent_runner.crypto.encoding import parse_json
 from agent_runner.login.program_login import KIND, PROGRAM_REFRESH_AGE
 from agent_runner.quota import need, program_renewal, renewal
+from agent_runner.quota.renewal import Outcome
 from agent_runner.quota.subscription import POLL_S
 from agent_runner.sessions.records import time_text
 from agent_runner.sync.outbox import open_item
@@ -991,7 +992,7 @@ class Measured:
         self.found.listed.clear()  # the next list of the organization
         await self.found.tick(desired(self.owner, api=program_renewal.READING_API), at)
 
-    async def settled(self, at: float, refusal: int | None) -> bool:
+    async def settled(self, at: float, refusal: int | None) -> Outcome:
         record = self.hub.served[self.id].record
         version = int(record["header"]["version"])
         item = subscriptions.Subscription(self.id, self.owner, self.primary, version, record)
@@ -1029,11 +1030,11 @@ def test_a_login_the_endpoint_refuses_is_renewed_once_before_it_needs_its_owner(
         endpoint.answers.append(tokens())
         await record.tick(NOW)
         assert await record.needs() == []  # only a reading of this version withdraws what a daemon before reported
-        assert await record.settled(NOW, 401)
+        assert await record.settled(NOW, 401) is Outcome.RENEWED
         assert (await record.needs(), len(endpoint.seen)) == ([], 1)
         await record.tick(NOW + 1)
         assert record.hub.opened(record.id)["refresh_token"] == NEW_REFRESH
-        assert not await record.settled(NOW + 1, 401)  # the renewed login is refused as well
+        assert await record.settled(NOW + 1, 401) is Outcome.SETTLED  # the renewed login is refused as well
         assert (await record.needs(), len(endpoint.seen)) == ([RENEWAL_FAILED], 1)
         assert need.unmeasurable(record.env.context) == [(record.id, NOW + 1, need.Need("renewal_failed", "manual"))]
         await record.tick(NOW + 2)
@@ -1042,7 +1043,7 @@ def test_a_login_the_endpoint_refuses_is_renewed_once_before_it_needs_its_owner(
         record.login(org_login("again", LATER), 3)
         await record.tick(NOW + 3)
         assert await record.needs() == [RENEWAL_FAILED]
-        assert not await record.settled(NOW + 3, None)
+        assert await record.settled(NOW + 3, None) is Outcome.SETTLED
         assert await record.needs() == [RENEWAL_FAILED, None]
         assert need.unmeasurable(record.env.context) == []
         await record.tick(NOW + 4)
@@ -1074,7 +1075,7 @@ def test_each_cause_is_reported_with_the_reading_that_shows_it(
 
     async def body(record: Measured, endpoint: Endpoint) -> None:
         await record.tick(NOW)
-        assert not await record.settled(NOW, refusal)
+        assert await record.settled(NOW, refusal) is Outcome.SETTLED
         assert (await record.needs())[-1] == {"cause": cause, "blocker": "manual"}
         assert (endpoint.seen, record.hub.puts) == ([], [])
         sent = await record.needs()
@@ -1096,21 +1097,19 @@ def test_a_login_without_a_token_needs_nothing_and_withdraws_at_once(store_dsn: 
 
 
 @WHOSE
-def test_a_refused_login_whose_renewal_waits_is_reported_without_asking_the_provider(
-    store_dsn: str, whose: str
-) -> None:
-    """The renewal before this one is not written yet: the provider is never asked with the replaced refresh token."""
+def test_a_refused_login_whose_new_token_is_not_written_yet_is_not_reported(store_dsn: str, whose: str) -> None:
+    """The renewal before this one waits in the store: the provider is never asked with the replaced refresh token, and
+    the login of the waiting row is no refused one."""
 
     async def body(record: Measured, endpoint: Endpoint) -> None:
         record.env.hub.renewers.clear()
         endpoint.answers.append(tokens())
         await record.tick(NOW)
         assert len(await rows(record.env)) == 1
+        assert await record.settled(NOW, 401) is Outcome.WAITS
         record.found.retry_at.clear()
-        assert not await record.settled(NOW, 401)
-        assert (await record.needs(), len(endpoint.seen)) == ([RENEWAL_FAILED], 1)
-        assert not await record.settled(NOW + 1, 401)
-        assert len(endpoint.seen) == 1
+        assert await record.settled(NOW, 401) is Outcome.WAITS
+        assert (await record.needs(), len(endpoint.seen)) == ([], 1)
 
     run_measured(store_dsn, whose, org_login("a"), body)
 
@@ -1127,7 +1126,7 @@ def test_a_report_that_fails_never_stops_the_reading(
 
         with monkeypatch.context() as patched:
             patched.setattr(record.found, "_report", failing)
-            assert not await record.settled(NOW, 403)
+            assert await record.settled(NOW, 403) is Outcome.SETTLED
         assert f"program_renew_failed owner={record.owner} step=need error=RuntimeError" in record.env.log()
         await record.tick(NOW + renewal.RETRY_S)
         assert await record.needs() == [RENEWAL_FAILED]
@@ -1138,7 +1137,7 @@ def test_a_report_that_fails_never_stops_the_reading(
 def test_a_reading_reports_nothing_towards_a_hub_that_keeps_no_need_by_id(store_dsn: str) -> None:
     async def body(record: Measured, endpoint: Endpoint) -> None:
         await record.found.tick(desired(ALICE, api=program_records.API - 1), NOW)
-        assert not await record.settled(NOW, 401)
+        assert await record.settled(NOW, 401) is Outcome.SETTLED
         assert (await record.needs(), endpoint.seen, record.found.readings) == ([], [], {})
 
     run_measured(store_dsn, "person", org_login("a", LATER), body)

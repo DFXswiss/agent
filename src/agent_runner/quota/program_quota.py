@@ -44,7 +44,8 @@ record that is due - every `openai_subscription` record of an owner is measured 
 - **need**: every reading that settled - windows, a refusal, or a login that cannot be read - is handed to the renewal
   of the same logins (`settle`, `program_renewal.ProgramRenewer.usage_settled`), which reports by record ID what the
   login needs in an item of its own; after a `401` it renews the login once first, and then the new version is read
-  instead of reporting the refusal;
+  instead of reporting the refusal; while that renewal fails for a passing reason nothing is reported, and the login
+  is read again after `EARLY_RETRY_S`, then with its round;
 - **no limits** (KONZEPT E-73, ADR-818 section 6): a reading marks nothing on this device; the hub keeps the readings
   under each record's own keys (`agent_hub.subscriptions.store.record_keys`) and decides from them.
 """
@@ -68,6 +69,7 @@ from agent_runner.orgs.db import session as store_session
 from agent_runner.quota.further import EARLY_RETRY_S, owners
 from agent_runner.quota.parsers import UsageInvalid, program_windows
 from agent_runner.quota.reader import ClientFactory, backoff, default_client
+from agent_runner.quota.renewal import Outcome
 from agent_runner.quota.subscription import POLL_S, UNAVAILABLE_S, OwnerState
 from agent_runner.sessions.records import time_text
 from agent_runner.sync.runtime import runtime
@@ -239,8 +241,8 @@ class ProgramQuotaPoller:
     central: Callable[[Any, Mapping[str, Any] | None], bool] = role.acting
     """Whether this installation is a central executor now by the desired state (`agent_runner.central.role.acting`);
     only then does the poller read (module docstring, "where")."""
-    settle: Callable[[Subscription, float, int | None], Awaitable[bool]] | None = None
-    """Takes every settled reading (module docstring, "need"); True: the login was renewed, its new version is read."""
+    settle: Callable[[Subscription, float, int | None], Awaitable[Outcome]] | None = None
+    """Takes every settled reading (module docstring, "need") and says what became of a refused one."""
 
     def line(self, text: str) -> None:
         self.context.log.write(f"runner.quota {text}\n")
@@ -379,8 +381,14 @@ class ProgramQuotaPoller:
         if self.named:
             reading["subscription_id"] = item.id
         if refused(response):
-            if await self._settled(item, now, status):
-                state.next_at, state.failures = now, None  # renewed: its new version is read at the next tick
+            outcome = await self._settled(item, now, status)
+            if outcome is Outcome.RENEWED:
+                state.next_at, state.failures = now, None  # its new version is read at the next tick
+                return
+            if outcome is Outcome.WAITS:
+                self.line(f"program_renewal_waits owner={owner} id={item.id}")
+                state.failures = state.failures or 0
+                self._again(item, state, now)
                 return
             state.unavailable_version = item.version
             state.unavailable_until = now + UNAVAILABLE_S
@@ -413,9 +421,9 @@ class ProgramQuotaPoller:
             self.line(f"program_reported owner={owner} windows={len(windows)} id={item.id}")
         await self._settled(item, now, None)
 
-    async def _settled(self, item: Subscription, now: float, refusal: int | None) -> bool:
-        """Hand a settled reading over (`settle`); True when the login was renewed instead."""
-        return self.settle is not None and await self.settle(item, now, refusal)
+    async def _settled(self, item: Subscription, now: float, refusal: int | None) -> Outcome:
+        """Hand a settled reading over (`settle`): what became of it."""
+        return Outcome.SETTLED if self.settle is None else await self.settle(item, now, refusal)
 
     async def enqueue(self, item: dict[str, Any]) -> bool:
         """One `quota` outbox item; False without a sync runtime (not enrolled)."""

@@ -75,8 +75,10 @@ need}`; it is sent when the need changes and for each new version while there is
 record needs nothing (also at first sight after a start of the daemon), which clears it at the hub.
 
 The poller of the same logins (`program_quota`) hands over every reading that settled (`usage_settled`). After a `401`
-the login is renewed once before the refusal counts, as the first program's further subscriptions are, so
-`renewal_failed` is never said of a login nobody tried to renew. Where this device reads the quota (`measures`), only a
+the login is renewed once before the refusal counts, as the first program's further subscriptions are. While that
+renewal fails for a passing reason (`_postponed`: a network error, a timeout, `429`, `5xx`, a hub that is not reached),
+nothing is known of the login: nothing is reported, what was reported stays, and the poller reads it again soon.
+Where this device reads the quota (`measures`), only a
 settled reading of the current version withdraws a need, as with the first program: a new login the endpoint refuses as
 well keeps its `since`, and a restart of the daemon withdraws nothing. `need.Watch` keeps since when each record cannot
 be measured, for the monitoring.
@@ -294,6 +296,8 @@ class ProgramRenewer:
     """Record ID -> (version, the usage endpoint refused it) of its last settled reading (`usage_settled`)."""
     forced: set[str] = field(default_factory=set)
     """The records renewed after a `401` of the usage endpoint whose next reading has not settled yet."""
+    denied: dict[str, float] = field(default_factory=dict)
+    """`Slot.key` -> its `retry_at` that an answer of `renewal.REFUSALS` set."""
     central: Callable[[Any, Mapping[str, Any] | None], bool] = role.acting
     """Whether this installation is a central executor now, the only device that reads the quota (`program_quota`)."""
     measures: bool = False
@@ -435,19 +439,37 @@ class ProgramRenewer:
             if wanted is not None:
                 _line(self.context, f"program_need_reported id={record_id} cause={wanted.cause}")
 
-    async def usage_settled(self, item: subscriptions.Subscription, now: float, refusal: int | None) -> bool:
+    async def usage_settled(
+        self, item: subscriptions.Subscription, now: float, refusal: int | None
+    ) -> renewal.Outcome:
         """A reading of the record's quota settled (`program_quota`; module docstring): `refusal` is the status the
-        usage endpoint refused the login with, None when it did not. True when the login was renewed instead: its new
-        version is read next. Nothing towards a hub that keeps no need of these records by ID."""
+        usage endpoint refused the login with, None when it did not. Only what is `SETTLED` counts and is reported;
+        nothing towards a hub that keeps no need of these records by ID."""
         if not self.by_id:
-            return False
-        if refusal == 401 and item.id not in self.forced and await self._renew_now(item, now):
-            self.forced.add(item.id)
-            return True
+            return renewal.Outcome.SETTLED
+        if refusal == 401 and item.id not in self.forced and self._renewable(item):
+            if await self._renew_now(item, now):
+                self.forced.add(item.id)
+                return renewal.Outcome.RENEWED
+            if await self._postponed(item, now):
+                return renewal.Outcome.WAITS
         self.forced.discard(item.id)
         self.readings[item.id] = (item.version, refusal is not None)
         await self._guarded(Step(item.owner, "need"), now, self._report(item.owner, [item.id], now))
-        return False
+        return renewal.Outcome.SETTLED
+
+    def _renewable(self, item: subscriptions.Subscription) -> bool:
+        """The login may have a refresh token: it has one, or this version was not opened here yet."""
+        known = self.facts.get(item.id)
+        return known is None or known[0] != item.version or known[1].renewable
+
+    async def _postponed(self, item: subscriptions.Subscription, now: float) -> bool:
+        """The renewal failed for a passing reason and is tried again (`renewal.Renewer.waits`), or its new login is
+        not written to the hub yet."""
+        slot = Slot(item.owner, None if item.primary else item.id)
+        if self._waits(slot, now):
+            return self.denied.get(slot.key) != self.retry_at[slot.key]
+        return item.id in {waiting.id for waiting in await pending_further(self.context)}
 
     async def _renew_now(self, item: subscriptions.Subscription, now: float) -> bool:
         """Renew the record although it is not due; True when a new version was written."""
@@ -532,6 +554,8 @@ class ProgramRenewer:
             if found is None:
                 _line(self.context, f"program_renew_failed {slot} status={response.status_code}")
                 self.retry_at[slot.key] = now + renewal.RETRY_S
+                if response.status_code in renewal.REFUSALS:
+                    self.denied[slot.key] = self.retry_at[slot.key]
                 return False
             try:  # the epoch the body was just opened with exists: sealing cannot miss a key
                 sealed = await cache.seal(

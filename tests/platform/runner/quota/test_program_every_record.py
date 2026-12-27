@@ -16,6 +16,7 @@ from agent_runner.login.program_login import KIND
 from agent_runner.quota import program_quota
 from agent_runner.quota.further import EARLY_RETRY_S
 from agent_runner.quota.parsers import program_windows
+from agent_runner.quota.renewal import Outcome
 from agent_runner.quota.subscription import POLL_S, UNAVAILABLE_S
 from agent_runner.sessions.records import time_text
 
@@ -288,9 +289,10 @@ def test_every_settled_reading_is_handed_to_the_renewal_of_its_login(store_dsn: 
         usage.answers["access-failed"] = [httpx.Response(500)]
         handed: dict[str, list[int | None]] = {}
 
-        async def settle(item: subscriptions.Subscription, now: float, refusal: int | None) -> bool:
+        async def settle(item: subscriptions.Subscription, now: float, refusal: int | None) -> Outcome:
             handed.setdefault(item.id, []).append(refusal)
-            return refusal is not None and len(handed[item.id]) == 1  # renewed the first time
+            again = refusal is not None and len(handed[item.id]) == 1  # renewed the first time
+            return Outcome.RENEWED if again else Outcome.SETTLED
 
         found.settle = settle
         await synced(env)
