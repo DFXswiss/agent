@@ -39,7 +39,7 @@ hub/automerge,2026-12-27T05:40:45Z,321.468,4,pass,
 
 hub/automerge: decided and handover reports,2026-12-25T02:23:28Z,126.377,4,pass,
 
-hub/automerge: decisions of the hub,2026-12-27T05:12:22Z,305.834,4,pass,
+hub/automerge: decisions of the hub,2026-12-27T08:57:47Z,333.671,4,pass,
 
 hub/automerge: read reasons,2026-12-26T18:23:51Z,233.771,2,pass,
 
@@ -107,7 +107,7 @@ hub/devices,2026-12-27T05:53:35Z,336.373,8,fail,2027-01-10T00:00:00Z
 
 hub/early stop,2026-12-25T14:38:40Z,203.858,2,pass,
 
-hub/evaluation and glance,2026-12-27T08:21:11Z,124.621,4,pass,
+hub/evaluation and glance,2026-12-27T08:54:54Z,146.794,4,pass,
 
 hub/failover,2026-12-27T08:14:35Z,129.487,2,pass,
 
@@ -169,7 +169,7 @@ hub/operations: child sessions,2026-12-27T05:36:31Z,286.881,4,pass,
 
 hub/operations: records,2026-12-27T02:34:46Z,273.322,4,pass,
 
-hub/operations: register and dispatch,2026-12-27T04:18:41Z,367.443,2,fail,
+hub/operations: register and dispatch,2026-12-27T08:51:23Z,258.105,4,fail,2027-01-10T00:00:00Z
 
 hub/orchestration,2026-12-27T06:43:03Z,192.286,4,fail,2027-01-10T00:00:00Z
 
@@ -311,7 +311,7 @@ runner/doctor and enroll,2026-12-26T22:11:23Z,35.770,2,pass,
 
 runner/github,2026-12-27T00:01:58Z,494.687,4,pass,
 
-runner/github: a38 and approvals,2026-12-27T06:22:37Z,43.413,4,pass,
+runner/github: a38 and approvals,2026-12-27T08:56:59Z,50.708,4,pass,
 
 runner/github: app and connection,2026-12-26T23:52:18Z,118.661,2,pass,
 
