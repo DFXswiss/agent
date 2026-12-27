@@ -217,7 +217,7 @@ The review does not change files.
   A table holds short facts only (no cell over 120 characters or with more than one sentence); a table of prose is a list with one entry per row.
   What a change adds to a statement is a new line or a new list entry, never a clause appended inside an existing sentence.
   The required check `platform-pr-check` and `make platform-lint` run `scripts/check_markdown.py`, which names every finding as `file:line: rule`; `python3 scripts/reflow_markdown.py <file>` reflows a file, and `--resolve <file>` merges a conflicting file of an older branch sentence by sentence.
-- What a pull request tests and measures, and what a release needs of it, says [`images/harness/RULES.md`](https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures) alone.
+- What a pull request tests and measures, and what a release needs of it, says [`images/harness/topics/tests.md`](https://github.com/DFXswiss/agent/blob/develop/images/harness/topics/tests.md) alone.
   The two lists are `docs/platform/test-results.csv` (written by `scripts/last_test_results.py`) and `docs/platform/measurements/response-times.csv` (written by `scripts/response_times.py` from the hub's own request lines).
   This repository makes one exception to that rule, for the values measured in production: ["Every hub call within 100 ms"](#every-hub-call-within-100-ms) states it.
   One blank line stands between two rows of a list, so changes of neighbouring rows merge without a conflict.
@@ -419,6 +419,8 @@ The review does not change files.
   Every other pull request waits `not_admin`: a person merges it, or an admin's merge order covers it.
   The class of the next rule then holds no merge back and stays information; while the switch is off, the next rules hold as written.
   Into `develop` of this repository the hub then asks for Review 1 and the green checks only, and Review 2 follows the merge (the exception of **Merge** above).
+  The hub does so also while a session of the task still works, and for a later head of the pull request as well.
+  The session runs Review 2 of the same head all the same and repairs its findings in one follow-up pull request.
   A finished pull request that must stay open is set to `off`; a draft alone holds nothing once both reviews are recorded, also while a session still works on it.
 - **Auto-merge only for changes that alter nothing in production** ([ADR-1276](docs/platform/adr/1276-auto-merge-only-for-changes-that-alter-nothing-in-production.md)): auto-merge is only for tests, for features behind a switch that is off in production, and for bug fixes.
   Bug fixes and features behind a feature switch are merged directly as well, not only pull requests of tests ([correction of ADR-1276](docs/platform/adr/1276-auto-merge-only-for-changes-that-alter-nothing-in-production.md#correction-of-2026-12-16-bug-fixes-and-switched-features-merge-too)).
@@ -554,7 +556,7 @@ This rule ([KONZEPT E-87](docs/platform/KONZEPT.md#e-87), [ADR-1191](docs/platfo
 - The inventory [hub-call-inventory.md](docs/platform/hub-call-inventory.md) lists every route of the hub with its state and every known violation with its figures and the pull request that repairs it (ADR-1191 section 7).
   It keeps one file per entry and one file per route and method in [hub-call-inventory/](docs/platform/hub-call-inventory/README.md), so pull requests that change different calls change different files.
   `tests/platform/test_hub_call_inventory.py` fails on a route it does not list; a pull request that measures or repairs a call updates the call's entry file and route file there.
-- The rule for the measured response times is in [`images/harness/RULES.md`](https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures); this repository adds only these commands and one exception, for the values measured in production:
+- The rule for the measured response times is in [`images/harness/topics/tests.md`](https://github.com/DFXswiss/agent/blob/develop/images/harness/topics/tests.md); this repository adds only these commands and one exception, for the values measured in production:
   - The list is [`docs/platform/measurements/response-times.csv`](docs/platform/measurements/response-times.csv); after adding or removing a route, `python3 scripts/response_times.py --routes` adds or removes its row.
     [Its notes](docs/platform/measurements/response-times.md) name the rows whose time or value is less exact than the others.
   - `python scripts/response_times_touched.py --list` names the endpoints a change touches; `platform-pr-check` runs it without `--list` as the check.
@@ -614,7 +616,7 @@ For these tests:
 
 CI measures line and branch coverage of `src/agent_cli` with `coverage` on every manual run of `.github/workflows/test.yml` (ADR-863: the suite runs only on an explicit manual start; settings under `[tool.coverage]` in `pyproject.toml`).
 The workflow `heavy-results.yml`, which a person starts, also runs it with the same coverage gate.
-A pull request never has the suite run for its coverage: what it runs says [`images/harness/RULES.md`](https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures), and the next manual run of the suite judges the floor.
+A pull request never has the suite run for its coverage: what it runs says [`images/harness/topics/tests.md`](https://github.com/DFXswiss/agent/blob/develop/images/harness/topics/tests.md), and the next manual run of the suite judges the floor.
 Runs of the same code have measured totals 0.01 apart (86.18 and 86.19), so the floor keeps a margin of 0.1: the floor value of a measured total is that total minus 0.1, rounded down to one decimal.
 `fail_under` holds that floor value.
 A pull request never lowers it.
@@ -718,6 +720,7 @@ Each run posts its commit statuses `... (workflow_dispatch)` on the commit it te
 No pull request event, label, ready for review, Review 1 comment, push or schedule starts one, and an agent starts one only when a person asks for it.
 A user's standing order to their own orchestrators (a local agent or the hosted orchestrator) is such an order: they have the hub start a missing suite on develop, staging or main with `agent-platform workflow-run start`, one heavy run at a time per branch ([WORKFLOW-RUNS](contracts/changes/WORKFLOW-RUNS.md)).
 The session of a task never does; the hub's list of what may start is `src/agent_hub/workflowruns/catalog.py`, and a new suite of `tests/platform/heavy-suites.json` belongs on it.
+A heavy start without a pull request, for example on `develop`, takes at most one GitHub runner or test VM at a time.
 `tests/platform/test_ci_start_rule.py` enforces the rule for every workflow.
 
 Before a heavy suite is started by hand, or a person is asked to start one, the newest run of the same suite without the change is checked.
@@ -768,7 +771,7 @@ The runbook `docs/platform/runbooks/ci-controller.md` describes it.
   - Start by hand: `gh workflow run platform-hub-volume.yml -f ref=<branch, tag or commit>` (Actions -> platform-hub-volume -> Run workflow)
   - What sets it apart: It posts no commit status; its results are required like those of every other suite.
 
-Which heavy tests a pull request or a release needs, how they run and where their results go says ["What a pull request tests and measures"](https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures) alone.
+Which heavy tests a pull request or a release needs, how they run and where their results go says ["What a pull request tests and measures"](https://github.com/DFXswiss/agent/blob/develop/images/harness/topics/tests.md) alone.
 What exists only here:
 
 - [`tests/platform/heavy-suites.json`](tests/platform/heavy-suites.json) defines the suites and the heavy test runs, `docs/platform/test-results.csv` holds one row per run ([ADR-2663](docs/platform/adr/2663-one-row-per-heavy-test-run.md)).
@@ -836,6 +839,7 @@ The review gate requests the same `check` for a documentation-only change as for
 A task in the working mode `coordinator` has the same budget: its light jobs start after Review 1 as well (ADR-1478 as amended on 2026-12-24).
 The gate matches the repository, workflow, branch, requested commit in the run title and actual commit before skipping a duplicate dispatch.
 On DFXswiss/agent the hub sends a failed check directly to investigation and leaves any retry on the same head to a person (ADR-1467 section 2).
+A session re-runs no check of a pull request of this repository: it fixes the cause, or reports a failure its change did not cause and leaves the retry to a person.
 The one exception, while the switch `hub_leads_pulls` is on: a light run that only its time limit ended is started once more per head by the hub (ADR-1661 section 5); that second start comes on top of the budget above.
 The fast UI tests in `scripts/light_consistency.py` cover the PR overview and release approval screens for any web change; the job `vitest` of `platform-web` runs them as well.
 On `develop` a burst of merges can replace waiting light runs without interrupting the running ones or serializing merges.

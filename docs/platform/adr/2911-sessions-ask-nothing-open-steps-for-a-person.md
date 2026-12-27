@@ -53,6 +53,8 @@ It amends [ADR-076](076-situation-view-and-attention-categories.md) section 3 (n
 5. **A step waits until it is closed.**
    The captured task keeps the attention record `needs_decision/assigned` until it is closed, also when its status changes or its asking session works on.
    The same holds while an agent works on the step's own task, waits or fails there, and that agent's end is still notified (`task.idle`, `task.failed`).
+   When that agent waits for credit, a computer or a choice about model quota, the record names it beside the person (`need`), and the task owner, the operators and the admins are told as for every other task, once per occasion.
+   The age of a step is the time it was captured, also after its record was derived again.
    So nothing is lost when a session goes on, ends or moves.
 6. **One list.**
    `GET /v1/me/open-steps` lists the tasks that wait for the caller by name in every organization and workgroup they read, by urgency and within it the longest waiting first.

@@ -35,8 +35,8 @@ The commands of this topic run through `run` of the MCP server `orchestrator`; i
   After `unclear` check `merge list` before you ask again.
 - A standing order to merge finished pull requests is an order for each one it covers: ask the hub without asking your
   user again, and never beyond what it covers.
-- Your user's standing order is such an order for a missing heavy suite on `develop`, `staging` or `main` too:
-  `workflow-run start` has the hub start it, one heavy run at a time per branch.
+- Your user's standing order covers a missing heavy suite too: `workflow-run start`, one heavy run at a time per branch.
+- A pull request stacked on another open one waits, whatever the order covers: topic `reviews`.
 - `no_grant` is for a merge manager; on your user's word and with your user's rights set it yourself
   (`merge manager-set`, `merge grant-set`), but never into `staging` or `main`: that grant is your user's own act.
 - A draft blocks a merge: `pr ready <owner>/<name>#<n>` hands it to its task, which takes it out of draft.
@@ -62,7 +62,7 @@ The commands of this topic run through `run` of the MCP server `orchestrator`; i
   `main`, where standing instructions of your user allow them, one heavy run at a time; questions of tasks; pull
   requests with red checks, a conflict or open findings; merge blockers; stuck tasks; finished tasks to close; finished
   pull requests to merge.
-- Wake the responsible task; create one with a full specification only when there is none: never two on a pull request.
+- Wake the responsible task; create one with a full specification only when there is none, never two on a pull request.
 - Answer a task's question within its order, and pass on only what your user alone can decide.
 - Leave alone what another session of your user leads; name it in your report and nothing more.
 - Report the numbers first, then only what changed and what needs your user.
