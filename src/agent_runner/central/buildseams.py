@@ -45,6 +45,7 @@ from agent_runner.central import archive, role
 from agent_runner.central.builds import UNREACHABLE, Refused
 from agent_runner.crypto.centralsecrets import buildrule
 from agent_runner.crypto.encoding import b64u_decode
+from agent_runner.httpshare import AsyncClient
 from agent_runner.relay import secrets, tasks
 
 RECORD_MISSING = "record_missing"
@@ -127,7 +128,7 @@ def peer(context: Any, order: Mapping[str, Any]) -> archive.Peer:
 
 def _client() -> httpx.AsyncClient:
     """The device's client of the channel: `https` with the system's trust store, no redirect."""
-    return httpx.AsyncClient(timeout=archive.TIMEOUT_S, follow_redirects=False)
+    return AsyncClient(timeout=archive.TIMEOUT_S, follow_redirects=False)
 
 
 async def fetch_head(context: Any, order: Mapping[str, Any], target: Path) -> None:

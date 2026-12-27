@@ -30,7 +30,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, field_
 
 from agent_hub.auth.fields import not_null
 from agent_hub.errors import HubError
-from agent_hub.events.routes import parse_uuid
+from agent_hub.events.routes import parse_count, parse_uuid
 from agent_hub.features import WORK_MANAGEMENT
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
@@ -113,6 +113,15 @@ def _archived(text: str | None) -> bool:
     return text is not None
 
 
+def _count(text: str | None, default: int, minimum: int, maximum: int) -> int:
+    """A count of a query (`agent_hub.events.routes.parse_count`), with its length bounded first: a text longer than the
+    largest number it may name is `400 request_invalid` like any other number out of bounds, before the conversion,
+    which does not convert a text of thousands of digits."""
+    if text is not None and len(text) > len(str(maximum)):
+        raise HubError("request_invalid")
+    return parse_count(text, default, minimum, maximum)
+
+
 def _number(text: str) -> int:
     """A key number of the path: a decimal without sign or leading zeros, 1 to `NUMBER_MAX` (`404 not_found`
     otherwise, like a key that names nothing). Its length is judged first: no text of any length reaches `int`, whose
@@ -151,10 +160,24 @@ def _user(principal: Any) -> UUID:
     feature=WORK_MANAGEMENT,
 )
 async def list_types(
-    context: Context, principal: CurrentPrincipal, org: str, *, archived: str | None = None
+    context: Context,
+    principal: CurrentPrincipal,
+    org: str,
+    *,
+    archived: str | None = None,
+    before: str | None = None,
+    limit: str | None = None,
 ) -> dict[str, Any]:
-    shown = _archived(archived)
-    return await asyncio.to_thread(_read, context, store.list_types, _user(principal), path_id(org), archived=shown)
+    try:
+        place = parse_uuid(before)
+    except ValueError:
+        raise HubError("request_invalid", detail={"pointers": ["/before"]}) from None
+    options = {
+        "archived": _archived(archived),
+        "before": place,
+        "limit": _count(limit, store.STORED_TYPES, 1, store.STORED_TYPES),
+    }
+    return await asyncio.to_thread(_read, context, store.list_types, _user(principal), path_id(org), **options)
 
 
 @router.put("/v1/orgs/{org}/issue-types/{type_id}", auth="browser", right="org:admin", feature=WORK_MANAGEMENT)
@@ -201,9 +224,12 @@ async def unarchive_type(
     read_resource="org.topic.types",
     feature=WORK_MANAGEMENT,
 )
-async def get_topic_types(context: Context, principal: CurrentPrincipal, org: str, topic: str) -> dict[str, Any]:
+async def get_topic_types(
+    context: Context, principal: CurrentPrincipal, org: str, topic: str, *, limit: str | None = None
+) -> dict[str, Any]:
+    count = _count(limit, store.TOPIC_TYPES_MAX, 1, store.STORED_TYPES)
     return await asyncio.to_thread(
-        _read, context, store.get_topic_types, _user(principal), path_id(org), path_id(topic)
+        _read, context, store.get_topic_types, _user(principal), path_id(org), path_id(topic), limit=count
     )
 
 
