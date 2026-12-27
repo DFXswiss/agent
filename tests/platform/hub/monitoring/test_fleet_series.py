@@ -478,7 +478,8 @@ def test_late_work_across_a_six_hour_boundary_reaches_its_steps(watch: Watch) ->
     for bucket in buckets:
         for length in fleet_steps.STEPS:
             work = rows(watch, work_of, length, floor_to(bucket, length))
-            assert len(work) == 1 and work[0][0] == pytest.approx(60.0), (bucket, length, work)
+            assert len(work) == 1, (bucket, length, work)
+            assert work[0][0] == pytest.approx(60.0), (bucket, length, work)
     assert rows(watch, "SELECT received_through > %s FROM hub.fleet_step_cursor", received) == [(True,)]
     assert run(watch, now).late == 0  # read once
 

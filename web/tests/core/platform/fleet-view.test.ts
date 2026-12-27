@@ -220,7 +220,10 @@ describe('the figures of the page', () => {
     const totals = (extra: Record<string, unknown>) =>
       fleetCounts(parseFleet({ ...EMPTY, summary: { ...EMPTY.summary, ...extra } }));
     expect(totals({ capacity_low: 3, test_vms_total: 5 })).toMatchObject({ capacityLow: 3, testVmsTotal: 5 });
-    expect(totals({ capacity_low: -1, test_vms_total: 'many' })).toMatchObject({ capacityLow: null, testVmsTotal: null });
+    expect(totals({ capacity_low: -1, test_vms_total: 'many' })).toMatchObject({
+      capacityLow: null,
+      testVmsTotal: null,
+    });
     // an older hub counts no paused devices, no active work and no test VMs: not known, never zero
     expect(fleetCounts(parseFleet(EMPTY))).toEqual({
       devices: 0,

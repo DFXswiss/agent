@@ -546,8 +546,9 @@ One figure, the score in percent, wherever a device is shown - and each view in 
   **Replaced by [ADR-3035](3035-the-fleet-page-shows-one-state-and-one-load-figure.md):** the fleet pages show no
   score any more and no longer render `LoadFigure`; each device row and the device's page show its one load figure
   (`load_use`, 100 less the free figure, the use of the resource that binds it) instead, and the landing page has a
-  load column. The device card stays the score's one place, so `KEPT` no longer names `LoadFigure`; the rest of this
-  section, the device card and the monitoring page, stands.
+  load column.
+  The device card stays the score's one place, so `KEPT` no longer names `LoadFigure`; the rest of this section, the
+  device card and the monitoring page, stands.
 - **Agent tool** (`src/agent_platform/devices.py`, `device list`): the tool prints JSON, not a table, so there is no
   column.
   Each device's `hub` part carries the hub's `load` object as it came - `score_pct`, `cpu_pct`,

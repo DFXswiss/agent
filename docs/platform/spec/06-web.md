@@ -4397,7 +4397,9 @@ all still shown, in these places:
   The four state counts are the hub's and add up to its `summary.devices`, which stands once below the first of them ("of 9 devices"); the page counts no state of its own (E-58).
   A state tile that counts a device takes the tone of its state (offline bad, paused and restricted a warning); a tile at zero and the tile online stay calm.
   An older hub without `summary.states` shows a dash in each of the four tiles, never a zero it did not count.
-  Two figures the page had as tiles of their own before the one state are lines of tiles (contracts/changes/FLEET-SUMMARY-TOTALS.md, no tile and no sum of the page): below "Restricted" the hub's `summary.capacity_low`, "3 devices low on capacity" / "3 Geräte mit knapper Kapazität", which counts a device whatever its state and so is no part of the restricted ones; first in the line of "VMs in total" the hub's `summary.test_vms_total`, "3 test VMs" / "3 Test-VMs".
+  Two figures the page had as tiles of their own before the one state are lines of tiles (contracts/changes/FLEET-SUMMARY-TOTALS.md, no tile and no sum of the page).
+  Below "Restricted" the hub's `summary.capacity_low`, "3 devices low on capacity" / "3 Geräte mit knapper Kapazität", which counts a device whatever its state and so is no part of the restricted ones.
+  First in the line of "VMs in total" the hub's `summary.test_vms_total`, "3 test VMs" / "3 Test-VMs".
   An older hub without them shows neither line.
   The figure VMs reads "VMs in total": the hub's `summary.vms`, the whole inventory; that it also counts reserve, stopped and set-aside VMs stands behind the i symbol of the page (`platform-fleet.info`).
   A figure an older hub does not send (active sessions) reads "–", never zero.
@@ -4448,7 +4450,8 @@ all still shown, in these places:
   An older hub without `capacity_reasons` reads "Little room left for new VMs".
   Failed starts are no reason of the state and set no "needs attention" (08-monitoring.md §1.2, contracts/changes/FLEET-STATE-STARTS.md); the code `start_failures` of an older hub reads "Another reason".
   The hub's `start_failures` is a detail of the scheduling, apart from the state: while the hub counted any in its window, the i symbol "Starts that did not come up" / "Nicht zustande gekommene Starts" beside the row's active work, and on the page of one device a value of that name beside the active work, say their count, the window and what they mean for new work.
-  For example "4 starts did not come up in the last 30 minutes – new sessions go to another device while one can take them" ("4 Starts kamen in den letzten 30 Minuten nicht zustande – neue Sessions gehen an ein anderes Gerät, solange eines sie übernehmen kann"), below the threshold "… – it keeps getting new sessions below 3" ("… – unter 3 bekommt es weiter neue Sessions"), and on the device's page without any "None in the last 30 minutes".
+  For example "4 starts did not come up in the last 30 minutes – new sessions go to another device while one can take them" ("4 Starts kamen in den letzten 30 Minuten nicht zustande – neue Sessions gehen an ein anderes Gerät, solange eines sie übernehmen kann").
+  Below the threshold "… – it keeps getting new sessions below 3" ("… – unter 3 bekommt es weiter neue Sessions"), and on the device's page without any "None in the last 30 minutes".
   The words are neutral, never "its VMs fail to start": the hub also counts starts without a model access because of the device (`agent_hub.scheduler.health`).
   A device state other than active names the hub's device `state`: "Its device state is not active: Waiting for certification" apart from "…: Decertified" ("Wartet auf Zertifizierung", "Dezertifiziert"); any other state reads "Another state", never its code.
   A reason the page does not know reads "Another reason"; an older hub without `status` reads "Not known", never a state of the page's own.

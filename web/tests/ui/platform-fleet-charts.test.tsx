@@ -500,7 +500,8 @@ describe('the one state of a device', () => {
         await router.navigate(`/platform/fleet/${DEVICE}`);
       });
       const values = await screen.findByTestId('platform-fleet.device.values');
-      expect(values).toHaveAttribute('data-attention', 'false');
+      // the attribute stands only where the section has its lock (`calm/Disclosure.tsx`); never 'true' here
+      expect(values).not.toHaveAttribute('data-attention', 'true');
       // opened unless the choice of the first language keeps them open
       if (values.dataset.open !== 'true') fireEvent.click(screen.getByTestId('platform-fleet.device.values.toggle'));
       const detail = await screen.findByTestId('platform-fleet.device.starts.detail');
