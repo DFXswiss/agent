@@ -81,6 +81,8 @@ describe('retry delay', () => {
     // a follower tab waits as long as its leader (the seconds relayed with another code)
     expect(retryDelay(new HubError('unavailable', 0, null, 4), 3, 0.5)).toBe(4000);
     expect(retryDelay(new HubError('unavailable', 503), 3, 0.5)).toBe(backoff(3, 0.5));
+    // the Retry-After of a 503 (an answer the hub is still building) is not the stream's: the backoff, as before
+    expect(retryDelay(new HubError('unavailable', 503, null, 1), 3, 0.5)).toBe(backoff(3, 0.5));
     expect(retryDelay(new Error('boom'), 2, 0.5)).toBe(backoff(2, 0.5));
   });
 });

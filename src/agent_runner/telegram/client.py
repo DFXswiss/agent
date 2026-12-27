@@ -629,7 +629,10 @@ class TelegramClient:
         error = self._refusal(status, headers, _object(None if isinstance(raw, _TooLarge) else raw), token)
         logger.info("telegram download: status %s, %s", status, error.kind)
         self._pause_for(error)
-        raise error
+        try:
+            raise error
+        finally:  # no cycle with its traceback (`GitHubClient._ask`)
+            del error
 
     def _check_pause(self, method: str) -> None:
         left = self.paused()
@@ -668,7 +671,10 @@ class TelegramClient:
         error = self._refusal(status, headers, body, token)
         logger.info("telegram %s: status %s, %s", method, status, error.kind)
         self._pause_for(error)
-        raise error
+        try:
+            raise error
+        finally:
+            del error
 
     async def _exchange(
         self, request: httpx.Request, cap: int, *, identity_only: bool = False
