@@ -218,6 +218,8 @@ class Routed:
     session_id: str
     delivered: tuple[Prompt, ...]
     pending: tuple[Prompt, ...]
+    steps: tuple[datetime | None, ...] = ()
+    """When the hub received the step that delivered each prompt of `delivered` (`delivery_steps`)."""
 
 
 def task_prompts(connection: Connection, task_ids: Sequence[UUID | str]) -> dict[str, list[Prompt]]:
@@ -282,12 +284,20 @@ def delivered_count(
     takes no later prompt. Then each step of `steps` (from `since` on, in the order the hub received them) takes the
     next prompt only when the hub had received that prompt before the step (`STEP_SKEW` for the clocks of the hub's
     processes); a step before it delivers nothing, so the prompt stays pending."""
+    return len(delivery_steps(prompts, steps, counted=counted, since=since))
+
+
+def delivery_steps(
+    prompts: Sequence[Prompt], steps: Sequence[datetime], *, counted: int = 0, since: datetime | None = None
+) -> list[datetime | None]:
+    """The step that delivered each delivered prompt, in event order (`delivered_count`); None for one delivered by
+    number alone, whose step is not known."""
     before = len(prompts) if since is None else sum(1 for prompt in prompts if prompt.received_at < since)
-    count = min(counted, before)
+    found: list[datetime | None] = [None] * min(counted, before)
     for at in steps:
-        if count < len(prompts) and prompts[count].received_at <= at + STEP_SKEW:
-            count += 1
-    return count
+        if len(found) < len(prompts) and prompts[len(found)].received_at <= at + STEP_SKEW:
+            found.append(at)
+    return found
 
 
 def steps_since(connection: Connection) -> datetime | None:
@@ -386,12 +396,9 @@ def route(prompts: Sequence[Prompt], sessions: Sequence[Main], task_id: str) -> 
         until = None if follower is None else follower.created_at
         own = [p for p in prompts if p.received_at >= main.created_at and (until is None or p.received_at < until)]
         mine = [*handed, *own]
-        done = (
-            main.done
-            if main.done_at is None
-            else delivered_count(mine, main.done_at, counted=main.done, since=main.since)
-        )
-        item = Routed(task_id, main.session_id, tuple(mine[:done]), tuple(mine[done:]))
+        steps = delivery_steps(mine, main.done_at or (), counted=main.done, since=main.since)
+        done = len(steps)
+        item = Routed(task_id, main.session_id, tuple(mine[:done]), tuple(mine[done:]), tuple(steps))
         routed.append(item)
         handed = hands_on(main, item, follower)
     return routed

@@ -148,6 +148,7 @@ READ_TYPES = frozenset(
         "milestone.list",
         "milestone.show",
         "monitor.result",
+        "pull.note_list",
         "task.todo_list",
         "telegram.find",
     }

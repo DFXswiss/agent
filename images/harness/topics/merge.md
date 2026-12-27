@@ -18,7 +18,7 @@ Where this topic names an open step, a subagent reports the point to its main ag
   Take it out of draft yourself once its reviews hold, unless an instruction says draft only.
   Request `github.merge` only when the task's instructions ask for the merge; else name it as a point for a person.
 - Where the organization's setting lets Review 2 follow the merge (entry of `github.merge`), Review 1 and green checks
-  alone decide Ready and, where reviews are records, the merge; a merge blocker of any review at the head holds both.
+  alone decide Ready and, where reviews are records, the merge; a blocking defect of any review at the head holds both.
   Push all before Review 1; run Review 2 all the same and repair what it finds after the merge in a new pull request.
 - No auto-merge class is needed; one the text declares (`Auto-merge class: …`) is information and must be true.
 <!-- switch end -->
@@ -27,8 +27,8 @@ Where this topic names an open step, a subagent reports the point to its main ag
 
 - The hub merges by itself only a pull request that an admin's merge order covers, or one that a task of an admin of the
   organization created and whose head is in an auto-merge class.
-  Else a person merges it, or you ask for the merge on instruction; when it waits `not_eligible`, ask without one too,
-  unless an instruction says draft only, no merge or Ready only (an orchestrator session asks on instruction alone).
+  Else a person merges it, or you ask for the merge on instruction.
+  The state `not_eligible` asks for no merge: without such an instruction name the merge as a point for a person.
   The classes: tests only, or one line in the text, inside `<details>`, that both reviews confirm:
   `Auto-merge class: bugfix`, or `Auto-merge class: feature_off` with one line `Feature flag: <name>` per switch.
 - Take a finished draft out of draft yourself, unless an instruction says draft only.
