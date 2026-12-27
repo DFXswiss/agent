@@ -34,7 +34,7 @@ class Call(NamedTuple):
     answer: Mapping[str, Any] = NONE
 
 
-READING: Mapping[str, str] = {"session": "{session}", "operation": "{operation}"}
+READING: Mapping[str, str] = {"session": "{session}", "operation": "{operation}", "right_age": "0"}
 
 CALLS: dict[str, Call] = {
     "GET /v1/community": Call("member", "community", answer={"epoch": ..., "wrap": ...}),

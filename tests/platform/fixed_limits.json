@@ -2935,6 +2935,11 @@
   "src/agent_hub/automerge/orders.py": {
    "MAX_OPEN": "open"
   },
+  "src/agent_hub/pulls/skips.py": {
+    "MAX_ARCHIVE_BYTES": "size",
+    "MAX_FILE_BYTES": "size",
+    "MAX_MARKERS": "answer"
+  },
   "src/agent_hub/pulls/lists.py": {
    "MAX_ROWS": "answer",
    "MAX_FILES": "answer",
