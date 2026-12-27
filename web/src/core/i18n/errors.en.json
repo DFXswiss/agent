@@ -366,7 +366,7 @@
   },
   "label_forbidden": {
     "title": "The label ci is set only after Review 1",
-    "body": "The platform adds the label ci to a pull request only once a defect-free Review 1 counts for its current head, also one kept from an earlier head, and never to an issue. Removing ci, or keeping a ci that is already there, is allowed.",
+    "body": "The platform adds the label ci to a pull request only once a defect-free Review 1 comment names its current head, and never to an issue. Removing ci, or keeping a ci that is already there, is allowed.",
     "action": "Leave ci out of the labels; a person sets it on GitHub when needed."
   },
   "last_admin": {
@@ -498,6 +498,11 @@
     "title": "Not asked for by a person",
     "body": "Only a person's instruction can switch on a working mode; the session quoted none.",
     "action": "Name the working mode in your instruction, or switch it on on the task page."
+  },
+  "mode_stays_on": {
+    "title": "The working mode stays on",
+    "body": "A session cannot switch the coordinator off while its task has an open pull request.",
+    "action": "Let the session work on, or switch the working mode off yourself on the task page."
   },
   "model_access_unavailable": {
     "title": "No model access",
