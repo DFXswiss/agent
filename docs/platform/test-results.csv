@@ -287,7 +287,7 @@ repository/basics,2026-12-27T00:44:06Z,78.497,4,pass,
 
 repository/ci rules,2026-12-26T19:56:20Z,341.634,2,pass,
 
-repository/contracts,2026-12-26T15:59:27Z,109.838,2,pass,
+repository/contracts,2026-12-27T03:15:08Z,52.075,4,fail,2027-01-10T00:00:00Z
 
 repository/harness evals,2026-12-27T00:13:38Z,84.808,2,pass,
 
@@ -443,7 +443,7 @@ web e2e devices/basics,2026-12-19T07:28:51Z,225.351,4,pass,2027-01-24T00:00:00Z
 
 web e2e devices/chat and sessions,2026-12-19T07:27:42Z,181.655,4,pass,2027-01-24T00:00:00Z
 
-web e2e devices/dashboard and home,2026-12-27T01:42:36Z,167.480,4,fail,
+web e2e devices/dashboard and home,2026-12-27T03:17:22Z,159.098,4,pass,
 
 web e2e devices/github and pulls,2026-12-27T00:00:41Z,63.496,4,pass,
 
@@ -501,13 +501,13 @@ web e2e/work management,2026-12-27T00:17:29Z,427.978,4,pass,
 
 web ui/agents and chat,2026-12-26T23:39:02Z,20.160,4,pass,
 
-web ui/basics,2026-12-27T01:39:55Z,123.586,4,pass,
+web ui/basics,2026-12-27T03:16:16Z,75.967,4,pass,
 
 web ui/calm pages and shell,2026-12-27T00:08:12Z,5.800,4,pass,
 
 web ui/costs and subscriptions,2026-12-26T21:22:12Z,40.985,2,pass,
 
-web ui/monitoring and devices,2026-12-27T01:42:58Z,12.586,4,pass,
+web ui/monitoring and devices,2026-12-27T03:16:00Z,9.398,4,pass,
 
 web ui/organization and members,2026-12-27T00:21:57Z,36.985,4,pass,
 
