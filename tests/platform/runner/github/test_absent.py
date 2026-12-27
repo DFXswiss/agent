@@ -14,6 +14,8 @@ import pytest
 from agent_runner.github import absent, quota
 from agent_runner.github.client import GitHubClient, GitHubError, RateGate
 
+from .run10_kit import rest_only
+
 REPO = "octo-org/hello"
 ROOT = f"/repos/{REPO}/contents"
 
@@ -59,7 +61,7 @@ def read(github: Contents, cache: quota.ResponseCache, path: str, ref: str | Non
             wall=time.time,
             sleep=asyncio.sleep,
             gate=RateGate(),
-            transport=httpx.MockTransport(github),
+            transport=rest_only(github),
             cache=cache,
             cache_key=key,
         ) as client:

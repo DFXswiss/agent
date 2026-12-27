@@ -1471,9 +1471,10 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
   - Where: [ADR-101](../adr/101-agent-vault.md), built as stage S1 of [ADR-904](../adr/904-hosted-session-with-the-owners-full-capabilities.md)
 - ID: E-39
   - Ref: [E-39](../KONZEPT.md#e-39)
-  - Rule (short): A check for humans (picture puzzle, Cloudflare, captcha) is never circumvented and does not just end the work: the platform pauses and opens the owner a remote control of the sandbox (live picture with click and input relay, like VNC) on agent.dfx.swiss; only the human's own identity may click, never an agent.
+  - Rule (short): A check for humans (picture puzzle, Cloudflare, captcha) is never circumvented and does not just end the work: the platform pauses and opens the owner a remote control of the sandbox (live picture with click and input relay, like VNC) on agent.dfx.swiss; a check for humans is answered by the person.
+    Changed on 2026-12-27: the person's paired agent opens the screen for its user completely, connected (ADR-106 §3b).
   - Status: teils
-  - Where: KOR-73 (subscription logins: live picture with clicks); [ADR-106](../adr/106-vnc-when-a-human-is-needed.md) (a real VNC connection to login and browser sandboxes for the owner's own identity, opened by the agent tool); remote control on agent.dfx.swiss to follow
+  - Where: KOR-73 (subscription logins: live picture with clicks); [ADR-106](../adr/106-vnc-when-a-human-is-needed.md) (a real VNC connection to login and browser sandboxes for the owner, opened by the owner's agent); remote control on agent.dfx.swiss to follow
 - ID: E-40
   - Ref: [E-40](../KONZEPT.md#e-40)
   - Rule (short): A signed-in browser stays signed in and unlocked across reloads, closed and reopened tabs and browser restarts until the user signs out; the sign-in renews itself while the browser is used; selectable, on by default.
@@ -1586,7 +1587,7 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
 - ID: E-59
   - Ref: [E-59](../KONZEPT.md#e-59)
   - Rule (short): What a pull request tests and measures says [`images/harness/topics/tests.md`](https://github.com/DFXswiss/agent/blob/develop/images/harness/topics/tests.md).
-    A full suite counts and the checks of a head start only after the defect-free Review 1 of the same head; a new head needs a new Review 1; markdown-only pull requests need no report; fork holds stay.
+    A full suite counts and the checks of a head start only after the defect-free Review 1 of the same head; a new head needs a new Review 1 unless the hub carried the record over to it ([ADR-2930](../adr/2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md)); markdown-only pull requests need no report; fork holds stay.
   - Status: gebaut
   - Where: [ADR-655](../adr/655-full-suite-after-review-1.md): the A38 guard refuses a local CI report whose run started before that comment, the runner holds `agent a38 run` and `agent a38 job` in `workvm_exec` and `test.run`, the CI controller holds the checks of a head (except the release pull request of a release rule, spec 16 §18.2, since 2026-12-06);
     [ADR-692](../adr/692-pull-request-ci-of-this-repository-after-review-1.md): this repository's own pull request suites on GitHub Actions wait for that comment as well.
@@ -1827,7 +1828,7 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
   - Rule (short): For the same user, every platform action on agent.dfx.swiss is available alike to a locally connected agent (Claude Code, Codex or another program) and to the hosted orchestrator, with the same capabilities, scope, approvals and results; the connection origin alone never grants or denies one, and personal confirmations and hardware-backed proofs stay required of both alike.
     Both orchestrators of a user have the same mission, and the hosted one has every right it needs.
   - Status: offen
-  - Where: [ADR-1750](../adr/1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md) (rule, scope, gaps G1 to G7 in section 4); [ADR-2807](../adr/2807-both-orchestrators-of-a-user-have-the-same-mission.md) and [orchestrator-mission.md](../orchestrator-mission.md) (the mission); the gaps in [KONZEPT part D](../KONZEPT.md#d-offen)
+  - Where: [ADR-1750](../adr/1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md) (rule, scope, gaps G1 to G8 in section 4); [ADR-2807](../adr/2807-both-orchestrators-of-a-user-have-the-same-mission.md) and [orchestrator-mission.md](../orchestrator-mission.md) (the mission); the gaps in [KONZEPT part D](../KONZEPT.md#d-offen)
 - ID: E-92
   - Ref: [E-92](../KONZEPT.md#e-92)
   - Rule (short): Every VM is self-contained, and whether two VMs run on one device or on two makes no difference to interfaces, data, authorization, isolation, lifecycle or results; the hub places each VM on its own on the least loaded eligible device and reassigns only that VM, automatically, when the device cannot admit it, never by moving its session;

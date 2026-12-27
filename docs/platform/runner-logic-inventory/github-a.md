@@ -25,6 +25,7 @@
 - `src/agent_runner/github/executors.py` | none - registry table only (it fixes which `github.*` types this device executes; the routing is ADR-538 P1/P4)
 - `src/agent_runner/github/fork.py` | GA-29
 - `src/agent_runner/github/gitdata.py` | GA-13
+- `src/agent_runner/github/gitfiles.py` | none - reads files and directories by path and names the paths two trees differ in; who asks decides
 - `src/agent_runner/github/gitobj.py` | none - hashing and parsing
 - `src/agent_runner/github/gitsend.py` | GA-21
 - `src/agent_runner/github/gitwire.py` | none - wire parsing only

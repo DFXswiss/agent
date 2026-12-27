@@ -16,8 +16,8 @@ import pytest
 
 from agent_doubles.github import gitpack
 from agent_doubles.github.objects import TreeEntry
+from agent_runner.github import branches, gitdata, gitobj, gitsend, push
 from agent_runner.github import client as github_client
-from agent_runner.github import gitobj, gitsend, push
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.operations.extensions import OperationFailed
 
@@ -120,7 +120,36 @@ def test_a_creation_whose_answer_was_lost_has_created_the_branch(
     run10(store_dsn, github, tmp_path, body)
 
 
+def test_a_branch_a_lost_push_created_late_is_no_conflict(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The push took effect between the look at the branch and the request over REST, which GitHub then refuses: the
+    branch is at the commit, so it is created; at another commit the refusal stays."""
+
+    async def lost(*_args: Any, **_kw: Any) -> None:
+        return None
+
+    monkeypatch.setattr(gitsend, "move", lost)
+
+    async def create(later: str) -> None:
+        tips = [None, later]
+
+        async def tip(*_args: Any) -> str | None:
+            return tips.pop(0)
+
+        monkeypatch.setattr(gitdata, "tip", tip)
+        refusal = httpx.Response(422, json={"message": "Reference already exists"})
+        async with client(lambda _request: refusal) as github:
+            await branches._create(github, REPO, "work", "c" * 40, log=LINES.append)
+
+    asyncio.run(create("c" * 40))
+    with pytest.raises(GitHubError) as refused:
+        asyncio.run(create("d" * 40))
+    assert refused.value.kind == "unprocessable"
+
+
 # -- the move --------------------------------------------------------------------------------------------------------
+
+
+LINES: list[str] = []
 
 
 def moved(ref: str, sha: str, old: str | None, answer: Callable[[httpx.Request], httpx.Response]) -> bool | None:
@@ -133,7 +162,7 @@ def moved(ref: str, sha: str, old: str | None, answer: Callable[[httpx.Request],
 
     async def main() -> bool | None:
         async with client(handle) as github:
-            return await gitsend.move(github, "o/r", "work", old, B)
+            return await gitsend.move(github, "o/r", "work", old, B, log=LINES.append)
 
     return asyncio.run(main())
 

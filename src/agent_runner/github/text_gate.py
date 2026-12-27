@@ -249,9 +249,10 @@ async def read_facts(
                 if not (files and rule.sections):
                     return pull_text.Facts(rule, False, False)
                 reading = FILES_UNREADABLE
-                return pull_text.Facts(
-                    rule, await pull_text.compared(client, repo, base, _head(request, data or {})), False
-                )
+                routed = (data or {}).get("fork")
+                fork = routed.get("repo") if isinstance(routed, dict) else None
+                docs = await pull_text.compared(client, repo, base, _head(request, data or {}), fork=fork)
+                return pull_text.Facts(rule, docs, False)
             pull = await _pull_of(client, request, ("changed_files",) if files else ())
             rule = await pull_text.rule_at(client, repo, _base_of(pull))
             if pull is None:

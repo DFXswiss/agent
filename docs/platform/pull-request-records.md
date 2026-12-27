@@ -32,7 +32,7 @@ On the same day the owner decided how the change is made: "ich will keine erglei
 - The review subagent runs under the rights profile `review`, which writes nothing on GitHub, so it answers with the comment's text and its parent session posts it ([coordinator mode](adr/1417-coordinator-mode-the-pull-request-process-on-the-hub.md)).
 - The CI gate starts the light checks when the Review 1 comment of a head arrives on GitHub ([no CI before Review 1](adr/902-no-ci-before-review-1.md)).
 - A merge needs Review 1 and a Review 2 that reports zero defects at the merged head ([a merge never waives Review 2](adr/1153-a-merge-never-waives-review-2-or-its-fixes.md)).
-  The exception for `develop` of DFXswiss/agent is named under [the rules that change](#the-rules-that-change).
+  The exception of the organization's setting is named under [the rules that change](#the-rules-that-change).
   The pull request quality rules of [`docs/a38.md`](../a38.md) say that a finding of a review is fixed in the pull request and not deferred.
 - Behind the switch `e93_agent_db_authority`, the hub keeps one stored decision per open pull request of the coordinated core repositories in its own database and recomputes it from that database ([Agent database authority](adr/1869-e93-agent-db-authority-implementation.md)).
   No consumer reads that decision, the Agent API offers it only while `pull_decision_read` is on as well (section "The Agent API"), and it does not judge the conditions of a single merge request, which are judged outside it ([KONZEPT.md, open deviation of E-93](KONZEPT.md#d-offen)).
@@ -296,7 +296,7 @@ A person starts both reviews, the release review and the security review, on the
 - One review of a type runs per pull request and head: a second click, a second person or a reload finds the first (`409 conflict`, `exists`).
   After a failed one a person may start another at the same head, and its result counts.
 - A review without a result whose task was closed, whose main session failed or was stopped, or in which nothing happened for 15 minutes is `unfinished`, never passed.
-  Starting it again ends it in the same transaction, so from then on it takes no result; it is marked `closing`, and the job `release.review_close` closes its task and stops its sessions within half a minute (`agent_hub.release.review_close`, ADR-1191).
+  Starting it again ends it in the same transaction, so from then on it takes no result; it is marked `closing`, and the job `release.review_close` closes its task and stops its sessions within half a minute, or about 35 s right after a start of the hub (`agent_hub.release.review_close`, ADR-1191).
   Until its task is closed the ended review takes no words from outside either.
 - A start whose page is behind is refused: `stale_head` when the head moved, `stale_base` when only the tip of `main`, the range or the earlier review did.
 - One session handles a review, whatever the organization preselects for its tasks.
@@ -335,6 +335,7 @@ For both:
 ### A review carried over to a later head
 
 A review record stays valid at a head that only takes the base branch in and leaves the pull request's own change as it was reviewed ([ADR-2930](adr/2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md)); that decision says what counts as the same change.
+It also stays valid when the merge conflicted in nothing but CSV files and each of their rows is what the script of the list makes of the two sides or, without a script, the row of one of them.
 
 - `agent_hub.pulls.review_carry` compares the heads in the hub's reader, never in a request: every two seconds it takes at most five open pull requests whose newest review record without a merge blocker names another head than theirs, of the listed, coordinated core repositories and as many of the others.
   It runs while `records_decide` is on, for every repository whose reviews are records, only for a pull request that always went into the repository's working branch and never for a release pull request.
@@ -386,6 +387,7 @@ This part is built and active without a switch.
 - The page shows the notes in a card of their own (`ui/records/PullNotes.tsx`), the newest five and a link to the list page of all (`ui/records/PullNotesAll.tsx`), and a session reads them with `pull.note_list`.
 - A `github.comment` that is a note and nothing else is refused on a pull request of a listed, coordinated core repository (`note_instead`).
   Comments that another part of the platform or a check reads keep their own rules: review comments, local CI reports, visual review comments, release records and the commands of the CI controller.
+  So does the coordinator's closing comment, which a session posts unchanged while the hub does not keep the closing as a record; the runner knows it by its last fact line.
 - Comments posted before stay on GitHub.
 
 ### What follows a record instead of a comment
@@ -670,7 +672,7 @@ The details this concept left open, decided in its sense when the list was built
   This replaces "Review 2 reports zero defects" in [a merge never waives Review 2](adr/1153-a-merge-never-waives-review-2-or-its-fixes.md) and the field `blocks_merge` of the review's machine block, which becomes the count of merge blockers.
   A Review 2 block carries that count as `merge_blockers`, equal to `defects`, in the place of `blocks_merge` ([ADR-2294](adr/2294-three-classes-of-finding-and-the-merge-condition.md)).
   The hub's merge assessment and the stored decision name an open merge blocker as the rule `merge_blockers`, counted over the review records at exactly the head they assess, not read from `hub.core_pull.open_blockers`, which keeps the count of an older head after a push; a head without a review record is an unknown count, which holds the merge and never counts as met.
-  A merge into `develop` of DFXswiss/agent does not wait for Review 2 ([amendment of 2026-12-24](adr/1153-a-merge-never-waives-review-2-or-its-fixes.md#amendment-2026-12-24-merges-into-develop-of-dfxswissagent)).
+  A merge does not wait for Review 2 where the organization's setting per repository and target branch lets it follow ([ADR-1153, amendment of 2026-12-26](adr/1153-a-merge-never-waives-review-2-or-its-fixes.md#amendment-2026-12-26-when-the-hub-merges-is-a-setting)).
 - Ready: the same holds for Ready.
   The condition "a clean Review 2 comment" of [no Ready before Review 1 and Review 2](adr/1298-no-ready-before-review-1-and-review-2.md) becomes a Review 2 record without an open merge blocker at the head, and its refusal `review2_defects` counts merge blockers only.
   The Ready rule is judged by an assessment of its own, not the merge assessment: `agent_hub.operations.readying` decides through `agent_hub.prflow.facts.FactsAssessor`.
@@ -1006,7 +1008,8 @@ No device reads or writes GitHub for it: the hub reads in the background and wri
   It builds them with the builder of the core repositories (`hubfacts.build` with `merge_inputs.with_inputs`, rows H-14 to H-56 and note 16 of the hub's request inventory) over the reader's client, so the reader's one rate guard holds it as well.
   It builds at most 30 rows in any hour (`outside_merge.HOUR_MAX`), a row never built first, then the oldest build, and keeps the build, or why there is none, on the row.
   It builds a row again once the row changed, or once the build is older than ten minutes while the build is not held for good (#2598).
-  Held for good are a head the executor was asked for already, a release base, a merge only a person gives and a pair of branches off the profile's path (`held:release_base`, `held:person`, `held:stage`), since none of them changes while the head and the read stay (#2687), and so is a label `waits-for:<login>` (`held:waits_for`), whose end changes the read.
+  A head whose merge request waits, runs or merged is not built again for its age; once that request ended without the merge it is, until its build passes and is held for good as `held:asked`, since the hub asks once per head and a person merges it then (#3178).
+  Held for good are such a head, a release base, a merge only a person gives and a pair of branches off the profile's path (`held:release_base`, `held:person`, `held:stage`), since none of them changes while the head and the read stay (#2687), and so is a label `waits-for:<login>` (`held:waits_for`), whose end changes the read.
   A row held for an earlier pull request (`held:earlier_open`) is built again for its age only once that pull request is no longer open.
   The hub asks for the merge only of a pull request a task of an admin of the organization created ([ADR-695](adr/695-auto-merge-per-task-and-pull-request.md), addendum of 2026-12-26); every other one is kept `held:not_admin` for a person and is built again for its age only once its person is an admin.
   The creating task comes from the rows its session wrote (`hub.pr_link_pull`, `hub.pr_involvement`), so a pull request without such a row is no admin's.
@@ -1023,7 +1026,9 @@ No device reads or writes GitHub for it: the hub reads in the background and wri
   A head without any check fails the rule `checks` and is named `no_checks`: nothing is green without a check, so the hub never asks for its merge.
   The request: the job `records.outside_merge` asks the merge executor once per head (`requests.enqueue_automatic`, origin `records_outside`) when the installation reaches the repository, the organization does not list it, its base is no release base (`main`, `master`, `staging`), the newest read names the build's base and the verdict is `merge`.
   Otherwise the row keeps why (`held:<reason>`) until its next build.
+  The transaction that keeps a build writes that reason already, so the status of a resting task never loses it between two builds (#3178); while a request of the head lives nothing is held, and the executor judges the build itself.
   A fork, a base outside `auto_merge.bases` and a protected path keep only the hub from merging, so each is named only while nothing else is open.
+  A release base is likewise named only once no condition is open that a person's merge waits for as well: a label for a person, an earlier pull request, a draft hold, the checks, the migrations, the mergeability, requested changes and the text (`contract.OPEN_TO_A_PERSON`, #3178).
   The read keeps the base of the pull request (`baseRefName`) for it (#2598): a pull request retargeted after its build is held `base_moved`, `release_base` for a release base, and `base_unread` while the read names no base.
   While a build of its head waits without a hold, the read counts the row busy, so a retarget is seen within a minute.
   The executor claims, revalidates, assesses and writes such a request as any other: its pull request's facts are the row (`requests.OUTSIDE_PULL`), none once the organization lists the repository, coordinated or for the overview, as every module outside the core decides it (`outside.listed`), and its assessor judges it on the row's build after the workgroup's kept criteria.

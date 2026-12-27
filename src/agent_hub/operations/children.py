@@ -34,14 +34,15 @@ started on another model (ADR-1032 section 6), and nobody else is held back: no 
 that names its own `model_id` on an up-to-date device, or an owner without the setting, is not touched.
 
 The child's device is chosen by `agent_hub.operations.placement.device_for` (ADR-631 section 7; always since ADR-1284,
-the former hub switch `AGENT_HUB_CAPACITY_MOVE` is gone) under the audit lock the registration holds, which books it
-there until that device reports its start. While the hub switch `child_anywhere` is on (`src/agent_hub/features.json`):
-the first usable device with room in the one order of every candidate, the parent's device judged like any other (rule
-E-92); with none the child is created without a device and waits with its typed reason on its first transition, as a
-child on another device (`placement.Waits`; the sweep places it), or the registration denies the request
-(`register.CHILD_CAPACITY_REFUSAL`). While it is off: the decision of before (`placement._beside_parent`,
-`docs/platform/spec/03-api.md` section 4.6.2). A child
-placed on another device gets no VM of its parent's, its `subagent.request` is recorded as its first instruction
+the former hub switch `AGENT_HUB_CAPACITY_MOVE` is gone) under the audit lock the registration holds and the placement
+lock the choice takes (`agent_hub.scheduler.occupancy`, "Lock order"), which books it there until that device reports
+its start. A child bound to its parent's device chooses nothing and takes no placement lock. While the hub switch
+`child_anywhere` is on (`src/agent_hub/features.json`): the first usable device with room in the one order of every
+candidate, the parent's device judged like any other (rule E-92); with none the child is created without a device and
+waits with its typed reason on its first transition, as a child on another device (`placement.Waits`; the sweep places
+it), or the registration denies the request (`register.CHILD_CAPACITY_REFUSAL`). While it is off: the decision of before
+(`placement._beside_parent`, `docs/platform/spec/03-api.md` section 4.6.2). A child placed on another device gets no VM
+of its parent's, its `subagent.request` is recorded as its first instruction
 (`agent_hub.operations.remote.record_start`), the hint `session.start` goes to its device and the hint `reconcile` to
 its parent's, whose device state lists it in `remote_children`; the audit row keeps naming the parent's device, which
 reported the request.
@@ -71,7 +72,6 @@ from agent_hub.models import access
 from agent_hub.operations import placement, remote
 from agent_hub.profiles.model import Profile
 from agent_hub.profiles.store import snapshot
-from agent_hub.scheduler import occupancy
 from agent_hub.sessions import rows
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.lifecycle import AGENT_KIND, START_HINT
@@ -179,10 +179,8 @@ def create_child(
     waits = device if isinstance(device, placement.Waits) else None
     target = None if isinstance(device, placement.Waits) else device
     elsewhere = target != parent.device_id
-    if target is not None:
-        # a booking takes the placement lock after the audit lock (ADR-2964, `occupancy`, "Lock order"), also of a child
-        # bound to its parent's device, whose placement counted nothing (`placement.device_for`)
-        occupancy.lock(connection)
+    # no lock of the placements here (ADR-1191): the choice of a device took it already, and a child bound to its
+    # parent's device chooses nothing, so a wait for it would change nothing (`occupancy`, "Lock order")
     # the owner's setting for subagents, read once and kept with the child (ADR-1032 section 2)
     from_setting = setting_model(connection, task.owner_id, requested_model, task.id)
     # `parent_device_id`: the device the parent runs on, kept with every child it requests (a session's device never

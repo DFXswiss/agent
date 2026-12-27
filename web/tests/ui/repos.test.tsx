@@ -20,6 +20,7 @@ import { AppEnvProvider } from '../../src/ui/shell/context';
 import { AT, pullRow, summary, summaryRepo, TASK, taskOf, ZERO } from '../core/repos/answers';
 import { type TaskWorld, taskWorld } from '../core/tasks/world';
 import { appStandIn } from './app-stand-in';
+import { readOn } from './reach';
 
 function wrap(t: TaskWorld, children: ReactNode) {
   const app = appStandIn({ store: t.store, tasks: t.context });
@@ -275,7 +276,7 @@ describe('a repository', () => {
     expect(facts).toHaveTextContent('develop red');
     expect(screen.getByTestId('repos.repo.github')).toHaveAttribute('href', 'https://github.com/DFXswiss/Backend');
     expect(screen.getByTestId('repos.blocked')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /load more/i }));
+    readOn('repos.repo.rows');
     await waitFor(() => expect(screen.getAllByTestId('repos.pull')).toHaveLength(3));
     expect(queries[1]!.get('after')).toBe('0190f000-0000-7000-8000-0000000b0002');
   });
@@ -371,7 +372,7 @@ describe('a repository', () => {
     expect(facts).toHaveTextContent('Issues –');
   });
 
-  it('says why a further page failed, and drops the failure of a further page a new first page replaced', async () => {
+  it('keeps the pull requests when a further page fails, and drops the failure of a further page a new first page replaced', async () => {
     const t = await taskWorld();
     serveSummary(t);
     const held: { reject?: () => void } = {};
@@ -387,13 +388,15 @@ describe('a repository', () => {
     });
     mount(t, `/o/${t.org}/repos/dfxswiss/backend`);
     await screen.findAllByTestId('repos.pull');
-    fireEvent.click(screen.getByRole('button', { name: /load more/i }));
-    expect(await screen.findByTestId('repos.error')).toHaveAttribute('data-code', 'unavailable');
+    readOn('repos.repo.rows');
+    expect(await screen.findByTestId('repos.repo.rows.retry')).toBeInTheDocument();
+    expect(screen.getAllByTestId('repos.pull').map((row) => row.dataset.number)).toEqual(['1']);
+    expect(screen.queryByTestId('repos.error')).toBeNull();
     // a live frame reads the first page again; a further page that fails after a newer first page arrived is dropped
     mode = 'hold';
     act(() => frames.pulls(t.store, { org_id: t.org }));
-    await screen.findAllByTestId('repos.pull');
-    fireEvent.click(screen.getByRole('button', { name: /load more/i }));
+    await waitFor(() => expect(screen.queryByTestId('repos.repo.rows.retry')).toBeNull());
+    readOn('repos.repo.rows');
     await waitFor(() => expect(held.reject).toBeDefined());
     act(() => frames.pulls(t.store, { org_id: t.org }));
     await act(async () => {
@@ -404,6 +407,7 @@ describe('a repository', () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
     expect(screen.queryByTestId('repos.error')).toBeNull();
+    expect(screen.queryByTestId('repos.repo.rows.retry')).toBeNull();
     expect(screen.getAllByTestId('repos.pull').map((row) => row.dataset.number)).toEqual(['1']);
   });
 
@@ -422,7 +426,7 @@ describe('a repository', () => {
     });
     mount(t, `/o/${t.org}/repos/dfxswiss/backend`);
     await screen.findAllByTestId('repos.pull');
-    fireEvent.click(screen.getByRole('button', { name: /load more/i }));
+    readOn('repos.repo.rows');
     await waitFor(() => expect(held.release).toBeDefined());
     fireEvent.click(screen.getByTestId('repos.repo.ignored'));
     await waitFor(() => expect(screen.getAllByTestId('repos.pull').map((row) => row.dataset.number)).toEqual(['5']));
@@ -456,11 +460,12 @@ describe('a repository', () => {
     });
     mount(t, `/o/${t.org}/repos/dfxswiss/backend`);
     await screen.findAllByTestId('repos.pull');
-    // while the new filter's first page is on its way, neither the old rows nor a way to more of them stand under it
+    // while the new filter's first page is on its way, neither the old rows nor the end that reads more of them stand
+    // under it
     fireEvent.click(screen.getByTestId('repos.repo.ignored'));
     await waitFor(() => expect(held.first).toBeDefined());
     expect(screen.queryAllByTestId('repos.pull')).toEqual([]);
-    expect(screen.queryByRole('button', { name: /load more/i })).toBeNull();
+    expect(screen.queryByTestId('repos.repo.rows.older')).toBeNull();
     expect(screen.getByTestId('repos.repo.empty')).toHaveTextContent('Reading the pull requests…');
     await act(async () => {
       held.first!();
@@ -555,7 +560,7 @@ describe('a repository', () => {
     const numbers = () => screen.getAllByTestId('repos.pull').map((row) => row.dataset.number);
     const more = () =>
       act(async () => {
-        fireEvent.click(screen.getByRole('button', { name: /load more/i }));
+        readOn('repos.repo.rows');
         await new Promise((resolve) => setTimeout(resolve, 0));
       });
     mount(t, `/o/${t.org}/repos/dfxswiss/backend`);
@@ -588,7 +593,7 @@ describe('a repository', () => {
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
-    fireEvent.click(screen.getByRole('button', { name: /load more/i }));
+    readOn('repos.repo.rows');
     await waitFor(() => expect(screen.getAllByTestId('repos.pull')).toHaveLength(3));
     expect(queries.at(-1)!.get('after')).toBe('0190f000-0000-7000-8000-0000000b0002');
   });

@@ -1158,6 +1158,7 @@ agent-platform monitor list                     # every monitor you read: a firs
                                                 # (total <n>: running, degraded, stale, paused, off), then one line
                                                 # each (state, interval, open hits);
                                                 # at most 100, a cut list says so (truncated true, a last line)
+agent-platform monitor list --state stale --limit 100 [--before <next_before>]  # one state, page by page
 agent-platform monitor show --task <task_id>    # one monitor and one line per open hit; a read, it wakes nothing
 agent-platform task pause --task <task_id>      # no run and no wake until resumed; open hits stay open
 agent-platform task resume --task <task_id>     # the next run is ordered at once
@@ -1171,6 +1172,7 @@ The line of a monitor reads
 `<task_id>  <state> (<reason>)  every <n>s  check v<n>  last ok <time>  open hits <n>  wakes <n>/<cap> per hour`; the
 states are `running`, `degraded` (a run failed), `stale` (no successful run for three intervals), `paused` (reason
 `person`, `wake_cap` or `cost_cap`) and `off`.
+With `--state` the total counts that state alone, `by_state` still all of them.
 A hit is shown by its digest only: the platform never sees what the check
 found.
 Ask the monitor itself what a hit means, and to acknowledge or mute it, with `task prompt` - only its session
@@ -1457,6 +1459,16 @@ agent-platform repo ignore remove --org <org_id> <owner/name>#<n>... # show them
 agent-platform repo ignore list --org <org_id>                       # your ignored pull requests with number and title
 ```
 
+**When the hub merges** (ADR-1153, amendment of 2026-12-26) is a setting of the organization per repository and target branch, never a constant of the code.
+With `review1` the hub merges a finished pull request after a clean Review 1 and Review 2 follows; with `both`, and without a rule, after both reviews.
+`--pulls admins` lets `review1` hold only for the pull requests of the organization's admins.
+A change counts with the hub's next decision; a merge blocker recorded at the head, conflicts, checks, protected paths, `staging` and `main` keep their conditions.
+
+```sh
+agent-platform repo merge-rule list --org <org_id>                   # the rules and the repositories a rule may name
+agent-platform repo merge-rule set --org <org_id> --repo <owner/name> --merge-after review1|both   # org admins; --base (develop), --pulls all|admins
+```
+
 **Measuring runs** (ADR-2852): a run renews every row of a repository's lists of test runs and response times at one commit of develop.
 The hub leads it from start to end; no session and no model takes part.
 An org admin starts and stops it by hand; while one runs for a repository, a second start joins it and says so (`joined`).
@@ -1509,8 +1521,9 @@ Nothing merges while the
 workgroup's switch is off or names no merge account (`wg auto-merge`, a company account of the organization, set by
 its admins).
 It never merges into `staging` or `main` - people merge the releases - and never a pull request that
-changes a protected path (the workflows, the guard and its configuration, the auto-merge driver): those stay with a
-person.
+changes a protected path (every file below `.github/`, the guard and its configuration, the hub's CI configuration
+`.agent/ci.json`, and the code that decides and carries out the merges with its documents and contracts): those stay
+with a person.
 `pr show` and `pr list` carry each link's `auto_merge` as the hub decided it (`setting`, `conditions`,
 `effective`, `state`: `waiting`, `merging`, `merged`, `stopped`; `reason`: the first condition missing, such as `guard`,
 `review2`, `checks`, `release_base`, `protected_path`; `refusals`) and `auto_merge_line` (`Auto-merge: waiting -
@@ -1590,7 +1603,7 @@ The command refuses a pull request whose state in the hub shows no conflict (`pr
 `checking`, `clean`, `closed`, `merged`) and one the hub holds no row of (`pr_state_unavailable` with the
 `status_error` as `reason` and the `state_line`) unless `--anyway`; a pull request linked to no task needs `--task`,
 one linked to several tasks as well.
-The instruction is version 2 (`instruction_version: 2`): the session finishes the step it is in, fixes the conflict before any other work, repeats the reviews the repository requires for the merge commit and then goes back to its work.
+The instruction is version 3 (`instruction_version: 3`): the session finishes the step it is in, fixes the conflict before any other work, repeats the reviews only when more than CSV files conflicted or anything else was changed by hand, and then goes back to its work.
 
 **Auto-fix of conflicts** (ADR-1088, while the hub has `auto_fix_conflicts` on): the hub keeps the current state of every pull request of the core repositories and reads GitHub itself.
 When a linked pull request turns conflicting there, the platform sends the same instruction to the responsible task as priority 1, once per pull request, head and base.
@@ -1735,7 +1748,8 @@ agent-platform community serve                     # hand the key to users who w
 agent-platform community messages [--before <next_before> | --after <seq>] [--limit 50] [--mark-read]
 agent-platform community post --text - [--name "Ada"] < message.txt
 agent-platform community delete --id <message_id>  # your user's own message; moderators: any message
-agent-platform community mutes                     # moderators only, like mute and unmute
+agent-platform community mutes [--limit 50] [--before <next_before>]  # moderators only, like mute and unmute; more
+                                                  # than listed: truncated true; a page has the total (total_shown)
 agent-platform community mute --user <author>
 agent-platform community unmute --user <author>
 ```
@@ -2574,13 +2588,13 @@ agent-platform subscriptions add-many --file subscriptions.json --wait 120   # s
 agent-platform subscriptions check --request <request_id> --out frame.jpg   # a check for humans: the picture for a person
 agent-platform subscriptions check --request <request_id> --click 0.31,0.52   # the person's click (signed as the user; never a model)
 agent-platform subscriptions check --request <request_id> --relay   # give the automation up: link and code instead
-agent-platform subscriptions add --name "Ada" --automatic --vnc   # only a tool signed in as the user itself (a pairing from before ADR-082): a check for humans opens its screen
-agent-platform vnc --session <session_id>   # or --task <task_id>: opens the page of an open platform browser, where its task owner presses "Bildschirm übernehmen" (Screen Sharing on macOS; never a model)
+agent-platform subscriptions add --name "Ada" --automatic --vnc   # a check for humans opens its screen in your user's VNC viewer by itself
+agent-platform vnc --task <task_id>   # your user is needed: opens the open platform browser in the native viewer on this computer, connected (Screen Sharing on macOS, else vncviewer); or --session <session_id>, --login <request_id>, --mac <session_id>
 printf '%s' "$PASSWORD" | agent-platform subscriptions mailbox --id <subscription_id> --mailbox-host imap.example.com --mailbox-user me --mailbox-email me@example.com --mailbox-password-stdin
 agent-platform subscriptions mailbox --id <subscription_id> --check   # or --clear: the single mailbox is used again
 printf '%s' "$KAS_PASSWORD" | agent-platform credentials set-kas --login w0000000   # once: the KAS login of the mail provider
 agent-platform credentials show-kas   # with org_kas and org_subscriptions on: the organization's KAS login (admins; --org <org_id> among several): login, version, last change (never the password; never a session)
-agent-platform credentials reveal-kas   # its password, for your user's own identity only (audited; never a session)
+agent-platform credentials reveal-kas   # its password, never for an agent of a person (audited; never a session)
 agent-platform credentials move-kas   # your user's own KAS login from before moves to the organization (no password typed)
 agent-platform credentials delete-kas   # removes the organization's KAS login (never a session)
 agent-platform subscriptions mailbox --from-kas --all-missing --dry-run   # which subscription takes which mail account
@@ -2803,15 +2817,15 @@ A member that is no admin sees none of it.
 A subscription logs in again by itself (`subscriptions login --automatic`) only
 with its own mailbox.
 When the subscriptions' addresses are mail accounts of one KAS account at the mail provider,
-`subscriptions mailbox --from-kas` sets them up at once, with this tool signed in as your user (an agent identity of its
-own is refused, `owner_only`): your user stores the KAS login once with `credentials set-kas` (password on stdin,
-sealed like every credential; `credentials list` shows the login only).
+`subscriptions mailbox --from-kas` sets them up at once, only where the tool holds the account's own identity (an
+account of an agent alone; the agent of a person is refused, `owner_only`): your user stores the KAS login once
+with `credentials set-kas` (password on stdin, sealed like every credential; `credentials list` shows the login only).
 On a hub whose `GET /v1/config` names both `org_kas` and `org_subscriptions` on, the KAS login belongs to the
 organization instead (ADR-418 as amended on 2026-12-23; with either switch off everything is as with `org_kas` off,
 and "with `org_kas` on" below means both): an admin stores it once with `credentials set-kas` (password on stdin, sealed under the organization's
 key; `--org <org_id>` names the organization, see below), and every active admin reads it alike -
 `credentials show-kas` shows the login, `credentials reveal-kas` prints the password to sign in to the provider's web
-panel (only with this tool signed in as your user, never as an agent of its own or in a session; each reveal is in the
+panel (only for the agent of an account without a person, never for an agent of a person or in a session; each reveal is in the
 organization's audit, never the value), `credentials delete-kas` removes the login it read (`version_conflict` when
 another admin stored one meanwhile: look with `show-kas`, then delete again; `kas_takeover_running` while a
 `--from-kas` run holds it).

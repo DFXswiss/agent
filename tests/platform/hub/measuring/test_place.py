@@ -422,14 +422,14 @@ def test_a_vm_belongs_to_the_task_it_was_placed_for(scene: Moves) -> None:
     assert start(scene, device, job, claim) == order  # its answer was lost; the VM may run already
 
 
-@pytest.mark.parametrize("lock", [AUDIT_LOCK, occupancy.LOCK], ids=["audit", "placement"])
-def test_a_held_placement_lock_leaves_the_jobs_to_the_next_pass(
-    scene: Moves, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch, lock: int
+@pytest.mark.parametrize("key", [AUDIT_LOCK, occupancy.LOCK], ids=["audit", "placement"])
+def test_a_held_audit_or_placement_lock_leaves_the_jobs_to_the_next_pass(
+    scene: Moves, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch, key: int
 ) -> None:
     monkeypatch.setattr(place, "RETRY_SECONDS", 0.05)
     run_of(scene, vm(4, UNIT))
     with psycopg.connect(migrated_db.writer_url, autocommit=True) as holder, holder.transaction():
-        holder.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (lock,))
+        holder.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (key,))
         assert placed(scene) == 0
     assert placed(scene) == 1
 

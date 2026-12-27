@@ -173,6 +173,7 @@ Amended 2026-12-26 by [ADR-796](796-calm-pages.md#amendment-2026-12-26-explanati
   hosted-orchestrator briefs: coordinate, start one executing subagent per piece of work (`profile` `development`),
   have its result reviewed by review subagents, give `review.verdict`, comment, and merge only under the repository's
   merge rule and the person's order.
+  Since #3125 the brief is the block "You coordinate this task and write no code" of `RULES.md` and the topic `orchestrator-session` ([ADR-2944](2944-session-rules-are-a-core-with-a-reference-on-demand.md)).
 
 ### 3. Who reviews and merges
 

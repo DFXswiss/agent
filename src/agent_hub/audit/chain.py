@@ -412,17 +412,18 @@ class AuditHeld(Exception):
 
 class AuditNeeded(Exception):
     """A transaction of `without_audit_lock` came to work that belongs under the global audit lock (an audit row to
-    append, an end of a session): the caller rolls it back and does the step again with the lock as its first one
-    (`brief_audit_lock`), so no row is lost and none is appended twice."""
+    append, an end of a session): its transaction is rolled back whole, so no row is lost and none is appended without
+    the lock. The caller either never comes to such work or does the step again with the lock as its first one
+    (`brief_audit_lock`)."""
 
 
 @contextmanager
 def without_audit_lock(connection: psycopg.Connection[Any]) -> Iterator[None]:
-    """A block of one transaction on `connection` that takes the global audit lock nowhere (ADR-2964: the placement of a
-    waiting session, `agent_hub.scheduler.reschedule`). `wait_audit_lock` and `try_audit_lock` of the functions the
-    placement shares with writers that hold the lock answer at once and take nothing; what they guarded is guarded by
-    the locks the caller names (`agent_hub.scheduler.occupancy`, "Lock order"). An append raises `AuditNeeded` instead
-    of waiting for the lock."""
+    """A block of one transaction on `connection` that takes the global audit lock nowhere (the judgement of a work
+    start, `agent_hub.capacity.starts`, and the placement of a waiting session, `agent_hub.scheduler.reschedule`).
+    `wait_audit_lock` and `try_audit_lock` of the functions it shares with writers that hold the lock answer at once and
+    take nothing; what the lock guarded there is guarded by the locks the caller names (`agent_hub.scheduler.occupancy`,
+    "Lock order"). An append raises `AuditNeeded` instead of waiting for the lock."""
     token = _WITHOUT.set(connection)
     try:
         yield

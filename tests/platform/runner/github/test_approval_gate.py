@@ -29,6 +29,7 @@ from agent_runner.github.client import GitHubError
 from agent_runner.github.quota import ResponseCache
 
 from ..credentials.kit import kit_env, pid
+from .run10_kit import NoGit
 
 REPO = "DFXswiss/app"
 HEAD = "a" * 40
@@ -51,7 +52,7 @@ class Answer:
         self.headers: dict[str, str] = {}
 
 
-class FakeClient:
+class FakeClient(NoGit):
     """GitHub as the gate sees it: `routes` maps `(method, path)` (and `("ITEMS", path)` for lists) to an answer or
     an exception; every call is recorded in `calls`."""
 

@@ -854,9 +854,9 @@ def _place(
     changes: Changes,
 ) -> None:
     """Step 4 of the module docstring, last in the pass: a placing build to a device with room. The pass took the
-    placement's lock, after the audit lock, right before its claims (`_audit_lock`), so it is held only for the pass's
-    end (module docstring, **Locks**); each placed build is claimed and appended at once (`Changes.place`). A build
-    counts on its device while it builds; one that uploads has no VM any more
+    placement's lock, after the audit lock, right before its claims (`_audit_lock`), so it is held only for the
+    pass's end (module docstring, **Locks**); each placed build is claimed and appended at once (`Changes.place`). A
+    build counts on its device while it builds; one that uploads has no VM any more
     (`agent_runner.ci.area.Area.build_head`)."""
     placing = [build for build in builds.values() if build.state == loop.PLACING and build.id not in changes.busy]
     if not placing:

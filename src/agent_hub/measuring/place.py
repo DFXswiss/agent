@@ -6,8 +6,8 @@ One pass, outside of any request:
    another device, one whose device went offline or that stayed silent is lost.
 2. `store.give_up` ends the jobs no device had room for, and `store.settle` moves the runs on whose jobs have ended.
 3. `_place` puts the waiting jobs on devices, each in a transaction of its own under the placement lock, which it only
-   tries (`occupancy.tried`, after the audit lock), so no statement waits for another transaction. A held lock leaves
-   the rest to the next pass.
+   tries, the global audit lock before it (`occupancy.tried`), so no statement waits for another transaction. A held
+   lock leaves the rest to the next pass.
 
 A device is chosen as for every VM without a session (`agent_hub.centralbuilds.store.ranked_device`) among the
 platform's runner devices that serve the workgroup of the organization's task (`agent_hub.measuring.settings`), never
@@ -120,7 +120,8 @@ def _held_out(job: store.Job, now: datetime) -> frozenset[str]:
 
 
 def _place(connection: store.Connection, job: store.Job, now: datetime, online_seconds: int) -> store.Placement | None:
-    """Place one waiting job; None while no device takes it. `AuditHeld` while the placement lock is held."""
+    """Place one waiting job; None while no device takes it. `AuditHeld` while the audit lock or the placement
+    lock is held."""
     setting = settings.read(connection, job.org_id)
     owner = None if setting is None else owners(connection, [str(setting.task_id)]).get(str(setting.task_id))
     if setting is None or owner is None:

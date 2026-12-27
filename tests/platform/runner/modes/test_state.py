@@ -4,6 +4,7 @@ the brief of a session start."""
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 from types import SimpleNamespace
 from typing import Any
 
@@ -136,7 +137,13 @@ def test_the_brief_names_the_modes_of_the_task(store_dsn: str) -> None:
             async with pool.connection() as conn:
                 await state.store(conn, section())
             await session_request.amend(context, found, request)
+            # the VM of the session has no golden record: the former line
             assert request["harness"]["context_markdown"] == "- Task: x\n" + session_request.harness_line(["test"])
+            request = {"harness": {"context_markdown": "- Task: x\n"}}
+            await session_request.amend(context, replace(found, vm_id=None), request)  # a new VM has every change
+            line = session_request.harness_line(["test"], short=True)
+            assert line == "- Working modes of this task: test."
+            assert request["harness"]["context_markdown"] == f"- Task: x\n{line}"
         assert session_request.harness_line(["a", "b"]).startswith(
             'Working modes of this task: a, b. Follow the sections "Working mode: a", "Working mode: b"'
         )
