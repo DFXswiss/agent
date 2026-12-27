@@ -550,18 +550,19 @@ describe('chat timeline and items', () => {
   });
 
   it.each([
-    ['claude', 'subscription'],
-    ['claude', 'api_key'],
-    ['openai', 'subscription'],
-    ['openai', 'api_key'],
-  ])('shows the same card for a task pinned to %s with %s that misses its access', async (family, kind) => {
+    ['claude', 'subscription', 'a subscription'],
+    ['claude', 'api_key', 'an API key'],
+    ['openai', 'subscription', 'a subscription'],
+    ['openai', 'api_key', 'an API key'],
+  ])('shows the card for a task pinned to %s with %s that misses its access: %s', async (family, kind, asked) => {
     const program = family === 'claude' ? 'claude-code' : 'codex-app-server';
     const combination = { agent_program: program, provider_family: family, access_kind: kind, model_id: null };
     const failed = { state: 'failed', state_reason: 'combination_unavailable', combination_detail: 'credential' };
     const { t } = await taskPage({ session: failed, task: { state: 'failed', combination } });
     const card = screen.getByTestId('chat.model-access');
-    expect(card).toHaveTextContent('Connect a subscription – the task continues by itself');
+    expect(card).toHaveTextContent(`Connect ${asked} – the task continues by itself`);
     expect(within(card).getByTestId('chat.model-access.connect')).toHaveAttribute('href', '/subscriptions/access');
+    expect(within(card).getByTestId('chat.model-access.connect').textContent).toBe(`Connect ${asked}`);
     act(() => t.store.update('me', (me) => ({ ...me, userId: 'reader' })));
     expect(screen.getByTestId('chat.model-access')).toHaveTextContent('the owner has been asked');
     // a combination that misses something else is no matter of a login

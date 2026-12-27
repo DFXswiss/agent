@@ -31,16 +31,17 @@ by itself; nobody repeats the instruction.
   `failed`. The job reads at most `CATCH_UP_BATCH` open marks and continues each owner as the worker does. Only a
   credential write that left tasks writes a mark: a key rotation, a device's renewal of a stored login, an org-owned
   subscription moving to a user or the re-seal of an org's key moves the credential's `updated_at` but writes none, so
-  none of them starts an attempt.
+  none of them continues a task that already waits.
 - The worker and the job mark a row done once no task remains after its cursor, no task it remembers as raised waits
   for a retry and no write came during their pass (`writes`); the row is never deleted (KONZEPT E-66).
 - All take the advisory lock of the owner (`lock_owner`) before any task lock, so a credential written in the same
   moment as the failure is seen by one of them.
 - `planned(connection, task, session_id, reason, now)` runs in the transaction that stores the failure: a credential
   that serves the session, stored after the failed session was created (it arrived while the start ran) gets its
-  attempt at once; otherwise the next credential write creates it. So every stored credential leads to at most one
-  attempt per task: an attempt that fails again for the same reason (the device could not open the
-  credential yet) waits for the next write.
+  attempt at once; otherwise the next credential write creates it. Every change of the record's `updated_at` counts
+  here, a renewal or a rotation as well: the failed start may not have read it. So every stored credential leads to at
+  most one attempt per task: an attempt that fails again for the same reason (the device could not open the credential
+  yet) waits for the next write.
 """
 
 from __future__ import annotations
@@ -137,33 +138,51 @@ grew with the owner's failed tasks even with every placement after the answer; t
 answer (`continue_later`). Five until #3004: each costs about 37 statements in the request, and a write with five took
 up to 102.6 ms at the hub (V48)."""
 
+_CLOSED = "'{}'::jsonb"
+"""The kinds of a mark that is done, so a mark an earlier hub opens again names no outdated kind."""
+_FIRST_AT = ", ".join(f"'{kind}', hub.model_retry_due.written_at" for kind in model_kinds.FIRST_KINDS)
+_NAMED = (
+    "EXISTS (SELECT 1 FROM pg_catalog.jsonb_each_text(hub.model_retry_due.kinds) k(kind, at)"
+    " WHERE k.at::timestamptz = hub.model_retry_due.written_at)"
+)
 MARK_SQL = (
     "INSERT INTO hub.model_retry_due (owner_id, written_at, kinds)"
     " VALUES (%s, %s, pg_catalog.jsonb_build_object(%s::text, %s::timestamptz)) ON CONFLICT (owner_id) DO UPDATE"
     " SET written_at = GREATEST(hub.model_retry_due.written_at, EXCLUDED.written_at), done_at = NULL,"
-    " kinds = CASE WHEN hub.model_retry_due.done_at IS NULL THEN hub.model_retry_due.kinds ELSE '{}'::jsonb END"
-    " || EXCLUDED.kinds,"
+    " kinds = CASE WHEN hub.model_retry_due.done_at IS NOT NULL THEN '{}'::jsonb"
+    f" WHEN {_NAMED} THEN hub.model_retry_due.kinds"
+    f" ELSE hub.model_retry_due.kinds || pg_catalog.jsonb_build_object({_FIRST_AT}) END"
+    " || (SELECT pg_catalog.jsonb_object_agg(k.kind, GREATEST(hub.model_retry_due.written_at, EXCLUDED.written_at))"
+    " FROM pg_catalog.jsonb_object_keys(EXCLUDED.kinds) k(kind)),"
     " writes = hub.model_retry_due.writes + 1, after_at = DEFAULT, after_id = DEFAULT, raised_ids = DEFAULT,"
     " failures = DEFAULT, due_at = DEFAULT"
 )
 """The mark of a credential write that left tasks (`after_credential`; owner, time, kind, time): the newest write's
 time, open, one more write, its cursor at the start, no task that raised, no retry and no back-off. `kinds` names each
 kind written since the mark opened with its time, so the write of one agent program's credential neither continues a
-task of the other nor ends what the other's write left."""
-DONE_SQL = "UPDATE hub.model_retry_due SET done_at = %s WHERE owner_id = %s AND done_at IS NULL"
-"""A credential write that left nothing continued every task an open mark of its owner named."""
+task of the other nor ends what the other's write left.
+
+The newest write's kind always carries the mark's own `written_at`. A hub from before the column moves `written_at` and
+leaves `kinds` as they are, so a `written_at` that is the time of no kind (`_NAMED`) is such a hub's write, which
+stored a credential of the first program: its kinds join an open mark at that time before this write's (`_written`
+reads such a mark alike)."""
+DONE_SQL = f"UPDATE hub.model_retry_due SET done_at = %s, kinds = {_CLOSED} WHERE owner_id = %s AND done_at IS NULL"
+"""A credential write that left nothing continued every task an open mark of its owner named; its kinds go
+(`_CLOSED`)."""
 OPEN_SQL = (
     "SELECT written_at, writes, raised_ids, failures, due_at, kinds FROM hub.model_retry_due"
     " WHERE owner_id = %s AND done_at IS NULL"
 )
 _UNION = "ARRAY(SELECT DISTINCT x FROM pg_catalog.unnest(raised_ids || %(raised)s::uuid[]) x ORDER BY x)"
+_DRAINED = f"%(drained)s AND pg_catalog.cardinality({_UNION}) = 0"
 _FORWARD = "(after_at, after_id) < (%(at)s::timestamptz, %(id)s::uuid)"
 WALKED_SQL = (
     "UPDATE hub.model_retry_due SET"
     f" after_at = CASE WHEN {_FORWARD} THEN %(at)s::timestamptz ELSE after_at END,"
     f" after_id = CASE WHEN {_FORWARD} THEN %(id)s::uuid ELSE after_id END,"
     f" raised_ids = {_UNION},"
-    f" done_at = CASE WHEN %(drained)s AND pg_catalog.cardinality({_UNION}) = 0 THEN %(now)s::timestamptz END,"
+    f" done_at = CASE WHEN {_DRAINED} THEN %(now)s::timestamptz END,"
+    f" kinds = CASE WHEN {_DRAINED} THEN {_CLOSED} ELSE kinds END,"
     f" due_at = CASE WHEN pg_catalog.cardinality({_UNION}) > 0"
     f" AND (%(drained)s OR pg_catalog.cardinality({_UNION}) >= %(full)s) THEN %(due)s::timestamptz END"
     " WHERE owner_id = %(owner)s AND done_at IS NULL AND writes = %(writes)s RETURNING done_at, due_at"
@@ -171,9 +190,10 @@ WALKED_SQL = (
 """A walking pass handled its batch (`continue_later`), under the owner's lock and only while no write came during it
 (`writes`; a write reset the mark itself): the cursor moves past the last task read, and only forward, so a pass of
 the job and one of the worker that overlap never move it back (hint 2 of Review 1 at 8c3b007); the tasks whose attempt
-raised join `raised_ids`. When no task remains after the cursor (`drained`) the mark is done if none raised, or waits
-for its back-off (`due_at`) with its cursor where it is; it waits as well when `raised_ids` reached `RAISED_MAX`, so a
-failure of every attempt stops the walk. It names the mark's `done_at` and `due_at` after the pass, or no row."""
+raised join `raised_ids`. When no task remains after the cursor (`drained`) the mark is done if none raised (and its
+kinds go, `_CLOSED`), or waits for its back-off (`due_at`) with its cursor where it is; it waits as well when
+`raised_ids` reached `RAISED_MAX`, so a failure of every attempt stops the walk. It names the mark's `done_at` and
+`due_at` after the pass, or no row."""
 RAISED_SQL = (
     "SELECT t.id, s.id, s.created_at, "
     + model_kinds.FACTS
@@ -213,11 +233,13 @@ MAX_RETRIES = 3
 
 
 def _written(mark: tuple[Any, ...]) -> dict[str, datetime]:
-    """The credential kinds a row of `OPEN_SQL` stands for, each with the time of its newest write. A mark without
-    kinds was written by a hub from before the column, which marked the first program's kinds only."""
-    if not mark[5]:
-        return dict.fromkeys(model_kinds.FIRST_KINDS, mark[0])
-    return {kind: datetime.fromisoformat(at) for kind, at in mark[5].items()}
+    """The credential kinds a row of `OPEN_SQL` stands for, each with the time of its newest write. A mark whose
+    `written_at` is the time of none of them was last written by a hub from before the column, which marked the first
+    program's kinds only (`MARK_SQL`)."""
+    written = {kind: datetime.fromisoformat(at) for kind, at in mark[5].items()}
+    if mark[0] not in written.values():
+        written.update(dict.fromkeys(model_kinds.FIRST_KINDS, mark[0]))
+    return written
 
 
 def _due(facts: dict[str, Any], created: datetime, written: dict[str, datetime]) -> bool:

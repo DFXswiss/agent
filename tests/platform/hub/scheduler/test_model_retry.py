@@ -15,7 +15,7 @@ import pytest
 
 from agent_hub.crypto.encoding import format_time
 from agent_hub.scheduler import signals as scheduler_signals
-from agent_hub.sessions import model_retry, recovery
+from agent_hub.sessions import model_kinds, model_retry, recovery
 from agent_hub.sessions.effects import Effects
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.scheduler.access_cases import (
@@ -50,6 +50,28 @@ def _store(desk: Desk, owner: str, kind: str) -> int:
     effects.flush()
     scheduler_signals.wait()
     return created
+
+
+def _forget(desk: Desk, owner: str, kind: str) -> None:
+    """The owner removed the stored credential, so a session that fails next has none (no attempt of HOT-51 either)."""
+    desk.execute("DELETE FROM hub.credential WHERE owner_id = %s AND kind = %s", owner, kind)
+
+
+def _earlier_write(desk: Desk, owner: str) -> None:
+    """The mark of a hub from before `kinds`, for a credential of the first program: it leaves the column as it is."""
+    desk.execute(
+        "INSERT INTO hub.model_retry_due (owner_id, written_at) VALUES (%s, %s) ON CONFLICT (owner_id) DO UPDATE"
+        " SET written_at = GREATEST(hub.model_retry_due.written_at, EXCLUDED.written_at), done_at = NULL,"
+        " writes = hub.model_retry_due.writes + 1, after_at = DEFAULT, after_id = DEFAULT, raised_ids = DEFAULT,"
+        " failures = DEFAULT, due_at = DEFAULT",
+        owner,
+        desk.hub.clock.advance(1),
+    )
+
+
+def _kinds(desk: Desk) -> list[str]:
+    [(kinds,)] = desk.rows("SELECT ARRAY(SELECT jsonb_object_keys(kinds) ORDER BY 1) FROM hub.model_retry_due")
+    return list(kinds)
 
 
 def _attempts(desk: Desk, first: str) -> list[tuple[str, tuple[Any, ...]]]:
@@ -160,9 +182,10 @@ def test_the_writes_of_both_programs_share_one_mark(desk: Desk, monkeypatch: pyt
     assert desk.rows("SELECT done_at, ARRAY(SELECT jsonb_object_keys(kinds)) FROM hub.model_retry_due") == [
         (None, [SECOND.kind])
     ]
+    _forget(desk, writer, FIRST.kind)
     first, _session = _failed(desk, FIRST)
     monkeypatch.setattr(model_retry, "IN_REQUEST", 0)
-    # the owner's API key was stored before this task: written again it joins the open mark
+    # stored again, the first program's credential joins the open mark
     assert _store(desk, writer, FIRST.kind) == 0
     assert desk.rows("SELECT ARRAY(SELECT jsonb_object_keys(kinds) ORDER BY 1) FROM hub.model_retry_due") == [
         ([FIRST.kind, SECOND.kind],)
@@ -170,6 +193,8 @@ def test_the_writes_of_both_programs_share_one_mark(desk: Desk, monkeypatch: pyt
     assert model_retry.continue_later(context, UUID(writer)) == 2
     assert [len(mains(desk, task)) for task in (first, second)] == [2, 2]
     # done: the next write starts a mark of its own kind only
+    assert _kinds(desk) == []
+    _forget(desk, writer, SECOND.kind)
     third, _session = _failed(desk, SECOND)
     assert _store(desk, writer, FIRST.kind) == 0
     assert desk.rows("SELECT ARRAY(SELECT jsonb_object_keys(kinds)) FROM hub.model_retry_due") == [([FIRST.kind],)]
@@ -181,11 +206,56 @@ def test_a_mark_without_kinds_is_one_of_the_first_program(desk: Desk) -> None:
     """A mark a hub from before the column wrote: the first program's kinds at its time."""
     tasks = [_failed(desk, case)[0] for case in (FIRST, SECOND)]
     writer = desk.scene.writer.id
-    desk.execute(
-        "INSERT INTO hub.model_retry_due (owner_id, written_at) VALUES (%s, %s)", writer, desk.hub.clock.advance(1)
-    )
+    _earlier_write(desk, writer)
     assert model_retry.continue_later(desk.hub.app.state.hub, UUID(writer)) == 1
     assert [len(mains(desk, task)) for task in tasks] == [2, 1]
+
+
+def test_a_write_keeps_what_an_earlier_hub_marked(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The login of the second program joins an open mark without kinds: the first program's task stays marked."""
+    monkeypatch.setattr(scheduler_signals, "model_retry", lambda _owner: None)  # the worker never runs
+    monkeypatch.setattr(model_retry, "IN_REQUEST", 0)
+    writer = desk.scene.writer.id
+    tasks = [_failed(desk, case)[0] for case in (FIRST, SECOND)]
+    _earlier_write(desk, writer)
+    assert _store(desk, writer, SECOND.kind) == 0
+    assert _kinds(desk) == sorted([*model_kinds.FIRST_KINDS, SECOND.kind])
+    assert model_retry.continue_later(desk.hub.app.state.hub, UUID(writer)) == 2
+    assert [len(mains(desk, task)) for task in tasks] == [2, 2]
+
+
+@pytest.mark.parametrize("done", [False, True], ids=["open", "done"])
+def test_an_earlier_hub_writes_a_mark_with_kinds(desk: Desk, monkeypatch: pytest.MonkeyPatch, done: bool) -> None:
+    """A hub from before `kinds` writes a mark this one wrote for the second program, open or done: it stands for the
+    first program's kinds at its time, and the second's keeps its own, so no later task of the second continues."""
+    monkeypatch.setattr(scheduler_signals, "model_retry", lambda _owner: None)  # the worker never runs
+    monkeypatch.setattr(model_retry, "IN_REQUEST", 0)
+    writer, context = desk.scene.writer.id, desk.hub.app.state.hub
+    second, _session = _failed(desk, SECOND)
+    assert _store(desk, writer, SECOND.kind) == 0
+    if done:
+        assert model_retry.continue_later(context, UUID(writer)) == 1
+    assert _kinds(desk) == ([] if done else [SECOND.kind])
+    _forget(desk, writer, SECOND.kind)
+    later, first = (_failed(desk, case)[0] for case in (SECOND, FIRST))
+    _earlier_write(desk, writer)
+    assert model_retry.continue_later(context, UUID(writer)) == (1 if done else 2)
+    assert [len(mains(desk, task)) for task in (second, later, first)] == [2, 1, 2]
+
+
+@both_programs
+def test_a_write_that_leaves_nothing_closes_the_mark(desk: Desk, monkeypatch: pytest.MonkeyPatch, case: Case) -> None:
+    """The mark is done and names no kind any more."""
+    monkeypatch.setattr(scheduler_signals, "model_retry", lambda _owner: None)  # the worker never runs
+    writer = desk.scene.writer.id
+    task, _session = _failed(desk, case)
+    monkeypatch.setattr(model_retry, "IN_REQUEST", 0)
+    assert _store(desk, writer, case.kind) == 0
+    assert _kinds(desk) == [case.kind]
+    monkeypatch.setattr(model_retry, "IN_REQUEST", 2)
+    assert _store(desk, writer, case.kind) == 1
+    assert desk.rows("SELECT done_at IS NULL FROM hub.model_retry_due") == [(False,)]
+    assert (_kinds(desk), len(mains(desk, task))) == ([], 2)
 
 
 @pytest.mark.parametrize("written", ["its own", "the other program's"])

@@ -13,7 +13,7 @@ the worker creates the others right after the answer, and the job `scheduler.res
 of a marked owner it did not (a task whose newest main session failed for want of model access before the marked
 write), by the same rules: at most one attempt per task and stored credential, as before.
 Only such a write marks: a key rotation, an org-owned subscription moving to a user or the re-seal of an org's key
-starts no attempt.
+continues no task that already waits.
 Amended (2026-12-27, #3392), section 4 (g): the attempt after a stored credential, the card and the platform's own attempt hold for both agent programs alike.
 A session that finds no access fails `model_access_unavailable`, or `combination_unavailable` with the detail `credential` when its task is pinned to a combination ([ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md)).
 A stored credential continues exactly the tasks it serves: a pinned task the kind of its pin, any other task a kind its owner's preference walks (`agent_hub.sessions.model_kinds`).

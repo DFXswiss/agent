@@ -49,7 +49,8 @@ and clears that notice, so the owner leaves `credentials_changed` like after any
 A stored model credential of either agent program (`agent_hub.sessions.model_kinds.MODEL_KINDS`), by the owner or by a
 device answering the owner's request, lets the owner's tasks that failed because they had no access of that kind
 continue (`agent_hub.sessions.model_retry`, ADR-079; the attempts are created waiting in the same transaction, and the
-scheduler's worker places them right after the answer, ADR-2431); a renewal starts none. A stored or removed record
+scheduler's worker places them right after the answer, ADR-2431); a renewal continues no task that already waits, and
+counts, like every newer record, for a start it landed in (`model_retry.planned`). A stored or removed record
 of a model access keeps, in its transaction, the open decision of the owner's live sessions, which the hub makes right
 after the answer (`agent_hub.models.pending`, ADR-818 section 6, ADR-1191 section 4).
 

@@ -845,7 +845,9 @@ def test_an_attempt_created_after_the_marked_write_is_passed_over(desk: Desk, mo
     late = found[1][0]
     fail_again(desk, _program[0], late, mains(desk, late)[1][0])
     desk.execute(
-        "UPDATE hub.model_retry_due SET done_at = NULL, after_at = DEFAULT, after_id = DEFAULT WHERE owner_id = %s",
+        "UPDATE hub.model_retry_due SET done_at = NULL, after_at = DEFAULT, after_id = DEFAULT,"
+        " kinds = pg_catalog.jsonb_build_object(%s::text, written_at) WHERE owner_id = %s",
+        _program[0].kind,
         owner,
     )
     passed: list[str] = []

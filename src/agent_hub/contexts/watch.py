@@ -1253,7 +1253,8 @@ that keeping the notice takes). Last, what decides which credential serves a ses
 `start_facts`), only for a failure whose reason HOT-51 may answer (`CASE`), so a report reads one statement for all its
 candidates instead of one more per such task (hint 3 of Review 1 at 8c3b007). `_startable` runs the statement in a
 savepoint it rolls back, so the probe keeps no lock: the report takes its prompt and audit locks before any row
-(`_lock`).""" 
+(`_lock`)."""
+
 
 def start_facts() -> str:
     """`_START_FACTS` with HOT-51's count of attempts of each candidate's task (`recovery.ATTEMPT_NUMBER_SQL` over

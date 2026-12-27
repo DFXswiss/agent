@@ -34,6 +34,7 @@ def test_the_missing_part_only_while_the_hub_names_it() -> None:
     assert shown["combination_detail"] == "relay"
 
 
+@pytest.mark.parametrize("reason", ["combination_unavailable", "model_access_unavailable"])
 @pytest.mark.parametrize(
     ("family", "kind", "command"),
     [
@@ -44,26 +45,30 @@ def test_the_missing_part_only_while_the_hub_names_it() -> None:
         ("google", "api_key", None),
     ],
 )
-def test_the_next_step_connects_the_pinned_access(family: str, kind: str, command: str | None) -> None:
+def test_the_next_step_connects_the_pinned_access(family: str, kind: str, command: str | None, reason: str) -> None:
     """A task of either agent program that misses its access names the command that connects it, and that it continues
-    by itself; what no login gives keeps the general step."""
+    by itself, whichever reason its session failed with; what no login gives keeps the general step."""
     row: dict[str, Any] = {
         **TASK["task"],
         "state": "failed",
-        "state_reason": "combination_unavailable",
+        "state_reason": reason,
         "combination": {**PINNED, "provider_family": family, "access_kind": kind},
     }
-    step = task_next(row, {"combination_detail": "credential"})
+    detail = "credential" if reason == "combination_unavailable" else None
+    step = task_next(row, {"combination_detail": detail})
     assert step is not None
     if command is None:
         assert step == REASONS["task_failed"]
     else:
         assert command in step
         assert step.endswith("continues by itself.")
-    assert task_next(row, {"combination_detail": "relay"}) == REASONS["task_failed"]
-    assert task_next(row) == REASONS["task_failed"]
+    if detail is None:
+        assert task_next(row) == step  # this reason needs no detail of the session
+    else:
+        assert task_next(row, {"combination_detail": "relay"}) == REASONS["task_failed"]
+        assert task_next(row) == REASONS["task_failed"]
     # the task's window says the same step
     answer = copy.deepcopy(TASK)
     answer["task"] = {**row, "main_session_id": answer["sessions"][0]["session"]["session_id"]}
-    answer["sessions"][0]["session"].update(state_reason="combination_unavailable", combination_detail="credential")
+    answer["sessions"][0]["session"].update(state_reason=reason, combination_detail=detail)
     assert step in window.situation(answer)

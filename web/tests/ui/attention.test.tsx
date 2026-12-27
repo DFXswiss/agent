@@ -1053,6 +1053,7 @@ describe('situation view', () => {
     fireEvent.click(count('stuck'));
     await waitFor(() => expect(screen.getAllByTestId('attention.item')).toHaveLength(2));
     expect(within(opened('m')).getByTestId('attention.model')).toHaveAttribute('href', '/subscriptions/access');
+    expect(within(opened('m')).getByTestId('attention.model')).toHaveTextContent(/^Connect a subscription$/);
     fireEvent.click(within(opened(F)).getByTestId('attention.retry'));
     await waitFor(() => expect(within(entry(F)).getByTestId('attention.sent')).toBeInTheDocument());
     expect(await sent(t, F)).toEqual(['Build it']);

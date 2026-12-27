@@ -120,8 +120,9 @@ FAILED: dict[str, str] = {
     ),
 }
 REASONS |= FAILED
-# The same step for a task pinned to a combination (ADR-1027) whose session failed because its owner holds no record of
-# the pinned kind (`combination_unavailable` with the detail `credential`), by provider family and access kind.
+# The same step for a task pinned to a combination (ADR-1027) whose session found no access of the pinned kind
+# (`combination_unavailable` with the detail `credential`, or `model_access_unavailable`), by provider family and access
+# kind.
 CONNECT: dict[tuple[str, str], str] = {
     ("claude", "subscription"): (
         "Connect the pinned model access: `agent-platform claude connect` (the Claude Code login of this computer)."
@@ -206,17 +207,15 @@ CLAUDE_REASONS = frozenset({"claude_missing", "claude_expired", "claude_unreadab
 
 def task_next(row: dict[str, Any], session: dict[str, Any] | None = None) -> str | None:
     """The next step for a task row: why a `scheduling` task waits, or what fixes a `failed` one (KOR-67); `session` is
-    its main session, whose `combination_detail` names what a pinned task is missing."""
+    its main session, whose `combination_detail` names what a pinned task is missing. A pinned task without an access
+    gets the step of its pin (`CONNECT`), whichever of the two reasons names it."""
     reason = row.get("state_reason")
     if row.get("state") == "scheduling":
         return WAITING.get(str(reason), REASONS["task_waiting"])
     if row.get("state") == "failed":
         pinned = row.get("combination")
-        if (
-            reason == "combination_unavailable"
-            and isinstance(pinned, dict)
-            and (session or {}).get("combination_detail") == "credential"
-        ):
+        no_record = reason == "combination_unavailable" and (session or {}).get("combination_detail") == "credential"
+        if isinstance(pinned, dict) and (no_record or reason == "model_access_unavailable"):
             key = (str(pinned.get("provider_family")), str(pinned.get("access_kind")))
             return CONNECT.get(key, REASONS["task_failed"])
         return FAILED.get(str(reason), REASONS["task_failed"])
