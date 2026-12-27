@@ -1870,8 +1870,8 @@ with the first point it failed on - `offline`, `keys`, `subscriptions` (point 2a
 rescheduled one only when the first choice opened none, so the choice was made again), `unpaid`, `none` (it never
 reported a score), `stale(<seconds>)`, `full(<what is short>)`, `refused`, `running_vm_elsewhere`, `strained(<strains joined by +>)`, `failing(<start
 failures>)`, `delayed(<prompts waiting>)` - or `-`.
-In the same transaction the hub decides the model access of the session it places, and of every child session it
-creates (ADR-818 §1, §8; `agent_hub.models.access`): the access order in `hub.session_access`, the decision with every
+In the same transaction the hub decides the model access of the session it places (ADR-818 §1, §8; `agent_hub.models.access`); only for a child its registration places on another device than its parent's it decides right after the answer (§8.3).
+The decision writes the access order in `hub.session_access`, the decision with every
 candidate in `hub.access_decision` and, on the same logger, the log line `access.chosen session= device= trigger=
 seq= kind= source= key= wait= reason= applied= candidates=<key>=<rank>|unmeasured|<reason>,…`.
 Until a runner obeys
