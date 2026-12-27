@@ -43,6 +43,7 @@ class Vms(Protocol):
         bond: Bond | None = None,
         avoid: Sequence[str] = (),
         task_id: str | None = None,
+        program: str | None = None,
         cpus: int | None = None,
         size_named: bool = True,
     ) -> VmRow: ...
