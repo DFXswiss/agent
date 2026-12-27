@@ -62,6 +62,7 @@ from agent_hub.credentials.eligibility import eligible_users, org_key_owners
 from agent_hub.credentials.records import (
     IDENTITY_COLUMNS,
     SUBSCRIPTION,
+    SUBSCRIPTION_KINDS,
     Identity,
     identity_of,
     load_identity,
@@ -78,10 +79,14 @@ from agent_hub.subscriptions.shared import released_in
 from agent_hub.usage.routes import quota_rows
 
 Connection = psycopg.Connection[Any]
+IS_SUBSCRIPTION = "c.kind IN (" + ", ".join(f"'{kind}'" for kind in sorted(SUBSCRIPTION_KINDS)) + ")"
+"""SQL over the record `c`: it is a subscription. A row that keeps the ID of a subscription without a foreign key (a
+decision, a transfer's item, a tier) joins the record with it: the ID of a deleted one may be another record's now."""
 
 
 def provider_of(kind: str) -> str:
-    """The provider family of a subscription record by its kind, as every list names it (`provider`)."""
+    """The provider family of a subscription record by its kind (`SUBSCRIPTION_KINDS`), as every list names it
+    (`provider`)."""
     return PROVIDER if kind == SUBSCRIPTION else KIND_FAMILIES[kind]
 
 
@@ -192,14 +197,16 @@ def readings_of(connection: Connection, records: Sequence[UUID]) -> dict[UUID, d
     return _further_readings(connection, "credential_id = ANY(%s::uuid[])", list(records))
 
 
-def readings_for(connection: Connection, records: Sequence[tuple[UUID, UUID, bool]]) -> dict[UUID, dict[str, Any]]:
+def readings_for(connection: Connection, records: Sequence[tuple[UUID, UUID, str, bool]]) -> dict[UUID, dict[str, Any]]:
     """The newest readings of any subscription records, by record (as `reading_of` gives each; a record without one is
-    missing), each given with its owner and whether it is the primary one. The further ones are read at once. An owner
-    has one primary record and it serves its owner's sessions alone, so a list holds the caller's and, rarely, one of
-    another owner that was a further one when the caller used it: each is read on its own."""
-    found = readings_of(connection, [record for record, _owner, primary in records if not primary])
-    for record, owner, primary in records:
-        reading = _primary_reading(connection, owner) if primary else None
+    missing), each given with its owner, its kind and whether it is the primary one. Where a reading is kept is
+    decided here alone: that of the first program's primary record with its owner (`_primary_reading`), that of every
+    other record of either program with the record, read at once. An owner has one primary record and it serves its
+    owner's sessions alone, so a list holds the caller's and, rarely, one of another owner: each is read on its own."""
+    with_owner = {record: owner for record, owner, kind, primary in records if primary and kind == SUBSCRIPTION}
+    found = readings_of(connection, [record for record, *_ in records if record not in with_owner])
+    for record, owner in with_owner.items():
+        reading = _primary_reading(connection, owner)
         if reading is not None:
             found[record] = reading
     return found

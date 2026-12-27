@@ -9,6 +9,7 @@ Amended on 2026-12-24: what a pull request runs says [`images/harness/topics/tes
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): with the last steps of P7 the session's guest makes the hold of §3 for `workvm_exec` and `test.run` and hands the runner the refusal code; the runner no longer reads the command, and for the CI controller's hold of §4 the central executor gives the `review` answer (§4a).
 Until then this decision holds as written.
 Amended on 2026-12-27 by [ADR-2930](2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md): a Review 1 record the hub carried over to a new head counts as the Review 1 of that head, so such a head needs no new one.
+Amended by [ADR-3478](3478-review-1-then-the-light-checks-then-the-heavy-runs.md): after Review 1 come the light checks, and a heavy run of a pull request waits until all of them are green.
 
 - [KONZEPT](../KONZEPT.md): [E-59](../KONZEPT.md#e-59)
 - Deviates from DESIGN.md: no

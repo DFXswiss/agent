@@ -525,6 +525,9 @@ describe('Meter', () => {
     mount(<Meter value={2} max={0} />);
     const meter = screen.getByRole('img', { name: '100 %' });
     expect(meter).toHaveAttribute('data-tone', 'full');
+    // nothing used of nothing: empty, not full
+    mount(<Meter value={0} max={0} />);
+    expect(screen.getByRole('img', { name: '0 %' })).toHaveAttribute('data-tone', 'ok');
   });
 });
 

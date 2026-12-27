@@ -24,6 +24,7 @@ from agent_hub.evaluation import decide
 from agent_hub.features import PULL_RECORDS, PULL_RECORDS_ALL_REPOSITORIES, Switches
 from agent_hub.records import outside
 from agent_hub.stream.publish import MemoryPublisher
+from tests.platform.hub import person_waits
 from tests.platform.hub.attention.support import Situation, attention_frames
 
 HEAD, OLD_HEAD, BASE, MERGED_HEAD = "1" * 40, "2" * 40, "a" * 40, "3" * 40
@@ -118,7 +119,7 @@ def _codes(*codes: str) -> dict[str, Any]:
         # the rest of the conditions
         ({**GREEN, **_codes("waits_for", "frozen"), "waits": True}, "pull_person"),
         ({**GREEN, "waits": True}, "pull_person"),
-        # the label is gone since the decision
+        # the wait ended since the decision
         ({**GREEN, **_codes("waits_for")}, "pull_undecided"),
         ({**GREEN, **_codes("facts")}, "pull_undecided"),
         (GREEN, "pull_undecided"),
@@ -152,7 +153,7 @@ def _outside(**fields: Any) -> dict[str, Any]:
         (_outside(review2=None), "pull_review_missing"),
         (_outside(facts={**CLEAR, "checks": "pending"}), "pull_checks_running"),
         (_outside(facts={**CLEAR, "checks": "none"}), "pull_checks_missing"),
-        (_outside(facts={**CLEAR, "waits_for": True}), "pull_person"),
+        (_outside(facts=CLEAR, waits=True), "pull_person"),
         (_outside(facts={**CLEAR, "mergeable": "unknown"}), "pull_undecided"),
         # who merges it
         (_outside(), "pull_undecided"),
@@ -538,9 +539,11 @@ def test_a_later_pull_request_never_takes_the_reason_of_an_earlier_one(kept: Pul
     assert kept.kind() == ("done", "pull_undecided")
     kept.decide(2, "person")
     assert kept.kind() == WAITS
-    kept.change(2, labels=["waits-for:someone"])
+    person_waits.wait(kept.desk, number=2)
+    kept.change(2)
     assert kept.kind() == ("done", "pull_person")
-    kept.change(2, labels=[])
+    person_waits.end(kept.desk, number=2)
+    kept.change(2)
     kept.decide(2, "person")
     assert kept.kind() == WAITS
     # a new head the hub did not decide on yet, a release pull request without reviews to wait for
@@ -696,7 +699,8 @@ def test_an_unknown_decision_is_none(kept: Pulls) -> None:
 
 
 def test_a_pull_request_that_waits_for_a_named_person_is_no_step_of_the_owner(kept: Pulls) -> None:
-    kept.pull(1, labels=["waits-for:someone"])
+    kept.pull(1)
+    person_waits.wait(kept.desk, number=1)
     kept.decide(1, "blocked", "waits_for")
     assert kept.kind() == ("done", "pull_person")
     served = kept.situation.scene.writer.browser.get(f"/v1/tasks/{kept.task}").json()["attention"]

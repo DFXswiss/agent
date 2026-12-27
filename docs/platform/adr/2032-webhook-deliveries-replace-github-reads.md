@@ -344,6 +344,9 @@ The six measured callers are 1405 of the 4277 counted requests, so this change a
 Amended on 2026-12-27 (#3107), on the owner's order: every build of the facts of a merge takes comments, reviews, draft events and checks from the mirror, no longer only the checks of a draft.
 [ADR-2939](2939-the-facts-of-a-merge-are-built-by-the-event.md), section "Requests of a build", names what proves the mirror complete for each fact; without the proof GitHub is asked.
 A gap of the ledger now names the repository of its delivery (`gh_delivery_gap.repository_id`), and `gh_hook_health.unlisted_until` keeps the end of the newest pause longer than GitHub's list, so a loss stays known after its gap closed.
+Amended on 2026-12-27 (intern#800): the webhook route refuses a delivery whose owner it cannot read as malformed (`400`, counted `owner_unread`) and no longer with `403`, so the ledger keeps it as `request` and never as a refusal of another owner.
+A push refused for its size is a loss only until the reader's next complete reconciliation.
+[ADR-2939](2939-the-facts-of-a-merge-are-built-by-the-event.md), section "Requests of a build", names exactly which gaps are left out and why.
 There is no comparison phase (section 3.7): tests prove that the same rows give the same facts, and the read of section 3.11 stays.
 
 Amended on 2026-12-26 (#3069), after a review of #3054: the hub sends five more cases to GitHub, in which its answer could be older than GitHub's.
