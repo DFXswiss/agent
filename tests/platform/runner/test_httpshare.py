@@ -149,9 +149,9 @@ class Body(httpx.AsyncByteStream, httpx.SyncByteStream):
 def answer(request: httpx.Request) -> httpx.Response:
     """The answer the path of `request` asks for."""
     path = request.url.path
-    return httpx.Response(
-        422 if path == "/refused" else 200, stream=Body(fails=path == "/broken", hangs=path == "/hangs")
-    )
+    status = {"/refused": 422, "/repos/o/closed": 403}.get(path, 200)
+    headers = {"x-github-sso": "required"} if status == 403 else {}  # the runner answers it with a next step of its own
+    return httpx.Response(status, headers=headers, stream=Body(fails=path == "/broken", hangs=path == "/hangs"))
 
 
 def stream_of(response: httpx.Response) -> httpx.AsyncByteStream:
