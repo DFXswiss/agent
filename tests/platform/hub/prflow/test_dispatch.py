@@ -622,7 +622,7 @@ def test_an_error_after_the_claim_still_counts_towards_the_limit(
     for n in range(2):
         _start(owner, repo, clock() - timedelta(seconds=2 - n))
     monkeypatch.setattr(dispatch, "LIMIT", 1)
-    monkeypatch.setattr(live, "_one", lambda *_args: "error")
+    monkeypatch.setattr(live, "_one", lambda *_args, **_kwargs: "error")
     assert dispatch.run_pass(hub_pool, clock(), Dispatching(), Assessing()) == {"error": 1}
 
 
@@ -644,6 +644,39 @@ def test_a_pass_that_stops_after_its_outcomes_goes_on_after_them_next_time(
     assert _runs(owner) == {first: "done", second: "done"}
     assert dispatch.run_pass(hub_pool, clock(), dispatcher, Assessing()) == {}  # the end: the oldest again next time
     assert _position() is None
+
+
+def test_a_start_in_the_last_minute_of_its_window_is_left_to_the_planner(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock
+) -> None:
+    """The planner counts a start without a record as lost after `store.LIVE_WINDOW` and plans the next one."""
+    repo = _seed(owner)
+    edge = clock() - live.LIVE_WINDOW + live.MARGIN
+    _start(owner, repo, edge)
+    sent = _start(owner, repo, edge + timedelta(seconds=1))
+    dispatcher = Dispatching()
+    assert dispatch.run_pass(hub_pool, clock(), dispatcher, Assessing(), clock=clock) == {"done": 1}
+    assert (_runs(owner), _claims(owner)) == ({sent: "done"}, {sent})
+
+
+def test_each_start_is_judged_and_recorded_at_its_own_time(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock
+) -> None:
+    """The first start's call takes ten minutes: the second one's window ends meanwhile, so it is not sent and keeps no
+    record; the third is claimed and recorded at its own times."""
+    start = clock()
+    repos = [_seed(owner, name=f"invented-org/slow-{n}") for n in range(3)]
+    ages = (55, 50, 10)
+    keys = [_start(owner, repo, start - timedelta(minutes=age)) for repo, age in zip(repos, ages, strict=True)]
+    dispatcher = Dispatching()
+    dispatcher.then = lambda: clock.advance(600)
+    assert dispatch.run_pass(hub_pool, start, dispatcher, Assessing(), clock=clock) == {"done": 2}
+    assert _runs(owner) == {keys[0]: "done", keys[2]: "done"}
+    assert _claims(owner) == {keys[0], keys[2]}
+    times = owner.execute(
+        "SELECT outcome, ran_at FROM hub.core_pull_intent_run WHERE key = %s ORDER BY ran_at", (keys[2],)
+    ).fetchall()
+    assert times == [("claimed", start + timedelta(minutes=10)), ("done", start + timedelta(minutes=20))]
 
 
 def test_a_start_is_revalidated_as_prflow_live_revalidates_it(

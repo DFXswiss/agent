@@ -29,6 +29,9 @@ under a key of its own while the head still wants it (`plan.standing_key`). Befo
 of #3218 of DFXswiss/agent on 2026-12-27, planned while the quota was used up, was so spent, and since that repository
 gets no recovery (`light.manual_retry`) the head stayed without light checks until a person started them. A start of
 which one request was sent, or that GitHub answered, is never repeated so: its recovery is `ci_recover`.
+The planner counts a start without a record as lost once `store.LIVE_WINDOW` passed since it was recorded. So this job
+claims nothing in the last minute of that window (`live.MARGIN`), as `prflow.live`, and judges each start by its own
+time (`run_pass`, `clock`): a slow pass never sends a start whose successor is planned already.
 
 Every other intent goes through `live._one`, the claim of `prflow.live`: the advisory lock of its key, the check that no
 other process ran it, the revalidation against the reader's newest row and the assessment of exactly its head with the
@@ -282,11 +285,19 @@ def trusted_of(pool: Any, row: Sequence[Any]) -> tuple[str, tuple[str, ...]]:
         return trusted_in(connection, cast(UUID, row[1]), int(row[2]))
 
 
-def _one(pool: Any, row: Sequence[Any], now: datetime, dispatcher: Any, assessor: Assessor) -> str:
+def _one(
+    pool: Any,
+    row: Sequence[Any],
+    now: datetime,
+    dispatcher: Any,
+    assessor: Assessor,
+    *,
+    clock: Callable[[], datetime] | None = None,
+) -> str:
     """One pending intent: `held:<code>` without a record while the hub cannot write it, else the claim, the write and
-    its outcome of `prflow.live` (`live._one`) with the light workflows of the repository's trusted file
-    (`trusted_of`); `ignored` for a marked row that is no start of the light checks in the mode `live`, which the
-    planner never records."""
+    its outcome of `prflow.live` (`live._one`, whose `clock` gives the time of the outcome) with the light workflows of
+    the repository's trusted file (`trusted_of`); `ignored` for a marked row that is no start of the light checks in the
+    mode `live`, which the planner never records."""
     if row[4] not in RECORDS_WRITES or row[9] != store.LIVE:
         return "ignored"
     try:
@@ -300,7 +311,7 @@ def _one(pool: Any, row: Sequence[Any], now: datetime, dispatcher: Any, assessor
     held = _held(name, trusted, dispatcher)
     if held is not None:
         return f"held:{held}"
-    return live._one(pool, row, now, dispatcher.bound(trusted), assessor)
+    return live._one(pool, row, now, dispatcher.bound(trusted), assessor, clock=clock)
 
 
 def _held(name: str, trusted: tuple[str, ...], dispatcher: Any) -> str | None:
@@ -322,19 +333,30 @@ def _deciding(row: Sequence[Any]) -> Assessor:
     return FactsAssessor(records=True) if live.restarts(str(row[4]), row[6]) else StartAssessor()
 
 
-def run_pass(pool: Any, now: datetime, dispatcher: Any, assessor: Assessor | None = None) -> dict[str, int]:
+def run_pass(
+    pool: Any,
+    now: datetime,
+    dispatcher: Any,
+    assessor: Assessor | None = None,
+    *,
+    clock: Callable[[], datetime] | None = None,
+) -> dict[str, int]:
     """One pass (module docstring); the count of each outcome (`held:<code>`, `locked`, `deferred`, `stale`, `done`,
-    `refused:<code>`, `failed`, `error`, `read_failed`)."""
+    `refused:<code>`, `failed`, `error`, `read_failed`). `clock` gives each start its own time; None: `now` for all."""
     counted: dict[str, int] = {}
-    start = now - store.LIVE_WINDOW
-    # after the position the last pass stopped at, else the oldest; `_PENDING` reads nothing older than the window
+    start = now - store.LIVE_WINDOW + live.MARGIN
+    # after the position the last pass stopped at, else the oldest; `_PENDING` reads nothing at or before `start`
     after: tuple[Any, Any] = RESUME[0] or (start, UUID(int=0))
     handled = 0
     for _ in range(PAGES):
         with transaction(pool) as connection:
             rows = connection.execute(_PENDING, (start, after[0], after[1], LIMIT)).fetchall()
         for row in rows:
-            name = _one(pool, row, now, dispatcher, _deciding(row) if assessor is None else assessor)
+            at = now if clock is None else clock()
+            if at - row[7] >= store.LIVE_WINDOW - live.MARGIN:
+                continue  # its window ended while the pass ran: the planner records the next one
+            deciding = _deciding(row) if assessor is None else assessor
+            name = _one(pool, row, at, dispatcher, deciding, clock=clock)
             counted[name] = counted.get(name, 0) + 1
             handled += name not in (live.DEFERRED, "locked", READ_FAILED) and not name.startswith("held:")
         if len(rows) < LIMIT:
@@ -355,7 +377,7 @@ def sweep(context: Any) -> dict[str, int]:
     switches = context.config.features
     if not (switches.enabled(HUB_PR_ORCHESTRATION) and switches.enabled(RECORDS_DECIDE)):
         return {}
-    return run_pass(context.pool, context.clock(), DISPATCHER[0])
+    return run_pass(context.pool, context.clock(), DISPATCHER[0], clock=context.clock)
 
 
 JOBS = (Job("prflow.dispatch", INTERVAL_SECONDS, sweep),)
