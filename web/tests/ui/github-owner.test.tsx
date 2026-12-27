@@ -343,7 +343,8 @@ describe('the overview', () => {
         fireEvent.click(figure);
         await waitFor(() => expect(scrolled).toHaveLength(times));
       }
-      const cards = screen.getByTestId('github-owner.repo').closest('section');
+      const cards = screen.getByRole('region', { name: 'Maintained repositories' });
+      expect(cards).toContainElement(screen.getByTestId('github-owner.repo'));
       expect(scrolled[0]).toBe(cards);
       expect(cards).toHaveFocus();
     } finally {

@@ -343,7 +343,8 @@ function Entries({ page }: { readonly page: ListName | 'ignored' }) {
       getKey={rowKey}
       Row={EntryLine}
       filters={filters}
-      // the hub filtered already: the address is the query of the read. Without a list it read there is no number
+      // the address is the query of the read. Without a list the hub read there is no number
+      filteredByHub
       ready={ready !== null && ready.page.total !== null}
       hasMore={ready !== null && ready.page.next !== null}
       loading={ready !== null && ready.more}

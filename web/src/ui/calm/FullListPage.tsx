@@ -119,9 +119,11 @@ export interface FullListPageProps<T> extends ShellProps {
   readonly text?: (item: T) => string;
   /** The orders to choose from; without them the page has no order control. */
   readonly sorts?: readonly SortDef<T>[];
-  /** Whether an item passes the chosen values of the filters; without it and without `text` the hub filtered the items,
-   *  so the page names their number alone. */
+  /** Whether an item passes the chosen values of the filters. */
   readonly matches?: (item: T, values: Readonly<Record<string, string>>) => boolean;
+  /** The hub filtered the items: nobody knows how many there are without the filters, so the page names the number of
+   *  these alone. */
+  readonly filteredByHub?: boolean;
   /** Shown instead of the list when there is no item at all. */
   readonly empty: ReactNode;
   /** False while the items are not read yet (default true): the page then shows `empty` – the caller's loading or
@@ -378,7 +380,7 @@ function Listed<T>(
       >
         {!partial && (
           <p className="text-sm text-gray-600" role="status" data-testid={`${testId}.count`} data-count={shown.length}>
-            {props.filtered && (text !== undefined || matches !== undefined)
+            {props.filtered && props.filteredByHub !== true
               ? t('calm.list.count.filtered', { shown: count(shown.length), total: count(items.length) })
               : items.length === 1
                 ? t('calm.list.count.one')
