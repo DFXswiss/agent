@@ -1,0 +1,12 @@
+{
+  "state": "paused",
+  "reason": null,
+  "until": null,
+  "next_at": null,
+  "holder": null,
+  "paused_at": "2026-12-26T10:00:00.000Z",
+  "interval_seconds": 1500,
+  "events": 0,
+  "open": null,
+  "last": null
+}
