@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/pulls-open-all.request.json",
   "title": "GET /v1/orgs/{org}/pulls/open-all request",
-  "description": "query parameters of GET /v1/orgs/{org}/pulls/open-all (03-api.md section 4.20, ADR-1516 section 10, contracts/changes/PULLS-EVERY-OPEN.md), a route only while the feature pulls_one_page is on: kind feature (default) or release; repo one entry of the organization's setting (owner/name in any case); state one of the states in their order of precedence; person a user ID (that responsible person's open pull requests) or none (those without a responsible task); age day, week or month (open for longer than 24 hours, 7 days or 30 days) while the feature pulls_age_filter is off, and 24h, 3d or 7d (the page's age filter at the top: open for longer than 24 hours, 3 days or 7 days, ADR-1516 section 11, contracts/changes/PULLS-AGE-FILTER.md) while it is on, a value of the other set refused at /age; sort newest (default), oldest, changed or state; after the ID of the last pull request of the page before",
+  "description": "query parameters of GET /v1/orgs/{org}/pulls/open-all (03-api.md section 4.20, ADR-1516 section 10, contracts/changes/PULLS-EVERY-OPEN.md), a route only while the feature pulls_one_page is on: kind feature (default) or release; repo one entry of the organization's setting (owner/name in any case); state one of the states in their order of precedence; person a user ID (that responsible person's open pull requests) or none (those without a responsible task); age day, week or month (open for longer than 24 hours, 7 days or 30 days) while the feature pulls_age_filter is off, and 24h, 3d or 7d (the page's age filter at the top: open for longer than 24 hours, 3 days or 7 days, ADR-1516 section 11, contracts/changes/PULLS-AGE-FILTER.md) while it is on, a value of the other set refused at /age; sort newest (default), oldest, changed or state; after the ID of the last pull request of the page before; limit the pull requests of the page, 1 to 50 (default 50; the preview of a page reads 10, contracts/changes/LISTS-OPEN-PULLS.md)",
   "type": "object",
   "properties": {
     "kind": {
@@ -32,6 +32,10 @@
     "after": {
       "type": "string",
       "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    },
+    "limit": {
+      "type": "string",
+      "pattern": "^([1-9]|[1-4][0-9]|50)$"
     }
   },
   "required": [],
