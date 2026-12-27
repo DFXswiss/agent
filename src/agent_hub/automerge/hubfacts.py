@@ -1870,8 +1870,8 @@ def keep(
 
 
 def slow(app: Any, now: datetime) -> bool:
-    """Whether the reader's guard is slow: fewer than `SLOW_BELOW` points of the budget remain, so the reconciliation
-    stretches (`RateGuard.reconcile_seconds`); then one build reads at a time and only changes are built
+    """Whether the reader's guard is slow: fewer than `SLOW_BELOW` points of a live window remain, so the
+    reconciliation stretches (`RateGuard.reconcile_seconds`); then one build reads at a time and only changes are built
     (`build_due`)."""
     guard = getattr(app, "guard", None)  # a test's stand-in of the App without a guard reads as not slow
     period = None if guard is None else guard.reconcile_seconds(now.timestamp())
