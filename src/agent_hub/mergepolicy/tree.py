@@ -603,8 +603,11 @@ class Tree:
         """The merge blockers the record of `run` names. The decision counts those of both runs in one rule; a failing
         one is open at the run whose record names a blocker."""
         kind, link = f"review{run}_blockers", self.record(run)
-        if run == 2 and self.rules.get("review2", ("", None))[0] == "not_applicable":
-            # Review 2 follows the merge: what it names is repaired afterwards and holds nothing
+        named_here = any(review.run == run and review.blockers for review in self.source.reviews)
+        follows = run == 2 and self.rules.get("review2", ("", None))[0] == "not_applicable"
+        if follows and not (named_here and self.source.state == "open"):
+            # Review 2 follows the merge: one that is not there holds nothing, and what it named after the merge is
+            # repaired in a follow-up; a blocker it names while the pull request is open holds the merge
             after = sum(review.blockers for review in self.source.reviews if review.run == run)
             found = "blockers_after" if after else "review_follows"
             return Node(kind, NOT_NEEDED, found, values={"count": after}, read_at=self.source.facts_at, link=link)

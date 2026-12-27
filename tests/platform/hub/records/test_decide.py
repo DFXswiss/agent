@@ -561,6 +561,22 @@ def test_on_the_assessors_read_no_run_of_a_comment_the_reader_counted_before_the
     assert review_columns.words(found) == ("clean", "missing")
 
 
+def test_on_the_assessors_read_the_blocker_of_a_review_2_that_does_not_count(
+    writer: psycopg.Connection[Any], scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A Review 2 of another model than the policy's does not count as the clean one a merge needs, but its merge
+    blocker holds the head (ADR-1153, amendment of 2026-12-27). Red before: it read as `missing`, which holds nothing
+    where Review 2 follows the merge."""
+    monkeypatch.setattr(pulls, "review2_model", lambda repo, base: "model-two")
+    statement = "SELECT " + review_columns.COLUMNS + " FROM hub.core_pull p WHERE p.repo_id = %s AND p.number = %s"
+    decide(writer, review(scene))
+    decide(writer, one_model(review(scene, Finding("merge_blocker", "data"), run=2)))
+    assert columns(writer, scene)[4:6] == (1, None)
+    found = writer.execute(statement, (scene.repo, NUMBER)).fetchone()
+    assert found is not None
+    assert review_columns.words(found) == ("clean", "defects")
+
+
 def test_on_a_return_to_an_earlier_head_counts_that_heads_records_again(
     writer: psycopg.Connection[Any], scene: Scene
 ) -> None:

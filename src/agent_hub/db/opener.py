@@ -11,7 +11,8 @@ others, and after an outage of eight seconds for up to seven seconds more. `Open
   opens the others one after the other, with a pause of `PAUSE_SECONDS` in which the requests get the processor, or
   without one while a borrower waits.
 - A connection that replaces a broken one, or that a borrower waits for, is lent without the warm-up. The connections
-  opened before the hub serves, and later those that replace one that reached its age, are warmed.
+  opened before the hub serves, and later those that replace one that reached its age, are warmed. The latter also get
+  the preparation their lane was given (`Lane.prepare`, `agent_hub.device.rehearsal`), so no request does it.
 
 The pools stay psycopg_pool's: they decide how many connections there are and ask for each one. They ask through the
 connection class (`ServedConnection.connect`), which waits here for its turn. All of it is the public interface of
@@ -63,11 +64,14 @@ class Stopped(psycopg.OperationalError):
 
 class Lane:
     """One pool of the served hub, with what `Opener` knows of it; only the opener's thread reads and writes it, except
-    `asked` (a deque, safe between threads) and `pool` (set once, before the pool opens)."""
+    `asked` (a deque, safe between threads), `pool` (set once, before the pool opens) and `prepare` (set once, before
+    the hub serves: `agent_hub.db.pool.HubPool.prepare_later`)."""
 
     def __init__(self, opener: Opener) -> None:
         self.opener = opener
         self.pool: ConnectionPool[Connection] | None = None
+        self.prepare: Callable[[Connection], None] | None = None
+        """What a warmed connection of the lane gets as well before it is lent; None at the start of the hub."""
         self.asked: deque[tuple[Callable[[], Connection], Future[Connection]]] = deque()
         self.connections: list[Connection] = []
         self.broken = 0
@@ -192,6 +196,8 @@ class Opener:
         try:
             connection = connect()
             (self.cold if cold else self.warm)(connection)
+            if lane.prepare is not None and not cold:
+                lane.prepare(connection)
         except Exception as error:
             lost = isinstance(error, psycopg.OperationalError) or (connection is not None and connection.closed)
             if connection is not None:

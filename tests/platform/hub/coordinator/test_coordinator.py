@@ -644,7 +644,7 @@ def test_a_review_run_whose_subagent_ended_without_a_result_is_ordered_again(ops
 
 def test_a_review_run_with_an_operation_that_has_not_ended_is_not_ordered_again(ops: Ops) -> None:
     """Review 2 of DFXswiss/agent#2414 (`store.operating`): a review subagent whose turn ended while an operation of the
-    task is still pending - the full suite of the run's step 0b, longer than `REVIEW_IDLE` - is not ended; once the
+    task is still pending - a `test.run` of the review, longer than `REVIEW_IDLE` - is not ended; once the
     operation ended, the quiet task's run is ordered again."""
     task, session, _repo, now, job = _first_job(ops)
     _post(ops, job["id"], session)

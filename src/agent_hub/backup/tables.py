@@ -478,6 +478,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("measuring_job", ORG_ROWS),
     TableRule("measuring_row", ORG_ROWS),
     TableRule("measuring_setting", ORG_ROWS),
+    # the notes of tasks about a pull request (ADR-2925); it names rows of `core_repo` and `pull_record_pull` above
+    TableRule("pull_note", ORG_ROWS),
     # the review comments the org's workgroups' operations post or posted, one live claim per pull request, head, kind
     # and result (defects and, for Review 2, blocks_merge and model; ADR-1145, migrations
     # 20261214181503_review_claims and 20261219191839_review_claim_model); a released claim stays
@@ -848,6 +850,11 @@ EXCLUDED: Mapping[str, str] = {
     "github_delivery": (
         "the platform-wide feed of GitHub's deliveries (ADR-798 A1.3), no org's data: devices read it from its current"
         " end, and a missed delivery is covered by the slow fallback poll"
+    ),
+    "measuring_source": (
+        "runtime state: the short-lived download links of the VMs of measuring runs that wait for their source"
+        " (migration 20261227073000_measuring_sources); a link opens a private repository for some minutes, and a"
+        " restored hub's devices ask again"
     ),
     "org_rotation_record": (
         "runtime state: the uploaded records of a rotation that did not switch the key yet (migration"

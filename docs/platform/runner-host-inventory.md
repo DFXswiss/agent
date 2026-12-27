@@ -1,6 +1,6 @@
 # The macOS of a runner device: inventory and moves
 
-Status: working basis, 2026-12-22, read at `develop` 5c5a013; the states of the work packages and of the work elsewhere read again on 2026-12-23 at `develop` 614fd22 and on 2026-12-24 at `develop` 0081b9a, ML-15 and the switches at `develop` 6be630f.
+Status: working basis, 2026-12-22, read at `develop` 5c5a013; the states of the work packages and of the work elsewhere read again on 2026-12-23 at `develop` 614fd22 and on 2026-12-24 at `develop` 0081b9a, ML-15 and the switches at `develop` 6be630f; the state below, ML-06, ML-15, ML-18 and the switches read again on 2026-12-27 at `develop` 7d69364.
 Owner's rule [E-96](KONZEPT.md#e-96) (2026-12-22, [ADR-2020](adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md)): on the macOS of a runner device runs at most one very small program that starts, stops and deletes Lima VMs for the hub.
 All other agent logic runs on the hub wherever possible and inside a Lima VM where it must be on the device, never on macOS; the worst case of a failure is one blocked VM.
 This inventory lists everything the platform runs or changes on the macOS of a runner device today, read from the code: processes and daemons, databases, accounts, packet filter, sudo rules, volumes, files, periodic jobs, and every place where code on the host looks up a user or a group or starts a process.
@@ -318,13 +318,18 @@ The order (the owner's decisions of 2026-12-22 on E-78 and E-71, D-2020-14 and D
 ML-21, ML-19 and ML-17 need no other package and may go side by side; ML-18 is the first placement package of a VM with new code, and its brief follows the packages; ML-22 changes the order of every placement, those of ML-17, ML-18 and ML-19 included, so it follows them.
 ML-14 is a priority 1 bug fix ([E-87](KONZEPT.md#e-87)) that changes no placement, and ML-02 (#2031) waited for no placement package; neither holds a placement package back.
 No package introduces or keeps a start that is possible only on the caller's own device.
-State on 2026-12-24 (`develop` 0081b9a; ML-15 and the switches at `develop` 6be630f; #1894, #2160 and #2167 at `develop` f75018a; ML-16, #2234 and #2651 at `develop` 1f1aa14; #2579 at `develop` 003f945), the order unchanged:
-- Merged: ML-01, ML-02, ML-03, ML-04, ML-14, ML-16, ML-17, ML-19, ML-20, ML-21, ML-22, the first part of ML-05 and of ML-06, defect b of ML-15 and the first three parts of ML-18; ML-03, ML-05, ML-06, ML-17, ML-18, ML-19, ML-20 and ML-22 are behind switches, each named in its package.
-- Open in the placement step: the acceptance of ML-17, the rest of ML-18 (the runner's wiring, its end-to-end test and its acceptance on `dev` with three devices) and the rest of ML-19 (its acceptance, its switch and its violations over 100 ms).
-- In work, an open draft of the task of ADR-2020: #2651 with the follow-ups of the reviews of ML-15 and ML-16 (and of the state of this inventory, #2234, `develop` 4106dea).
-- Switches: #2588 (merged, `develop` 80a273b) changed the environments of `vm_launcher`, `central_images`, `guest_hub_link`, `child_anywhere`, `ci_check_anywhere` and `placement_free_figure` in `src/agent_hub/features.json`, not those of `work_vm_anywhere` and `placed_test_runs`.
-  - Of the conditions #2588 names as not met, those of `central_images` and `child_anywhere` are open points of ML-05 and ML-17.
-- Not started, no pull request: the second part of ML-05, the rest of ML-06, defect a of ML-15 and ML-07 to ML-13.
+State on 2026-12-24 (`develop` 0081b9a; #1894, #2160 and #2167 at `develop` f75018a; ML-16 and #2234 at `develop` 1f1aa14; #2579 at `develop` 003f945), and on 2026-12-27 for ML-06, ML-15, ML-18, #2651, #2902 and the switches (`develop` 7d69364), the order unchanged:
+- Merged: ML-01, ML-02, ML-03, ML-04, ML-14, ML-16, ML-17, ML-19, ML-20, ML-21, ML-22, the first part of ML-05, the first and second parts of ML-06, defect b of ML-15 and the first five parts of ML-18 with #2806; ML-03, ML-05, ML-06, ML-17, ML-18, ML-19, ML-20 and ML-22 are behind switches, each named in its package.
+  - Since 2026-12-24: the second part of ML-06 (#2885, `develop` 7d69364), the fourth and fifth parts of ML-18 (#2804, `develop` e5e2957; #2802, `develop` 1c0f509), #2806 (`develop` 5f8ed9c) and the follow-ups of ML-15 and ML-16 (#2651, `develop` 7a85da7).
+- Open in the placement step: the acceptance of ML-17, the rest of ML-18 (its package names it: the announcement of `work.placed`, the wiring of `spawn`, the sealed scratch files, `ENDS_PER_SOCKET`, the end-to-end test and its acceptance on `dev` with three devices) and the rest of ML-19 (its acceptance, its switch and its violations over 100 ms).
+- In work, an open draft of the task of ADR-2020: #3176, the follow-up of the to-dos of #2885 (ML-06).
+- Closed without merge: #2902 (the session VM fetches a checkout itself), closed on 2026-12-27 as superseded by #3055 (`develop` 8699de4, the addendum of [ADR-370](adr/370-github-quota.md) "Git data travels over the Git protocol")
+  - Its codeload link would add a counted GitHub request and a read of GitHub from inside the session VM ([E-93](KONZEPT.md#e-93)), and GitHub's archive is not the commit's tree.
+- Switches, as `src/agent_hub/features.json` holds them at `develop` 7d69364: `vm_launcher`, `central_images`, `guest_hub_link`, `ci_check_anywhere` and `placement_free_figure` on in `dev`, `stg`, `prd` and `local`; `child_anywhere` on in `dev`, `stg` and `prd`, off in `local`; `placed_test_runs` on in `local` only; `work_vm_anywhere` off everywhere.
+  - Of the conditions #2588 (`develop` 80a273b) names as not met, those of `central_images` and `child_anywhere` are open points of ML-05 and ML-17.
+- Not started, no pull request: the second part of ML-05 and ML-07 to ML-13.
+  - The rest of ML-06 after its second part has no merged code; whether a pull request of it exists beside #3176 is not verified.
+  - Defect a of ML-15: see its package.
 - What runs on macOS is unchanged: the launcher is built and signed (ML-04) but installed on no device until ML-08, so every item of the tables above still runs there, the runner daemon included.
 "Release first" says whether a release must bring the devices first (E-89, [platform-release.md §1.2](runbooks/platform-release.md#12-a-release-that-raises-the-runner-version)); "Owner" says whether the package waits for a decision of ADR-2020 section 9.
 
@@ -367,7 +372,14 @@ State on 2026-12-24 (`develop` 0081b9a; ML-15 and the switches at `develop` 6be6
 - Package: ML-06
   - Title: The guest speaks to the hub itself: control, jobs, outbox and results of a VM no longer pass the runner (`guestlink/client.py`, `workvm/shell.py` `VmShell`)
   - State: the first part (the work VM's guest links itself to the hub and reports its health) merged, behind the switch `guest_hub_link` (its environments in `src/agent_hub/features.json`): #2235 (`develop` 6a86e41) and its follow-up #2336 (`develop` 53e725a)
-  - Left: the session VMs, the test-run and CI polls and the guests' control, jobs, outbox and results ([contracts/changes/ML-06.md](../../contracts/changes/ML-06.md)); not started
+  - State, second part: merged (#2885, `develop` 7d69364), behind the same switch: the session VM's guest links itself to the hub and reports its health (`agent_guest/hublink.py`, `agent_runner/vm/guest_hub.py`), and the runner's health pass asks no session VM itself that the hub names `live` within its bound
+  - In work: #3176 (open draft) follows up its to-dos (a stopped VM's code dropped at once, a link the hub's own answer withdraws forgotten; a strict elapsed-time bound of a guest's call is not built)
+  - Not merged: #2902 (the session VM fetches a checkout itself), closed as superseded by #3055 (state above)
+  - Not merged: #3179 (the session VM's guest sends its journal to the hub itself), closed without a change; the journal slice is split by record kind instead, a plan in the third part of [contracts/changes/ML-06.md](../../contracts/changes/ML-06.md), nothing built
+    - Why: the runner handles every journal record in its own store (`sessions/consume.py` `VmJournal._handle_part`): it opens sealed records with a key derived from the task's key, advances `session.state`, seals content events with the workgroup's epoch key and the device key, and takes command records and answers them
+    - `session.state` and the outbox audits go to the hub once the hub owns the session's state machine (a package of its own); the command kinds go with the slice "operations and results"
+    - Open, a decision of the owner on a boundary of trust: a seal of the content events the guest can make without a workgroup key; until each kind has its slice, the runner keeps reading the journal
+  - Left: the test-run and CI polls and the guests' control, jobs, outbox and results, and for the session VMs prompts, output, operations, control and files ([contracts/changes/ML-06.md](../../contracts/changes/ML-06.md)); no merged code
   - Depends on: ML-03; with ADR-538 section 4a, WP-10, WP-11 and the gaps of ADR-1774; may be split by VM kind
   - Release first: yes, golden, runner and hub
   - Owner: no
@@ -416,14 +428,18 @@ State on 2026-12-24 (`develop` 0081b9a; ML-15 and the switches at `develop` 6be6
   - Owner: no
 - Package: ML-15
   - Title: The hub's work start grants: an unused work VM gives its disk promise back to a waiting ticket instead of holding it for its idle time (defect a), and a device gets several grants at once within its free room (defect b)
-  - State: defect b merged (#2232, `develop` 9292064), not behind a switch; the follow-ups of its reviews are in open draft #2651
-  - Left, defect a: the runner gives the disk of an idle work VM to no start, so it needs a runner package (#2232 names it); not started
+  - State: defect b merged (#2232, `develop` 9292064), not behind a switch; the follow-ups of its reviews merged with #2651 (`develop` 7a85da7)
+  - Defect a, state on 2026-12-27 (`develop` 7d69364): `WorkVms.space_pass` (`agent_runner/workvm/manager.py`, [ADR-2928](adr/2928-a-device-takes-work-by-what-its-disk-really-holds.md)), a pass of the work VM area (`workvm/tasks.py`), gives disk back while the measured room of the device holds no further start (`diskfit.START_GIB`)
+    - What it gives back: one unused VM per pass, a ready pool entry, else a ready warm session VM, else the oldest stopped work VM
+    - Verified in the code and by `tests/platform/runner/workvm/test_disk_figures.py`: those three are given back one per pass while the room is short, and a running work VM is never ended (`space_pass` returns 0 when only it is left)
+    - Not given back: a running work VM nobody uses within its idle time (the hub's `decisions.idle.workvm_s`, 600 s as hub migration `20261221211500_device_decision` seeds it; a device's own value not verified); defect a as stated above (its disk promise held for that time while other tickets wait) is therefore not closed by `space_pass` alone
+    - Not verified: whether the hub's admission still holds that promise for the idle time since ADR-2928 (`agent_hub/capacity/disk.py` judges by measured figures less what the hub granted since), and any effect in production
   - Depends on: none
   - Release first: no, the hub only; a fix of the admission, not behind a switch
   - Owner: no
 - Package: ML-16
   - Title: The reason of a waiting ticket reaches the device's log and the session: the hub names it (`disk`, `memory`, `cores`, with the figures), the device writes it as `held_back`, the session sees it instead of "Waiting for central VM assignment" (defect c)
-  - State: merged (#2233, `develop` 7584d65), not behind a switch; the follow-ups of its reviews are in open draft #2651
+  - State: merged (#2233, `develop` 7584d65), not behind a switch; the follow-ups of its reviews merged with #2651 (`develop` 7a85da7)
   - Depends on: none
   - Release first: yes, a runner release for the log line and the session's message; the hub sends the reason first as an added field
   - Owner: no
@@ -453,19 +469,20 @@ State on 2026-12-24 (`develop` 0081b9a; ML-15 and the switches at `develop` 6be6
   - Covered by, third part: pull request #2236 (merged, `develop` 1afbc07), behind the same switch ([contracts/changes/ML-18-CALLS-STREAM.md](../../contracts/changes/ML-18-CALLS-STREAM.md))
     - the phase `calls` of `agent_hub.runplace.stream`, an end admitted against `hub.work_placement` (`agent_hub/workplace/stream.py`) and the hint `work.call`
     - `agent_runner/workvm/calls.py`, the `Link` of `agent_runner.workvm.remote`
-  - Covered by, fourth part: pull request #2804, the session's device (the source), without effect until a runner announces `work.placed`
+  - Covered by, fourth part: pull request #2804 (merged, `develop` e5e2957), the session's device (the source), without effect until a runner announces `work.placed`
     - `agent_runner/workvm/placed_source.py`: the start, the calls, the end and the daemon pass `workvm_placed` of a placed VM
     - `HubLink.start_request` takes `placed`, `_central_start` makes no local `attempt()` for it, `Deps.shell_for` returns its `PlacedShell` over `RemoteShell`
     - the record of the VM names its placement, target and sealed call key (runner migration `20261226224858_workvm_placed`)
-  - Covered by, fifth part, the target: pull request #2802, inert until a device announces `work.placed`
+  - Covered by, fifth part, the target: pull request #2802 (merged, `develop` 1c0f509), inert until a device announces `work.placed`
     - `agent_runner/workvm/placed_target.py` carries out `work_placements` (the reconcile step of that name) and joins the calls at the hint `work.call`
     - a running placement is not taken up again after a restart of the daemon: what makes a repeated call safe lives in memory only (`remote.RemoteServer`), so it ends with the reason `restart`
     - the hub takes the samples of a placed work VM from its target (`agent_hub/outbox/handlers_metrics.py`)
-  - Left, after the fifth part:
-    - the announcement of `work.placed` with the raise file of the runner version (E-89), because no runner carries out a placed work VM before it announces the feature
-    - the scratch files of `remote.RemoteServer` sealed with the task's key (`agent_runner.sealfile`), so the target can bind a placement's scratch directory to its task (ADR-776 section 2b)
-    - the screencast and the SSH agent relay of a placed VM: carried by `RemoteShell.spawn` and `RemoteServer` of `agent_runner/workvm/remote.py` with #2806 ([contracts/changes/ML-18-DUPLEX-PROCESSES.md](../../contracts/changes/ML-18-DUPLEX-PROCESSES.md)); left is the target's wiring, `Calls.add` with `spawn`, and the source's, a `spawn` of `PlacedShell`
-    - before the switch is widened: the 4 places of a device socket (`ENDS_PER_SOCKET` of `agent_hub.runplace.stream`) are too few for placed VMs
+  - Left, after the fifth part (each read again at `develop` 7d69364):
+    - the announcement of `work.placed` with the raise file of the runner version (E-89), because no runner carries out a placed work VM before it announces the feature; the features the runner announces (`agent_runner/sync/ws.py`) do not name it
+    - the scratch files of `remote.RemoteServer` sealed with the task's key (`agent_runner.sealfile`), so the target can bind a placement's scratch directory to its task (ADR-776 section 2b); `RemoteServer` still makes them with `tempfile.mkdtemp` below its scratch directory, unsealed (the source's own input files of `placed_source` are sealed)
+    - the screencast and the SSH agent relay of a placed VM: carried by `RemoteShell.spawn` and `RemoteServer` of `agent_runner/workvm/remote.py` with #2806 (merged, `develop` 5f8ed9c, [contracts/changes/ML-18-DUPLEX-PROCESSES.md](../../contracts/changes/ML-18-DUPLEX-PROCESSES.md))
+      - left is the target's wiring (`placed_target` calls `Calls.add` without `spawn`) and the source's (`PlacedShell` has no `spawn`)
+    - before the switch is widened: the 4 places of a device socket (`ENDS_PER_SOCKET` of `agent_hub.runplace.stream`, still 4) are too few for placed VMs
       - all calls and long-lived processes of one placement share one stream, which holds one place at the source and one at the target, both on the same socket when one device is both
       - it is open while a call or a process runs and `IDLE_SECONDS` longer, so a screencast or relay holds it for its whole duration
       - four placed VMs in use at a device, or two whose source and target it is, leave every further transfer of that device `busy`, also one of a placed test run
@@ -598,7 +615,8 @@ The packages above take up this work instead of repeating it.
 
 State of the pull requests read on 2026-12-23 at `develop` 614fd22 and on 2026-12-24 at `develop` 0081b9a, #1894, #1963, #2160, #2167, #2232, #2233 and #2579 at `develop` f75018a, #2233, #2234 and #2651 at `develop` 1f1aa14, #2579 at `develop` 003f945; a pull request named merged has its merge commit on develop, and the owner of an open one is the task whose session its title names.
 
-- The packages of this inventory merged since 2026-12-22: #2019 (ML-01), #2031 (ML-02), #2109 (ML-03), #2230, #2470 and #2564 (ML-04), #2231 and #2579 (ML-05), #2235 and #2336 (ML-06), #2058 (ML-14), #2232 (ML-15), #2233 (ML-16), #2046 and #2466 (ML-17), #2097, #2142, #2172 and #2236 (ML-18), #1776 (ML-19), #2098 and #2171 (ML-20), #2059 (ML-21) and #2139 (ML-22); their packages name the commits.
+- The packages of this inventory merged since 2026-12-22: #2019 (ML-01), #2031 (ML-02), #2109 (ML-03), #2230, #2470 and #2564 (ML-04), #2231 and #2579 (ML-05), #2235, #2336 and #2885 (ML-06), #2058 (ML-14), #2232 and #2651 (ML-15), #2233 (ML-16), #2046 and #2466 (ML-17),
+  - #2097, #2142, #2172, #2236, #2804, #2802 and #2806 (ML-18), #1776 (ML-19), #2098 and #2171 (ML-20), #2059 (ML-21) and #2139 (ML-22); their packages name the commits.
 - ADR-1932 section 2 and section 3: the gates RG-01 to RG-04 leave the runner (WP-29); #1938 (WP-29a), #1939 (WP-29b) and #1967 (WP-29c) are merged; the minimum rises for VM operation only, which is all the launcher does.
 - runner-coordination-inventory.md P1 to P12: P3 (#1968, with its follow-up #2084), P9a (#1965) and P9b (#1970) are merged; P11a and P11b take the CI controller off the device, and #2009, which changed the controller meanwhile, is merged.
 - runner-logic-inventory.md WP-00 to WP-34: WP-00 (#1966) is merged.

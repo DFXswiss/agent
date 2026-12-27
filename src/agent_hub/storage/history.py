@@ -807,8 +807,13 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "measuring_run": (Kept(ORG, ("id",)),),
         "measuring_job": (Kept(ORG, ("id",)),),
         "measuring_row": (Kept(ORG, ("run_id", "list", "entry")),),
+        # 20261227073000_measuring_sources: a link opens a private repository for some minutes, so it is never kept
+        "measuring_source": (Kept(ORG, ("job_id", "placement"), excluded=("links",)),),
         # 20261226190000_measuring_placements: the setting is overwritten by an admin's next change
         "measuring_setting": (Kept(ORG, ("org_id",)),),
+        # the notes of tasks about a pull request (ADR-2925, 20261226153000_pull_note): only their delivery to the
+        # responsible task changes them, once, never deleted
+        "pull_note": (Kept(ORG, ("id",)),),
         # the merge constraints the hub keeps of a workgroup (ADR-1316 D-7, 20261219132049_wg_merge_constraints): one
         # row per workgroup, overwritten by the next publication, never deleted
         "wg_merge_constraints": (Kept(WG, ("wg_id",)),),

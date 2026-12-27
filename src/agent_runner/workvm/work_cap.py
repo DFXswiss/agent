@@ -94,6 +94,13 @@ def reports_assignment(desired: Mapping[str, object] | None) -> bool:
     return (desired or {}).get("report_vm_assignment") is True
 
 
+def reports_job_disk(desired: Mapping[str, object] | None) -> bool:
+    """The hub takes the disk record of a job in the item `job_memory` (`report_job_disk` of the device state,
+    contracts/changes/JOB-DISK.md): only then does the runner ask the work VM for it and name it, so an older hub never
+    gets a field it refuses."""
+    return (desired or {}).get("report_job_disk") is True
+
+
 PURPOSES = {"run": "test_run", "ci": "ci"}
 """The purpose a work VM's metric sample names by its scope (ADR-1836 section 4); every other scope is `work`."""
 WORK = "work"

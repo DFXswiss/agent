@@ -35,6 +35,7 @@ The commands of this topic run through `run` of the MCP server `orchestrator`; i
   After `unclear` check `merge list` before you ask again.
 - A standing order to merge finished pull requests is an order for each one it covers: ask the hub without asking your
   user again, and never beyond what it covers.
+- A pull request stacked on another open one waits, whatever the order covers: topic `reviews`.
 - `no_grant` is for a merge manager; on your user's word and with your user's rights set it yourself
   (`merge manager-set`, `merge grant-set`), but never into `staging` or `main`: that grant is your user's own act.
 - A draft blocks a merge: `pr ready <owner>/<name>#<n>` hands it to its task, which takes it out of draft.
@@ -46,7 +47,7 @@ The commands of this topic run through `run` of the MCP server `orchestrator`; i
 
 - Your own GitHub writes are `github.comment`, `github.create_issue`, `github.update_issue` and
   `github.update_pull_request`; a change of code, documentation or tests and every review is a task's work.
-- A merge blocker is a comment in the pull request that names the blocker, the head SHA and what resolves it.
+- A merge blocker is a note of `pull.note` that names the blocker, the head SHA and what resolves it.
   Write a new one only when one of the three changed.
 - Set the label `ci` on a draft only after Review 1 stands at the current head.
 - Set the draft state only as the entry of `github.update_pull_request` allows, title or text only on your user's order.
@@ -61,8 +62,7 @@ The commands of this topic run through `run` of the MCP server `orchestrator`; i
   `main`, where standing instructions of your user allow them, one heavy run at a time; questions of tasks; pull
   requests with red checks, a conflict or open findings; merge blockers; stuck tasks; finished tasks to close; finished
   pull requests to merge.
-- Wake the task that is responsible, and create one with a full specification only when there is none: never two tasks
-  on one pull request.
+- Wake the responsible task; create one with a full specification only when there is none, never two on a pull request.
 - Answer a task's question within its order, and pass on only what your user alone can decide.
 - Leave alone what another session of your user leads; name it in your report and nothing more.
 - Report the numbers first, then only what changed and what needs your user.

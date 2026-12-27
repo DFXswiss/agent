@@ -778,8 +778,9 @@ class RotateBody(BaseModel):
     """Body of `POST /v1/orgs/{org}/credentials/rotate` (ADR-1892 section 2): `records` holds every record of an
     organization with at most `orgowned.MAX_ROTATED` of them; more, up to every record an organization can hold
     (`orgowned.MAX_FULL`), are refused there with the reason `rotation_in_parts` (`orgowned.rotate_org`), which says
-    what to do. A longer list is no rotation: the model refuses it at its first item too many and reads no further, so
-    a body of 4 MiB full of empty items costs no validation of each (ADR-1191)."""
+    what to do; so is more ciphertext than `orgowned.MAX_ROTATED_CHARS`, and the route takes a body of 4 MiB so that
+    such a request gets that answer. A longer list is no rotation: the model refuses it at its first item too many and
+    reads no further, so a body of 4 MiB full of empty items costs no validation of each (ADR-1191)."""
 
     model_config = ConfigDict(extra="forbid")
     epoch: Epoch

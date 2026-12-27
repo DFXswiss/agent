@@ -1,12 +1,13 @@
 <!-- when: to comment on an issue or a pull request, also a review comment; the rules of every pull request text -->
-- `github.comment` – comment on an issue or a pull request.
+- `github.comment` – comment on an issue, or on a pull request of a repository that keeps its comments on GitHub.
+  What you found about a pull request - a merge blocker, a to-do, a hint, a measurement - is a note of `pull.note` and no
+  comment: on a pull request of a listed, coordinated core repository the platform refuses a comment that is only a note
+  (`params_invalid`, `note_instead`).
   For an A38 review comment add `"a38_review": true`: the
   platform checks the text with the A38 guard's own parser and posts it only if the guard would count it, otherwise
   the operation fails with the guard's reasons and nothing is posted - one call, no format check of your own.
 <!-- switch: records_decide -->
-  Where records decide (section "Where records decide", case (a)), a review is no comment but the record of
-  `review.verdict`, and no review comment is asked for, posted or needed; every other pull request keeps its A38
-  review comments.
+  Where a review is a record (topic `reviews`), it is no comment: no review comment is asked for, posted or needed.
 <!-- switch end -->
   Every
   comment and pull request text keeps the comment rules: one short English summary sentence visible (or the
@@ -35,6 +36,9 @@
   message `comment_rules=<codes>: ...` naming each rule and its fix - correct the text and send it again.
   Put the
   finished text into `body` directly, not into a file of the work VM.
+  Nothing you send to GitHub - title, text, comment, issue, label or commit message - names a vendor or a model of AI
+  or carries a "Generated with" footer; the one exception is a review comment (topic `reviews-by-comment`).
+  File contents are not judged; when a path or a branch name forces such a word, name the case as a point for a person.
   A comment carries content of the pull request
   or issue only, never a message to a person (`person.request`):
-  `{"type": "github.comment", "params": {"repo": "example-org/example-repo", "number": 42, "body": "Looks good to me."}}`
+  `{"type": "github.comment", "params": {"repo": "example-org/example-repo", "number": 17, "body": "Fixed in the release of today."}}`

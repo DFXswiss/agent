@@ -355,6 +355,7 @@ class PlacedTarget:
         credit; a stop or deletion in progress is waited for (the VM's lock)."""
         async with self.workvms._lock(vm.id):
             current = await records.get(self.workvms.deps.db, vm.id)
+        current = await self.workvms._settled(current)
         if current is not None and current.state == "stopped":
             self.workvms.check_credit(holder)
             await self.workvms._resume(current, holder.id, wait=False)
