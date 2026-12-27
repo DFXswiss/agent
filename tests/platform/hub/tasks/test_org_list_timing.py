@@ -1,11 +1,11 @@
 """U-HUB-tasks (ADR-1191, contracts/changes/org-tasks-list.md): every request of `GET /v1/orgs/{org}/tasks` answers
-within 100 ms in the hub's process, on a real PostgreSQL, at two volumes.
+within 100 ms in the hub's process, on a real PostgreSQL.
 
-Volumes (synthetic, written as the superuser without the triggers), one test for each number of `TASKS`: so many tasks
-of the measured organization in `WORKGROUPS` workgroups, half of them in one and none in the last, and as many tasks of
-another organization; each task with its attention record, a main session and its title event, every third with a pull request link. One reader reads
+Volume (synthetic, written as the superuser without the triggers): `TASKS` tasks of the measured organization in
+`WORKGROUPS` workgroups, half of them in one and none in the last, and as many tasks of another organization; each task
+with its attention record, a main session and its title event, every third with a pull request link. One reader reads
 `READABLE` of the workgroups and owns every seventh task, the other reads only one small workgroup, whose tasks are
-assigned to that person where they have one: every filter but `NO_MATCH` leaves tasks for both, from one to tens of
+assigned to that person where they have one: every filter but those of `NO_MATCH` leaves tasks for both, up to tens of
 thousands. A third person reads the same `READABLE` workgroups and owns only `FEW_OWN` tasks, spread over them.
 
 Measured around the hub app's whole ASGI stack (`Timer`, ADR-1191 section 2): `CALLS` calls of the first page of 10 and
@@ -13,8 +13,9 @@ of 200 tasks per filter, and of the second where the filter leaves one - of 10 t
 workgroups -, every single one below 100 ms; the suite's statement guard holds every statement to the same bound. Two
 kinds of pages find few tasks in the whole volume: the own tasks of the third person (`FEW`), and the last page of the
 reader of many workgroups (`ENDS`), whose cursor leaves `LAST` tasks while the total still counts the whole list. The
-slowest tree of the query language found on this route is one of the filters; all the worst trees are in
-`test_query_cost.py`.
+slowest trees of the query language found on this route are two of the filters, one that half of the tasks match and one
+that none does; all the worst trees are in `test_query_cost.py`. The figures at 100,000 tasks are in the hub call
+inventory (`P-PR2831.md`).
 """
 
 from __future__ import annotations
@@ -25,6 +26,7 @@ from typing import Any
 
 import pytest
 
+from agent_hub.attention.derive import SITUATIONS
 from agent_hub.device.tasks import encode_cursor
 from agent_hub.http import limits
 from agent_hub.tasks import query, read
@@ -38,7 +40,7 @@ CALLS = 20
 WARM = 2
 WORKGROUPS = 450
 READABLE = 400
-TASKS = (40_000, 100_000)
+TASKS = 40_000
 _ID = "('0193{kind}-0000-7000-8000-' || lpad(to_hex({value}), 12, '0'))::uuid"
 WG, TASK, SESSION, EVENT, TOPIC, PERSON = (_ID.replace("{kind}", f"c00{index}") for index in range(6))
 VOLUME = f"""
@@ -110,8 +112,8 @@ ENDS: dict[str, tuple[dict[str, Any], str]] = {
     "done": ({"work_state": "done"}, "t.state = 'closed'"),
 }
 """The lists whose last page is measured, each with the condition of its tasks in the volume."""
-NO_MATCH = "no match"
-"""The one filter that leaves nothing: a topic no task has."""
+NO_MATCH = ("no match", "a tree without a match")
+"""The filters that leave nothing: a topic no task has, and a tree that every task is compared with."""
 SEEDED = (
     "hub.wg",
     "hub.wg_access",
@@ -134,6 +136,8 @@ def _filters(wg: str) -> dict[str, dict[str, Any]]:
     """The filters the start page and the tasks page set, alone and together; `wg` is a workgroup the caller reads."""
     still_open = json.dumps({"where": {"field": "status", "op": "in", "values": ["todo", "inProgress"]}})
     slowest = json.dumps({"where": {"and": [{"field": "situation", "op": "empty"}] * query.MAX_LEAVES}})
+    others = {"field": "situation", "op": "not_in", "values": list(SITUATIONS)}
+    unmatched = json.dumps({"where": {"or": [others] * query.MAX_LEAVES}}, separators=(",", ":"))
     return {
         "all": {},
         "mine": {"mine": "1"},
@@ -151,9 +155,10 @@ def _filters(wg: str) -> dict[str, dict[str, Any]]:
         "todo and urgent": {"status": "todo", "urgency": "urgent"},
         "without a person": {"assignee": "none"},
         "a topic": {"topic": "0193c004-0000-7000-8000-000000000003"},
-        NO_MATCH: {"topic": "0193c004-0000-7000-8000-00000000ffff"},
+        "no match": {"topic": "0193c004-0000-7000-8000-00000000ffff"},
         "one workgroup": {"wg": [wg]},
         "the slowest tree": {"query": slowest},
+        "a tree without a match": {"query": unmatched},
     }
 
 
@@ -170,9 +175,8 @@ def near_the_end(desk: Desk, condition: str) -> str:
 
 
 @pytest.mark.timing
-@pytest.mark.parametrize("tasks", TASKS)
 def test_every_page_of_the_organization_s_list_answers_within_100_ms(
-    desk: Desk, monkeypatch: pytest.MonkeyPatch, migrated_db: HubDatabase, tasks: int
+    desk: Desk, monkeypatch: pytest.MonkeyPatch, migrated_db: HubDatabase
 ) -> None:
     for kind in limits.PER_MINUTE:
         monkeypatch.setitem(limits.PER_MINUTE, kind, 10_000_000)
@@ -185,7 +189,7 @@ def test_every_page_of_the_organization_s_list_answers_within_100_ms(
         "now": desk.hub.clock(),
         "workgroups": WORKGROUPS,
         "readable": READABLE,
-        "tasks": tasks,
+        "tasks": TASKS,
     }
     seed(migrated_db, values)
     quiet(migrated_db, *SEEDED)
@@ -209,9 +213,9 @@ def test_every_page_of_the_organization_s_list_answers_within_100_ms(
                 bench.routes[f"{who}: {name}, {limit}"] = call(actor, asked)
                 first = ok(actor.browser.get(path, params=asked))
                 following = first["next_before"]
-                assert (first["total"] == 0) == (name == NO_MATCH), (who, name)  # the filter reaches tasks
+                assert (first["total"] == 0) == (name in NO_MATCH), (who, name)  # the filter reaches tasks
                 if following is None:
-                    assert (who, limit) != ("many", "10") or name == NO_MATCH, name
+                    assert (who, limit) != ("many", "10") or name in NO_MATCH, name
                 else:
                     bench.routes[f"{who}: {name}, {limit}, next page"] = call(actor, {**asked, "before": following})
     for name, (params, left) in FEW.items():

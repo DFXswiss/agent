@@ -362,6 +362,10 @@ def test_the_total_is_counted_up_to_its_bound(desk: Desk, monkeypatch: pytest.Mo
     second = _asked(desk, writer, limit="3", before=first["next_before"])
     assert (first["total"], second["total"]) == (3, 3)
     assert [row["task_id"] for row in (*first["tasks"], *second["tasks"])] == tasks
+    # with a total at its bound the later pages go on behind it, with a filter and with a query of the attention record
+    some = json.dumps({"where": {"field": "situation", "op": "not_empty"}})
+    for params in ({}, {"mine": "1"}, {"query": some}):
+        assert _walked(desk, writer, **params) == (tasks, 3), params
 
 
 def test_a_value_outside_its_form_is_refused_with_its_pointer(desk: Desk) -> None:

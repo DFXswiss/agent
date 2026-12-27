@@ -339,7 +339,7 @@ def list_tasks(
     }
 
 
-ORG_TOTAL_MAX = 10_000
+ORG_TOTAL_MAX = 1_000
 """The largest total `list_org_tasks` answers exactly; one more means more than it (`tests/platform/fixed_limits.json`,
 as `agent_hub.automation.store.RUNS_TOTAL_MAX`)."""
 
@@ -364,12 +364,14 @@ def list_org_tasks(
     Each page is a read of its own: a task with new activity since the page before stands at the start of the list, so
     the later pages do not hold it, also when no page showed it yet, and `total` is counted again.
 
-    One statement: the matching tasks are read once, as IDs with their activity, for the total and for the page, and
-    only the tasks of the page get their columns (ADR-1191). It is planned for its own values (`prepare=False`): the
+    One statement, so one snapshot: `matched` walks the tasks in the list's order (the index `task_org_activity`), as
+    IDs with their activity, and ends at the total's bound (ADR-1191). The first page is its start. A later page is
+    taken from it as well while it holds every matching task; else the same walk starts at the cursor and ends with
+    the page. Only the tasks of the page get their columns. It is planned for its own values (`prepare=False`): the
     generic plan of a prepared statement knows neither how many workgroups the caller reads nor what a filter leaves."""
     clauses_of, params_of, joins = joined
-    clauses = ["t.wg_id = ANY(%s)", *clauses_of]
-    params: list[Any] = [wgs, *params_of]
+    clauses = ["t.org_id = %s", "t.wg_id = ANY(%s)", *clauses_of]
+    params: list[Any] = [org, wgs, *params_of]
     if state is not None:
         clauses.append("t.state = %s")
         params.append(state)
@@ -384,18 +386,27 @@ def list_org_tasks(
         attention = " LEFT JOIN hub.task_attention a ON a.org_id = %s AND a.task_id = t.id"
         params.insert(0, org)
     source = f"hub.task t{attention}{''.join(f' {join}' for join in joins)}"
-    after = ""
+    matching = f"SELECT t.id, t.last_activity_at AS at FROM {source} WHERE {' AND '.join(clauses)}"
+    walk = " ORDER BY t.last_activity_at DESC, t.id DESC LIMIT %s"
+    most = max(limit, ORG_TOTAL_MAX) + 1
+    page_sql = "SELECT m.id, m.at FROM matched m"
+    page_params: list[Any] = []
     if before is not None:
-        after = " WHERE (m.at, m.id) < (%s, %s)"
-        params += decode_cursor(before)
+        cursor = decode_cursor(before)
+        page_sql = (
+            "SELECT m.id, m.at FROM (SELECT id, at FROM matched WHERE (at, id) < (%s, %s)"
+            f" AND (SELECT total FROM counted) < %s UNION ALL ({matching} AND (t.last_activity_at, t.id) < (%s, %s)"
+            f" AND (SELECT total FROM counted) = %s{walk})) m"
+        )
+        page_params = [*cursor, most, *params, *cursor, most, limit + 1]
     found = connection.execute(
-        f"WITH matched AS MATERIALIZED (SELECT t.id, t.last_activity_at AS at FROM {source} WHERE"
-        f" {' AND '.join(clauses)}), page AS MATERIALIZED (SELECT m.id, m.at FROM matched m{after}"
-        " ORDER BY m.at DESC, m.id DESC LIMIT %s), counted AS (SELECT count(*) AS total FROM"
-        f" (SELECT 1 FROM matched LIMIT %s) c) SELECT counted.total, page.at, {rows.task_columns('pl')} FROM counted"
+        f"WITH matched AS MATERIALIZED ({matching}{walk}),"
+        " counted AS MATERIALIZED (SELECT count(*) AS total FROM matched),"
+        f" page AS MATERIALIZED ({page_sql} ORDER BY m.at DESC, m.id DESC LIMIT %s)"
+        f" SELECT counted.total, page.at, {rows.task_columns('pl')} FROM counted"
         f" LEFT JOIN page ON true LEFT JOIN hub.task t ON t.id = page.id {rows.pr_links_join('page', 'pl')}"
         " ORDER BY page.at DESC, page.id DESC",
-        [*params, limit + 1, ORG_TOTAL_MAX + 1],
+        [*params, most, *page_params, limit + 1],
         prepare=False,
     ).fetchall()
     listed = [row[1:] for row in found if row[1] is not None]  # a page without a task is one row with the total alone
@@ -403,7 +414,7 @@ def list_org_tasks(
     return {
         "tasks": with_attention(connection, [rows.task_row_json(row[1:]) for row in page]),
         "next_before": encode_cursor(page[-1][0], page[-1][1]) if len(listed) > limit else None,
-        "total": found[0][0],
+        "total": min(found[0][0], ORG_TOTAL_MAX + 1),
     }
 
 

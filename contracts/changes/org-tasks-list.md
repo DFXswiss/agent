@@ -9,7 +9,7 @@ An additive contract change: one read of the tasks of every workgroup of an orga
 - `api/orgs-tasks.response.json`: `tasks`, `next_before` and, while `work_management` is on, `readers`, in the form of the list of one workgroup.
   Required `total`: the tasks the filters leave in all listed workgroups, not only on the page or after it, counted in the same statement as the rows.
   Each page is a read of its own: a task with new activity since the page before stands at the start of the list, so the later pages do not hold it, and `total` may change.
-  It is bounded: the hub counts at most 10001 tasks, so 10001 means more than 10000 (`maximum` 10001).
+  It is bounded: the hub counts at most 1001 tasks, so 1001 means more than 1000 (`maximum` 1001).
 - `audit/read.org.tasks.json` and `enums/audit-actions.json`: the read action of the route.
 
 Rows and total hold only tasks of workgroups the caller reads.
