@@ -557,7 +557,9 @@ RULES: tuple[TableRule, ...] = (
     # every unique name the org ever had, before the current one, which refers to its row (ADR-2813)
     TableRule("org_unique_name", ORG_ROWS, append_only=True),
     TableRule("org_current_name", ORG_ROWS),
-    # the history of the open pull requests of that list, append-only (`agent_hub.pulls.history`)
+    # when the hub merges, per repository and base (ADR-1153, amendment of 2026-12-26)
+    TableRule("core_merge_rule", "org_id = %(org)s"),
+    # the history of the open pull requests of the overview's list, append-only (`agent_hub.pulls.history`)
     TableRule("core_pull_open_snapshot", "org_id = %(org)s", append_only=True),
     TableRule("core_pull_open_person", "org_id = %(org)s", append_only=True),
     TableRule("credential_notice", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),

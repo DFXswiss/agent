@@ -355,7 +355,8 @@ The review does not change files.
   A required merge queue would also block a person's direct merge into `develop`.
   `platform-pr-check` and `platform-static` still name the event `merge_group`; each first step accepts only a branch `gh-readonly-queue/develop/...`, compared with case, and the canceller leaves those branches alone, but GitHub sends no such event while no ruleset requires a queue.
 - **Merge** needs every check of the head green - none failed, cancelled or missing - and a Review 2 without any defect.
-  The exception is a pull request into `develop` of this repository, which does not wait for Review 2, but which a merge blocker any review recorded at the head holds: [ADR-1153, amendment of 2026-12-24](docs/platform/adr/1153-a-merge-never-waives-review-2-or-its-fixes.md#amendment-2026-12-24-merges-into-develop-of-dfxswissagent) states what such a merge needs and what follows it.
+  The exception is a pull request whose Review 2 follows the merge by the organization's setting per repository and target branch ([ADR-1153, amendment of 2026-12-26](docs/platform/adr/1153-a-merge-never-waives-review-2-or-its-fixes.md#amendment-2026-12-26-when-the-hub-merges-is-a-setting)): it does not wait for Review 2, but a merge blocker any review recorded at the head holds it.
+  For `develop` of this repository the setting names every pull request; [the amendment of 2026-12-24](docs/platform/adr/1153-a-merge-never-waives-review-2-or-its-fixes.md#amendment-2026-12-24-merges-into-develop-of-dfxswissagent) states what such a merge needs and what follows it.
   A heavy suite that did not run is no missing check: it runs only by hand.
   A release needs no heavy run on its head either, but the one into `main` needs fresh results of the heavy tests ([ADR-2559](docs/platform/adr/2559-releases-need-fresh-results-of-the-heavy-tests.md); section "Heavy test suites (manual start only)").
   `github.merge` and auto-merge enforce the light checks on exactly the merged head, whatever the workgroup's merge criteria say ([ADR-1153](docs/platform/adr/1153-a-merge-never-waives-review-2-or-its-fixes.md) decision 10).
@@ -378,12 +379,15 @@ The review does not change files.
   Whoever merges re-runs its newest run once both reviews are recorded and the light checks ended, and again before a merge long after that: the 72 hours are judged at the moment of the run, and nothing ends a green status.
   The gate's required run of the release pull request judges like every other run and ends green; only a run that breaks ends red, and the status `release gate`, accepted only from the source GitHub Actions, holds the merge.
   No run of the gate is cancelled: a run that finds a newer judging run ends green as superseded, so the newest commit shows no cancelled check.
+- **A rule about a repository, branch or person is a setting** ([ADR-1153, amendment of 2026-12-26](docs/platform/adr/1153-a-merge-never-waives-review-2-or-its-fixes.md#amendment-2026-12-26-when-the-hub-merges-is-a-setting)).
+  A rule of the organization that names a repository, a branch or a person is kept in the hub's database, changed by an admin on the web page or with `agent-platform`, audited, and never a constant in the code.
+  A pull request that adds such a rule as a constant, or widens one, has a merge blocker ([REVIEW.md](REVIEW.md#three-classes-of-finding)).
 - **No required checks on `develop`** (the correction of [ADR-1921](docs/platform/adr/1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md)).
   No ruleset or branch rule of `develop` requires a status check or a merge queue, and no session or person applies one: a person can always merge a pull request into `develop` by hand, and GitHub does not block that merge on a check.
   The merge queue of [ADR-1471](docs/platform/adr/1471-a-merge-queue-on-develop.md) is not applied; its section 5 is withdrawn.
   The hub's own merges still require the light checks of **Merge** above.
 - **A merge never waives Review 2 or any fix** ([ADR-1153](docs/platform/adr/1153-a-merge-never-waives-review-2-or-its-fixes.md)).
-  For a pull request into `develop` of this repository, Review 2 and its fixes may follow the merge (the exception of **Merge** above); the conditions on Review 2 below hold for every other merge.
+  Where the organization's setting says so, Review 2 and its fixes may follow the merge (the exception of **Merge** above); the conditions on Review 2 below hold for every other merge.
   Before a merge, the Review 1 and Review 2 comments name exactly the head that is merged, and Review 2 reports zero defects.
   The two exceptions are the reviews the hub carried over to a head that only takes the base branch in (ADR-2930, below) and the visual baseline carry of ADR-1525 (below), whose reviews name the reviewed head and whose visual review names the merged head.
   [ADR-1468](docs/platform/adr/1468-carry-over-of-reviews-in-the-coordinator-mode.md) amends this rule for the working mode `coordinator`.
@@ -422,7 +426,7 @@ The review does not change files.
   While the hub's switch `hub_self_merge` is on, a pull request into `develop` that a task of an admin of the organization created is taken out of draft and merged by the hub at once when its conditions hold at its head, and nobody asks it to.
   Every other pull request waits `not_admin`: a person merges it, or an admin's merge order covers it.
   The class of the next rule then holds no merge back and stays information; while the switch is off, the next rules hold as written.
-  Into `develop` of this repository the hub then asks for Review 1 and the green checks only, and Review 2 may follow the merge (the exception of **Merge** above).
+  Where the organization's setting names Review 1, as for `develop` of this repository, the hub then asks for Review 1 and the green checks only, and Review 2 may follow the merge (the exception of **Merge** above).
   The hub does so also while a session of the task still works, and for a later head of the pull request as well.
   A merge blocker any review has recorded at the head holds every merge of the hub (ADR-1153, amendment of 2026-12-27).
   The session runs Review 2 of the same head all the same and repairs what it finds after the merge in one follow-up pull request.

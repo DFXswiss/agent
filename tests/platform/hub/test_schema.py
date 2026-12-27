@@ -125,6 +125,9 @@ NOT_PULL_REQUEST_NAMES = frozenset(
         # the row of `hub.pull_record_pull` a to-do was done by outside the core repositories, the done counterpart of
         # `task_todo_item.pull_id` (migration 20261223213000_pull_record_pull): an ID, the clear facts are that row's
         "done_pull_id",
+        # whose pull requests a rule of `hub.core_merge_rule` holds for, `all` or `admins`: an organization's setting
+        # that names no pull request (ADR-1153, amendment of 2026-12-26, migration 20261227090552_core_merge_rule)
+        "pulls",
     }
 )
 """The exact names that hold no pull-request data in the sense of ADR-072 section 8, each with its reason."""
@@ -564,7 +567,9 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
     # hub.keep_row(), an unlisted repository or branch is marked (E-66; ADR-1137 section 4, migration
     # 20261214110324_core_pulls); an ignored core pull request is ended by a mark (migration
     # 20261214222314_core_pull_ignore); the list of the open pull request overview is overwritten by an
-    # admin's change, every version kept by hub.keep_row() (ADR-1516, migration 20261217195912_pull_overview);
+    # admin's change, every version kept by hub.keep_row() (ADR-1516, migration 20261217195912_pull_overview); a rule
+    # of when the hub merges likewise, `both` being the stored form of its default (ADR-1153, amendment of 2026-12-26,
+    # migration 20261227090552_core_merge_rule);
     # a handed-over renewal is kept, its confirmation is set once (E-66; ADR-538 section 6, migration
     # 20261211140635_renewal_handover); a handed-over minted token alike (migration
     # 20261215193222_minted_handover);

@@ -157,6 +157,10 @@ GET /o/{org}/settings/issue-types,0.5,2026-12-26T09:30:36.518Z,
 
 GET /o/{org}/settings/issue-types/all,0.5,2026-12-26T09:30:36.518Z,
 
+GET /o/{org}/settings/merge-rules,1.6,2026-12-27T01:16:09.010Z,
+
+GET /o/{org}/settings/merge-rules/all,1.2,2026-12-27T05:37:21.769Z,
+
 GET /o/{org}/settings/pull-overview,0.6,2026-12-26T09:30:36.574Z,
 
 GET /o/{org}/settings/resolutions,0.5,2026-12-26T09:30:36.519Z,
@@ -417,7 +421,7 @@ GET /v1/device/core-pulls/{owner}/{name}/{number},5.8,2026-12-27T00:10:34.075Z,
 
 GET /v1/device/core-repos,159.9,2026-12-27T04:27:03.826Z,2027-01-24T00:00:00Z
 
-GET /v1/device/core-reviews/{owner}/{name}/{head},5.8,2026-12-25T01:25:02.999Z,
+GET /v1/device/core-reviews/{owner}/{name}/{head},14.4,2026-12-27T01:16:16.585Z,
 
 GET /v1/device/credentials/{owner}/{kind},2.1,2026-12-26T12:55:19.207Z,
 
@@ -932,6 +936,10 @@ GET /v1/orgs/{org}/merge-managers,2.0,2026-12-26T09:28:10.052Z,
 POST /v1/orgs/{org}/merge-managers,2.1,2026-12-26T09:30:44.971Z,
 
 POST /v1/orgs/{org}/merge-managers/{manager}/end,2.8,2026-12-26T09:30:39.424Z,
+
+GET /v1/orgs/{org}/merge-rules,5.0,2026-12-27T05:37:33.114Z,
+
+PUT /v1/orgs/{org}/merge-rules,4.5,2026-12-27T05:37:47.738Z,
 
 GET /v1/orgs/{org}/milestones,4.0,2026-12-27T07:55:17.662Z,
 

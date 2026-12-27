@@ -107,7 +107,7 @@ hub/devices,2026-12-27T08:27:18Z,264.353,8,fail,2027-01-10T00:00:00Z
 
 hub/early stop,2026-12-27T08:17:55Z,259.836,4,pass,
 
-hub/evaluation and glance,2026-12-27T08:54:09Z,98.286,2,pass,
+hub/evaluation and glance,2026-12-27T08:54:54Z,146.794,4,pass,
 
 hub/failover,2026-12-27T08:14:35Z,129.487,2,pass,
 
@@ -125,7 +125,7 @@ hub/main agents and me,2026-12-26T20:06:23Z,80.296,2,pass,
 
 hub/measuring runs,2026-12-27T08:47:57Z,38.642,4,pass,
 
-hub/merging,2026-12-27T06:28:01Z,282.659,4,pass,
+hub/merging,2026-12-27T09:14:29Z,308.274,4,pass,
 
 hub/merging: merge managers,2026-12-25T02:47:11Z,113.112,4,pass,
 
@@ -169,7 +169,7 @@ hub/operations: child sessions,2026-12-27T05:36:31Z,286.881,4,pass,
 
 hub/operations: records,2026-12-27T03:32:07Z,185.593,4,pass,
 
-hub/operations: register and dispatch,2026-12-27T05:02:49Z,232.536,4,fail,2027-01-10T00:00:00Z
+hub/operations: register and dispatch,2026-12-27T08:51:23Z,258.105,4,fail,2027-01-10T00:00:00Z
 
 hub/orchestration,2026-12-27T07:26:35Z,84.393,4,fail,2027-01-10T00:00:00Z
 
@@ -185,7 +185,7 @@ hub/profiles and reports,2026-12-27T09:09:36Z,170.320,4,pass,
 
 hub/pull request flow,2026-12-27T09:17:48Z,292.696,4,pass,
 
-hub/pulls,2026-12-27T07:13:54Z,286.338,4,pass,
+hub/pulls,2026-12-27T07:52:44Z,236.755,4,pass,
 
 hub/pulls: open counts and age filter,2026-12-25T03:38:03Z,135.444,4,pass,
 
@@ -399,7 +399,7 @@ tool/github,2026-12-27T08:49:59Z,182.739,8,pass,
 
 tool/identity and keys,2026-12-27T08:51:46Z,111.807,8,pass,
 
-tool/pull requests,2026-12-26T23:43:02Z,180.153,4,pass,
+tool/pull requests,2026-12-27T05:23:51Z,154.378,4,pass,
 
 tool/sessions,2026-12-27T02:33:32Z,163.349,4,pass,
 
