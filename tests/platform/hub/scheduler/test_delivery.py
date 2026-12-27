@@ -7,7 +7,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Iterator
 from dataclasses import replace
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from uuid import UUID
 
@@ -19,6 +19,7 @@ from agent_hub.operations import placement
 from agent_hub.scheduler import delivery, health, jobs, load
 from agent_hub.scheduler.core import Candidate, Placement, choose
 from agent_hub.scheduler.reschedule import reschedule
+from agent_hub.sessions import prompts
 from agent_hub.storage import textfile
 from agent_hub.storage.jobs import TEXTFILE_INTERVAL_SECONDS
 from agent_hub.workplace import store as workplace
@@ -196,6 +197,8 @@ def test_the_textfile_names_the_late_prompts_per_device() -> None:
 @pytest.fixture
 def two(world: World) -> Desk:
     desk = Desk(org_device_scene(world))
+    # as in production: the hub matches steps to prompts by time since long before this session
+    desk.execute("UPDATE hub.prompt_steps_by_time SET since = %s", desk.hub.clock() - timedelta(days=1))
     online(desk)
     return desk
 
@@ -365,6 +368,173 @@ def test_only_connected_devices_and_live_starts_count(two: Desk) -> None:
     two.execute("UPDATE hub.session SET interrupted_at = NULL WHERE id = %s", session)
     two.offline(device)
     assert measured(two) == {}
+
+
+def taken(desk: Desk, since: datetime) -> dict[str, delivery.Waits]:
+    now = desk.hub.clock()
+    with desk.hub.pool.connection() as connection:
+        return delivery.delivered(connection, load.online_after(now, 30), since)
+
+
+@pytest.mark.parametrize("cause", ["connection", "wait", "order", "move"])
+def test_a_prompt_waits_only_since_the_session_could_take_it(two: Desk, cause: str) -> None:
+    """Review 2 of #3095: a device that just connected again, or a session whose hold or move just ended, had no chance
+    to deliver before; the time until then is no delay of its runner."""
+    _task, session, device = ready(two)
+    pass_time(two, 60)
+    assert measured(two) == {device.id: delivery.Waits(1, 60.0)}
+    now = two.hub.clock()
+    if cause == "connection":
+        two.execute("UPDATE hub.device_presence SET connected_at = %s WHERE device_id = %s", now, device.id)
+    elif cause == "wait":
+        two.execute("UPDATE hub.session SET wait_at = %s WHERE id = %s", now, session)
+    elif cause == "order":
+        order_waits(two, session)
+        two.execute(  # the next order applies now
+            "UPDATE hub.session_access SET wait = NULL, decided_at = %s WHERE session_id = %s", now, session
+        )
+    else:
+        two.execute(
+            "UPDATE hub.session SET release_requested_at = %s, release_closed_at = %s, release_outcome = 'busy',"
+            " release_target = %s, release_cut = false, release_need_mib = 4096 WHERE id = %s",
+            now - timedelta(seconds=30),
+            now,
+            device.id,
+            session,
+        )
+    pass_time(two, delivery.SLOW_SECONDS)
+    assert measured(two) == {}
+    pass_time(two, 10)
+    assert measured(two) == {device.id: delivery.Waits(1, 20.0)}
+
+
+def test_a_prompt_delivered_late_between_two_measurements_still_counts_for_the_alarm(two: Desk) -> None:
+    """Review 2 of #3095: the job measures every 15 seconds, so a prompt that waited 11 to 25 seconds could be delivered
+    between two measurements and no figure named it. The alarm counts it once; the placement does not, since nothing
+    waits any more."""
+    context = two.hub.app.state.hub
+    began = two.hub.clock()
+    _task, session, device = ready(two)
+    assert jobs.measure_delivery(context) == 0
+    pass_time(two, 14)
+    two.transition(session, "working", device=device)
+    pass_time(two, 1)
+    assert taken(two, began) == {device.id: delivery.Waits(1, 14.0)}
+    assert jobs.measure_delivery(context) == 0
+    assert delivery.STATE.counts(two.hub.clock()) == {}
+    assert delivery.STATE.worst(two.hub.clock()) == {device.id: delivery.Waits(1, 14.0)}
+    pass_time(two, 15)
+    assert jobs.measure_delivery(context) == 0  # reads back over the last measurement (`OVERLAP_SECONDS`)
+    pass_time(two, 15)
+    assert taken(two, delivery.STATE.since(two.hub.clock())) == {}
+    assert jobs.measure_delivery(context) == 0
+    assert delivery.STATE.worst(two.hub.clock()) == {device.id: delivery.Waits(1, 14.0)}
+
+
+@pytest.mark.parametrize(("state", "first"), [("idle", "working"), ("suspended", "resuming")])
+def test_a_follow_up_taken_up_late_counts_from_its_arrival(two: Desk, state: str, first: str) -> None:
+    """The session rested long before the prompt came: only the time since its arrival is the runner's. A suspended one
+    has its prompt taken up with the resume; the start of its VM is no wait of the prompt."""
+    task, session = two.started()
+    device = placed_on(two, session)
+    two.walk(session, *READY, "working", "idle", device=device)
+    if state == "suspended":
+        two.transition(session, "suspended", device=device)
+    pass_time(two, 600)
+    began = two.hub.clock()
+    assert two.prompt(two.scene.writer, task).json()["session_id"] == session
+    pass_time(two, 45)
+    two.transition(session, first, device=device)
+    assert taken(two, began) == {device.id: delivery.Waits(1, 45.0)}
+    pass_time(two, 100)
+    if first == "resuming":
+        two.transition(session, "working", device=device)
+    assert taken(two, began) == {device.id: delivery.Waits(1, 45.0)}
+
+
+@pytest.mark.parametrize("reason", ["terminal_wake", "telegram_wake", "platform_wake", None])
+@pytest.mark.parametrize("then", ["idle", "platform turn", "still resuming"])
+def test_a_vm_that_started_without_a_prompt_is_no_late_delivery(two: Desk, reason: str | None, then: str) -> None:
+    """Review 1 of #3212: a session that rested for hours and woke for a terminal, for Telegram or for the platform
+    counted its whole rest as the wait of the prompt delivered before it."""
+    task, session = two.started()
+    device = placed_on(two, session)
+    two.walk(session, *READY, "working", "idle", "suspended", device=device)
+    pass_time(two, 3 * 3600)
+    began = two.hub.clock()
+    pass_time(two, 1)
+    two.transition(session, "resuming", reason, device=device)
+    pass_time(two, 2)
+    if then == "platform turn":
+        two.transition(session, "working", prompts.PLATFORM_TURN, device=device)
+    if then != "still resuming":
+        two.transition(session, "idle", device=device)
+    assert taken(two, began) == {}
+    # a prompt that comes now is measured by itself: the woken session takes it up at once
+    assert two.prompt(two.scene.writer, task).status_code == 200
+    pass_time(two, 2)
+    two.transition(session, "working", device=device)
+    assert taken(two, began) == {}
+
+
+def test_a_late_prompt_counts_although_the_next_one_came_in_time(two: Desk) -> None:
+    """Review 1 of #3212: each step was compared with the newest prompt, so a prompt taken up late dropped out once a
+    second one followed in the same window."""
+    task, session = two.started()
+    device = placed_on(two, session)
+    two.walk(session, *READY, "working", "idle", device=device)
+    pass_time(two, 600)
+    began = two.hub.clock()
+    assert two.prompt(two.scene.writer, task).status_code == 200
+    pass_time(two, 14)
+    two.walk(session, "working", "idle", device=device)
+    pass_time(two, 1)
+    assert two.prompt(two.scene.writer, task).status_code == 200
+    pass_time(two, 1)
+    two.transition(session, "working", device=device)
+    assert taken(two, began) == {device.id: delivery.Waits(1, 14.0)}
+
+
+def test_what_no_runner_delayed_is_no_late_delivery(two: Desk) -> None:
+    """A prompt held for credit, a turn that no prompt of the queue began, a prompt taken up in time and one of a device
+    that is not connected."""
+    began = two.hub.clock()
+    task, session = two.started()
+    device = placed_on(two, session)
+    two.walk(session, *READY, "working", device=device)
+    two.transition(session, "idle", "credit_exhausted", device=device)
+    assert two.prompt(two.scene.writer, task).status_code == 200
+    pass_time(two, 60)
+    two.walk(session, "working", "idle", device=device)
+    assert taken(two, began) == {}
+    pass_time(two, 60)
+    two.transition(session, "working", prompts.TYPED_TURN, device=device)
+    two.transition(session, "idle", device=device)
+    assert taken(two, began) == {}
+    pass_time(two, 60)
+    assert two.prompt(two.scene.writer, task).status_code == 200
+    pass_time(two, delivery.SLOW_SECONDS)
+    two.transition(session, "working", device=device)
+    assert taken(two, began) == {}
+    _task, late_one, other = ready(two)
+    pass_time(two, 60)
+    two.transition(late_one, "working", device=other)
+    assert taken(two, began) == {other.id: delivery.Waits(1, 60.0)}
+    two.offline(other)
+    assert taken(two, began) == {}
+
+
+def test_a_child_whose_first_instruction_came_late_counts(two: Desk) -> None:
+    _task, main = two.started()
+    device = placed_on(two, main)
+    two.walk(main, *READY, "working", device=device)
+    child = child_of(two, main)
+    two.execute("UPDATE hub.session SET state = 'agent_starting' WHERE id = %s", child)
+    began = two.hub.clock()
+    two.transition(child, "prompt_delivering", device=device)
+    pass_time(two, 45)
+    two.transition(child, "working", device=device)
+    assert taken(two, began) == {device.id: delivery.Waits(1, 45.0)}
 
 
 def test_the_job_measures_and_the_placement_and_the_textfile_read_it(

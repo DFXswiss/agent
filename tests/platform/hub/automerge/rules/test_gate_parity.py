@@ -66,7 +66,9 @@ DEFINITIONS: list[bytes | None] = [
     definition(check("lint", timeout_seconds=True)),
     definition(check("lint", timeout_seconds=600)),
     definition(check("lint", timeout_seconds=5280)),  # the work time of a CI VM (ADR-1849)
-    definition(check("lint", timeout_seconds=5281)),
+    definition(check("lint", timeout_seconds=5281)),  # valid before that limit, still read
+    definition(check("lint", timeout_seconds=21600)),
+    definition(check("lint", timeout_seconds=21601)),
     definition(check("lint", cwd="/abs")),
     definition(check("lint", cwd="a/../b")),
     definition(check("lint", cwd="sub dir")),
@@ -221,6 +223,14 @@ def test_the_definition_reads_alike(raw: bytes | None) -> None:
     expected = asyncio.run(device_merge.required_checks(client, REPO, "develop"))  # type: ignore[arg-type]
     assert gate.required_checks_of(raw) == expected
     assert gate.version_of(raw) == device_definition.version_of(raw)
+
+
+@pytest.mark.parametrize(("timeout", "defined"), [(5281, True), (5400, True), (21600, True), (21601, False)])
+def test_a_former_time_limit_on_the_base_still_defines_its_checks(timeout: int, defined: bool) -> None:
+    """ADR-1849, addendum of 2026-12-27: a base branch from before the limit of 5280 defines its checks as before, so
+    the gate can pass the pull request that corrects it."""
+    contexts, heavy, _version = gate.required_checks_of(definition(check("coverage", timeout_seconds=timeout)))
+    assert contexts == heavy == (frozenset({"agent/coverage"}) if defined else frozenset())
 
 
 def test_the_statuses_of_a_head_agree() -> None:
