@@ -118,6 +118,12 @@ describe('the read of a workspace', () => {
     await vi.advanceTimersByTimeAsync(5000);
     await replaced;
     expect(asked).toEqual([target]);
+    // a read nobody can replace is asked for to its end
+    process.env.TZ = 'UTC';
+    answers = [placed, answer];
+    const alone = loadWorkspaceHours(context, ORG, historyRange('1h'), T);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(await alone).toEqual(parseWorkspaceHours(answer));
     // a page from before the orders reads the answer without figures as malformed, never as no use
     expect(() => parseWorkspaceHours(placed)).toThrow(HubError);
   });

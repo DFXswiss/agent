@@ -2749,3 +2749,77 @@ def test_a_fix_checks_job_compares_with_the_base_first() -> None:
     assert text.index("1. A check of this head failed") < text.index("1b.") < text.index("2. Fix the cause")
     found = texts.text(_order("fix_checks", comment_id=9), REPO, 7)
     assert found.index("1a. Review 1 of this head found defects") < found.index("1b.")
+
+
+def test_missing_rows_of_the_heavy_runs_come_after_a_clean_review_1() -> None:
+    """ADR-3478: green light checks with open rows order Review 1 or the fix of its findings first, then the runs, and
+    no Review 2 of that head - also without the hub leading and without the light checks on push."""
+    for more in ({}, {"leads": True, "light": ("platform-pr-check.yml",)}, {"records": True}):
+        rows = facts(ci=machine.ROWS_OPEN, rows_open=True, **more)
+        first = step(rows, State(quick=True, step="observe", repo=REPO, number=7, head=HEAD, since=NOW))
+        assert first.order is not None
+        assert first.order.kind == "review_1", more
+        found = replace(rows, review1=Review(machine.DEFECTS, 101, NOW))
+        assert cast(machine.Order, step(found, State()).order).kind == "fix_review", more
+        reviewed = replace(rows, review1=clean(1))
+        for review2 in (None, Review(machine.INVALID, 102, NOW)):
+            runs = step(replace(reviewed, review2=review2), State())
+            order = cast(machine.Order, runs.order)
+            assert (runs.step, order.kind, order.run) == ("fixing", "fix_checks", None), more
+            assert texts.ROWS_STEP in texts.text(order, REPO, 7)
+        fixes = replace(reviewed, review2=Review(machine.DEFECTS, 102, NOW))
+        assert cast(machine.Order, step(fixes, State()).order).kind == "fix_review", more
+
+
+def test_review_2_waits_for_the_light_checks() -> None:
+    """ADR-3478: no Review 2 while the light checks run, have not started or cannot be read; a red one is fixed first
+    and a green one brings Review 2; the wait ends with the question after `CHECKS_WAIT`."""
+    for more in (
+        {"records": True},
+        {"light_ran": True},
+        {"labels": ("ci",)},
+        {"draft": False},
+        {"leads": True, "records": True},
+    ):
+        for reason in (machine.CHECKS_PENDING, machine.LIGHT_MISSING, "read_throttled"):
+            running = facts(ci="pending", wait=(reason, None, ()), review1=clean(1), **more)
+            waits = step(running, State())
+            assert (waits.step, waits.order, waits.wait_reason) == ("checks", None, reason), more
+            # an invalid Review 2 of the head is given again only then, too
+            again = step(replace(running, review2=Review(machine.INVALID, 102, NOW)), State())
+            assert (again.step, again.order) == ("checks", None)
+            green = step(replace(running, ci="success", wait=machine.NO_WHY), waits, timedelta(minutes=9))
+            assert cast(machine.Order, green.order).kind == "review_2"
+            red = step(replace(running, ci="failure", wait=machine.NO_WHY), waits, timedelta(minutes=9))
+            assert cast(machine.Order, red.order).kind == "fix_checks"
+            late = step(running, waits, machine.CHECKS_WAIT + timedelta(minutes=1))
+            assert cast(machine.Order, late.order).reason == machine.CHECKS_REASON
+
+
+def test_a_review_2_that_has_its_job_keeps_it_while_a_light_check_runs_again() -> None:
+    green = facts(ci="success", records=True, review1=clean(1))
+    given = delivered(step(green, State()))
+    assert given.step == "review_2"
+    again = step(replace(green, ci="pending", wait=(machine.CHECKS_PENDING, None, ())), given, timedelta(minutes=5))
+    assert (again.step, again.order) == ("review_2", given.order)
+
+
+def test_a_head_whose_light_checks_nothing_would_end_gets_its_review_2() -> None:
+    """A fork's head nobody started checks for, checks held without a red or running one, and, by review comments, the
+    draft that gets its label `ci` with the job `review_2`; held checks with open rows wait."""
+    pending = facts(ci="pending", review1=clean(1), wait=(machine.LIGHT_MISSING, None, ()))
+    fork = replace(pending, records=True, wait=(machine.FORK_HEAD, None, ()))
+    held = replace(pending, records=True, wait=(machine.CHECKS_HELD, None, ()))
+    for found in (pending, fork, held):
+        assert cast(machine.Order, step(found, State()).order).kind == "review_2"
+    waits = step(replace(held, rows_open=True), State())
+    assert (waits.step, waits.order, waits.wait_reason) == ("checks", None, machine.CHECKS_HELD)
+
+
+def test_no_review_2_is_ordered_in_a_running_turn_before_green_light_checks() -> None:
+    turn = facts(leads=True, records=True, turn_ended=False, review1=clean(1), ci="pending")
+    turn = replace(turn, wait=(machine.CHECKS_PENDING, None, ()))
+    begun = State(step="review_1", repo=REPO, number=7, head=HEAD, since=NOW, quick=True)
+    waits = step(turn, begun)
+    assert (waits.step, waits.order) == ("review_1", None)
+    assert cast(machine.Order, step(replace(turn, ci="success"), begun).order).kind == "review_2"
