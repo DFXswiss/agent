@@ -553,6 +553,7 @@ Authors: the
 owner (browser) or a device that holds `CK` and acted on a device request of the owner.
 `version` = previous version
 + 1 (1 for a new record), set by the author and checked by the hub against `expected_version`.
+Residual risk, for every kind of credential record: the agent tool and the web client do not detect a hub that serves an older, correctly signed version, because they keep no newest version they saw; a device detects it only against the version in its cache.
 
 **GitHub identities (KOR-47, ADR-078).**
 An owner may hold several `github` records (one per GitHub account; the

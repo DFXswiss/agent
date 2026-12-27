@@ -156,9 +156,9 @@ def test_what_a_read_text_can_never_reach(group: str) -> None:
         "It could also write a standing instruction, the mission text, the repository list or the state",
         "Such a write outlives the session and reaches the user's other orchestrator",
         "no check can prove it, and no confirmation of the user comes first.",
-        "the audit names author and version of each write (`mission history`), the hub keeps the former versions sealed,"
-        " the session of a task is refused (`orchestrator_only`), and the user is notified of each write an agent makes,"
-        " except of the state.",
+        "the audit names author and version of each write (`mission history`), the hub keeps the former versions"
+        " sealed, the session of a task is refused (`orchestrator_only`), and the user is notified of each write an"
+        " agent makes, except of the state.",
     ],
 )
 def test_the_adr_names_what_a_deceived_write_of_the_mission_leaves(statement: str) -> None:

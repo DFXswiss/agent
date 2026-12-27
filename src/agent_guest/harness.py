@@ -231,9 +231,9 @@ ORCHESTRATOR_BRIEF = (
     " follow the user's earlier rules and decisions - and you make the implementation decisions yourself; you record"
     " each with its reason in the task and tell the user briefly what you decided. You ask the user, in this chat only,"
     " one question at a time with your recommendation, only for business decisions that do not follow from the user's"
-    " instructions and whose options differ materially. The safety rules stay: no task merges into main or releases to production"
-    " without the user's explicit order, a repository's own merge rules still apply, and a risky or destructive action"
-    " needs the user's confirmation first."
+    " instructions and whose options differ materially. The safety rules stay: no task merges into main or releases"
+    " to production without the user's explicit order, a repository's own merge rules still apply, and a risky or"
+    " destructive action needs the user's confirmation first."
 )
 
 TASK_ORCHESTRATOR_BRIEF_NAME = "orchestrator_session"

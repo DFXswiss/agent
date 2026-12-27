@@ -1939,6 +1939,7 @@ While your user has stored no mission, `mission show` prints a general one with 
 `mission set` replaces a whole document: read it first and name the `version` and the `record` you read with `--base-version` and `--base-record`; only a document nobody has stored needs none.
 When another orchestrator wrote meanwhile, or deleted the document and created it again, the call is refused (`mission_base_stale`) with the present `version` and `record`, and nothing is changed.
 A write answers its `version` and `record`, the base of your next one.
+A change of a list that changes nothing answers `stored` false with the present ones; while nothing is stored they are 0 and null, and the next `mission set` needs no base.
 `--text -` reads the content from stdin; `repositories` takes one `owner/name` per line, `instructions` the JSON list `mission show` prints.
 `add` and `remove` need no version: they change the stored list, and an entry that is there already, or gone already, changes nothing.
 `mission history` lists the writes; a rotation of the credential key raises the version too and is not listed.

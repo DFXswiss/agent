@@ -220,6 +220,22 @@ def test_repositories_are_added_and_removed_once(tool: Tool, hub: HubFake, accou
     assert shown(tool, "repositories")["repositories"] == [OTHER]
 
 
+def test_a_change_that_stores_nothing_names_no_record_that_does_not_exist(
+    tool: Tool, hub: HubFake, account: User
+) -> None:
+    """Its `version` and `record` are the base of the next `mission set`, also while nothing is stored."""
+    remove = ("mission", "repositories", "remove", "--repo", OTHER)
+    nothing = {"ok": True, "doc": "repositories", "stored": False, "version": 0, "record": None}
+    assert tool.run(*remove) == (0, nothing)
+    assert hub.credentials == {}
+    put = ("mission", "set", "--doc", "repositories", "--text", REPO)
+    code, done = tool.run(*put, "--base-version", str(nothing["version"]))
+    assert (code, done["version"]) == (0, 1)
+    assert tool.run(*remove) == (0, {**nothing, "version": 1, "record": done["record"]})
+    assert base(hub, account, "repositories")[-1] == done["record"]
+    assert tool.run(*put, *base(hub, account, "repositories"))[1]["version"] == 2
+
+
 def test_instructions_keep_the_words_and_their_date(tool: Tool, hub: HubFake, account: User) -> None:
     add = ("mission", "instructions", "add", "--text")
     assert tool.run(*add, "Ask one question.\n", "--date", "2026-12-01")[1]["version"] == 1

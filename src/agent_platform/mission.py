@@ -168,13 +168,15 @@ def parse_content(name: str, raw: str) -> Any:
 
 
 def _write(account: Account, name: str, body: dict[str, Any], guard: Guard) -> dict[str, Any]:
-    """Store `body` when `guard` allows it; the answer names the version and the record the next write is based on."""
+    """Store `body` when `guard` allows it; the answer names the version and the record the next write is based on
+    (`record` None when nothing is stored and nothing was written)."""
     new_id = uuid7()
     held: list[object] = []
 
     def judged(asked: Mapping[str, Any], record: object, stored: Mapping[str, Any] | None) -> dict[str, Any] | None:
-        held[:] = [new_id if record is None else _record_id(record)]
-        return guard(asked, record, stored)
+        kept = guard(asked, record, stored)
+        held[:] = [new_id if record is None and kept is None else _record_id(record)]
+        return kept
 
     answer = put_record(account, DOCUMENTS[name].kind, body, judged, new_id=new_id)
     return {"doc": name, **answer, "record": held[0]}
