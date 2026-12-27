@@ -303,7 +303,7 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
     if executor and relay.serves(request.connection, request.device_id, root, online):
         section["relay"] = {
             "sessions": relay.listed(request.connection, request.device_id, root, online),
-            "runs": runs.listed(request.connection, request.device_id),
+            "runs": runs.listed(request.connection, request.device_id, request.now),
         }
     if executor:
         section["checks"] = _checks(request)
