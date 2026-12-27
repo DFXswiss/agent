@@ -7,6 +7,7 @@ import type { PlatformConfig } from '../../../src/core/config/check';
 import { b64uDecode } from '../../../src/core/encoding/b64u';
 import { Secret } from '../../../src/core/crypto/secret';
 import { signWrap, wrapKey } from '../../../src/core/crypto/wrap';
+import { HubError } from '../../../src/core/net/signedFetch';
 import { setConfig } from '../../../src/core/store/slices/config';
 import { sealed } from '../github/identity-hub';
 import { TS } from '../log/world';
@@ -86,9 +87,15 @@ export async function orgWorld(options: { member?: boolean; on?: boolean; noPlat
   return { t, hub, key, answer };
 }
 
-/** The organization's waiting subscriptions of the second program beside the first program's (`orgWorld`): `plain` the
- *  primary one without a name, `named` a further one with a name, `shut` one that does not open here. */
-export async function orgPrograms(world: Awaited<ReturnType<typeof orgWorld>>) {
+/** A hub before the one list (PR-3381): it refuses the parameter it does not know without naming it. */
+export function refuseOneList(target: string): void {
+  if (target.includes('list=one')) throw new HubError('request_invalid', 400);
+}
+
+/** The organization's waiting subscriptions of the second provider beside the first one's (`orgWorld`): `plain` the
+ *  primary one without a name, `named` a further one with a name, `shut` one that does not open here; `older`: from a
+ *  hub before the one list, which names them in an array of their own. */
+export async function orgPrograms(world: Awaited<ReturnType<typeof orgWorld>>, older = false) {
   const { t, key, answer } = world;
   const plain = '0190f000-0000-7000-8000-0000000000d1';
   const named = '0190f000-0000-7000-8000-0000000000d2';
@@ -101,7 +108,7 @@ export async function orgPrograms(world: Awaited<ReturnType<typeof orgWorld>>) {
     [shut, login, Secret.random()],
     [quiet, login, key],
   ] as const;
-  const program_records = await Promise.all(
+  const records = await Promise.all(
     bodies.map(async ([id, content, sealer]) => ({
       kind: 'openai_subscription',
       record: await sealed(t, { id, owner: t.org, kind: 'openai_subscription', body: content, key: sealer }),
@@ -117,11 +124,22 @@ export async function orgPrograms(world: Awaited<ReturnType<typeof orgWorld>>) {
       need: id === quiet ? null : { cause: 'token_refused', blocker: 'manual', since: TS },
     })),
   );
-  t.client.on(`GET /v1/orgs/${t.org}/subscriptions`, () => ({
-    ...answer,
-    program_records,
-    owner_requests: { count: 4, subscriptions: [plain, named, shut, A] },
-  }));
+  const owner_requests = { count: 4, subscriptions: [plain, named, shut, A] };
+  t.client.on(`GET /v1/orgs/${t.org}/subscriptions`, (_body, target) => {
+    if (older) {
+      refuseOneList(target);
+      return { ...answer, program_records: records, owner_requests };
+    }
+    return {
+      ...answer,
+      subscriptions: [
+        ...records.map(({ record: _record, ...row }) => ({ ...row, provider: 'openai' })),
+        ...answer.subscriptions,
+      ],
+      records: [...records.map(({ id, record }) => ({ id, record })), ...answer.records],
+      owner_requests,
+    };
+  });
   return { plain, named, shut, quiet };
 }
 

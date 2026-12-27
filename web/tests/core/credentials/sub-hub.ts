@@ -37,6 +37,8 @@ export interface Row {
   version: number;
   reading: unknown;
   owner?: string;
+  /** The kind of its record, the first provider's without one. */
+  kind?: string;
 }
 
 export class SubHub {
@@ -83,6 +85,8 @@ export class SubHub {
     return {
       subscriptions: this.ordered().map(([id, row]) => ({
         id,
+        kind: row.kind ?? 'claude_subscription',
+        provider: row.kind === 'openai_subscription' ? 'openai' : 'claude',
         owner_id: this.t.me.id,
         primary: row.primary,
         version: row.version,
@@ -144,7 +148,12 @@ export class SubHub {
   ) {
     // a record written again gets the next version, as every write at the hub does
     const version = (this.rows.get(id)?.version ?? 0) + 1;
-    const options: Parameters<typeof sealed>[1] = { id, kind: 'claude_subscription', body: content, version };
+    const options: Parameters<typeof sealed>[1] = {
+      id,
+      kind: extra.kind ?? 'claude_subscription',
+      body: content,
+      version,
+    };
     if (extra.author !== undefined) options.author = extra.author;
     if (extra.key !== undefined) options.key = extra.key;
     const record = await sealed(this.t, options);

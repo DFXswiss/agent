@@ -1,20 +1,16 @@
-// U-WEB-ui-subscriptions (ADR-1892, ADR-1882 as amended on 2026-12-25): "Manage subscriptions" of an active admin of an
-// organization: its subscriptions of both agent programs stand in one list below the own ones, with the same card and
-// actions - add, log in, name and note, mailbox (first program), log out, remove and move back - and an own
-// subscription of either program moves to the organization. Every failure says what to do; the full list is the page of
+// U-WEB-ui-subscriptions (ADR-1892, ADR-1882 as amended on 2026-12-27): "Manage subscriptions" of an active admin of an
+// organization: its subscriptions of both providers stand in one list below the own ones of both, with the same card
+// and actions - add, log in, name and note, mailbox (first provider), log out, remove and move back - and an own
+// subscription of either provider moves to the organization. Every failure says what to do; the full list is the page of
 // the own ones with the organization in its address. Nobody but an active admin sees anything of it.
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { useState } from 'react';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { PlatformConfig } from '../../src/core/config/check';
 import { HubError } from '../../src/core/net/signedFetch';
-import { setConfig } from '../../src/core/store/slices/config';
 import { setProfile } from '../../src/core/store/slices/me';
 import { setLog } from '../../src/core/store/slices/orgs';
 import { programTarget } from '../../src/ui/subscriptions/AddOrgSubscription';
 import { SubscriptionCard } from '../../src/ui/subscriptions/SubscriptionCard';
 import { SubscriptionManager, SubscriptionManagerAll } from '../../src/ui/subscriptions/SubscriptionManager';
-import { ProgramSubscription } from '../../src/ui/settings/sections/credentials/ProgramSubscription';
 import {
   fill,
   manageDevices,
@@ -75,28 +71,29 @@ const rows = (list: string) =>
   );
 
 describe('the list of the organization', () => {
-  it('shows both programs in one list with the same card, the ones that need attention first', async () => {
+  it('shows both providers in one list with the same card, the ones that need attention first', async () => {
     const { t } = await page();
     await screen.findByTestId('orgmanage.list');
-    expect(rows('orgmanage.list')).toEqual([P2, P1, P3, A]);
-    expect(rows('submanage.list')).toEqual([SEAT]);
+    expect(rows('orgmanage.list')).toEqual([P2, P3, P1, A]);
+    // the user's own ones of both providers stand in one list as well
+    expect(rows('submanage.list')).toEqual([MINE, SEAT]);
     expect(screen.getByRole('list', { name: /^The organization's subscriptions that need/ })).toBeVisible();
     // the only organization is shown at once, without a choice
     expect(screen.queryByTestId('orgmanage.pick')).toBeNull();
     const second = within(await card(P2));
     expect(second.getByTestId('subcard.title')).toHaveTextContent(/^second@example\.com$/);
     expect(second.getByTestId('subcard.detail')).toHaveTextContent(/^Second$/);
-    expect(second.getByTestId('subcard.program')).toHaveAttribute('data-program', 'openai');
+    expect(second.getByTestId('subcard.provider')).toHaveTextContent(/^ChatGPT$/);
     expect(second.getByTestId('subcard.state')).toHaveTextContent(/^Login needed$/);
     expect(second.queryByTestId('subcard.use-kind')).toBeNull();
     // the primary one is nobody's "own sessions" and is managed like the others
     const first = within(await card(P1));
     expect(first.queryByTestId('subcard.detail')).toBeNull();
-    expect(first.queryByTestId('subcard.same-account')).toBeNull();
     // the card's own words: this login is stored, so it does not say that it was not kept
-    expect(within(await card(P3)).getByTestId('subcard.same-account')).toHaveTextContent(
-      /^Same account as first@example\.com: both share one quota\. Remove one of them\.$/,
+    expect(first.getByTestId('subcard.same-account')).toHaveTextContent(
+      /^Same account as First@example\.com: both share one quota\. Remove one of them\.$/,
     );
+    expect(within(await card(P3)).queryByTestId('subcard.same-account')).toBeNull();
     expect(await entries(P1)).toEqual(['Log in again', 'Name and note', 'Move back to me', 'Log out', 'Remove']);
     expect(await entries(A)).toEqual([
       'Log in again',
@@ -107,7 +104,16 @@ describe('the list of the organization', () => {
       'Remove',
     ]);
     expect(await entries(SEAT)).toContain('Move to an organization');
-    expect(within(await card(SEAT)).queryByTestId('subcard.program')).toBeNull();
+    expect(within(await card(SEAT)).getByTestId('subcard.provider')).toHaveAttribute('data-provider', 'claude');
+    // the user's own one of the second provider is managed on its card like every other, also as the own sessions' one
+    expect(within(await card(MINE)).getByTestId('subcard.use-kind')).toHaveAttribute('data-use', 'own');
+    expect(await entries(MINE)).toEqual([
+      'Log in again',
+      'Name and note',
+      'Move to an organization',
+      'Log out',
+      'Remove',
+    ]);
     expect(screen.queryByTestId('orgmanage.rotation')).toBeNull();
     expect(t.client.of(`GET /v1/orgs/${t.org}/subscriptions`)).toHaveLength(1);
   });
@@ -223,7 +229,7 @@ describe('the full list of the organization', () => {
       await w.put(`0190f000-0000-7000-8000-00000000080${index}`, body({ name: `Seat ${index}`, email: null }));
   };
 
-  it('is reached by "Show all" and has search, order and the filters program and state', async () => {
+  it('is reached by "Show all" and has search, order and the filters provider and state', async () => {
     const { t, router } = await page({}, '/subscriptions/manage', many);
     fireEvent.click(await screen.findByTestId('orgmanage.overview.show-all'));
     await screen.findByTestId('orgmanage.all.rows');
@@ -235,14 +241,14 @@ describe('the full list of the organization', () => {
       'data-list',
       'subscriptions.manage.org',
     );
-    fireEvent.change(screen.getByLabelText('Program'), { target: { value: 'openai' } });
+    fireEvent.change(screen.getByLabelText('Provider'), { target: { value: 'openai' } });
     expect(new Set(rows('orgmanage.all.rows'))).toEqual(new Set([P1, P2, P3]));
     fireEvent.change(screen.getByLabelText('State'), { target: { value: 'login_needed' } });
     expect(rows('orgmanage.all.rows')).toEqual([P2]);
     fireEvent.change(screen.getByLabelText('State'), { target: { value: '' } });
     fireEvent.change(screen.getByTestId('orgmanage.all.sort'), { target: { value: 'name' } });
     expect(rows('orgmanage.all.rows').at(-1)).toBe(P2);
-    fireEvent.change(screen.getByLabelText('Program'), { target: { value: 'claude' } });
+    fireEvent.change(screen.getByLabelText('Provider'), { target: { value: 'claude' } });
     expect(rows('orgmanage.all.rows')).toHaveLength(9);
   });
 
@@ -274,10 +280,10 @@ describe('adding a subscription to the organization', () => {
       fireEvent.click(screen.getByTestId('orgadd.start'));
   };
 
-  it('logs a new one of the first program in on a device of the key', async () => {
+  it('logs a new one of the first provider in on a device of the key', async () => {
     const { t, d } = await page();
     await start({});
-    // the first program's needs a name
+    // the first provider's needs a name
     expect(screen.getByTestId('orgadd.start')).toBeDisabled();
     fireEvent.click(screen.getByTestId('orgadd.close'));
     await start({ program: 'claude', name: 'Docs', note: 'for the docs' });
@@ -289,7 +295,7 @@ describe('adding a subscription to the organization', () => {
     await waitFor(() => expect(t.client.of(`GET /v1/orgs/${t.org}/subscriptions`)).toHaveLength(reads + 1));
   });
 
-  it('logs a further one of the second program in by its new ID', async () => {
+  it('logs a further one of the second provider in by its new ID', async () => {
     const { t, d } = await page();
     await start({ program: 'openai', name: ' Third ' });
     await waitFor(() => expect(d.sent).toHaveLength(1));
@@ -303,13 +309,13 @@ describe('adding a subscription to the organization', () => {
     expect(screen.queryByTestId('orgprogram')).toBeNull();
   });
 
-  it('names the login of the second program by what the organization holds', () => {
+  it('names the login of the second provider by what the organization holds', () => {
     expect(programTarget(SECOND_ORG, ' ', '', false)).toEqual({ org: SECOND_ORG });
     expect(programTarget(SECOND_ORG, '', '', true).subscriptionId).toMatch(/^[0-9a-f-]{36}$/);
     expect(programTarget(SECOND_ORG, '', ' for reviews ', false)).toMatchObject({ note: 'for reviews' });
   });
 
-  it('offers the first program alone while the hub has no second one', async () => {
+  it('offers the first provider alone while the hub has no second one', async () => {
     await page({ multiAgent: false });
     fireEvent.click(await screen.findByTestId('orgmanage.add'));
     expect(screen.queryByTestId('orgadd.program.openai')).toBeNull();
@@ -420,7 +426,7 @@ describe('adding a subscription to the organization', () => {
         list,
         () =>
           new Promise((resolve, reject) => {
-            end = () => (fails ? reject(new HubError('unavailable', 503)) : resolve({ program_records: [] }));
+            end = () => (fails ? reject(new HubError('unavailable', 503)) : resolve({ subscriptions: [], records: [] }));
           }),
       );
       await w.d.respond(index, { step: 'done' }, true);
@@ -545,11 +551,11 @@ describe('moving a subscription', () => {
     fireEvent.click(seat.getByTestId('submove.yes'));
     await waitFor(() => expect(owner(SEAT)).toBe('org'));
     await waitFor(() => expect(rows('orgmanage.list')).toContain(SEAT));
-    await waitFor(() => expect(screen.getByTestId('submanage.empty')).toBeVisible());
+    await waitFor(() => expect(rows('submanage.list')).toEqual([MINE]));
     const back = await act(SEAT, 'move');
     expect(back.getByTestId('submove.text')).toHaveTextContent('moves back to you');
     fireEvent.click(back.getByTestId('submove.yes'));
-    await waitFor(() => expect(rows('submanage.list')).toEqual([SEAT]));
+    await waitFor(() => expect(rows('submanage.list')).toEqual([MINE, SEAT]));
     await waitFor(() => expect(rows('orgmanage.list')).not.toContain(SEAT));
     expect(owner(SEAT)).toBe('me');
   });
@@ -564,7 +570,7 @@ describe('moving a subscription', () => {
     const failed = await found.findByTestId('submove.failed');
     expect(failed).toHaveAttribute('data-code', 'not_moved_by_you');
     expect(failed).toHaveTextContent('Only the person who moved');
-    // the person holds a login of the program already (the hub allows this move here)
+    // the person holds a login of the provider already (the hub allows this move here)
     fail.start = [new HubError('conflict', 409, { reason: 'exists' })];
     fireEvent.click(found.getByTestId('submove.yes'));
     await waitFor(() => expect(found.getByTestId('submove.failed')).toHaveAttribute('data-code', 'program_exists'));
@@ -581,6 +587,7 @@ describe('moving a subscription', () => {
     let changed = 0;
     const item = {
       id: SEAT,
+      provider: 'claude',
       primary: false,
       status: 'logged_in',
       code: null,
@@ -597,62 +604,57 @@ describe('moving a subscription', () => {
     await waitFor(() => expect(changed).toBe(1));
   });
 
-  it('moves the own login of the second program from the page of the credentials', async () => {
-    const w = await manageWorld();
-    await fill(w);
-    let saved = 0;
-    const show = (stored: boolean) =>
-      mount(w.t, [{ path: '/a', element: <ProgramSubscription stored={stored} onSaved={() => (saved += 1)} /> }], '/a');
-    show(false);
-    expect(screen.queryByTestId('openai-subscription.move')).toBeNull();
-    cleanup();
-    show(true);
-    fireEvent.click(screen.getByTestId('openai-subscription.move'));
-    fireEvent.click(screen.getByTestId('submove.no'));
-    fireEvent.click(screen.getByTestId('openai-subscription.move'));
-    expect(screen.getByTestId('submove.text')).toHaveTextContent('no longer have it as your login');
-    fireEvent.click(screen.getByTestId('submove.yes'));
-    await waitFor(() => expect(saved).toBe(1));
+  it('moves the own login of the second provider like every own one, from its card', async () => {
+    const w = await page();
+    const found = await act(MINE, 'move');
+    expect(found.getByTestId('submove.text')).toHaveTextContent('no longer have it as your login');
+    fireEvent.click(found.getByTestId('submove.yes'));
+    await waitFor(() => expect(rows('orgmanage.list')).toContain(MINE));
+    await waitFor(() => expect(rows('submanage.list')).toEqual([SEAT]));
     expect(w.owner(MINE)).toBe('org');
-    expect(screen.queryByTestId('submove')).toBeNull();
+    // and logs in, is renamed, logged out and removed there; a person's login is compared with none
     cleanup();
-    // nobody but an admin of an organization is offered the move
-    setConfig(w.t.store, {
-      models: {},
-      defaults: {},
-      features: { org_subscriptions: false },
-    } as unknown as PlatformConfig);
-    show(true);
-    expect(screen.queryByTestId('openai-subscription.move')).toBeNull();
+    const again = await page();
+    const mine = await act(MINE, 'login');
+    await waitFor(() => expect(again.d.sent).toHaveLength(1));
+    expect(await again.d.opened(0)).toEqual({ kind: 'openai_subscription' });
+    const reads = again.t.client.of(`GET /v1/orgs/${again.t.org}/subscriptions`).length;
+    await again.d.respond(0, { step: 'done' }, true);
+    await waitFor(() => expect(mine.queryByTestId('orgprogram')).toBeNull());
+    expect(again.t.client.of(`GET /v1/orgs/${again.t.org}/subscriptions`)).toHaveLength(reads);
+    const named = await act(MINE, 'edit');
+    fireEvent.change(named.getByTestId('subcard.name'), { target: { value: 'Second' } });
+    fireEvent.click(named.getByTestId('subcard.save'));
+    await waitFor(async () => expect(await again.opened(MINE)).toMatchObject({ name: 'Second' }));
+    await act(MINE, 'logout');
+    expect(await screen.findByTestId('subcard.revoke')).toHaveTextContent('https://chatgpt.com/');
+    await act(MINE, 'remove');
+    fireEvent.click(screen.getByTestId('subcard.remove.yes'));
+    await waitFor(() => expect(again.hub.rows.has(MINE)).toBe(false));
+  });
+
+  it('says that no device of the user runs the login of the second provider', async () => {
+    const w = await page();
+    manageDevices(w, []);
+    const found = await act(MINE, 'login');
+    expect(await found.findByTestId('orgprogram.no-device')).toHaveTextContent('No platform device');
   });
 
   it('names the ones that do not open here after the move of a login, until the user closes that', async () => {
-    const w = await manageWorld();
-    await fill(w);
-    await w.put(P3, programBody(), { program: true, key: w.t.credKey });
-    let saved = 0;
-    // the caller's list may show already that the login is gone from the own ones
-    const Page = () => {
-      const [stored, setStored] = useState(true);
-      return (
-        <>
-          <button type="button" data-testid="reread" onClick={() => setStored(false)} />
-          <ProgramSubscription stored={stored} onSaved={() => (saved += 1)} />
-        </>
-      );
-    };
-    mount(w.t, [{ path: '/a', element: <Page /> }], '/a');
-    fireEvent.click(screen.getByTestId('openai-subscription.move'));
-    fireEvent.click(screen.getByTestId('submove.yes'));
+    const w = await page({}, undefined, async (world) => {
+      await fill(world);
+      await world.put(P3, programBody(), { program: true, key: world.t.credKey });
+    });
+    const found = await act(MINE, 'move');
+    fireEvent.click(found.getByTestId('submove.yes'));
     const note = await screen.findByTestId('submove.not-compared');
     expect(note).toHaveTextContent('The subscription was moved.');
     expect(within(note).getByTitle(P3)).toBeVisible();
     expect(within(note).getByRole('listitem')).toHaveAttribute('data-code', 'decrypt_failed');
-    expect([w.owner(MINE), saved]).toEqual(['org', 0]);
-    fireEvent.click(screen.getByTestId('reread'));
-    expect(screen.getByTestId('submove.not-compared')).toBeVisible();
+    expect(w.owner(MINE)).toBe('org');
+    expect(rows('submanage.list')).toContain(MINE);
     fireEvent.click(screen.getByTestId('submove.close'));
-    expect(saved).toBe(1);
+    await waitFor(() => expect(rows('submanage.list')).toEqual([SEAT]));
     expect(screen.queryByTestId('submove')).toBeNull();
   });
 });

@@ -13,7 +13,7 @@ import { eventDay, localTimeZone } from '../../src/core/i18n';
 import { putEvents } from '../../src/core/store/slices/events';
 import { setPhase } from '../../src/core/store/slices/session';
 import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
-import { KIND } from '../../src/core/subscriptions/subscriptions';
+import { KIND } from '../../src/core/credentials/subscriptions';
 import { ConsumptionTab } from '../../src/ui/task-tabs/consumption/ConsumptionTab';
 import { CHILD, consumptionBody, MAIN } from '../core/consumption/world';
 import { credWorld, type CredWorld, storedRecord, SUBSCRIPTION } from '../core/credentials/world';

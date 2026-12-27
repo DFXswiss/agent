@@ -225,6 +225,19 @@ describe('Manage subscriptions: the full list', () => {
     expect(cards('submanage.all.rows').slice(0, 2)).toEqual([id(0), id(1)]);
   });
 
+  it('lists the subscriptions of both providers in one list and filters by the provider', async () => {
+    const { router } = await page('/subscriptions/manage/all', async (hub) => {
+      await hub.add(id(0), body({ name: 'First' }));
+      await hub.add(id(1), { token: 'not-real', name: 'Second' }, { kind: 'openai_subscription' });
+    });
+    await waitFor(() => expect(screen.getByTestId('submanage.all.rows')).toHaveAttribute('data-total', '2'));
+    fireEvent.change(screen.getByLabelText('Provider'), { target: { value: 'openai' } });
+    expect(address(router)).toBe('/subscriptions/manage/all?provider=openai');
+    expect(cards('submanage.all.rows')).toEqual([id(1)]);
+    fireEvent.change(screen.getByLabelText('Provider'), { target: { value: 'claude' } });
+    expect(cards('submanage.all.rows')).toEqual([id(0)]);
+  });
+
   it('orders by name also the subscriptions without one, which come first', async () => {
     await page('/subscriptions/manage/all?sort=name', async (hub) => {
       await hub.add(id(0), body({ name: 'Beta' }));

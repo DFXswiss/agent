@@ -232,8 +232,7 @@ function OwnAll() {
 }
 
 const matchesOrg = (entry: Managed, values: Readonly<Record<string, string>>): boolean =>
-  ofProvider(entry, values.provider) &&
-  (values.state === '' || entry.item.status === values.state);
+  ofProvider(entry, values.provider) && (values.state === '' || entry.item.status === values.state);
 
 /** The full list of an organization's subscriptions of both providers, for its active admin. */
 function OrgAll({ org }: { readonly org: string }) {

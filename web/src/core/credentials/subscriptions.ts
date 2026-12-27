@@ -778,12 +778,7 @@ async function changeKeys(
   return { opening: owned.keys, latest: sealingKey(context.store, owned) };
 }
 
-async function changeOnce(
-  context: RequestsContext,
-  id: string,
-  edit: Edit,
-  org?: string,
-): Promise<boolean> {
+async function changeOnce(context: RequestsContext, id: string, edit: Edit, org?: string): Promise<boolean> {
   const { userId, identity } = context.store.getState().me;
   if (userId === null || identity === null) refuse('unauthorized');
   const answer = (await fetchSubscription(context, id, org === undefined)) ?? refuse('not_found');

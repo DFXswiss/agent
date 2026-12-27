@@ -16,7 +16,7 @@ import { setProfile } from '../../src/core/store/slices/me';
 import { addKeys, setLog } from '../../src/core/store/slices/orgs';
 import { setPhase } from '../../src/core/store/slices/session';
 import type { AddressOutcome } from '../../src/core/subscriptions/addresses';
-import { KIND } from '../../src/core/subscriptions/subscriptions';
+import { KIND } from '../../src/core/credentials/subscriptions';
 import { OrgSubscriptionsScreen } from '../../src/ui/screens/subscriptions/OrgSubscriptionsScreen';
 import { SubscriptionsAllScreen } from '../../src/ui/screens/subscriptions/SubscriptionsAllScreen';
 import { issueLines } from '../../src/ui/subscriptions/AddressOutcomes';
@@ -94,7 +94,7 @@ describe('the rows and the notices of an organization (ADR-1892)', () => {
     await waitFor(() => expect(t.client.of(list(t)).length).toBeGreaterThan(reads));
   });
 
-  it('logs a waiting one of the second program in, which has no mailbox of its own', async () => {
+  it('logs a waiting one of the second provider in, which has no mailbox of its own', async () => {
     const world = await orgWorld();
     const { t } = world;
     const { plain, named, shut } = await orgPrograms(world);
