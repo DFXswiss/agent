@@ -197,9 +197,17 @@ def list_mine(
 
 _EXPIRED = "SELECT DISTINCT target_id FROM hub.deploy_attention WHERE not_after <= %(now)s"
 """The targets with a record whose request expired: one range of `deploy_attention_expiry`."""
-_OPEN = "SELECT DISTINCT target_id FROM hub.deploy_entry WHERE kind = 'proposal' AND not_after > %(now)s"
-"""The targets with a proposal that has not expired, whose record may be missing (a person who reads the workgroup
-again, a lost row): one range of `deploy_entry_open`, at most a day of proposals."""
+_OPEN_PAGE = (
+    "SELECT not_after, target_id FROM hub.deploy_entry WHERE kind = 'proposal' AND (not_after, target_id) > (%s, %s)"
+    " ORDER BY not_after, target_id LIMIT %s"
+)
+"""One page of the proposals that have not expired, whose target's record may be missing (a person who reads the
+workgroup again, a lost row): at most `OPEN_PAGE` entries of `deploy_entry_open_target` after the cursor, so the look
+stays within the hub's bound at any number of open requests. Two proposals of one target with the same expiry are one
+place of the cursor; the look needs the target only once."""
+OPEN_PAGE = 200
+_LAST = UUID(int=2**128 - 1)
+"""Behind every target: with the hub's time the cursor before the first proposal that expires later."""
 _LOST_PAGE = (
     "SELECT a.target_id, a.user_id, (SELECT 1 FROM hub.wg_access w JOIN hub.wg g ON g.id = w.wg_id"
     " JOIN hub.org_member m ON m.org_id = g.org_id AND m.principal_id = w.user_id AND m.removed_seq IS NULL"
@@ -213,13 +221,25 @@ LOST_PAGE = 200
 _FIRST = (UUID(int=0), UUID(int=0))
 
 
-def due(connection: Connection, now: datetime) -> list[UUID]:
-    """The targets the job derives again (`_EXPIRED`, `_OPEN` and the pages of `_LOST_PAGE`), sorted; each statement
-    in its own transaction."""
+def _open(connection: Connection, now: datetime) -> set[UUID]:
+    """The targets with a proposal that has not expired: the pages of `_OPEN_PAGE`, each in its own transaction."""
     found: set[UUID] = set()
-    for statement in (_EXPIRED, _OPEN):
+    after = (now, _LAST)
+    while True:
         with connection.transaction():
-            found.update(row[0] for row in connection.execute(statement, {"now": now}).fetchall())
+            rows = connection.execute(_OPEN_PAGE, (*after, OPEN_PAGE)).fetchall()
+        found.update(row[1] for row in rows)
+        if len(rows) < OPEN_PAGE:
+            return found
+        after = (rows[-1][0], rows[-1][1])
+
+
+def due(connection: Connection, now: datetime) -> list[UUID]:
+    """The targets the job derives again (`_EXPIRED`, the pages of `_OPEN_PAGE` and those of `_LOST_PAGE`), sorted; each
+    statement in its own transaction."""
+    with connection.transaction():
+        found = {row[0] for row in connection.execute(_EXPIRED, {"now": now}).fetchall()}
+    found |= _open(connection, now)
     after = _FIRST
     while True:
         with connection.transaction():
