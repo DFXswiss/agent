@@ -3849,6 +3849,7 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
   The page of every pull request asks each organization of the user for them with `GET /v1/orgs/{org}/release-reviews`, whether a task links the pull request or not: the automation opens a release without a task, and only this answer says that it is one.
   An organization that answers `404` shows nothing and is not asked again until the page is opened anew, and several that keep the release are told apart by their name.
   The hub derives each state for exactly the present head: not started, running, passed, not passed, not finished, or outdated (a result exists only for an older head); the page counts nothing itself and refuses an answer of another form as a whole.
+  The result may be of a review another release pull request with the same head has; its task and its report are linked all the same.
   A row shows the state in words with its ring, the number of blocking findings, the time, the older head of an outdated result, and the links to the task and the report; a finding itself is never shown.
   The link to the report is the line `Report: <URL>` of the record's sealed text (`core/records/sealed.ts` `readReleaseTexts`), only for a GitHub address and only for a user whose browser opens that text; otherwise the row has no such link.
   The button stands only where the hub offers the start (a live release grant, a state that can start, a workgroup to start in, and a known commit of `main`).
@@ -4274,6 +4275,11 @@ The measured values open by themselves only for the warnings of the host beside 
   which evicts old entries; an event of these pages whose header names no device writes nothing at all.
   `agent-platform device list` does the same for an admin (all pages of the profile events, the same rule), and
   `device add --this-computer` names the new device after its Mac right away under the same rule.
+  Since ADR-3033 the label written is "<host name> · <hardware>" when the hub names the host name of a platform device (`host_name`), the host name alone without a hardware name, and the hardware name alone while no host name is known or the two together exceed the label limit.
+  It is written only while the device has no label: directly before each write the client reads every page of the profile events again and writes only while no event names the device; a rename in the short moment between that read and the write is not excluded, as with the first label before.
+  A label that exists is never replaced, also one that is only the hardware name (an earlier proposal): this list and the fleet page (§7.6) name a platform device whose label is missing or exactly its hardware name by its host name instead, without any write.
+  A computer without a model proposes its host name as its hardware name: when the hardware name is the host name (equal but for case and surrounding space, or the full host name whose first label it is) the first label is the host name alone, and the fleet page shows the name once and not again as hardware.
+  The client also runs it when an admin opens `/platform/fleet` (once per org and sign-in, a failure at the next open), and `agent-platform device list` does the same.
 
 ### 7.4 Platform invitations (`/platform/invites`, `platform:inviter`)
 
@@ -4355,6 +4361,8 @@ all still shown, in these places:
   The name column shows only the device's own name: a label that also writes hardware (the hardware name, a Mac's hardware name in any case, a chip or a size such as "96 GB" or "28 cores") is shown without it, for example "dfx02" for "dfx02 Mac Studio M3 Ultra" or "dfx256" for "Mac mini M4 Pro (dfx256)" (`shortLabel`).
   The whole label stays the title of the name's link, a term of the search of the full list and a value "Label" on the device's page.
   A label that is nothing but hardware, and the hardware name of a device without a label, stay whole, and a name that more than one listed device shows gets its number as before.
+  Since ADR-3033 a platform device whose label is missing or nothing but hardware is named by the host name the hub serves (`host_name`), so devices of one model read apart without a number; a hardware-only label then stays the title of the link and the value "Label" on the device's page, and the hardware name a value of its own there.
+  The search and the order by name use the shown name; "· no. n" remains only for names that are truly equal.
   Only a hardware name in the form a Mac reports it (`<type> [<model>] [<chip> [<variant>]]`, for example "Mac Studio M3 Ultra") is split; any other name stands whole in the column of the model where the shown name does not already say it, and is never guessed apart.
   The CPU cores are the logical CPUs the runner reports (`capacity.cpus`), the total memory is `capacity.memory_total_mib`, and the total disk is `disk_limit_bytes` of the newest device sample, the size of the volume that holds the VMs.
   These totals stand apart from the bars of the use, and a value the device did not report is a dash.

@@ -2373,6 +2373,37 @@ describe('platform overview: devices of one model and their work', () => {
     expect(screen.getByTestId('platform-fleet.screen').textContent).not.toMatch(/001[4-7]/);
   });
 
+  it('names a platform device whose label is missing or only its hardware by its host name at the first visit, without writing a label (ADR-3033)', async () => {
+    const w = await adminWorld();
+    // DEVICE: the hardware name as its label (an earlier proposal); OTHER_DEVICE: no label; THIRD: a person's label
+    deviceLabel(w, DEVICE, 'Mac mini M4', 300);
+    deviceLabel(w, THIRD, 'Build machine', 301);
+    w.client.on(GET, () =>
+      fleetBody(w, {
+        devices: [
+          deviceJson({ name_hint: 'Mac mini M4', host_name: 'runner-07' }),
+          deviceJson({ device_id: OTHER_DEVICE, name_hint: 'Mac mini M4', host_name: 'runner-08' }),
+          deviceJson({ device_id: THIRD, name_hint: 'Mac mini M4', host_name: 'runner-09' }),
+        ],
+        vms: [],
+        summary: { devices: 3, online: 3, paused: 0, vms: 0, memory_alarms: 0, active_vms: 0, active_sessions: 0 },
+      }),
+    );
+    mount(w, at, '/platform/fleet');
+    await waitFor(() => expect(devices()).toHaveLength(3));
+    expect(link(DEVICE)).toHaveTextContent(/^runner-07$/);
+    expect(link(DEVICE)).toHaveAttribute('data-source', 'host');
+    expect(link(OTHER_DEVICE)).toHaveTextContent(/^runner-08$/);
+    expect(link(OTHER_DEVICE)).toHaveAttribute('data-source', 'host');
+    // a person's label stays the name
+    expect(link(THIRD)).toHaveTextContent(/^Build machine$/);
+    expect(link(THIRD)).toHaveAttribute('data-source', 'label');
+    // the names come from the hub's answer and the labels the client holds: no label is written for them
+    expect((w.hub.events as { header: { kind: string } }[]).filter((e) => e.header.kind === 'device.profile')).toEqual(
+      [],
+    );
+  });
+
   it('shows the active work apart from the inventory and orders by it; paused beside online', async () => {
     const w = await adminWorld();
     w.client.on(GET, () => model(w));
