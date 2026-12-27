@@ -5814,7 +5814,7 @@ covers that.
 - Module: `src/agent_runner/guestlink/reader.py`
   - Items: none - transport loop only
 - Module: `src/agent_runner/hardware.py`
-  - Items: none - reports name proposal
+  - Items: none - reports name proposal and host name (display only, ADR-3033)
 - Module: `src/agent_runner/host.py`
   - Items: none - host injection seams
 - Module: `src/agent_runner/hostbridge/__init__.py`

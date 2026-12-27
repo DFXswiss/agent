@@ -501,10 +501,12 @@ class StreamService:
         *,
         name: str | None = None,
         runner: runner_version.Reported | None = None,
+        host: str | None = None,
     ) -> None:
         """Serve one device socket from the upgrade to the disconnect (agent_hub.stream.ws); `features` are the
         capabilities the device announced (`agent_hub.device.features`), `name` the hardware name it proposed
-        (`agent_hub.device.name_hint`), `runner` the runner version it named (`agent_hub.device.runner_version`)."""
+        (`agent_hub.device.name_hint`), `host` its host name (`agent_hub.device.host_name`), `runner` the runner
+        version it named (`agent_hub.device.runner_version`)."""
         if self.closing:
             await websocket.close(RESTART)
             return
@@ -520,6 +522,7 @@ class StreamService:
             window,
             features=features,
             name=name,
+            host=host,
             effects=adopted,
             runner=runner,
         )

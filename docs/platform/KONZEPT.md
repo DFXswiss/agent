@@ -4258,7 +4258,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Ergänzt [E-74](#e-74) (die gehostete Session erreicht, was die lokale erreicht) für den gehosteten Orchestrator und [E-81](#e-81) (Codex und weitere Agentenprogramme).
   Erweitert nicht, was der Agent einer Task-Session darf ([E-72](#e-72)).
 - **Umsetzung:** offen – [ADR-1750](adr/1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md) (Regel, Geltungsbereich, Lücken G1 bis G8); die Lücken stehen unter [Offene Abweichungen](#d-offen) (Zeile „E-91 Gleichstellung lokaler Agenten und des gehosteten Orchestrators“).
-  Point 4: partly – [ADR-2807](adr/2807-both-orchestrators-of-a-user-have-the-same-mission.md); [orchestrator-mission.md](orchestrator-mission.md) names per duty what it needs and what is still open.
+  Point 4: built – [ADR-2807](adr/2807-both-orchestrators-of-a-user-have-the-same-mission.md); [orchestrator-mission.md](orchestrator-mission.md) names per duty what it needs.
 
 <a id="e-92"></a>
 
@@ -4601,6 +4601,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Der Hub hält sie, den Head und den Task im Klartext für jeden Pull Request, den ein Task über die Plattform anlegt oder pusht, aus den Registrierungen dieser Operationen.
   Ändert für die Aufrufe dieses Konzepts Abschnitt 6 von [ADR-1191](adr/1191-every-hub-api-call-answers-within-100-ms.md) und [E-87](#e-87): Statt Zahlen bei einem Volumen wie dem der Produktion zeigen die normalen Zeittests des Repositories die 100 ms, einmal vor der Umschaltung; die Grenze selbst bleibt.
   Hält [E-66](#e-66) und [E-67](#e-67).
+- **Ergänzt am 2026-12-26:** Ein Review bleibt gültig, wenn ein neuer Head nur den Ziel-Branch aufnimmt und die eigene Änderung des Pull Requests dieselbe bleibt; der Hub beweist das mit einem Vergleich, und nur die Checks müssen am neuen Head grün sein.
+  Das gilt für alle Repositories, mit denen die Plattform arbeitet, aus einer einzigen zentralen Definition und ohne einen Eintrag je Repository; auch der Merge der Plattform und Auto-Merge zählen den Review dann.
+  - **Umsetzung:** [ADR-2930](adr/2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md).
 - **Umsetzung:** offen – Konzept in [pull-request-records.md](pull-request-records.md).
   Ausserhalb der Kern-Repositories liest der Hub die Pull Requests selbst und setzt Ready selbst, hinter dem Schalter `pull_records_outside_hub`, aus in jeder Umgebung (#2531, Abschnitt „The hub acts outside the core repositories“); kein Gerät liest oder schreibt dafür GitHub ([E-88](#e-88), [E-93](#e-93)).
   Den Start ihrer Light-Checks nach einem Review-1-Record ohne Merge-Blocker baut #2549 hinter demselben Schalter; der Merge solcher Pull Requests durch den Hub folgt in einem eigenen Pull Request.
@@ -4935,7 +4938,7 @@ ist eine erfasste Ausnahme mit ihrem Grund.
   - Gebauter Stand heute (`develop` d5b9c6c): Der gehostete Orchestrator und ein lokal verbundener Agent desselben Nutzers sind noch nicht gleichgestellt.
     Der Hub verweigert ihm die Schritte von [ADR-1528](adr/1528-the-hosted-orchestrator-may-do-what-its-user-may.md) Abschnitt 3, die ein lokaler Agent macht (`ORCHESTRATOR_EXCEPTIONS`), sein Werkzeug jeden Pfad einer Option (`PATH_OPTIONS`; die Datei selbst trägt der MCP-Aufruf, Lücke G2).
     Its session has only the operations of [ADR-2807](adr/2807-both-orchestrators-of-a-user-have-the-same-mission.md) section 2.
-    Point 4 (the same mission): the parts under `Open` of [orchestrator-mission.md](orchestrator-mission.md) are not built yet - the passes and wakes, and the start of workflows by the hub.
+    Point 4 (the same mission) is built: each duty of [orchestrator-mission.md](orchestrator-mission.md) has its rights.
     Der Text des Harness-Blocks „Hosted orchestrator“ beschreibt noch gebaute Grenzen, und `AGENTS.md` nennt die Regel noch nicht.
     Geschlossen ist G4: Abschnitt 11a von [11-agent-access.md](spec/11-agent-access.md) und die Zeilen `telegram-unlink` und `telegram-disconnect` von [agent-parity.md](agent-parity.md) beschreiben den gebauten Stand.
     Geschlossen sind G3 (die Inventur der Operationen findet keine offene Lücke), G6 (`tests/platform/hub/agents/test_local_hosted_parity.py` hält die Gleichstellung fest) und die Merge-Steuerung des gehosteten Orchestrators ([ADR-1750](adr/1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md) Abschnitt 5).
@@ -4943,7 +4946,7 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Von G1 offen bleiben `recovery new`, `vnc`, die Befehle des KAS-Zugangs der Organisation
     (`credentials show-kas`, `reveal-kas`, `move-kas`, `delete-kas`, `set-kas`, solange `org_kas` und `org_subscriptions` beide eingeschaltet sind, und `subscriptions org-rotate` einer Organisation mit KAS-Zugang; ADR-418 in der Fassung vom 2026-12-23: nie an eine Session) und die Abo-Optionen `--vnc`, `--click` und `--from-kas` des Werkzeugs.
     Gap G8 is open: the hosted orchestrator writes a note about a pull request with `pull.note`, and a local agent has no command for it ([ADR-2925](adr/2925-notes-about-a-pull-request-stay-on-the-platform.md)).
-  - Schließt: die Lücken G1 bis G8 von [ADR-1750](adr/1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md) Abschnitt 4, je mit einer eigenen Änderung, die keine Bestätigung und keinen hardwaregestützten Nachweis abschwächt; `AGENTS.md` ergänzt eine Person; point 4: the pull requests [orchestrator-mission.md](orchestrator-mission.md) names
+  - Schließt: die Lücken G1 bis G8 von [ADR-1750](adr/1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md) Abschnitt 4, je mit einer eigenen Änderung, die keine Bestätigung und keinen hardwaregestützten Nachweis abschwächt; `AGENTS.md` ergänzt eine Person
 - Regel / Stelle: [E-92](#e-92) In sich geschlossene VMs und unabhängige Platzierung
   - Gebauter Stand heute (`develop` 0e570ae): Die VMs einer Session hängen an deren Gerät: die Arbeits-VM (ihr Spiegel kommt vom Gerät der Session), die Browser-VM und, solange es nicht stärker belegt ist, der Subagent; eine Arbeits-VM, die dort nicht passt, kommt nur auf ein anderes Gerät, wenn die ganze Session umzieht, sonst bleibt sie auf dem Gerät der Session.
     Den `test.run` platziert der Hub auf dem am wenigsten belasteten geeigneten Gerät ([ADR-1776](adr/1776-placed-test-runs.md)), solange der Schalter `placed_test_runs` an ist; er ist in `dev`, `stg` und `prd` aus, und solange er aus ist, läuft der `test.run` wie bisher auf dem Gerät der Session.

@@ -1961,7 +1961,9 @@ def _ready_failed(
       auto-merge. The hub's own decision without a device (`hubdecide`) has nobody who tells the task: before the
       bound it wants the Ready again at once, but only while the facts still want it (`conditions.ready_wanted`;
       otherwise the mark stays and a later pass looks again), and its audited `READIED` names the code of the attempt
-      before; the last failure it leaves to a device's report;
+      before; the last failure it leaves to a device's report. A Ready whose write provably never left the hub
+      (`readying.never_left`) is no attempt: once its wait ended it is wanted again in the same way, also in a device's
+      report, whose task is told of the new attempt but of no failure, unless the facts no longer want it;
     - no hub Ready of the head at all while the reader's row still shows the open draft at that head and the hub can
       write it now (`orphaned`: an older hub's order to a device of WP-29b, which writes no Ready, or a Ready the hub
       had no writer for): wanted again in this decision only when the reporting device announced `ready.hub` or its
@@ -1995,11 +1997,13 @@ def _ready_failed(
     attempted = readying.attempts(connection, kept.repo_id, kept.number, state.head_sha, looks=looks)
     exhausted = attempted >= readying.MAX_ATTEMPTS
     code = READY_CODES.get(found, "upstream_error")
-    if device is None and not exhausted:
-        if facts is not None and ready_wanted(facts, conditions, now, state.reason):
+    if not exhausted and (device is None or readying.never_left(found)):
+        wanted = facts is not None and ready_wanted(facts, conditions, now, state.reason)
+        if wanted:
             decision.ready = state.head_key
             decision.events.append((READIED, None, state.reason, code))
-        return
+        if wanted or device is None:
+            return
     decision.state = replace(state, readied=None)
     reason = READY_STOPPED if exhausted else None
     decision.events.append((NOT_READY, None, reason, code))

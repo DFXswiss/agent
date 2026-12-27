@@ -29,6 +29,7 @@ from agent_hub.db.pool import transaction
 from agent_hub.notices import coordinator as coordinator_notices
 from agent_hub.notices.routes import NOTICE_HINT
 from agent_hub.openpulls import store as openpulls
+from agent_hub.prflow import live
 from agent_hub.records import store as record_store
 from agent_hub.sessions import taskstate
 from agent_hub.sessions.effects import Effects
@@ -2414,6 +2415,100 @@ def test_a_stale_failure_wakes_nobody_and_a_red_run_is_re_run_once(ops: Ops) -> 
     fixing = _state(ops, task)
     assert fixing.order is not None
     assert (fixing.step, fixing.order.kind, fixing.rounds) == ("fixing", "fix_checks", 1)
+
+
+def _red_head(ops: Ops, *, fork: bool) -> tuple[str, str, datetime]:
+    """A task whose pull request has two clean reviews and one red run: task, repository and time."""
+    now = _now(ops)
+    task, session = _on(ops)
+    repo = _pull(ops, task)
+    _session(ops, session, "idle")
+    _review(ops, repo, 1, "no_defect", comment=701, at=now)
+    _review(ops, repo, 2, "no_defect", comment=702, at=now)
+    red = {"stale": 0, "red": True, "checks": "failure", "rerun": [[77, 1]]}
+    _checks(ops, repo, "failure", built=now, red=True, triage=red, more={"fork": fork})
+    return task, repo, now
+
+
+def _writing(ops: Ops, monkeypatch: pytest.MonkeyPatch, *, on: bool = True) -> None:
+    """The hub's full writer is registered for the organization, and its switches are on (or `hub_pr_live` is off)."""
+    monkeypatch.setattr(live, "WRITER", [live.OrgWriters({UUID(ops.desk.org): live.Unconfigured()})])
+    kept = ops.hub.app.state.hub
+    switches = kept.config.features
+    both = {features.HUB_PR_ORCHESTRATION, features.HUB_PR_LIVE}
+    found = switches.on | both if on else (switches.on | both) - {features.HUB_PR_LIVE}
+    config = dataclasses.replace(kept.config, features=features.Switches(switches.environment, frozenset(found)))
+    ops.hub.app.state.hub = dataclasses.replace(kept, config=config)
+
+
+@pytest.mark.usefixtures("comments_decide")  # the reviews are comments: they count while records_decide is off
+def test_a_red_run_the_hub_re_runs_itself_gives_no_session_a_job(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-1661 step 5 on the real path: with the hub's writer on, exactly one path re-runs the head."""
+    task, _repo, now = _red_head(ops, fork=False)
+    _writing(ops, monkeypatch)
+    assert _sweep(ops, now) == 0
+    waiting = _state(ops, task)
+    assert (waiting.order, waiting.reran, waiting.rerun_since) == (None, ((77, 1),), now)
+    assert not machine.ordered_rerun(_driver(ops, task), HEAD)  # the hub's re-run goes on
+    # switched off before the hub claimed it: nothing is lost, the session gets the job
+    _writing(ops, monkeypatch, on=False)
+    assert _sweep(ops, now + timedelta(minutes=1)) == 1
+    ordered = _state(ops, task).order
+    assert ordered is not None
+    assert ordered.kind == "rerun"
+    assert machine.ordered_rerun(_driver(ops, task), HEAD)
+
+
+@pytest.mark.parametrize("case", ["off", "fork", "no_writer"])
+@pytest.mark.usefixtures("comments_decide")
+def test_the_session_keeps_the_job_where_the_hub_re_runs_nothing(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    """The switch off, a fork's pull request (the planner re-runs none) or an organization without a writer."""
+    task, _repo, now = _red_head(ops, fork=case == "fork")
+    _writing(ops, monkeypatch, on=case != "off")
+    if case == "no_writer":
+        monkeypatch.setattr(live, "WRITER", [live.OrgWriters()])
+    assert _sweep(ops, now) == 1
+    ordered = _state(ops, task).order
+    assert ordered is not None
+    assert ordered.kind == "rerun"
+
+
+@pytest.mark.usefixtures("comments_decide")
+def test_a_head_the_hub_re_ran_gets_no_second_re_run_after_the_switch_went_off(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task, repo, now = _red_head(ops, fork=False)
+    key = "e" * 64
+    ops.desk.execute(
+        "INSERT INTO hub.core_pull_intent (id, org_id, repo_id, number, head_sha, kind, key, mode, detail, recorded_at)"
+        " VALUES (%s, %s, %s, %s, %s, 'ci_rerun', %s, 'live', '{}', %s)",
+        str(uuid7()),
+        ops.desk.org,
+        repo,
+        NUMBER,
+        HEAD,
+        key,
+        now,
+    )
+    ops.desk.execute(
+        "INSERT INTO hub.core_pull_intent_run (id, org_id, key, outcome, ran_at) VALUES (%s, %s, %s, 'claimed', %s)",
+        str(uuid7()),
+        ops.desk.org,
+        key,
+        now,
+    )
+    _writing(ops, monkeypatch, on=False)
+    assert _sweep(ops, now) == 0
+    assert _state(ops, task).order is None
+    later = now + machine.RERUN_WAIT + timedelta(seconds=1)
+    red = {"stale": 0, "red": True, "checks": "failure", "rerun": [[77, 1]]}
+    _checks(ops, repo, "failure", built=later, red=True, triage=red, more={"fork": False})  # the facts are read again
+    assert _sweep(ops, later) == 1  # it did not help: the fix
+    fixing = _state(ops, task).order
+    assert fixing is not None
+    assert fixing.kind == "fix_checks"
 
 
 def test_auto_merge_builds_the_facts_of_the_coordinator_s_pull_request(ops: Ops) -> None:
