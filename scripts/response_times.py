@@ -714,8 +714,8 @@ def since(ran: datetime) -> str:
 
 
 def fetch(git: Callable[..., str], blobs: Iterable[str]) -> None:
-    """Fetch these blobs at once into a clone without the contents of its files, as `read_blobs` of
-    `scripts/runner_raises.py` does: git fetches each one it lacks on its own."""
+    """Fetch these blobs at once into a clone without the contents of its files, as `read_blobs` of the check of the
+    runner raises does: git fetches each one it lacks on its own."""
     wanted = sorted(set(blobs))
     if wanted and git("config", "--default", "false", "--get", "remote.origin.promisor").strip() == "true":
         negotiation = ("-c", "fetch.negotiationAlgorithm=noop")
