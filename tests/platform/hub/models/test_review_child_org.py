@@ -135,7 +135,9 @@ def test_the_organizations_subscription_serves_an_owner_with_an_own_record_only_
     if not crossing:
         _settings(keys)
     child = _child(keys, ops, session)
-    assert _order(keys, child)[:3] == (("subscription", "shared", record) if crossing else ("subscription", "own", None))
+    assert _order(keys, child)[:3] == (
+        ("subscription", "shared", record) if crossing else ("subscription", "own", None)
+    )
 
 
 def test_without_a_relay_a_member_without_an_own_record_gets_the_reviewer_on_the_organizations_subscription(
@@ -650,8 +652,8 @@ def test_the_former_access_of_a_further_family_follows_the_step_the_decision_rea
 ) -> None:
     """`Reader.former` for the second program on what a decision keeps (`Reader.seen`, `Reader.candidates`): the own
     record used up with its release, used up for a time nobody knows (`probe`: no release), not usable, missing; a step
-    the decision did not read; a task that read production logs (as before the read for the permitted second program's family, fail
-    closed for a family outside the list); and a session of a relayed family, which no step serves."""
+    the decision did not read; a task that read production logs (as before the read for the permitted second program's
+    family, fail closed for a family outside the list); and a session of a relayed family, which no step serves."""
     from agent_hub.agents import combinations  # noqa: PLC0415
     from agent_hub.models import moves  # noqa: PLC0415
 

@@ -151,7 +151,9 @@ def test_the_second_programs_quota_statements_answer_within_100_ms_at_production
         assert not found["unreadable"]
         facts = access.facts_of(connection, codex, now, keys.hub.config.platform_root_key)
         assert facts is not None
-        figures["access.own_step (with the reading)"] = _slowest(lambda: access.own_step(connection, facts, "subscription"))
+        figures["access.own_step (with the reading)"] = _slowest(
+            lambda: access.own_step(connection, facts, "subscription")
+        )
     figures["access.decide (pinned session, with the reading)"] = _slowest(
         lambda: _decide(keys, codex, now, again=True)
     )

@@ -581,8 +581,6 @@ def test_a_follow_up_and_a_subagent_of_the_private_organization_answer_within_10
     capacity = {
         **CAPACITY,
         "vm_memory_budget_mib": 1 << 20,
-        "vm_slots_total": 4 * TRIES,
-        "vm_slots_free": 4 * TRIES,
         "memory_free_mib": int(2 * TRIES * placement.CHILD_MIB),
     }
     # the test's own work - the signed prompt events, the operation bodies, the device's heartbeat - is done before the
@@ -640,8 +638,6 @@ def test_the_placement_after_the_answer_of_the_private_organization(
     capacity = {
         **CAPACITY,
         "vm_memory_budget_mib": 1 << 20,
-        "vm_slots_total": 4 * TRIES,
-        "vm_slots_free": 4 * TRIES,
         "memory_free_mib": 1 << 20,
     }
     desk.online(keys.device, capacity)
@@ -739,9 +735,7 @@ def test_a_follow_up_of_the_private_organization_beside_a_private_only_device_is
 
 
 @pytest.fixture
-def program_ended_tasks(
-    keys: Keys, program_task_scene: tuple[str, list[str]]
-) -> tuple[str, list[str], list[str]]:
+def program_ended_tasks(keys: Keys, program_task_scene: tuple[str, list[str]]) -> tuple[str, list[str], list[str]]:
     """`program_task_scene` with `TRIES` tasks of `_ended` (pinned to the second program's subscription, the
     workgroup's default), built in the fixture's setup with the scene's other device offline (as `ended_tasks`); the
     other device then announces the program's runtime, so it is a candidate of each follow-up beside the scene's device,
@@ -1200,7 +1194,10 @@ def review_scene(
 @pytest.mark.timing
 @pytest.mark.timeout(900)
 def test_a_preferred_reviewer_of_the_private_organization_is_measured(
-    keys: Keys, review_scene: tuple[str, str, list[str]], caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+    keys: Keys,
+    review_scene: tuple[str, str, list[str]],
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """`POST /v1/device/operations` with a Review 2 `subagent.request` for the preferred model of the second program
     (ADR-1882 decision 4) of a task of the private organization, which holds no record of its own (V33): the

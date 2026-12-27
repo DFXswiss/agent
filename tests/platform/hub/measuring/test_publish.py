@@ -15,12 +15,14 @@ import pytest
 from agent_hub.crypto.ids import uuid7
 from agent_hub.dfx_app.results import BRANCH
 from agent_hub.measuring import publish, rules, store, writer
+from agent_hub.pulls import lists
 from tests.platform.hub.measuring.support import CORE, TESTS, TIMES, GitHub
 
 NOW = datetime(2026, 12, 27, 1, 0, tzinfo=UTC)
 ORG, PERSON, DEVICE, SESSION = (UUID(uuid7()) for _ in range(4))
 TEST, TIME = "test-results", "response-times"
 AT, OLD = "2026-12-27T01:00:00Z", "2026-12-20T01:00:00Z"
+SOON, LATER = "2026-12-30T00:00:00Z", "2027-01-10T00:00:00Z"
 RUNS = "test,last_run,duration_seconds,cpu_cores,result,ignored_until\n"
 ENDPOINTS = "endpoint,duration_ms,measured_at,ignored_until\n"
 
@@ -61,6 +63,19 @@ class Scene:
             "INSERT INTO hub.core_list_row (org_id, repo_id, branch, list, entry, state, at, duration)"
             " VALUES (%s, %s, 'develop', %s, 'GET /p', 'run', %s, 164)",
             (ORG, self.repo, TIME, NOW),
+        )
+
+    def develop(self, entry: str, answer: str, until: str) -> None:
+        """What develop's list of test runs says of a row with its entries."""
+        self.connection.execute(
+            "INSERT INTO hub.core_list (org_id, repo_id, branch, list, path, seen_sha, seen_at, blob_sha, written_at)"
+            " VALUES (%s, %s, 'develop', %s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING",
+            (ORG, self.repo, TEST, TESTS, "d" * 40, NOW, "d" * 40, NOW),
+        )
+        self.connection.execute(
+            "INSERT INTO hub.core_list_row (org_id, repo_id, branch, list, entry, state, at, result, ignored_until)"
+            " VALUES (%s, %s, 'develop', %s, %s, 'run', %s, %s, %s)",
+            (ORG, self.repo, TEST, entry, OLD, answer, until or None),
         )
 
     def run(self, *results: tuple[store.Report, str | None, str | None], open_rows: Sequence[str] = ()) -> UUID:
@@ -213,7 +228,8 @@ def test_a_failed_pass_is_repeated_and_a_run_that_cannot_be_written_ends(scene: 
     scene.now += timedelta(seconds=1)
     scene.github.refused["POST pulls"] = 502
     assert scene.publish() == 1
-    assert scene.state(run) == ("failed", "github_pull_http_502", None, None)
+    assert scene.state(run) == ("failed", "github_pull_http_502", None, scene.github.refs[BRANCH])
+    assert scene.github.writes.count("POST git/commits") == 1  # every pass took up the commit the hub kept
 
 
 def test_a_commit_github_did_not_verify_ends_the_run_at_once(scene: Scene) -> None:
@@ -275,12 +291,128 @@ def test_a_line_the_hub_cannot_read_is_never_called_worse() -> None:
     assert publish.parsed(TEST, '"open') is None
     run = publish.Run(UUID(uuid7()), ORG, ORG, CORE, "a" * 40, False, NOW, NOW)
     rows = [
-        (TEST, "x", "fail", None, '"open', '"open', True, None, None, None, None),
-        (TIME, "y", "fail", 130.0, '"open', '"open', True, None, None, None, None),
+        (TEST, "x", "fail", None, '"open', '"open', True, *[None] * 6),
+        (TIME, "y", "fail", 130.0, '"open', '"open', True, *[None] * 6),
     ]
     said = publish.facts(run, rows, 0)
-    assert ([row.entry for row in said.red], [row.value for row in said.slow]) == (["x"], ["130.0 ms"])
-    assert not said.worse
+    assert ([*said.red, *said.slow, *said.worse], [row.entry for row in said.unfinished]) == ([], ["x", "y"])
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        (TEST, "x", "pass", None, ran("other", OLD, "pass"), ran("x", AT, "pass")),
+        (TEST, "x", "pass", None, ran("x", OLD, "pass"), ran("other", AT, "pass")),
+        (TEST, "x", "fail", None, ran("x", OLD, "pass"), ran("x", AT, "pass")),
+        (TEST, "x", "pass", None, ran("x", OLD, "pass"), ran("x", "0", "pass")),
+        (TIME, "x", "fail", 130.0, took("x", OLD, "20.0"), took("x", AT, "13.0")),
+        (TIME, "x", "fail", None, took("x", OLD, "20.0"), took("x", AT, "13.0")),
+        (TIME, "x", "pass", None, took("x", OLD, "20.0"), took("x", AT, "130.0")),
+        (TEST, "x", "fail", None, ran("x", OLD, "pass"), ran("x", AT, "fail") + SOON),
+        (TEST, "x", "fail", None, ran("x", OLD, "fail") + SOON, ran("x", AT, "fail") + LATER),
+        (TEST, "x", "fail", None, ran("x", OLD, "fail") + SOON, ran("x", AT, "fail")),
+        (TEST, "x", "pass", None, ran("x", OLD, "fail") + SOON, ran("x", AT, "pass") + SOON),
+        (TIME, "x", "fail", 130.0, took("x", OLD, "120.0"), took("x", AT, "130.0") + SOON),
+        (TIME, "x", "fail", 130.0, took("x", OLD, "120.0"), took("x", AT, "130.0") + "soon"),
+    ],
+)
+def test_a_line_that_is_not_the_row_its_vm_reported_is_not_finished(scene: Scene, change: tuple[Any, ...]) -> None:
+    name, entry, verdict, milliseconds, was, becomes = change
+    run = scene.run(
+        result("red", "fail", "pass"), (store.Report(name, entry, "a line", verdict, milliseconds), was, becomes)
+    )
+    assert scene.publish() == 1
+    assert scene.state(run)[0] == "done"
+    assert becomes not in "".join(scene.github.branch().files.values())
+    assert {"**Not finished: 1**", "| `x` |"} <= set(scene.body())
+
+
+@pytest.mark.parametrize(
+    ("change", "verdict", "milliseconds"),
+    [
+        (store.Change(TEST, "x", ran("x", OLD, "fail") + SOON, ran("x", AT, "pass")), "pass", None),
+        (store.Change(TEST, "x", ran("x", OLD, "fail") + SOON, ran("x", AT, "fail") + SOON), "fail", None),
+        (store.Change(TIME, "x", took("x", OLD, "120.0") + SOON, took("x", AT, "13.0")), "pass", 13.0),
+        (store.Change(TIME, "x", took("x", OLD, "120.0") + SOON, took("x", AT, "130.0") + SOON), "fail", 130.0),
+        (store.Change(TIME, "x", took("x", OLD, "120.0"), took("x", AT, "130.0")), "fail", None),
+        (store.Change(TIME, "x", took("x", OLD, "120.0"), took("x", AT, "13.0")), "pass", None),
+    ],
+)
+def test_a_good_result_ends_the_ignore_of_its_row_and_any_other_keeps_it(
+    change: store.Change, verdict: str, milliseconds: float | None
+) -> None:
+    assert publish.sound(change, verdict, milliseconds)
+
+
+@pytest.mark.parametrize(
+    ("line", "at", "held", "kept"),
+    [
+        ("", OLD, SOON, {"", SOON}),  # an entry set the ignore, before the run or during it
+        (SOON, OLD, SOON, {SOON}),  # no line loses the ignore of its row
+        (SOON, OLD, "", {""}),  # an entry took it back
+        ("", OLD, "", {""}),
+        (SOON, OLD, LATER, {"", SOON, LATER}),  # an entry extended it, or one took it back and another set a new one
+        (LATER, OLD, SOON, {"", SOON}),  # or shortened it
+        ("", AT, SOON, {"", SOON}),  # develop has this run already
+        (SOON, LATER, "", {"", SOON}),  # or a newer one
+        ("", None, SOON, {"", SOON}),  # an ignored row that never ran
+    ],
+)
+def test_the_ignore_of_a_row_is_the_one_of_the_list_with_its_entries(
+    line: str, at: str | None, held: str, kept: set[str]
+) -> None:
+    def time(text: str | None) -> datetime | None:
+        return datetime.fromisoformat(text) if text else None
+
+    develop = lists.Row("x", "run" if at else "never", time(at), result="fail", ignored_until=time(held))
+    was = ran("x", OLD, "fail") + line
+    for until in ("", SOON, LATER):
+        change = store.Change(TEST, "x", was, ran("x", AT, "fail") + until)
+        assert publish.sound(change, "fail", None, develop) == (until in kept)
+        change = store.Change(TEST, "x", was, ran("x", AT, "pass") + until)
+        assert publish.sound(change, "pass", None, develop) == (until == "")
+
+
+def test_a_red_result_of_a_row_whose_ignore_only_an_entry_changed_is_entered(scene: Scene) -> None:
+    scene.develop("red", "fail", SOON)
+    scene.develop("green", "pass", "")
+    set_, back = ran("red", AT, "fail") + SOON, ran("green", AT, "fail")
+    lines = ran("red", OLD, "fail"), ran("green", OLD, "fail") + SOON
+    scene.github.develop({**files(), TESTS: RUNS + "\n".join([*lines, ""])})
+    scene.run(
+        (store.Report(TEST, "red", "a line", "fail"), lines[0], set_),
+        (store.Report(TEST, "green", "a line", "fail"), lines[1], back),
+    )
+    assert scene.publish() == 1
+    assert scene.github.branch().files[TESTS] == RUNS + set_ + "\n" + back + "\n"
+    body = scene.body()
+    assert {"- Test runs: 0 green, 2 red", "**From good to bad: 1**", "| `green` |"} <= set(body)
+    assert not any("Not finished: 1" in line for line in body)
+
+
+def test_a_red_result_stays_when_somebody_ignored_its_row_during_the_run(scene: Scene) -> None:
+    """Also that of an earlier run in the same pull request."""
+    scene.run(result("red", "fail", "pass"))
+    assert scene.publish() == 1
+    scene.develop("red", "pass", SOON)
+    scene.develop("green", "fail", SOON)
+    scene.run(result("green", "fail", "fail"))
+    assert scene.publish() == 1
+    lines = scene.github.branch().files[TESTS].split("\n")
+    assert lines[1:3] == [ran("red", AT, "fail"), ran("green", AT, "fail")]
+
+
+def test_a_line_that_is_not_sound_never_hides_the_result_of_an_earlier_run(scene: Scene) -> None:
+    scene.run(result("red", "fail", "pass"))
+    assert scene.publish() == 1
+    scene.run(
+        result("green", "pass", "fail"),
+        (store.Report(TEST, "red", "a line", "pass"), ran("red", OLD, "pass"), ran("red", AT, "pass") + LATER),
+    )
+    assert scene.publish() == 1
+    lines = scene.github.branch().files[TESTS].split("\n")
+    assert lines[1:3] == [ran("red", AT, "fail"), ran("green", AT, "pass")]
+    assert "- Rows of earlier runs in this pull request that this run did not renew: 1" in scene.body()
 
 
 def test_a_row_was_before_the_run_what_the_list_said_with_its_entries() -> None:
@@ -289,11 +421,25 @@ def test_a_row_was_before_the_run_what_the_list_said_with_its_entries() -> None:
     earlier, later = NOW - timedelta(days=1), NOW + timedelta(days=1)
 
     def test(name: str, line: str, held: str, at: datetime | None) -> tuple[Any, ...]:
-        return TEST, name, "fail", None, ran(name, OLD, line), ran(name, AT, "fail"), True, 1.5, "run", at, held
+        return (
+            TEST,
+            name,
+            "fail",
+            None,
+            ran(name, OLD, line),
+            ran(name, AT, "fail"),
+            True,
+            "run",
+            at,
+            1.5,
+            held,
+            None,
+            False,
+        )
 
     def time(name: str, line: str, held: float) -> tuple[Any, ...]:
         lines = took(name, OLD, line), took(name, AT, "130.0")
-        return TIME, name, "fail", 130.0, *lines, True, held, "run", earlier, None
+        return TIME, name, "fail", 130.0, *lines, True, "run", earlier, held, None, None, False
 
     rows = [
         test("passed in an entry", "fail", "pass", earlier),

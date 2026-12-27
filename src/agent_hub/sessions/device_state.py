@@ -7,8 +7,9 @@
 - `session_vm_order` (ADR-1872): the hub's decision which running session VMs of the device take a new session of a
   workgroup and in which order, by its soft target of open sessions (`agent_hub.placement.density`: per workgroup
   `{order, withheld}`, one statement for the whole device, only while the device has a session in `sessions`; empty
-  otherwise). The runner takes its running VMs in that order through its room check and passes the withheld ones over
-  (`agent_runner.vm.lifecycle`); an older runner reads past the field and keeps the order by VM ID.
+  otherwise). The runner takes its running VMs in that order through its room check; `withheld` is always empty, because
+  no running VM is kept from a new session (ADR-3028, `agent_runner.vm.lifecycle`); an older runner reads past the field
+  and keeps the order by VM ID.
 
 - `vm_class`: the stored class of the requesting device (`agent_hub.vm_size.class_sql`: derived once from its chip,
   set by a platform operator, `agent_hub.platform.vm_class`): the size table of the VMs it creates
@@ -103,7 +104,10 @@
     its task has (`agent_guest.draftpr`); runner raise `PR-2444`.
 - per session, only when set: the chosen VM of its task (`vm_id_pref`, ADR-075 section 6, while it is a live VM of the
   workgroup on this device and a platform operator's choice, `agent_hub.scheduler.load.task_pin`, rule E-78; a
-  subagent has none) and `task_closed: true` while its task is closed (the runner deletes
+  subagent has no such choice), else the running session VM the hub named for the session when it placed it
+  (`hub.session.join_vm_id`, `agent_hub.scheduler.sessionvms`, ADR-3028), for a main session and a subagent, while that
+  VM runs and the session's own VM is not known yet - a preference: the runner measures the VM before it takes it -
+  and `task_closed: true` while its task is closed (the runner deletes
   the task's work VMs at once, ADR-080 section 5, and starts the wipe of the task from the device, ADR-776).
   `orchestrator_kept: true` on the main session of a hosted orchestrator's task (`hosted.keeps_on_suspend`, ADR-320
   section 4): a suspend keeps its orchestrator, so the runner's golden switch may pause it to move its VM; the runner
@@ -165,7 +169,9 @@
   refused yet while their operation is `accepted` or `executing` (never a `subagent.stop`, at most `LIST_MAX`), and
   `jobs: true` while the hub keeps a job of it reported running (`agent_hub.operations.remote.with_jobs`), and to a
   device that announced `subagent.retry` `retry_of` of the hub's next attempt of a refused child
-  (`agent_hub.sessions.child_retry`): the first child of the chain, whose ID the parent's instructions name.
+  (`agent_hub.sessions.child_retry`): the first child of the chain, whose ID the parent's instructions name. A child
+  the hub placed on its parent's own device after its registration carries `child_prompts` and `retry_of` alike,
+  without `parent_elsewhere`, only to a device that announced `subagent.beside` (ADR-2928).
 - per session, only when an area registers it (ADR-820, work package WP-00): the fields of
   `<area>/session_decisions.py:FIELDS` (`agent_hub.device.decisions.session_fields`), each read once for all entries.
 """
@@ -186,7 +192,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.db.arrays import uuid_array
 from agent_hub.device import decisions, runner_version
 from agent_hub.device import row as device_row
-from agent_hub.device.features import SUBAGENT_RETRY
+from agent_hub.device.features import SUBAGENT_BESIDE, SUBAGENT_RETRY
 from agent_hub.device.state import Section, StateRequest
 from agent_hub.features import WARM_VM_POOL
 from agent_hub.models import access
@@ -316,21 +322,24 @@ def _orders(request: StateRequest, sessions: list[dict[str, Any]]) -> None:
 
 
 def _placed(request: StateRequest, sessions: list[dict[str, Any]], below: bool) -> None:
-    """`parent_elsewhere` and `child_prompts` of each child whose parent runs on another device (module docstring);
-    no `child_prompts` while they are withheld (`agent_hub.device.runner_version.withheld`)."""
+    """`parent_elsewhere` and `child_prompts` of each child whose parent runs on another device (module docstring), and
+    `child_prompts` alone of a child the hub placed beside its parent, for a device that starts one
+    (`subagent.beside`); no `child_prompts` while they are withheld (`agent_hub.device.runner_version.withheld`)."""
     children = [item["session_id"] for item in sessions if item["depth"] > 0]
     if not children:  # no child here: every read below is of an empty list (ADR-1191, V1)
         return
-    found = remote.placed(request.connection, children)
-    if not found:  # no child whose parent runs elsewhere
+    beside = request.announced(SUBAGENT_BESIDE)
+    found = {child: item for child, item in remote.handed(request.connection, children).items() if item[0] or beside}
+    if not found:  # no child the hub placed itself
         return
     running = remote.with_jobs(request.connection, list(found))
     chains = _chains(request, list(found))
     for item in sessions:
-        prompts_of = found.get(item["session_id"])
-        if prompts_of is None:
+        if item["session_id"] not in found:
             continue
-        item["parent_elsewhere"] = True
+        apart, prompts_of = found[item["session_id"]]
+        if apart:
+            item["parent_elsewhere"] = True
         if prompts_of and not runner_version.withheld(below, item["state"]):
             item["child_prompts"] = prompts_of
         if item["session_id"] in running:
@@ -375,6 +384,17 @@ def _program(item: dict[str, Any], program: str | None, family: str | None, mode
         item["model_required"] = True
 
 
+def _vm(row: tuple[Any, ...], *, pinned: bool) -> dict[str, Any]:
+    """Which VM the session takes (module docstring): `vm_dedicated` or `vm_id_pref`; empty for any."""
+    if row[18]:
+        # a test workgroup (ADR-112): a fresh VM of the task's own, never a chosen one, outside the VM limit
+        return {"vm_dedicated": True}
+    if row[10] is not None and pinned:
+        # only an operator's stored choice counts (rule E-78 point 6, `load.pinned_tasks`)
+        return {"vm_id_pref": row[10]}
+    return {} if row[28] is None else {"vm_id_pref": row[28]}  # the VM the hub named for the session (ADR-3028)
+
+
 def _entry(request: StateRequest, row: tuple[Any, ...], mains: _Mains) -> dict[str, Any]:
     """The entry of one session of `sessions` (module docstring) from a row of `provide`'s query."""
     item: dict[str, Any] = {
@@ -402,12 +422,7 @@ def _entry(request: StateRequest, row: tuple[Any, ...], mains: _Mains) -> dict[s
         item["model_required"] = True
     if row[20] is not None:
         item["binding"] = {"family": row[20], "model_id": row[21]}  # ADR-791
-    if row[18]:
-        # a test workgroup (ADR-112): a fresh VM of the task's own, never a chosen one, outside the VM limit
-        item["vm_dedicated"] = True
-    elif row[10] is not None and row[1] in mains.pinned:
-        # only an operator's stored choice counts (rule E-78 point 6, `load.pinned_tasks`)
-        item["vm_id_pref"] = row[10]
+    item.update(_vm(row, pinned=row[1] in mains.pinned))
     if row[13]:
         item["task_closed"] = True
     if row[22]:
@@ -452,7 +467,10 @@ SESSIONS_SQL = (
     " (SELECT c.provider_family FROM hub.task_combination c WHERE c.task_id = s.task_id)),"
     " COALESCE(sc.model_id, t.model_id),"
     " (SELECT w.session_vm_cpus FROM hub.wg w WHERE w.id = s.wg_id),"
-    f" (SELECT {vm_size.class_sql('dv')} FROM hub.device dv WHERE dv.id = s.device_id)"
+    f" (SELECT {vm_size.class_sql('dv')} FROM hub.device dv WHERE dv.id = s.device_id),"
+    # the running VM the hub named with the placement, until the session's VM is known (ADR-3028)
+    " (SELECT v.id FROM hub.vm v WHERE v.id = s.join_vm_id AND v.device_id = s.device_id AND v.wg_id = s.wg_id"
+    " AND v.state = 'running' AND s.vm_id IS NULL)"
     " FROM hub.session s JOIN hub.task t ON t.id = s.task_id"
     " LEFT JOIN hub.user_settings u ON u.user_id = s.owner_id"
     " LEFT JOIN hub.wg_vm_policy p ON p.wg_id = s.wg_id"
@@ -532,7 +550,7 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
     device = cast(device_row.DeviceRow, request.device())
     # ADR-1872: the hub's order of the device's running session VMs for new sessions, in one statement, only while the
     # device has a session of the hub (no session, no placement)
-    order = density.section(request.connection, request.device_id, request.now, device.capacity) if sessions else {}
+    order = density.section(request.connection, request.device_id, request.now) if sessions else {}
     # ADR-1882 amendments of 2026-12-23: the tasks of the device whose Review 2 fell back to the base's model, and those
     # that cannot start the preferred model at all - one statement for both, only while the device has a session
     fell_back, task_models = (

@@ -374,7 +374,9 @@ def test_the_second_programs_own_step_reads_the_limits_of_its_record(keys: Keys)
         assert found == access.Step(access.USED_UP, until=later)
         # a block of its provider: refused, with the release besides it
         _limit(keys, second, "blocked", codex, at=now - timedelta(seconds=1))
-        assert access.own_step(connection, facts, "subscription") == access.Step(access.REFUSED, until=soon, why=access.BLOCKED)
+        assert access.own_step(connection, facts, "subscription") == access.Step(
+            access.REFUSED, until=soon, why=access.BLOCKED
+        )
     # the session that runs on it keeps its order, as the first program's session does while its own record is
     # refused by its provider with a mark besides it (the first program's limits above): its runner continues it on
     # the renewed record - no wait, no other access, and the stored order stays as it was

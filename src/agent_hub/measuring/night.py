@@ -5,8 +5,9 @@ repository and night, in every organization that has set the task of its runs.
   forward at 02:00 the window begins at 03:00; when they go back the hour comes twice, and the night has its run
   already (`measuring_run_night`). A hub that was down at 02:00, as during a release, starts the run when it is back.
 - A run starts and is planned in one transaction, and only while the hub holds the two lists of the newest head of
-  develop. So a push at that hour costs no night: the next pass starts the run at the newer head. From `LAST` on it
-  starts without them: when they do not come either, `measuring.plan` ends it with the reason, which the page shows.
+  develop. So a push at that hour costs no night: the next pass starts the run at the newer head. From `LAST` on the
+  night gets its run all the same, which the page shows: one that cannot be planned within `plan.LISTS_WITHIN`, or not
+  even started (`plan.unread`), ends with the reason. Only a repository whose develop the hub never read has none.
 - A run by hand under way holds the night back until it ended. One that was stopped by hand does not start again.
 - Only the hub of `ENVIRONMENT` has a night, so no repository gets two pull requests.
 """
@@ -45,13 +46,16 @@ def _start(connection: store.Connection, org_id: UUID, repo_id: UUID, day: date,
     if repo is None or repo.running is not None or had.fetchone() is not None:
         return False
     reason = plan.held(connection, repo_id, repo.lists)
-    if reason is None or now.astimezone(ZONE).time() >= LAST:
+    late = now.astimezone(ZONE).time() >= LAST
+    if reason is None or late:
         outcome = plan.start(connection, org_id, repo, now, night=day)
         if outcome.started is not None:
             if not outcome.started.joined:
                 plan.plan_run(connection, outcome.started.run_id, now)
             return not outcome.started.joined  # one somebody started by hand this moment: the night waits for it
         reason = outcome.reason
+        if late and reason == plan.NOT_READ and plan.unread(connection, org_id, repo_id, day, now):
+            return True
     LOG.info("measuring: the night's run of repository %s waits: %s", repo_id, reason)
     return False
 
@@ -69,7 +73,8 @@ def start_waiting(context: Any) -> int:
     for org, repo_id in waiting:
         try:
             with transaction(context.pool) as connection:
-                count += _start(connection, org, repo_id, day, now)
+                begun = _start(connection, org, repo_id, day, now)
+            count += begun
         except Exception:  # the other repositories have their night all the same
             LOG.exception("measuring: the night's run of repository %s did not start", repo_id)
     return count

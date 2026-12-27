@@ -365,7 +365,9 @@ def _stored(keys: Keys, owner: str, kind: str = SUBSCRIPTION, **options: Any) ->
 
 
 @programs.both
-def test_a_refused_own_subscription_keeps_its_session_until_the_record_is_renewed(keys: Keys, program: programs.Program) -> None:
+def test_a_refused_own_subscription_keeps_its_session_until_the_record_is_renewed(
+    keys: Keys, program: programs.Program
+) -> None:
     writer = keys.bill.scene.writer
     program.own(keys)
     session = program.pinned(keys, _session(keys, model_id=program.model))

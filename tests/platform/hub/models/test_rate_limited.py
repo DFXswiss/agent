@@ -63,7 +63,9 @@ def _on(keys: Keys, session: str) -> tuple[str, str, str | None, object]:
 
 
 @programs.both
-def test_a_refused_session_leaves_its_subscription_for_the_next_by_the_figure(keys: Keys, program: programs.Program) -> None:
+def test_a_refused_session_leaves_its_subscription_for_the_next_by_the_figure(
+    keys: Keys, program: programs.Program
+) -> None:
     """Fails before the fix: every session lands on the subscription with the highest figure, and the refused one
     stays there."""
     _settings(keys, "subscription")
@@ -99,7 +101,9 @@ def test_a_refused_session_leaves_its_subscription_for_the_next_by_the_figure(ke
 
 
 @programs.both
-def test_sessions_refused_at_the_same_moment_wait_staggered_and_resume_without_a_person(keys: Keys, program: programs.Program) -> None:
+def test_sessions_refused_at_the_same_moment_wait_staggered_and_resume_without_a_person(
+    keys: Keys, program: programs.Program
+) -> None:
     """With no other subscription the refused sessions wait until their mark ends, each by its own offset
     (`access.spread`): they do not come back at one moment. At their time the periodic job places them again on
     the subscription, with no prompt of a person."""

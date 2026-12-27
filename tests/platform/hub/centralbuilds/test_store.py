@@ -636,8 +636,6 @@ def test_with_a_free_figure_on_every_build_device_the_freer_one_is_chosen_not_th
 
 FITTING = {
     "vm_memory_budget_mib": 65536,
-    "vm_slots_total": 8,
-    "vm_slots_free": 7,
     "memory_free_mib": 12000,
     "disk_container_free_mib": 200_000,
     "disk_container_growth_mib": 0,
@@ -648,12 +646,12 @@ FITTING = {
 @pytest.mark.parametrize(
     ("change", "cpu", "fits"),
     [
-        ({"vm_slots_free": 0}, 10, True),  # the former count said full, the resources hold the build
+        ({}, 10, True),
         ({}, 60, False),  # 3.2 of 8 cores free
         ({"memory_free_mib": 8000}, 10, False),
         ({"disk_container_free_mib": 21_000}, 10, False),  # above the reserve by less than a start takes
     ],
-    ids=["room and a count of zero", "full by CPU", "full by RAM", "full by disk"],
+    ids=["room", "full by CPU", "full by RAM", "full by disk"],
 )
 def test_a_build_is_placed_by_cpu_ram_and_disk_and_never_by_a_number_of_vms(  # noqa: PLR0917 - fixtures and the case
     desk: Desk,
@@ -664,8 +662,7 @@ def test_a_build_is_placed_by_cpu_ram_and_disk_and_never_by_a_number_of_vms(  # 
     cpu: int,
     fits: bool,
 ) -> None:
-    """ADR-2928: a device takes a build of four cores exactly when its own CPU, RAM and disk hold it, whatever the
-    count of VMs in its report says."""
+    """ADR-2928: a device takes a build of four cores exactly when its own CPU, RAM and disk hold it."""
     load_now = Load(score=cpu, measured_at=desk.hub.clock(), cpu_use_pct=cpu, memory_use_pct=10)
     capacity = Capacity.of({**FITTING, **change})
     _listing(monkeypatch, [Candidate(device_id=runner.id, online=True, capacity=capacity, load=load_now, cores=8)])

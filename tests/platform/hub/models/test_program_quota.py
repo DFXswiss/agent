@@ -504,7 +504,9 @@ def test_the_own_step_is_used_up_by_a_reading_as_the_first_programs(keys: Keys) 
         _limit(keys, limits.own_key(keys.bill.scene.writer.id, FAMILY), "exhausted", codex, at=now, until=latest)
         assert access.own_step(connection, facts, "subscription") == access.Step(access.USED_UP, until=latest)
         # after the reset the window is free again
-        found = access.own_step(connection, dataclasses.replace(facts, now=reset + timedelta(seconds=1)), "subscription")
+        found = access.own_step(
+            connection, dataclasses.replace(facts, now=reset + timedelta(seconds=1)), "subscription"
+        )
         assert found == access.Step(access.USED_UP, until=latest)
 
 
