@@ -6,6 +6,7 @@ the hub's filters, orders and keyset pages; a route only while the feature `pull
 
 from __future__ import annotations
 
+import json
 from datetime import timedelta
 from typing import Any
 
@@ -268,6 +269,117 @@ def test_the_responsible_task_and_person_of_a_readable_workgroup(desk: Desk, see
     assert read(desk, person=str(desk.scene.stranger.id))["total"] == 0
     # `none`: the open pull requests without any responsible task
     assert [(item["repo"], item["number"]) for item in read(desk, person="none")["pulls"]] == [("example-org/app", 4)]
+
+
+def test_the_next_step_of_every_open_pull_request(desk: Desk, seed: Seed) -> None:
+    """The field `work` (ADR-3368) of the task's newest pull request and of its others, of a task without the mode, of a
+    word the hub does not know, of no task, of the owner's and the hub's merge, and of a task of a hidden workgroup."""
+    now, writer = seed.now, str(desk.scene.writer.id)
+    app = seed.repo("example-org/app", read_at=now, reconciled_at=now, coordinated=True)
+    hidden = seed.id()
+    seed.run(
+        "INSERT INTO hub.wg (id, org_id, is_default, created_seq) VALUES (%(id)s, %(org)s, false, 0)",
+        {"id": hidden, "org": seed.org},
+    )
+    seed.run(
+        "INSERT INTO hub.wg_access (wg_id, user_id, access, granted_seq, inherited)"
+        " VALUES (%(wg)s, %(user)s, 'read', 0, true)",
+        {"wg": hidden, "user": str(desk.scene.admin.id)},
+    )
+    led, secret = seed.task(desk.scene.wg, writer), seed.task(hidden, writer)
+    plain = seed.task(desk.scene.wg, writer, session="idle")
+    main =str(desk.fleet.rows("SELECT id FROM hub.session WHERE task_id = %s", led)[0][0])
+    tasks = {1: led, 2: led, 3: led, 4: plain, 5: secret, 8: led}
+    for number in range(1, 9):
+        seed.pull(app, number, changed_at=now, author=f"author-{number}")
+        if number in tasks:
+            row = {"id": seed.id(), "org_id": seed.org, "repo_id": app, "number": number, "task_id": tasks[number]}
+            link = {"operation_id": seed.id(), "role": "created", "source": "operation", "at": now, "session_id": main}
+            seed.insert("core_pull_task", {**row, **(link if tasks[number] == led else {**link, "session_id": None})})
+
+    def kept(number: int, step: str, **values: Any) -> Json:
+        since = format_time(now - timedelta(minutes=5))
+        return {"step": step, "repo": "example-org/app", "number": number, "head": SHA_A, "since": since, **values}
+
+    given = format_time(now - timedelta(minutes=5))
+    order = {"id": seed.id(), "kind": "review_1", "at": given, "delivered_at": given, "session_id": main}
+    states = {
+        **kept(3, "review_1", order=order),
+        "others": {
+            "example-org/app#1": kept(1, "checks", wait_reason="checks_pending"),
+            "example-org/app#2": kept(2, "observe", wait_reason="fork_head"),
+        },
+    }
+    for task, state in ((led, states), (secret, kept(5, "checks", wait_reason="checks_pending"))):
+        seed.run(
+            "INSERT INTO hub.task_mode (task_id, mode, version, state, chosen_by, way, changed_at, driver_state)"
+            " VALUES (%(task)s, 'coordinator', 1, 'on', %(by)s, 'web', %(now)s, %(state)s)",
+            {"task": task, "by": writer, "now": now, "state": json.dumps(state)},
+        )
+    decision = {"repo_id": app, "org_id": seed.org, "head_sha": SHA_A, "assessed_sha": SHA_A, "rule_version": "1"}
+    seed.insert(
+        "core_pull_decision",
+        {**decision, "number": 7, "verdict": "person", "assessed_at": now, "source_changed_at": now},
+    )
+    # a decision on an earlier state of the pull request counts for nothing
+    earlier = now - timedelta(minutes=1)
+    seed.insert(
+        "core_pull_decision",
+        {**decision, "number": 6, "verdict": "person", "assessed_at": earlier, "source_changed_at": earlier},
+    )
+    put(desk, ["example-org/app"])
+
+    def works(actor: Any = None) -> dict[int, Json]:
+        return {item["number"]: item["work"] for item in read(desk, actor=actor)["pulls"]}
+
+    found = works()
+    assert (found[3]["kind"], found[3]["step"], found[3]["by"]) == (
+        "running",
+        "review_1",
+        {"kind": "session", "id": main},
+    )
+    assert found[3]["until"] == format_time(now - timedelta(minutes=5) + timedelta(hours=4))
+    assert (found[1]["kind"], found[1]["step"], found[1]["by"]["kind"]) == ("waiting", "checks_pending", "checks")
+    assert (found[2]["kind"], found[2]["step"], found[2]["unknown"]) == ("idle", "unknown", "fork_head")
+    assert (found[8]["kind"], found[8]["step"]) == ("idle", "not_seen")
+    assert found[5] == {
+        "kind": "hidden",
+        "step": None,
+        "unknown": None,
+        "by": None,
+        "since": None,
+        "until": None,
+        "overdue": False,
+    }
+    assert works(desk.scene.admin)[5]["step"] == "checks_pending"
+    assert (found[6]["kind"], found[6]["step"]) == ("idle", "no_task")
+    assert (found[7]["kind"], found[7]["step"], found[7]["by"]) == ("owner", "merge", {"kind": "owner", "id": None})
+    # a task without the mode: its session writes the pull request, then rests
+    assert (found[4]["kind"], found[4]["step"]) == ("idle", "not_led")
+    session = desk.fleet.rows("UPDATE hub.session SET state = 'working' WHERE task_id = %s RETURNING id", plain)[0][0]
+    assert (works()[4]["kind"], works()[4]["by"]) == ("running", {"kind": "session", "id": str(session)})
+    # a test run the session waits for goes before its session
+    operation = seed.id()
+    seed.insert(
+        "operation",
+        {
+            "id": operation,
+            "org_id": seed.org,
+            "wg_id": desk.scene.wg,
+            "task_id": led,
+            "session_id": main,
+            "device_id": seed.id(),
+            "actor_id": writer,
+            "type": "test.run",
+            "state": "executing",
+            "created_at": now,
+        },
+    )
+    assert works()[3]["by"] == {"kind": "test_run", "id": operation}
+    # nothing runs any more: the delivered job rests
+    desk.fleet.rows("UPDATE hub.operation SET state = 'succeeded' WHERE id = %s RETURNING id", operation)
+    desk.fleet.rows("UPDATE hub.session SET state = 'stopped' WHERE id = %s RETURNING id", main)
+    assert (works()[3]["kind"], works()[3]["step"], works()[3]["by"]) == ("idle", "review_1", None)
 
 
 def test_the_person_of_the_list_is_the_rule_of_the_task_list() -> None:

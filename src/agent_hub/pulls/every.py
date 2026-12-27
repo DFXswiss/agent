@@ -28,7 +28,9 @@ synchronizer stored (`hub.core_pull`, ADR-1137, KONZEPT E-93) and what the hub r
   into `main`), `merge` (a `ready` pull request: the hub's merge or a person's), `ci` (a `waiting` pull request whose
   checks still run, or whose checks passed and whose merge state GitHub has not computed yet: nobody acts), else
   `person` (the responsible person, `person_id`) or, without a responsible task the caller reads, `author` - also for a
-  `waiting` pull request without any check.
+  `waiting` pull request without any check;
+- `work`, what happens next on it: the kind of its state, the next step, who has it, since when and until when
+  (`agent_hub.coordinator.nextstep`, ADR-3368), read for the rows of the page by statements of their own.
 
 The answer's `total` counts every row of the list with the same filters, in the same statement as the page, so the
 figure and the list agree; `uncounted` names the repositories of the setting without a current read, whose pull
@@ -370,6 +372,12 @@ def open_all(
         raise HubError("not_found")
     readable = frozenset(str(wg) for wg in wgs)
     page = [_row(item, readable) for item in items[:size]]
+    from agent_hub.coordinator import nextstep  # noqa: PLC0415 - the coordinator reads the pulls area
+
+    if not filtered:
+        connection.execute(overview.NO_JIT)  # the statements of `nextstep` probe per task: never compiled (V47)
+    work = nextstep.read(connection, {pull["id"]: pull["state"] == "ready" for pull in page}, readable, now)
+    page = [{**pull, "work": work[pull["id"]]} for pull in page]
     more = len(items) > size
     return {
         "total": int(total),
