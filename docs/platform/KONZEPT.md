@@ -2327,6 +2327,12 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Ein grüner Status bleibt bis zum nächsten Lauf stehen, auch wenn ein Ergebnis inzwischen zu alt ist (ADR-2559 Punkt 14).
   Seit 2026-12-26 läuft das Release-Gate wie eine gewöhnliche Prüfung: beim Öffnen und Wiederöffnen, bei jedem Push des Release-Pull-Requests und über den Re-run-Knopf von GitHub, nie nach Zeitplan ([ADR-1065](adr/1065-a38-test-and-review-protocol.md) Abschnitt 13).
   Release-Review und Cloudflare-Security-Review bleiben Pflicht.
+- **Since 2026-12-27 [ADR-3478](adr/3478-review-1-then-the-light-checks-then-the-heavy-runs.md)** (owner order of the same day): the order of the runs of a pull request is fixed.
+  Review 1 of the current head comes first; only without a defect do its light checks start; only when all of them are green may a heavy run start.
+  No start by hand goes around it.
+  Their rows follow, and the check `heavy test rows`, which is no light check, holds every Ready and merge through the hub until they are there.
+  The sentences above that put targeted runs before Review 1 hold for quick checks and light tests only.
+  The whole rule stands in [`images/harness/topics/run-order.md`](https://github.com/DFXswiss/agent/blob/develop/images/harness/topics/run-order.md).
 
 <a id="e-60"></a>
 

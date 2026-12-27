@@ -58,7 +58,7 @@ ADR-013, ADR-016 and ADR-027 were silent or ambiguous.
    Of what lies between, the database leaves out an event of a watched kind whose session no local stream watches, so
    its content is not read there either (13-work-vm.md, 13.6).
    A batch the bus cannot send is logged; its event notifications are sent again, 0.2 s doubling to 5 s apart, until
-   they are out, and its other frames but `close_keys` are dropped (since #3347).
+   they are out (since #3347), and so are its `close_keys` frames (since #3439); its other frames are dropped.
    At most 10,000 messages wait for the bus (since #3439).
    Beyond that they give way to one message on `hub_events` that reports a gap, and no request waits for the queue.
    Once it is out, every process sends its streams `resync {buffer_overflow}` and its devices `reconcile`, as after a
