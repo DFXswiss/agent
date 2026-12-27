@@ -428,7 +428,7 @@ FEED = (
 owners with their last delivery (`FEED_HOOKS`: one row of the index `github_delivery_hook` per hook) - one row, each
 list as an array in `seq` or owner order, so a read of the feed is one round trip at one snapshot and holds a thread
 and a connection of the device lane (`agent_hub.http.timing.TimedExecutor`, `agent_hub.db.pool.HubPool`) for that one
-statement and its `COMMIT` at each of the about five reads a second of the platform devices."""
+statement, without a transaction around it, at each of the about five reads a second of the platform devices."""
 
 
 def feed(connection: Any, after: int | None, now: datetime, limit: int = FEED_LIMIT) -> dict[str, Any]:
