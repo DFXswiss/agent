@@ -145,8 +145,13 @@ class Folder:
         return found if isinstance(found, dict) else None
 
     async def placed(self) -> list[tuple[str, str]]:
-        """The task and the attempt of every kept `PLACED` record."""
-        names = await bulkio.run(_names, self.directory, _PLACED_RE)
+        """The task and the attempt of every kept `PLACED` record; none when the directory cannot be read, so the runs of
+        this device are judged all the same."""
+        try:
+            names = await bulkio.run(_names, self.directory, _PLACED_RE)
+        except OSError as error:
+            self._failed(PLACED, "unknown", error)
+            return []
         return sorted({(found.group(1), found.group(2)) for name in names if (found := _PLACED_RE.fullmatch(name))})
 
     async def forget(self, task_id: str, placement_id: str) -> None:

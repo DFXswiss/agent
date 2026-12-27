@@ -302,25 +302,35 @@ class Target:
 
     async def _carry_on(self, placement: str, here: Any) -> None:
         """Go on with an attempt whose job outlived the restart (`TestRuns.PlacedHere`): its whole output is mirrored
-        again, then it ends like every other. With a record this daemon cannot read its VM goes, and the hub's lease
-        ends the attempt."""
+        again, then it ends like every other. With a record this daemon cannot read, or without a scratch directory, its
+        VM goes, and the hub's lease ends the attempt. A daemon that stops before it follows the job leaves the attempt
+        to the next one as it found it."""
         runs, vm, begun = self.runs, here.vm, here.begun
-        async with bulkio.scratch_dir(runs.workvms.deps.scratch, here.task_id) as scratch:
-            try:
-                order = dict(begun["order"])
-                run = self._run_of(order, begun["job"], str(begun["run_id"]))
-                active = self._active(order, run.run_id)
-                taken = runs._taken_up(run, begun, scratch)
-            except (AttributeError, KeyError, TypeError, ValueError) as error:
-                self.log(f"runner.runplace record_unreadable placement_id={placement} error={type(error).__name__}")
+        attended = False  # from then on `_attend` decides what becomes of the VM
+        try:
+            async with bulkio.scratch_dir(runs.workvms.deps.scratch, here.task_id) as scratch:
+                try:
+                    order = dict(begun["order"])
+                    run = self._run_of(order, begun["job"], str(begun["run_id"]))
+                    active = self._active(order, run.run_id)
+                    taken = runs._taken_up(run, begun, scratch)
+                except (AttributeError, KeyError, TypeError, ValueError) as error:
+                    self.log(f"runner.runplace record_unreadable placement_id={placement} error={type(error).__name__}")
+                    return
+                alive = asyncio.ensure_future(self._alive(placement, at_once=True))
+                try:
+                    attended = True
+                    work = runs._rest(vm, run, active, taken)
+                    kept = await self._attend(vm, order, run, active, taken.outcome, life=taken.life, work=work)
+                finally:
+                    await _stop(alive)
+        except asyncio.CancelledError:
+            if not attended:
+                self.left.add(placement)
+            raise
+        finally:
+            if not attended and placement not in self.left:
                 await runs.workvms.delete(vm, reason="run_ended")
-                return
-            alive = asyncio.ensure_future(self._alive(placement, at_once=True))
-            try:
-                work = runs._rest(vm, run, active, taken)
-                kept = await self._attend(vm, order, run, active, taken.outcome, life=taken.life, work=work)
-            finally:
-                await _stop(alive)
         await self._hand_on(placement, kept)
 
     async def _hand_on(self, placement: str, kept: Kept | None) -> None:
