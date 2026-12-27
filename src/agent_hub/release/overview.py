@@ -45,8 +45,9 @@ from agent_hub.features import MERGE_REQUESTS
 from agent_hub.merging import freeze
 from agent_hub.merging.github_writer import SHA
 from agent_hub.orgs import rights
+from agent_hub.pulls import etag_figures
 from agent_hub.pulls.derive import RELEASE_HEADS
-from agent_hub.pulls.github_app import GitHubApp, GitHubAppError, GraphQLAnswer
+from agent_hub.pulls.github_app import GitHubApp, GitHubAppError, GraphQLAnswer, named
 from agent_hub.pulls.reader import app_of as reader_app_of
 from agent_hub.release import exception, facts, merge_word, parts, rules
 from agent_hub.release.text import BRANCH, HEAD_BRANCH, REPO, Release
@@ -490,7 +491,7 @@ PROCESS = _Process()
 def app_of(context: Any) -> GitHubApp | None:
     """The reader App client of this process; asked again while the one App's key has not arrived."""
     if not PROCESS.made or (PROCESS.app is None and getattr(context.config, "dfx_app", None) is not None):
-        PROCESS.app = reader_app_of(context.config)
+        PROCESS.app = named(reader_app_of(context.config), etag_figures.OVERVIEW)
         PROCESS.scope = github_access.scope_of(context)
         PROCESS.made = True
     return PROCESS.app

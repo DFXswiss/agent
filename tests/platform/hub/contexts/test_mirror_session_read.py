@@ -7,7 +7,7 @@ names its reason, and the device reads GitHub as before."""
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 
 import psycopg
@@ -48,12 +48,22 @@ class Scene:
         self.now: datetime = ops.hub.clock()
         self.second = int(self.now.timestamp()) - 60
         self.repo_id = repo(ops, NAME.lower())
-        pull_row(ops, self.repo_id, NUMBER, "the reader's title")
+        pull_row(ops, self.repo_id, NUMBER, pull().title)
         self.repository(github_id=self.double.id, reader="ok", reconcile_seconds=60, reconciled_at=self.now)
         self.reader(
             head_sha=HEAD, updated_at=self.now, mergeable="clean", mergeable_head_sha=HEAD, mergeable_current=True
         )
         self.deliver(self.pull("opened"))
+        self.compared(self.now)
+
+    def compared(self, at: datetime | None, hook: str = "app:1") -> None:
+        """The ledger compared the webhook with GitHub's list at `at`; None: it never did."""
+        self.write(
+            "INSERT INTO hub.gh_hook_health (hook, kind, created_at, updated_at, compared_at)"
+            " VALUES (%s, 'app', now(), now(), %s) ON CONFLICT (hook) DO UPDATE SET compared_at = EXCLUDED.compared_at",
+            hook,
+            at,
+        )
 
     def _set(self, table: str, key: str, value: object, columns: dict[str, Any]) -> None:
         named = ", ".join(f"{name} = %s" for name in columns)
@@ -85,17 +95,33 @@ class Scene:
 
     def path(self, kind: str = "pull", **change: Any) -> str:
         values = {"number": NUMBER, "session": self.session, "name": NAME, "after": None, "through": None, **change}
+        values.setdefault("right_age", 0)
         reads = values.get("operation", self.lists if kind == "reviews" else self.reads)
         middle = f"issues/{values['number']}/comments" if kind == "comments" else f"pulls/{values['number']}"
         query = f"session={values['session']}&operation={reads}"
-        page = "".join(f"&{key}={values[key]}" for key in ("after", "through") if values[key] is not None)
+        page = "".join(f"&{key}={values[key]}" for key in ("after", "through", "right_age") if values[key] is not None)
         tail = "/reviews" if kind == "reviews" else ""
         return f"/v1/device/github-mirror/{values['name']}/{middle}{tail}?{query}{page}"
 
-    def read(self, kind: str = "pull", **change: Any) -> dict[str, Any]:
+    def asks_for(self, change: dict[str, Any]) -> tuple[str, object]:
+        return "number", change.get("number", NUMBER)
+
+    def bind(self, operation_id: str, key: str, value: object, name: str = NAME) -> None:
+        """The registration of the operation named this as what it reads."""
+        target = sessionread.target(name, key, value)
+        self.write("UPDATE hub.operation SET mirror_target = %s WHERE id = %s", target, operation_id)
+
+    def read(self, kind: str = "pull", *, bound: bool = True, **change: Any) -> dict[str, Any]:
+        """The hub's answer to an operation registered for exactly this question, else (`bound`) as it is."""
+        if bound:
+            asking = change.get("operation") or self.operation_of(kind)
+            self.bind(asking, *self.asks_for(change), change.get("name", NAME))
         status, body = error(self.client.get(self.path(kind, **change)))
         assert status == 200, body
         return body
+
+    def operation_of(self, kind: str) -> str:
+        return self.lists if kind == "reviews" else self.reads
 
     def reason(self, kind: str = "pull", **change: Any) -> str | None:
         body = self.read(kind, **change)
@@ -135,8 +161,14 @@ def test_the_pull_request_is_the_one_github_sent(scene: Scene) -> None:
     assert scene.read()["pull"]["mergeable"] is None
     # a change of the text alone
     scene.deliver(scene.pull("edited", seconds=1, title="A new title", body=None))
+    assert scene.reason() == "not_current"  # the reader still names the old one
+    scene.reader(title="A new title")
     found = scene.read()["pull"]
     assert (found["title"], found["body"]) == ("A new title", None)
+    long = "t" * 400
+    scene.deliver(scene.pull("edited", seconds=2, title=long))
+    scene.reader(title=long[:300])  # the reader keeps no longer one
+    assert scene.read()["pull"]["title"] == long
     logged = {row[2] for row in audit_rows(scene.ops.desk, "read.device.github_mirror_pull")}
     assert logged
 
@@ -219,7 +251,7 @@ def test_reviews_are_complete_from_the_opening_delivery_on(scene: Scene) -> None
 
 
 def test_reviews_of_a_pull_request_opened_before_the_hook(scene: Scene) -> None:
-    pull_row(scene.ops, scene.repo_id, 13, "the reader's title")
+    pull_row(scene.ops, scene.repo_id, 13, pull().title)
     scene.reader(head_sha=HEAD, updated_at=scene.now)
     scene.deliver(scene.pull("edited", number=13))
     assert scene.reason("pull", number=13) is None
@@ -275,6 +307,8 @@ def test_a_state_that_may_be_behind_is_not_answered(scene: Scene, kind: str) -> 
     assert scene.reason(kind) == "not_current"
     scene.deliver(scene.comment(903), at=scene.now + timedelta(seconds=2))
     scene.reader(comments=1)
+    assert scene.reason(kind) == "not_current"  # the ledger has not compared GitHub's list since
+    scene.compared(scene.now + timedelta(seconds=2))
     assert scene.reason(kind) is None  # it came: a comment moves GitHub's time of the pull request too
     scene.write(
         "INSERT INTO hub.gh_sync_reason (id, kind, object_id, owner, repository_id, cause, seq, opened_at)"
@@ -338,6 +372,104 @@ def test_a_repository_the_mirror_does_not_hold(scene: Scene) -> None:
     assert scene.reason() == "incomplete"
 
 
+def test_the_text_of_an_edited_review_is_read_at_github(scene: Scene) -> None:
+    sent = [review(scene.double, action, scene.second) for action in ("submitted", "edited")]
+    sent[1].payload["review"]["body"] = "Another text."
+    scene.deliver(sent[0])
+    assert scene.reason("reviews") is None
+    scene.deliver(sent[1], scene.comment(906))  # GitHub keeps the submission time, so the row stays as it is
+    assert scene.reason("reviews") == "not_current"
+
+
+@pytest.mark.parametrize(
+    ("kind", "event"), [("pull", "pull_request"), ("comments", "issue_comment"), ("reviews", "pull_request_review")]
+)
+def test_a_delivery_the_hub_never_stored(scene: Scene, kind: str, event: str) -> None:
+    """GitHub lists it, and a later delivery of the pull request hides it from the rule of the last change."""
+    created = scene.writer.execute("SELECT created_at FROM hub.gh_pull").fetchone()
+    assert created is not None
+    since = created[0] if kind != "pull" else datetime.fromtimestamp(scene.second, UTC)
+
+    def lost(
+        at: datetime,
+        reason: str = "failed",
+        *,
+        of: str | None = event,
+        by: str | None = None,
+        repository: int | None = None,
+    ) -> None:
+        scene.write(
+            "INSERT INTO hub.gh_delivery_gap (hook, delivery_id, event, http_status, reason, delivered_at, listed_at,"
+            " closed_at, closed_by, repository_id) VALUES ('app:1', %s, %s, 0, %s, %s, now(), CASE WHEN %s::text IS NOT"
+            " NULL THEN now() END, %s, %s)",
+            str(new_id()),
+            of,
+            reason,
+            at,
+            by,
+            by,
+            repository,
+        )
+
+    lost(since - timedelta(seconds=1))  # before the text's state, or before the pull request
+    lost(scene.now, of="push")
+    lost(scene.now, by="stored")
+    lost(scene.now, "owner", by="settled")
+    lost(scene.now, repository=scene.double.id + 1)  # of another repository
+    assert scene.reason(kind) is None
+    lost(scene.now, by="expired")
+    assert scene.reason(kind) == "incomplete"
+    scene.write("DELETE FROM hub.gh_delivery_gap WHERE closed_by = 'expired'")
+    assert scene.reason(kind) is None
+    # of this repository; of none GitHub's list named; of an event it did not name
+    for of, repository in ((event, scene.double.id), (event, None), (None, scene.double.id), (None, None)):
+        lost(since, of=of, repository=repository)
+        assert scene.reason(kind) == "incomplete"
+        scene.write("DELETE FROM hub.gh_delivery_gap WHERE delivered_at = %s AND closed_at IS NULL", since)
+        assert scene.reason(kind) is None
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_lost_delivery_the_ledger_could_not_list_yet(scene: Scene, kind: str) -> None:
+    """A review, a comment or a text lost just before the newest stored delivery of the pull request."""
+    assert scene.reason(kind) is None
+    scene.compared(scene.now - timedelta(seconds=1))
+    assert scene.reason(kind) == "not_current"
+    scene.compared(None)
+    assert scene.reason(kind) == "not_current"  # nothing compares the webhooks
+    scene.compared(scene.now)
+    scene.compared(scene.now - timedelta(seconds=1), "app:2")
+    assert scene.reason(kind) == "not_current"  # each webhook may have carried it
+    scene.compared(scene.now - timedelta(days=2), "app:2")
+    assert scene.reason(kind) is None  # a former webhook is compared no more
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_only_with_a_recent_proof_of_the_account_s_right(scene: Scene, kind: str) -> None:
+    """An account that sees the repository may not read its pull requests: GitHub's own answer is the proof."""
+    assert scene.reason(kind, right_age=None) == "access"
+    assert scene.reason(kind, right_age=sessionread.RIGHT_S + 1) == "access"
+    assert scene.reason(kind, right_age=sessionread.RIGHT_S) is None
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_only_what_the_operation_was_registered_for(scene: Scene, kind: str) -> None:
+    asking = scene.operation_of(kind)
+    assert scene.reason(kind, bound=False) == "access"  # an older runner names nothing
+    for key, value, name in (
+        ("number", 13, NAME),
+        ("number", NUMBER, "Invented-Org/other"),
+        ("ref", NUMBER, NAME),
+        ("repository", "", NAME),
+    ):
+        scene.bind(asking, key, value, name)
+        assert scene.reason(kind, bound=False) == "access"
+    scene.bind(asking, "number", NUMBER)
+    assert scene.reason(kind, bound=False) is None
+    scene.write("UPDATE hub.operation SET finished_at = now(), state = 'succeeded' WHERE id = %s", asking)
+    assert scene.reason(kind, bound=False) == "access"  # a finished operation reads nothing any more
+
+
 def test_a_row_without_the_delivery_of_its_text(scene: Scene) -> None:
     scene.write("UPDATE hub.gh_pull SET text_seq = NULL")
     assert scene.reason() == "incomplete"
@@ -372,8 +504,9 @@ def test_a_malformed_question(scene: Scene, change: dict[str, Any], status: int,
             assert found.json()["detail"] == {"pointers": pointers}
     found = scene.client.get(scene.path("comments", after="01"), extensions=NOT_CONTRACT)
     assert found.status_code == 400
-    found = scene.client.get(scene.path(through="x"), extensions=NOT_CONTRACT)
-    assert found.status_code == 400
+    for query in ({"through": "x"}, {"right_age": "-1"}):
+        found = scene.client.get(scene.path(**query), extensions=NOT_CONTRACT)
+        assert found.status_code == 400
 
 
 def test_the_time_of_the_fact(scene: Scene) -> None:

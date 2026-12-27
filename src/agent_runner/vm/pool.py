@@ -64,7 +64,7 @@ import secrets
 import threading
 import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -664,18 +664,16 @@ class VmEnv:
         other = await self.other_usage()
         # a settling entry counts while its VM holds memory: the workgroup VMs here, the other areas' by their keys
         alive = {row.id for row in await records.live(self.db, *SLOT_STATES)} | other.keys
-        known = self.settings.size_known()
-        found = compute(
+        return compute(
             physical_mib=self.physical_mib(),
             reserve_mib=self.settings.memory_reserve_mib,
-            vm_memory_mib=self.settings.memory_mib if known else 0,
+            # no size of the device's own while the hub names no `vm_size` (ADR-820)
+            vm_memory_mib=self.settings.memory_mib if self.settings.size_known() else 0,
             vms=await records.slot_rows(self.db),
             in_flight=in_flight,
             other=other + Usage(settling_mib=self.admission.settling_mib(alive)),
             measured_used_mib=await self.blocking(self.measured_used_mib),
         )
-        # no slots in a size of the device's own while the hub names no `vm_size` (ADR-820): the hub places no VM
-        return found if known else replace(found, slots_total=0, slots_free=0)
 
     def new_ids(self) -> tuple[str, str]:
         """`(vm_id, lima_name)`: two independent random values."""

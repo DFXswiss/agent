@@ -60,7 +60,7 @@ def dev(
     return Candidate(
         device_id=device_id,
         online=online,
-        capacity=Capacity(vm_memory_budget_mib=65536, vm_slots_total=100, optional=optional),
+        capacity=Capacity(vm_memory_budget_mib=65536, optional=optional),
         load=None if score is None else Load(score=score, measured_at=NOW - timedelta(seconds=age)),
         start_failures=failures,
         occupancy=units,

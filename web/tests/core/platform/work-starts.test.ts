@@ -132,8 +132,6 @@ describe('the rows of the central waits', () => {
           capacity: {
             vm_memory_budget_mib: 1,
             vm_memory_used_mib: 0,
-            vm_slots_total: 4,
-            vm_slots_free: 4,
             pool_ready: 1,
             ...(queued !== undefined && { vms_queued: queued }),
           },

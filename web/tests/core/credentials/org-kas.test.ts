@@ -913,6 +913,7 @@ describe('a verification context that cannot be had is a failed read, never a re
     await seedOrgKas(w);
     for (const answer of [
       null,
+      {},
       { orgs: [] },
       { orgs: [{ org_id: w.t.org }] },
       { orgs: [{ org_id: w.t.org, log_head: { seq: '1' } }] },

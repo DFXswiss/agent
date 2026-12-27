@@ -114,7 +114,7 @@ function fleetBody(w: OrgWorld, extra: Record<string, unknown> = {}) {
         online: false,
         last_seen_at: null,
         capacity_low: true,
-        capacity_reasons: ['slots'],
+        capacity_reasons: ['unreported'],
         name_hint: undefined,
         latest: null,
         stale: true,
@@ -388,6 +388,30 @@ describe('platform overview: the landing page', () => {
     // no task, no title, no text of another org is read: the only hub reads are the overview and the own org's names
     const reads = w.client.calls.map((call) => call.target);
     expect(reads.filter((target) => target.includes('/tasks'))).toEqual([]);
+  });
+
+  it('copies the ID of a device from its menu, also where the browser refuses the clipboard', async () => {
+    const w = await adminWorld();
+    const writeText = vi.fn<(text: string) => Promise<void>>();
+    writeText.mockRejectedValueOnce(new Error('denied')).mockResolvedValueOnce(undefined);
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+    try {
+      mount(w, at, '/platform/fleet');
+      await waitFor(() => expect(devices()).toHaveLength(2));
+      const copy = async (index: number) => {
+        fireEvent.click(within(devices()[index]!).getByTestId('platform-fleet.device.menu.more'));
+        await act(async () => {
+          fireEvent.click(within(devices()[index]!).getByTestId('platform-fleet.device.copy-id'));
+        });
+      };
+      // a refusal of the browser changes nothing on the page
+      await copy(0);
+      expect(devices()).toHaveLength(2);
+      await copy(1);
+      expect(writeText.mock.calls).toEqual([[DEVICE], [OTHER_DEVICE]]);
+    } finally {
+      delete (navigator as { clipboard?: unknown }).clipboard;
+    }
   });
 
   it('orders the devices by a click on a column: a number with the most first, a second click turns it', async () => {
@@ -1238,8 +1262,6 @@ describe('platform overview: one device', () => {
       capacity: {
         vm_memory_budget_mib: 28_672,
         vm_memory_used_mib: 16_853,
-        vm_slots_total: 3,
-        vm_slots_free: 1,
         pool_ready: 0,
         vms_queued: 2,
       },
@@ -2645,7 +2667,7 @@ describe('platform overview: the hardware of every device', () => {
   const THIRD = '01930014-0000-7000-8000-000000000016';
   const FOURTH = '01930014-0000-7000-8000-000000000017';
   const FIFTH = '01930014-0000-7000-8000-000000000018';
-  const BASE = { vm_memory_budget_mib: 1, vm_memory_used_mib: 0, vm_slots_total: 4, vm_slots_free: 4, pool_ready: 1 };
+  const BASE = { vm_memory_budget_mib: 1, vm_memory_used_mib: 0, pool_ready: 1 };
   const TIB = 1024 * GIB;
 
   /** A verified label of a device in the world's org (`device.profile`). */
@@ -2856,7 +2878,7 @@ describe('platform overview: the hardware of every device', () => {
 });
 
 describe('platform overview: live values first, short names and the total (after #1529)', () => {
-  const BASE = { vm_memory_budget_mib: 1, vm_memory_used_mib: 0, vm_slots_total: 4, vm_slots_free: 4, pool_ready: 1 };
+  const BASE = { vm_memory_budget_mib: 1, vm_memory_used_mib: 0, pool_ready: 1 };
   const id = (index: number) => `01930014-0000-7000-8000-0000000003${String(index).padStart(2, '0')}`;
   /** The owner's nine devices (cores / GiB as in the report): 212 logical cores and 1376 GiB together. */
   const PAIRS = [
@@ -3128,20 +3150,16 @@ describe('platform overview: device monitoring judges the physical host only (08
     mem_state: alarms.length > 0 ? 'full' : 'ok',
     mem_alarms: alarms,
   });
-  /** The five base counters of a capacity. */
+  /** The three base counters of a capacity. */
   const CAPACITY_BASE = {
     vm_memory_budget_mib: 28_672,
     vm_memory_used_mib: 12_288,
-    vm_slots_total: 0,
-    vm_slots_free: 0,
     pool_ready: 1,
   };
   /** The room for VMs a current runner reports (CAPACITY-STATE), with the free disk of its VM volume. */
   const ROOM = {
     vm_memory_budget_mib: 28_672,
     vm_memory_used_mib: 12_288,
-    vm_slots_total: 0,
-    vm_slots_free: 0,
     pool_ready: 1,
     cpus: 24,
     disk_free_mib: 92_160,

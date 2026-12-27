@@ -49,8 +49,12 @@ def test_the_span_of_a_range_and_the_hours_of_the_hub(tool: Tool, hub: HubFake, 
             {"start": "2026-12-01T14:00:00.000Z", "tokens": 37},
         ],
         "lines": [
-            {"category": "workspace", "provider": "claude", "tokens": [1200, 0, 30]},
-            {"category": "other", "provider": "claude", "tokens": [50, 0, 7]},
+            {"category": "workspace", "provider": "claude", "tokens": [1000, 0, 0]},
+            {"category": "workspace", "provider": "openai", "tokens": [200, 0, 30]},
+            {"category": "view", "provider": "claude", "tokens": [0, 0, 0]},
+            {"category": "view", "provider": "openai", "tokens": [0, 0, 0]},
+            {"category": "other", "provider": "claude", "tokens": [50, 0, 0]},
+            {"category": "other", "provider": "openai", "tokens": [0, 0, 7]},
         ],
     }
     code, found = tool.run("subscriptions", "hours", "--minute", "0")
@@ -69,10 +73,15 @@ def test_the_span_of_a_range_and_the_hours_of_the_hub(tool: Tool, hub: HubFake, 
         "total": 1287,
         "hours": state.hours["hours"],
         "lines": [
-            {"category": "workspace", "provider": "claude", "total": 1230, "tokens": [1200, 0, 30]},
-            {"category": "other", "provider": "claude", "total": 57, "tokens": [50, 0, 7]},
+            {"category": "workspace", "provider": "claude", "total": 1000, "tokens": [1000, 0, 0]},
+            {"category": "workspace", "provider": "openai", "total": 230, "tokens": [200, 0, 30]},
+            {"category": "view", "provider": "claude", "total": 0, "tokens": [0, 0, 0]},
+            {"category": "view", "provider": "openai", "total": 0, "tokens": [0, 0, 0]},
+            {"category": "other", "provider": "claude", "total": 50, "tokens": [50, 0, 0]},
+            {"category": "other", "provider": "openai", "total": 7, "tokens": [0, 0, 7]},
         ],
     }
+    assert sum(line["total"] for line in found["lines"]) == found["total"]
     # another range, hours beginning at half past (a zone at UTC+05:30)
     state.hours = None
     found = tool.run("subscriptions", "hours", "--range", "7d", "--minute", "30")[1]
@@ -83,6 +92,11 @@ def test_the_span_of_a_range_and_the_hours_of_the_hub(tool: Tool, hub: HubFake, 
         [{"start": "2026-11-25T11:30:00.000Z", "tokens": 0}],
         [],
     )
+    # a hub from before SUB-HOURS-PROVIDER names one provider on every line: given as sent, the sums are right
+    lines = [{"category": "workspace", "provider": "claude", "tokens": [3]}]
+    state.hours = {**SPAN, "hours": [{"start": "2026-12-01T12:00:00.000Z", "tokens": 3}], "lines": lines}
+    found = tool.run("subscriptions", "hours", "--minute", "0")[1]
+    assert (found["total"], found["lines"]) == (3, [{**lines[0], "total": 3}])
     # an older hub sends no lines
     state.hours = {**SPAN, "hours": [{"start": "2026-12-01T12:00:00.000Z", "tokens": 3}]}
     found = tool.run("subscriptions", "hours", "--minute", "0")[1]

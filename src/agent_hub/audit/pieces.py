@@ -30,6 +30,9 @@ other's pieces, or other content as a repeat. The next commit under the ID or th
 **A stop of the hub** between a piece and its row loses nothing: the window is committed, and the next sweep of any hub
 process writes it once it is over. A stop writes no row early, because nothing has to be saved from memory.
 
+**A sweep that fails** leaves the windows that are over unwritten. `GET /v1/orgs/{org}/audit/verify` counts them in
+`reads_waiting` beside the rows of `hub.audit_read_wait` (`unwritten`), so it never says that nothing waits meanwhile.
+
 The row: `at` the time of the earliest request, whatever order they were stored in, the actor, device and agent of the
 pieces, the object as target, its organization and workgroup and, for a checkpoint, task and session, and the detail
 `{method, route, status, code, pieces, positions, requests, until, repeated?}`: how many different positions, which
@@ -95,12 +98,14 @@ _OF_OBJECT: LiteralString = (
     f"SELECT {_COLUMNS} FROM hub.audit_piece_window WHERE object_id = %s AND route = %s AND written_at IS NULL"
     " AND agent_id IS NOT DISTINCT FROM %s FOR UPDATE"
 )
-_OVER: LiteralString = (
-    f"SELECT {_COLUMNS} FROM hub.audit_piece_window WHERE written_at IS NULL"
-    " AND (ended_at IS NOT NULL OR opened_at <= %s) LIMIT %s FOR UPDATE SKIP LOCKED"
-)
+_IS_OVER: LiteralString = "written_at IS NULL AND (ended_at IS NOT NULL OR opened_at <= %s)"
+"""A window that is over and whose row is not written: what a sweep takes (`_OVER`) and `unwritten` counts."""
+_OVER: LiteralString = f"SELECT {_COLUMNS} FROM hub.audit_piece_window WHERE {_IS_OVER} LIMIT %s FOR UPDATE SKIP LOCKED"
 """The windows that are over. One another transaction holds (a piece, the commit, another process's sweep) is left to
 the next sweep, so nothing waits here."""
+_UNWRITTEN: LiteralString = (
+    f"SELECT count(*), min(opened_at) FROM (SELECT opened_at FROM hub.audit_piece_window WHERE {_IS_OVER} LIMIT %s) w"
+)
 _WRITTEN: LiteralString = (
     "UPDATE hub.audit_piece_window SET ended_at = coalesce(ended_at, %(now)s), written_at = %(now)s"
     " WHERE id = ANY(%(ids)s)"
@@ -210,6 +215,15 @@ def due_at_commit(connection: Connection, route: str, object_id: UUID, now: date
     The windows of another agent than the acting one are left to the sweep: `append_audits` names the acting agent in a
     row that names none (`agent_hub.audit.chain`)."""
     return _take(connection, connection.execute(_OF_OBJECT, (object_id, route, ACTING_AGENT.get())).fetchall(), now)
+
+
+def unwritten(connection: Connection, opened_by: datetime | None, limit: int) -> tuple[int, datetime | None]:
+    """How many windows are over and have no audit row yet, counted up to `limit`, and the time of the earliest request
+    of those counted, which their row will name as `at` (None without one): those that ended early and those opened at
+    or before `opened_by` (None: the former alone). A sweep that fails leaves them so; an open window is not over."""
+    found = connection.execute(_UNWRITTEN, (opened_by, limit)).fetchone()
+    assert found is not None
+    return int(found[0]), found[1]
 
 
 def write_ended(pool: ConnectionPool[Connection], *, now: datetime, window: float) -> int:

@@ -67,6 +67,12 @@ describe('member screen', () => {
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
     rowAction(items[1]!, 'members.item.id');
     expect(writeText).toHaveBeenCalledWith(cy.id);
+    // a browser that refuses the clipboard: nothing breaks and nothing alarms, the row stays as it is
+    writeText.mockRejectedValueOnce(new Error('denied'));
+    rowAction(items[1]!, 'members.item.id');
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(2));
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getAllByTestId('members.item')).toHaveLength(3);
     // the name opens the person's tasks (the task list filtered by the person)
     expect(within(items[2]!).getByTestId('members.item.name')).toHaveAttribute(
       'href',
@@ -488,6 +494,53 @@ describe("the hub's counts per member", () => {
   it('keeps the column "Waiting" when nobody has an open task, from the form of the answer', () => {
     showList({ order: [], counts: new Map(), complete: true, workStates: true });
     expect(cells('members.item.waiting')).toEqual(['0 waiting', '0 waiting']);
+  });
+
+  it('orders the members by each column, and counts no waiting task where the hub names none', () => {
+    const access = [{ wg: 'w1', access: 'read' as const, isDefault: false, inherited: false }];
+    const zed: MemberRow = { ...row('u1', 0), name: 'Zed', access };
+    const amy: MemberRow = { ...row('u2', 1), name: 'Amy', role: 'admin' };
+    const nobody: MemberRow = { ...row('u3', 2), name: null, nameSource: null };
+    const people: PeopleCounts = {
+      order: ['u1', 'u2'],
+      counts: new Map([
+        ['u1', { open: 5, active: 1 }],
+        ['u2', { open: 2, active: 2, byWorkState: states }],
+      ]),
+      complete: true,
+      workStates: true,
+    };
+    render(
+      <I18nProvider value={createI18n('en')}>
+        <MemoryRouter>
+          <MemberList
+            rows={[zed, amy, nobody]}
+            admin={false}
+            directory={EMPTY_DIRECTORY}
+            onOpen={vi.fn()}
+            people={people}
+          />
+        </MemoryRouter>
+      </I18nProvider>,
+    );
+    expect(cells('members.item.waiting')).toEqual(['0 waiting', '2 waiting', '0 waiting']);
+    // no name: a sentence, marked as none
+    expect(screen.getAllByTestId('members.item.name').map((name) => name.dataset.source)).toEqual([
+      'own',
+      'own',
+      'none',
+    ]);
+    const order = (column: string) => {
+      fireEvent.click(screen.getAllByTestId('members.list.sort').find((head) => head.dataset.column === column)!);
+      return screen.getAllByTestId('members.item').map((item) => item.dataset.member);
+    };
+    expect(order('name')).toEqual(['u2', 'u3', 'u1']);
+    expect(order('open')).toEqual(['u1', 'u2', 'u3']);
+    expect(order('role')).toEqual(['u2', 'u1', 'u3']);
+    expect(order('workgroups').at(-1)).toBe('u1');
+    expect(order('running')).toEqual(['u2', 'u1', 'u3']);
+    expect(order('open')).toEqual(['u1', 'u2', 'u3']);
+    expect(order('waiting')).toEqual(['u2', 'u1', 'u3']);
   });
 
   it("writes the figures in the reader's locale", () => {

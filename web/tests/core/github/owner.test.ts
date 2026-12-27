@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { entryParams, loadEntries, loadOwner, OwnerError, readOwner } from '../../../src/core/github/owner';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { taskWorld } from '../tasks/world';
-import { counts, entries, entry, file, type Json, NOW, page, repo } from './answers';
+import { cell, counts, entries, entry, file, ignoredRow, type Json, NOW, page, repo } from './answers';
 
 const OTHER = '0190f000-0000-7000-8000-00000000cafe';
 
@@ -29,6 +29,12 @@ describe('the page', () => {
           entry({ target: { kind: 'task', task_id: null }, duration: null, result: null, slow: true, invalid: true }),
         ],
         repos: [repo({ private: null, pulls: null, releases: [release] })],
+        ignored_by_repo: [
+          ignoredRow({
+            measurements: { state: 'none', count: null, read_at: null },
+            tests: { ...cell({ state: 'running', count: 3 }), runs: 1, markers: 2 },
+          }),
+        ],
       }),
     );
     const found = await loadOwner(t.context, t.org, 'Invented');
@@ -51,6 +57,13 @@ describe('the page', () => {
       branches: [{ name: 'develop', ci: 'success', readAt: NOW }],
     });
     expect(found.repos[0]!.releases[0]!.holds).toEqual(holds);
+    expect(found.ignoredByRepo).toEqual([
+      {
+        repo: 'invented/one',
+        measurements: { state: 'none', count: null, readAt: null },
+        tests: { state: 'running', count: 3, readAt: NOW },
+      },
+    ]);
     expect(found.repos[0]!.lists.staging['response-times']).toMatchObject({ state: 'current', counts: counts() });
   });
 
@@ -81,6 +94,8 @@ describe('the page', () => {
     ],
     ['an unknown target', { ignored: [entry({ target: { kind: 'person' } })] }],
     ['an unknown list state', { repos: [repo({ lists: { develop: { 'test-results': file({ state: 'x' }) } } })] }],
+    ['an unknown state of a cell', { ignored_by_repo: [ignoredRow({ measurements: cell({ state: 'x' }) })] }],
+    ['an unknown kind of a marker', { ignored: [entry({ marker: { line: 3, kind: 'x' } })] }],
     ['a name that is no text', { owner: 1 }],
   ])('refuses %s', async (_name, values) => {
     const t = await taskWorld();
@@ -92,13 +107,25 @@ describe('the page', () => {
 describe('the rows', () => {
   it('reads a page with the repositories and the next one', async () => {
     const t = await taskWorld();
-    const answer = { repo: 'invented/one', read_at: null, problem: 'stale', lists: { 'test-results': file() } };
+    const answer = {
+      repo: 'invented/one',
+      read_at: null,
+      problem: 'stale',
+      lists: { 'test-results': file() },
+      markers: cell({ count: 2 }),
+    };
     t.client.on(`GET /v1/orgs/${t.org}/github/invented/entries`, () =>
-      entries({ repos: [answer], next: 100, total: 101 }),
+      entries({
+        repos: [answer],
+        entries: [entry({ marker: { line: 3, kind: 'todo' } })],
+        next: 100,
+        total: 101,
+      }),
     );
     const found = await loadEntries(t.context, t.org, 'invented', { state: 'red', after: 100 });
     expect(found).toMatchObject({ branch: 'develop', total: 101, next: 100 });
-    expect(found.repos[0]).toMatchObject({ readAt: null, problem: 'stale' });
+    expect(found.repos[0]).toMatchObject({ readAt: null, problem: 'stale', markers: { count: 2, readAt: NOW } });
+    expect(found.entries[0]).toMatchObject({ marker: { line: 3, kind: 'todo' } });
     expect(Object.keys(found.repos[0]!.lists)).toEqual(['test-results']);
     await loadEntries(t.context, t.org, 'invented', {});
     expect(
@@ -109,6 +136,8 @@ describe('the rows', () => {
   it('sends only what the route takes', () => {
     const whole = { list: 'test-results', branch: 'staging', state: 'never', repo: 'one' };
     expect(entryParams(whole).toString()).toBe('list=test-results&branch=staging&state=never&repo=one');
+    const skipped = { list: 'test-results', state: 'skipped' };
+    expect(entryParams(skipped).toString()).toBe('list=test-results&state=skipped');
     expect(entryParams({ list: 'x', branch: 'main', state: 'y', repo: 'a/b' }).toString()).toBe('');
   });
 });

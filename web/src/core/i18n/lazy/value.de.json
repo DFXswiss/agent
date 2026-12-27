@@ -131,6 +131,7 @@
   "subscriptions.search": "Nach Inhaber suchen",
   "subscriptions.none": "Die Organisation zählt in diesem Zeitraum kein Abo.",
   "subscriptions.admin-only": "Die einzelnen Abos sieht nur ein Admin der Organisation. Die Summen pro Stufe stehen auf der Seite der Annahmen.",
+  "subscription.provider.unknown": "Anbieter nicht gemeldet",
   "subscription.created": "Seit {time}",
   "counted.use": "Der Organisation zugewiesen",
   "counted.served": "Hat ihre Sitzungen bedient",

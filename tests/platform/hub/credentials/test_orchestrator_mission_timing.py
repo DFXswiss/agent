@@ -197,6 +197,9 @@ def test_the_calls_of_the_mission_answer_within_100_ms(
     report(figures)
     for item in sorted(at_hub.snapshot().statements, key=lambda kept: kept.largest, reverse=True)[:3]:
         print(f"long statement: {item.largest * 1000:.1f} ms of {item.count}, {item.owner}: {item.shape.text[:120]!r}")
+    for item in at_hub.snapshot().statements:
+        if item.shape.text == "COMMIT":
+            print(f"commits: {item.count} of {item.owner}, the longest {item.largest * 1000:.1f} ms")
     print(f"machine at the end: {statement_budget.pressure()}")
     # the look for a deleted record's ID is one probe of its index, whatever the number of versions (`written_before`)
     plan = "\n".join(

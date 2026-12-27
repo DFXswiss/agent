@@ -43,7 +43,8 @@ Amended by [ADR-3028](3028-a-new-session-joins-a-running-session-vm-of-its-progr
 5. **No count.**
    `vm_slots_free`, `vm_slots_total`, `pool_ready`, `sessions_per_vm`, `vms_max` and `vms_queued` decide no placement: not of a session, a work VM or a test run, and since DFXswiss/agent#3013 not of a central build or a placed CI check either.
    The build of a VM image, the refill of the warm pool and the order of the devices to assign read RAM and disk as well.
-   The figures are still reported and shown; a later pull request of the same task takes them out of the contract, the storage, the metrics and the views.
+   The counters of VM slots and the two limits are neither reported nor shown any more: DFXswiss/agent#3088 took them out of the heartbeat, the API, the metrics and the views (`contracts/changes/VM-SLOTS.md`, with what is left for its step 2).
+   A runner that reports no free RAM is named as that (`unreported`), never as short of slots.
    The number of live image builds on a device decides nothing either; the whole hub keeps at most 256 live, as many as the answer that hands them to a device names.
 6. **A promise ends.**
    A central build counts from its placement until the device measured after it first sampled the build's VM, both by the device's own clock.
@@ -58,6 +59,14 @@ Amended by [ADR-3028](3028-a-new-session-joins-a-running-session-vm-of-its-progr
 9. The runner's last check before a clone computes the same room with the same constants, and it gives unused VMs back before the reserve is used up.
    Running work is never ended.
 10. The placement of a waiting child session never waits for the global audit lock (ADR-2964).
+11. **A start that gets no VM goes on elsewhere**, main session and subagent alike (addendum of 2026-12-26 to [ADR-371](371-stuck-tasks-the-platform-repairs-itself.md)).
+    The runner announces `start.confirmed`: it opens a session only after the hub took its `vm_ready`, so nothing the hub ended runs later.
+12. **The parent's device is no exception.**
+    A subagent placed after its registration goes to any device with room, its parent's included, once that runner announced `subagent.beside`.
+13. **The most urgent task first.**
+    Waiting sessions are placed by the urgency of their task, then by age.
+14. **The shown reason is the last judgment.**
+    A waiting subagent names why the scheduler placed it nowhere, and nothing while no pass could judge it.
 
 ## Consequences
 
