@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { formatTime } from '../../../src/core/encoding/time';
 import { HubError } from '../../../src/core/net/signedFetch';
+import { ownSources } from '../../../src/core/subscriptions/onelist';
 import type { SubscriptionRow } from '../../../src/core/subscriptions/subscriptions';
 import {
   centred,
@@ -446,8 +447,6 @@ describe('the answer', () => {
       ],
       uncounted: [{ window: 'weekly:opus', usedPercent: 70, resetsAt: null }],
       entry: null,
-      // only the second agent program's own login carries one
-      program: null,
       byFile: false,
     });
     expect(general.accounts[1]).toMatchObject({
@@ -519,8 +518,8 @@ describe('the answer', () => {
     for (const name of readdirSync(join(dir, 'valid'))) {
       const body = read(`valid/${name}`) as { general: { subscriptions: unknown[] } | null };
       if (body.general === null) continue; // an answer that only names its order (SUB-SUMMARY-ORDER) holds no figures
-      // nothing of a valid answer is left out
-      expect(parseSummary(body).general!.accounts, name).toHaveLength(body.general.subscriptions.length);
+      // nothing of a valid answer is left out; as the page reads it, an older hub's source `program` is an own record
+      expect(parseSummary(ownSources(body)).general!.accounts, name).toHaveLength(body.general.subscriptions.length);
     }
     expect(codeOf(() => parseSummary(read('invalid/missing-orders.json')))).toBe('unavailable');
   });
