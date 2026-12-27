@@ -1084,6 +1084,34 @@ def test_an_action_refused_for_a_person_records_no_typed_text_and_is_no_effect(w
     assert moving.moves_of(context).acting == {}
 
 
+@pytest.mark.parametrize("reason", ["vm_lost", "restart"])
+def test_an_action_refused_for_a_person_after_the_vm_went_names_the_restart(world: World, reason: str) -> None:
+    """The VM goes while a person has the screen: the refused action of the session still says that the browser started
+    again and answers with the blank page of the fresh VM, not with the address of the one that is gone."""
+
+    async def body(vms: WorkVms) -> dict[str, Any]:
+        browsers = make(vms)
+        opened = await browsers.open(ctx({"url": "https://a.test/"}))
+        assert opened["url"] == PAGE_URL
+        async with browsers.person(SESSION):
+            if reason == "restart":
+                await vms.reconcile()
+            else:
+                await browsers.lose(opened["browser_id"], vm_rows(world)[0]["id"])
+            sent = len(world.browser.requests)
+            refused = await browsers.call("env", session(), "browser_click", {"target": "e1"})
+            assert len(world.browser.requests) == sent  # nothing reached the fresh VM's page
+        return refused
+
+    refused = world.run(body)
+    assert (refused["ok"], refused["error"]) == (False, browser.PERSON_ERROR)
+    assert (refused["notice"], refused["url"]) == (browser.RESTART_NOTICE, browser.BLANK)
+    assert ("restarted", reason) in states(world)
+    recorded = events(world, "browser.action")[-1]
+    assert (recorded["error"], recorded["notice"]) == (browser.PERSON_ERROR, browser.RESTART_NOTICE)
+    assert recorded["url"] == browser.BLANK
+
+
 def test_session_end_task_close_and_credit_close_the_browser(world: World) -> None:
     other = session(CHILD, task_id=TASK_B)
 
