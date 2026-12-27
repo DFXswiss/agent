@@ -117,20 +117,16 @@ describe('the shared fixtures of the contract', () => {
     expect(found.series.subscription).toEqual([0, 0, 0, 0, 10_000_000, 10_000_000, 20_000_000, 20_000_000]);
   });
 
-  it('reads the address of each subscription, sealed or why there is none, and null of an older hub', () => {
+  it('reads the sealed address of each subscription, and null of a malformed one', () => {
     const sent = json('fixtures/api/org-costs-value.response/valid/subscription-addresses.json');
-    const wire = (
-      sent.subscriptions as { address: { sealed: { org_id: string; epoch: number; sealed: string } } }[]
-    )[0]!;
-    const { org_id: orgId, epoch, sealed } = wire.address.sealed;
-    expect(parseValue(sent).subscriptions!.map((row) => row.address)).toEqual([
-      { sealed: { orgId, epoch, sealed } },
-      { missing: 'outside' },
-    ]);
+    const wire = sent.subscriptions as { address: { sealed: { org_id: string; epoch: number; sealed: string } } }[];
+    expect(parseValue(sent).subscriptions!.map((row) => row.address)).toEqual(
+      wire.map(({ address: { sealed } }) => ({ orgId: sealed.org_id, epoch: sealed.epoch, sealed: sealed.sealed })),
+    );
     expect(parseValue(admin()).subscriptions!.map((row) => row.address)).toEqual([null, null]);
     // a malformed address leaves the row and its figures
     const [first] = admin().subscriptions as object[];
-    const found = parseValue(admin({ subscriptions: [{ ...first, address: { sealed: null, missing: 'x' } }] }));
+    const found = parseValue(admin({ subscriptions: [{ ...first, address: { sealed: null } }] }));
     expect(found.subscriptions!.map((row) => row.address)).toEqual([null]);
   });
 
@@ -335,7 +331,7 @@ describe('the stored settings', () => {
     expect(found).toEqual({
       prices: { max_20x: 200_000_000, team_premium: null },
       tiers: { '01a26000-0000-7000-8000-00000000000a': 'max_20x', b: null },
-      // an older hub sends no address
+      // these rows name no address
       addresses: { '01a26000-0000-7000-8000-00000000000a': null, b: null },
     });
   });
@@ -347,11 +343,9 @@ describe('the stored settings', () => {
       const body = json(`fixtures/api/${answer}/valid/assignment-address.json`);
       const [row] = body.assignments as [{ address: { sealed: { org_id: string; epoch: number; sealed: string } } }];
       const { org_id: orgId, epoch, sealed } = row.address.sealed;
-      expect(parseStoredSettings(body).addresses).toEqual({ [id]: { sealed: { orgId, epoch, sealed } } });
-      const missing = { ...row, address: { sealed: null, missing: 'owner' } };
-      expect(parseStoredSettings({ ...body, assignments: [missing] }).addresses).toEqual({
-        [id]: { missing: 'owner' },
-      });
+      expect(parseStoredSettings(body).addresses).toEqual({ [id]: { orgId, epoch, sealed } });
+      const malformed = { ...row, address: { sealed: null } };
+      expect(parseStoredSettings({ ...body, assignments: [malformed] }).addresses).toEqual({ [id]: null });
     },
   );
 

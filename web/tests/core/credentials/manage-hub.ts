@@ -15,6 +15,7 @@ import { setConfig } from '../../../src/core/store/slices/config';
 import { sealed } from '../github/identity-hub';
 import type { Actor } from '../log/world';
 import { TS } from '../log/world';
+import { type AddressedWrite, checkAddresses } from './address-rule';
 import { orgWorld } from './org-hub';
 import { body, type Row } from './sub-hub';
 
@@ -60,7 +61,7 @@ export async function manageWorld(options: { member?: boolean; on?: boolean; mul
   const failures = new Map<string, unknown>();
   /** The records no list names yet: their first measurement has no outcome (ADR-1892 section 6d). */
   const unlisted = new Set<string>();
-  /** What the hub holds sealed as addresses (`addresses` of the organization, `own_addresses` of the user). */
+  /** The entries of the owners' lists (`addresses` of the organization, `own_addresses` of the user). */
   const stored: { org: unknown[]; own: unknown[] } = { org: [], own: [] };
   const jobs = new Map<string, Job>();
   /** What fails next: the start of a job, the write of its item. */
@@ -188,6 +189,7 @@ export async function manageWorld(options: { member?: boolean; on?: boolean; mul
     const failure = fail.item.shift();
     if (failure !== undefined) throw failure;
     const { record, expected_version: expected } = sent.body as { record: Sealed; expected_version: number };
+    checkAddresses(sent.body as AddressedWrite, true, job.direction === 'to_org' ? [t.org] : []);
     const row = hub.rows.get(subscription!)!;
     if (row.version !== expected) throw new HubError('version_conflict', 409);
     const header = record.header as Record<string, unknown>;

@@ -13,7 +13,7 @@ import { ed25519KeyPair } from '../../src/core/crypto/keys';
 import { Secret } from '../../src/core/crypto/secret';
 import { buildPlatformEntries } from '../../src/core/log/entries';
 import { appendPlatform } from '../../src/core/log/platform';
-import { addKeys, setPlatform } from '../../src/core/store/slices/orgs';
+import { setPlatform } from '../../src/core/store/slices/orgs';
 import { KIND, OPERATOR_ROLE } from '../../src/core/subscriptions/subscriptions';
 import { routes } from '../../src/ui/screens/subscriptions/routes';
 import { SubscriptionsAllScreen } from '../../src/ui/screens/subscriptions/SubscriptionsAllScreen';
@@ -54,8 +54,7 @@ import { actor, seed, T0 } from '../core/log/world';
 import { mount } from './chat-world';
 import { infoTexts } from './explained';
 import { names } from './org-world';
-import { addresses, memberKey, missingAddress, sealedAddress } from './addresses-world';
-import { epochKey, ORG as LOG_ORG } from '../../src/core/log/state';
+import { addresses, memberKey, ownedEntry, sealedAddress, strangeAddress } from './addresses-world';
 import { readOn } from './reach';
 
 const IMAGE = { width: 960, height: 600, data: '/9j/4AAQSkZJRgABAQ==' };
@@ -658,10 +657,9 @@ describe('a subscription that does not verify (ADR-082 section 9.14, the inciden
     expect(lastQuery(t).has('skip')).toBe(false);
     const broken = account(id(1));
     expect(broken).toHaveAttribute('data-usable', 'unverifiable');
-    // never named by what it claims: its title says that its address cannot be read, with its ID and the repair
-    expect(within(broken).getByTestId('subscriptions.account.title')).toHaveTextContent(
-      `Adresse nicht lesbar: das Abo lässt sich nicht prüfen (Abo ${id(1)}) – melde es neu an.`,
-    );
+    // never named by what it claims: by its record ID
+    expect(within(broken).getByTestId('subscriptions.account.title')).toHaveTextContent(id(1));
+    expect(broken).not.toHaveTextContent('claude@example.com');
     expect(broken).not.toHaveTextContent('Team');
     expect(within(broken).queryByTestId('subscriptions.account.state')).toBeNull();
     expect(within(broken).getByTestId('subscriptions.unverifiable')).toHaveAttribute('data-code', 'author_not_writer');
@@ -1446,7 +1444,7 @@ describe('the page', () => {
     expect(within(account(id(2))).getByTestId('subscriptions.account.free')).toHaveTextContent('net 24% free');
   });
 
-  it('titles every opened record with its address, and one that names none says so', async () => {
+  it('titles every opened record with its address, and one whose address is not known by its record ID', async () => {
     const t = await fullWorld();
     mount(t, ALL, '/subscriptions/all');
     await openedRows();
@@ -1455,13 +1453,13 @@ describe('the page', () => {
     // the own subscription: its address, its use beside it
     expect(title(id(2))).toHaveTextContent(/^claude@example\.com$/);
     expect(detail(id(2))).toHaveTextContent('own sessions');
-    // a record that names none (one needing a login, a setup token): that fact with its ID, never another's address
-    expect(title(id(4))).toHaveTextContent(`No address stored (subscription ${id(4)})`);
-    expect(title(id(3))).toHaveTextContent(`No address stored (subscription ${id(3)})`);
+    // a record from before without one (one needing a login, a setup token): its ID, never another's address
+    expect(title(id(4))).toHaveTextContent(new RegExp(`^${id(4)}$`));
+    expect(title(id(3))).toHaveTextContent(new RegExp(`^${id(3)}$`));
     expect(within(account(id(4))).getByTestId('subscriptions.account.toggle')).not.toHaveTextContent('@');
     expect(document.body).not.toHaveTextContent(/Name not known yet/);
     // one that does not verify says nothing of its address
-    expect(title(id(7))).toHaveTextContent('Address cannot be read');
+    expect(title(id(7))).toHaveTextContent(new RegExp(`^${id(7)}$`));
   });
 
   it('shows in its opened rows everything the removed table showed, and "Log in now"', async () => {
@@ -1612,16 +1610,16 @@ describe('the page', () => {
       estimated_percent: estimated,
     });
     const task = id(80);
-    // the owner sealed the address of the organization share for the members (ADR-1892 section 6c); nobody can seal
-    // the pool's for an organization without a platform operator as a member (Limit 2): the hub returns each with its
-    // row
+    // the hub returns each row with the address stored for the reader's organization (ADR-1892 section 6e); the pool's
+    // does not open here
     const team71 = await sealedAddress(t.store, t.org, id(71), 'team-71@example.com');
+    const closed = await strangeAddress(t.store, t.org);
     const shared = (n: number, tasks: unknown[]) => ({
       id: id(n),
       via: n === 70 ? POOL : { pool: false, orgs: [t.org] },
       // ADR-754: an organization share names its owner by ID, the operator's pool nobody
       owner_id: n === 70 ? null : t.ada.id,
-      address: n === 70 ? missingAddress('outside') : team71,
+      address: n === 70 ? closed : team71,
       reading: {
         fetched_at: iso(FRESH),
         unreadable: false,
@@ -1719,11 +1717,9 @@ describe('the page', () => {
     expect(sheet).not.toHaveTextContent(id(71));
     fireEvent.click(screen.getByTestId('subscriptions.account.why.close'));
     const pooled = within(account(id(70)));
-    // the operator's pool without a stored address: exactly why, with its ID and the step that works - never a name;
-    // the operator is a member of none of the reader's organizations here (Limit 2 of ADR-1892 section 6c)
-    const missing = `Address not stored yet (pool subscription ${id(70)}) – the platform stores it with the next measurement; an organization with devices of its own keeps the platform out, there the platform operator who owns it must be a member and open “My subscriptions”.`;
-    expect(pooled.getByTestId('subscriptions.account.title')).toHaveTextContent(missing);
-    expect(pooled.getByTestId('subscriptions.account.bar')).toHaveAccessibleName(missing);
+    // one whose address does not open here: its record ID, never a sentence or a name
+    expect(pooled.getByTestId('subscriptions.account.title').textContent).toBe(id(70));
+    expect(pooled.getByTestId('subscriptions.account.bar')).toHaveAccessibleName(id(70));
     expect(pooled.getByTestId('subscriptions.account.free')).toHaveTextContent('net 50% free');
     toggle(account(id(70)), true);
     expect(fact(id(70), 'use')).toBe('pool');
@@ -1766,10 +1762,8 @@ describe('the page', () => {
     await openedRows();
     expect(shownKeys()).toEqual([id(71), id(70)]);
     expect(screen.queryByText(/most recently changed/)).toBeNull();
-    // the older hub returns no address with its rows: that fact, with the ID and the step that repairs it
-    expect(within(account(id(71))).getByTestId('subscriptions.account.title')).toHaveTextContent(
-      `Address not loaded (subscription ${id(71)}) – reload the page.`,
-    );
+    // the older hub returns no address with its rows: the record ID
+    expect(within(account(id(71))).getByTestId('subscriptions.account.title').textContent).toBe(id(71));
   });
 
   it('lists every shared subscription, more than 100, in the one windowed list (ADR-788 section 2 l)', async () => {
@@ -2983,121 +2977,57 @@ describe('the (i) of every figure (2026-12-02), with the numbers of the hub', ()
   });
 });
 
-describe('the addresses of the own records for the members (ADR-1892 section 6c)', () => {
-  /** A page with one own record (version 1 sealed, the hub's `own_addresses` naming version 2 and the organization
-   *  due) and its figures. */
-  async function addressWorld() {
-    const t = await oneWorld({ ...SUBSCRIPTION, name: 'Team', use: POOL }, { measured_at: iso(FRESH) });
-    const own = { id: id(1), kind: KIND, version: 2, sealed: [], due: [t.org] };
+describe('the addresses of the own records (ADR-1892 section 6e)', () => {
+  /** A page with one own record of `body` and the entry of its address in the hub's `own_addresses`, everything of it
+   *  due. */
+  async function storedWorld(body: Record<string, unknown>, email: string | null, version = 1) {
+    const t = await oneWorld(body, { measured_at: iso(FRESH) });
+    memberKey(t.store, t.org);
+    const stored = await ownedEntry(t.me.id, t.credKey, id(1), email, { version });
+    const own = { ...stored, due: [t.org], owner_due: true };
     t.client.on(LIST, () => ({ subscriptions: [item(1, { reading: measured() })], own_addresses: [own] }));
     return t;
   }
+  const title = () => within(account(id(1))).getByTestId('subscriptions.account.title').textContent;
 
-  it('reads the list again when the hub refuses the write of an opened version a login replaced', async () => {
-    // Review 1 of #2355: the list names version 2 while the record the page opened is version 1 (a login stored the new
-    // one between the two reads); the write names 1, the hub refuses it, and the page reads its list again
-    const t = await addressWorld();
-    memberKey(t.store, t.org);
-    const sent: number[] = [];
-    let reads = 0;
-    t.client.on(`PUT /v1/subscriptions/${id(1)}/addresses`, async (body) => {
-      const { version } = body as { version: number };
-      sent.push(version);
-      if (version === 2) return { written: 1 };
-      // the login's version is the one the hub holds now
-      reads = t.client.of(LIST).length;
-      await serveRecord(t, 1, { ...SUBSCRIPTION, name: 'Team', use: POOL }, { version: 2 });
-      throw new HubError('version_conflict', 409);
-    });
-    mount(t, ALL, '/subscriptions/all');
-    await waitFor(() => expect(sent).toEqual([1, 2]));
-    // the second write follows a second read of the list, which the refusal started
-    expect(t.client.of(LIST).length).toBeGreaterThan(reads);
-    await opened();
-  });
-
-  it('counts a refused write in one line with its step, and the record says why on its own row', async () => {
-    // Review 2 of #2372 at 4ca9ea6, finding 1: no list of records above the subscriptions (calm pages C3) - one line
-    // per kind with the count and the step, and the record's own row names why its address was not stored
-    const t = await addressWorld();
-    memberKey(t.store, t.org);
-    t.client.on(`PUT /v1/subscriptions/${id(1)}/addresses`, () => {
-      throw new HubError('forbidden', 403);
-    });
-    mount(t, ALL, '/subscriptions/all');
-    const summary = await screen.findByTestId('subscriptions.addresses');
-    const lines = within(summary).getAllByTestId('subscriptions.addresses.line');
-    expect(lines.map((line) => [line.dataset.kind, line.dataset.code, line.dataset.count])).toEqual([
-      ['failed', 'forbidden', '1'],
-    ]);
-    expect(lines[0]).toHaveTextContent('reload the page');
-    expect(summary).not.toHaveTextContent(id(1));
-    const note = within(account(id(1))).getByTestId('subscriptions.account.address');
-    expect(note).toHaveAttribute('data-status', 'failed');
-    expect(note).toHaveTextContent('Not stored for the members:');
-    expect(note).not.toHaveTextContent(id(1));
-    cleanup();
-    // the overview opens no record, so it writes none and says nothing of it
-    mount(t, ALL, '/subscriptions');
-    await screen.findByTestId('subscriptions.overview.figures');
-    await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
-    expect(screen.queryByTestId('subscriptions.addresses')).toBeNull();
-  });
-
-  it('keeps the page when a write fails before it reaches the hub, and reads nothing again', async () => {
-    const t = await addressWorld();
-    // a member key that cannot seal (of another length): sealing the address throws, the write is dropped quietly
-    const { epoch } = memberKey(t.store, t.org);
-    addKeys(t.store, t.org, new Map([[epochKey(LOG_ORG, t.org, epoch), Secret.of(new Uint8Array(5))]]));
+  it('writes no address on a visit: whatever is due, nothing is sent and nothing is said', async () => {
+    const t = await storedWorld({ ...SUBSCRIPTION, name: 'Team', use: POOL }, 'claude@example.com');
     mount(t, ALL, '/subscriptions/all');
     await openedRows();
-    expect(within(account(id(1))).getByTestId('subscriptions.account.title')).toHaveTextContent('claude@example.com');
-    const reads = t.client.of(LIST).length;
     await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
-    expect(t.client.of(`PUT /v1/subscriptions/${id(1)}/addresses`)).toHaveLength(0);
-    expect(t.client.of(LIST)).toHaveLength(reads);
+    expect(title()).toBe('claude@example.com');
+    expect(t.client.calls.filter((call) => call.method === 'PUT')).toEqual([]);
+    expect(t.client.of(LIST)).toHaveLength(1);
   });
 
-  /** A page with one own record of `body`, really sealed, whose address the hub holds sealed for the organization
-   *  (`stored@example.com`, none due); the writes it sends. */
-  async function storedWorld(body: Record<string, unknown>) {
-    const t = await oneWorld(body, { measured_at: iso(FRESH) });
-    await serveRecord(t, 1, body);
-    const stored = await sealedAddress(t.store, t.org, id(1), 'stored@example.com');
-    const own = { id: id(1), kind: KIND, version: 1, sealed: [stored.sealed], due: [] };
-    t.client.on(LIST, () => ({ subscriptions: [item(1, { reading: measured() })], own_addresses: [own] }));
-    const sent: unknown[] = [];
-    t.client.on(`PUT /v1/subscriptions/${id(1)}/addresses`, (sentBody) => {
-      sent.push(sentBody);
-      return { written: 1 };
-    });
-    return { t, sent };
-  }
+  it('titles a record whose body names no address by the one stored for its owner', async () => {
+    const t = await storedWorld({ ...SUBSCRIPTION, email: null }, 'stored@example.com');
+    mount(t, ALL, '/subscriptions/all');
+    await openedRows();
+    await waitFor(() => expect(title()).toBe('stored@example.com'));
+  });
+
+  it('never names a record by the address of another version of it', async () => {
+    // a login between the two reads stored another account
+    const t = await storedWorld({ ...SUBSCRIPTION, email: null }, 'stored@example.com', 2);
+    mount(t, ALL, '/subscriptions/all');
+    await openedRows();
+    expect(title()).toBe(id(1));
+  });
 
   it.each([
-    ['an address out of the form of an address', { ...SUBSCRIPTION, email: 'no address' }],
-    ['a field the contract does not know', { ...SUBSCRIPTION, extra: 'x' }],
-    ['a login kind the contract does not know', { ...SUBSCRIPTION, kind: 'other' }],
-    ['no address field at all', { token: SUBSCRIPTION.token, kind: SUBSCRIPTION.kind }],
-  ])('never ends the stored address of a record whose body has %s', async (_, body) => {
-    // Review 2 of #2355, finding 2: the page reads such a body leniently for its row, but only a body that passes
-    // `contracts/credentials/claude_subscription.json` enters the writer's records; the stored address stays
-    const { t, sent } = await storedWorld(body);
-    mount(t, ALL, '/subscriptions/all');
+    ['en', 'Login needed'],
+    ['de', 'Anmeldung nötig'],
+  ] as const)('asks for a login of one from before without any, named by its record ID (%s)', async (locale, word) => {
+    const t = await storedWorld({ ...SUBSCRIPTION, email: null }, null);
+    const need = { cause: 'address_unknown', blocker: 'manual', since: iso(FRESH) };
+    t.client.on(LIST, () => ({ subscriptions: [item(1, { reading: measured(), need })], own_addresses: [] }));
+    mount(t, ALL, '/subscriptions/all', locale);
     await openedRows();
-    await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
-    expect(sent).toEqual([]);
-  });
-
-  it('titles a valid record that names no address by the stored one and never ends it', async () => {
-    const { t, sent } = await storedWorld({ ...SUBSCRIPTION, email: null });
-    mount(t, ALL, '/subscriptions/all');
-    await openedRows();
-    await waitFor(() =>
-      expect(within(account(id(1))).getByTestId('subscriptions.account.title')).toHaveTextContent('stored@example.com'),
-    );
-    await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
-    expect(sent).toEqual([]);
+    expect(title()).toBe(id(1));
+    expect(account(id(1))).toHaveTextContent(word);
+    openRowMenu(account(id(1)));
+    expect(within(account(id(1))).getByTestId('subscriptions.row.login')).toBeVisible();
   });
 });
 

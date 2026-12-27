@@ -11,7 +11,11 @@ import { API_KEY, credWorld, type CredWorld, SUBSCRIPTION } from './world';
 
 /** The second agent program's API key and subscription login (contracts/credentials/openai_*.json). */
 const PROGRAM_KEY = { key: 'test-program-key-not-real-0101' };
-const PROGRAM_LOGIN = { token: 'test-program-login-not-real-0102', expires_at: '2026-12-31T12:00:00.000Z' };
+const PROGRAM_LOGIN = {
+  token: 'test-program-login-not-real-0102',
+  email: 'program@example.com',
+  expires_at: '2026-12-31T12:00:00.000Z',
+};
 
 /** The routes of the record of `kind` on the world's hub, as the world has them for the first program's records. */
 function routeRecord(t: CredWorld, kind: string): void {

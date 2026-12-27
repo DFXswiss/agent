@@ -42,6 +42,11 @@ test('two subscriptions log in side by side with progress, a check for humans an
   await expect(page.getByTestId('subbatch.entry.0.account.consent.terms')).not.toBeChecked();
   await page.getByTestId('subbatch.entry.0.account.consent.terms').check();
   await page.getByTestId('subbatch.entry.1.name').fill('Seat two');
+  // no record is written without the address of its account: the row says so until it has one
+  await expect(page.getByTestId('subbatch.entry.1.email.required')).toBeVisible();
+  await expect(page.getByTestId('subbatch.start')).toBeDisabled();
+  await page.getByTestId('subbatch.entry.1.email').fill('seat-2@example.com');
+  await expect(page.getByTestId('subbatch.entry.1.email.required')).toHaveCount(0);
   await page.getByTestId(`subbatch.orgs.${user.org}`).check();
   await page.getByTestId('subbatch.start').click();
   const progress = page.getByTestId('subbatch.progress');

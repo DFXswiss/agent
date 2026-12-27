@@ -108,10 +108,10 @@ describe('why a session runs on its subscription', () => {
 
   it('says that a session keeps its subscription when the hub does not call it the freest', async () => {
     const found = await line(decision(candidate(12, { subscription_id: SUB }), { most_free: false, applied: false }));
-    // a subscription the list of "My subscriptions" does not hold says so, with its ID - never a name
+    // a subscription the list of "My subscriptions" does not hold is named by its ID, never by a name
     await waitFor(() =>
       expect(found).toHaveTextContent(
-        `Runs on Subscription ${SUB} is no longer in your list – it was removed or is no longer shared with you. – 12% free. It keeps the subscription it runs on while that stays`,
+        `Runs on ${SUB} – 12% free. It keeps the subscription it runs on while that stays`,
       ),
     );
     expect(found).toHaveAttribute('data-most-free', 'false');
@@ -262,22 +262,12 @@ const NAME_CASES: NameCase[] = [
     'claude@example.com (Team)',
     false,
   ],
-  // no address: exactly that with its ID and the repair, its name beside it
-  [
-    'by the fact that it names no address',
-    { email: null, name: 'Team' },
-    `No address stored (subscription ${SUB}) – log the subscription in again, which stores its account's address. (Team)`,
-    false,
-  ],
+  // a record from before without an address: its ID, its name beside it
+  ['by its record ID when it has no address', { email: null, name: 'Team' }, `${SUB} (Team)`, false],
   // the address once, without brackets
   ['by its address when it has no name', { email: SUBSCRIPTION.email }, 'claude@example.com', false],
-  // one that does not verify is never named by what it claims: its address cannot be read
-  [
-    'by the fact that its address cannot be read when it does not verify',
-    { name: 'Team' },
-    `Address cannot be read: the subscription does not verify (subscription ${SUB}) – log it in again.`,
-    true,
-  ],
+  // one that does not verify is never named by what it claims
+  ['by its record ID when it does not verify', { name: 'Team' }, SUB, true],
 ];
 
 describe('a record of the reader', () => {

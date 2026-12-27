@@ -36,7 +36,7 @@ import { REVOKE_URL } from '../../../src/core/credentials/subscriptions';
 import { fill, manageWorld, P1, P2, P3, programBody, PROGRAM_TOKEN, SEAT } from '../credentials/manage-hub';
 import { A, B, body, TOKEN } from '../credentials/sub-hub';
 import { actor, T0, TS } from '../log/world';
-import { sealedAddress } from '../../ui/addresses-world';
+import { ownedEntry } from '../../ui/addresses-world';
 
 const list = (org: string) => `GET /v1/orgs/${org}/subscriptions`;
 
@@ -86,13 +86,7 @@ describe("the organization's subscriptions of both programs", () => {
     await w.put(B, body({ email: 'own@example.com' }));
     await w.put(P1, programBody(), { program: true, primary: true });
     await w.put(P2, programBody(), { program: true });
-    const held = async (id: string, email: string, version = 1) => ({
-      id,
-      kind: 'claude_subscription',
-      version,
-      sealed: [(await sealedAddress(t.store, t.org, id, email)).sealed],
-      due: [],
-    });
+    const held = (id: string, email: string, version = 1) => ownedEntry(t.org, w.key, id, email, { version });
     w.stored.org = [
       await held(A, 'stored@example.com'),
       await held(B, 'other@example.com'),
@@ -243,10 +237,13 @@ describe('changing a managed subscription', () => {
     // logged out: the owner's words and the address stay, nothing a device could use or renew
     await logoutManaged(w.t.context, second);
     expect(await w.opened(P2)).toEqual({ name: 'Renamed', email: 'second@example.com', relogin: 'logged_out' });
-    // the primary one is managed alike; one that names no address keeps none
+    // the primary one is managed alike; one from before that names no address gets the stored one
     await w.put(P1, programBody(), { program: true, primary: true });
-    await logoutManaged(w.t.context, { id: P1, owned: { ...org, program: 'openai' } });
-    expect(await w.opened(P1)).toEqual({ relogin: 'logged_out' });
+    const primary = { id: P1, owned: { ...org, program: 'openai' as const } };
+    const { version } = w.hub.rows.get(P1)!;
+    w.stored.org = [await ownedEntry(w.t.org, w.key, P1, 'stored@example.com', { version })];
+    await logoutManaged(w.t.context, primary);
+    expect(await w.opened(P1)).toEqual({ relogin: 'logged_out', email: 'stored@example.com' });
     expect(w.hub.rows.get(P1)!.primary).toBe(true);
     // the first program: the organization's and an own one
     const first = { id: A, owned: { ...org, program: 'claude' as const } };
@@ -259,6 +256,32 @@ describe('changing a managed subscription', () => {
     await noteManaged(w.t.context, { id: SEAT }, '');
     await logoutManaged(w.t.context, { id: SEAT });
     expect(await w.opened(SEAT)).toEqual({ email: 'seat@example.com', kind: 'setup_token', name: 'Mine' });
+  });
+
+  it('stores no record again whose address nobody can name', async () => {
+    const w = await manageWorld();
+    const owned = { org: w.t.org, sameAs: null };
+    await w.put(P1, programBody(), { program: true, primary: true });
+    await w.put(A, { ...body(), email: null });
+    w.stored.org = [await ownedEntry(w.t.org, w.key, P1, null), await ownedEntry(w.t.org, w.key, A, null)];
+    const required = { code: 'address_required' };
+    const login = { id: P1, owned: { ...owned, program: 'openai' as const } };
+    await expect(renameManaged(w.t.context, login, 'x')).rejects.toMatchObject(required);
+    const record = { id: A, owned: { ...owned, program: 'claude' as const } };
+    await expect(renameManaged(w.t.context, record, 'x')).rejects.toMatchObject(required);
+    expect(w.hub.puts).toEqual([]);
+  });
+
+  it('asks for the login of a record from before whose account nobody can name', async () => {
+    const w = await manageWorld();
+    await w.put(P1, programBody(), { program: true, primary: true });
+    w.stored.org = [await ownedEntry(w.t.org, w.key, P1, null)];
+    // whatever stops the platform: its owner logs it in
+    for (const blocker of ['manual', null]) {
+      w.needs.set(P1, { cause: 'address_unknown', blocker, since: TS });
+      const [item] = (await loadOrgManaged(w.t.context, w.t.org)).items;
+      expect([item!.status, item!.email, item!.addressUnknown]).toEqual(['login_needed', null, true]);
+    }
   });
 
   it('reads the record again once after a concurrent write', async () => {
@@ -317,7 +340,7 @@ describe('a login that ended', () => {
     expect(w.hub.rows.size).toBe(2);
   });
 
-  it('of a record that existed is logged out and keeps its words, without the address', async () => {
+  it('of a record that existed is logged out and keeps its words, with the address of its last account', async () => {
     const w = await manageWorld();
     await w.put(P2, programBody({ email: 'one@example.com', name: 'Seat' }), { program: true, ts: EARLIER });
     await w.put(P1, programBody({ email: 'old@example.com', name: 'Main' }), both);
@@ -327,8 +350,11 @@ describe('a login that ended', () => {
       refused: 'one@example.com (Seat)',
       notCompared: [],
     });
-    expect(await w.opened(P1)).toEqual({ name: 'Main', note: 'reviews', relogin: 'logged_out' });
-    // logged out it holds no account: nothing more to compare, also not with one that does not open
+    const left = { name: 'Main', note: 'reviews', relogin: 'logged_out', email: 'one@example.com' };
+    expect(await w.opened(P1)).toEqual(left);
+    // the list marks it as no second login of that account
+    expect((await loadOrgManaged(w.t.context, w.t.org)).items.map((item) => item.owned!.sameAs)).toEqual([null, null]);
+    // logged out it holds no login: nothing more to compare, also not with one that does not open
     await w.put(P3, programBody(), { program: true, key: Secret.random() });
     expect(await refuseSameAccount(w.t.context, w.t.org, P1)).toEqual(STAYS);
   });
@@ -375,6 +401,10 @@ describe('the refusals with words of their own', () => {
       [new HubError('request_invalid', 400, { pointers: ['/subscriptions'] }), 'request_invalid'],
       [new HubError('request_invalid', 400, { pointers: ['/slot'] }), 'request_invalid'],
       [new HubError('request_invalid', 400, 'x'), 'request_invalid'],
+      [
+        new HubError('request_invalid', 400, { pointers: ['/address'], reason: 'address_required' }),
+        'address_required',
+      ],
       [new HubError('peer_outdated', 409), 'peer_outdated'],
     ];
     for (const [error, wanted] of cases) expect(code(refusalOf(error))).toBe(wanted);

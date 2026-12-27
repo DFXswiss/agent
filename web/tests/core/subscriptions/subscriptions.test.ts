@@ -445,8 +445,8 @@ describe('loadSubscriptions', () => {
     });
     expect(row!.reading!.deviceId).toBeNull();
     // the hub's `mine` and `tasks` are not read: the user's own use and tasks are on "Who used how much" (rule E-61)
-    // the item names no `address` (ADR-1892 section 6c): an older hub, nothing to open (#2312)
-    const noAddress = { owner: null, hub: null, address: { status: 'missing', reason: 'unloaded' } };
+    // the item names no `address`: nothing to open, so the page names it by its ID (ADR-1892 section 6e)
+    const noAddress = { owner: null, hub: null, address: null };
     expect(row!.shared).toEqual(noAddress);
     // the hub cuts none (ADR-788 section 2 l): an older hub's `shared_truncated` is not read
     expect(sharedRows({ shared: [shared], shared_truncated: true })[0]!.shared).toEqual(noAddress);

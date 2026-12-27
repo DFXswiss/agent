@@ -9,7 +9,7 @@ import { SubscriptionManager } from '../../src/ui/subscriptions/SubscriptionMana
 import { manageDevices, manageWorld, P1, P2, programBody } from '../core/credentials/manage-hub';
 import { A, B, body, reading, world } from '../core/credentials/sub-hub';
 import { TS } from '../core/log/world';
-import { sealedAddress } from './addresses-world';
+import { ownedEntry } from './addresses-world';
 import { mount } from './chat-world';
 import { device, features, PARALLEL } from './device-requests';
 
@@ -37,6 +37,7 @@ describe('an own subscription that was just logged in', () => {
     fireEvent.click(await screen.findByTestId('submanage.add'));
     await screen.findByTestId('subadd.mailbox');
     type('subadd.name', 'Team');
+    type('subadd.email', 'team@example.com');
     fireEvent.click(screen.getByTestId('subadd.start'));
     await waitFor(() => expect(d.sent).toHaveLength(1));
     await d.respond(0, { step: 'done', email: 'team@example.com' }, true);
@@ -122,8 +123,7 @@ describe('a listed subscription whose newest measurement failed', () => {
     await w.put(A, { ...body({ name: 'Docs' }), email: null });
     await w.put(P1, programBody({ email: 'first@example.com' }), { program: true, primary: true });
     await w.put(P2, programBody({ email: 'second@example.com' }), { program: true });
-    const { sealed } = await sealedAddress(w.t.store, w.t.org, A, 'stored@example.com');
-    w.stored.org = [{ id: A, kind: 'claude_subscription', version: 1, sealed: [sealed], due: [] }];
+    w.stored.org = [await ownedEntry(w.t.org, w.key, A, 'stored@example.com')];
     w.failures.set(A, { cause: 'no_windows', at: TS });
     w.failures.set(P1, { cause: 'later', at: null });
     manageDevices(w);

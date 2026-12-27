@@ -77,6 +77,12 @@ describe('the need of a subscription', () => {
     expect(needStatus(found('mailbox_missing'))).toBe('login_needed');
     expect(needStatus(found('manual'))).toBe('login_needed');
     expect(needStatus(found(null))).toBe('renewing');
+    // a record from before whose account nobody can name asks for its login, whatever stops the platform
+    for (const blocker of ['manual', 'human_check', null])
+      expect(needStatus({ cause: 'address_unknown', blocker, since: 0 })).toBe('login_needed');
+    expect(need({ cause: 'address_unknown', blocker: 'manual', since: AT })).toMatchObject({
+      cause: 'address_unknown',
+    });
     expect(['login_needed', 'check_needed'].every((status) => asksOwner(status as never))).toBe(true);
     expect(['renewing', 'logged_in', 'not_logged_in'].some((status) => asksOwner(status as never))).toBe(false);
     expect(

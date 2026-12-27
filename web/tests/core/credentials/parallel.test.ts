@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { b64uDecode } from '../../../src/core/encoding/b64u';
 import { fromUtf8 } from '../../../src/core/encoding/bytes';
 import { openRequest } from '../../../src/core/crypto/request';
+import { openAddress, openOwnerAddress } from '../../../src/core/crypto/subaddress';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { loginProgress, sendClick, sendCode, sendRelay, startCheck } from '../../../src/core/credentials/login';
 import {
@@ -29,6 +30,8 @@ import {
 import { checkLoginPicture, checkResponseBody, isAccount, validRequestBody } from '../../../src/core/requests/bodies';
 import type { OpenedResponse, RequestView } from '../../../src/core/requests/client';
 import { prepareRequest, submitRequest } from '../../../src/core/requests/client';
+import { memberKey } from '../../ui/addresses-world';
+import type { AddressedWrite } from './address-rule';
 import { A, B, body, ORG, world } from './sub-hub';
 
 const MAILBOX = {
@@ -145,11 +148,15 @@ describe('the own mailbox', () => {
 
 describe('the record before its login', () => {
   it('holds label, note, address, mailbox and use; nothing more', () => {
-    expect(newRecordBody({ name: ' Team ', note: ' ', email: ' ' })).toEqual({
-      email: null,
+    expect(newRecordBody({ name: ' Team ', note: ' ', email: ' a@example.com ' })).toEqual({
+      email: 'a@example.com',
       kind: 'oauth_login',
       name: 'Team',
     });
+    // without an own address the mailbox's is the account's, which the login signs in with; none at all is refused
+    expect(newRecordBody({ name: 'Team', mailbox: MAILBOX }).email).toBe(MAILBOX.email);
+    for (const email of [undefined, ' '])
+      expect(() => newRecordBody({ name: 'Team', ...(email !== undefined && { email }) })).toThrow('address_required');
     expect(
       newRecordBody({ name: 'Team', note: 'n', email: 'a@example.com', mailbox: MAILBOX, orgs: [ORG, ORG] }),
     ).toEqual({
@@ -160,19 +167,33 @@ describe('the record before its login', () => {
       mailbox: MAILBOX,
       use: { pool: false, orgs: [ORG] },
     });
-    expect(() => newRecordBody({ name: '' })).toThrow();
+    expect(() => newRecordBody({ name: '', email: 'a@example.com' })).toThrow('invalid_argument');
   });
 
-  it('is written with version 0 expected and the mirror of its use', async () => {
+  it('is written with version 0 expected, the mirror of its use and its address for everyone who may see it', async () => {
     const { t, hub } = await world();
-    await createSubscription(t.context, A, { name: 'Team', orgs: [ORG] });
-    expect(hub.puts.at(-1)!.body).toMatchObject({ expected_version: 0, use: { pool: false, orgs: [ORG] } });
-    await createSubscription(t.context, B, { name: 'Other' });
+    await createSubscription(t.context, A, { name: 'Team', email: 'a@example.com', orgs: [t.org] });
+    const sent = hub.puts.at(-1)!.body as unknown as AddressedWrite;
+    expect(sent).toMatchObject({ expected_version: 0, use: { pool: false, orgs: [t.org] } });
+    const own = { ownerId: t.me.id, epoch: 1, recordId: A };
+    expect(await openOwnerAddress(t.credKey, own, sent.address!.sealed)).toBe('a@example.com');
+    const { epoch, key } = memberKey(t.store, t.org);
+    expect(sent.addresses!.map((item) => [item.org_id, item.epoch])).toEqual([[t.org, epoch]]);
+    const members = { orgId: t.org, epoch, recordId: A };
+    expect(await openAddress(key, members, sent.addresses![0]!.sealed)).toBe('a@example.com');
+    // without an address, or for an organization whose key this browser does not hold, nothing is sent
+    await expect(createSubscription(t.context, B, { name: 'x' })).rejects.toMatchObject({ code: 'address_required' });
+    const foreign = { name: 'x', email: 'a@example.com', orgs: [ORG] };
+    await expect(createSubscription(t.context, B, foreign)).rejects.toMatchObject({ code: 'address_key_missing' });
+    expect(hub.puts).toHaveLength(1);
+    // released to nobody, the members of the owner's organizations may still see it
+    await createSubscription(t.context, B, { name: 'Other', email: 'b@example.com' });
+    expect((hub.puts.at(-1)!.body as unknown as AddressedWrite).addresses!.map((item) => item.org_id)).toEqual([t.org]);
     expect(hub.puts.at(-1)!.body.use).toEqual({ pool: false, orgs: [] });
-    expect(await hub.opened(B)).toEqual({ email: null, kind: 'oauth_login', name: 'Other' });
+    expect(await hub.opened(B)).toEqual({ email: 'b@example.com', kind: 'oauth_login', name: 'Other' });
     // a retry after the write went through leaves the record as it is
     const writes = hub.puts.length;
-    await createSubscription(t.context, B, { name: 'Changed' });
+    await createSubscription(t.context, B, { name: 'Changed', email: 'b@example.com' });
     expect(hub.puts).toHaveLength(writes);
     expect(await hub.opened(B)).toMatchObject({ name: 'Other' });
     t.store.update('me', (me) => ({ ...me, userId: null }));
@@ -282,9 +303,9 @@ describe('the parallel login', () => {
       t.context,
       t.device.id,
       [
-        { record: { name: 'One', mailbox: MAILBOX, orgs: [ORG] }, account: { name: 'Ada' } },
-        { record: { name: 'Two' } },
-        { record: { name: '' } },
+        { record: { name: 'One', mailbox: MAILBOX, orgs: [t.org] }, account: { name: 'Ada' } },
+        { record: { name: 'Two', email: 'two@example.com' } },
+        { record: { name: '', email: 'three@example.com' } },
       ],
       {
         wait: async (ms) => void waits.push(ms),
@@ -316,7 +337,7 @@ describe('the parallel login', () => {
     expect(hub.rows.size).toBe(2);
     // once the dialog is closed (`active` false) no further login starts
     let open = true;
-    const entries = [{ record: { name: 'A' } }, { record: { name: 'B' } }];
+    const entries = ['A', 'B'].map((name) => ({ record: { name, email: 'more@example.com' } }));
     const stopped = await addSubscriptions(t.context, t.device.id, entries, {
       wait: async () => undefined,
       onStarted: () => void (open = false),
@@ -335,21 +356,22 @@ describe('the parallel login', () => {
       if (method === 'POST' && target === '/v1/device-requests' && refusals.length > 0) throw refusals.shift();
       return request(method, target, options);
     }) as typeof t.client.request;
+    const record = (name: string) => ({ name, email: 'team@example.com' });
     const waits: number[] = [];
     const wait = async (ms: number) => void waits.push(ms);
     // refused twice (once with Retry-After 3 s, once without): started at the third attempt, its record written once
     refusals = [new HubError('rate_limited', 429, null, 3), new HubError('rate_limited', 429)];
-    const [first] = await addSubscriptions(t.context, t.device.id, [{ record: { name: 'One' } }], { wait });
+    const [first] = await addSubscriptions(t.context, t.device.id, [{ record: record('One') }], { wait });
     expect('prepared' in first!).toBe(true);
     expect(waits).toEqual([3000, RATE_RETRY_FALLBACK_S * 1000]);
     expect(hub.rows.size).toBe(1);
     // refused START_ATTEMPTS times: the row fails with the code; another refusal fails it at once
     refusals = Array.from({ length: START_ATTEMPTS }, () => new HubError('rate_limited', 429, null, 1));
-    const [limited] = await addSubscriptions(t.context, t.device.id, [{ record: { name: 'Two' } }], { wait });
+    const [limited] = await addSubscriptions(t.context, t.device.id, [{ record: record('Two') }], { wait });
     expect(limited).toMatchObject({ error: 'rate_limited' });
     refusals = [new HubError('forbidden', 403)];
     waits.length = 0;
-    const [refused] = await addSubscriptions(t.context, t.device.id, [{ record: { name: 'Three' } }], { wait });
+    const [refused] = await addSubscriptions(t.context, t.device.id, [{ record: record('Three') }], { wait });
     expect(refused).toMatchObject({ error: 'forbidden' });
     expect(waits).toEqual([]);
   });

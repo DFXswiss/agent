@@ -554,13 +554,11 @@ describe('who used how much: the landing page', () => {
     open(t);
     expect(await screen.findByTestId('subusage.loading')).toHaveTextContent('Loading usage');
     const alone = entry(t, { subscription_id: sub(8), people: [person(t.me.id, 10, 1, 40)] });
-    // an own subscription the list does not hold says so with its ID, never a placeholder name
+    // an own subscription the list does not hold is named by its ID, never by a placeholder
     const me = overall(t.me.id, 40, 1, 10, [[sub(8), 10, 1, 40]]);
     await act(async () => release(answer('five_hour', [alone], [me])));
     fireEvent.click(within(persons()[0]!).getByTestId('subusage.people.detail.toggle'));
-    expect(screen.getByTestId('subusage.people.sub.link')).toHaveTextContent(
-      `Subscription ${sub(8)} is no longer in your list`,
-    );
+    expect(screen.getByTestId('subusage.people.sub.link')).toHaveTextContent(sub(8));
     expect(screen.queryByTestId('subusage.overview.remainder')).toBeNull();
   });
 
@@ -952,10 +950,8 @@ describe('who used how much: one subscription', () => {
     // the colour of the bar is the one "My subscriptions" gives the share that is left (a quarter: amber)
     const amber = await screen.findByTestId('subusage.subscription');
     expect(within(amber).getByTestId('subusage.measured.used')).toHaveAttribute('data-tone', 'warn');
-    // the list does not hold this own subscription: it says so with its ID, never a placeholder
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(
-      `Subscription ${sub(3)} is no longer in your list`,
-    );
+    // the list does not hold this own subscription: its ID, never a placeholder
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(sub(3));
   });
 
   it('shows a subscription of the workspace with its total and every person by the name of its organization', async () => {

@@ -27,7 +27,7 @@ import { bodyJson } from '../encoding/json';
 import { formatTime } from '../encoding/time';
 import type { Identity } from '../crypto/keys';
 import type { Secret } from '../crypto/secret';
-import { ADDRESS_REQUIRED, addressFields, bodyEmail, ownOrgs } from '../credentials/address';
+import { ADDRESS_REQUIRED, addressFields, bodyEmail, orgAddresses, ownOrgs } from '../credentials/address';
 import { ensureOrgKey, orgKeys } from '../credentials/orgkeys';
 import { currentKey, fetchRecord, openRecord, ownKeys } from '../credentials/records';
 import { fetchSubscription, KIND, openSubscription, type Program } from '../credentials/subscriptions';
@@ -132,8 +132,7 @@ function checkRenewal(context: RequestsContext, move: Move, login: OpenedLogin):
 /** `same_account` when the organization already holds a login of the account (module comment); else its records that do
  *  not open here, so were not compared. */
 async function checkAccount(context: RequestsContext, org: string, login: OpenedLogin): Promise<NotCompared[]> {
-  const ours = accountOf(login.body);
-  if (ours.email === null) return [];
+  const ours = { ...accountOf(login.body), email: login.email.toLowerCase() };
   const answer = await context.client.request('GET', `/v1/orgs/${encodeURIComponent(org)}/subscriptions`);
   const rows = programRows(isRecord(answer) ? answer.program_records : null);
   if (rows.length === 0) return [];
@@ -241,8 +240,12 @@ async function store(context: RequestsContext, move: Move, job: string, login: O
 }
 
 async function run(context: RequestsContext, move: Move, login: OpenedLogin): Promise<void> {
-  // the organization's first key is made before the job, as the agent tool makes it
-  if (move.direction === 'to_org') await ensureOrgKey(context, move.org);
+  if (move.direction === 'to_org') {
+    // the organization's first key is made before the job, as the agent tool makes it, and no job starts whose record
+    // this browser cannot seal the address of for the members
+    await ensureOrgKey(context, move.org);
+    await orgAddresses(context.store.getState(), login.id, login.email, [move.org]);
+  }
   const job = await startJob(context, move, login.id);
   if (await store(context, move, job, login)) return;
   // a renewal or another change stored a newer version meanwhile: opened and sealed again, once

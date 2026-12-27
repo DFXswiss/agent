@@ -24,8 +24,11 @@ import {
 import { isLabel, validRequestBody } from '../../../src/core/requests/bodies';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { blockOrg, logsIncomplete, type OrgsState } from '../../../src/core/store/slices/orgs';
+import { openAddress } from '../../../src/core/crypto/subaddress';
+import { memberKey, ownedEntry } from '../../ui/addresses-world';
 import { actor, TS } from '../log/world';
 import { sealed } from '../github/identity-hub';
+import type { OrgAddress } from './address-rule';
 import { A, B, body, C, ORG, reading, TOKEN, world } from './sub-hub';
 
 describe('bodies', () => {
@@ -273,15 +276,60 @@ describe('changes', () => {
     expect((await hub.opened(A)).note).toBe('for reviews');
     await noteSubscription(t.context, A, ' ');
     expect('note' in (await hub.opened(A))).toBe(false);
-    await setSubscriptionUse(t.context, A, { pool: false, orgs: [ORG, ORG] });
-    expect((await hub.opened(A)).use).toEqual({ pool: false, orgs: [ORG] });
-    expect(hub.puts.at(-1)!.body.use).toEqual({ pool: false, orgs: [ORG] });
+    // the account stays, and with it the stored addresses: a write that named it anew would end them
+    expect(hub.puts.every((put) => put.body.address === undefined && put.body.addresses === undefined)).toBe(true);
+    await setSubscriptionUse(t.context, A, { pool: false, orgs: [t.org, t.org] });
+    expect((await hub.opened(A)).use).toEqual({ pool: false, orgs: [t.org] });
+    expect(hub.puts.at(-1)!.body.use).toEqual({ pool: false, orgs: [t.org] });
     await setSubscriptionUse(t.context, A, { pool: true, orgs: [] });
     expect((await hub.opened(A)).use).toEqual({ pool: true, orgs: [] });
     await setSubscriptionUse(t.context, A, null);
     expect('use' in (await hub.opened(A))).toBe(false);
     await logoutSubscription(t.context, A);
     expect(await hub.opened(A)).toEqual({ email: 'team@example.com', kind: 'setup_token', name: 'New' });
+  });
+
+  it('stores the address for an organization in the step that releases the subscription to it', async () => {
+    const { t, hub } = await world();
+    await hub.add(A, body({ name: 'Team' }));
+    await setSubscriptionUse(t.context, A, { pool: false, orgs: [t.org] });
+    const { epoch, key } = memberKey(t.store, t.org);
+    const [sent] = hub.puts.at(-1)!.body.addresses as OrgAddress[];
+    expect([sent!.org_id, sent!.epoch]).toEqual([t.org, epoch]);
+    expect(await openAddress(key, { orgId: t.org, epoch, recordId: A }, sent!.sealed)).toBe('team@example.com');
+    expect(JSON.stringify(hub.puts)).not.toContain('team@example.com');
+    // to one whose key this browser does not hold nothing is sent
+    const missing = { code: 'address_key_missing' };
+    const writes = hub.puts.length;
+    await expect(setSubscriptionUse(t.context, A, { pool: false, orgs: [t.org, ORG] })).rejects.toMatchObject(missing);
+    expect(hub.puts).toHaveLength(writes);
+  });
+
+  it('stores a record from before again only with its address', async () => {
+    const { t, hub } = await world();
+    await hub.add(A, body({ email: null, name: 'Old' }));
+    const own = async (email: string | null) => {
+      const entry = await ownedEntry(t.me.id, t.credKey, A, email);
+      t.client.on('GET /v1/me/subscriptions', () => ({ ...hub.list(), own_addresses: [entry] }));
+    };
+    await own(null);
+    await expect(renameSubscription(t.context, A, 'New')).rejects.toMatchObject({ code: 'address_required' });
+    expect(hub.puts).toEqual([]);
+    await own('stored@example.com');
+    expect((await loadSubscriptions(t.context))[0]!.email).toBe('stored@example.com');
+    await renameSubscription(t.context, A, 'New');
+    expect(await hub.opened(A)).toMatchObject({ name: 'New', email: 'stored@example.com' });
+  });
+
+  it('asks for a login while its address is unknown, whatever stops the platform', async () => {
+    const { t, hub } = await world();
+    await hub.add(A, body({ email: null }));
+    for (const blocker of ['manual', null]) {
+      const need = { cause: 'address_unknown', blocker, since: TS };
+      const subscriptions = hub.list().subscriptions.map((row) => ({ ...row, need }));
+      t.client.on('GET /v1/me/subscriptions', () => ({ subscriptions }));
+      expect((await loadSubscriptions(t.context))[0]).toMatchObject({ status: 'login_needed', addressUnknown: true });
+    }
   });
 
   it('logs a full login out with both tokens and keeps its other fields when it is renamed', async () => {

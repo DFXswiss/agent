@@ -11,7 +11,7 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-libra
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { createStore } from '../../../src/core/store';
-import { memberKey, missingAddress, sealedAddress, type WireAddress } from '../addresses-world';
+import { memberKey, sealedAddress, strangeAddress, type WireAddress } from '../addresses-world';
 import { infoTexts } from '../explained';
 import {
   ADA,
@@ -48,9 +48,9 @@ vi.mock('../../../src/ui/pulls/hooks', () => ({
       : { status: 'missing' },
 }));
 
-// the reader's own "My subscriptions" rows (tests/ui/subscriptions.test.tsx reads them); here the read failed unless a
-// test holds some
-const own = vi.hoisted((): { rows: unknown } => ({ rows: 'failed' }));
+// the reader's own "My subscriptions" rows (tests/ui/subscriptions.test.tsx reads them); here it holds none
+// (as while it is read and when the read failed) unless a test holds some
+const own = vi.hoisted((): { rows: unknown } => ({ rows: new Map() }));
 vi.mock('../../../src/ui/subscriptions/served', async (original) => ({
   ...(await original<object>()),
   useSubscriptionRows: () => own.rows,
@@ -66,7 +66,7 @@ afterEach(() => {
   cleanup();
   vi.useRealTimers();
   showPage('visible');
-  own.rows = 'failed';
+  own.rows = new Map();
 });
 
 describe('the overview of the AI value', () => {
@@ -789,13 +789,13 @@ describe('the counted subscriptions and their tiers', () => {
       expect.stringMatching(/^Every subscription the organization counts in the period\./),
     ]);
     // the owner from the member list or the operator's pool is the second line; the title is the address, of an older
-    // hub that sends none the sentence why the reader's own list names none, never the owner in its place
+    // hub that sends none the record ID, never the owner in its place
     expect(screen.getAllByTestId('value.subscription.owner').map((item) => item.textContent)).toEqual([
       'Ada Lovelace',
       'Operator pool',
     ]);
     for (const title of screen.getAllByTestId('value.subscription.name.text'))
-      expect(title.textContent).toMatch(/^Address not loaded \(subscription [0-9a-f-]{36}\) – reload the page\.$/);
+      expect(title.textContent).toMatch(/^[0-9a-f-]{36}$/);
     expect(screen.getAllByTestId('calm.copy-id')).toHaveLength(2);
     // the tier of each is the stored one
     await waitFor(() =>
@@ -842,7 +842,7 @@ describe('the counted subscriptions and their tiers', () => {
     expect(screen.getByTestId('value.subscriptions.page.back')).toHaveAttribute('href', `${VALUE}/assumptions`);
   });
 
-  it('titles a subscription by the address of the own list and finds it by that, of an older hub one not listed by the sentence', async () => {
+  it('titles a subscription by the address of the own list and finds it by that, of an older hub one not listed by its record ID', async () => {
     const [first, second] = ['01a26000-0000-7000-8000-00000000000a', '01a26000-0000-7000-8000-00000000000b'];
     const row = { key: first, provider: 'claude', source: 'record', primary: false, name: 'Team', status: 'measured' };
     own.rows = new Map([[first, { ...row, email: 'team@example.com', use: 'own', code: null, need: null }]]);
@@ -853,10 +853,7 @@ describe('the counted subscriptions and their tiers', () => {
     );
     await waitFor(() => expect(screen.getAllByTestId('value.subscription.row')).toHaveLength(2));
     const titles = () => screen.getAllByTestId('value.subscription.name.text').map((item) => item.textContent);
-    expect(titles()).toEqual([
-      'team@example.com',
-      `Subscription ${second} is no longer in your list – it was removed or is no longer shared with you.`,
-    ]);
+    expect(titles()).toEqual(['team@example.com', second]);
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'team@' } });
     await waitFor(() => expect(titles()).toEqual(['team@example.com']));
   });
@@ -871,41 +868,25 @@ describe('the counted subscriptions and their tiers', () => {
           address: index === 0 ? first : second,
         })),
       });
-    /** The page with the first address sealed for the organization, the second missing by the hub's reason. */
+    /** The page with the first address sealed for the organization, the second one not opening here. */
     const openAddressed = async () => {
       // sealed with the fixed key of the test world, which the page's own store holds only after `memberKey`
       const sealed = await sealedAddress(createStore(), ORG, FIRST, 'team@example.com');
+      const closed = await strangeAddress(createStore(), ORG);
       return open(
         PAGE,
-        hub(() => addressed(sealed, missingAddress('outside'))),
+        hub(() => addressed(sealed, closed)),
         { role: 'admin' },
       );
     };
-    const POOL = new RegExp(`^Address not stored yet \\(pool subscription ${SECOND}\\) – `);
-    const UNLOADED = `Address not loaded (subscription ${FIRST}) – reload the page.`;
-
-    it.each([
-      ['a list that does not hold them', new Map()],
-      ['a failed read of the list', 'failed'],
-    ])('opens a sealed one and says the reason of a missing one, with %s', async (_case, rows) => {
-      own.rows = rows;
+    it('opens a sealed one once its key is here, and names one it cannot open by its record ID', async () => {
       const { store } = await openAddressed();
-      // without the member key it says so; never that the subscription is not in the list
-      await waitFor(() => expect(titles()).toEqual([UNLOADED, expect.stringMatching(POOL)]));
+      await waitFor(() => expect(titles()).toEqual([FIRST, SECOND]));
       // the key arrives: opened without a reload
       act(() => void memberKey(store, ORG));
-      await waitFor(() => expect(titles()).toEqual(['team@example.com', expect.stringMatching(POOL)]));
+      await waitFor(() => expect(titles()).toEqual(['team@example.com', SECOND]));
       fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'team@' } });
       await waitFor(() => expect(titles()).toEqual(['team@example.com']));
-    });
-
-    it('shows an opened address while the own list is read, and no reason before that', async () => {
-      own.rows = null;
-      const { store } = await openAddressed();
-      await waitFor(() => expect(screen.getAllByTestId('value.subscription.row')).toHaveLength(2));
-      act(() => void memberKey(store, ORG));
-      await waitFor(() => expect(titles()[0]).toBe('team@example.com'));
-      expect(titles()[1]).not.toContain(SECOND);
     });
 
     it('names a record of the own list as that list does', async () => {

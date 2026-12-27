@@ -219,8 +219,10 @@ describe('the room both lists share on the landing page', () => {
 describe('the full list of the organization', () => {
   const many = async (w: ManageWorld) => {
     await fill(w);
-    for (let index = 0; index < 8; index += 1)
-      await w.put(`0190f000-0000-7000-8000-00000000080${index}`, body({ name: `Seat ${index}`, email: null }));
+    for (let index = 0; index < 8; index += 1) {
+      const seat = body({ name: `Seat ${index}`, email: `seat-${index}@example.com` });
+      await w.put(`0190f000-0000-7000-8000-00000000080${index}`, seat);
+    }
   };
 
   it('is reached by "Show all" and has search, order and the filters program and state', async () => {

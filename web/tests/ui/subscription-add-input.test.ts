@@ -38,9 +38,15 @@ describe('addInput', () => {
   });
 
   it('logs in by link and code without a mailbox and ignores account data then', () => {
-    const input = addInput('id', { ...FORM, account: { ...ACCOUNT, name: '' } }, true);
-    expect(input).toMatchObject({ mode: 'manual', create: { name: 'Team' } });
+    const input = addInput('id', { ...FORM, email: 'a@example.com', account: { ...ACCOUNT, name: '' } }, true);
+    expect(input).toMatchObject({ mode: 'manual', create: { name: 'Team', email: 'a@example.com' } });
     expect(input).not.toHaveProperty('account');
+  });
+
+  it('creates no record without the address of its account, entered or of the own mailbox', () => {
+    expect(addInput('id', FORM, true)).toBeNull();
+    expect(addInput('id', { ...FORM, email: '  ' }, true)).toBeNull();
+    expect(addInput('id', { ...FORM, mailbox: MAILBOX }, true)).not.toBeNull();
   });
 
   it('logs in automatically with the own mailbox, with and without account data', () => {

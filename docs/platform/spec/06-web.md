@@ -978,7 +978,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   While an organization's subscription waits for its admin (ADR-1892), "Subscriptions of your organizations need action" (`subscriptions.waiting.orgs`) stands in the same red and leads to `/subscriptions/orgs`, in place of the plain link, also while the figures load or failed.
   Whether one waits says the hub's `org_subscription_requests` of `GET /v1/me/attention/summary` alone; the page compares no two counters.
   A number that is not known (its newest read failed, an older hub) warns of nothing: that hint is absent, and the plain links stay.
-  The overview reads the hub's summary and no list: neither `GET /v1/me/subscriptions` nor a record, and it stores no address.
+  The overview reads the hub's summary and no list: neither `GET /v1/me/subscriptions` nor a record.
   One exception: for the holder of the role `operator` with a granted organization the hub matches a token file to the record of its name by the keys of the sealed names, so for that holder the overview reads and opens the list as well (`useNamedSummary`); otherwise its totals would differ from those of the list.
   Directly
   below the figures, open without a click or a parameter, the two charts described below with their range switch
@@ -1036,11 +1036,11 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   ADR-1892 (switch `org_subscriptions`): the organizations' subscriptions that wait for a login or check are a list of their own for an active admin, `/subscriptions/orgs` ("Organization subscriptions that need action", `OrgSubscriptionsScreen`, a `FullListPage` with the list `subscriptions.org-waiting`).
   It has the way back to the overview, a search over the addresses, the names the admins gave and the organizations (in the state of the page, as above), "Sort by" ("longest waiting", the default, and "alphabetical") and, with more than one organization or a chosen one, the filter of it (`?org=`).
   A chosen organization of which the reader is no admin any more stays chosen as "Not available" / "Nicht verfügbar", never as its ID; no row matches it, and "Reset" leads back to the others.
-  Its rows are exactly the subscriptions the hub names in `owner_requests` of `GET /v1/orgs/{org}/subscriptions`, the cases the tile "Needs a decision" adds for the admin, and after them each record whose address could not be stored for the members, which waits for nothing.
-  A row is titled with the address, opened with the organization's key, and shows its own name, its organization, what it needs, since when and its actions (`OrgEntryRow` of `ui/subscriptions/OrgSubscriptions.tsx`).
-  What concerns the records of an organization as a whole stands above the list as a notice per organization that has something to say (`OrgNotices`): a failed read of its subscriptions with its reason, a rotation that is due, open signature checks and addresses that could not be stored for the members.
+  Its rows are exactly the subscriptions the hub names in `owner_requests` of `GET /v1/orgs/{org}/subscriptions`, the cases the tile "Needs a decision" adds for the admin.
+  A row is titled with the address its record names, else with the one stored for the organization, and shows its own name, its organization, what it needs, since when and its actions (`OrgEntryRow` of `ui/subscriptions/OrgSubscriptions.tsx`).
+  What concerns the records of an organization as a whole stands above the list as a notice per organization that has something to say (`OrgNotices`): a failed read of its subscriptions with its reason, a rotation that is due and open signature checks.
   The page says that none waits only once every organization is read and none has an open signature check.
-  Opening it stores the addresses of the organizations' records for their members (`syncOrgAddresses`).
+  Opening it, like every other page, stores no address: the write that stores a record stores its address ("The address of a subscription", §8.2).
   `/subscriptions/manage/all?org=<id>` stays another list: every subscription of one organization to manage it, without the hub's set of the waiting ones and without these notices.
   While the hub has not checked the signature of some records yet (`unchecked`), the notice says how many checks are open and offers "Read again", because one of them can wait as well (ADR-1882, "Built: a limit per program" point 7).
   Each waiting one has "Log in now", one of the first agent program also "Own mailbox": the login goes to a device the hub names for the organization's key and its verified log confirms (`orgLoginDevices`), names the organization (`owner`, `org_id`), and its check for humans is shown and clicked here with the admin's own identity like an own one.
@@ -1113,12 +1113,9 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
      not verify or could not be loaded and the keys of the sealed names): for the platform role `operator` also the
      token-file subscriptions of the granted organizations (a token file named like an own record, ignoring case, is not
      listed again – the record's row stays, with the file's reading when it has none), and the subscriptions of other owners the user's sessions may use
-     (`shared`, ADR-703: the operator's pool, an organization's share), one shared with an organization named
-     "Subscription of <owner>" with the owner's member name of that organization (ADR-754, `owner_id`), one of the pool
-     by a sentence ("Shared subscription"), each with its ID behind a copy control ("Copy ID" of the row menu,
-     ADR-796 C9: until then a small second line, ADR-073 `NoName`; the (i) texts name it by the sentence as well;
-     the accessible name of its bars keeps the ID, so a
-     screen reader tells several apart), counted once in
+     (`shared`, ADR-703: the operator's pool, an organization's share), each titled with its address like every other row ("The
+     address of a subscription", §8.2; the (i) texts and the accessible name of its bars name it alike), with its ID
+     behind a copy control ("Copy ID" of the row menu, ADR-796 C9), counted once in
      the totals of "DFX Workspace" and listed as a row of the one list, which says through which organization they are
      usable ("Shared with the organization <name>", the first organization their use names, by organization ID) or that
      they are of the operator's pool, without any action that changes them, their details with a link to "Who used how
@@ -1126,9 +1123,9 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
      never cut, ADR-788 §2 l); refreshed every minute.
      While the hub has `multi_agent` on, the summary also names the user's own subscription login of the second agent
      program (source `program`): the page shows it with the components of every other row (`programRow` from the
-     summary, as a token file's row comes from its entry), named by its provider's name ("Your <provider> subscription",
-     its record is sealed under the owner's `CK` like the first program's and is managed on "Model access", so this page
-     opens nothing of it), with its figure, its windows and its block in a group and a line of its own, its login on
+     summary, as a token file's row comes from its entry), titled with its account's address, its provider's name the
+     second line ("Your <provider> subscription"; its record is sealed under the owner's `CK` like the first program's and is managed on "Model access", so this page
+     opens only its address of it), with its figure, its windows and its block in a group and a line of its own, its login on
      "Model access" (`/subscriptions/access`) when its need asks for one, and "not verifiable" when the hub's verdict
      does not verify it; the hub names none while the switch is off, so the page shows none.
      Every account names the source of its
@@ -1347,9 +1344,8 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
     of …"), the bar with its value as text (`role="meter"`, its percentage beside it), "≈ 60 % of one subscription"
     (a dash without a measured window), and quieter the tokens and sessions.
     Which subscriptions the person used is
-    the detail: closed until asked for (an inline disclosure "Subscriptions n"), then each subscription by its name as
-    the pages name it (an own one as in the list; a further one of another owner "Shared subscription", never its
-    owner – ADR-703 §6, ADR-754 §9 –; another person's own one "Subscription of <name>") with the person's estimated
+    the detail: closed until asked for (an inline disclosure "Subscriptions n"), then each subscription by its address as
+    every page names it (§8.2, "The address of a subscription"; never by its owner – ADR-703 §6, ADR-754 §9) with the person's estimated
     share of its quota and of its tokens, leading to its page.
     "Show all {n}" leads to the full list of the people; the
     view per subscription is one secondary link ("Show by subscription", `/subscriptions/usage/all`), and so are the
@@ -3111,7 +3107,7 @@ The tab is the design's card "What this task has consumed" (the prototype's `pag
   The card shows the first ten rows, and "Show all {n}" leads to their list page (§12.3c C3), the windowed list `task.sessions`.
   The row menu's "Details" opens a sheet with every figure of the session in words (`consumption.session`): role, model, state, runtime, USD equivalent, tokens, comparison value, CPU and memory.
   The sheet also names the subscriptions that served the session (`consumption.session.subscriptions`, ADR-103 §5).
-  An own record is named as "My subscriptions" names it (the records are opened once, only when an own record served a session), a further one of another owner "Shared subscription (ID: …)" (ADR-703 §6, ADR-754 §9, by its `primary` flag, no list read), another person's own one "Subscription of <person>", never by its ID.
+  An own record is named as "My subscriptions" names it (the records are opened once, only when an own record served a session), every one of another owner by the address its entry carries, sealed for the session's organization and opened here, never by its owner (ADR-703 §6, ADR-754 §9; no list read).
   Each comes with its tokens and the four counts, requests, its share of the session's tokens, its first and last use and "(in use now)" for the current one.
   A session on an API key, the platform or not started reads "now on no subscription (<access>)"; the tokens no subscription holds are named; an older hub's answer reads "not reported by the hub".
   While the task row is not known yet, the sessions stand in a card of their own without the figures.
@@ -4801,7 +4797,8 @@ German addresses the person as "du" and says "Session".
   `program.login {kind: "openai_subscription"}`; the response `authorize` shows the address (opened in a new tab) and,
   where the program shows one, the code to confirm there; the device stores the `openai_subscription` record under
   `CK` itself and answers `done`, and the credentials list reads it again - the token never appears in the UI.
-  Alternatively a login's token is pasted (password type, optional expiry) and stored by the browser.
+  Alternatively a login's token is pasted (password type, the account's address, optional expiry) and stored by the browser.
+  The address the token names counts and fills the field; for a token that names none the person enters it, and until then the field says "Enter the account's e-mail address: no subscription is stored without it." and nothing is sent.
 - **Active organization of the settings** (KOR-68): a page outside `/o/:org` opened directly (no active org yet) makes
   the landing org active – the last one used on this browser, else the first that is not private, else the first
   (`AppSession.landingOrg`; also the target of `/app`).
@@ -4818,7 +4815,7 @@ German addresses the person as "du" and says "Session".
   Every row says "Version {version}, changed {time}" with the kit's time label (`TimeSentence`, ADR-796 C7: a relative time, the exact local time on demand).
   A `claude_subscription` record shows its origin ("long-lived token" for
   `setup_token`, "from the Claude Code login" for `login_token`, ADR-056) and, for a login token, its expiry
-  (an expired one highlighted).
+  (an expired one highlighted), and the account's address; a record from before whose body names none shows nothing in its place.
   An expired token also says why the platform cannot renew it, and the section's one control of the subscription login ("Connect again") then reads "Log in again".
   A link with `?renew=1` (the action of "My subscriptions" for the own subscription and the notification `subscription.attention` of it) opens that login at once; the mark is taken once and the section's anchor stays.
   A `telegram_bot` record is named only, with a link to the section "Telegram" (§8.4)
@@ -4938,6 +4935,23 @@ not readable opens the same login dialog.
 A login is started once per attempt; closing the dialog while it starts
 sends nothing more.
 
+**The address of a subscription ([ADR-1892](../adr/1892-subscriptions-owned-by-an-organization.md) §6e).**
+No subscription of either agent program is stored without the e-mail address of its account (contracts/changes/SUBSCRIPTION-ADDRESS-REQUIRED.md).
+
+- Every request of the client that creates, uploads or moves a record carries the address sealed for its owner (`address`) and for the organizations whose members may see it (`addresses`, `core/credentials/address.ts`): the owning organization or the ones it is released to, and every further organization of the user whose key the browser holds.
+  A change of a stored record (name, note, mailbox, use, logout) keeps its account, so it names only `addresses`, among them each organization the record is newly released to; with `address` the hub would take it as another account and end the addresses the request leaves out.
+  A rotation of the user's key seals the records anew and names no address; the hub keeps the stored ones.
+- Without an address, or without the key of an organization that must read it, the client sends nothing and says why: `address_required` (the address is missing) and `address_key_missing` (the current key of an organization is not here yet), in the words of `subscription-login.refusal.*` in German and English; the hub's own refusal (`detail.reason` `address_required`) reads the same.
+- A form that writes the record before its login ("Add a subscription" and "Add several subscriptions" with a device that runs logins side by side) and the form of a pasted token ask for the address and say at the field that nothing is stored without it; the address of the subscription's own mailbox counts as well.
+  A login on a device without such a form asks for none: the device stores the record once it knows the account's address.
+- No visit of a page stores an address.
+  What a new key epoch or a new membership leaves due is stored by the device that measures the subscription.
+- The title of a subscription is its address on every page (`subscriptionNames` of `ui/subscriptions/texts.ts`): an own record by the address its body names, else by the one stored for its owner, opened with the credential key (`own_addresses`, `addresses`, `storedAddress`); one of another owner by the address its row carries, opened with the member key (`openAddressOf`).
+  The hub names no row of another owner without a stored address.
+- No text stands in place of the address: a subscription whose address does not open in this browser - a key that is not here yet, a record that does not verify, one that left the reader's list - is titled with its record ID alone.
+  A token file has no address and is titled with its label.
+- A record from before whose account nobody can name has the need `address_unknown`: "Login needed" with "the account's e-mail address is unknown – log it in once" and the login as its action; until then it is titled with its record ID, and no change or move of it is sent.
+
 **The subscriptions of an organization ([ADR-1892](../adr/1892-subscriptions-owned-by-an-organization.md), [ADR-1882](../adr/1882-review-2-prefers-the-accepted-second-program-model.md) as amended on 2026-12-25).**
 Below the own subscriptions, "Manage subscriptions" shows an active admin the section "Subscriptions of the organization" while the hub has `org_subscriptions` on (`ui/subscriptions/OrgManager.tsx`, core `core/subscriptions/orgmanage.ts`).
 
@@ -4948,7 +4962,7 @@ Below the own subscriptions, "Manage subscriptions" shows an active admin the se
 - The landing page stays a calm page with both lists (ADR-796 C2): beside this section they show at most seven rows together, the own ones first, each the ones that need attention first.
   Where the own list leaves no row, "Add a subscription" and "Show all {n}" of the organization stay.
 - A row is the row of an own subscription (`SubscriptionCard`) with its program in words.
-  A subscription without a name is titled by its address; a second login of one account says whose quota it shares ("Same account as {title}").
+  It is titled with its address, its own name the second line; a second login of one account says whose quota it shares ("Same account as {title}").
 - "Add a subscription" asks for the program, a name (optional for the second program) and a note, and logs it in on an online device that holds the organization's key.
   The first subscription of the second program without a name and note is the primary one and takes a plain `program.login`; every other one is logged in by its new record ID.
   After a login of the second program the page checks whether the organization already has that account.
@@ -4987,15 +5001,15 @@ When the preselected
 device can run logins side by side (`can` `subscription_parallel`: it announced `subscriptions.parallel`;
 `subscriptionDevices().parallel`; otherwise everything above stays):
 - "Add a subscription" also takes the subscription's **own mailbox** (IMAP host, port 993, user, password, address –
-  `MailboxFields`), the address to sign in with, the **organizations** that may use it (`use.orgs`, E-31) and, with a
+  `MailboxFields`), the address to sign in with (required, unless the own mailbox names it), the **organizations** that may use it (`use.orgs`, E-31) and, with a
   mailbox, the data of a **new account** (full name, date of birth, and three consents – terms, minimum age, product
   e-mails – each unticked and worded as given by the account holder, the person whose address it is).
   The record is
   written first (`PUT /v1/subscriptions/{id}`, `expected_version` 0, no token, `kind` `oauth_login`, with the mirror of
-  the use), then `claude.login` goes out with `extended: true` and the subscription as plaintext `slot`; with a mailbox
+  the use, its `address` and its `addresses`), then `claude.login` goes out with `extended: true` and the subscription as plaintext `slot`; with a mailbox
   it is automatic and may carry `account`.
 - "Add several subscriptions" (`AddSeveral`, shown only with such a device): at most `MAX_BATCH` (200) rows (label,
-  address, own mailbox, new account) and one choice of organizations for all; "Log them all in" starts the logins one
+  address, required as above, own mailbox, new account) and one choice of organizations for all; "Log them all in" starts the logins one
   after another, `START_SPACING_MS` (2 s: five requests a start with the row's first read, 150 a minute, a quarter of
   the hub's limit per browser session) apart (`addSubscriptions`, one record, request and slot each; a start refused
   for the rate waits its `Retry-After`, 1 s without one, and is tried again, three attempts in all), shows each row
@@ -7149,7 +7163,7 @@ checks C2, C3, C7, C8, C9 and C12 on what is visible; for C7 it fails on visible
 one of the codes above.
 C2 is not checked for the landing pages of `C2_ACCEPTED` in `web/e2e/volume/calm.ts`, each
 with the decision that accepts it.
-For C9 the sentences of `C9_ACCEPTED` there may show one full ID (ADR-796 §4, ADR-1892 §6c).
+For C9 the places of `C9_ACCEPTED` there - the titles of a subscription - may show one full ID as their whole text (ADR-796 §4, ADR-1892 §6c).
 `web/e2e/volume/calm-allow.ts` lists the routes that do not pass yet, each with the work
 package that converts it ([calm-pages-work-packages.md](../calm-pages-work-packages.md)).
 The list only shrinks: a

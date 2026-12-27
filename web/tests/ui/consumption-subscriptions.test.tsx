@@ -18,7 +18,7 @@ import { ConsumptionTab } from '../../src/ui/task-tabs/consumption/ConsumptionTa
 import { CHILD, consumptionBody, MAIN } from '../core/consumption/world';
 import { credWorld, type CredWorld, storedRecord, SUBSCRIPTION } from '../core/credentials/world';
 import { taskRow } from '../core/tasks/world';
-import { addresses, missingAddress, type WireAddress } from './addresses-world';
+import { addresses, type WireAddress } from './addresses-world';
 import { mount, TASK, verified } from './chat-world';
 
 const NOW = Date.parse('2026-12-04T12:00:00.000Z');
@@ -27,8 +27,8 @@ const OTHER = '0190f000-0000-7000-8000-000000000602';
 const STRANGER = '0190f000-0000-7000-8000-0000000000c3';
 const PRIMARY = '0190f000-0000-7000-8000-000000000603';
 
-/** The addresses the hub returns with the served entries of the current world (`world`), by record ID; any other
- *  one is not stored yet (`owner`). */
+/** The addresses the hub returns with the served entries of the current world (`world`), by record ID; one of another
+ *  record does not open here. */
 let wire: Record<string, WireAddress> = {};
 
 const served = (id: string, owner: string, tokens: number, share: number, primary = false) => ({
@@ -44,7 +44,7 @@ const served = (id: string, owner: string, tokens: number, share: number, primar
   cache_write_tokens: 0,
   tokens,
   token_share: share,
-  address: wire[id] ?? missingAddress('owner'),
+  address: wire[id] ?? { sealed: { org_id: owner, epoch: 1, sealed: 'x' } },
 });
 
 /** The answer with the subscriptions of the main session and of the subagent (undefined: none sent, an older hub). */
@@ -178,7 +178,7 @@ describe('the subscriptions of every session', () => {
   });
 
   it('names another owner’s subscription and another person’s own one by its address, never by its owner', async () => {
-    const UNSTORED = '0190f000-0000-7000-8000-000000000604';
+    const CLOSED = '0190f000-0000-7000-8000-000000000604';
     await world(() =>
       body(
         {
@@ -187,7 +187,7 @@ describe('the subscriptions of every session', () => {
           served: [
             served(OTHER, STRANGER, 10, 0.4),
             served(PRIMARY, STRANGER, 10, 0.4, true),
-            served(UNSTORED, STRANGER, 5, 0.2),
+            served(CLOSED, STRANGER, 5, 0.2),
           ],
           unattributed_tokens: 0,
         },
@@ -198,15 +198,13 @@ describe('the subscriptions of every session', () => {
     await waitFor(() => expect(line(MAIN)).toHaveTextContent('other-team@example.com: 10 tokens'));
     // another person's own one: the address its owner sealed for the organizations it is a member of
     expect(line(MAIN)).toHaveTextContent('strangers-own@example.com: 10 tokens');
-    // one whose owner stored no address yet: that fact, its ID and who stores it
-    expect(line(MAIN)).toHaveTextContent(
-      `Address not stored yet (subscription ${UNSTORED}) – the platform stores it with the next measurement`,
-    );
+    // one whose address does not open here: its record ID
+    expect(line(MAIN)).toHaveTextContent(`${CLOSED}: 5 tokens`);
     expect(line(MAIN)).not.toHaveTextContent('Subscription of');
     expect(line(MAIN)).not.toHaveTextContent('Name not known yet');
   });
 
-  it('names an own record it cannot read by that fact and a session that never started', async () => {
+  it('names an own record it cannot read by its record ID, and a session that never started', async () => {
     const t = await credWorld();
     setPhase(t.store, 'unlocked');
     t.client.on('GET /v1/me/subscriptions', () => {
@@ -218,9 +216,7 @@ describe('the subscriptions of every session', () => {
     t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_after: null, head: 0 }));
     mount(t, [{ path: '/', element: <ConsumptionTab orgId={t.org} taskId={TASK} /> }], '/');
     await waitFor(() =>
-      expect(line(MAIN)).toHaveTextContent(
-        `Subscriptions: Address not loaded (subscription ${SUB}) – reload the page.: 10 tokens (100%;`,
-      ),
+      expect(line(MAIN)).toHaveTextContent(`Subscriptions: ${SUB}: 10 tokens (100%;`),
     );
     expect(line(MAIN)).toHaveTextContent('now on no subscription (not started)');
   });

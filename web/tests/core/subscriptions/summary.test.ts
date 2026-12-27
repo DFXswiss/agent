@@ -957,9 +957,8 @@ describe('what the page shows', () => {
       primary: false,
       name: null,
       note: null,
-      email: null,
       // the summary alone names no address: it is opened from the owner's record afterwards (`loadSummary`)
-      program: { status: 'missing', reason: 'loading' },
+      email: null,
       status: 'measured',
       code: null,
       use: 'own',

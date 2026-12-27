@@ -1074,9 +1074,7 @@ describe('All subscriptions: the rows of the list', () => {
     missing(3, 'account.failure');
     missing(8, 'account.failure');
     expect(cell(8, 'account.none')).toHaveTextContent(/^not verifiable/);
-    expect(row(id(8))).toHaveTextContent(
-      `Address cannot be read: the subscription does not verify (subscription ${id(8)})`,
-    );
+    expect(row(id(8))).toHaveTextContent(id(8));
     // the one action of a row in its menu: the login it asks for, opened on this page
     expect(within(row(id(4))).queryByTestId('subscriptions.row.actions.more')).toBeNull();
     openMenu(id(7));
@@ -1213,8 +1211,7 @@ describe("My subscriptions: the second agent program's own subscription", () => 
     mount(t, PAGES, '/subscriptions/all');
     await listed();
     const shown = row(PROGRAM);
-    const unreadable = `Address cannot be read: the subscription does not verify (subscription ${PROGRAM}) – log it in again.`;
-    expect(shown).toHaveTextContent(unreadable);
+    expect(within(shown).getByTestId('subscriptions.account.title').textContent).toBe(PROGRAM);
     expect(within(shown).getByTestId('subscriptions.account.none')).toHaveTextContent(/^not verifiable$/);
     expect(within(shown).getByTestId('subscriptions.unverifiable')).not.toHaveAttribute('data-code');
     expect(within(shown).getByTestId('subscriptions.unverifiable.why')).toHaveTextContent(

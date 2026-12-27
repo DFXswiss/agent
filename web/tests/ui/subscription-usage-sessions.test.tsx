@@ -172,10 +172,10 @@ describe('the sessions of every person', () => {
     expect(row(S1)).toHaveAttribute('data-user', t.me.id);
     expect(within(row(S1)).getByTestId('subusage.session.task.text')).toHaveTextContent(/^Quota study$/);
     // the session's ID is behind the copy control, never on the page; the one ID the page shows is the subscription's
-    // own, in the sentence that stands for its missing address (ADR-1892 section 6c)
+    // own, which names it while its address is not known (ADR-1892 section 6e)
     expect(within(row(S1)).getByRole('button', { name: 'Copy the ID of Quota study' })).toBeInTheDocument();
     const text = screen.getByRole('main').textContent!;
-    expect(text).toContain(`Subscription ${SUB} is no longer in your list`);
+    expect(text).toContain(SUB);
     expect(text.replaceAll(SUB, '')).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-/);
     expect(row(S1)).not.toHaveTextContent(S1.slice(0, 8));
     expect(within(row(S1)).getByTestId('subusage.session.tokens')).toHaveTextContent(
