@@ -979,8 +979,10 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   Whether one waits says the hub's `org_subscription_requests` of `GET /v1/me/attention/summary` alone; the page compares no two counters.
   A number that is not known (its newest read failed, an older hub) warns of nothing: that hint is absent, and the plain links stay.
   The number of the organizations counts only for an active admin: once that role ended, the one read before warns of nothing.
-  Every number, figure and failure belongs to the newest answered read made with the right the reader has now (`useRead`, for the number of the organizations `loadAcross`): a late answer of an earlier read changes nothing.
+  A read that answers after a later one has answered changes nothing, neither with its figures nor with its failure (`useRead`, for the number of the organizations `loadAcross`).
+  After a later read that failed, a late answer still brings its figures; the number of the organizations takes none then.
   What was read before the role `operator` began or ended is dropped: it is not shown again either when the role comes back, before a new read answered.
+  A page that shows the list reads it again at once then, so a failure of before does not hold the figures until the next minute.
   A first part of new figures that does not replace complete ones shown ends no failure; the figures taken over do.
   The overview reads the hub's summary and no list: neither `GET /v1/me/subscriptions` nor a record, and it stores no address.
   One exception: for the holder of the role `operator` with a granted organization the hub matches a token file to the record of its name by the keys of the sealed names, so for that holder the overview reads and opens the list as well (`useNamedSummary`); otherwise its totals would differ from those of the list.
@@ -1035,7 +1037,8 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   `/subscriptions/all?waiting=1` is the same list with exactly the subscriptions that ask for a login or a check, titled "Waiting for your login or check" (a chip "Action needed: Waiting for your login or check" with "Reset", which leads to the whole list): the rows whose key the hub names in `owner_requests` of `GET /v1/me/subscriptions/summary`, so the browser adds none of its own.
   Without a choice it orders the rows as the hub's order "least free first".
   It says "No subscription is waiting for your login or check." when the hub's newest answer names none, and "No entry matches this selection." when a search or a filter finds none of them.
-  Without a row to show and without that answer (the newest read of the list or of the figures failed, an older hub, or the hub names one the list does not hold) it says "It is not known right now whether a subscription is waiting for your login or check." and no number of rows.
+  While the newest read of the list or of the figures failed, and without a row to show also with an older hub or while the hub names one the list does not hold, it says "It is not known right now whether a subscription is waiting for your login or check." and no number of rows; the rows of an earlier read stay.
+  That sentence and the number stand in one live region, so a screen reader hears each change.
   A subscription the hub names there that the browser cannot verify stands in that list as "not verifiable", without an action.
   With an older hub, which sends no `owner_requests`, they are the rows whose status asks their owner (`asksOwner`).
   ADR-1892 (switch `org_subscriptions`): the organizations' subscriptions that wait for a login or check are a list of their own for an active admin, `/subscriptions/orgs` ("Organization subscriptions that need action", `OrgSubscriptionsScreen`, a `FullListPage` with the list `subscriptions.org-waiting`).
