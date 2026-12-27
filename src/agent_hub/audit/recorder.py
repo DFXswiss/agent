@@ -55,6 +55,13 @@ def unchanged() -> None:
         found.unchanged = True
 
 
+def unrecorded() -> bool:
+    """The request being processed declared itself unchanged and appended no row, so the pipeline's generic row is its
+    audit (`agent_hub.http.writelog.append_first`); False outside a request."""
+    found = RECORDER.get()
+    return found is not None and found.unchanged and not found.rows
+
+
 def deferred() -> None:
     """The request being processed stored something whose audit row a job writes later (the events of the
     kinds of `agent_hub.audit.eventbatch.BATCHED_KINDS`); nothing outside a request."""

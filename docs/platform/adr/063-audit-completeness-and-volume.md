@@ -95,6 +95,10 @@ Status: Accepted (2026-11-24)
   - The row of a refused piece takes the way of the read log's rows of section 3 while the lock is held (`agent_hub.audit.readwait.PIECE_ROUTES`, migration `20261225094600_audit_wait_pieces`), so neither an accepted nor such a refused piece waits for a writer of the chain.
     A refusal for a quota writes its own row and still waits, as the commit does.
   - Reads are unchanged: the position stays in the key of a `GET`, because reading many pages is many rows (section 3).
+- **Amendment of 2026-12-27** (#3293, ADR-1191 V17), for `POST /v1/device/pr-watch` alone: a report that audits nothing appends the first `request.write` of its key in its own transaction, as its last statement (`agent_hub.http.writelog.append_first`).
+  - Before, the pipeline wrote that row in a second transaction, so the answer waited for two durable commits, once per device and window.
+  - The row, its window and the counting of repeats are the same, and the row is committed before the answer leaves.
+  - While another transaction holds the audit lock, the pipeline writes the row after the route as before.
 - Not audited per request: requests that fail before a principal is known (no or a broken signature, the source's
   rate limit, a body over the limit, an unknown route) – they name no verified actor (a claimed key ID is attacker
   data) and are bounded by the failed-signature limit of the source – and `429 rate_limited` answers, so a flood

@@ -15,6 +15,10 @@ The pipeline runs the route under `agent_hub.audit.recorder.recording()` and, be
 Both go through the windowed log of `agent_hub.http.readlog` (the first row of a key is written at once, repeats in its
 window are counted in `audit.repeat`), so a device that pushes telemetry or retries does not flood the chain.
 
+A route that stores something and audits nothing (`POST /v1/device/pr-watch`) appends the first row of its key in its
+own transaction with `append_first` and opens the window after its commit (`ReadLog.opened`). Its answer then waits for
+one durable commit, not for a second one of the row alone (ADR-1191 V17), and `settle` finds the row stored.
+
 Both rows carry the request's actor (`Principal.actor_kind`, the agent of an agent principal), the device of a device
 principal, the organization, workgroup, task and session IDs the request named (path parameters of those names, else
 single query parameters; UUIDv7 text only, never looked up), the last path parameter as target (for one piece of an
@@ -38,10 +42,10 @@ from uuid import UUID
 import psycopg
 from psycopg_pool import ConnectionPool
 
-from agent_hub.audit.chain import AuditRow, DetailValue
+from agent_hub.audit.chain import AuditRow, DetailValue, StoredAudit, try_append_audits
 from agent_hub.audit.generic_routes import GENERIC
 from agent_hub.audit.placement import named_ids, piece, write_target
-from agent_hub.audit.recorder import Recording, any_committed
+from agent_hub.audit.recorder import Recording, any_committed, unrecorded
 from agent_hub.auth.keys import Principal
 from agent_hub.db.pool import transaction
 from agent_hub.errors import ERROR_STATUSES
@@ -108,6 +112,18 @@ def guard_row(
         detail=detail,
         agent_id=agent if isinstance(agent, UUID) else None,
     )
+
+
+def append_first(connection: psycopg.Connection[Any], log: ReadLog, row: AuditRow) -> StoredAudit | None:
+    """Append `row` (`guard_row` of the request being processed, whose route takes no query and names no ID) as the last
+    statement of the route's transaction, when it is the first of its key: the caller passes the stored row to
+    `ReadLog.opened` after the commit. None, with nothing appended, when the request's audit is a row of its own, when
+    the key's window is open (`settle` counts the request in it), and while another transaction holds the audit lock:
+    the route never waits for that lock here, and `settle` appends the row after the route as for every other one."""
+    if not unrecorded() or log.repeat_window(row) is not None:
+        return None
+    appended = try_append_audits(connection, [row])
+    return None if appended is None else appended[0]
 
 
 def _recorded(pool: ConnectionPool[psycopg.Connection[Any]], recorded: Recording, status: int) -> bool:

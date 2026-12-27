@@ -327,7 +327,8 @@ class ReadLog:
 
     def repeat_window(self, row: AuditRow, query: str = "") -> _Window | None:
         """For a read whose row the caller appends inside a transaction of its own (the reads a runner reports through
-        its outbox, `agent_hub.outbox.handlers_audit`): the open window of its key whose first row is recorded - in
+        its outbox, `agent_hub.outbox.handlers_audit`; the first row of an unchanged write,
+        `agent_hub.http.writelog.append_first`): the open window of its key whose first row is recorded - in
         the chain or waiting for its place in it (`_recorded`) -, else None. With a window the caller appends nothing
         and counts the read with `count` after its commit; without one it appends the row and opens the window with
         `opened` after its commit. Counting only after the commit keeps a rolled-back read out of the counts, as

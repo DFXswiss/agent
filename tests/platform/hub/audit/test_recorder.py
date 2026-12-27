@@ -11,7 +11,16 @@ import pytest
 
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.audit.placement import place
-from agent_hub.audit.recorder import RECORDER, Noted, any_committed, committed, deferred, recording, unchanged
+from agent_hub.audit.recorder import (
+    RECORDER,
+    Noted,
+    any_committed,
+    committed,
+    deferred,
+    recording,
+    unchanged,
+    unrecorded,
+)
 from tests.platform.hub.conftest import FIXED_NOW, uuid7
 from tests.platform.hub.core.test_read_log import seed_scope
 
@@ -38,6 +47,16 @@ def test_a_recording_notes_rows_and_marks(writer: psycopg.Connection[Any]) -> No
     assert found.rows == [Noted(seq=stored.seq, hash=stored.hash, result="ok")]
     assert (found.unchanged, found.deferred) == (True, True)
     assert RECORDER.get() is None
+
+
+def test_unrecorded_is_an_unchanged_request_without_a_row(writer: psycopg.Connection[Any]) -> None:
+    assert not unrecorded()  # outside a request
+    with recording():
+        assert not unrecorded()  # not declared unchanged
+        unchanged()
+        assert unrecorded()
+        append_audit(writer, row())
+        assert not unrecorded()  # it has a row of its own
 
 
 def rolled_back_append(writer: psycopg.Connection[Any]) -> None:
