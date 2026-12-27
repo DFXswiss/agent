@@ -414,9 +414,7 @@ def test_a_main_session_on_the_organizations_subscription_is_judged_as_one_of_th
 
 
 @pytest.mark.parametrize("logged", ["shared", None])
-def test_the_session_page_says_a_session_runs_on_the_organizations_subscription(
-    keys: Keys, logged: str | None
-) -> None:
+def test_the_session_page_says_a_session_runs_on_the_organizations_subscription(keys: Keys, logged: str | None) -> None:
     """Review 2 of #1979 at 56955b9: a log row written before the second program's orders named their source has none
     (`logged` None), yet `GET /v1/sessions/{session}` reports it as that subscription
     of the organization - `source` `shared`, `chosen` the record without a figure - and never as the owner's own

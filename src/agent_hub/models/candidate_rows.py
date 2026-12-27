@@ -446,6 +446,36 @@ Held = tuple[Release, str, "dict[str, Any] | None"]
 """A release whose row holds or was just judged: its verdict and its newest reading."""
 
 
+def _held_rows(
+    rows: Sequence[tuple[Any, ...]], key: VerdictKey, mode: bool, named: tuple[str, ...], pooled: tuple[str, ...]
+) -> tuple[dict[UUID, Held], list[UUID], dict[UUID, tuple[str, bool]]]:
+    """The candidates of `READ` taken apart: every row that holds - its basis and versions do and its MAC is the hub's -
+    as `(release, verdict, reading)`, the records of the first program in the rule's order, and the ones of a further
+    program with their kind and whether each is the primary one. A row that does not hold is only missing in the first.
+    `named` and `pooled` are the organization as a release names it (`Release`)."""
+    held: dict[UUID, Held] = {}
+    order: list[UUID] = []
+    programs: dict[UUID, tuple[str, bool]] = {}
+    for row in rows:
+        record, owner, is_named, is_pooled, verdict, author_key, row_mac, holds, digest, basis, kind, primary = row[
+            HEAD_WIDTH:-4
+        ]
+        if kind in ORG_PROGRAM_FAMILIES:
+            programs[record] = (kind, primary)
+        else:
+            order.append(record)
+        if not holds or basis is None:
+            continue
+        mac = mac_of(key, mode, record, owner, verdict, digest, author_key, basis)
+        if not hmac.compare_digest(mac, bytes(row_mac)):
+            continue
+        release = Release(record, owner, named if is_named else (), pooled if is_pooled else ())
+        windows, unreadable, fetched_at, device = row[-4:]
+        reading = None if fetched_at is None else further_reading(windows, unreadable, fetched_at, device)
+        held[record] = (release, verdict, reading)
+    return held, order, programs
+
+
 def read(
     connection: Connection,
     org: UUID,
@@ -478,32 +508,9 @@ def read(
     named, pooled = (str(org),), platform_granted(platform, org)
     # the first column of a candidate is its record: a single row of the versions alone has none
     found = rows if rows[0][HEAD_WIDTH] is not None else []
-    # every row that holds: (release, verdict, reading) in the rule's order
-    held: dict[UUID, Held] = {}
-    order: list[UUID] = []
-    programs: dict[UUID, tuple[str, bool]] = {}
-    broken = False
-    for row in found:
-        record, owner, is_named, is_pooled, verdict, author_key, row_mac, holds, digest, basis, kind, primary = row[
-            HEAD_WIDTH:-4
-        ]
-        if kind in ORG_PROGRAM_FAMILIES:
-            programs[record] = (kind, primary)
-        else:
-            order.append(record)
-        if not holds or basis is None:
-            broken = True
-            continue
-        mac = mac_of(key, mode, record, owner, verdict, digest, author_key, basis)
-        if not hmac.compare_digest(mac, bytes(row_mac)):
-            broken = True
-            continue
-        release = Release(record, owner, named if is_named else (), pooled if is_pooled else ())
-        windows, unreadable, fetched_at, device = row[-4:]
-        reading = None if fetched_at is None else further_reading(windows, unreadable, fetched_at, device)
-        held[record] = (release, verdict, reading)
+    held, order, programs = _held_rows(found, key, mode, named, pooled)
     rows_found = len(found)
-    moved = broken or stored != (*versions, rows_found)
+    moved = len(held) != rows_found or stored != (*versions, rows_found)
     releases = released_in(connection, [str(org)], platform) if moved else [held[record][0] for record in order]
     if moved:
         programs = _held_programs(connection, org)

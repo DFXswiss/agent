@@ -43,7 +43,7 @@ from agent_hub.subscriptions import verdict as verdict_rule
 from agent_hub.urgency import jobs as urgency_jobs
 from agent_hub.urgency import rule
 from tests.platform.hub.conftest import HubDatabase, hub_environ
-from tests.platform.hub.models.candidate_support import PROGRAM
+from tests.platform.hub.models.candidate_support import PROGRAM as SECOND
 from tests.platform.hub.models.candidate_support import pin as _pin
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import (
@@ -927,10 +927,10 @@ def test_a_record_of_the_second_program_withdrawn_after_the_walk_leaves_the_sess
     here none -, although the admin's organization keeps a low one of that program."""
     kept_as_computed(keys, monkeypatch)
     _role(keys, keys.org, keys.bill.scene.writer.id, "admin")
-    private, session = _private_session(keys)
+    _private, session = _private_session(keys)
     _pin(keys, session)
     record = _low(keys, 90.0, OPENAI)
-    org_further(keys, keys.bill.scene.admin, 99.0, PROGRAM)
+    org_further(keys, keys.bill.scene.admin, 99.0, SECOND)
     keys.execute("UPDATE hub.device SET features = array_append(features, %s)", PROGRAM_RECORDS)
     assert _figure(keys, keys.org, OPENAI) == pytest.approx(5.5)
     walked = access._walked

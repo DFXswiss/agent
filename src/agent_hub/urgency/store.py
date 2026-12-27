@@ -455,9 +455,7 @@ def summary_holds(connection: Connection, user: UUID | str, now: datetime) -> di
     )
     orgs: dict[str, dict[str, Any]] = {}
     for org_id, held, variant, free in found:
-        entry = orgs.setdefault(
-            str(org_id), {"org_id": str(org_id), "held": int(held), **dict.fromkeys(rule.VARIANTS)}
-        )
+        entry = orgs.setdefault(str(org_id), {"org_id": str(org_id), "held": int(held), **dict.fromkeys(rule.VARIANTS)})
         if free is not None:
             entry[str(variant)] = float(free)
     ordered = sorted(orgs.values(), key=lambda entry: (-entry["held"], entry["org_id"]))

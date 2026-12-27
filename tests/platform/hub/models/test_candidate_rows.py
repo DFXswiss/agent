@@ -22,7 +22,6 @@ from agent_hub.credentials import records as records_module
 from agent_hub.crypto.encoding import P, b64u_encode, format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.crypto.kdf import hkdf
-from agent_hub.crypto.keys import Identity
 from agent_hub.db.pool import transaction
 from agent_hub.models import access, candidate_rows, jobs, verdict_key
 from agent_hub.models.verdict_key import VerdictKey
@@ -154,9 +153,7 @@ def test_the_mac_binds_every_part_with_its_length() -> None:
 
 
 @pytest.mark.parametrize("kind", KINDS)
-def test_without_the_key_every_candidate_is_judged_in_the_request_and_nothing_is_written(
-    keys: Keys, kind: str
-) -> None:
+def test_without_the_key_every_candidate_is_judged_in_the_request_and_nothing_is_written(keys: Keys, kind: str) -> None:
     records = seeded(keys, kind, 4)
     with transaction(keys.hub.pool) as connection:
         found = candidate_rows.read(connection, UUID(keys.org), None, keys.hub.clock(), None)
@@ -279,7 +276,7 @@ def test_a_forged_verdict_is_never_taken(keys: Keys, monkeypatch: pytest.MonkeyP
     ids=["signature", "ciphertext", "header"],
 )
 @pytest.mark.parametrize("kind", KINDS)
-def test_changed_record_bytes_under_the_same_version_are_judged_again(  # noqa: PLR0917 - the scene and the case
+def test_changed_record_bytes_under_the_same_version_are_judged_again(
     keys: Keys, monkeypatch: pytest.MonkeyPatch, change: str, expected: str, kind: str
 ) -> None:
     """The digest of the stored bytes is in the MAC: bytes changed behind the hub's back, version and time unchanged,

@@ -1041,7 +1041,7 @@ def test_a_record_the_hub_does_not_verify_is_no_candidate(keys: Keys) -> None:
     assert decided.key is None
 
 
-def org_further(  # noqa: PLR0917 - the record and its reading
+def org_further(
     keys: Keys,
     author: Actor,
     used: float | None,

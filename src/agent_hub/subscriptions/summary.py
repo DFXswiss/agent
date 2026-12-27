@@ -1586,7 +1586,7 @@ def org_rows(
         # imported here: only the urgency figure asks for it, and the summary's import graph stays as it was
         from agent_hub.credentials.eligibility import eligible_owners_of  # noqa: PLC0415
 
-        owners = {str(item.owner) for item in (*releases, *programs)}
+        owners = {str(release.owner) for release in releases} | {str(item.owner) for item in programs}
         opened = eligible_owners_of(connection, devices, owners)
         releases = [release for release in releases if UUID(str(release.owner)) in opened]
         # a further record needs a device that keeps those records by ID as well (ADR-1882)

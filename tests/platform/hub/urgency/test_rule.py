@@ -50,9 +50,7 @@ def test_the_constants_of_the_rule() -> None:
 @pytest.mark.parametrize("variant", rule.VARIANTS)
 @pytest.mark.parametrize("urgency", ["low", "normal", "high"])
 @pytest.mark.parametrize(("offset", "held"), [(-EPSILON, True), (0.0, False), (EPSILON, False)])
-def test_below_at_and_above_the_threshold(  # noqa: PLR0917 - the scene and the case
-    keys: Keys, urgency: str, offset: float, held: bool, variant: str
-) -> None:
+def test_below_at_and_above_the_threshold(keys: Keys, urgency: str, offset: float, held: bool, variant: str) -> None:
     """Strictly below the threshold holds; exactly at it and above it does not - the same thresholds for a session of
     either agent program."""
     found = subject(keys, urgency=urgency, **PROGRAMS[variant])

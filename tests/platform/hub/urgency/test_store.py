@@ -38,9 +38,7 @@ from tests.platform.hub.urgency.support import (
 
 
 @pytest.mark.parametrize("variant", rule.VARIANTS)
-def test_a_hold_is_written_audited_and_logged_once(
-    keys: Keys, caplog: pytest.LogCaptureFixture, variant: str
-) -> None:
+def test_a_hold_is_written_audited_and_logged_once(keys: Keys, caplog: pytest.LogCaptureFixture, variant: str) -> None:
     task, session = started(keys)
     found = subject(keys, session, task, urgency="high", **PROGRAMS[variant])
     with caplog.at_level(logging.INFO, logger="agent_hub.scheduler"):
