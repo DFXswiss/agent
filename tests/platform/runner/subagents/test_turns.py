@@ -21,8 +21,8 @@ from agent_runner.crypto.ids import uuid7
 from agent_runner.guestlink.errors import GuestRefused, GuestUnreachable
 from agent_runner.model import retry
 from agent_runner.operations.extensions import OperationContext, OperationFailed, prechecks
-from agent_runner.prompts.resume import RESUMED, RETRY, TERMINAL_WAKE
-from agent_runner.subagents import instructions, results, session_state, store, target_checks, turns
+from agent_runner.prompts.resume import REST_S, RESUMED, RETRY, TERMINAL_WAKE
+from agent_runner.subagents import instructions, results, session_state, store, target_checks, texts, turns
 from agent_runner.subagents.controller import GRACE_S, SETTLE_S, Subagents, ping_id
 from agent_runner.subagents.instructions import Instruction
 from agent_runner.terminal import attached
@@ -606,6 +606,160 @@ def test_a_woken_child_nobody_types_into_is_suspended_again_after_the_idle_time(
         # its next resume is for an instruction: no wake for a terminal any more
         assert (await instruct(found, parent, child)).state == "succeeded"
         assert (await found.stored(child)).resume_reason is None
+
+    run(rig, body)
+
+
+def test_a_child_whose_instruction_the_guest_refuses_leaves_resuming(rig: Rig) -> None:
+    """The child is resumed for an instruction the guest then refuses: `idle` once its agent is ready, and suspended
+    again after the idle time. Red before: it stayed `resuming` until the hub's watchdog ended it. A child whose
+    instruction is not accepted yet stays `resuming`."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        found.controller.idle_seconds = 60
+        parent, child, _first = await full_child(found)
+        await turn_ends(found, child)
+        await settle_turn(found)
+        found.env.clock.now += 60
+        await found.tick()
+        assert (await found.stored(child)).state == "suspended"
+        guest(found).prompt_errors = [GuestRefused("register_prompt", 422, "prompt_invalid")]
+        assert (await instruct(found, parent, child)).state == "failed"
+        await found.state(child, "prompt_delivering")
+        await found.tick()
+        assert (await found.stored(child)).state == "resuming"
+        found.env.clock.now += REST_S
+        await found.tick()
+        assert (await found.stored(child)).state == "idle"
+        await found.tick()
+        found.env.clock.now += 60
+        await found.tick()
+        assert (await found.stored(child)).state == "suspended"
+        # the next instruction is taken, and its acceptance is awaited
+        op = await instruct(found, parent, child)
+        assert op.state == "succeeded"
+        await found.state(child, "prompt_delivering")
+        await found.tick()
+        found.env.clock.now += REST_S
+        await found.tick()
+        assert (await found.stored(child)).state == "resuming"
+        await found.state(child, "prompt_accepted", prompt_id=op.id)
+        assert (await found.stored(child)).state == "working"
+
+    run(rig, body)
+
+
+def test_an_instruction_the_agent_did_not_take_ends_without_a_turn(rig: Rig) -> None:
+    """The guest registers the instruction and reports later that it could not type it (`delivery_failed`): the child
+    rests, its parent is pinged and reads that the instruction has no answer - not the answer of the turn before -, and
+    the next instruction is handed over. Red before: the child stayed `resuming` and the next instruction waited."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        found.controller.idle_seconds = 60
+        parent, child, _first = await full_child(found)
+        await found.output(child, "The earlier answer.", "msg_a")
+        await turn_ends(found, child)
+        await settle_turn(found)
+        found.env.clock.now += 60
+        await found.tick()
+        assert (await found.stored(child)).state == "suspended"
+        op = await instruct(found, parent, child)
+        assert op.state == "succeeded"
+        await found.state(child, "prompt_delivering")
+        # text nobody registered, and an unknown prompt, end nothing
+        await found.state(child, "prompt_refused", reason="unregistered", prompt_id=op.id)
+        await found.state(child, "prompt_refused", reason="delivery_failed", prompt_id=uuid7())
+        assert (await rows(found, child))[-1].ended_at is None
+        await found.state(child, "prompt_refused", reason="delivery_failed", prompt_id=op.id)
+        refused = (await rows(found, child))[-1]
+        assert refused.not_taken
+        # the answer to the registration was lost and arrives as a failure only now: nothing is registered again
+        async with env.pool.connection() as conn:
+            await instructions.undelivered(conn, op.id)
+        assert (await rows(found, child))[-1] == refused
+        # an operation taken up again after a restart does not register it a second time
+        kit = found.ops.kit.session_env
+        again = OperationContext(env.context, op, await found.stored(parent), op.params, {}, 2, kit, resumed=True)
+        assert await found.controller.turns.instruct(again) == {"session_id": child, "instruction_id": op.id}
+        assert len(guest(found).registered()) == 1
+        await found.tick()
+        found.env.clock.now += REST_S
+        await found.tick()
+        assert (await found.stored(child)).state == "idle"
+        await settle_turn(found)
+        assert found.pinged[-1].ping_id == turns.ping_id(child, op.id)
+        answer = await result(found, parent, child)
+        assert (answer["state"], answer["final_text"]) == ("idle", f"{texts.NOT_TAKEN} {texts.AGAIN}")
+        # a child that ended takes no instruction any more
+        ended = dataclasses.replace(await found.stored(child), state="stopped")
+        assert await found.controller.turns._text("-", ended, refused) == texts.NOT_TAKEN
+        assert answer["instruction_id"] == op.id
+        # the next instruction gets its turn and its own answer
+        later = await instruct(found, parent, child)
+        assert later.state == "succeeded"
+        await found.state(child, "prompt_accepted", prompt_id=later.id)
+        assert (await found.stored(child)).state == "working"
+
+    run(rig, body)
+
+
+def test_an_instruction_taken_after_a_refusal_has_its_own_answer(rig: Rig) -> None:
+    """The runner restarted and registered an instruction again before it read that the guest had refused it: the child
+    then accepts it, and the turn is the instruction's. Red before: the parent read that it was not taken while the
+    child worked on it, and never got the answer."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        parent, child, _first = await full_child(found)
+        await turn_ends(found, child)
+        await settle_turn(found)
+        op = await instruct(found, parent, child)
+        await found.state(child, "prompt_refused", reason="delivery_failed", prompt_id=op.id)
+        await settle_turn(found)  # the parent may have been told already
+        assert (await result(found, parent, child))["final_text"].startswith(texts.NOT_TAKEN)
+        await found.state(child, "prompt_accepted", prompt_id=op.id)
+        row = (await rows(found, child))[-1]
+        assert (row.not_taken, row.ended_at) == (False, None)
+        assert (await result(found, parent, child))["state"] == "working"
+        await found.output(child, "Done after all.", "msg_b", turn=2)
+        await turn_ends(found, child)
+        await settle_turn(found)
+        assert (await result(found, parent, child))["final_text"] == "Done after all."
+        assert (await rows(found, child))[-1].result_message == "msg_b"
+        # a refusal of a turn that began changes nothing
+        await found.state(child, "prompt_refused", reason="delivery_failed", prompt_id=op.id)
+        assert not (await rows(found, child))[-1].not_taken
+
+    run(rig, body)
+
+
+def test_the_parent_is_told_of_an_instruction_not_taken_when_the_vm_stops_before_the_child_rests(rig: Rig) -> None:
+    """The child goes from `resuming` to `suspended` without being `idle`: its parent is pinged once all the same."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        found.controller.idle_seconds = 60
+        parent, child, _first = await full_child(found)
+        await turn_ends(found, child)
+        await settle_turn(found)
+        found.env.clock.now += 60
+        await found.tick()
+        op = await instruct(found, parent, child)
+        await found.state(child, "prompt_delivering")
+        await found.state(child, "prompt_refused", reason="delivery_failed", prompt_id=op.id)
+        await found.tick()
+        async with env.pool.connection() as conn:
+            vm_id = (await found.stored(child)).vm_id
+            await conn.execute("UPDATE runner.vm SET state = 'stopped' WHERE id = %s", (vm_id,))
+        found.env.clock.now += REST_S
+        await found.tick()
+        assert (await found.stored(child)).state == "suspended"
+        for _ in range(3):
+            await settle_turn(found)
+        assert [ping.ping_id for ping in found.pinged].count(turns.ping_id(child, op.id)) == 1
+        assert (await found.stored(child)).state == "suspended"
 
     run(rig, body)
 

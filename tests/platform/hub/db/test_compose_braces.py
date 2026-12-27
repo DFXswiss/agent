@@ -77,6 +77,8 @@ OTHER_BRACES = {
     "20261223205700_topic_move": "NOT NULL DEFAULT '{}'",
     # the closed form of the unique name of an organization (ADR-2813)
     "20261226234000_org_unique_name": "'^[a-z0-9][a-z0-9-]{0,38}[a-z0-9]$'",
+    # the check of the waiting audit rows widened again for the choice of an App's installation (ADR-1191 V52)
+    "20261227044500_audit_wait_installation": "'/v1/github-identities/{id}/installation'",
     # the quantifier of an automation rule's trigger field (ADR-906), which no entry listed: the test failed on
     # develop from 20261219174512_automation_rules on (found by ADR-2032 S3b, #2243)
     "20261219174512_automation_rules": "'^[a-z][a-z0-9_]{0,62}$'",
