@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/me-orchestration-claim-post.response.json",
+  "title": "POST /v1/me/orchestration/claim response",
+  "description": "Body of a successful response to POST /v1/me/orchestration/claim (ADR-2807): the claim after the change, null after a release.",
+  "type": "object",
+  "properties": {
+    "claim": {
+      "anyOf": [
+        {
+          "$ref": "objects.json#/$defs/orchestration_claim"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "claim"
+  ],
+  "additionalProperties": false
+}
