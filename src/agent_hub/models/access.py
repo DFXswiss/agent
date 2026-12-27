@@ -1103,10 +1103,10 @@ PLACED = (
     " LEFT JOIN (SELECT a.key, a.wait IS NULL AS runs, a.decided_at"
     " FROM hub.session s JOIN hub.session_access a ON a.session_id = s.id"
     " WHERE s.state NOT IN ('stopped', 'failed') AND a.applied AND a.key = ANY(%b) AND a.session_id <> %s) l"
-    " ON l.key = k.key GROUP BY k.n HAVING count(l.key) > 0"
+    " ON l.key = k.key GROUP BY k.n"
 )
 """The other live sessions placed on some subscriptions, read from the partial index `session_live` and counted by the
-database, one row per subscription that has some with its position (from 1): how many there are, and the newest time
+database, one row per subscription with its position (from 1): how many there are, and the newest time
 since which the current order of one that runs on it (its order does not wait) holds (`decided_at`: a session that
 waited on it runs on it from then), among those since the subscription's probation began (None without a probation or
 without such a session; `_on_probation`). An ended session's order stays in `hub.session_access` for good (E-66), so the
@@ -1117,10 +1117,10 @@ PLACED_SINCE = (
     "SELECT k.n, x.placed FROM unnest(%b::text[], %b::timestamptz[]) WITH ORDINALITY AS k(key, since, n)"
     " CROSS JOIN LATERAL (SELECT count(*) AS placed FROM hub.session_access a"
     " WHERE a.key = k.key AND a.key IS NOT NULL AND a.applied AND COALESCE(a.placed_at, a.decided_at) > k.since"
-    " AND a.session_id <> %s AND (SELECT true FROM hub.session s WHERE s.id = a.session_id)) x WHERE x.placed > 0"
+    " AND a.session_id <> %s AND (SELECT true FROM hub.session s WHERE s.id = a.session_id)) x"
 )
 """How many other sessions, live or ended, were placed on a subscription after a time (its reading), for each pair of
-key and time that has some with its position (from 1). Each count reads only the orders placed after that time, by the
+key and time with its position (from 1). Each count reads only the orders placed after that time, by the
 partial index `session_access_placed` (hub migration 20261224094832_session_access_placed): the orders of the sessions
 placed before it - the whole history of the subscription - are never read (ADR-1191 section 4). An order counts only
 with its session row, looked up by the primary key for each order counted (a correlated subquery, never pulled up into a
