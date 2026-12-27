@@ -27,15 +27,16 @@ LOGIN: LiteralString = "(SELECT pw.login FROM hub.pull_person_wait pw WHERE pw.p
 """The login the pull request `p` waits for; null without a wait and for a wait without a login (`WAITS` tells them
 apart)."""
 _END: LiteralString = (
-    "UPDATE hub.pull_person_wait SET ended_at = %(now)s, ended_by = %(user)s WHERE ended_at IS NULL AND pull_id IN ("
-    "SELECT p.id FROM hub.pr_link_auto_merge s JOIN hub.core_pull p ON p.repo_id = s.repo_id AND p.number = s.number"
-    " WHERE s.wg_id = %(wg)s AND s.epoch = %(epoch)s AND s.tag = %(tag)s"
-    " UNION ALL SELECT p.id FROM hub.pr_link_pull n JOIN hub.core_repo r ON r.org_id = n.org_id"
+    "UPDATE hub.pull_person_wait SET ended_at = %(now)s, ended_by = %(user)s WHERE ended_at IS NULL"
+    " AND pull_id = COALESCE("
+    "(SELECT p.id FROM hub.pr_link_auto_merge s JOIN hub.core_pull p ON p.repo_id = s.repo_id AND p.number = s.number"
+    " WHERE s.wg_id = %(wg)s AND s.epoch = %(epoch)s AND s.tag = %(tag)s),"
+    " (SELECT p.id FROM hub.pr_link_pull n JOIN hub.core_repo r ON r.org_id = n.org_id"
     " AND r.full_name = n.repo JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = n.number"
-    " WHERE n.wg_id = %(wg)s AND n.epoch = %(epoch)s AND n.tag = %(tag)s"
-    " UNION ALL SELECT u.id FROM hub.pr_link_pull n JOIN hub.pull_record_pull u ON u.org_id = n.org_id"
+    " WHERE n.wg_id = %(wg)s AND n.epoch = %(epoch)s AND n.tag = %(tag)s),"
+    " (SELECT u.id FROM hub.pr_link_pull n JOIN hub.pull_record_pull u ON u.org_id = n.org_id"
     " AND u.repo = n.repo AND u.number = n.number"
-    " WHERE n.wg_id = %(wg)s AND n.epoch = %(epoch)s AND n.tag = %(tag)s)"
+    " WHERE n.wg_id = %(wg)s AND n.epoch = %(epoch)s AND n.tag = %(tag)s))"
 )
 
 
@@ -49,8 +50,9 @@ def waits(connection: Any, pull_id: UUID) -> bool:
 
 def end(connection: Any, *, wg: UUID, epoch: int, tag: str, user: UUID, now: datetime) -> bool:
     """End the wait of the pull request of a link by the person `user`; whether there was one. The pull request is the
-    one the link's setting row keeps (`hub.pr_link_auto_merge`, written before) or its naming row (`hub.pr_link_pull`);
-    every table is read by a unique key from them, so the statement reads at most three pull requests.
+    one the link's setting row keeps (`hub.pr_link_auto_merge`, written before), else the one of its naming row
+    (`hub.pr_link_pull`): one pull request, also when the two rows name different ones, so a setting never ends the
+    wait of a second one. Every table is read by a unique key.
 
     The wait belongs to the pull request and not to a link. So a link of any workgroup of the organization that names
     the pull request ends it, on purpose: the caller has checked that the person may write in the link's workgroup."""

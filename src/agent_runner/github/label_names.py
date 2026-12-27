@@ -29,8 +29,9 @@ module only tells what a request is, so the runner can name it to the hub (`labe
   body that is no JSON, or names a key of an object twice (which one a server keeps is unknown), counts as naming `ci`
   on every such path (fail closed).
 - `names_person(labels)`, `person_text(method, path, text, query)`: the same two facts for a label `waits-for:<login>`
-  (any case, with surrounding whitespace), which no operation sets (#3317). A write request on a label or GraphQL path
-  counts when `waits-for:` stands anywhere in a reading of its path, its query string or its body.
+  (any case, with surrounding whitespace), which no operation sets (#3317). A write request on a label path counts when
+  it sends such a name as a label or as a label's name, in JSON, a form or the query string; a GraphQL request when it
+  creates or renames a label with such a name. A comment or a search that mentions `waits-for:` does not count.
 """
 
 from __future__ import annotations
@@ -55,6 +56,8 @@ GRAPHQL = re.compile(r"graphql", re.IGNORECASE)
 _MUTATION = re.compile(r"mutation", re.IGNORECASE)
 _LABEL = re.compile(r"label|template", re.IGNORECASE)
 """A label, or an issue template, which assigns its labels (`CreateIssueInput.issueTemplate`)."""
+_LABEL_NAMED = re.compile(r"(?:create|update)label", re.IGNORECASE)
+"""The GraphQL mutations that give a label its name (`createLabel`, `updateLabel`)."""
 
 
 def is_ci(name: object) -> bool:
@@ -281,18 +284,64 @@ def adds_ci_text(method: str, path: str, text: str, query: str = "") -> bool:
     return adds_ci(method, path, body, query)
 
 
+def _person_label(item: object) -> bool:
+    """A label a request sends names a person to wait for: a name, a label object by its `name`, or a list of them."""
+    if isinstance(item, Mapping):
+        item = item.get("name")
+    if isinstance(item, list | tuple):
+        return any(_person_label(entry) for entry in item)
+    return isinstance(item, str) and any(part.strip().casefold().startswith(PERSON_PREFIX) for part in item.split(","))
+
+
+def _person_nested(value: object) -> bool:
+    """Some object at any depth of `value` sends such a label under a key of `LABEL_KEYS` or `NAME_KEYS`."""
+    if isinstance(value, Mapping):
+        return any(
+            (str(key).casefold() in LABEL_KEYS | NAME_KEYS and _person_label(item)) or _person_nested(item)
+            for key, item in value.items()
+        )
+    return isinstance(value, list | tuple) and any(_person_nested(item) for item in value)
+
+
+def _person_pairs(text: str) -> bool:
+    """A query string or a form sends such a label: a key that names `label`, or `name` or `new_name`."""
+    return any(
+        (_LABEL_KEY.search(key) or key.strip().casefold() in NAME_KEYS) and _person_label(value)
+        for reading in readings(text)[0]
+        for key, value in params(reading)
+    )
+
+
+def _person_graphql(text: str, query: str) -> bool:
+    """A GraphQL request names such a label: a mutation that creates or renames a label (`_LABEL_NAMED`; every other one
+    takes labels by their opaque ID) with `waits-for:` in one of its texts, or in the text as sent when it does not read
+    to the end."""
+    try:
+        texts = graphql_texts(load(text) if text else None, query)
+    except (ValueError, RecursionError):
+        texts = None
+    found = " ".join([text, *readings(query)[0]] if texts is None else texts)
+    return bool(_MUTATION.search(found) and _LABEL_NAMED.search(found)) and PERSON_PREFIX in found.casefold()
+
+
 def person_text(method: str, path: str, text: str, query: str = "") -> bool:
-    """Whether a write request may set a label `waits-for:<login>` (module docstring): its body as sent and
-    without its percent escapes (a form), its decoded texts and the readings of its path and query string are
-    searched."""
+    """Whether a write request sends a label `waits-for:<login>` (module docstring). Only what the request sends as a
+    label or as a label's name counts, so a comment, a text or a search that mentions `waits-for:` is none."""
     if method.upper() not in WRITES:
         return False
     paths = readings(path)[0]
-    if not any(_TARGETS.search(reading) or GRAPHQL.search(reading) for reading in paths):
+    if any(GRAPHQL.search(reading) for reading in paths):
+        return _person_graphql(text, query)
+    if not any(_TARGETS.search(reading) for reading in paths):
         return False
+    if _person_pairs(query):
+        return True
     try:
-        value = json.loads(text) if text else None
-        body = [] if too_deep(value) else _strings(value)
+        body = load(text) if text else None
+    except json.JSONDecodeError:
+        return _person_pairs(text)  # no JSON: a form
     except (ValueError, RecursionError):
-        body = []
-    return any(PERSON_PREFIX in found.casefold() for found in (*paths, *readings(query)[0], *readings(text)[0], *body))
+        return PERSON_PREFIX in text.casefold()  # JSON that does not read to the end
+    if too_deep(body):
+        return PERSON_PREFIX in text.casefold()
+    return _person_nested(body) or (not isinstance(body, Mapping) and _person_label(body))

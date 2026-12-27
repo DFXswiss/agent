@@ -14,13 +14,14 @@ from __future__ import annotations
 import asyncio
 import json
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
 from agent_runner.github import label_ci
 from agent_runner.github.client import GitHubError
 from agent_runner.operations.failures import HUB_REASONS, hub_reason
+from agent_runner.operations.pipeline import Pipeline
 from agent_runner.subagents import guest_features
 
 from ..operations.kit import OKit
@@ -162,6 +163,20 @@ def test_every_refusal_of_the_label_names_its_reason(
     text = label_ci.message(op_type, {"requested": True, **facts}, detail, REPO, 1128)
     assert text.startswith("Label ci not added: ")
     assert reason in text
+
+
+@pytest.mark.parametrize(
+    ("body", "sentence"),
+    [('["waits-for:dev-one"]', label_ci.PERSON_REFUSED), ('["ci"]', "Label ci not added: a web request never adds")],
+)
+def test_the_refusal_of_a_web_request_names_the_label_it_sends(body: str, sentence: str) -> None:
+    """A web request notes no facts of its labels in its pre-check, so the refusal reads them from its parameters."""
+    params = {"url": f"https://api.github.com/repos/{REPO}/issues/1/labels", "method": "POST", "body": body}
+    op = cast(Any, SimpleNamespace(type="web.request", params=params, checked={}))
+    decision = cast(Any, SimpleNamespace(state="rejected", error_code="label_forbidden"))
+    error = Pipeline._refusal(cast(Any, None), op, decision)
+    assert error["code"] == "label_forbidden"
+    assert error["message"].startswith(sentence)
 
 
 def test_a_new_issue_names_no_number() -> None:

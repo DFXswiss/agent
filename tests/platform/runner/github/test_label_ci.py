@@ -1020,7 +1020,36 @@ def test_a_label_that_names_a_person_is_named_for_the_hub(store_dsn: str, name: 
     [
         ({"url": f"{ISSUE_URL}/labels", "method": "POST", "body": '["waits-for:dev-one"]'}, True),
         ({"url": ISSUE_URL, "method": "PATCH", "body": '{"labels":["\\u0077aits-for:dev-one"]}'}, True),
-        ({"url": GRAPHQL_URL, "method": "POST", "body": '{"query":"mutation { x(name: \\"Waits-for:a\\") }"}'}, True),
+        (
+            {"url": GRAPHQL_URL, "method": "POST", "body": '{"query":"mutation{createLabel(name:\\"Waits-for:a\\")}"}'},
+            True,
+        ),
+        (
+            {
+                "url": GRAPHQL_URL,
+                "method": "POST",
+                "body": '{"query":"mutation($n:String!){updateLabel(input:{name:$n}){clientMutationId}}",'
+                '"variables":{"n":"waits-for:a"}}',
+            },
+            True,
+        ),
+        ({"url": f"{ISSUE_URL}/labels?labels[]=waits-for%3Aa", "method": "POST"}, True),
+        ({"url": ISSUE_URL, "method": "PATCH", "body": '{"issue":{"labels":[{"name":"waits-for:a"}]}}'}, True),
+        # a text or a search that mentions such a label sends none
+        (
+            {"url": GRAPHQL_URL, "method": "POST", "body": '{"query":"{search(query:\\"label:waits-for:a\\"){id}}"}'},
+            False,
+        ),
+        (
+            {
+                "url": GRAPHQL_URL,
+                "method": "POST",
+                "body": '{"query":"mutation{addComment(input:{body:\\"label waits-for:a is gone\\"}){id}}"}',
+            },
+            False,
+        ),
+        ({"url": f"{ISSUE_URL}/comments", "method": "POST", "body": '{"body":"waits-for:dev-one is gone"}'}, False),
+        ({"url": ISSUE_URL, "method": "PATCH", "body": '{"title":"waits-for: ends","labels":["bug"]}'}, False),
         ({"url": f"{ISSUE_URL}/labels", "method": "POST", "body": "labels[]=waits-for%3Adev-one"}, True),
         ({"url": f"{ISSUE_URL}/labels", "method": "POST", "body": "labels[]=bug%3Adev-one"}, False),
         ({"url": ISSUE_URL, "method": "PATCH", "body": '{"labels":["bug"]}'}, False),

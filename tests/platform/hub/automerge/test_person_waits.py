@@ -100,6 +100,25 @@ def named(checkpoints: Checkpoints, table: str) -> None:
     )
 
 
+def test_a_setting_ends_the_wait_of_one_pull_request_only(checkpoints: Checkpoints) -> None:
+    """The setting row and the naming row of a link name different pull requests: the setting's own one counts."""
+    switched(checkpoints, facts())
+    desk = checkpoints.outbox.desk
+    assert setting(checkpoints, "on")[0] == 200
+    [(repo_id, number)] = desk.rows("SELECT repo_id::text, number FROM hub.pr_link_auto_merge")
+    assert number == NUMBER
+    named(checkpoints, "pull_record_pull")
+    desk.execute("UPDATE hub.pr_link_auto_merge SET repo_id = %s, number = %s", repo_id, number)
+    person_waits.wait(desk, number=NUMBER)
+    person_waits.wait(desk, table="pull_record_pull", number=NUMBER)
+    assert setting(checkpoints, "on")[0] == 200
+    ended = desk.rows(
+        "SELECT w.ended_at IS NOT NULL, EXISTS (SELECT 1 FROM hub.core_pull p WHERE p.id = w.pull_id)"
+        " FROM hub.pull_person_wait w ORDER BY 1"
+    )
+    assert ended == [(False, False), (True, True)]
+
+
 @pytest.mark.parametrize("table", ["core_pull", "pull_record_pull"])
 def test_an_unchanged_setting_ends_the_wait_of_the_pull_request_the_link_names(
     checkpoints: Checkpoints, table: str

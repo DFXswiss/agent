@@ -1211,7 +1211,10 @@ class Pipeline:
             models = review_once.hub_takes_models(self.env.desired)
             text = review_once.message(data.get(review_once.DATA), repo, number, models=models)
         elif code == label_ci.CODE:
-            text = label_ci.message(op.type, data.get(label_ci.DATA), data.get(label_ci.DETAIL), repo, number)
+            # a web request notes no facts in its pre-check: the registration reads them from its parameters
+            web = op.type == label_ci.WEB
+            facts = label_ci.web_facts(op.params).registration() if web else data.get(label_ci.DATA)
+            text = label_ci.message(op.type, facts, data.get(label_ci.DETAIL), repo, number)
         elif (decision.state, code, op.type) == ("rejected", "rights_denied", dispatch_facts.TYPE):
             # the hub's check H4c (ADR-1259 section 3): its only rejection of this type with that code, by its reason
             text = dispatch_facts.sentence(decision.dispatch_refused, data.get(dispatch_facts.BASE))

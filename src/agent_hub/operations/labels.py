@@ -25,8 +25,9 @@ in the audit row `operation.rejected` like every refusal (`refusal`):
 - `label_ci` with `person` `true`: `label_forbidden` as well, whatever the other facts say. `person` says that the
   labels name `waits-for:<login>` (any case, with surrounding whitespace), so the operation would write on GitHub who
   waits for whom. That stands only on agent.dfx.swiss (`agent_hub.personwaits`, #3317), so no operation sets such a
-  label or keeps it. A runner before `limits.api` 18 names no `person`: its operation is taken, since the hub cannot
-  tell, and the label it may set holds nothing.
+  label or keeps it. A runner before `limits.api` 18 names no `person`: its operation is taken. The hub cannot
+  tell, and to refuse would stop every update of a pull request - its text and its Ready as well - of a device until
+  its update, while the label it may set holds nothing.
 
 Facts are what a device reports (`agent_runner.github.label_ci`, which reads them and refuses nothing itself, KONZEPT
 E-76 and E-78): a device that names false facts is not caught here, since the hub cannot see the parameters; a device
