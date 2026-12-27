@@ -3018,8 +3018,6 @@ describe('the addresses of the own records for the members (ADR-1892 section 6c)
   });
 
   it('drops the outcome of a write of an older list that arrives after a newer list', async () => {
-    vi.useRealTimers();
-    vi.useFakeTimers({ now: NOW, toFake: ['Date', 'setInterval', 'clearInterval'] });
     const t = await addressWorld();
     memberKey(t.store, t.org);
     const PUT = `PUT /v1/subscriptions/${id(1)}/addresses`;
@@ -3027,7 +3025,22 @@ describe('the addresses of the own records for the members (ADR-1892 section 6c)
     t.client.on(PUT, () => (t.client.of(PUT).length === 1 ? first.promise : { written: 1 }));
     mount(t, ALL, '/subscriptions/all');
     await waitFor(() => expect(t.client.of(PUT)).toHaveLength(1));
-    act(() => vi.advanceTimersByTime(REFRESH_MS));
+    // a subscription starts to ask: the page reads its list again at once
+    act(() =>
+      receive(t.store, {
+        notification_id: 'n1',
+        kind: 'subscription.attention',
+        org_id: null,
+        wg_id: null,
+        task_id: null,
+        ref: `human_check:${id(1)}:token_expired`,
+        detail: { blocker: 'human_check', subscription: id(1), cause: 'token_expired' },
+        target: { kind: 'subscriptions', subscription: id(1) },
+        unread: 0,
+        created_at: iso(NOW),
+        read_at: null,
+      }),
+    );
     await waitFor(() => expect(t.client.of(PUT)).toHaveLength(2));
     await act(async () => {
       first.reject(new HubError('forbidden', 403));
