@@ -67,10 +67,12 @@ def record(connection: Connection, found: Sequence[tuple[UUID, str]], now: datet
 
 def led_by_other(task: str, user: str) -> str:
     """The SQL whether another orchestrator than the hosted one leads the task (`task`, `user`: SQL). `OFFSET 0`
-    keeps it one lookup by the primary key per task: as a join it compared each task with every lead of the user."""
+    keeps it one lookup by the primary key per task, whose row is judged after it: as a join, or with the time in the
+    lookup (the index `orchestrator_lead_live`), it compared each task with every lead of the user."""
     return (
-        f"EXISTS (SELECT 1 FROM hub.orchestrator_lead l WHERE l.user_id = {user} AND l.target = {task}::text"
-        " AND l.ended_at IS NULL AND l.until > %(now)s AND l.holder_name <> 'hosted' OFFSET 0)"
+        "EXISTS (SELECT 1 FROM (SELECT o.ended_at, o.until, o.holder_name FROM hub.orchestrator_lead o"
+        f" WHERE o.user_id = {user} AND o.target = {task}::text OFFSET 0) l"
+        " WHERE l.ended_at IS NULL AND l.until > %(now)s AND l.holder_name <> 'hosted' OFFSET 0)"
     )
 
 
