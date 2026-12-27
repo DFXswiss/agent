@@ -18,7 +18,7 @@ import type { PullRef } from '../../core/pulls/address';
 import type { DeepLinkFound } from '../../core/pulls/deeplink';
 import { formatNumber } from '../../core/i18n';
 import { HubError } from '../../core/net/signedFetch';
-import { type NotePage, readNotes } from '../../core/records/notes';
+import { type NotePage, NOTES_COUNTED, readNotes } from '../../core/records/notes';
 import { requestErrorCode } from '../../core/requests/client';
 import { CARD_SECTION, CARD_TITLE } from '../calm/Card';
 import { Info, InfoRow } from '../calm/Info';
@@ -178,7 +178,7 @@ function OrgNotes({ org, pull, several }: { readonly org: string; readonly pull:
           data-total={shown.total ?? ''}
         >
           {shown.total === null
-            ? t('records.notes.show-all.more')
+            ? t('records.notes.show-all.more', { count: formatNumber(NOTES_COUNTED, locale) })
             : t('records.notes.show-all', { count: formatNumber(shown.total, locale) })}
         </Link>
       )}

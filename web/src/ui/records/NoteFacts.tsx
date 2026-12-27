@@ -1,7 +1,7 @@
 // One note of a task about a pull request and the texts of a list of them (ADR-2925), shared by the notes card of the pull
 // request's page (`PullNotes.tsx`) and its list page (`PullNotesAll.tsx`).
 import '../../core/i18n/lazy/records';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import type { PullRef } from '../../core/pulls/address';
 import { deepLinkPath } from '../../core/pulls/deeplink';
@@ -37,20 +37,16 @@ export function useNoteTexts(
 ): ReadonlyMap<string, string | null> {
   const { app } = useAppEnv();
   const [texts, setTexts] = useState<ReadonlyMap<string, string | null>>(new Map());
+  // the notes asked for: a further page neither drops an answer still on its way nor asks for it again
+  const asked = useRef(new Set<string>());
   useEffect(() => {
-    const wanted = notes.filter((note) => !texts.has(note.id));
-    if (wanted.length === 0) return undefined;
-    let live = true;
-    void readNoteTexts(app.tasks, org, repo, wanted).then((found) => {
-      if (live)
-        setTexts(
-          (known) => new Map([...known, ...wanted.map((note) => [note.id, found.get(note.id) ?? null] as const)]),
-        );
-    });
-    return () => {
-      live = false;
-    };
-  }, [app, org, repo, notes, texts]);
+    const wanted = notes.filter((note) => !asked.current.has(note.id));
+    if (wanted.length === 0) return;
+    for (const note of wanted) asked.current.add(note.id);
+    void readNoteTexts(app.tasks, org, repo, wanted).then((found) =>
+      setTexts((known) => new Map([...known, ...wanted.map((note) => [note.id, found.get(note.id) ?? null] as const)])),
+    );
+  }, [app, org, repo, notes]);
   return texts;
 }
 

@@ -47,6 +47,7 @@ from agent_runner.crypto.ids import uuid7
 from agent_runner.operations import pull_note
 from agent_runner.operations.extensions import OperationContext, OperationFailed
 from agent_runner.operations.register import CAPTURE_ANSWER, MILESTONE_ANSWER, TODO_ANSWER
+from agent_runner.profiles import check as profile_check
 from agent_runner.queries import notes
 from agent_runner.queries.rights import ReadRefused
 from agent_runner.sync.outbox import event_draft
@@ -126,10 +127,14 @@ async def note_answer(ctx: OperationContext) -> dict[str, Any]:
 
 async def notes_answer(ctx: OperationContext) -> dict[str, Any]:
     """`pull.note_list` (ADR-2925): the notes the hub answered, each with the text this device fetches and opens
-    (`agent_runner.queries.notes`); a hub that does not answer fails the operation, never a note without its text."""
-    found, op = _note_answer(ctx), ctx.operation
+    (`agent_runner.queries.notes`); a hub that does not answer fails the operation, never a note without its text. A
+    session whose profile reads only its own task gets the texts of that task's notes alone, as in
+    `github.merge.list_reviews`."""
+    found, op, session = _note_answer(ctx), ctx.operation, ctx.session
+    reach = await profile_check.reach(ctx.context.pool, session.id, session.parent_id)
+    own = session.task_id if reach == "task" else None
     try:
-        opened = await notes.texts(ctx.context, wg_id=op.wg_id, org_id=op.org_id, notes=found["notes"])
+        opened = await notes.texts(ctx.context, wg_id=op.wg_id, org_id=op.org_id, notes=found["notes"], task_id=own)
     except ReadRefused as refused:
         raise OperationFailed("hub_unreachable", message=refused.message, retryable=True) from None
     return {**found, "notes": opened}

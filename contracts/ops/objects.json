@@ -4330,7 +4330,7 @@
     },
     "result_pull_note": {
       "type": "object",
-      "description": "the stored note; told is true when another task is responsible for the pull request and gets a notice, false when it is the author's own or has none",
+      "description": "the stored note; told is true when another task that is not closed is responsible for the pull request and gets a notice, false when it is the author's own, has none or its task is closed",
       "properties": {
         "id": {
           "$ref": "../common.json#/$defs/uuid"
@@ -4446,7 +4446,7 @@
                 "$ref": "../common.json#/$defs/time"
               },
               "text": {
-                "description": "the note's text as the device opened it; null for a note of another workgroup, which the session does not read, or one that does not verify",
+                "description": "the note's text as the device opened it; null for a note the session does not read (of another workgroup, or of another task when its profile reads only its own task), or one that does not verify",
                 "anyOf": [
                   {
                     "type": "string",

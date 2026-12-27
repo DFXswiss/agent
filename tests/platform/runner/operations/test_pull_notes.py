@@ -8,10 +8,12 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
+from psycopg.types.json import Jsonb
 
 from agent_runner.ci import github as ci_github
 from agent_runner.operations import pull_note
 from agent_runner.operations.executors import EXECUTORS
+from agent_runner.orgs.db import session as store_session
 
 from ..reconcile.rig import DEVICE, Rig, seal
 from ..sessions.kit import session_id
@@ -26,6 +28,7 @@ NOTE = PULL | {"class": "merge_blocker", "text": TEXT, "head_sha": HEAD}
 FIRST = "01930000-0000-7000-8000-0000000000c1"
 SECOND = "01930000-0000-7000-8000-0000000000c2"
 FOREIGN_WG = "01930000-0000-7000-8000-0000000000c9"
+OTHER_TASK = "01930000-0000-7000-8000-0000000000c8"
 
 
 def _row(note: str, **changed: Any) -> dict[str, Any]:
@@ -90,6 +93,32 @@ def test_a_list_carries_the_texts_the_device_opens(rig: Rig) -> None:
             "notes": [rows[0] | {"text": None}, rows[1] | {"text": TEXT}, rows[2] | {"text": None}],
             "next": FIRST,
         }
+
+    run(rig, body)
+
+
+def test_a_session_that_reads_only_its_task_gets_no_text_of_another_one(rig: Rig) -> None:
+    """A profile with `reads` `task`: the note of the session's own task has its text, the one of another task of the
+    same workgroup keeps its facts alone."""
+
+    async def body(env: Any) -> None:
+        kit_ = await setup(env, executors=EXECUTORS)
+        sid = await kit_.session()
+        profile = {"name": "own", "operations": [pull_note.LIST], "reads": "task"}
+        async with store_session(env.pool) as conn:
+            await conn.execute(
+                "INSERT INTO runner.profile_state (id, section, received_at) VALUES (1, %s, now())"
+                " ON CONFLICT (id) DO UPDATE SET section = EXCLUDED.section",
+                (Jsonb({"api": 1, "sessions": {sid: profile}, "workgroups": {WG: {}}}),),
+            )
+        _sealed(env, 101, FIRST)
+        _sealed(env, 102, SECOND)
+        rows = [_row(SECOND, task_id=OTHER_TASK), _row(FIRST)]
+        kit_.hub.decisions.append({"state": "accepted", "note": {"head_sha": HEAD, "notes": rows, "next": None}})
+        op = await kit_.run(sid, pull_note.LIST, PULL)
+        assert op.state == "succeeded", op
+        assert [note["text"] for note in op.result["notes"]] == [None, TEXT]
+        assert [note["id"] for note in op.result["notes"]] == [SECOND, FIRST]
 
     run(rig, body)
 
@@ -181,6 +210,8 @@ def test_no_other_comment_is_named(rig: Rig, api: int, text: str) -> None:
         ({"body": "One defect.\n<!-- A38-REVIEW:v1 -->"}, False),
         ({"body": "Passed.\n<!-- DFX-LOCAL-CI:v1 -->"}, False),
         ({"body": TEXT, "release_record": {}}, False),
+        ({"body": "<!-- A38-RELEASE-RECORD:v1 {} -->"}, False),
+        ({"body": "Summary.\n<!--a38-release-record:v1 {} -->"}, False),
         ({"body": f"Please.\n/agent-ci run {HEAD}"}, False),
         ({}, False),
     ],

@@ -17,8 +17,8 @@ Both types name `pull_note` (`PullNote`) in their registration. `refusal` decide
 The number of notes has no limit (KONZEPT A5): every read is a page of an index.
 
 `write` stores the note and names the task it is told to: the one responsible for the pull request at that moment
-(`core_pull.responsible_task`, or the task of the row of `hub.pull_record_pull`), none when there is none or when it is
-the author's own task. That task gets the note as a notice of the platform (`agent_hub.notices.note`); the device of its
+(`core_pull.responsible_task`, or the task of the row of `hub.pull_record_pull`), none when there is none, when it is
+the author's own task or when it is closed, since a closed task gets no notice. That task gets the note as a notice of the platform (`agent_hub.notices.note`); the device of its
 newest main session gets the hint to fetch it after the commit. A note of the class `merge_blocker` informs: it holds no
 merge, which only a review record does.
 
@@ -93,10 +93,11 @@ TOTALS: dict[bool, LiteralString] = {
     True: "SELECT count(*) FROM (SELECT 1 FROM hub.pull_note WHERE pull_id = %(place)s LIMIT %(size)s) kept",
 }
 """The number of notes by outside the core repositories: at most `TOTAL_MAX` + 1 entries of the same range."""
-TOLD_DEVICE: LiteralString = (
-    "SELECT device_id FROM hub.session WHERE task_id = %s AND depth = 0 ORDER BY created_at DESC, id DESC LIMIT 1"
+TOLD: LiteralString = (
+    "SELECT (SELECT s.device_id FROM hub.session s WHERE s.task_id = t.id AND s.depth = 0"
+    " ORDER BY s.created_at DESC, s.id DESC LIMIT 1) FROM hub.task t WHERE t.id = %s AND t.state <> 'closed'"
 )
-"""The device of the told task's newest main session."""
+"""The device of the newest main session of the task to tell; no row for a closed one."""
 
 
 class PullNote(Strict):
@@ -213,7 +214,10 @@ def write(
 ) -> dict[str, Any]:
     """Store the note of an accepted `pull.note` (module docstring; `refusal` passed before) and answer it."""
     place = _required(connection, task, request, switches)
-    told = None if place.responsible == task.id else place.responsible
+    serving = None
+    if place.responsible not in {None, task.id}:
+        serving = connection.execute(TOLD, (place.responsible,)).fetchone()
+    told = None if serving is None else place.responsible
     head = request.head_sha or place.head
     note = Note(operation, task.wg_id, place.number, str(request.cls), head, session, task.id, now, told)
     core, beyond = (None, place.id) if place.outside else (place.id, None)
@@ -221,10 +225,8 @@ def write(
         INSERT,
         (note.id, task.org_id, note.wg, core, beyond, note.number, note.cls, head, session, task.id, now, told),
     )
-    if told is not None:
-        serving = connection.execute(TOLD_DEVICE, (told,)).fetchone()
-        if serving is not None and serving[0] is not None:
-            effects.hint(serving[0], NOTICE_HINT, {})
+    if serving is not None and serving[0] is not None:
+        effects.hint(serving[0], NOTICE_HINT, {})
     return _written(note)
 
 

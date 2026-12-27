@@ -65,7 +65,7 @@
   "notes.sealed": "The text of this note cannot be opened here: it belongs to a workgroup you do not read, or its key is not in this browser yet.",
   "notes.whole": "The whole note",
   "notes.show-all": "Show all {count} notes",
-  "notes.show-all.more": "Show all notes",
+  "notes.show-all.more": "Show all, more than {count} notes",
   "notes.all.title": "Notes of tasks about {name}",
   "notes.all.back": "Back to {name}",
   "notes.all.search": "Search notes",

@@ -16,7 +16,8 @@ reads the notes of one with `pull.note_list`. This device decides nothing (rule 
   the hub does not coordinate, is posted as before.
 
 A comment another part of the platform or a check reads is not `plain`: an A38 review comment, a local CI report, a
-visual review comment, a comment with the parameter `release_record` and a command of the CI controller (`/agent-ci`).
+visual review comment, a release record (the parameter `release_record` or the token the release gate reads, `RELEASE`)
+and a command of the CI controller (`/agent-ci`).
 """
 
 from __future__ import annotations
@@ -42,6 +43,8 @@ HUB_API = 15
 """`limits.api` of a hub that takes `plain_comment`."""
 COMMAND = re.compile(r"^/agent-ci run [0-9a-f]{40}\b", re.MULTILINE)
 """The start of a command of the CI controller (`agent_runner.ci.github.COMMAND`, a test holds both together)."""
+RELEASE = "a38-release-record"
+"""The token of a release record in any case, as `.github/workflows/platform-release-gate.yml` finds it."""
 CLEAR = {
     WRITE: ("repo", "number", "class", "head_sha"),
     LIST: ("repo", "number", "before"),
@@ -68,7 +71,8 @@ def plain(params: Mapping[str, Any]) -> bool:
     body = params.get("body")
     if not isinstance(body, str) or params.get("a38_review") is True or release_record.DATA in params:
         return False
-    if review_once.MARKER.casefold() in body.casefold() or local_ci_record.MARKER in body:
+    folded = body.casefold()
+    if review_once.MARKER.casefold() in folded or RELEASE in folded or local_ci_record.MARKER in body:
         return False
     return a38_visual.parse_record(body) is None and COMMAND.search(body) is None
 

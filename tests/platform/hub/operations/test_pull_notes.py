@@ -148,6 +148,16 @@ def test_the_authors_own_pull_request_and_one_without_a_task_tell_nobody(ops: Op
     assert _notices(ops) == []
 
 
+def test_a_closed_responsible_task_is_told_nothing(ops: Ops, repo: str) -> None:
+    owner_task, _owner = ops.session()
+    _ours(ops, repo, owner_task)
+    ops.desk.execute("UPDATE hub.task SET state = 'closed', closed_at = now() WHERE id = %s", owner_task)
+    task, session = ops.session()
+    _body, answer = _note(ops, session)
+    assert answer["note"]["told"] is False
+    assert [(row[3], row[4]) for row in _rows(ops)] == [(task, None)]
+
+
 def test_a_repetition_answers_the_note_and_writes_nothing(ops: Ops, repo: str) -> None:
     task, _owner = ops.session()
     _ours(ops, repo, task)
@@ -298,6 +308,8 @@ def test_one_notice_carries_a_bounded_number_of_notes(ops: Ops, repo: str, monke
     _state(ops, owner, "idle")
     [first] = _notices(ops)
     assert first["covers"] == keys[:2]
+    assert _post(ops, first["id"], owner, keys).status_code == 400  # no notice carries that many
+    assert [row[-1] for row in _rows(ops)] == [False, False, False]
     assert _post(ops, first["id"], owner, first["covers"]).json() == {"state": "delivered"}
     assert [item["covers"] for item in _notices(ops)] == [keys[2:]]
 

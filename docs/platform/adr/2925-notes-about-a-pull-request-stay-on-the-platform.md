@@ -28,7 +28,7 @@ Status: Accepted (2026-12-26), on the owner's order of 2026-12-26.
 4. Notes have a table of their own, `hub.pull_note`, and are no kind of `hub.pull_record`.
    A record never changes, while a note carries its delivery, and a loaded web client refuses an answer with a kind it does not know.
 5. The task responsible for the pull request when the note is written gets it as a notice of the kind `note`, once its main session has ended its turn.
-   The author's own task is told nothing, and a pull request without a responsible task keeps the note on its page alone.
+   The author's own task is told nothing, and a pull request without a responsible task, or with a closed one, keeps the note on its page alone.
    The notice names pull request, head and class; the session reads the texts itself, because the hub cannot open them.
 6. The number of notes has no limit; every read is one page of one index range, and their number is counted up to 1000 only.
 7. The page of the pull request shows the newest five and links to a list page of all, both read from one endpoint with the right `org:member`; a member opens the texts of the workgroups they read.
@@ -43,6 +43,7 @@ Status: Accepted (2026-12-26), on the owner's order of 2026-12-26.
 
 - A comment about a coordinated pull request is posted by people only, apart from the comments with rules of their own.
 - A session of another workgroup sees that a note exists and its class, not its text.
+  The same holds for a session whose rights profile reads only its own task and a note of another task.
 - A device before this change posts its comments as before until it is updated.
 - A person's own agent outside a task reads the notes through the Agent API and reaches the responsible task with `agent-platform task prompt`; it writes no note, because a note belongs to a session (E-91).
 

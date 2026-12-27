@@ -10,11 +10,14 @@ import { pullPath } from './api';
 import { isPullNote, isUuid, type PullNote } from './model';
 import type { TextContext } from './sealed';
 
+/** The most notes the hub counts (`agent_hub.records.notes`); with more, `total` is null. */
+export const NOTES_COUNTED = 1000;
+
 export interface NotePage {
   readonly notes: readonly PullNote[];
   /** The `before` of the older page, null at the end. */
   readonly next: string | null;
-  /** The number of notes of the pull request, null when there are more than the hub counts. */
+  /** The number of notes of the pull request, null when there are more than `NOTES_COUNTED`. */
   readonly total: number | null;
 }
 

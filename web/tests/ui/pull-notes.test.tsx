@@ -116,7 +116,7 @@ describe('the card', () => {
     cleanup();
     total = null; // more than the hub counts
     show(t);
-    expect(await screen.findByTestId('notes.show-all')).toHaveTextContent('Show all notes');
+    expect(await screen.findByTestId('notes.show-all')).toHaveTextContent(/^Show all, more than 1,000 notes$/);
   });
 
   it('is absent without a note and for a pull request the hub does not keep', async () => {
@@ -250,6 +250,23 @@ describe('the list page', () => {
     await waitFor(() => expect(shown()).toEqual([id(1), id(2), id(3), id(4)]));
     expect(t.client.of(ROUTE(t))).toHaveLength(4);
     expect(screen.queryByTestId('notes.all.read')).toBeNull();
+  });
+
+  it('asks for each text once while further pages arrive', async () => {
+    const t = await taskWorld();
+    single(t);
+    open(t, `${PAGE}/notes/${t.org}?sort=oldest`);
+    let answer = (_events: typeof NO_EVENTS) => {};
+    const slow = new Promise<typeof NO_EVENTS>((resolve) => (answer = resolve));
+    t.client.on(eventsRoute(t.wg), () => slow);
+    await waitFor(() => expect(shown()).toHaveLength(4));
+    const asked = () =>
+      t.client.of(eventsRoute(t.wg)).flatMap((call) => new URLSearchParams(call.target.split('?')[1]).getAll('ref'));
+    await waitFor(() => expect(asked().sort()).toEqual([id(1), id(2), id(3), id(4)]));
+    expect(screen.getAllByTestId('notes.loading')).toHaveLength(4);
+    await act(async () => answer(NO_EVENTS));
+    await waitFor(() => expect(screen.getAllByTestId('notes.sealed')).toHaveLength(4));
+    expect(asked()).toHaveLength(4);
   });
 
   it('goes on below a filter without a match and says how many notes are read', async () => {

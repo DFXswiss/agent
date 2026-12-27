@@ -483,7 +483,7 @@ POST /v1/device/mailboxes/{id}/use,3.3,2026-12-26T11:10:29.597Z,
 
 POST /v1/device/mailboxes/{id}/write-use,4.1,2026-12-26T11:00:33.610Z,
 
-POST /v1/device/measuring-jobs/{id}/end,11.4,2026-12-26T19:19:52.064Z,
+POST /v1/device/measuring-jobs/{id}/end,10.2,2026-12-27T00:29:07.496Z,
 
 POST /v1/device/measuring-jobs/{id}/start,10.3,2026-12-26T19:20:13.157Z,
 
@@ -907,7 +907,7 @@ GET /v1/orgs/{org}/market-prices,3.0,2026-12-26T10:17:41.700Z,
 
 GET /v1/orgs/{org}/measuring-runs,5.9,2026-12-26T19:20:22.316Z,
 
-POST /v1/orgs/{org}/measuring-runs,7.3,2026-12-26T19:20:30.717Z,
+POST /v1/orgs/{org}/measuring-runs,9.9,2026-12-27T00:29:18.507Z,
 
 POST /v1/orgs/{org}/measuring-runs/{id}/stop,9.7,2026-12-26T19:20:40.799Z,
 

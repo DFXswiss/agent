@@ -5,7 +5,7 @@
   characters and never file contents, a patch or a diff.
   `head_sha` names the commit you checked (without it: the head the platform keeps).
   The task responsible for the pull request gets the note as a message of the platform, and the result's `told` says
-  whether there is such another task; members of the organization read it on the pull request's page.
+  whether there is such another task that is not closed; members of the organization read it on the pull request's page.
   A task and a member of another workgroup see its class, head and author task, but not its text.
   A note informs and holds no merge: only a merge blocker of a review record does.
   Write one note per finding, and read `pull.note_list` first so you do not repeat one.

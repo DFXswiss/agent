@@ -9,7 +9,8 @@
 - `outcome`: `delivered` marks the covered notes once (`delivered_at`, `delivered_by`, `delivered_session`), audited
   `pr.note` by the device; `held` and `refused` change nothing, the notes stay listed. A notice whose notes were not
   told to the session's task, or whose session does not run on the device or is no longer its open task's newest main
-  session, is `404 not_found`; a repeated `delivered` changes nothing.
+  session, is `404 not_found`; one that covers more notes than a notice carries (`BATCH`) is `400 request_invalid`; a
+  repeated `delivered` changes nothing.
 """
 
 from __future__ import annotations
@@ -107,7 +108,7 @@ def outcome(
     connection: Any, device: UUID, key: UUID, outcome: str, *, session: UUID, covers: list[UUID], now: datetime
 ) -> dict[str, Any]:
     """The device's outcome of the notice `key` handed to `session` (module docstring)."""
-    if key not in covers or len(set(covers)) != len(covers):
+    if key not in covers or len(set(covers)) != len(covers) or len(covers) > BATCH:
         raise HubError("request_invalid", detail={"pointers": ["/covers"]})
     place = connection.execute(_TOLD, (session, device)).fetchone()
     if place is None:

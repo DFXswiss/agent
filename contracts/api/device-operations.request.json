@@ -774,7 +774,7 @@
         },
         "plain_comment": {
           "type": "object",
-          "description": "for a github.comment that passed the local checks and whose text is a note of the session and nothing the platform or a check reads (no A38 review comment, no local CI report, no visual review comment, no release_record, no command of the CI controller), only to a hub with limits.api >= 15 (ADR-2925): the issue or pull request it is posted on. For a pull request of a listed and coordinated core repository of the organization the registration is rejected with params_invalid and review_record {refused: note_instead}: the note goes to pull.note and no comment is posted; otherwise the hub ignores the field",
+          "description": "for a github.comment that passed the local checks and whose text is a note of the session and nothing the platform or a check reads (no A38 review comment, no local CI report, no visual review comment, no release_record and no release record's marker, no command of the CI controller), only to a hub with limits.api >= 15 (ADR-2925): the issue or pull request it is posted on. For a pull request of a listed and coordinated core repository of the organization the registration is rejected with params_invalid and review_record {refused: note_instead}: the note goes to pull.note and no comment is posted; otherwise the hub ignores the field",
           "properties": {
             "repo": {
               "type": "string",

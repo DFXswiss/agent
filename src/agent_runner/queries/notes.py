@@ -6,10 +6,12 @@ device fetches that one event (`GET /v1/device/pull?cursor=<workgroup>:0&kinds=o
 key probe at the hub), verifies it like a pulled one (`refetch.verified`: scope, header, log, the author's right) and
 opens it with the workgroup key.
 
-`texts(context, wg_id, org_id, notes)`: every note of the hub's answer with its `text`. A session reads its own
-workgroup only, so a note of another workgroup keeps its clear facts and has `text` null; so has one whose event does
-not verify, does not open or names another operation. A hub that cannot be reached, or answers out of contract, refuses
-the read `unavailable`: a missing text never stands for a failed request.
+`texts(context, wg_id, org_id, notes, task_id)`: every note of the hub's answer with its `text`. A session reads its own
+workgroup only, so a note of another workgroup keeps its clear facts and has `text` null, and its event is not fetched.
+The same holds for a note of another task when `task_id` names the session's task: its rights profile reads only its own
+task (`profiles.check.reach`). A note whose event does not verify, does not open or names another operation has `text`
+null as well. A hub that cannot be reached, or answers out of contract, refuses the read `unavailable`: a missing text
+never stands for a failed request.
 """
 
 from __future__ import annotations
@@ -59,9 +61,16 @@ async def _event(context: Any, wg_id: str, org_id: str, note: Mapping[str, Any])
     return None
 
 
-async def texts(context: Any, *, wg_id: str, org_id: str, notes: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
-    """The notes in the hub's order, each with its `text` (module docstring)."""
-    events = [await _event(context, wg_id, org_id, note) if note["wg_id"] == wg_id else None for note in notes]
+async def texts(
+    context: Any, *, wg_id: str, org_id: str, notes: Sequence[Mapping[str, Any]], task_id: str | None = None
+) -> list[dict[str, Any]]:
+    """The notes in the hub's order, each with its `text`; with `task_id` only those of that task (module docstring)."""
+    events = [
+        await _event(context, wg_id, org_id, note)
+        if note["wg_id"] == wg_id and task_id in (None, note["task_id"])
+        else None
+        for note in notes
+    ]
     found: list[dict[str, Any]] = []
     async with common.store(context) as (conn, key):
         for note, event in zip(notes, events, strict=True):

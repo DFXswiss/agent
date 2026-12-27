@@ -65,7 +65,7 @@
   "notes.sealed": "Der Text dieser Notiz lässt sich hier nicht öffnen: Sie gehört zu einer Workgroup, die du nicht liest, oder ihr Schlüssel ist noch nicht in diesem Browser.",
   "notes.whole": "Die ganze Notiz",
   "notes.show-all": "Alle {count} Notizen anzeigen",
-  "notes.show-all.more": "Alle Notizen anzeigen",
+  "notes.show-all.more": "Alle anzeigen, mehr als {count} Notizen",
   "notes.all.title": "Notizen von Tasks zu {name}",
   "notes.all.back": "Zurück zu {name}",
   "notes.all.search": "Notizen durchsuchen",
