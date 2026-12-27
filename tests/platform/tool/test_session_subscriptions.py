@@ -496,7 +496,9 @@ def test_usage_lists_every_session_with_its_title(tool: Tool, hub: HubFake, acco
     # a task the user reads with the link of its page (`agent_platform.weblinks`), the others without
     links = [row["url"] for row in mine["by_session"]]
     assert links == [f"{hub.origin}/o/{ORG}/t/{task}", None, None]
-    assert (mine["by_session_truncated"], theirs["by_session"]) == (True, [])
+    # a person without a list of sessions: null, and the answer says how to get it (ADR-103 section 8)
+    assert (mine["by_session_truncated"], theirs["by_session"]) == (True, None)
+    assert "--subscription" in found["by_session"]
     # narrowed to one session or one task: the hub gets the filter
     tool.run("subscriptions", "usage", "--period", "week", "--session", session)
     assert state_of(hub).usage_queries[-1] == {"period": "week", "session": session}
@@ -520,6 +522,33 @@ def test_usage_lists_every_session_with_its_title(tool: Tool, hub: HubFake, acco
         person = {**_person(account.id), "by_session": broken}
         state_of(hub).usage = {"period": "week", "subscriptions": [_entry(own, account.id, person)]}
         assert tool.run("subscriptions", "usage", "--period", "week")[1]["reason"] == "response_invalid", broken
+
+
+def test_usage_of_one_subscription_also_from_an_older_hub(tool: Tool, hub: HubFake, account: User) -> None:
+    """ADR-103 section 8: `--subscription` asks the hub for that one; a hub that does not know the parameter is asked
+    once more without it, and the entry is taken from its full answer."""
+    own = add(hub, account.id, sealed(hub, account, body(name="Team")), reading(40.0))
+    other, session = uuid7(), uuid7()
+    entries = [_entry(own, account.id, _person(account.id, _use(session, None, None)))]
+    state_of(hub).usage = {"period": "week", "subscriptions": entries, "people": [{"user_id": account.id}]}
+    argv = ("subscriptions", "usage", "--period", "week", "--subscription", own)
+    code, found = tool.run(*argv)
+    assert code == 0, found
+    assert state_of(hub).usage_queries == [{"period": "week", "subscription": own}]
+    assert [row["session_id"] for row in found["subscriptions"][0]["people"][0]["by_session"]] == [session]
+    assert ("by_session" in found, len(found["people"])) == (False, 1)
+    # an older hub: every subscription in its answer, whose people count all of them
+    every = [*entries, _entry(other, account.id, _person(account.id))]
+    state_of(hub).usage = {"period": "week", "subscriptions": every, "people": [{"user_id": account.id}]}
+    state_of(hub).usage_queries.clear()
+    state_of(hub).usage_knows_subscription = False
+    code, older = tool.run(*argv)
+    assert code == 0, older
+    assert state_of(hub).usage_queries == [{"period": "week", "subscription": own}, {"period": "week"}]
+    assert [entry["subscription_id"] for entry in older["subscriptions"]] == [own]
+    assert older["subscriptions"] == found["subscriptions"]
+    assert (older["people"], older["people_total"]) == ([], None)
+    assert tool.run("subscriptions", "usage", "--subscription", "nope")[1]["error"] == "invalid_argument"
 
 
 PROGRAM_LOGINS: dict[str, tuple[Json, str | None]] = {
