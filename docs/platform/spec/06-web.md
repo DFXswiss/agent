@@ -853,7 +853,7 @@ It shows, in this order, and nothing else:
 5. the cards "Waiting for you" (`home.card.waiting`) and "My tasks" (`home.card.mine`, `HomeCards.tsx`), each a table of the first tasks with "Show all";
 6. one quiet line (`home.links`): the link "Situations" (`home.situations`) to the sub-page `/o/:org/situation`, and the line of the milestones (`home.milestones`) while one is open.
 
-Between 3 and 4 stand the reader's open steps (`home.steps.card`, `OpenSteps.tsx`, [ADR-2911](../adr/2911-sessions-ask-nothing-open-steps-for-a-person.md)) while there is one: what only they can do, across every organization, in the hub's order of `GET /v1/me/open-steps` (the most urgent and within it the longest waiting first).
+Between 3 and 4 stand the tasks assigned to the reader (`home.steps.card`, `OpenSteps.tsx`, [ADR-2911](../adr/2911-sessions-ask-nothing-open-steps-for-a-person.md)) while there is one: what people assigned to them and older steps of sessions, across every organization, in the hub's order of `GET /v1/me/open-steps` (the most urgent and within it the longest waiting first).
 At most eight rows are shown, each with the title as the link to its task, the urgency, the organization and since when it waits, and only these eight are read.
 Measured on 2026-12-27: with ten rows the page without its charts is 1460 px high on the desktop size, with `start_net_free` on 1484 px, above the 1385 px of C2; eight rows take 117 px less.
 With more, "Show all {n}" names the hub's `total` and leads to `/o/:org/situation?show=steps` (`home.steps.page`), which brings the hub's next page while scrolling (section 12.4).
@@ -1544,7 +1544,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   While the feature `start_net_free` is on, `/o/:org` shows the page `home.netfree` (`NetFreeScreen.tsx`) instead of Home above: the same Home in the form of the DFX Work prototype, without the composer.
   The page shows, in this order, and nothing else:
   1. the head `home.head`: the heading "Home", "Capture task" (`home.capture`) and "New task with agent" (`home.new.toggle`), a link to `/o/:org?new=1`, both while the user may write a workgroup;
-  2. the organization card (`home.org-card`) with the five task states as tiles, and below it the reader's open steps (`home.steps.card`) while there is one, as on Home;
+  2. the organization card (`home.org-card`) with the five task states as tiles, and below it the tasks assigned to the reader (`home.steps.card`) while there is one, as on Home;
   3. the card "Model availability" (`home.availability`), as on Home:
      - the figure of net free of "DFX Workspace" in the percentage of the locale, the usable subscriptions and the next release;
      - the two charts of "My subscriptions" one below the other in the full width (`home.availability.charts`, ADR-1189 §11): "Net free over time" and "Token use per hour";

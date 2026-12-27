@@ -109,22 +109,24 @@ FEATURE_TYPES: Mapping[str, str] = MappingProxyType(
 """The types of a feature (`agent_hub.features`): unknown while the feature is off (ADR-1049 section 10)."""
 SUBAGENT_REQUEST = "subagent.request"
 PERSON_REQUEST = "person.request"
-"""A session records an open step of a person, the task owner included: the hub captures a task for that person
-(ADR-351, ADR-2911)."""
+"""The retired open step of a person (ADR-351, ADR-2911): the hub refuses it like a question; the tasks captured before
+stay (`agent_hub.attention.steps`)."""
 QUESTIONS = frozenset({"human.question", "human.approval"})
-"""The retired questions (ADR-2911): the hub knows the types, so an older runner gets an answer it understands, and
-refuses each of them (check H4a, `QUESTION_REFUSED`)."""
+"""The retired questions (ADR-2911)."""
 QUESTION_REFUSED = "question_needs_reason"
-"""The code of a refused question, one every published runner and client knows (ADR-2194)."""
+"""The code of a refused request to a person, one every published runner and client knows (ADR-2194)."""
 TASK_CAPTURE = "task.capture"
 """A session captures the task that repairs an ignored entry of a repository's lists (ADR-2778)."""
 PULL_NOTE, PULL_NOTE_LIST = "pull.note", "pull.note_list"
 """A session writes a note about a pull request, or reads the notes of one (ADR-2925, `agent_hub.records.notes`)."""
 HUMAN_TYPES = QUESTIONS | {PERSON_REQUEST}
-"""Operations that turn to a person (KOR-39, ADR-351): a subagent's are denied (check H4)."""
+"""Operations that turn to a person (KOR-39, ADR-351), all retired (ADR-2911 as amended by #3282): the hub knows the
+types, so an older runner gets an answer it understands. A subagent's are denied (check H4), a main session's rejected
+(check H4a, `QUESTION_REFUSED`): a session does the work."""
 TASK_COMPLETE = "task.complete"
 MAIN_ONLY = HUMAN_TYPES | {TASK_COMPLETE}
-"""Operations only a main session may request (check H4): asking a person, and booking its task as done (HOT-53)."""
+"""Operations denied to a subagent (check H4): the retired requests to a person, and booking the task as done
+(HOT-53)."""
 WINDOWS: Mapping[str, int] = MappingProxyType(
     {
         "github.checkout": 600,
