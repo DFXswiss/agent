@@ -143,14 +143,14 @@ _DE_WORDS = r"(?:(?!nicht\b|nie\b|kein)\w+\s+){1,4}?"
 """Between a German verb of waiting or needing and what it waits for: one to four words, none of them a negation ("jetzt
 warte ich auf deine Freigabe", "damit wartet der Pull Request auf dich")."""
 _OWN_WORK = (
-    r"(?:^|(?<=[,;:]\s)|(?<=,\sand\s)|(?<=,\sbut\s)|(?<=\bbecause\s))(?:the|this|my)\s+"
-    r"(?:change|pull\s+request|pr|branch|commit|fix|patch|work)(?:\s+#?\d+)?"
+    r"^(?:[-*+>]\s+)*"
+    r"(?:i\s+(?:did\s+not|didn['\u2019]t|could\s+not|couldn['\u2019]t)\b(?:(?!\bbecause\b).)*\bbecause\s+)?"
+    r"(?:the|this|my)\s+(?:change|pull\s+request|pr|branch|commit|fix|patch|work)(?:\s+#?\d+)?"
 )
-"""The session's own work as the subject of a sentence: that it "now needs a person's approval" parks it. One that goes
-on with what the approval is for says what the change does ("this change now requires a person's confirmation before it
-deletes anything"), as does one about a product, so only the bare subject at the start of a clause
-counts ("the change to the gate means payouts now need a person's approval" and "merging the branch now requires a
-person's approval" are finished work)."""
+"""The session's own work as the subject of a whole sentence or of the reason why it did not do something: that it "now
+needs a person's approval" parks it. Anywhere else the words say what a product does ("without a Review 2, the pull
+request now needs a person's approval"), as they do when they go on with what the approval is for ("this change now
+requires a person's confirmation before it deletes anything")."""
 _PARKED = (
     r"\bopen\s+for\s+(?:a\s+person|you|the\s+(?:owner|person))\b|\boffen\s+für\s+(?:eine\s+person|dich|den\s+owner)\b"
     rf"|{_ADDRESSED}(?:choose|pick|select|decide|wähle?|entscheide?)"
@@ -260,7 +260,7 @@ _QUOTED = r"[\"\u201c\u201e\u00ab][^\"\u201c\u201d\u201e\u00ab\u00bb]{1,80}[\"\u
 nothing, since it says nothing about the task."""
 _WORK_OBJECT = (
     r"(?:the|an?|this|these|those|its|my|our|all)\s+(?:[\w-]+\s+){0,2}?"
-    r"(?:tests?|docs?|documentation|designs?|exports?|features?|wording|texts?|translations?|layout|pages?|forms?"
+    r"(?:tests?|docs?|documentation|designs?|exports?|features?|wording|translations?|layout|pages?|forms?"
     r"|screens?|views?|plan|concept|draft)\b"
 )
 _PERSON_REVIEWS = (
