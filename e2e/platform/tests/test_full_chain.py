@@ -101,7 +101,7 @@ def test_pool_status(ctx: Context) -> None:  # noqa: F811
     status, answer = call(ctx, "GET", "/pool")
     assert (status, answer["error"]) == (500, "failed")
     assert "runner-1: pool status exited with 1" in answer["detail"]
-    node.runs["pool status"] = {"rc": 0, "stdout": "runner.capacity slots_free=1\n", "stderr": ""}
+    node.runs["pool status"] = {"rc": 0, "stdout": "runner.capacity pool_ready=1\n", "stderr": ""}
     assert call(ctx, "GET", "/pool")[1] == {"error": "failed", "detail": "ValueError: no runner.pool line"}
 
 

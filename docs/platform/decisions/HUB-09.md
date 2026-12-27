@@ -5,6 +5,9 @@ and 2.4.1, `06-web.md` section 4.4, ADR-002, ADR-009, ADR-013, ADR-021 and ADR-0
 
 ## Scheduler (`scheduler/`)
 
+The counters `vm_slots_free` and `vm_slots_total` of points 1, 2 and 5 are the first rule and no longer hold.
+No decision reads a number of VM places: RAM, CPU and disk decide (ADR-2928, `contracts/changes/VM-SLOTS.md`).
+
 1. **One lexicographic key.**
    The levels of §4.6.2 form one key `(level, −vm_slots_free, −free memory, device_id)`:
    level 1 = running VM of the workgroup, 2 = stopped VM, 3 = otherwise.
