@@ -161,6 +161,19 @@ def start(
     return Outcome(repo, started)
 
 
+def unread(connection: store.Connection, org_id: UUID, repo_id: UUID, night: date, now: datetime) -> bool:
+    """Keep a night whose run could not start (`NOT_READ`) as a failed run at the last head of develop the hub knows, so
+    that it is seen; False when the hub knows none or the night has its run."""
+    head = connection.execute(
+        "SELECT head_sha FROM hub.core_branch WHERE repo_id = %s AND name = %s AND unlisted_at IS NULL",
+        (repo_id, BRANCH),
+    ).fetchone()
+    if head is None or head[0] is None:
+        return False
+    run = store.start(connection, org_id=org_id, repo_id=repo_id, head=head[0], lists=[], now=now, night=night)
+    return not run.joined and store.unplanned(connection, run.run_id, LISTS_NOT_READ, now)
+
+
 def begin(connection: store.Connection, org_id: UUID, name: str | None, person: UUID, now: datetime) -> list[Outcome]:
     """Start a run of every measured repository of the organization by hand, or of the one named."""
     return [start(connection, org_id, repo, now, person=person) for repo in repositories(connection, org_id, name)]

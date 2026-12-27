@@ -249,7 +249,7 @@ class Calls:
             with contextlib.suppress(BaseException):
                 await found.task
         if found.server is not None:
-            found.server.forget()
+            await found.server.forget()
 
     def join(self, placement: str) -> asyncio.Task[None] | None:
         """The hint `work.call`: join the placement's stream as its target, unless the target holds no such VM. While

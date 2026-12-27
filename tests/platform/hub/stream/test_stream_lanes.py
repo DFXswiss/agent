@@ -371,6 +371,8 @@ def test_a_stalled_socket_gathers_no_emptied_lanes() -> None:
         source, fast = net.device(1)
         target, slow = net.device(2)
         await fast.read()
+        await net.pair(source, target, 9)
+        await settle(5)  # the socket is blocked sending this end's `run.paired`, so it takes no lane off any more
         most = 0
         for _ in range(100):
             await net.pair(source, target, 1)
@@ -475,6 +477,31 @@ def test_a_lost_socket_ends_its_transfers_at_once_and_no_other() -> None:
         assert [end.sink for end in net.channels.ends if end.joined] == [source, other]
         assert all(end.sink is not lost for end in net.channels.ends)
         assert sum(len(lane) for lane in lost._lanes) == 0
+
+    run(body)
+
+
+def test_a_slow_audit_row_adds_nothing_to_the_duration_of_the_next_transfer() -> None:
+    """Two transfers end with one lost socket, and the audit row of the first takes 40 seconds to write: each row names
+    how long its transfer lasted, not how long it waited for the row before."""
+
+    async def body(net: Net) -> None:
+        now = [1000.0]
+        net.channels.clock = lambda: now[0]
+        rows: list[tuple[UUID, int]] = []
+
+        async def slow(_action: str, _device: UUID, number: UUID, detail: Mapping[str, Any]) -> None:
+            rows.append((number, detail["seconds"]))
+            now[0] += 40
+
+        source, _at_source = net.device(1)
+        lost, _silent = net.device(2)
+        await net.pair(source, lost, 1)
+        now[0] += 5
+        await net.pair(source, lost, 2)
+        now[0] += 7
+        await net.channels.left(lost, audit=slow)
+        assert rows == [(placement(1), 12), (placement(2), 7)]
 
     run(body)
 

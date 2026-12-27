@@ -217,6 +217,8 @@ class Transfer:
     placement: UUID
     phase: str
     started: float
+    ended: float = 0.0
+    """When it ended (`Channels._end`), taken before any audit row is written."""
     ends: dict[str, End] = field(default_factory=dict)
     paired: bool = False
     bytes: int = 0
@@ -400,6 +402,7 @@ class Channels:
         if self.transfers.get(key) is not found:
             return False
         del self.transfers[key]
+        found.ended = self.clock()
         if found.timer is not None:
             found.timer.cancel()
         for item in found.ends.values():
@@ -421,7 +424,7 @@ class Channels:
                 {
                     "phase": found.phase,
                     "reason": reason,
-                    "seconds": int(self.clock() - found.started),
+                    "seconds": int(found.ended - found.started),
                     "bytes": found.bytes,
                 },
             )
