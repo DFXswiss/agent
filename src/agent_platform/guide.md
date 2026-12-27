@@ -1521,7 +1521,9 @@ of it.
 Nothing merges while the
 workgroup's switch is off or names no merge account (`wg auto-merge`, a company account of the organization, set by
 its admins).
-It never merges into `staging` or `main` - people merge the releases - and never a pull request that
+It never merges into `staging` or `main` by itself: an agent merges a release into `staging` with
+`merge request --release`, and only a person merges one into `main`.
+It never merges a pull request that
 changes a protected path (every file below `.github/`, the guard and its configuration, the hub's CI configuration
 `.agent/ci.json`, and the code that decides and carries out the merges with its documents and contracts): those stay
 with a person.
@@ -2573,8 +2575,9 @@ agent-platform quotas                                            # unreadable_si
 agent-platform quotas [--org <org_id>]                           # with --org: own and the organization's subscriptions, DFX access, release
 agent-platform subscriptions summary                             # HOW MUCH IS LEFT: the figures of the page "My subscriptions"
 agent-platform subscriptions summary --fable --sort least-free   # only Fable; sorted: name (default), least-free, usable-again
-agent-platform subscriptions list                                # every Claude subscription: status, use, readings; `summary` lines
+agent-platform subscriptions list                                # HOW MANY, OF WHICH PROVIDER: every subscription with `provider`, status, use, readings; `providers` counts; `summary` lines
 agent-platform subscriptions usage --period week                # per subscription: who used how much of it in the window
+agent-platform subscriptions usage --period week --subscription <subscription_id>  # one subscription with every session of each person
 agent-platform subscriptions usage --period week --task <task_id>  # only that task's sessions (or --session <session_id>)
 agent-platform subscriptions history --range 7d [--fable] [--preview]   # "net free" per category over time, the next 7 days (per line its points, milestones, held)
 agent-platform subscriptions limits --id <subscription_id>       # every limit the hub made of a refusal or hold-back, the answer (401, 403, 429 ...), what ended it
@@ -2725,7 +2728,7 @@ platform counted before the lists are cut.
 Each device's `active` and the summary's `active_sessions` and `active_vms` count only the work its VMs carry now (a fresh sample, an agent VM with an occupying session or a running work VM); pool, stopped, set-aside and stale VMs count in `group_counts` and `vms` only, and `paused` counts the paused devices.
 It also names the hub time the answer was built for (`built_at`) and whether it is `outdated` (built more than 5 s before the read, as after a pause in reading); while it is outdated, or the hub has not stored an answer yet (`unavailable` with `retry_after`), the command reads again after a second, at most five times, and then prints the last answer with its `outdated` (or the refusal).
 
-Claude subscriptions (rule E-31): each subscription has its own login on a platform device, is measured and renewed
+Subscriptions (rule E-31): each subscription has its own login on a platform device, is measured and renewed
 there and never comes to a computer of your user.
 `subscriptions add` answers the authorization link in `next`: your
 user opens it, approves and gives you the code, which you send with `claude login --request <request_id> --code`
@@ -2738,6 +2741,10 @@ subscriptions of other owners your user's sessions may use, grouped by organizat
 operator's pool last; one another member shared with an organization names its owner (`owner_id`, `owner`: the
 member name in that organization).
 You cannot change them.
+Every entry names its `provider`: `claude` (Claude) or `openai` (ChatGPT).
+`providers` counts the entries per provider, at the top for your user's own `subscriptions` and in each group of `shared` for that organization, so "how many ChatGPT subscriptions does the organization hold" is `providers.openai` of its group.
+The counts in `summary` are per category of the page and hold more than one list of the answer; `summary_counts` says what they count.
+An admin sees the same per organization with `subscriptions org --org <org_id>`.
 The primary one (`own sessions`, written by `claude login` and `claude
 connect`) serves your user's own sessions.
 `status` per subscription: `logged_in`, `not_logged_in` (then `next` names the login command),
@@ -2940,8 +2947,10 @@ and peak cores) and `memory` (mean and peak bytes, GiB-hours), null when never m
 each with `name` where you may read it, `own`, ID, first and last use, requests, tokens and `token_share`; `now` the
 one in use or `none` beside `access`; `unattributed_tokens`), as `session show` does (ADR-103 section 5).
 `subscriptions
-usage` lists per person every session (`by_session`: session, task, `title` where you read the task, first and last
-use, requests, tokens); `--session` and `--task` keep only those.
+usage --subscription <subscription_id>` lists per person every session of that subscription (`by_session`: session, task,
+`title` where you read the task, first and last use, requests, tokens); `--session` and `--task` keep only those, on
+every subscription.
+Without one of the three `by_session` is null and only the number of `sessions` is given.
 `runtime` adds the measured runtime of the work VMs and that of the dedicated Macs from their sealed events.
 `machines`
 lists every test run (`test_runs`: requested at, `waiting_ms` for the VM apart from `run_ms`, `result` - `lost` when

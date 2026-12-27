@@ -89,12 +89,13 @@ SIGNED_KINDS = frozenset({"check", "gitstate", "result", "key"})
 RESULT_KEYS = frozenset({"result", "type"})
 DESCRIPTOR_KEYS = frozenset({"bytes", "parts", "sha256"})
 DOWN_KINDS = frozenset({"checkout", "bundle", "merge_base", "result", "gitstate", "ci_head"})
-UP_KINDS = frozenset({"commit_snapshot", "workspace_listing", "gitstate", "ci_image"})
+UP_KINDS = frozenset({"commit_snapshot", "workspace_listing", "gitstate", "ci_image", "vm_image"})
 """`ci_head` and `ci_image` are the head archive and the image archive of a central image build (ADR-538 section 4c
 point 4): the build ID takes the place of the operation and the device of the build's placement that of the session
-(`agent_runner.central.builds.build_header`). The branch keeper's kinds `keeper_export` and `keeper_import` are gone
-with the keeper (ADR-1316 P9a): nothing ever produced them (ADR-1316 D-4 gave the keeper's merge commit to no
-executor), so a header that names one is `header_invalid`."""
+(`agent_runner.central.builds.build_header`). `vm_image` is the image of the VMs a build device uploads to the build's
+executor in the same form (ADR-2020 D-2020-8, ML-05 part 2 step 2, `agent_runner.central.archive`). The branch
+keeper's kinds `keeper_export` and `keeper_import` are gone with the keeper (ADR-1316 P9a): nothing ever produced them
+(ADR-1316 D-4 gave the keeper's merge commit to no executor), so a header that names one is `header_invalid`."""
 HEADER_KEYS = frozenset({"bytes", "direction", "kind", "operation_id", "parts", "session_id", "sha256", "v"})
 ITEM_KINDS = {"params": "guest", "gitstate": "runner"}
 """The kinds of an item sealed to the central executor and the sender each names."""
@@ -128,8 +129,11 @@ RESULT_BYTES = 64 * 1024 * 1024
 """The largest result and the largest git metadata in the chunked form."""
 ARCHIVE_BYTES = 512 * 1024 * 1024
 IMAGE_BYTES = 64 * 1024**3
-"""The largest image archive of a central image build (the largest `max_bytes` of a build rule, ADR-538 section 4c)."""
+"""The largest image archive of a central image build (the largest `max_bytes` of a build rule, ADR-538 section 4c),
+and the largest image of the VMs (the largest `max_bytes` of `contracts/api/device-images.response.json`)."""
 """The largest archive (05-runner.md section 12.1)."""
+IMAGE_KINDS = frozenset({"ci_image", "vm_image"})
+"""The kinds bounded by `IMAGE_BYTES` instead of `ARCHIVE_BYTES`."""
 DATA_KEY_BYTES = aead.KEY_BYTES
 
 
@@ -388,7 +392,7 @@ def transfer_header(
     MiB, an archive at most 512 MiB."""
     direction = one_of(direction, ("down", "up"))
     kind = one_of(kind, DOWN_KINDS if direction == "down" else UP_KINDS)
-    ceiling = RESULT_BYTES if kind in ("result", "gitstate") else IMAGE_BYTES if kind == "ci_image" else ARCHIVE_BYTES
+    ceiling = RESULT_BYTES if kind in ("result", "gitstate") else IMAGE_BYTES if kind in IMAGE_KINDS else ARCHIVE_BYTES
     found = descriptor({"bytes": size, "parts": parts, "sha256": sha256}, ceiling)
     return {
         **found,
