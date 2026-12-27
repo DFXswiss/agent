@@ -477,6 +477,29 @@ def test_the_registration_is_bound_to_the_session_its_device_and_the_request(sce
     assert agent_row(scene.hub, agent.agent_id) is None
 
 
+def test_a_session_that_ended_while_the_registration_waited_for_the_audit_lock_is_refused(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`orchestrator.register` reads the session again under the global audit lock: a session that was running at the
+    first read and ended before the lock was granted (here: right after the user's pairing lock, the step before the
+    wait) is refused `not_running`, and no keys are stored."""
+    agent = new_agent(scene.hub)
+    assert scene.request().status_code == 200
+    lock_user, ended = store.lock_user, []
+
+    def end_meanwhile(connection: Any, user: Any) -> None:
+        lock_user(connection, user)
+        scene.set_state("stopped")  # committed by another transaction before the registration waits for the lock
+        ended.append(user)
+
+    monkeypatch.setattr(store, "lock_user", end_meanwhile)
+    response = scene.device_client().post("/v1/device/orchestrator-pairings", json=registration(scene, agent))
+    refused(response, 409, "orchestrator_unavailable", "not_running")
+    assert [str(user) for user in ended] == [scene.user.id]
+    assert agent_row(scene.hub, agent.agent_id) is None
+    assert audits(scene, "agent.pairing") == []
+
+
 def test_a_confirmed_pairing_holds_the_session_only_until_its_claim_deadline(scene: Scene) -> None:
     agent = register(scene)
     confirm(scene, agent)
