@@ -3819,6 +3819,7 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
   They take the form `byScroll` of the shared list: no control brings rows, and a failed read of a further page keeps the rows and says so at their end with "Try again".
   A live frame reads as many rows again as are shown; one read is under way at a time, and a frame or a further page asked for meanwhile comes after or with it.
   A failed read keeps the rows and says so above them with "Read again"; on the overview the last page of the organization stays in the same way.
+  When the newest read of an organization failed, the overview shows its newest answer, also one that arrives after the failure; a page older than an answer that no longer knows the owner never comes back.
   Without a search and an order to choose they are an exception to C4 (ADR-2895 point 13).
   A repository in the address the hub does not know leaves the filters on the page with a sentence of its own.
   They name the repositories the hub holds no row of in any list asked for, and those with a list that is not up to date.
