@@ -28,7 +28,7 @@ from agent_runner.workvm import manager as manager_module
 from agent_runner.workvm import records, service
 from agent_runner.workvm.manager import WorkVms
 
-from .kit import CHILD, ORG, TASK, World, session
+from .kit import CHILD, ORG, SESSION, TASK, World, session
 from .test_lifetime import HUB as LIFETIME
 from .test_lifetime import Host, bound, ctx
 from .test_placed_source import HubSide, answer, rows, wire
@@ -41,6 +41,8 @@ MESSAGES = {
     "boundary": manager_module.NO_BOUNDARY,
 }
 REASONS = pytest.mark.parametrize("reason", sorted(MESSAGES))
+SIBLING = "0193000a-0000-7000-8000-0000000000a7"
+"""Another subagent's session of the task, beside `CHILD`."""
 NO_DISK = {"state": "impossible", "reason": "disk", "message": "No device can ever hold the disk of this VM."}
 WAITED = {"state": "impossible", "reason": "wait", "message": "The start waited too long for a device with room."}
 """The two final answers `impossible` of the hub (contracts/changes/WORK-DISK.md)."""
@@ -311,14 +313,19 @@ def test_a_device_that_recovered_starts_the_vm_here_only_by_a_grant_of_its_own(w
 
 
 @pytest.mark.parametrize("recovered", [True, False], ids=["recovered", "still-unready"])
-@pytest.mark.parametrize(("scope", "workvm_id"), [("task", None), ("run", "wvm-0000000c")], ids=["scope", "id"])
+@pytest.mark.parametrize(
+    ("scope", "workvm_id"),
+    [("task", None), ("session", None), ("run", "wvm-0000000c")],
+    ids=["task", "session", "id"],
+)
 def test_a_placement_the_hub_has_not_ended_is_named_until_it_has(
     world: World, scope: str, workvm_id: str | None, recovered: bool
 ) -> None:
-    """The hub does not take the end of the placement, so its VM still holds the task's place or the ID the start keeps.
-    A device that recovered says so, retryable, and starts the VM once the pass has ended the other one; one that did
-    not names its own reason."""
+    """The hub does not take the end of the placement, so its VM still holds the place of the task or of the
+    subagent's session, or the ID the start keeps. A device that recovered says so, retryable, and starts the VM once
+    the pass has ended the other one; one that did not names its own reason."""
     world.boundary = False
+    local = session(CHILD, parent_id=SESSION) if scope == "session" else session()
 
     async def body(vms: WorkVms) -> tuple[OperationFailed, list[str]]:
         hub = HubSide(answer("placed"), "closed", standing="grant")
@@ -330,13 +337,13 @@ def test_a_placement_the_hub_has_not_ended_is_named_until_it_has(
         hub.on_poll = {2: back}
         asking(world, vms, hub)
         with pytest.raises(OperationFailed) as caught:
-            await vms.obtain(session(), scope=scope, cpus=4, workvm_id=workvm_id)
+            await vms.obtain(local, scope=scope, cpus=4, workvm_id=workvm_id)
         assert rows(world) == [("deleting", "failed", PLACEMENT, True)]
         actions = list(hub.actions)
         hub.refusal, world.boundary = None, True
         assert vms.deps.placed is not None
         [ended] = await vms.deps.placed.settle(vms)
-        vm = await vms.obtain(session(), scope=scope, cpus=4, workvm_id=workvm_id)
+        vm = await vms.obtain(local, scope=scope, cpus=4, workvm_id=workvm_id)
         assert (vm.state, vm.remote_placement) == ("running", None)
         assert (vm.id == ended) == (workvm_id is not None)
         return caught.value, actions
@@ -345,6 +352,24 @@ def test_a_placement_the_hub_has_not_ended_is_named_until_it_has(
     assert actions == ["poll", "poll", "close"]
     message = manager_module.STILL_ENDING if recovered else MESSAGES["boundary"]
     assert (failed.code, failed.retryable, failed.message) == ("workvm_unavailable", recovered, message)
+
+
+def test_a_subagents_vm_the_hub_has_not_ended_holds_back_no_other_subagent(world: World) -> None:
+    """Each subagent's session has a place of its own: another one of the task starts its VM on the recovered device."""
+    world.boundary = False
+
+    async def body(vms: WorkVms) -> None:
+        hub = HubSide(answer("placed"), "closed", standing="grant")
+        hub.refusal = HubRefusal(503, "internal", retry_after=None)
+        asking(world, vms, hub)
+        with pytest.raises(OperationFailed):
+            await vms.obtain(session(CHILD, parent_id=SESSION), scope="session", cpus=4)
+        assert rows(world) == [("deleting", "failed", PLACEMENT, True)]
+        world.boundary = True
+        vm = await vms.obtain(session(SIBLING, parent_id=SESSION), scope="session", cpus=4)
+        assert (vm.state, vm.session_id, vm.remote_placement) == ("running", SIBLING, None)
+
+    world.run(body)
 
 
 def test_a_vm_that_started_elsewhere_and_was_lost_ends_the_start_retryable(world: World) -> None:
