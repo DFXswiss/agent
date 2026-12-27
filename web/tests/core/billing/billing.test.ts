@@ -180,8 +180,8 @@ describe('loaders', () => {
       totalMicroUsd: null,
     });
     expect(t.client.of('GET /v1/tasks/t%2F1/charges').map((call) => call.target)).toEqual([
-      '/v1/tasks/t%2F1/charges?limit=100',
-      '/v1/tasks/t%2F1/charges?before=c1&limit=100',
+      '/v1/tasks/t%2F1/charges?people=10&limit=100',
+      '/v1/tasks/t%2F1/charges?people=10&before=c1&limit=100',
     ]);
   });
 

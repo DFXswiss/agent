@@ -160,6 +160,9 @@ describe('an audit row', () => {
     ]);
     // an ID that names no status: nothing to show
     expect(changes('task.fields', { status_id: null }, { status: 'todo' })).toEqual([['unchanged', NONE, NONE]]);
+    // a move to another topic names the status the task kept, which the hub leaves out of `old`
+    const kept = { topic_id: null, status_id: A, status_kept: true };
+    expect(changes('task.fields', kept, { topic_id: TOPIC })).toEqual([['topic', { type: 'topic', id: TOPIC }, NONE]]);
   });
 
   it('completes the status on a close unless it was completed already', () => {

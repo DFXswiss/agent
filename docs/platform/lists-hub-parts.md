@@ -21,27 +21,30 @@ The hub pull request that brings a part writes it into `spec/03-api.md` and `con
 
 - Route: `GET /v1/tasks/{task}/history?before&limit`
 - Right: task:read
-- Answer: `{entries: [entry], next_before, total}`, newest first by time, then by `id`, both descending.
+- Answer: `{entries: [entry], next_before, total}`, newest first by time; at the same time an event stands before an audit row, then the higher number first.
 - Entry of an audit row: `{id, at, source: "audit", row, old}`.
   `id` is `a<seq>`, and `row` is the audit row as `GET /v1/orgs/{org}/audit` answers it.
   Only `task.create`, `task.fields`, `task.close`, `task.link` and `task.unlink` are entries.
   A `task.fields` row that changes none of `status`, `status_id`, `urgency`, `assignee_id` and `topic_id` is none.
 - `old` holds, for each of these five fields `row.detail` changes, the value before this row.
-  A field whose earlier value the audit never recorded is absent from `old`; null is a recorded empty value.
+  A field whose earlier value the audit never recorded, or recorded more than 2000 rows back, is absent from `old`; null is a recorded empty value.
+  A `status_id` a row only repeats (`status_kept`) is no change and is not in `old`.
   `status` and `status_id` are both in `old` when the row changes one of them.
   `old` of `task.close` holds `status`, the status before it; `old` of the other actions is empty.
 - Entry of a sealed event: `{id, at, source: "event", event, previous}`.
   `id` is `e<scope_seq>`, `at` is `received_at`, and `event` is the stored event `{scope_seq, received_at, event}` of the kinds `task.meta` and `task.fields` of this task.
   `previous` is the stored event of the same kind and task before it, null for the first one.
   The hub cannot open either: the client compares the two and names the fields that changed.
+- A page may end before `limit` entries (1 MiB of events); only `next_before` null ends the list.
 - One entry may change several fields, and an event may change none; `total` counts entries, and the client shows one row per entry.
 
 ## 2. The charges of a task
 
-- Route: `GET /v1/tasks/{task}/charges?before&limit` (exists)
+- Route: `GET /v1/tasks/{task}/charges?before&limit&people` (exists; `people` is new)
 - New: `total`, the number of sessions with charges, on every page.
-- New: `people_total`, the number of rows of `people`, on the newest page.
-- Changed with `limit`: `people` holds at most ten rows, the first of the order of the route below; without `limit` it stays whole.
+- New: `people_total`, the number of all people, on every page.
+- New with `people=<n>` (1 to 200): `people` holds at most that many rows, the first of the order of the route below; `limit` alone leaves it whole.
+  The web sends `people=10`.
 - New route: `GET /v1/tasks/{task}/charges/people?before&limit`
 - Right: task:read
 - Answer: `{people: [person], next_before, total}`, the rows of today's `people` by `total_micro_usd` descending, then `user_id`; the row without a person (`user_id` null) is last.
@@ -50,7 +53,8 @@ The hub pull request that brings a part writes it into `spec/03-api.md` and `con
 
 - Route: `GET /v1/tasks/{task}/consumption?limit` (exists; `limit` is new)
 - With `limit`: `sessions` and `workvms` hold at most that many rows each, newest first, and `truncated` is absent.
-- Nothing else is new: `total.sessions` and `total.workvms` of the answer already are the numbers of all rows.
+- New with `limit`: `sessions_total` and `workvms_total`, counted up to 10001.
+  The web reads `total.sessions` and `total.workvms`, which already are the numbers of all rows.
 - New route: `GET /v1/tasks/{task}/consumption/sessions?before&limit`
 - Answer: `{sessions: [row], next_before, total}`, the rows of `sessions` by `created_at`, then the session's ID, both descending.
 - New route: `GET /v1/tasks/{task}/consumption/workvms?before&limit`
@@ -68,7 +72,7 @@ The hub pull request that brings a part writes it into `spec/03-api.md` and `con
 - Route: `GET /v1/whiteboards?org&wg&task&level&before&limit&events=true` (exists; `events` is new)
 - New with `events=true`: each row of `entries` carries `events`, the stored events `{scope_seq, received_at, event}` that say what the entry is now.
   These are its creating `whiteboard.entry`, its newest `whiteboard.edit` and its `whiteboard.delete`, ascending, one to three of them.
-- With `events=true` a page holds at most 50 rows, and the hub may end it earlier when its events are large; `next_before` then names the next one.
+- With `events=true` the hub ends a page earlier when its events reach 1 MiB, and the web asks for at most 50 rows; `next_before` then names the next one.
 - The board then needs no read of the scope's events: at most ten rows and their events for the ten entries it shows.
 
 ## 6. The people of a task

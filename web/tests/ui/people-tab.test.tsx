@@ -64,6 +64,12 @@ describe('the tab People', () => {
     expect(link).toHaveAttribute('href', `/o/${t.org}/t/${TASK}/people`);
   });
 
+  it('names no number the hub did not count to its end', async () => {
+    const t = await world(() => ({ people: starters(10), next_before: 'b', total: 10_001 }));
+    openTab(t);
+    expect(await screen.findByTestId('task.people.show-all')).toHaveTextContent(/^Show all$/);
+  });
+
   it('says when nobody takes part yet, and why it knows nobody', async () => {
     const t = await world(() => ({ people: [], next_before: null, total: 0 }));
     openTab(t);

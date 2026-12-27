@@ -416,7 +416,7 @@ describe('task costs', () => {
     expect(all).toHaveTextContent(/^Show all$/);
     expect(all).toHaveAttribute('href', `/o/${t.org}/t/task-1/charges`);
     expect(t.client.of('GET /v1/tasks/task-1/charges').map((call) => call.target)).toEqual([
-      '/v1/tasks/task-1/charges?limit=10',
+      '/v1/tasks/task-1/charges?people=10&limit=10',
     ]);
   });
 

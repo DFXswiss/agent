@@ -197,7 +197,8 @@ export async function loadOrgBilling(context: RequestsContext, org: string): Pro
 /** The sessions and the people the tab "Costs" shows of a task's charges; their list pages have them all. */
 export const CHARGES_FIRST = 10;
 
-/** The page of the task's charges below `before` (null: the newest), or the whole list on a hub without paging. */
+/** The page of the task's charges below `before` (null: the newest), or the whole list on a hub without paging; its
+ *  `people` are at most the first `CHARGES_FIRST`, the others are the pages of `loadTaskChargesPeople`. */
 export async function loadTaskChargesPage(
   context: RequestsContext,
   task: string,
@@ -210,6 +211,7 @@ export async function loadTaskChargesPage(
     'sessions',
     before,
     limit,
+    { people: String(CHARGES_FIRST) },
   );
   const total = num(page.body.total_micro_usd);
   // the newest page must say the total (the older page of a hub without paging is empty and says nothing)

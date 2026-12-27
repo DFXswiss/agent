@@ -1,6 +1,7 @@
 // The people of a task (tab "People", 06-web.md section 12.3c C3): one page of `GET /v1/tasks/{task}/people`, who
 // created it, its person and who started its sessions, each once with every role, and the hub's number of them.
 import { HubError } from '../net/signedFetch';
+import { countedTotal } from '../org/pages';
 import { isRecord } from '../registry';
 import type { TasksContext } from './pull';
 
@@ -42,6 +43,6 @@ export async function loadTaskPeople(
   return {
     people: body.people.map(personOf),
     next: typeof body.next_before === 'string' ? body.next_before : null,
-    total: Number.isSafeInteger(body.total) ? (body.total as number) : null,
+    total: countedTotal(body.total),
   };
 }

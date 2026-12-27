@@ -63,7 +63,8 @@ function hubPage(body: unknown, key: string): HubPage {
 
 /**
  * The page of `path` below `before` (null: the newest), at most `limit` items of the array `key`; on an old hub the
- * whole list (module comment). The caller checks the items (`unavailable` for a body without the array).
+ * whole list (module comment). The caller checks the items (`unavailable` for a body without the array). `more` holds
+ * further parameters of the route.
  */
 export async function readHubPage(
   client: Client,
@@ -71,9 +72,10 @@ export async function readHubPage(
   key: string,
   before: string | null,
   limit: number,
+  more: Readonly<Record<string, string>> = {},
 ): Promise<HubPage> {
   if (!unpaged.has(client)) {
-    const params = new URLSearchParams();
+    const params = new URLSearchParams(more);
     if (before !== null) params.set('before', before);
     params.set('limit', String(limit));
     try {
