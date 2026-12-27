@@ -80,10 +80,10 @@ Since rule [E-96](KONZEPT.md#e-96) (2026-12-22) what a package of this inventory
 |---|---|---|---|---|
 | high | 139 | 16 | 4 | 159 |
 | medium | 193 | 29 | 14 | 236 |
-| low | 92 | 24 | 91 | 207 |
-| total | 424 | 69 | 109 | 602 |
+| low | 92 | 24 | 92 | 208 |
+| total | 424 | 69 | 110 | 603 |
 
-602 items in 1016 modules; 513 modules decide nothing (their line in the module table names why).
+603 items in 1027 modules; 517 modules decide nothing (their line in the module table names why).
 The figures were counted again from the summary and the module table on 2026-12-21, when the four items RG-01 to RG-04 (the GitHub gates, [additions-github-gates.md](runner-logic-inventory/additions-github-gates.md), ADR-1932) were added; their line numbers refer to b4a8ee6, and six module lines that had called them "decides no work" name them now.
 The item AP-01 (the admission of an admin's private organization's order, [additions-admin-private.md](runner-logic-inventory/additions-admin-private.md), ADR-1907) has the verdict `stays`; its line numbers refer to the head of #1907 that adds it, and the four modules it names had a line already.
 AP-01 also names `src/agent_runner/model/ordered.py` (`_program_org`, `_served_opened`): the session's device opens an organization's subscription of the second program and admits the record of an organization the private organization is served for by the same check; its module line names AP-01 beside MQ-33.
@@ -102,8 +102,12 @@ On 2026-12-24 #2347 (pull request records) added eight module lines: the two leg
 It adds no item: while the hub's local CI records decide, `local_ci_gate` writes them as the report comments their runs would have posted, and the guard's own selection and report gate (EB-01) judge them.
 They were counted again on 2026-12-24 by #2399 from the summary and the module table at its head, which no count above included in full: 600 items, 991 module lines, of which 490 name no item.
 On 2026-12-24 the GitHub approval of a release (ADR-1821 section 7) added four module lines (`release_review.py` and `release_text.py` of `github/`, `__init__.py` and `sshsig.py` of `crypto/deploysig/`), none of which names an item: 600 items, 995 module lines, of which 494 name no item.
+On 2026-12-26 #2804 (ML-18, the session's device of a placed work VM) added the module line of `src/agent_runner/workvm/placed_source.py`, which names no item.
+They were counted again on 2026-12-26 by #2804 after its merge of develop at 86dcb36, which had brought in the items VM-59 and VM-60 (both low, stays) and module lines no count above included: 602 items, 1014 module lines, of which 511 name no item.
 On 2026-12-26 #2802 (ML-18, the device a placed work VM runs on) added the module line of `src/agent_runner/workvm/placed_target.py`, which names no item.
 On 2026-12-26 the module lines of `release_order.py` and `tasks.py` of `src/agent_runner/install/` (#2774, neither names an item) were added and the figures counted again from the summary and the module table, with what no count above included: 602 items, 1016 module lines, of which 513 name no item.
+They were counted again on 2026-12-26 by #2804 after its merge of develop at 633d45c, with module lines no count above included: 602 items, 1025 module lines, of which 517 name no item.
+On 2026-12-26 the item WV-52 (low, stays) and the module line of `src/agent_runner/workvm/proof.py` (the proof of the work VMs after an update) were added: 603 items, 1027 module lines, of which 517 name no item.
 The items of the handover of test runs and CI checks (EA-01 to EA-04) and of the log upload (CT-11) are removed with their code:
 the hub stores no copy of code (owner decision of 2026-12-12, ADR-631 and ADR-080, addenda).
 Their modules (`src/agent_runner/handover/`, `src/agent_runner/contexts/logs.py`) are gone and have no line in the module table.
@@ -1538,8 +1542,9 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: retry-policy, threshold, policy-check, local-state
-  - Where: `src/agent_runner/skills/fetch.py` `load` (287), `pin` (144), `_take` (178), `trim` (225); `src/agent_runner/skills/manifest.py` `plan` (229), `check_skill` (282), `fits_guest` (294)
+  - Where: `src/agent_runner/skills/fetch.py` `load` (287), `pin` (144), `_take` (178), `trim` (225); `src/agent_runner/skills/manifest.py` `plan` (229), `check_skill` (282), `fits_guest` (294), `fits_pasting_guest` (303)
   - Decides: that the set is pinned and read with the task owner's own GitHub connection, how long one request, one attempt and the whole load may take (30, 300, 480 s), that `source_unreachable` is tried again after 5 and 20 s, which files of the repository form a valid set (the manifest's limits and checks), and which sets the device keeps per commit.
+    Also which valid set is too large for a guest that pastes every `SKILL.md` into the harness (a block over 57 344 characters or more than 64 backticks in a row).
   - Package: WP-33
 - ID: AD-03
   - Risk: medium
@@ -1547,6 +1552,7 @@ covers that.
   - Kind: choose, admit, threshold
   - Where: `src/agent_runner/skills/session_request.py` `amend` (136), `_caught_up` (57); `src/agent_runner/skills/settings.py` `load` (86)
   - Decides: the source of a session (the workgroup's override, else the organization's source), how long the device catches up on the settings before it fails the start `settings_unreadable` (20 s), and that a start fails `skills_unavailable` or `guest_outdated` instead of starting without the set.
+    A set over the bounds of `fits_pasting_guest` (AD-02) is `guest_outdated` as well on a guest without `ADR-433-on-demand`.
   - Package: WP-33
 - ID: AS-01
   - Risk: medium
@@ -2041,7 +2047,7 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: choose, policy-check, threshold
-  - Where: `src/agent_runner/github/merge3.py` `merge_entries` (129), `_both_changed` (92), `_types` (115), `merge_text` (239), `_sync_regions` (163), `has_markers` (267), `TEXT_LIMIT` (56)
+  - Where: `src/agent_runner/github/merge3.py` `merge_entries` (129), `_both_changed` (92), `_types` (115), `merge_text` (239), `_sync_regions` (163), `has_markers` (267), `TEXT_LIMIT` (56); `src/agent_runner/github/merge_lists.py` `merge`, `FORMS` (which row of a generated list stays, ADR-3037)
   - Decides: which side wins without asking (modes, modify/delete, links, protected names, file against directory: the head), when a text merge is trusted (unique anchors, same result reversed), the 1 MiB text limit, what counts as a leftover marker.
   - Package: WP-27
 - ID: GA-52
@@ -3245,8 +3251,8 @@ covers that.
   - Risk: low
   - Verdict: moves
   - Kind: policy-check
-  - Where: `src/agent_guest/skills.py` `check` (168), `imitates` (111)
-  - Decides: that the guest refuses a set with duplicate names or paths, a protected path segment, content that is not canonical, files, a set, a description, the paths of a skill or the harness block over the bounds, or a `SKILL.md` that imitates a line only the platform writes.
+  - Where: `src/agent_guest/skills.py` `check` (167), `imitates` (110)
+  - Decides: that the guest refuses a set with duplicate names or paths, a protected path segment, content that is not canonical, files, a set, a description or the harness block over the bounds, or a `SKILL.md` that imitates a line only the platform writes.
   - Package: WP-33
 - ID: AG-01
   - Risk: low
@@ -4701,8 +4707,8 @@ covers that.
   - Risk: low
   - Verdict: stays
   - Kind: schedule
-  - Where: `src/agent_runner/workvm/tasks.py` `run_workvm` (62), `run_workvm_health` (99), `INTERVAL` (31), `HEALTH_INTERVAL` (96), `run_workvm_disk` (116), `DISK_INTERVAL` (112)
-  - Decides: that guard, browser idle, idle, pressure, slot, sweep and pool passes run every 60 s in that order, and health every 30 s.
+  - Where: `src/agent_runner/workvm/tasks.py` `run_workvm` (65), `run_workvm_health` (106), `INTERVAL` (34), `HEALTH_INTERVAL` (103), `run_workvm_disk` (123), `DISK_INTERVAL` (119), `run_workvm_placed` (136), `run_workvm_proof`, `PROOF_INTERVAL`
+  - Decides: that guard, browser idle, idle, pressure, slot, sweep and pool passes run every 60 s in that order, the pass of the placed work VMs every 60 s beside them, health every 30 s, and a look every 5 s for a proof an update asked for (`workvm/proof.py`).
   - Package: -
 - ID: WV-47
   - Risk: low
@@ -4749,6 +4755,14 @@ covers that.
     Where the run goes, whether it may start, how long an attempt may wait for its workspace, how often a run is tried, when an attempt is lost and until when a result stays open the hub decides (ADR-1776 sections 2, 3 and 6).
     A target waits for a workspace while the hub keeps the attempt and keeps a sealed result until the hub's `keep_until`; a source offers the workspace whenever the hub answers that the attempt waits for it.
     Its bounds are the placement, the start token, the lease, `TRANSFER_WINDOW`, `RUN_ATTEMPTS` and `RESULT_KEEP` of `agent_hub.runplace.store`; the device's bounds only end a wait of its own processes, sockets and files, like `MAX_PER_VM` of WV-47.
+  - Package: -
+- ID: WV-52
+  - Risk: low
+  - Verdict: stays
+  - Kind: threshold
+  - Where: `src/agent_runner/workvm/proof.py` `WAIT_S`, `POLL_S`, `SETTLE_S`, `RETRY_S`
+  - Decides: how long `agent-runner workvm prove` waits for the daemon's answer (900 s, asked every 2 s), and how long the daemon asks a device again that is not ready yet (300 s, every 10 s).
+    Bounds of a measurement of the device's own hypervisor and network boundary; what follows from the answer decides the release (`scripts/release/runner_update.py`) and, for an update the device starts itself, the hub (ADR-1821 section 14).
   - Package: -
 - ID: VM-58
   - Risk: low
@@ -4925,6 +4939,8 @@ covers that.
   - Items: GU-18
 - Module: `src/agent_guest/control_routes/purge.py`
   - Items: none - carries out the runner's `purge` of an ended session; `503` while journal records are not acknowledged protects data the runner still needs
+- Module: `src/agent_guest/control_routes/reference.py`
+  - Items: none - names the session's role and switches to the API process
 - Module: `src/agent_guest/control_routes/sessions.py`
   - Items: none - routes to manager
 - Module: `src/agent_guest/control_routes/skills.py`
@@ -5030,6 +5046,8 @@ covers that.
   - Items: none - reads stored pings
 - Module: `src/agent_guest/mcp_tools/get_operation.py`
   - Items: none - forwards a read
+- Module: `src/agent_guest/mcp_tools/get_reference.py`
+  - Items: none - reads an installed reference file
 - Module: `src/agent_guest/mcp_tools/get_subagent_result.py`
   - Items: none - forwards a read
 - Module: `src/agent_guest/mcp_tools/get_task.py`
@@ -5098,6 +5116,8 @@ covers that.
   - Items: GU-18
 - Module: `src/agent_guest/questions.py`
   - Items: none - applies the hub's question rule of a session's start to `AskUserQuestion` (refused while the start held one) and holds the refusal sentences; which reasons count the hub names (ADR-2194, ADR-820 D-820-5)
+- Module: `src/agent_guest/reference.py`
+  - Items: none - reads, filters and answers the installed reference files
 - Module: `src/agent_guest/registry.py`
   - Items: none - module discovery only
 - Module: `src/agent_guest/relay.py`
@@ -5316,7 +5336,7 @@ covers that.
 - Module: `src/agent_runner/contexts/involvement.py`
   - Items: CT-22
 - Module: `src/agent_runner/contexts/leaving.py`
-  - Items: none - takes the due checkpoint and passes on the hold reasons of `store.checkpoint_holds` before a move
+  - Items: none - takes the due checkpoint, unless it waits for its next try, and passes on the hold reasons of `store.checkpoint_holds` before a move
 - Module: `src/agent_runner/contexts/offload.py`
   - Items: CT-02
 - Module: `src/agent_runner/contexts/obligations.py`
@@ -5672,6 +5692,8 @@ covers that.
   - Items: GA-13
 - Module: `src/agent_runner/github/merge_commit.py`
   - Items: GB-01
+- Module: `src/agent_runner/github/merge_lists.py`
+  - Items: GA-51
 - Module: `src/agent_runner/github/merge_prep.py`
   - Items: GB-02, GB-03
 - Module: `src/agent_runner/github/migration_note.py`
@@ -6816,8 +6838,12 @@ covers that.
   - Items: RV-10, WV-01, WV-02, WV-03, WV-04, WV-05, WV-06, WV-07, WV-08, WV-09, WV-10, WV-11, WV-12, WV-13, WV-14, WV-15, WV-16, WV-17, WV-18, WV-19, WV-20, WV-22, WV-23, WV-24, WV-25, WV-26, WV-27, WV-28, WV-34, WV-37, WV-39, WV-42, WV-43, WV-44, WV-47
 - Module: `src/agent_runner/workvm/op_prechecks.py`
   - Items: WV-39
+- Module: `src/agent_runner/workvm/placed_source.py`
+  - Items: none - carries out the hub's placement of a work VM on another device (ML-18) for the session on this one: it records the placement the hub names, sends the calls to its target, ends the placement with the VM and ends the VM when the hub says that the placement ended; the idle time is the hub's figure (WV-15)
 - Module: `src/agent_runner/workvm/placed_target.py`
   - Items: none - carries out the work VMs the hub placed on this device (ML-18) and reports their life: the hub decides the device, the size, the lease and the end; what the device answers itself is its physical check (`WorkVms.obtain`) and that a running placement does not outlive a restart of the daemon, so no command runs twice
+- Module: `src/agent_runner/workvm/proof.py`
+  - Items: WV-52
 - Module: `src/agent_runner/workvm/reconcile.py`
   - Items: WV-17, WV-24
 - Module: `src/agent_runner/workvm/records.py`

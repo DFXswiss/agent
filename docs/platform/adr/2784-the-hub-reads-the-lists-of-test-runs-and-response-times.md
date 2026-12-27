@@ -34,7 +34,7 @@ It extends [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositor
    Whether a row is due, red or still ignored is judged at the time of the question.
    The hub keeps the values of these two lists and no other content of a repository, and never the file itself.
    This is an exception to [E-67](../KONZEPT.md#e-67) by the owner's decision of 2026-12-26 („mach alles vollständig!“, on the question whether the hub may store the values of exactly these two lists).
-7. A file that is no text, or has another header, a row without a name or with one over 200 bytes, or more than 5,000 rows, is refused as a whole, and the rows of the last file stay.
+7. A file that is no text, or has another header, a row without a name or with one over 1,024 bytes, or more than 5,000 rows, is refused as a whole, and the rows of the last file stay.
    It is read again only once the file changes, also after a release that would accept it.
 8. A failed read of the lists neither fails the reconciliation nor counts as a failed read of the repository, because no pull request rests on it.
    The next reconciliation names the files again.

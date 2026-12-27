@@ -350,6 +350,22 @@ class Estate:
                 " 'confirmed', 'AAAA', %s)",
                 (new_id(), writer.id, new_id(), secrets.token_bytes(32), now, now + timedelta(minutes=5), now, now),
             ),
+            # the claim, a lead and a watched task of the writer's orchestrators, ended, every column filled
+            (
+                "INSERT INTO hub.orchestrator_claim (user_id, holder_agent, holder_name, since, expires_at, way,"
+                " ended_at) VALUES (%s, %s, 'orchestrator', %s, %s, 'taken', %s)",
+                (writer.id, new_id(), now, now + timedelta(minutes=45), now),
+            ),
+            (
+                "INSERT INTO hub.orchestrator_lead (user_id, target, repo, number, holder_agent, holder_name, since,"
+                " until, way, ended_at) VALUES (%s, 'dfxswiss/agent#1', 'dfxswiss/agent', 1, %s, 'release-lead', %s,"
+                " %s, 'set', %s)",
+                (writer.id, new_id(), now, now + timedelta(hours=1), now),
+            ),
+            (
+                "INSERT INTO hub.orchestrator_watch (user_id, task_id, since, ended_at) VALUES (%s, %s, %s, %s)",
+                (writer.id, new_id(), now, now),
+            ),
             (
                 "INSERT INTO hub.ceremony (id, kind, challenge, created_at, expires_at)"
                 " VALUES (%s, 'login', %s, %s, %s)",
@@ -544,6 +560,11 @@ class Estate:
                 "INSERT INTO hub.measuring_row (org_id, run_id, list, entry, job_id, report, verdict, at)"
                 " VALUES (%s, %s, 'test-results', 'hub/tasks', %s, 'a line', 'pass', %s)",
                 (org, measuring_run, measuring_job, now),
+            ),
+            (
+                "INSERT INTO hub.measuring_setting (org_id, task_id, free_percent, set_by, set_at)"
+                " VALUES (%s, %s, 30, %s, %s)",
+                (org, self.task, new_id(), now),
             ),
             (
                 # the repositories its installation reaches as GitHub last answered (ADR-1316 D-2)
@@ -1197,6 +1218,15 @@ class Estate:
                 " 'no_commit', %s, repeat('e', 40), %s, repeat('f', 40), repeat('f', 40), ARRAY[repeat('d', 40)],"
                 " 'VALID', %s, 'http_502', %s, %s, %s, %s)",
                 (new_id(), release_id, org, wg, writer.id, new_id(), now, now, now, now, now, now),
+            ),
+            (
+                # a security review of a release a person started and another replaced, every column filled that its
+                # state allows: the count of findings and the record belong to a finished one alone
+                "INSERT INTO hub.release_review_run (task_id, org_id, wg_id, repo_id, number, type, base, base_sha,"
+                " head_sha, from_sha, builds_on, person_id, state, reason, created_at, updated_at) VALUES (%s, %s, %s,"
+                " %s, 7, 'security_review', 'main', repeat('a', 40), repeat('b', 40), repeat('c', 40), %s, %s, 'ended',"
+                " 'session_idle', %s, %s)",
+                (new_id(), org, wg, core_repo, new_id(), writer.id, now, now),
             ),
             (
                 # a done update of a runner device in the rollout of that request (ADR-1821 section 14): `reason`

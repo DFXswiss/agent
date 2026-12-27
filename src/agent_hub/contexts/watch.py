@@ -244,17 +244,18 @@ NOTICES_MAX = 50
 """The waiting notices one read hands out at most (of links read with their last report first, then the oldest)."""
 ITEMS_MAX = 100
 """The items of one report."""
-STARTS_PER_REPORT = 2
+STARTS_PER_REPORT = 1
 """The most tasks one report starts a main session for (`_lock`, ADR-2431): each start creates a session, its first
 transition, its audit and the routing of its prompts inside the request, so the report's cost grew with its starts up
 to `ITEMS_MAX`, also with every placement after the answer. A start costs about 40 statements in the request (the
 checks of `_wake`, the item of its task read alone in `_one`, `create_main_session` with the task's state, frames and
 attention record), about 9 ms on a one-core test VM: with five starts a report of `ITEMS_MAX` notices made 238 to 241
 statements and took 87.5 to 97.5 ms at the hub, about half of its time in its starts; with two it made 114 to 115
-statements and took 59.9 to 73.1 ms (#2638, V17). So a report starts two, as it hands over two. Only a task
-the conditions of a start admit counts (`_startable`): a task they refuse takes no place, so refused tasks ahead in the
-items never keep a later one from its start. The notice of a task beyond the bound is kept, answered `waits` and
-started by one of the device's next reports, which name the conflict again while it is untold (as
+statements and took 59.9 to 73.1 ms (#2638), later 119 to 120 statements and up to 105.2 ms on a slower test VM
+(#3005, V17). So a report starts one task, which leaves it room on a slow machine as well. Only a task the conditions
+of a start admit counts (`_startable`): a task they refuse takes no place, so refused tasks ahead in the items never
+keep a later one from its start. The notice of a task beyond the bound is kept, answered `waits` and started by one of
+the device's next reports, which name the conflict again while it is untold (as
 `automerge.store.HAND_OVERS_PER_REPORT` bounds the hand-overs of a report)."""
 STATES = ("clean", "conflict", "checking", "merged", "closed")
 ENDED_STATES = ("merged", "closed")
@@ -602,11 +603,17 @@ def _derived(
     return mergeable
 
 
+TEXT_VERSION = "summary-both"
+"""The version of the text check in `text_mark`: a new one has every open pull request judged once more, so the task of
+one that breaks a new rule is told although nothing of the pull request moved (ADR-702, amendment of 2026-12-26)."""
+
+
 def text_mark(head_sha: str, base: str, updated: datetime, base_sha: str | None) -> str:
     """What a judgement of the title and text of a pull request the hub's reader keeps depends on, as the hub sees it:
-    the head, the base branch, GitHub's `updated_at` (an edit of the title or text moves it) and the base tip (a rule
-    changed on the base), as one SHA-256 in hex (module docstring, "The state from the hub's reader")."""
-    seen = "\n".join((head_sha, base, format_time(updated), base_sha or ""))
+    the head, the base branch, GitHub's `updated_at` (an edit of the title or text moves it), the base tip (a rule
+    changed on the base) and the version of the check itself (`TEXT_VERSION`), as one SHA-256 in hex (module docstring,
+    "The state from the hub's reader")."""
+    seen = "\n".join((head_sha, base, format_time(updated), base_sha or "", TEXT_VERSION))
     return hashlib.sha256(seen.encode()).hexdigest()
 
 

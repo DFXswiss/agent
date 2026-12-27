@@ -1383,9 +1383,12 @@ async def _github_round(deliverer: Any, link: Link, relay_actor: str | None) -> 
 TEXT_NOTICE = (
     "The title or text of pull request {repo}#{number} breaks the binding rule of its repository (CONTRIBUTING.md,"
     " section Pull request text), as it stands on GitHub now: {message} Fix it with github.update_pull_request; until"
-    " then github.merge and auto-merge refuse the pull request."
+    " then {held}."
 )
-"""The notice of a pull request text that breaks the rule (step 9)."""
+"""The notice of a pull request text that breaks the rule (step 9), with what waits for the fix (`held`)."""
+TEXT_HELD = "github.merge and auto-merge refuse the pull request"
+TEXT_NOT_READY = "the pull request does not leave draft, but no merge waits for it"
+"""What waits when nothing broken holds a merge, such as a missing summary block (`text_rules.Broken.holds`)."""
 
 
 def _text_key(pull: dict[str, Any], rule_digest: str) -> str:
@@ -1418,17 +1421,23 @@ async def _rule_of(kept: Memory, client: GitHubClient, repo: str, base_ref: str,
     kept.rules_asked.add(key)
     known = kept.rules.get(key)
     if known is not None and known[0] == tip:
-        return await asyncio.shield(known[1])
+        try:
+            return await asyncio.shield(known[1])
+        finally:  # no cycle with the traceback of its failure (`GitHubClient._ask`)
+            del known
     reading: asyncio.Future[tuple[Any, str]] = asyncio.get_running_loop().create_future()
     kept.rules[key] = (tip, reading)
     try:
         found = await pull_text.rule_with_digest(client, repo, base_ref)
     except BaseException as error:
         kept.rules.pop(key, None)  # the next round reads again (a newer read in flight is then only read once more)
-        failed = error if isinstance(error, GitHubError) else GitHubError("unreachable", cause=type(error).__name__)
-        reading.set_exception(failed)
-        reading.exception()  # every round that waits gets it raised; nobody must retrieve it
-        raise
+        unread = GitHubError("unreachable", cause=type(error).__name__)
+        try:
+            reading.set_exception(error if isinstance(error, GitHubError) else unread)
+            reading.exception()  # every round that waits gets it raised; nobody must retrieve it
+            raise
+        finally:
+            del reading
     reading.set_result(found)
     return found
 
@@ -1509,7 +1518,9 @@ async def _text_tell(
     told = f"{own}:{','.join(codes)}"
     if not broken or kept.text_told.get(link.candidate_key) == told or session.state in ENDED:
         return
-    text = speaker.inline(TEXT_NOTICE.format(repo=link.repo, number=link.number, message=text_rules.message(broken)))
+    held = TEXT_HELD if any(item.holds for item in broken) else TEXT_NOT_READY
+    message = text_rules.message(broken)
+    text = speaker.inline(TEXT_NOTICE.format(repo=link.repo, number=link.number, message=message, held=held))
     seed = hashlib.sha256(f"text:{link.session_id}:{link.repo.lower()}:{link.number}:{told}".encode()).digest()
     notice = uuid7(int(judged[2].timestamp() * 1000), seed[:10])
     if await _hand(deliverer, session.id, notice, text, await _acting(env, session.id, None)):

@@ -209,6 +209,10 @@ RULES: tuple[TableRule, ...] = (
     # the person's step confirmations of the org's users' agents (ADR-1750 gap G1): bound to one request and expired
     # within minutes, so a restored row admits nothing
     TableRule("step_confirmation", USER_ROWS),
+    # who runs the user's passes, who leads what, and the watched tasks: IDs, names of sessions and times only
+    TableRule("orchestrator_claim", USER_ROWS),
+    TableRule("orchestrator_lead", USER_ROWS),
+    TableRule("orchestrator_watch", USER_ROWS),
     # the nonces of the org's devices, of its users' agents and browser sessions and of its sessions' orchestrator
     # pairings, and those of the hub's own keys (the owner the insert stored, 20261210092541_removed_archives), live and
     # those the replay window moved out (rule E-66)
@@ -465,6 +469,7 @@ RULES: tuple[TableRule, ...] = (
     TableRule("measuring_run", ORG_ROWS),
     TableRule("measuring_job", ORG_ROWS),
     TableRule("measuring_row", ORG_ROWS),
+    TableRule("measuring_setting", ORG_ROWS),
     # the review comments the org's workgroups' operations post or posted, one live claim per pull request, head, kind
     # and result (defects and, for Review 2, blocks_merge and model; ADR-1145, migrations
     # 20261214181503_review_claims and 20261219191839_review_claim_model); a released claim stays
@@ -513,6 +518,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("release_approval_again", "wg_id = ANY(%(wgs)s)", append_only=True),
     # the canary task of a release request (ADR-1821 section 13, 20261224114757_release_canary)
     TableRule("release_canary", "wg_id = ANY(%(wgs)s)"),
+    # the reviews of a release a person started, after their records (20261226105959_release_review_run)
+    TableRule("release_review_run", "wg_id = ANY(%(wgs)s)"),
     # the update of a runner device in a rollout (ADR-1821 section 14, 20261225105448_release_update)
     TableRule("release_update", "wg_id = ANY(%(wgs)s)"),
     # the merge constraints the hub keeps of each workgroup (ADR-1316 D-7)
@@ -860,6 +867,34 @@ EXCLUDED: Mapping[str, str] = {
         "the hub-wide mark of the back-fill of subscription_usage_hour (migration"
         " 20261225031248_subscription_usage_hour): no org's data; the job's first pass writes its row (no row: the"
         " back-fill has not started), so a restore starts without one and the restored hub fills again"
+    ),
+    "token_usage_person_day": (
+        "the sums of token_usage per organization, person and day (migration 20261226115432_usage_day), derived: the"
+        " job subscriptions.sum_usage_days sums the restored rows again, and until then a request reads these rows"
+    ),
+    "token_usage_access_day": (
+        "the sums of token_usage per organization, access kind and day (migration 20261226115432_usage_day), derived as"
+        " token_usage_person_day"
+    ),
+    "subscription_usage_org_day": (
+        "the sums of subscription_usage per subscription, organization and day (migration 20261226115432_usage_day),"
+        " derived as token_usage_person_day"
+    ),
+    "subscription_usage_person_day": (
+        "the sums of subscription_usage per person, subscription, organization and day (migration"
+        " 20261226115432_usage_day), derived as token_usage_person_day"
+    ),
+    "token_usage_late": (
+        "the late rows of token_usage not in its day sums yet (migration 20261226115432_usage_day), derived: a restored"
+        " hub has no summed hour, so it has no late row either"
+    ),
+    "subscription_usage_late": (
+        "the late rows of subscription_usage not in its day sums yet (migration 20261226115432_usage_day), derived as"
+        " token_usage_late"
+    ),
+    "usage_day_fill": (
+        "the hub-wide marks of the hours in the day sums (migration 20261226115432_usage_day): no org's data; the job's"
+        " first pass writes them (no row: no hour is summed), so a restored hub sums again"
     ),
     "github_delivery_count": (
         "hub-wide counters of received and refused GitHub deliveries per day, and of stored ones whose hand-off"

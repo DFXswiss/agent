@@ -6,6 +6,7 @@
   "failed.detail": "Technisches Detail",
   "empty": "Noch keine Geräte.",
   "live": "Live: alle {seconds} s aktualisiert",
+  "outdated": "Wird aktualisiert. Stand",
   "figure.vms": "VMs insgesamt",
   "figure.active": "Aktive Sessions",
   "figure.vms.hint": "mit Reserve, gestoppten und beiseitegestellten",

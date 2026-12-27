@@ -654,7 +654,7 @@ On macOS only the launcher of ADR-2020 runs, as one account without sudo (hard l
 Until then this section holds as written and is not extended.
 
 ### 6.1 Slot accounts
-- Slot accounts `<prefix>wvm00` … (ADR-059 addendum 4: as many standard work VMs as the device's admission could
+- Slot accounts `<prefix>wvm00` … (ADR-059 addendum 4: as many work VMs of one core as the device's admission could
   admit - the RAM above `MEMORY_RESERVE_MIB` times the bounded overcommit (`MEMORY_OVERCOMMIT`, ADR-364) - at most 250
   (store migration `0067_workvm_slot_range`); isolation units, not a limit: the free RAM, CPU and disk decide how many
   VMs run, 05-runner.md §3.7 and §3.8; when every account is held, the least recently used idle VM gives its slot back
@@ -691,6 +691,7 @@ Until then this section holds as written and is not extended.
   platform browser sessions with its sweep of browser VMs, the pressure pass, the sweep, the warm pool refill (no
   image is offered, every entry would go), the pool part of giving way to a workgroup VM (`capacity.reclaim`) and the
   credit passes of the reconcile step (work VMs stop, browser sessions close).
+  A VM the hub placed on another device (ML-18, §8) has no disk on that volume: the credit passes, the idle pass of the browser sessions and its sweep still end it meanwhile.
   These holds read the answer of the
   round's look.
   Every deletion a pass decides because something is absent waits for a fresh look (log
@@ -859,6 +860,11 @@ refused address-independently; private ranges are in the table.
   `watcher_unhooked`, `anchor_mismatch`, …).
   While it reloads and verifies the watcher it holds the lock
   `/var/run/agent.workvm.lock` (so does `uninstall`); the maintenance daemon leaves the watcher alone meanwhile.
+- `agent-runner workvm prove` (runner account, daemon settings) asks the running daemon for a proof that it starts work VMs, and changes nothing else.
+  It writes `workvm_proof_request` (`<id> <UTC time>`) into `runner.sync_state` and waits up to 900 s for `workvm_proof_result` (`<id> <cause>`, `-` for none).
+  The daemon's task `workvm_proof` looks every 5 s: it checks the boundary without the cached answer, starts a VM without a session, task or organization, checks the boundary again and deletes the VM; a device that is not ready is asked again every 10 s for 300 s.
+  Output `runner.workvm.proof state=<proven|failed> cause=<starting|slots|image|volume|boundary|no_room|start|silent|-> seconds=<n>`, exit 1 unless `proven`.
+  Every update of a runner ends with it (platform-release.md §2.5).
 - HOT-57: when the slot number shrinks (it follows the RAM), the slot accounts beyond it (`<prefix>wvm<NN>` up to 249)
   stay, but `install` first writes the wrapper and sudoers without them (the runner can no longer act as them), then
   kills every process of them before the new anchor loads (while the old anchor still names them); the new anchor ends
@@ -866,7 +872,7 @@ refused address-independently; private ranges are in the table.
   An installation the device started itself (`agent_runner.workvm.cli` `main`, ADR-1821 section 14) refuses instead while such an account runs a VM (`workvm_slots_busy`).
   With `--check` it changes nothing and answers, before the runner restarts, whether the settings give the device fewer slots than are installed, or one the anchor blocks, while a slot account runs a VM.
   With `--check-running`, for a runner that is not restarted, it refuses such a change whether a VM runs or not (`workvm_slots_changed`).
-  It never adds a slot: it keeps to those the installed wrapper names, which are the ones a runner counts at its start; when that wrapper names none of the slots of the settings or is an older one without a UID table, it refuses with `workvm_slots_busy` and `unknown`.
+  It never adds a slot: it keeps to those the installed wrapper names, which are the ones a runner counts at its start; when that wrapper names none of the slots of the settings or is an older one without a UID table, or is gone while the anchor is installed, it refuses with `workvm_slots_busy` and `unknown`.
   It refuses the same way unless every account the wrapper names and every UID the anchor blocks is found, because a lookup that fails looks like a missing account.
   `check` accepts such
   block-all rules of accounts that are not slots.
@@ -1053,7 +1059,7 @@ machine-id at first boot (cloud-init new instance-id).
     a Docker volume or of a container that no longer runs, and every `.git` there.
     Left out are only named places: the trees of the system and its package managers, the state of the image's services,
     and the caches, settings and histories the tools keep in a home directory (`SYSTEM_TREES`, `INSTALLED`,
-    `HOME_CACHES`, `HOME_FILES`);
+    `HOME_CACHES`, `HOME_FILES`), but not the private keys in `~/.ssh` and `~/.gnupg`;
   - every `.git` below `/workspace`, also in a git-ignored directory;
   - every file there that `workvm_sync` would bring back and that differs from the workspace: changed or new in the VM,
     or deleted there without the deletion being brought back;
@@ -1062,7 +1068,8 @@ machine-id at first boot (cloud-init new instance-id).
     Exempt are dependencies and caches a tool makes anew (`REMADE`, for example `node_modules`) and mirrored files that
     still have their content; only the execute bit of such a file is not compared.
 
-  Any doubt keeps the VM as a stopped one: a job, a background process of a job, a container, a service or cron table
+  Any doubt keeps the VM as a stopped one: a job, a background process of a job, also one started through `su -` or
+  `systemd-run`, a container, a service or cron table
   the task made or installed (whether it runs or not), or a call that still runs, a look that fails or takes longer than 30 seconds, a VM that does not answer, a runner restart since the last mirror, a last mirror of only a part of the workspace, a missing
   or incomplete checkpoint, a session VM that is gone or was replaced since (the work VM may then hold the only copy), a
   file that only the workspace of an ended session holds, a subagent's own VM (it has no checkpoint of its own).
@@ -1073,7 +1080,7 @@ machine-id at first boot (cloud-init new instance-id).
   The VM of an idle session stays, since it may wait for a test run or a review.
   On a platform device the
   reconcile step `workvm` stops every running work VM of an organization whose credit is used up (reason
-  `credit_exhausted`; not while the volume of the slot homes is away, §6.1).
+  `credit_exhausted`; while the volume of the slot homes is away, §6.1, only a VM on another device, which it deletes, below).
   A stopped VM holds no slot, no RAM and costs no runtime; the next call or `workvm.request` of
   the session starts it again (state `created` again; without credit: `credit_exhausted` / `unavailable`) through the
   queue, in its own slot once that slot is free and its RAM fits.
@@ -1314,6 +1321,17 @@ machine-id at first boot (cloud-init new instance-id).
   `runner.workvm_mirror`; `runner.workvm_image`.
   Runtime = `ended_at − started_at` (seconds, to the millisecond).
   No destination log.
+- A work VM the hub placed on another device (ML-18, runner migration `20261226224858_workvm_placed`, `agent_runner.workvm.placed_source`) has its row on the session's device all the same.
+  Its `slot` is NULL, `lima_name` is `placed-<id>`, and `remote_placement`, `remote_target` and `remote_ticket` name the hub's placement, the device that holds the VM and the ticket whose polls answer the placement.
+  `remote_key` holds the placement's call key, sealed with the storage key (purpose `work_call_key`), and goes when the row becomes `deleted`.
+  The session's calls use the VM like one of its own device: `workvm_exec` and the other tools, the workspace mirror, the jobs and the events of this section are the same; only the calls go to the target, as the sealed records of `agent_runner.workvm.remote`.
+  The start waits for the hub's word that the target started the VM, within the time a queued start has; a placement refused or lost before that is the hub's to place again, and its next answer names the new one.
+  A placed VM uses no slot, RAM or disk of the session's device and is not in its health, metrics or billing, which are the target's.
+  It has no stopped state: its disk is on the target and goes with the placement, so what stops a VM of this device (idle, a paused session, no credit) deletes a placed one, and what was installed in it is gone.
+  The idle end looks at the last use again under the VM's lock, so a call that ended just before keeps the VM; the end for missing credit and the end of an idle or orphaned browser VM do not wait while this device's volume is away.
+  Every end of the VM ends its placement at the hub (`POST /v1/device/work-placements/cancel`); while the hub does not take that, the row stays `deleting` and the daemon task `workvm_placed` tells it again.
+  That task also asks the hub every 60 s how each placement stands, takes up the placed VMs again after a restart of the runner, and ends a VM whose placement ended with the reason `failed`, its running jobs `lost`.
+  No long-lived process reaches a placed VM yet: the live picture of a browser and an SSH agent connection answer `workvm_unavailable` there.
 - Event `workvm.run` (scope `wg`, author the device, right `device_assigned_wg_session`, header `session` and `task`
   set): `{workvm_id, job_id, kind: "exec"|"browse", command, state: "running"|"exited"|"killed"|
   "timed_out"|"lost", exit_code, started_at, ended_at (null while running), duration_ms, output_bytes}`; `command`

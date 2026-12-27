@@ -2,17 +2,44 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
+
 import pytest
 
 from agent_hub.measuring import rules
 
+NOW = datetime(2026, 12, 27, 1, 0, tzinfo=UTC)
+
 
 def test_a_lost_vm_is_repeated_once() -> None:
-    assert [rules.after_loss(attempts, complete=False) for attempts in (1, 2)] == ["waiting", "unfinished"]
+    assert [rules.after_loss(losses, complete=False) for losses in (1, 2)] == ["waiting", "unfinished"]
 
 
 def test_a_vm_lost_after_its_last_row_has_nothing_to_repeat() -> None:
-    assert [rules.after_loss(attempts, complete=True) for attempts in (1, 2)] == ["done", "done"]
+    assert [rules.after_loss(losses, complete=True) for losses in (1, 2)] == ["done", "done"]
+
+
+@pytest.mark.parametrize(
+    ("placed", "started", "offline", "expected"),
+    [
+        (14, None, None, None),
+        (15, None, None, "not_started"),
+        (15, None, 60, "not_started"),  # a VM that never existed is not lost
+        (200, 119, None, None),
+        (200, 120, None, "vm_silent"),
+        (60, 50, 14, None),
+        (60, 50, 15, "device_lost"),
+        (60, 10, 30, None),  # it started the VM after the connection the hub knows of
+    ],
+)
+def test_how_long_a_placed_vm_is_waited_for(
+    placed: int, started: int | None, offline: int | None, expected: str | None
+) -> None:
+    def ago(minutes: int | None) -> datetime | None:
+        return None if minutes is None else NOW - timedelta(minutes=minutes)
+
+    since = rules.silent(NOW, placed_at=NOW - timedelta(minutes=placed), started_at=ago(started), offline=ago(offline))
+    assert since == expected
 
 
 @pytest.mark.parametrize(

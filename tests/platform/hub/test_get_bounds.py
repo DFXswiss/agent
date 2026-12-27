@@ -101,6 +101,8 @@ BOUNDS: dict[str, str] = {
     # ADR-2895: the ten ignored entries that count again first; a page of 100 rows of the lists with its `next`
     "/v1/orgs/{org}/github/{owner}": "capped:10",
     "/v1/orgs/{org}/github/{owner}/entries": "capped:100",
+    # the two reviews of one release pull request and at most `release.review_page.START_IN_MAX` workgroups
+    "/v1/orgs/{org}/release-reviews": "capped:10",
     "/v1/orgs/{org}/records/{record}/findings": "capped:50",
     # ADR-1516: the organization's one setting of at most `pulls.overview.MAX_REPOS` (50) repositories, and one count
     # per repository of that setting
@@ -225,6 +227,8 @@ BOUNDS: dict[str, str] = {
     "/v1/me/vault-confirmations": "capped:100",  # agent_hub.vault.hold.MAX_CONFIRMATIONS, the query's LIMIT
     # ADR-1750 G1: the caller's open step confirmations, `cut` beyond agent_hub.stepconfirm.person.LIST_LIMIT
     "/v1/me/step-confirmations": "capped:50",
+    # the leads and the watched tasks, each `cut` beyond agent_hub.orchestration.store.LIST_LIMIT
+    "/v1/me/orchestration": "capped:500",
     "/v1/me/credentials": "structural: one record per credential kind (closed list)",
     "/v1/me/credentials/{kind}": ONE,
     # ADR-1027: one record per model credential kind (closed list) and every valid central executor
@@ -365,6 +369,8 @@ BOUNDS: dict[str, str] = {
     "/v1/orgs/{org}/topics/{topic}/workflow/move": ONE,
     # ADR-906 section 9 (WM-16a), agent_hub.watchers.store: `before` and `limit` (LIST_MAX 200)
     "/v1/tasks/{task}/watchers": "paged",
+    # #2892, agent_hub.sessions.of_task: `before` and `limit` (LIST_MAX 200)
+    "/v1/tasks/{task}/sessions": "paged",
     # ADR-906 section 9 (WM-16b), agent_hub.worklogs.store: `before` and `limit` (LIST_MAX 200)
     "/v1/tasks/{task}/worklogs": "paged",
     # ADR-906 section 8 (WM-14), agent_hub.automation: the catalog's fixed lists (`catalog.described`: the triggers,

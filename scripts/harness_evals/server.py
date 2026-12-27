@@ -85,6 +85,9 @@ class Handler(BaseHTTPRequestHandler):
             status, body = self.api.post(self.path, raw)
         except ValueError:
             status, body = 400, {"error": "invalid_body"}
+        except Exception as error:
+            self.api.platform.gap(f"{self.path[:80]} broke: {type(error).__name__}")
+            status, body = 500, {"error": "upstream_error"}
         self._answer(status, body)
 
     def _answer(self, status: int, body: dict[str, Any] | None) -> None:

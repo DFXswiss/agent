@@ -21,6 +21,11 @@
 // now by the hub's rule (a fresh sample, neither set aside nor stopped, an agent VM with an occupying session or a
 // running work or CI VM). A device closed for new sessions carries its `pause`; `online` stays its presence. An older
 // hub that sends none of them reads as null ("not known"), never as zero.
+//
+// The hub keeps its answer ready and builds a new one with every read. It names the hub time the answer was built for
+// (`built_at`) and marks an answer more than 5 s older than the request (`outdated`); until it stored its first answer
+// it refuses with `503 unavailable` and `Retry-After` (`ui/screens/platform-fleet/useFleet.ts` reads that as "being
+// built", not as a failure). An older hub sends neither field.
 import { isSample, type MetricSample } from '../monitoring/overview';
 import { HubError, type SignedClient } from '../net/signedFetch';
 import {
@@ -284,10 +289,25 @@ export interface Fleet {
   readonly vms_truncated?: boolean;
   /** The hub cut the orgs it describes: an org it did not describe is shown as a team (its ID). */
   readonly orgs_truncated?: boolean;
+  /** The hub time the answer was built for (`built_at`); absent from an older hub or when malformed. */
+  readonly built_at?: string;
+  /** The hub built the answer more than 5 s before the request (`outdated`) and is building a fresh one: the data is
+   *  shown, but not as live, with its `built_at`. Absent while it is fresh, from an older hub, or without a valid
+   *  `built_at` (nothing to name); the client judges no age of its own. */
+  readonly outdated?: true;
 }
+
+/** An answer the hub marked outdated, with the time it was built for. */
+export type OutdatedFleet = Fleet & { readonly built_at: string; readonly outdated: true };
+
+/** The shown answer is one the hub marked outdated (`parseFleet` keeps the mark only with its `built_at`). */
+export const isOutdated = (fleet: Fleet | null): fleet is OutdatedFleet =>
+  fleet?.outdated === true && fleet.built_at !== undefined;
 
 const isText = (value: unknown): value is string => typeof value === 'string';
 const isTextOrNull = (value: unknown): value is string | null => value === null || isText(value);
+/** A time of the hub that the client can show (`Date.parse` reads it). */
+const isTime = (value: unknown): value is string => isText(value) && !Number.isNaN(Date.parse(value));
 const isCountOrNull = (value: unknown): value is number | null =>
   value === null || (Number.isSafeInteger(value) && (value as number) >= 0);
 const KINDS: readonly string[] = ['agent', 'pool', 'work', ...TEST_KINDS];
@@ -609,6 +629,7 @@ export function parseFleet(body: unknown): Fleet {
     ...(body.devices_truncated === true && { devices_truncated: true }),
     ...(body.vms_truncated === true && { vms_truncated: true }),
     ...(body.orgs_truncated === true && { orgs_truncated: true }),
+    ...(isTime(body.built_at) && { built_at: body.built_at, ...(body.outdated === true && { outdated: true }) }),
   };
 }
 

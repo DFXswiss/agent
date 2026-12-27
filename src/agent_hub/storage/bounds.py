@@ -337,6 +337,10 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "latest",
             "one row: from which hour on the token use per hour is complete (20261225031248_subscription_usage_hour)",
         ),
+        "usage_day_fill": (
+            "latest",
+            "one row per source (two): which hours of the token use are in the day sums (20261226115432_usage_day)",
+        ),
         "audit_verify": ("latest", "one row: how far the job verified the audit chain"),
         "topic_move_scan": ("latest", "one row: the topic the round of the job workflows.moves looked at last"),
         "event_audit_cover": ("latest", "one row per scope: how far the audit job summarised"),
@@ -398,6 +402,15 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one row per workgroup and VM (or none) with open sessions: their folded number, written only by the job"
             " monitoring.session_counts, the row of a number that reaches 0 removed (V57,"
             " 20261222182519_session_active_order)",
+        ),
+        "token_usage_late": (
+            "retention",
+            "what was added to an hour of token_usage after its day sums took it; the job subscriptions.sum_usage_days"
+            " adds the rows to the day sums and deletes them every second (20261226115432_usage_day)",
+        ),
+        "subscription_usage_late": (
+            "retention",
+            "the same of subscription_usage (20261226115432_usage_day)",
         ),
         "session_figure": (
             "latest",
@@ -616,7 +629,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "pull_record": (
             "record",
             "one per record of a core pull request at a head, at most one review record per run and head, one local CI"
-            " record per session and run at a head and one release record per type and head, append-only",
+            " record per session and run at a head and one release record per type, head and task, append-only",
         ),
         "pull_finding": ("record", "at most 50 per record of a core pull request, append-only"),
         "task_todo_item": ("entity", "one per to-do of a task, never deleted (E-66); at most 200 open per task"),
@@ -856,6 +869,12 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "record",
             "one per refused request of an agent on a step of the person, kept by decision (ADR-1750 gap G1, E-66)",
         ),
+        "orchestrator_claim": ("latest", "one per user: the claim on the passes of the user's orchestrators"),
+        "orchestrator_lead": (
+            "entity",
+            "one per user and task or pull request an orchestrator of the user led, its last lead (E-66)",
+        ),
+        "orchestrator_watch": ("entity", "one per user and task the user's orchestrators watch or watched (E-66)"),
         "release_request": (
             "entity",
             "one per release text of DFXswiss/agent a person approved, a few per staging head (ADR-1821)",
@@ -874,7 +893,9 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "measuring_run": ("record", "one per core repository and night, and one per start by hand (ADR-2852)"),
         "measuring_job": ("record", "one per VM of a measuring run: per test run or batch of endpoints (ADR-2852)"),
         "measuring_row": ("record", "one per row of the two lists a measuring run renews (ADR-2852)"),
+        "measuring_setting": ("record", "one per organization that measures (ADR-2852)"),
         "release_canary": ("entity", "at most one per release request: its canary task (ADR-1821 section 13)"),
+        "release_review_run": ("entity", "at most one per task: the review of a release a person started"),
         "release_update": ("entity", "at most one per release request and platform device (ADR-1821 section 14)"),
         "release_overview": ("latest", "one per release pull request: what it brings, what GitHub requires (ADR-1821)"),
         "release_exception": (
@@ -965,6 +986,25 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             " (20261225031248_subscription_usage_hour)",
         ),
         "token_usage": ("record", "tokens per session, person, access kind and five-minute slot (ADR-896 section 8)"),
+        "token_usage_person_day": (
+            "record",
+            "the sums of token_usage per organization and person, twelve rows per day with use, one per minute an hour"
+            " can begin at (20261226115432_usage_day)",
+        ),
+        "token_usage_access_day": (
+            "record",
+            "the sums of token_usage per organization and access kind, twelve rows per day (20261226115432_usage_day)",
+        ),
+        "subscription_usage_org_day": (
+            "record",
+            "the sums of subscription_usage per subscription and organization, twelve rows per day"
+            " (20261226115432_usage_day)",
+        ),
+        "subscription_usage_person_day": (
+            "record",
+            "the sums of subscription_usage per person, subscription and organization, twelve rows per day"
+            " (20261226115432_usage_day)",
+        ),
         # --- records kept by decision ---
         "audit": (
             "record",

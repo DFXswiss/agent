@@ -34,6 +34,8 @@
     "workvm": "execution:VM",
     "workvm_disk": "execution:VM",
     "workvm_health": "execution:VM",
+    "workvm_placed": "execution:VM",
+    "workvm_proof": "execution:VM",
     "ws": "execution:support"
   },
   "requests": {
@@ -337,6 +339,9 @@
     },
     "agent_runner.workvm.browser_live": {
       "/v1/device/sessions/{session}/browser/live": "execution:session"
+    },
+    "agent_runner.workvm.placed_source": {
+      "/v1/device/work-placements/cancel": "execution:VM"
     },
     "agent_runner.workvm.placed_target": {
       "/v1/device/work-placements/report": "execution:VM"

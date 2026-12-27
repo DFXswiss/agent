@@ -174,6 +174,7 @@ def test_device_rows_are_complete(index: dict[str, Any], contracts: Contracts) -
         "ML-06",  # ADR-2020 D-2020-7: a device asks for the link of a work VM's guest and reads the state of its links
         "CI-START",  # a device fetches the open starts of heavy checks of its workgroups and reports their end
         "ADR-1821",  # section 7: a central executor asks whether it may write the GitHub approval of a release
+        "ADR-2852",  # a device starts a VM of a measuring run placed on it and reports its end
         "PULL-RECORDS",  # a device reads the review facts of a head from the hub (pull-request-records.md)
     )
     later = {e["path"] for e in index["endpoints"] if e["owner"] in owners}
@@ -365,10 +366,11 @@ def test_operation_bodies_cover_every_type_and_read_tool(contracts: Contracts) -
             ]
         else:
             assert variant["properties"]["params"] == whole
+    # a tool without a read audit writes no event either: it returns text of the image (get_reference, ADR-2944)
     tools = [
         t["tool"]
         for t in load_json(CONTRACTS / "mcp" / "INDEX.json")["tools"]
-        if t["via"] == "platform.query" or t["via"] == "local"
+        if t["via"] in ("platform.query", "local") and t["read_audit"] is not None
     ]
     reads = events["body_platform_read"]["oneOf"]
     assert [v["properties"]["tool"]["const"] for v in reads] == tools

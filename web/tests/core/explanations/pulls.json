@@ -2,6 +2,10 @@
   "catalogs": ["github-owner", "githubnav", "pullnav", "pulls", "repos"],
   "open": 0,
   "texts": {
+    "github-owner.entries.no-repo": "empty",
+    "github-owner.entries.old": "error",
+    "github-owner.failed.kept": "error",
+    "github-owner.file.failed": "error",
     "github-owner.file.refused": "error",
     "github-owner.file.waiting": "state",
     "github-owner.hold.list.tests": "state",
