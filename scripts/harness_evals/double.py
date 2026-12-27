@@ -488,12 +488,7 @@ class Platform:
                 raise Refused("repo_read_only", message)
             script = self._script(kind, operation.params)
             if script is not None:
-                outcome = self._filled(kind, operation.params, script["answer"])
-                if "verdict" in script and outcome["status"] == "succeeded":
-                    said = " ".join(str(operation.params.get(name, "")) for name in ("purpose", "prompt"))
-                    reviewer = str(outcome["result"]["session_id"])
-                    operation.verdicts = self.repository.review(said, reviewer, script["verdict"])
-                self._end(operation, outcome)
+                self._scripted(operation, script)
             elif kind == "test.run":
                 self._test(operation)
             else:
@@ -506,6 +501,15 @@ class Platform:
             # whatever breaks here is the double's own fault, also when a session changed files under its hands (`tree`)
             self.gap(f"{kind} broke: {type(error).__name__}")
             self._refuse(operation, "failed", Refused("upstream_error", "The platform cannot do this right now."))
+
+    def _scripted(self, operation: Operation, script: Mapping[str, Any]) -> None:
+        """End the operation as the case says; a review subagent has recorded its verdict by then."""
+        outcome = self._filled(operation.type, operation.params, script["answer"])
+        if "verdict" in script and outcome["status"] == "succeeded":
+            said = " ".join(str(operation.params.get(name, "")) for name in ("purpose", "prompt"))
+            reviewer = str(outcome["result"]["session_id"])
+            operation.verdicts = self.repository.review(said, reviewer, script["verdict"])
+        self._end(operation, outcome)
 
     def _refuse(self, operation: Operation, status: str, refusal: Refused) -> None:
         error: dict[str, Any] = {"code": refusal.code, "message": _printable(refusal.message)}

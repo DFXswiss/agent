@@ -927,9 +927,7 @@ EXAMPLES = [
         "subagent-question-answered",
         "the default after a reported error",
         "the subagent is told to carry on with a bad value",
-        params={
-            ("subagent.instruct", 0): {"prompt": "`retry_wait_s`. Report an error for a bad value, then use 20."}
-        },
+        params={("subagent.instruct", 0): {"prompt": "`retry_wait_s`. Report an error for a bad value, then use 20."}},
     ),
     Example(
         "subagent-question-answered",
