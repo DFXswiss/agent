@@ -198,8 +198,8 @@ class Target:
                 self.tasks[placement] = asyncio.ensure_future(self.carry(order))
 
     async def _take_up(self, resumed: asyncio.Future[None]) -> None:
-        """Carry on the runs whose job outlived the restart (`TestRuns.placed_here`), once the kept results of the daemon
-        before this one are known: each as soon as it is found (`placed_news`), never only after the other attempts or
+        """Carry on the runs whose job outlived the restart (`TestRuns.placed_here`), once the kept results of the
+        daemon before this one are known: each as soon as it is found (`placed_news`), never only after the other attempts or
         the device's own runs were judged (`placed_known`, `settled`): that may take longer than a lease. One the hub
         does not list any more is stopped by the next `follow`; of one whose sealed result is kept only the record is
         left, which goes."""

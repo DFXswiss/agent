@@ -2117,15 +2117,18 @@ class TestRuns:
         due = {key: here for key, here in due.items() if key not in self.removing and self._time_over(here)}
         if due and await self.workvms.volume_pass():
             for placement, here in due.items():
-                work = self.workvms._step(
-                    "untaken_pass", f"workvm_id={here.vm.id}", self._delete_untaken(placement, here)
-                )
-                self.removing[placement] = task = asyncio.create_task(work)
-                task.add_done_callback(lambda _done, key=placement: self.removing.pop(key, None))
+                self._delete_aside(placement, here)
         for placement, here in list(self.placed_here.items()):
             if here.gone and (self.store.now() - here.found).total_seconds() >= LOST_SECONDS:
                 del self.placed_here[placement]
                 self._forget_aside(here.task_id, placement)
+
+    def _delete_aside(self, placement: str, here: PlacedHere) -> None:
+        """`_delete_untaken` in a task of its own (`removing`)."""
+        deletion = self._delete_untaken(placement, here)
+        step = self.workvms._step("untaken_pass", f"workvm_id={here.vm.id}", deletion)
+        self.removing[placement] = task = asyncio.create_task(step)
+        task.add_done_callback(lambda _done: self.removing.pop(placement, None))
 
     async def _delete_untaken(self, placement: str, here: PlacedHere) -> None:
         """Delete the attempt's VM unless the target took the attempt up meanwhile. It counts as gone only once it is: a

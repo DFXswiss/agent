@@ -945,8 +945,8 @@ def test_a_result_the_runner_before_kept_is_never_settled_or_offered_again(
 def test_a_result_taken_while_the_record_of_its_run_is_judged_is_never_settled_or_offered_again(
     scene: dict[str, Device], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The next runner has read the record when the source takes the result, so record, result and `kept` are gone by the
-    time the target looks: only `before` still names the attempt."""
+    """The next runner has read the record when the source takes the result, so record, result and `kept` are gone by
+    the time the target looks: only `before` still names the attempt."""
     monkeypatch.setattr(placed_target, "STOP_S", 0.05)
     hub = FakeHub(choose=lambda refused: DEVICE_B)
     forgetting = asyncio.Event()
