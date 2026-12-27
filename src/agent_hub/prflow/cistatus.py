@@ -262,8 +262,8 @@ class Start:
 
     def ran_nothing(self, workflows: int) -> bool:
         """The start surely started no run of the head's light workflows: refused before its first request, or the
-        request of its one workflow refused for good. Of several workflows only the first refusal is recorded, so the
-        others may have started."""
+        request of its one workflow refused for good. Of several workflows only one refusal is recorded, the first that
+        passes by itself, else the first (`live.GitHubWriter._each`), so the others may have started."""
         code = self.refused
         return code is not None and not self.unclear and (workflows == 1 or code in BEFORE_SENDING)
 

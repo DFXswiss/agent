@@ -146,7 +146,7 @@ device names its subscription as the plaintext `slot`, so logins of different su
   link). The check for humans is done by a person; the platform only carries the click.
 - Every `claude.login` root to such a device says `extended: true`: the tool understands `verify`, `authorize.reason`
   and the new progress stages (`devicereq`).
-- `subscriptions add|login --vnc` (ADR-106, only the user's own identity, only with a device that announced `vnc`):
+- `subscriptions add|login --vnc` (ADR-106, only with a device that announced `vnc`):
   the root says `vnc: true`; when the device answers `needs_human` with `vnc_available`, the tool opens the screen of
   the check by VNC on its own (`agent_platform.vnc.take_over`, no link to click) and follows the login again after the
   connection ended; the result carries the connection's outcome under `vnc`.
@@ -859,10 +859,7 @@ def _next(request_id: str, found: dict[str, Any]) -> str | None:
         )
         if not found.get("vnc_available"):
             return human
-        return (
-            f"{human}; where this tool is signed in as the user, also on its screen with "
-            f"`agent-platform vnc --login {request_id}`"
-        )
+        return f"{human}; or open its screen for your user with `agent-platform vnc --login {request_id}`"
     if found["step"] in ("progress", "waiting"):
         return f"agent-platform subscriptions check --request {request_id}"
     return None
@@ -1102,8 +1099,6 @@ def _run_login(
     """Send the login of `record_id` (`known`: an existing record, `login --id`; `org`: one of that organization,
     ADR-1892) and follow it up to `--wait`; a failure after it was sent says what is running (`_resumable`)."""
     screen = getattr(args, "vnc", False) is True
-    if screen:
-        vnc.human_only(account)
     wide = parallel or entry["extended"] or screen
     target = _device(account, args.device, parallel=wide, screen=screen, org=org)
     prepared = _start(account, target, record_id, {**entry, "vnc": screen}, org)
@@ -2208,7 +2203,7 @@ def _login_options(sub: Any) -> None:
     sub.add_argument(
         "--vnc",
         action="store_true",
-        help="when a check for humans waits, open its screen by VNC for the user (only the user's own identity)",
+        help="when a check for humans waits, open its screen in your user's VNC viewer on this computer",
     )
 
 

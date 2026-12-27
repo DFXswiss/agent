@@ -163,6 +163,9 @@ SPA_ROUTES = (
     "/o/{org}/settings/task-handling",
     # the setting of the open pull request overview (ADR-1516)
     "/o/{org}/settings/pull-overview",
+    # when the hub merges (ADR-1153, amendment of 2026-12-26): the first rules and the full list
+    "/o/{org}/settings/merge-rules",
+    "/o/{org}/settings/merge-rules/all",
     # the pages of milestones (ADR-1049 section 9); the web client hides them while the feature is off
     "/o/{org}/milestones",
     "/o/{org}/milestones/all",
@@ -215,6 +218,8 @@ SPA_ROUTES = (
     # every start of checks of that pull request in one workgroup, the sub-page of its section "Heavy checks"
     # (docs/platform/pull-request-records.md, "The comments end")
     "/github/{owner}/{repo}/pull/{number}/ci-starts/{wg}",
+    # every note of tasks about that pull request in one organization, the list page of its notes card (ADR-2925)
+    "/github/{owner}/{repo}/pull/{number}/notes/{org}",
     # the approval page of a production deploy request (ADR-849 section 7), the link the people of a target receive
     "/deploy/{target}/{request}",
     # its sub-page of every approval key of the person (calm pages C3 and C4)

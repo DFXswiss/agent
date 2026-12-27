@@ -929,6 +929,8 @@ export function OverviewScreen() {
         </p>
       )}
       <MoreFilters>{moreControls}</MoreFilters>
+      {/* above the tasks: their list reads on while it is scrolled, so nothing stands below it */}
+      {startViews}
       {list !== null && situation !== null ? (
         // a situation of the start page: its tasks as the hub's attention list of the route's organization, searched
         // by the title of the filter card
@@ -1018,7 +1020,6 @@ export function OverviewScreen() {
           )}
         </div>
       )}
-      {startViews}
     </Page>
   );
 }

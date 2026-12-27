@@ -86,6 +86,8 @@ export const VIEW_PATTERNS = {
     '/o/:org/skills',
     '/o/:org/settings/task-handling',
     '/o/:org/settings/pull-overview',
+    '/o/:org/settings/merge-rules',
+    '/o/:org/settings/merge-rules/all',
   ],
   'platform-invites': ['/platform/invites'],
   'platform-fleet': [
@@ -173,6 +175,8 @@ export const VIEW_PATTERNS = {
     '/github/:owner/:repo/pull/:number/all',
     // every start of checks of that pull request in one workgroup (docs/platform/pull-request-records.md)
     '/github/:owner/:repo/pull/:number/ci-starts/:wg',
+    // every note of tasks about that pull request in one organization (ADR-2925)
+    '/github/:owner/:repo/pull/:number/notes/:org',
     // the overview page of a GitHub owner and the lists behind its figures (ADR-2895)
     '/github/:owner',
     '/github/:owner/tests',

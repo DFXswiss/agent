@@ -313,6 +313,7 @@ function PersonSessions({ person }: { readonly person: PersonUsage }) {
         size={SESSIONS_PAGE}
         page={SESSIONS_PAGE}
         maxRows={SESSIONS_MAX_ROWS}
+        byHand
         testId="subusage.sessions.rows"
         className="flex min-w-0 flex-col divide-y divide-gray-100"
         rowClassName="min-w-0 py-2"

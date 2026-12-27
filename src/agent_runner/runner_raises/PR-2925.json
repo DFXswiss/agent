@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner refuses pull.note and pull.note_list as unknown types, names no plain_comment in its registration and hands no notice of the kind note"}
