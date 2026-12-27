@@ -19,7 +19,7 @@ hub volume/automation and boards,2026-12-26T20:00:17Z,201.518,2,pass,
 
 hub volume/calls,2026-12-24T13:32:14Z,2289.544,4,fail,2027-01-24T00:00:00Z
 
-hub volume/tasks and topics,2026-12-27T00:28:03Z,1169.683,4,fail,2027-01-24T00:00:00Z
+hub volume/tasks and topics,2026-12-27T04:38:03Z,964.603,4,fail,2027-01-24T00:00:00Z
 
 hub/agents,2026-12-26T22:18:15Z,199.887,4,pass,
 
@@ -63,7 +63,7 @@ hub/capacity,2026-12-27T01:31:04Z,311.359,2,pass,
 
 hub/capacity: rebalance and run placement,2026-12-26T22:06:31Z,263.596,2,fail,2027-01-10T00:00:00Z
 
-hub/capacity: work start,2026-12-27T02:39:53Z,593.306,4,fail,2027-01-24T00:00:00Z
+hub/capacity: work start,2026-12-27T04:30:20Z,515.300,4,fail,2027-01-24T00:00:00Z
 
 hub/central,2026-12-26T23:47:38Z,342.522,4,pass,
 
