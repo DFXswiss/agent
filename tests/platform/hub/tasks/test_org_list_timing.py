@@ -13,9 +13,9 @@ of 200 tasks per filter, and of the second where the filter leaves one - of 10 t
 workgroups -, every single one below 100 ms; the suite's statement guard holds every statement to the same bound. Two
 kinds of pages find few tasks in the whole volume: the own tasks of the third person (`FEW`), and the last page of the
 reader of many workgroups (`ENDS`), whose cursor leaves `LAST` tasks while the total still counts the whole list. The
-slowest trees of the query language found on this route are three of the filters, one that half of the tasks match and
-two that none does; all the worst trees are in `test_query_cost.py`. The figures at 100,000 tasks are in the hub call
-inventory (`P-PR2831.md`).
+slowest trees of the query language found on this route are four of the filters, one that half of the tasks match, two
+that none does and one of 49 different `linkedTasks` that few tasks match; all the worst trees are in
+`test_query_cost.py`. The figures at 100,000 tasks are in the hub call inventory (`P-PR2831.md`).
 """
 
 from __future__ import annotations
@@ -42,7 +42,7 @@ WORKGROUPS = 450
 READABLE = 400
 TASKS = 40_000
 _ID = "('0193{kind}-0000-7000-8000-' || lpad(to_hex({value}), 12, '0'))::uuid"
-WG, TASK, SESSION, EVENT, TOPIC, PERSON = (_ID.replace("{kind}", f"c00{index}") for index in range(6))
+WG, TASK, SESSION, EVENT, TOPIC, PERSON, LINK = (_ID.replace("{kind}", f"c00{index}") for index in range(7))
 VOLUME = f"""
 SET session_replication_role = replica;
 INSERT INTO hub.wg (id, org_id, is_default, created_seq)
@@ -92,6 +92,10 @@ INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, created_at, sea
 SELECT t.wg_id, 1, md5(t.number::text), t.id, {SESSION.format(value="s.g")}, t.created_at, repeat('A', 379),
   CASE WHEN t.state = 'closed' THEN 'merged' END, t.closed_at, t.closed_at
 FROM hub.task t JOIN seed s ON s.id = t.id WHERE s.g %% 3 = 0;
+INSERT INTO hub.task_link (id, org_id, from_task_id, to_task_id, kind, created_by, created_at)
+SELECT {LINK.format(value="n")}, %(org)s, {TASK.format(value="13 + 898 * n")},
+  {TASK.format(value="13 + 898 * (n + 1)")}, 'blocks', %(writer)s, %(now)s
+FROM generate_series(0, (%(tasks)s - 13) / 898 - 1) n;
 DROP TABLE seed;
 SET session_replication_role = origin
 """
@@ -123,6 +127,7 @@ SEEDED = (
     "hub.session",
     "hub.event",
     "hub.pr_link",
+    "hub.task_link",
 )
 
 
@@ -141,6 +146,12 @@ def _filters(wg: str) -> dict[str, dict[str, Any]]:
     unmatched = json.dumps({"where": {"or": [others] * query.MAX_LEAVES}}, separators=(",", ":"))
     nobody = {"field": "topic", "op": "=", "value": "0193c004-0000-7000-8000-00000000ffff"}
     either = json.dumps({"where": {"or": [others, nobody]}})
+    # the tasks of the small workgroup, each linked to the next one (`VOLUME`)
+    linked = [
+        {"field": "task", "op": "in", "list": {"fn": "linkedTasks", "args": [{"number": 1013 + 898 * n}]}}
+        for n in range(query.MAX_LEAVES - 1)
+    ]
+    lists = json.dumps({"where": {"or": [*linked, others]}}, separators=(",", ":"))
     return {
         "all": {},
         "mine": {"mine": "1"},
@@ -163,6 +174,7 @@ def _filters(wg: str) -> dict[str, dict[str, Any]]:
         "the slowest tree": {"query": slowest},
         "a tree without a match": {"query": unmatched},
         "either of two without a match": {"query": either},
+        "one of 49 lists of few tasks": {"query": lists},
     }
 
 

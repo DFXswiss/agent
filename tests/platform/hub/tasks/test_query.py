@@ -15,6 +15,7 @@ import logging
 import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from random import Random
 from typing import Any, cast
@@ -1540,6 +1541,42 @@ def test_the_lists_of_a_group_are_one_membership_test(desk: Desk) -> None:
     assert clause.count("t.id IN (") == 1, clause
     assert " UNION ALL " not in clause, clause
     assert _ids(_list(desk, {"where": {"or": [children, children]}})) == []
+
+
+def test_what_a_query_requires_beside_the_record_checks_its_lists_together() -> None:
+    """`query.required_of` writes the ways of a tree flat: the list functions of its alternatives are one membership
+    test, however the tree groups them and also under `not`. A list under `not` is the opposite list only for a field
+    that always has a value."""
+    reader = Reader(UUID(A_USER), NOW, UTC, lambda: [UUID(A_USER)])
+    linked = [_leaf("task", "in", list={"fn": "linkedTasks", "args": [{"number": n}]}) for n in range(1, 6)]
+    without = [{**leaf, "op": "not_in"} for leaf in linked]
+    merge, todo = _leaf("situation", "in", values=["merge"]), _leaf("status", "=", value="todo")
+
+    def beside(tree: Json) -> tuple[str, list[Any]]:
+        required = query.required_of(query.parse(json.dumps({"where": tree})), reader, read.COUNTED_SOURCES)
+        assert required is not None
+        assert required.beside is not None
+        return required.beside
+
+    together = beside({"or": [*linked, merge]})
+    assert (together[0].count("t.id IN ("), together[0].count("unnest(")) == (1, 2)
+    for tree in (
+        {"or": [*({"and": [leaf]} for leaf in linked), merge]},
+        {"or": [{"or": linked[:2]}, merge, {"or": [{"or": linked[2:4]}, linked[4]]}]},
+        {"not": {"and": [*({"not": leaf} for leaf in linked), {"not": merge}]}},
+        {"not": {"and": [*without, {"not": merge}]}},
+    ):
+        assert beside(tree) == together, tree
+    # beside a clause all alternatives need, too: the lists are not split over them
+    clause, _params = beside({"and": [todo, {"or": [*linked[:3], {"or": [merge, *linked[3:]]}]}]})
+    assert (clause.count("t.id IN ("), clause.count("t.status")) == (1, 1)
+    clause, _params = beside({"or": [{"not": {"or": [*linked, todo]}}, merge]})
+    assert (clause.count("t.id NOT IN ("), clause.count("t.id IN ("), clause.count("NOT COALESCE(")) == (1, 0, 1)
+    listed = query.parse(json.dumps({"where": linked[0]})).where
+    assert isinstance(listed, query.Leaf)
+    assert query._flat(query.Not(listed)) == replace(listed, op="not_in")
+    maybe = replace(listed, field=replace(listed.field, nullable=True))
+    assert query._flat(query.Not(maybe)) == query.Not(maybe)
 
 
 def test_the_clauses_without_a_derived_value_stay_outside_the_sub_select(

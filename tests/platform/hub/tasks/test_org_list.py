@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 from typing import Any
+from uuid import UUID
 
 import pytest
 
@@ -418,6 +419,57 @@ def test_a_query_of_the_attention_record_starts_from_the_records_that_meet_it(
     wanted = [task["id"] for task in made if task["situation"] and task["status"] == "inProgress"]
     assert _walked(desk, admin, query=json.dumps({"where": either})) == (wanted, len(wanted))
     assert set(held) == {None, len(merge)}
+
+
+def test_a_query_answers_from_one_snapshot(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The records that meet a query are read before the list, in the same snapshot: while one task ceases to match and
+    another comes to between the two reads, the answer is that of the time before, not an empty list."""
+    writer = desk.scene.writer
+    first, second = _capture(desk, writer), _capture(desk, writer)
+    record = (
+        "UPDATE hub.task_attention SET category = %s, reason = %s, ref_kind = NULL, ref_id = NULL WHERE task_id = %s"
+    )
+    desk.execute(record, "needs_decision", "merge", first)
+    desk.execute(record, "working", "working", second)
+    merge = json.dumps({"where": {"field": "situation", "op": "in", "values": ["merge"]}})
+    first_read = read._held
+    changes = [("working", "working", first), ("needs_decision", "merge", second)]
+
+    def overtaken(*given: Any) -> Any:
+        found = first_read(*given)
+        while changes:
+            desk.execute(record, *changes.pop())
+        return found
+
+    monkeypatch.setattr(read, "_held", overtaken)
+    assert _listed(desk, writer, query=merge) == ([first], 1)
+    assert changes == []
+    assert _listed(desk, writer, query=merge) == ([second], 1)
+
+
+def test_the_list_takes_every_clause_of_a_joined_condition(desk: Desk) -> None:
+    """The statement checks each clause it is given beside its join of the attention record, however many they are, and
+    the filters after them."""
+    writer = desk.scene.writer
+    first, second, _other = (_capture(desk, writer) for _ in range(3))
+    working = "UPDATE hub.task_attention SET category = 'working', reason = 'working' WHERE task_id = ANY(%s::uuid[])"
+    desk.execute(working, [first, second])
+    desk.execute("UPDATE hub.task SET urgency = 'urgent' WHERE id = %s", first)
+    joins = [f"CROSS JOIN LATERAL ({codes}) {alias}" for alias, codes in read.COUNTED_SOURCES.items()]
+    clauses, params = ["att.situation = %s", "t.urgency = %s"], ["working", "urgent"]
+    with desk.hub.pool.connection() as connection:
+        for count, state, wanted in ((1, None, [second, first]), (2, None, [first]), (2, "closed", [])):
+            found = read.list_org_tasks(
+                connection,
+                UUID(desk.org),
+                [UUID(desk.wg)],
+                state=state,
+                before=None,
+                limit=10,
+                ticket=read.TicketFilter(),
+                joined=(clauses[:count], params[:count], joins),
+            )
+            assert ([row["task_id"] for row in found["tasks"]], found["total"]) == (wanted, len(wanted))
 
 
 def test_the_total_is_counted_up_to_its_bound(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:

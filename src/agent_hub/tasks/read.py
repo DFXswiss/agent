@@ -413,7 +413,8 @@ def list_org_tasks(
     A walk through the tasks that finds few of them ends nowhere and reads the attention record of every task (75 ms
     and more at 100,000 tasks). So the records `required` asks for are read first, and when they are few, the statement
     reads the records of their tasks alone and of those the query can match without one (`_narrowed`). It still checks
-    the whole filter; a task whose record meets it only since that first read is on the list the next time it is read.
+    the whole filter. The caller of a query runs both in one snapshot (`REPEATABLE READ`): else a task whose record came
+    to meet it between them would be missing beside one whose record ceased to, an answer of no moment.
 
     The page and the total are one statement, so one snapshot: `matched` walks the tasks in the list's order (the index
     `task_org_activity`), as IDs with their activity, and ends at the total's bound (ADR-1191). The first page is its
@@ -422,6 +423,10 @@ def list_org_tasks(
     (`prepare=False`): the generic plan of a prepared statement knows neither how many workgroups the caller reads nor
     what a filter leaves."""
     clauses_of, params_of, joins = joined
+    if joins:
+        # one condition, not one per clause: the planner takes each for a filter that halves the tasks, and for many of
+        # them it reads and sorts every task instead of ending the walk; `_narrowed` holds what the task alone decides
+        clauses_of = [f"COALESCE({' AND '.join(clauses_of)}, FALSE)"]
     clauses = ["t.org_id = %s", "t.wg_id = ANY(%s)", *clauses_of]
     params: list[Any] = [org, wgs, *params_of]
     if state is not None:
@@ -437,9 +442,6 @@ def list_org_tasks(
     if joins:  # the records of this organization alone, as `TicketFilter.clauses` reads them
         attention = " LEFT JOIN hub.task_attention a ON a.org_id = %s AND a.task_id = t.id"
         params.insert(0, org)
-        # one condition, not one per clause: the planner takes each for a filter that halves the tasks, and for many of
-        # them it reads and sorts every task instead of ending the walk; `_narrowed` holds what the task alone decides
-        clauses[2:3] = [f"COALESCE({clause}, FALSE)" for clause in clauses_of]
     more, values = NO_CONDITION if required is None else _narrowed(connection, org, wgs, required)
     clauses += more
     params += values

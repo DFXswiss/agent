@@ -32,6 +32,7 @@ from uuid import UUID
 
 import pytest
 
+from agent_hub.attention.derive import SITUATIONS
 from agent_hub.http import limits
 from agent_hub.tasks import kept, query, read
 from agent_hub.tasks.query import Reader
@@ -137,6 +138,11 @@ def _lists_beside_derived(
         asked("49 distinct linkedTasks not in and situation", {"where": spread_out})["total"]
         == scene.tasks + 1 - anyone
     )
+    # few tasks match, and none by its record: the list of the organization finds them by what is asked beside it
+    # (`query.required_of`), as one test of the lists
+    few = {"or": [*distinct, _leaf("situation", "not_in", values=list(SITUATIONS))]}
+    total = asked("49 distinct linkedTasks or a situation no task has", {"where": few})["total"]
+    assert total == large.LINKS + 1 <= read.ORG_TOTAL_MAX
     nested_spread = {"not": {"and": [{"or": [*distinct[1:], empty]}, todo]}}
     assert asked("not ((48 distinct linkedTasks or situation) and status)", {"where": nested_spread})["total"] > 0
     either_side = {"or": [todo, _leaf("overview", "=", value="waiting")]}

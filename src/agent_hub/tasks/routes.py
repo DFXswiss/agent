@@ -799,6 +799,8 @@ def _org_list(
     **options: Any,
 ) -> dict[str, Any]:
     with context.pool.connection() as connection:
+        if asked is not None:  # a query may read the records before the list (`read.list_org_tasks`): one snapshot
+            connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
         rights.require(connection, user, rights.ORG_MEMBER, org_id=org)
         readable = readable_workgroups(connection, org, user)
         # a chosen workgroup the caller cannot read is not found, as on the counters' route of the org

@@ -74,7 +74,7 @@ import re
 import threading
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta, tzinfo
 from typing import Any, cast
 from uuid import UUID
@@ -1019,26 +1019,53 @@ def _widest(ways: list[_Way]) -> list[_Way]:
     return list(found.values())
 
 
-def _parts(node: Leaf | Group | Not, holds: bool, provided: frozenset[str]) -> list[list[_Way]]:
-    """What must all be so for `node` to be true (`holds`) or false, each as its ways (`_ways`). Every node is
-    two-valued, so a `not` turns `and` into `or`."""
-    read = {leaf.field.derived is not None and leaf.field.derived[0] in provided for leaf in _leaves(node)}
-    if len(read) == 1:
-        part = (node if holds else Not(node),)
-        return [[(part, ()) if read == {True} else ((), part)]]
+def _flat(node: Leaf | Group | Not, holds: bool = True) -> Leaf | Group | Not:
+    """The tree that is true where `node` is true (`holds`) or false, with `not` at single clauses only, no group of one
+    child and no group inside one of the same operator: the list functions `_merged_lists` can check together then stand
+    in one group. Every node is two-valued, so a `not` turns `and` into `or`. A list under `not` becomes the opposite
+    list where the field always has a value; without a value both are false."""
     if isinstance(node, Not):
-        return _parts(node.child, not holds, provided)
-    group = cast(Group, node)
-    if (group.op == "and") == holds:
-        return [part for child in group.children for part in _parts(child, holds, provided)]
-    return [_widest([way for child in group.children for way in _ways(child, holds, provided)])]
+        return _flat(node.child, not holds)
+    if isinstance(node, Leaf):
+        if holds:
+            return node
+        if node.call is not None and not node.field.nullable:
+            return replace(node, op=NOT_IN if node.op == IN else IN)
+        return Not(node)
+    op = node.op if holds else ("or" if node.op == "and" else "and")
+    children: list[Leaf | Group | Not] = []
+    for child in node.children:
+        found = _flat(child, holds)
+        children += found.children if isinstance(found, Group) and found.op == op else (found,)
+    return children[0] if len(children) == 1 else Group(op, tuple(children))
 
 
-def _ways(node: Leaf | Group | Not, holds: bool, provided: frozenset[str]) -> list[_Way]:
-    """The ways in which `node` is true (`holds`) or false: its `_parts` combined, the ones of few ways first, up to
+def _asks(node: Leaf | Group | Not, provided: frozenset[str]) -> set[bool]:
+    """Whether the clauses of `node` read the provided sources: True, False or both."""
+    return {leaf.field.derived is not None and leaf.field.derived[0] in provided for leaf in _leaves(node)}
+
+
+def _parts(node: Leaf | Group | Not, provided: frozenset[str]) -> list[list[_Way]]:
+    """What must all be so for `node`, a tree of `_flat`, to be true, each as its ways (`_ways`). The alternatives that
+    ask the provided sources alone are one way, and so are those that ask the rest alone: as one group each, their list
+    functions stay one membership test also where the way is combined with another part."""
+    asks = _asks(node, provided)
+    if len(asks) == 1:
+        return [[((node,), ()) if asks == {True} else ((), (node,))]]
+    group = cast(Group, node)  # a clause asks one of the two
+    if group.op == "and":
+        return [part for child in group.children for part in _parts(child, provided)]
+    alike = [[child for child in group.children if _asks(child, provided) == {kind}] for kind in (True, False)]
+    mixed = [child for child in group.children if len(_asks(child, provided)) == 2]
+    alternatives = [*(Group("or", tuple(found)) for found in alike if found), *mixed]
+    return [_widest([way for child in alternatives for way in _ways(child, provided)])]
+
+
+def _ways(node: Leaf | Group | Not, provided: frozenset[str]) -> list[_Way]:
+    """The ways in which `node`, a tree of `_flat`, is true: its `_parts` combined, the ones of few ways first, up to
     `MAX_WAYS` ways. A part beyond is left out: the ways then ask less than the tree, never more."""
     found: list[_Way] = [((), ())]
-    for part in sorted(_parts(node, holds, provided), key=len):
+    for part in sorted(_parts(node, provided), key=len):
         if min(len(found), len(part)) == 1 or len(found) * len(part) <= MAX_WAYS:
             found = _widest([((*records, *more), (*rest, *others)) for records, rest in found for more, others in part])
     return found
@@ -1050,11 +1077,11 @@ def required_of(query: Query | None, reader: Reader, provided: Mapping[str, str]
     if query is None or query.where is None:
         return None
     joined = frozenset(provided)
-    ways = _ways(query.where, True, joined)
+    ways = _ways(_flat(query.where), joined)
 
     def any_of(asked: list[tuple[Leaf | Group | Not, ...]]) -> tuple[str, list[Any]] | None:
         found = Group("or", tuple(Group("and", parts) for parts in asked))
-        return _hoisted(found, reader, joined) if asked else None
+        return _hoisted(_flat(found), reader, joined) if asked else None
 
     records = any_of([records for records, _rest in ways if records])
     if records is None or ((), ()) in ways:  # a way of parts that were all left out asks nothing
