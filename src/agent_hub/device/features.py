@@ -288,8 +288,9 @@ older runner or executor would refuse the order, and its refusal would bar the r
 PROGRAM_RECORDS = "model.program_records"
 """The runner keeps the subscriptions of the second agent program an organization holds by their record ID, renews and
 opens each of them (ADR-1882, "Amendment of 2026-12-24: several subscriptions of the second program per organization").
-An older runner keeps one per organization, the primary one, so the hub judges and orders a further record only for a
-session on a device that announced this (`agent_hub.models.access.org_program_steps`). While no device of the
+An older runner keeps one per organization, the one a request that names only the owner means
+(`hub.subscription_unnamed`), so the hub judges and orders another record only for a session on a device that announced
+this (`agent_hub.models.access.org_program_steps`). While no device of the
 organization did (`agent_hub.subscriptions.shared.taking_further`), it counts none for a reviewer, for the question
 whether a task can start the preferred Review 2 model or for the model picker, and the lists of subscriptions show it as
 not usable. A reviewer that needs one, and its next attempt after a refusal, goes only to such a device
@@ -297,6 +298,11 @@ not usable. A reviewer that needs one, and its next attempt after a refusal, goe
 a subscription only for such a device (`agent_hub.requests.store._program_slot`, `409 peer_outdated` otherwise). The
 runner renews and reports a further record only towards a hub of `subscriptions.api` 9
 (`agent_hub.subscriptions.device_state.API`), which is raised in the same release."""
+OWN_RECORDS = "model.own_records"
+"""The runner opens the record an access order of the source `own` names (`subscription_id`, ADR-1882): several
+subscriptions of one owner may serve the owner's own sessions, none of them a primary one. A runner without it opens the
+one record a request that names only the owner means (`hub.subscription_unnamed`), so the hub decides a session's own
+access on its device for that record alone (`agent_hub.models.access.Facts.opens_own`)."""
 WORK_PLACED = "work.placed"
 """The runner holds a work VM the hub placed on another device and serves one placed on itself (ML-18 of
 docs/platform/runner-host-inventory.md, second part; `agent_runner.workvm.remote`): as the source it takes the answer

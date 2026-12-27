@@ -6,18 +6,18 @@ item with `subscription_id` adds its delta (requests and the four token counts; 
 to `hub.subscription_usage` under the subscription, the five-minute slot of its request time (`at`, never after the
 receive time; the receive time without one), the person and the session. The person is the item's `triggered_by` when
 that person wrote a prompt of the session's task (`agent_hub.billing.outbox.attributed`, as for the charges), else
-the session's owner. The row is kept only when the record is a subscription that may serve the session: the
-primary record of the session's owner (own sessions), a subscription of a further agent program the session's owner or
-the session's organization holds (ADR-1882: such a record serves its owner's sessions without a use mirror) or a
-further record whose use mirror names the session's
-organization or the pool (ADR-090 section 3) - or, for a session of an admin's private organization while the switch
-`admin_private_accesses` is on, an organization its owner is an active admin of by the rule alone (`shared.admin_orgs`
-with `devices` false, without the device conditions of the placement, ADR-1907 section 5: the row
-keeps the record, so its limits and figures count the use as one of that organization's subscription, and the session's
-own organization as `org_id`, so that organization's figures and billing stay its own); anything else - a record that
-is gone, of another person, or not shared with that organization - is dropped without an error, so a device can
-neither refuse nor misplace an item by naming a wrong record. An item without `subscription_id` (an older runner, an
-access that is no subscription record) records nothing in `hub.subscription_usage`.
+the session's owner. The row is kept only when the record is a subscription that may serve the session: a
+record that serves the own sessions of the session's owner (`agent_hub.subscriptions.ownuse`), a subscription of a
+further agent program the session's owner or the session's organization holds (ADR-1882: such a record serves its
+owner's sessions without a use mirror) or a further record whose use mirror names the session's organization or the pool
+(ADR-090 section 3) - or, for a session of an admin's private organization while the switch `admin_private_accesses` is
+on, an organization its owner is an active admin of by the rule alone (`shared.admin_orgs` with `devices` false, without
+the device conditions of the placement, ADR-1907 section 5: the row keeps the record, so its limits and figures count
+the use as one of that organization's subscription, and the session's own organization as `org_id`, so that
+organization's figures and billing stay its own); anything else - a record that is gone, of another person, or not
+shared with that organization - is dropped without an error, so a device can neither refuse nor misplace an item by
+naming a wrong record. An item without `subscription_id` (an older runner, an access that is no subscription record)
+records nothing in `hub.subscription_usage`.
 
 Every item, with or without `subscription_id` and whether its record is kept or not, also adds its delta to the token
 use of its session in `hub.token_usage` - the same slot and person, its access kind and model

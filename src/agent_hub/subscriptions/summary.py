@@ -111,14 +111,14 @@ from uuid import UUID
 import psycopg
 
 from agent_hub import collector
-from agent_hub.credentials.records import MAX_SUBSCRIPTIONS, Identity
+from agent_hub.credentials.records import MAX_SUBSCRIPTIONS, SUBSCRIPTION, Identity
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.errors import HubError
 from agent_hub.log.platform import PlatformState
 from agent_hub.models import limits
 from agent_hub.models.quotas import further_state, is_fable, operator_subscriptions, unopened
 from agent_hub.orgs.logs import member_orgs
-from agent_hub.subscriptions import coursepages, history, orgowned
+from agent_hub.subscriptions import coursepages, history, orgowned, ownuse
 from agent_hub.subscriptions import verdict as verdict_rule
 from agent_hub.subscriptions.shared import Shared, admin_orgs_of, released_in, usable_by
 from agent_hub.subscriptions.store import (
@@ -1096,19 +1096,18 @@ def _records(
     verdicts = {str(key): found for key, found in judged.items()}
     # the limits the hub keeps centrally (ADR-818 section 6): a block ends with a new login or, for a further record,
     # unless the block is confirmed, when its current version is shown to work after the block (`Row.blocked`)
-    own = limits.own_key(user)
+    keys = [str(identity.id) for identity in stored]
     if active is None:
-        held = limits.states(connection, [own, *(str(identity.id) for identity in stored)], now)
+        held = limits.states(connection, keys, now)
     else:
-        held = limits.states_in(
-            {key: active[key] for key in (own, *(str(identity.id) for identity in stored)) if key in active}
-        )
+        held = limits.states_in({key: active[key] for key in keys if key in active})
+    serving = {str(record) for record in ownuse.own_records(connection, user, SUBSCRIPTION)}
     rows = []
     for item in rows_for(connection, user, now, stored, held=active):
         record = item["id"]
         verdict = verdicts.get(record, UNVERIFIABLE)
         known = verdict == VERIFIED
-        workspace = item["primary"] or record in shared or not known
+        workspace = record in serving or record in shared or not known
         rows.append(
             Row(
                 key=record,
@@ -1122,7 +1121,7 @@ def _records(
                 # only an opened record has a name the client could send
                 name=query.names.get(record) if known else None,
                 entry=None,
-                blocked=_blocked(held.get(own if item["primary"] else record)),
+                blocked=_blocked(held.get(record)),
                 asks=known and item["need"] is not None and item["need"]["blocker"] is not None,
             )
         )
@@ -1149,10 +1148,9 @@ def program_rows(
     """The rows of the caller's own subscription logins of the second agent program, while the switch `multi_agent`
     is on (the caller of `read` decides; module docstring): one per family (`store.family_records`, its record and
     the newest reading the hub keeps of it in `subscription_quota`), by the record's ID, provider its family, category
-    `workspace` (it serves only its owner's sessions, as the first program's primary record). Its state is the rule of
-    a further subscription over that reading with the limit the hub keeps under the family's own key
-    (`limits.own_key(user, family)`, `own:<family>:<owner>`; `quotas.further_state`, the state the family's own step of
-    the decision reads, `agent_hub.models.access.program_step`), so a block of it is the block of that key; its need is
+    `workspace` (it serves only its owner's sessions). Its state is the rule of `quotas.further_state` over that reading
+    with the limit the hub keeps of the record, the state the family's own step of the decision reads
+    (`agent_hub.models.access.program_step`), so a block of it is the block of that record; its need is
     `store.need_of` of that block and reading, and it asks the caller to act as an own record does. Its verdict is the
     one rule of the first program's own record (`verdict_rule.verdicts`, `platform` the verified platform state): the
     record is sealed under the owner's `CK` like the first program's (`agent_hub.crypto.credential.KINDS`), so its
@@ -1164,13 +1162,13 @@ def program_rows(
     if not found:
         return []
     verdicts = verdict_rule.verdicts(connection, user, [item.identity for item in found], platform)
-    keys = {item.family: limits.own_key(user, item.family) for item in found}
-    active = limits.active(connection, list(keys.values()), now) if active is None else active
+    if active is None:
+        active = limits.active(connection, [str(item.identity.id) for item in found], now)
     rows = []
     for item in found:
         verdict = verdicts.get(item.identity.id, UNVERIFIABLE)
         known = verdict == VERIFIED
-        held = active.get(keys[item.family], [])
+        held = active.get(str(item.identity.id), [])
         limit = limits.state(held)
         windows = None if item.reading is None else item.reading["windows"]
         wanted = need_of(None, item.reading, blocked_since(held)) if known else None
@@ -1446,10 +1444,9 @@ def read(
     active = limits.active(
         connection,
         [
-            limits.own_key(user),
             *(str(identity.id) for identity in stored),
             *(str(shared.id) for shared in usable),
-            *(limits.own_key(user, login.family) for login in logins),
+            *(str(login.identity.id) for login in logins),
         ],
         now,
     )

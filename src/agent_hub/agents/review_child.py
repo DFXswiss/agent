@@ -48,13 +48,13 @@ amended on 2026-12-23: the first and the second agent program's provider familie
 former `SCOPE` and `out_of_scope` are removed); it opens no
 record of
 the parent's family and copies no credential: its access is the organization's subscription of the family, else the
-owner's own record of it, opened like that of any session of the program (`agent_hub.models.access.org_program_step`,
+owner's own record of it, opened like that of any session of the program (`agent_hub.models.access.org_program_steps`,
 `program_step`).
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 from functools import cache
@@ -66,7 +66,7 @@ import psycopg
 from agent_hub.agents import combinations, review2_fallback
 from agent_hub.agents.combinations import Combination
 from agent_hub.agents.review2_fallback import Fallback
-from agent_hub.device.features import PROGRAM_RECORDS
+from agent_hub.device.features import OWN_RECORDS, PROGRAM_RECORDS
 from agent_hub.features import ADMIN_PRIVATE_ACCESSES, MULTI_AGENT, Switches
 
 Connection = psycopg.Connection[Any]
@@ -153,7 +153,7 @@ def decide(
     now: datetime | None = None,
 ) -> Combination | Fallback | None:
     """The decision for a `subagent.request` (module docstring); `held` is the task's effective pin, `org` the task's
-    organization, whose subscription of the family comes first (`access.org_record`). Whenever the preferred model
+    organization, whose subscription of the family comes first (`access.own_records`). Whenever the preferred model
     cannot be used for the task, the `Fallback` to the base's `review2_model` with its reason (ADR-1882 amendment of
     2026-12-23, `agent_hub.agents.review2_fallback`): nobody holds a record of the family, the reviewer's subscription
     is used up, or a reviewer of the program for the task failed before it worked within
@@ -194,7 +194,7 @@ def usable(
 
 def record_kinds(program: str) -> tuple[str | None, tuple[str, ...]]:
     """The records whose absence is the reason `credential` of `_access` for a reviewer of `program`: the kind the
-    organization holds of the family's subscription (`access.org_record`), and the kinds of the owner's own records of
+    organization holds of the family's subscription (`access.own_records`), and the kinds of the owner's own records of
     the family - its subscription and its API key (`access.has_record`). The one source of that reason for the live read
     of `agent_hub.agents.review2_fallback.NO_ACCESS_OF_TASKS`."""
     family = FAMILY_OF[program]
@@ -216,7 +216,7 @@ def _access(
 ) -> tuple[Combination | None, str | None]:
     """The combination the reviewer runs on and, when there is none it could use now, why (`decide`): in the order of
     the access walk of a session pinned to the family (`agent_hub.models.access._program_order`) - the organization's
-    subscription of the family (`access.org_record`), else the owner's own subscription, both by the access decision's
+    subscriptions of the family (`access.own_records`), else the owner's own ones, both by the access decision's
     rule of a used-up subscription (`review2_fallback.quota_used_up`, only with `now`) - and else the owner's API key of
     the family, which is never used up. `credential` when neither the organization nor the owner holds a record of the
     family, `quota` when every subscription of it is used up and the owner holds no API key. A record the session
@@ -228,76 +228,66 @@ def _access(
     or the base model (ADR-1907: `shared.admin_orgs` without a device, the reading of the views, one
     `shared.admin_records`, which judges the volume bound again with the records and fails closed) - each by the same
     rule of a used-up subscription; they are read only when the
-    organization's own record is missing or used up, and only while `admin_on` - the switch `admin_private_accesses`
+    organization's own records are missing or used up, and only while `admin_on` - the switch `admin_private_accesses`
     of the request's configuration - is on; nothing more is read while it is off.
 
-    A further record counts while a device of the organization can run a session on it (`shared.takes_further`,
-    ADR-1882), which is read once, and only when `org` holds a further record or is served for another organization.
-    Then every record of an organization that holds further ones is judged at once (`review2_fallback.judged`): one that
-    is used up or needs a login is passed over for another. The combination names the device feature (`needs`) when the
-    primary record is not usable, so the reviewer goes only to a device that opens the further one. The reason is
-    `quota` when a subscription is used up and `credential` when every one there is needs a login. Without such a
-    device, and for an organization without a further record, only the primary one is judged, exactly as before."""
-    from agent_hub.models import access, limits  # noqa: PLC0415 - the access module imports this package
+    Of a holder of several records every one is judged at once (`review2_fallback.judged`): one that is used up or needs
+    a login is passed over for another. The first of the rule (`agent_hub.subscriptions.ownuse`) is the one any runner
+    opens; when it is not usable, the combination names the device feature (`needs`) of a runner that opens the others,
+    so the reviewer goes only to such a device. An organization's others count while one of its devices opens them
+    (`shared.takes_further`, ADR-1882), which is read once and only when there are several. The reason is `quota` when a
+    subscription is used up and `credential` when every one there is needs a login."""
+    from agent_hub.models import access  # noqa: PLC0415 - the access module imports this package
     from agent_hub.subscriptions import shared  # noqa: PLC0415 - its imports reach this package
 
     family = FAMILY_OF[program]
     subscription = combinations.find(program, family, combinations.SUBSCRIPTION)
     api_key = combinations.find(program, family, combinations.API_KEY)
-    record = (
-        None
-        if org is None or subscription is None
-        else access.org_record(connection, org, subscription.credential_kind)
-    )
-    own = subscription is not None and access.has_record(connection, owner, subscription.credential_kind)
     key = api_key is not None and access.has_record(connection, owner, api_key.credential_kind)
 
     @cache
     def takes() -> bool:
         return org is not None and shared.takes_further(connection, org)
 
-    def candidates() -> Iterator[tuple[UUID, UUID | None, tuple[UUID, ...]]]:
-        """The holders of the family's subscriptions in the walk's order, lazily, each with its primary record and its
-        further ones (while `takes`): the organization, then - for an admin's private organization, while `admin_on` -
-        each organization it is served for by ID, read only when the organization's own are missing or not usable,
-        then the owner's own (no record named)."""
-        if subscription is not None and org is not None:
-            more = shared.org_further(connection, org, subscription.credential_kind)
-            if more and not takes():
-                more = ()
-            if record is not None or more:
-                yield org, record, more
-        if subscription is not None and org is not None:
+    def openable(records: Sequence[UUID]) -> Sequence[UUID]:
+        return records if len(records) == 1 or takes() else records[:1]
+
+    def candidates() -> Iterator[tuple[Sequence[UUID], str]]:
+        """The records of the family's subscriptions per holder in the walk's order, lazily, each with the feature of a
+        device that opens more than the first of them: the organization's, then - for an admin's private organization,
+        while `admin_on` - those of each organization it is served for by ID, read only when the organization's own are
+        missing or not usable, then the owner's own."""
+        if subscription is None:
+            return
+        kind = subscription.credential_kind
+        if org is not None:
+            held = access.own_records(connection, org, kind)
+            if held:
+                yield openable(held), PROGRAM_RECORDS
             admin = shared.admin_orgs(connection, org, owner, on=admin_on)  # no statement while it is off
             if admin:
                 # the records and the volume bound from one statement, failing closed (ADR-1907 section 7a)
-                held = shared.admin_records(connection, org, admin, subscription.credential_kind)
-                others = shared.admin_further(connection, org, admin, subscription.credential_kind) if takes() else {}
-                for served in admin:  # in the walk's order (`admin_program_steps`)
-                    if served in held or served in others:
-                        yield UUID(served), held.get(served), others.get(served, ())
+                served = shared.admin_records(connection, org, admin, kind)
+                for found in admin:  # in the walk's order (`org_program_steps`)
+                    if found in served:
+                        yield openable(served[found]), PROGRAM_RECORDS
+        own = access.own_records(connection, owner, kind)
         if own:
-            yield owner, None, ()
+            yield own, OWN_RECORDS
 
     usable = False
-    for holder, primary, more in candidates():
-        family_key = limits.own_key(holder, family)
-        if more and now is not None:
-            records = [*(() if primary is None else (primary,)), *more]
-            free, used_up = review2_fallback.judged(connection, records, primary, family_key, model=model, now=now)
+    for records, feature in candidates():
+        assert subscription is not None  # `candidates` names records of its kind only
+        if now is None:  # without a clock no limit is judged
+            return subscription, None
+        if len(records) > 1:
+            free, used_up = review2_fallback.judged(connection, records, model=model, now=now)
             if free:
-                assert subscription is not None  # `candidates` names records of its kind only
-                return subscription if primary in free else replace(subscription, needs=PROGRAM_RECORDS), None
+                return subscription if records[0] in free else replace(subscription, needs=feature), None
             usable = usable or used_up
             continue
         usable = True
-        keys = [family_key] if primary is None else [str(primary), family_key]
-        if now is None or not review2_fallback.quota_used_up(
-            connection, owner_ref=holder, keys=keys, family=family, model=model, now=now
-        ):
-            if primary is None and more:  # without a clock no limit is judged, but only a further record is there
-                assert subscription is not None
-                return replace(subscription, needs=PROGRAM_RECORDS), None
+        if not review2_fallback.quota_used_up(connection, records[0], model=model, now=now):
             return subscription, None
     if key:
         return api_key, None

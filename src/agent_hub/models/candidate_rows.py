@@ -118,7 +118,7 @@ VERSIONS = ("log_seq", "platform_seq", "uses", "uses_set_at")
 """The list's versions by their names in `HEAD`; the stored ones are `stored_<name>`."""
 ROWS = (
     "SELECT a.credential_id, a.owner_id, a.named, a.pooled, a.verdict, a.author_key, a.mac,"
-    " coalesce(c.kind = 'claude_subscription' AND NOT c.is_primary AND c.version = a.record_version"
+    " coalesce(c.kind = 'claude_subscription' AND c.version = a.record_version"
     " AND c.updated_at = a.record_updated_at AND c.owner_id = a.owner_id AND u.set_at = a.use_set_at"
     " AND a.key_id = %(key_id)s, false) AS current, "
     + DIGEST.format(c="c")

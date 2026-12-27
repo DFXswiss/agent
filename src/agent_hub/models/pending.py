@@ -182,11 +182,9 @@ def sessions(connection: Connection, effects: Effects, found: Sequence[UUID], tr
 
 
 def owners(connection: Connection, keys: Sequence[str]) -> dict[str, UUID | None]:
-    """The person each access key names (`limits.ACCESS_KEY`): the owner of an own subscription (`own:<owner>`,
-    `own:<family>:<owner>`) and of a further subscription's record; None for the platform's token files
-    (`operator:<label>`), which belong to no person."""
+    """The person each access key names (`limits.ACCESS_KEY`): the owner of a subscription's record; None for the
+    platform's token files (`operator:<label>`), which belong to no person."""
     found: dict[str, UUID | None] = dict.fromkeys(keys)
-    found.update({key: UUID(limits.owned(key)[1]) for key in keys if key.startswith(limits.OWN)})
     records = [key for key in keys if limits.RECORD_RE.fullmatch(key)]
     if records:
         found.update({str(record): owner for record, owner in connection.execute(_RECORD_OWNERS, (records,))})
@@ -214,8 +212,9 @@ def credential(
     record: UUID | None = None,
     removed: bool = False,
 ) -> None:
-    """A record of the owner's model access was stored, or `removed` (`occasions.credential_sessions`): `record` names a
-    further subscription, None the owner's own record of `kind`. Nothing for a kind that is no model access."""
+    """A record of the owner's model access was stored, or `removed` (`occasions.credential_sessions`): `record` names
+    the subscription; None a write that names its owner alone (`agent_hub.subscriptions.ownuse.unnamed`) or an API key
+    of `kind`. Nothing for a kind that is no model access."""
     if kind not in occasions.KINDS:
         return
     subject = f"{user}/{kind}/{'' if record is None else record}/{'removed' if removed else 'stored'}"

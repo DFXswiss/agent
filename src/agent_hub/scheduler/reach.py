@@ -14,29 +14,30 @@ The placement now asks the same facts the access decision reads, per candidate d
   (`agent_hub.models.access.plan`); a session on an API key or DFX access needs none, and neither does a task pinned to
   another family - except a session of an admin's private organization pinned to the second program's subscription
   (section "An admin's private organization" below).
-- **What it may run on** (`subscriptions`): the organization's further subscriptions the one rule releases for it
-  (`agent_hub.subscriptions.shared.released_in`, named by the organization), the owner's own subscription (the primary
-  `claude_subscription` record) and, for `auto`, the owner's own API key (the primary `anthropic_api_key` record): the
+- **What it may run on** (`subscriptions`): the organization's subscriptions the one rule releases for it
+  (`agent_hub.subscriptions.shared.released_in`, named by the organization), the owner's own subscriptions (those that
+  serve the owner's own sessions, `agent_hub.subscriptions.ownuse`; a runner that does not announce `model.own_records`
+  opens the first of the rule alone) and, for `auto`, the owner's own API key (the `anthropic_api_key` record): the
   walk of `auto` takes the own API key before the organization's subscriptions, so a device that opens it serves the
   session whatever it opens of the rest.
 - **Which device opens one** (`lacking`): the device holds the key of the record's owner - the rule the access
   decision applies (`agent_hub.credentials.eligibility.eligible_owners`: a user's `CK` by the eligibility rule, an
   organization's credential key by a wrap of its current epoch) - and its runner has not refused it there. An own
-  record (the owner's primary subscription or API key) counts as refused since the device's current connection and
-  since the record was stored: an order of it refused for a reason of the device (`runner_refused` under the own key
-  with a reason of `agent_hub.scheduler.health.DEVICE_REFUSALS`, no time ends it) or a fetch of it
-  within `REJECTED_SECONDS` (`runner.inbound_rejected` with the target `<owner>:<kind>`; `_OWN_REFUSED`, Review 1 of
-  #1992 at b07cbe5d). A released record counts as refused since the device's current connection
-  (`hub.device_presence.connected_at`: an updated runner connects anew and is judged anew) and while its current
-  version is the one refused: the device's runner refused an order of it for a reason of the device (`runner_refused`
-  with that version as its `identity` and a reason of `DEVICE_REFUSALS`, `_ORDERED`; an expired token or a model the
-  record does not serve fails on every device) - with no time that ends it, since a device taken out gets no order
-  again and a refusal that expired would bring the next session back to it (Review 1 of #1992) -, or refused the
-  record itself when it fetched it within `REJECTED_SECONDS` (`runner.inbound_rejected` with the source `credential`,
-  `_REJECTED`; on 2026-12-22 the device's runner refused every subscription of the organization with
-  `wrap_unauthorized` thousands of times before any order, without any order). A platform device that reports token
-  files of the operator (`hub.operator_quota`) counts as one that opens a subscription: the access decision may serve
-  it from them, and from the operator's pool, which this check does not judge.
+  record (one of the owner's own subscriptions or the API key) counts as refused since the device's current connection
+  and since the record was stored: an order of it refused for a reason of the device (`runner_refused` under the own key
+  with a reason of `agent_hub.scheduler.health.DEVICE_REFUSALS`, no time ends it) or a fetch of it within
+  `REJECTED_SECONDS` (`runner.inbound_rejected` with the target `<owner>:<kind>` or the record's ID; `_OWN_REFUSED`,
+  Review 1 of #1992 at b07cbe5d). A released record counts as refused since the device's current connection
+  (`hub.device_presence.connected_at`: an updated runner connects anew and is judged anew) and while its current version
+  is the one refused: the device's runner refused an order of it for a reason of the device (`runner_refused` with that
+  version as its `identity` and a reason of `DEVICE_REFUSALS`, `_ORDERED`; an expired token or a model the record does
+  not serve fails on every device) - with no time that ends it, since a device taken out gets no order again and a
+  refusal that expired would bring the next session back to it (Review 1 of #1992) -, or refused the record itself when
+  it fetched it within `REJECTED_SECONDS` (`runner.inbound_rejected` with the source `credential`, `_REJECTED`; on
+  2026-12-22 the device's runner refused every subscription of the organization with `wrap_unauthorized` thousands of
+  times before any order, without any order). A platform device that reports token files of the operator
+  (`hub.operator_quota`) counts as one that opens a subscription: the access decision may serve it from them, and from
+  the operator's pool, which this check does not judge.
 
 **An admin's private organization** (ADR-1907, #2397; `admin_subscriptions`). The access decision of a session of an
 admin's private organization takes the subscriptions of the organizations its owner is an admin of only on a device
@@ -56,11 +57,11 @@ the private organization's own accesses). Each device then opens what the decisi
   the organizations served on that device (one `released_in` with `private` over all of them, which holds the volume
   bound again and fails closed to the private organization's own releases), and the owner's own records as above;
 - for a task pinned to the second program's subscription (`Walk.further`) - which the placement does not judge for any
-  other organization -, the private organization's own record of the pinned kind, the record of each organization
-  served on that device (`shared.admin_records`, bound and fail closed) and the owner's own record
-  (`agent_hub.models.access._program_order`), without the operator's token files; on a device whose runner opens
-  further records (`model.program_records`, ADR-1882) also the further records of the private organization and of each
-  organization served there (`shared.org_further`, `shared.admin_further`), as the decision walks them there.
+  other organization -, the private organization's own records of the pinned kind, those of each organization
+  served on that device (`shared.admin_records`, bound and fail closed) and the owner's own records
+  (`agent_hub.models.access._program_order`), without the operator's token files; a device whose runner does not open
+  such records by ID (`model.program_records`, ADR-1882) opens the first of each organization alone, as the decision
+  walks them there.
 
 Whether the device opens one is judged by the same rule (`lacking`). When the rule serves no organization on any
 candidate - an owner who is no admin, a lost admin role, no candidate that acts in an admin organization - the session
@@ -121,7 +122,15 @@ _PREFERENCE = (
     " LEFT JOIN hub.user_settings u ON u.user_id = t.owner_id WHERE t.id = %s"
 )
 _OWNER_PREFERENCE = "SELECT COALESCE((SELECT model_access FROM hub.user_settings WHERE user_id = %s), 'auto')"
-_OWN = "SELECT kind FROM hub.credential WHERE owner_id = %s AND kind = ANY(%s) AND is_primary"
+_OWN = (
+    "SELECT x.owner_id::text, x.id::text, x.kind FROM (SELECT o.owner_id, o.credential_id AS id, o.kind, o.since"
+    " FROM hub.subscription_own_use o WHERE o.owner_id = ANY(%(owners)s::uuid[]) AND o.kind = %(kind)s"
+    " UNION ALL SELECT c.owner_id, c.id, c.kind, NULL FROM hub.credential c"
+    " WHERE c.owner_id = ANY(%(owners)s::uuid[]) AND c.kind = %(key)s AND c.is_primary) x ORDER BY x.since, x.id"
+)
+"""The subscriptions of one kind that serve the own sessions of their owners, each owner's in the order of the rule
+(`agent_hub.subscriptions.ownuse`), and with `key` the API key record: probes of the indexes
+`subscription_own_use_owner` and `credential_owner_primary`."""
 _ORDERED = (
     "SELECT DISTINCT l.device_id::text, l.access_key FROM hub.access_limit l"
     " JOIN hub.credential c ON c.id::text = l.access_key"
@@ -155,30 +164,31 @@ source `credential`, written by `agent_runner.credentials.subscriptions.fetch`, 
 whose author its reader rule does not accept). A row of a device without an organization is read through the index
 `audit_actor_at`."""
 _OWN_REFUSED = (
-    "SELECT DISTINCT l.device_id::text, o.key FROM unnest(%(keys)s::text[], %(kinds)s::text[]) o(key, kind)"
-    " JOIN hub.credential c ON c.owner_id = %(owner)s::uuid AND c.kind = o.kind AND c.is_primary"
+    "SELECT DISTINCT l.device_id::text, o.key"
+    " FROM unnest(%(keys)s::text[], %(records)s::uuid[]) o(key, record)"
+    " JOIN hub.credential c ON c.id = o.record"
     " JOIN hub.access_limit l ON l.access_key = o.key AND l.kind = 'runner_refused'"
     " AND l.device_id = ANY(%(devices)s::uuid[]) AND l.reason = ANY(%(refusals)s) AND l.at >= c.updated_at"
     " JOIN hub.device_presence p ON p.device_id = l.device_id AND l.at >= p.connected_at"
     " UNION SELECT p.device_id::text, o.key FROM hub.device_presence p"
-    " CROSS JOIN unnest(%(keys)s::text[], %(kinds)s::text[]) o(key, kind)"
-    " JOIN hub.credential c ON c.owner_id = %(owner)s::uuid AND c.kind = o.kind AND c.is_primary"
+    " CROSS JOIN unnest(%(keys)s::text[], %(records)s::uuid[], %(targets)s::text[]) o(key, record, target)"
+    " JOIN hub.credential c ON c.id = o.record"
     " CROSS JOIN LATERAL (SELECT 1 FROM hub.audit a"
     " WHERE a.actor_id = p.device_id AND a.org_id IS NULL AND a.at >= greatest(%(since)s, p.connected_at, c.updated_at)"
     " AND a.action = 'runner.inbound_rejected' AND a.detail->>'source' = 'credential'"
-    " AND a.target_id = %(owner)s || ':' || o.kind LIMIT 1) x"
+    " AND a.target_id IN (o.record::text, o.target) LIMIT 1) x"
     " WHERE p.device_id = ANY(%(devices)s::uuid[])"
 )
-"""`(device, key)` for every own access of the session's owner (`key` its limit key, `kinds` its credential kind) whose
-current primary record the device's runner refused since the record was stored and since the device's current
-connection: an order of it (`runner_refused` for a reason of the device, as `_ORDERED`, kept under the own key without
-a version, so compared with the record's `updated_at`; no time ends it, Review 1 of #1992 at b07cbe5d) or a fetch of
-it within `REJECTED_SECONDS` (`runner.inbound_rejected` with the source `credential` and the target
-`<owner>:<kind>`, written by `agent_runner.credentials.cache.fetch`). Read through `access_limit_key`, and through
-`audit_actor_at` per device and key from the latest of `since`, its connection and the record's version: a `LATERAL`
-read with `LIMIT 1`, which stops at the first refusal and which the planner cannot turn into a join over every refusal
-(a join of the refusals with the devices took 36 ms at the volume of `test_placement_routes_timing.py`, an `EXISTS`
-115 ms at the volume of `test_reach_timing.py` as a merge semi-join over a scan of the audit rows)."""
+"""`(device, key)` for every own access of the session's owner (`key` its limit key, `record` its record) whose current
+record the device's runner refused since the record was stored and since the device's current connection: an order of it
+(`runner_refused` for a reason of the device, as `_ORDERED`, kept under the own key without a version, so compared with
+the record's `updated_at`; no time ends it, Review 1 of #1992 at b07cbe5d) or a fetch of it within `REJECTED_SECONDS`
+(`runner.inbound_rejected` with the source `credential` and the record's ID or, for the record a fetch by owner means,
+the `target` `<owner>:<kind>`, written by `agent_runner.credentials.cache.fetch`). Read through `access_limit_key`, and
+through `audit_actor_at` per device and key from the latest of `since`, its connection and the record's version: a
+`LATERAL` read with `LIMIT 1`, which stops at the first refusal and which the planner cannot turn into a join over every
+refusal (a join of the refusals with the devices took 36 ms at the volume of `test_placement_routes_timing.py`, an
+`EXISTS` 115 ms at the volume of `test_reach_timing.py` as a merge semi-join over a scan of the audit rows)."""
 _FILES = (
     "SELECT q.device_id::text FROM hub.operator_quota q"
     " WHERE q.device_id = ANY(%s::uuid[]) AND jsonb_array_length(q.snapshot) > 0"
@@ -243,17 +253,31 @@ def preference(connection: Connection, task: UUID | str | None, owner: UUID | st
 
 
 @dataclass(frozen=True)
+class Own:
+    """One own access of a session's owner (`Subscriptions.own`): `key` its limits are kept under
+    (`agent_hub.models.limits`: a subscription's record ID, `own_api_key` for the API key), its `record`, and the
+    `target` the refusal of its fetch names besides the record's ID (`_OWN_REFUSED`): `<owner>:<kind>` for the one
+    record a fetch by owner means, else the record's ID. `first`: a runner that does not open the record an order names
+    opens it (`agent_hub.device.features.OWN_RECORDS`)."""
+
+    key: str
+    record: str
+    target: str
+    first: bool = True
+
+
+@dataclass(frozen=True)
 class Subscriptions:
     """What a session of an organization's owner may run on (module docstring): the released records with their
-    owners, the owner's own subscription and the owner's own API key (None without such a record, the API key also
-    for a session that does not walk `auto`)."""
+    owners and the owner's own accesses."""
 
     released: tuple[tuple[str, str], ...]
-    """`(record ID, owner ID)` of each further subscription the rule releases for the organization."""
-    own: str | None
-    """The session owner's ID when the owner holds an own subscription."""
-    api_key: str | None = None
-    """The session owner's ID when the owner holds an own API key and the session walks `auto`."""
+    """`(record ID, owner ID)` of each subscription the rule releases for the organization."""
+    own: tuple[Own, ...] = ()
+    """The session owner's own subscriptions in the order of the rule, then the own API key (only for a session that
+    walks `auto`)."""
+    owner: str | None = None
+    """The session owner's ID when `own` names an access."""
     served: Mapping[str, frozenset[str]] | None = None
     """For a session of an admin's private organization (`admin_subscriptions`): by device, the records of `released`
     the session may run on there - those of the private organization itself and of the organizations the one rule
@@ -262,33 +286,39 @@ class Subscriptions:
     alone: frozenset[str] = frozenset()
     """With `served`: the records of `released` of the private organization itself, the ones of a device that serves
     no organization of its admin reading."""
-    family: str | None = None
-    """The family of the owner's own record (`own`): None for the first program's, the pinned further family for a
-    session of the second program (`admin_subscriptions`), whose own record's limits are kept under the family's key
-    (`agent_hub.models.limits.own_key`)."""
-    own_kind: str = OWN_SUBSCRIPTION
-    """The credential kind of the owner's own record (`own`)."""
     files: bool = True
     """The operator's token files serve the session (`_FILES`): only the first program's; False for a session of the
     second program."""
 
     def owners(self) -> set[str]:
         found = {owner for _record, owner in self.released}
-        return found | {owner for owner in (self.own, self.api_key) if owner is not None}
+        return found if self.owner is None else found | {self.owner}
 
     def counts(self, device: str, record: str) -> bool:
         """The released record `record` may serve the session on `device` (`served`)."""
         return self.served is None or record in self.served.get(device, self.alone)
 
-    def own_keys(self) -> list[tuple[str, str, str]]:
-        """`(key, owner, kind)` of the owner's own accesses: the key their limits are kept under
-        (`agent_hub.models.limits.own_key`, `own_api_key`) and the credential kind of the record."""
-        from agent_hub.models import limits  # noqa: PLC0415 - the models area imports the scheduler
 
-        found = [] if self.own is None else [(limits.own_key(self.own, self.family), self.own, self.own_kind)]
-        if self.api_key is not None:
-            found.append((limits.own_api_key(self.api_key), self.api_key, OWN_API_KEY))
-        return found
+def _own_accesses(connection: Connection, owner: UUID | str, *, auto: bool) -> tuple[Own, ...]:
+    """The own accesses of `owner` a session of the first program walks (`_OWN`)."""
+    params = {"owners": [str(owner)], "kind": OWN_SUBSCRIPTION, "key": OWN_API_KEY if auto else None}
+    return _own_of(str(owner), connection.execute(_OWN, params).fetchall())
+
+
+def _own_of(owner: str, rows: Sequence[Sequence[Any]]) -> tuple[Own, ...]:
+    """The accesses of `rows` of `_OWN` that are the own ones of `owner`."""
+    from agent_hub.models import limits  # noqa: PLC0415 - the models area imports the scheduler
+
+    found: list[Own] = []
+    kinds: set[str] = set()
+    for holder, record, kind in rows:
+        if holder != owner:
+            continue
+        first = kind not in kinds
+        kinds.add(kind)
+        key = limits.own_api_key(owner) if kind == OWN_API_KEY else record
+        found.append(Own(key, record, f"{owner}:{kind}" if first else record, first))
+    return tuple(found)
 
 
 def subscriptions(connection: Connection, org: UUID | str, owner: UUID | str, *, auto: bool) -> Subscriptions:
@@ -297,31 +327,19 @@ def subscriptions(connection: Connection, org: UUID | str, owner: UUID | str, *,
     from agent_hub.subscriptions.shared import released_in  # noqa: PLC0415 - its imports reach the scheduler
 
     released = tuple((str(release.id), str(release.owner)) for release in released_in(connection, [str(org)], None))
-    kinds = {str(row[0]) for row in connection.execute(_OWN, (owner, [OWN_SUBSCRIPTION, OWN_API_KEY])).fetchall()}
-    return Subscriptions(
-        released,
-        str(owner) if OWN_SUBSCRIPTION in kinds else None,
-        str(owner) if auto and OWN_API_KEY in kinds else None,
-    )
+    own = _own_accesses(connection, owner, auto=auto)
+    return Subscriptions(released, own, str(owner) if own else None)
 
 
-_PRIMARY = (
-    "SELECT id::text, owner_id::text FROM hub.credential WHERE owner_id = ANY(%s::uuid[]) AND kind = %s AND is_primary"
-)
-"""The primary records of one kind of the private organization and of the session's owner (`_further_admin`): two
-probes of the unique index `credential_owner_primary`, at most one record each - the organization's own record of the
-second program (`agent_hub.models.access.ORG_RECORD`) and the owner's own one (`agent_hub.models.access.has_record`)."""
-_TAKES_FURTHER = "SELECT id::text FROM hub.device WHERE id = ANY(%s::uuid[]) AND %s = ANY(features)"
-"""The devices among the candidates whose runner announced that it opens further records of the second program
-(`agent_hub.device.features.PROGRAM_RECORDS`): the condition of the decision's `Facts.takes_further`
-(`agent_hub.models.access.SESSION`), read by the primary key of `hub.device` (`_further_admin`)."""
+_ANNOUNCED = "SELECT id::text FROM hub.device WHERE id = ANY(%s::uuid[]) AND %s = ANY(features)"
+"""The devices among the candidates whose runner announced a feature (`_announced`), read by the primary key of
+`hub.device`: the condition of the decision's `Facts.takes_further` and `Facts.opens_own`
+(`agent_hub.models.access.SESSION`)."""
 
 
-def _taking_further(connection: Connection, devices: Sequence[str]) -> set[str]:
-    """The devices of `devices` that open further records of the second program (`_TAKES_FURTHER`)."""
-    from agent_hub.device.features import PROGRAM_RECORDS  # noqa: PLC0415 - kept beside the other lazy imports
-
-    return {str(row[0]) for row in connection.execute(_TAKES_FURTHER, (list(devices), PROGRAM_RECORDS)).fetchall()}
+def _announced(connection: Connection, devices: Sequence[str], feature: str) -> set[str]:
+    """The devices of `devices` whose runner announced `feature` (`_ANNOUNCED`)."""
+    return {str(row[0]) for row in connection.execute(_ANNOUNCED, (list(devices), feature)).fetchall()}
 
 
 def admin_subscriptions(
@@ -356,11 +374,11 @@ def admin_subscriptions(
         for orgs in set(served.values())
     }
     by_device = {device: by_set[orgs] for device, orgs in served.items()}
-    kinds = {str(row[0]) for row in connection.execute(_OWN, (owner, [OWN_SUBSCRIPTION, OWN_API_KEY])).fetchall()}
+    own = _own_accesses(connection, owner, auto=walk.first() == AUTO)
     return Subscriptions(
         tuple((str(release.id), str(release.owner)) for release in releases),
-        str(owner) if OWN_SUBSCRIPTION in kinds else None,
-        str(owner) if walk.first() == AUTO and OWN_API_KEY in kinds else None,
+        own,
+        str(owner) if own else None,
         served=by_device,
         alone=alone,
     )
@@ -377,50 +395,44 @@ def _further_admin(
     program: Combination,
 ) -> Subscriptions:
     """`admin_subscriptions` of a session pinned to the second program's subscription: the records of the pinned kind
-    the decision walks (`agent_hub.models.access._program_order`) - the private organization's own record on every
-    device, the record of each organization served on a device there (`shared.admin_records`, which holds the volume
-    bound again in its own statement and fails closed), and the owner's own record - each released by the rule of
-    `lacking` (the device holds its owner's key: an organization's credential key, the owner's `CK`). The operator's
-    token files serve no such session (`Subscriptions.files`).
+    the decision walks (`agent_hub.models.access._program_order`) - the private organization's own ones on every
+    device, those of each organization served on a device there (`shared.admin_records`, which holds the volume bound
+    again in its own statement and fails closed), and the owner's own ones - each released by the rule of `lacking` (the
+    device holds its owner's key: an organization's credential key, the owner's `CK`). The operator's token files serve
+    no such session (`Subscriptions.files`).
 
-    On a device whose runner opens further records of the second program (`model.program_records`, ADR-1882; the
-    decision's `Facts.takes_further`), the decision also walks the further records of the private organization and of
-    each organization served there (`access._further_steps`: `shared.org_further`, `shared.admin_further`, bound and
-    fail closed like the primary ones), so they count on such a device as well, and an organization that holds only
-    further records is judged there too (Review 2 of #2397 at 008f614). The devices that open them are read only when
-    there is a further record (`_TAKES_FURTHER`)."""
+    Of an organization that holds several, a device whose runner does not open them by ID (`model.program_records`,
+    ADR-1882; the decision's `Facts.takes_further`) opens the first of the rule alone, so only that one counts there.
+    The devices that open them all are read only when an organization holds several (`_ANNOUNCED`)."""
+    from agent_hub.device.features import PROGRAM_RECORDS  # noqa: PLC0415 - kept beside the other lazy imports
     from agent_hub.subscriptions import shared  # noqa: PLC0415 - its imports reach the scheduler
 
     kind = program.credential_kind
-    records = {admin: str(record) for admin, record in shared.admin_records(connection, private, union, kind).items()}
-    mine = {str(holder): str(record) for record, holder in connection.execute(_PRIMARY, ([private, str(owner)], kind))}
-    own_further = [str(record) for record in shared.org_further(connection, private, kind)]
-    further = {
-        admin: [str(record) for record in held]
-        for admin, held in (shared.admin_further(connection, private, union, kind) if union else {}).items()
+    held = {
+        admin: [str(record) for record in records]
+        for admin, records in shared.admin_records(connection, private, union, kind).items()
     }
-    alone = frozenset([mine[private]] if private in mine else [])
-    released = [(mine[private], private)] if private in mine else []
-    released += [(record, private) for record in own_further]
-    released += [(records[admin], admin) for admin in sorted(records)]
-    released += [(record, admin) for admin in sorted(further) for record in further[admin]]
+    rows = connection.execute(_OWN, {"owners": [private, str(owner)], "kind": kind, "key": None}).fetchall()
+    mine = [record for holder, record, _kind in rows if holder == private]
+    if mine:
+        held[private] = mine
+    own = _own_of(str(owner), rows)
+    released = [(record, org) for org in sorted(held, key=lambda org: (org != private, org)) for record in held[org]]
     wanted = sorted({str(device) for device in devices})
-    taking = _taking_further(connection, wanted) if own_further or further else set()
+    several = any(len(records) > 1 for records in held.values())
+    taking = _announced(connection, wanted, PROGRAM_RECORDS) if several else set()
 
     def opens(device: str, orgs: Sequence[str]) -> frozenset[str]:
-        found = alone | {records[admin] for admin in orgs if admin in records}
-        if device in taking:
-            found |= {*own_further, *(record for admin in orgs for record in further.get(admin, ()))}
-        return found
+        most = None if device in taking else 1
+        return frozenset(record for org in (private, *orgs) for record in held.get(org, [])[:most])
 
     by_device = {device: opens(device, served.get(device, ())) for device in {*wanted, *served}}
     return Subscriptions(
         tuple(released),
-        str(owner) if str(owner) in mine else None,
+        own,
+        str(owner) if own else None,
         served=by_device,
-        alone=alone,
-        family=program.family,
-        own_kind=kind,
+        alone=frozenset(mine[:1]),
         files=False,
     )
 
@@ -438,9 +450,10 @@ def lacking(connection: Connection, devices: Collection[str], found: Subscriptio
     """The devices among `devices` that open none of `found` (module docstring); empty when there is nothing to
     open."""
     from agent_hub.credentials.eligibility import owners_by_device  # noqa: PLC0415 - eligibility reaches the scheduler
+    from agent_hub.device.features import OWN_RECORDS  # noqa: PLC0415 - kept beside the other lazy imports
 
     wanted = sorted(set(devices))
-    own = found.own_keys()
+    own = found.own
     if not wanted or (not found.released and not own):
         return set()
     opens = owners_by_device(connection, wanted, found.owners())
@@ -457,11 +470,13 @@ def lacking(connection: Connection, devices: Collection[str], found: Subscriptio
             "devices": wanted,
             "since": since,
             "refusals": list(DEVICE_REFUSALS),
-            "owner": own[0][1],
-            "keys": [key for key, _owner, _kind in own],
-            "kinds": [kind for _key, _owner, kind in own],
+            "keys": [access.key for access in own],
+            "records": [access.record for access in own],
+            "targets": [access.target for access in own],
         }
         refused |= refusals(connection, _OWN_REFUSED, mine)
+    # a runner that opens the record an order names opens every own one, any other the first of the rule alone
+    naming = _announced(connection, wanted, OWN_RECORDS) if any(not access.first for access in own) else set()
 
     def opened(device: str, owner: str) -> bool:
         return owner in opens.get(device, set())
@@ -474,6 +489,10 @@ def lacking(connection: Connection, devices: Collection[str], found: Subscriptio
             for record, owner in found.released
         ):
             return True
-        return any(opened(device, owner) and (device, key) not in refused for key, owner, _kind in own)
+        return (
+            found.owner is not None
+            and opened(device, found.owner)
+            and any((access.first or device in naming) and (device, access.key) not in refused for access in own)
+        )
 
     return {device for device in wanted if not reaches(device)}
