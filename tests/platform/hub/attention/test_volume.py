@@ -1,11 +1,10 @@
 """U-HUB-attention (volume, E-02/E-19): 5 000 tasks over 50 workgroups, each with a subagent tree of depth 2 (4
 children with 2 children each), backfilled and read page by page - every page complete without duplicates, the
-counters equal the pages, the subagent counters right, each page within a generous time bound (ADR-076 section 4;
-KOR-39)."""
+counters equal the pages, the subagent counters right, each page within 100 ms (ADR-1191 section 1, measured at the hub
+as its section 2 says; ADR-076 section 4; KOR-39)."""
 
 from __future__ import annotations
 
-import time
 from datetime import timedelta
 from typing import Any
 
@@ -14,6 +13,7 @@ import pytest
 from agent_hub.attention import jobs, read
 from tests.platform.hub import statement_budget
 from tests.platform.hub.attention.support import Situation
+from tests.platform.hub.auth.test_approval_passkeys_timing import BOUND_SECONDS, Timer
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.quiet import quiet
@@ -21,8 +21,6 @@ from tests.platform.hub.quiet import quiet
 TASKS = 5000
 WORKGROUPS = 50
 CHILDREN, GRANDCHILDREN = 4, 2
-PAGE_SECONDS = 5.0
-"""Generous: the work device runs other suites in parallel; a page takes milliseconds on an idle machine."""
 STATES = ("working", "idle", "failed", "closed", "scheduling")
 EXPECTED = {
     "working": ("working", "subagents"),
@@ -108,9 +106,7 @@ def _pages(situation: Situation, actor: Actor, category: str, **params: str) -> 
     which = {"category": category} if category else {}
     query = {**which, "limit": str(read.LIST_MAX), **params}
     while True:
-        started = time.monotonic()
         response = actor.browser.get(f"/v1/orgs/{situation.desk.org}/attention", params=query)
-        assert time.monotonic() - started < PAGE_SECONDS
         assert response.status_code == 200, response.text
         body = response.json()
         assert len(body["items"]) <= read.LIST_MAX
@@ -132,7 +128,10 @@ def estate(situation: Situation) -> tuple[list[str], set[str]]:
 
 @pytest.mark.timing
 def test_thousands_of_tasks_with_deep_subagent_trees(
-    situation: Situation, estate: tuple[list[str], set[str]], migrated_db: HubDatabase
+    situation: Situation,
+    estate: tuple[list[str], set[str]],
+    migrated_db: HubDatabase,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     wgs, tasks = estate
     assert jobs.backfill(situation.hub.app.state.hub) == TASKS
@@ -141,6 +140,8 @@ def test_thousands_of_tasks_with_deep_subagent_trees(
     quiet(migrated_db, *SEEDED)  # the seed's checkpoints and autovacuum before the first timed call
     sessions = situation.desk.rows("SELECT count(*) FROM hub.session WHERE wg_id = ANY(%s::uuid[])", wgs)[0][0]
     assert sessions == TASKS * (1 + CHILDREN + CHILDREN * GRANDCHILDREN)
+    timer = Timer(situation.hub.app.middleware_stack)
+    monkeypatch.setattr(situation.hub.app, "middleware_stack", timer)
     scene = situation.scene
     readable = {"writer": set(wgs), "reader": set(wgs[: WORKGROUPS // 2])}
     for name, actor in (("writer", scene.writer), ("reader", scene.reader)):
@@ -194,3 +195,5 @@ def test_thousands_of_tasks_with_deep_subagent_trees(
         }
         # every task in exactly one number, or closed
         assert summary["open_working"] + summary["open_waiting"] + summary["open_no_agent"] + closed == len(seen)
+    assert len(timer.seen) > TASKS // read.LIST_MAX  # every page and summary above, each held to the bound
+    assert max(timer.seen) < BOUND_SECONDS, sorted(timer.seen)[-5:]
