@@ -617,7 +617,8 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ("invalid_argument", "owner_only"): (
         "This command replaces or shows the passwords of the mail provider; it needs the account's own identity, which "
         "an agent of a person never holds. Your user sets a mailbox password in the provider's web panel; then store "
-        "it with `agent-platform subscriptions mailbox --id <subscription_id> --mailbox-password-stdin ...`."
+        "it with `agent-platform subscriptions mailbox --id <subscription_id> --mailbox-password-stdin ...`. The "
+        'password of an organization\'s KAS login an admin of it reads in the web ("Passwort anzeigen").'
     ),
     ("invalid_argument", "kas_missing"): (
         "No KAS login is stored: store it once with `printf '%s' \"$KAS_PASSWORD\" | agent-platform credentials "

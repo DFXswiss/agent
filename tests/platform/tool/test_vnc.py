@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import os
+import shutil
 import socket
 import struct
 import subprocess
@@ -326,6 +327,75 @@ def test_the_paired_agent_of_a_person_opens_the_screen_connected(option: str, mo
     assert device.authenticated
     assert [(kind, body) for _account, kind, body, _named in sent] == [("vnc.open", {"kind": kind, "id": target})]
     assert PASSWORD not in repr(taken)
+
+
+def _no_secret(result: object) -> None:
+    assert PASSWORD not in repr(result)
+    assert str(OFFER["key"]) not in repr(result)
+
+
+def test_a_late_final_response_puts_neither_password_nor_key_into_the_result(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The newest response is still the offer when the device's final one does not come in time: the result says
+    `waiting` and why the connection ended here, and nothing of the offer."""
+    _answers(monkeypatch, OFFER, OFFER)
+    monkeypatch.setattr(vnc, "open_viewer", viewer([]))
+    monkeypatch.setattr(vnc, "websocket_connect", Device().connect)
+    session = uuid7()
+    taken = vnc.command(cast(Any, PAIRED_AGENT), _args(session=session), cast(Any, None))
+    assert set(taken) == {"request_id", "device_id", "step", "kind", "id", "local"}
+    assert (taken["step"], taken["local"], taken["id"]) == ("waiting", "peer_closed", session)
+    _no_secret(taken)
+
+
+def test_a_late_final_response_puts_no_secret_into_the_result_of_a_login(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    screen_device(tool, hub, account)
+    relay(hub).script["claude.login"] = [[(NEEDS_HUMAN, False)]]
+
+    def connect(url: str, headers: Mapping[str, str]) -> Any:
+        login = next(r for r, s in relay(hub).requests.items() if s["kind"] == "claude.login")
+        return Device(hub, login_done=login).connect(url, headers)
+
+    relay(hub).script["vnc.open"] = [[(OFFER, False)]]
+    monkeypatch.setattr(vnc, "wait", lambda account, prepared, seconds, steps: OFFER)
+    monkeypatch.setattr(vnc, "websocket_connect", connect)
+    monkeypatch.setattr(vnc, "open_viewer", viewer([]))
+    code, added = tool.run("subscriptions", "add", "--name", "Ada", "--automatic", "--vnc", "--wait", "5")
+    assert (code, added["step"], added["vnc"]["step"]) == (0, "done", "waiting")
+    _no_secret(added)
+
+
+def test_a_viewer_that_cannot_start_leaves_neither_listener_nor_pipe_open(monkeypatch: pytest.MonkeyPatch) -> None:
+    ports: list[int] = []
+
+    def opener(port: int) -> str:
+        ports.append(port)
+        raise OSError("no viewer")
+
+    with pytest.raises(OSError, match="no viewer"):
+        _bridge(Device().connect, opener)
+    with pytest.raises(ConnectionRefusedError):
+        socket.create_connection(("127.0.0.1", ports[0]), timeout=5)
+
+    pipes: list[tuple[int, int]] = []
+    pipe = os.pipe
+
+    def kept() -> tuple[int, int]:
+        pipes.append(pipe())
+        return pipes[-1]
+
+    def full(descriptor: int, data: bytes) -> int:
+        raise OSError("not written")
+
+    monkeypatch.setattr(shutil, "which", lambda name: "/usr/bin/vncviewer")
+    monkeypatch.setattr(os, "pipe", kept)
+    monkeypatch.setattr(os, "write", full)
+    with pytest.raises(OSError, match="not written"):
+        vnc.open_viewer(5900, PASSWORD, platform="linux")
+    for descriptor in pipes[0]:
+        with pytest.raises(OSError, match="Bad file descriptor"):
+            os.fstat(descriptor)
 
 
 def test_a_runner_that_still_refuses_an_agent_is_outdated(monkeypatch: pytest.MonkeyPatch) -> None:
