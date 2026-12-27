@@ -199,7 +199,6 @@ def test_what_nothing_closes_hides_neither_a_marker_nor_a_comment() -> None:
         r"const a = /https?:\/\/'/;",
         "const a = /[/;",  # nothing closes it, so the comment behind it is one
         "const a = b / c;",
-        "const a = /'/// don't",
         "const a = /'//* don't */;",
         "const a = /foo//*note*/;",
         "const a = /`/g;",

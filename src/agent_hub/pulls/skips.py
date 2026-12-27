@@ -106,7 +106,7 @@ _PYTHON_ASIDE = re.compile(
 """The comments and strings of a language. A string on one line stays; it is matched so that nothing in it looks like a
 comment. A quote its line does not close opens nothing, such as an apostrophe in a text.
 
-JavaScript is read token by token (`_script`), because only what stands before a `/` says whether it begins a regular
+JavaScript is read token by token (`_Script`), because only what stands before a `/` says whether it begins a regular
 expression, and only the backticks before one whether it opens a template literal. Three limits: the text between JSX
 tags is read as code, so a single backtick there opens a literal; a regular expression behind a `)` or a `}` is read as
 a division; a comment directly behind a name counts only where it ends in its line, since `src/*` in such a text is a
@@ -152,69 +152,96 @@ def _indent(line: bytes) -> int:
     return len(line) - len(line.lstrip(b" \t"))
 
 
+class _Script:
+    """Reads a JavaScript file once, from its start to its end."""
+
+    def __init__(self, text: bytes) -> None:
+        self.text = text
+        self.code = bytearray(text)
+        self.at = self.after_regex = 0
+        self.no_regex = self.line = 0
+        """The ends of lines: of one whose rest has no regular expression, and of the last one looked up."""
+        self.before = b""
+        """The end of the code so far, a value as `)` and a comment as a space."""
+        self.comments = self.templates = self.inline = True
+        """False once one has no end; `inline` is a comment within `line`."""
+        self.braces: list[int] = []
+        """The open ones in each `${` around this place."""
+
+    def read(self) -> bytes:
+        while (match := _SCRIPT_TOKEN.search(self.text, self.at)) is not None:
+            token, start = match[0], match.start()
+            self.before = (self.before + self.text[self.at : start].rstrip())[-16:]
+            self.at = match.end()
+            if token[:2] in (b"//", b"/*"):
+                self._comment(start, token)
+            elif token == b"/":
+                self._slash(start)
+            elif token == b"`" or (token == b"}" and self.braces and not self.braces[-1]):
+                self._template(token)
+            elif token in (b"{", b"}"):
+                self.before = token
+                if self.braces:
+                    self.braces[-1] += 1 if token == b"{" else -1
+            else:
+                self.before = b")"
+        return bytes(self.code)
+
+    def _comment(self, start: int, token: bytes) -> None:
+        if token == b"/*":
+            end = self._comment_end(start)
+            if end < 0:
+                self.before = b")"
+                return
+            self.at = end + 2
+        self.code[start : self.at] = self.text[start : self.at].translate(_BLANK)
+        self.before = self.before.rstrip() + b" "
+
+    def _comment_end(self, start: int) -> int:
+        if start == self.after_regex or _PATH.match(self.text, start - 1) is None:
+            end = self.text.find(b"*/", self.at) if self.comments else -1
+            self.comments = end >= 0
+            return end
+        if self.at > self.line:
+            self.line, self.inline = self._line_end(self.at), True
+        end = self.text.find(b"*/", self.at, self.line) if self.inline else -1
+        self.inline = end >= 0
+        return end
+
+    def _line_end(self, at: int) -> int:
+        end = self.text.find(b"\n", at)
+        return len(self.text) if end < 0 else end
+
+    def _slash(self, start: int) -> None:
+        regex = None
+        if start >= self.no_regex and _VALUE_FOLLOWS.search(self.before) is not None:
+            regex = _REGEX.match(self.text, start)
+            if regex is None:
+                self.no_regex = self._line_end(start)
+        self.before = b"/" if regex is None else b")"
+        if regex is not None:
+            self.at = self.after_regex = regex.end()
+
+    def _template(self, token: bytes) -> None:
+        """The text behind a backtick, or behind the `}` of a `${`."""
+        self.before = b")"
+        if token == b"}":
+            self.braces.pop()
+        if not self.templates:
+            return
+        end = cast(re.Match[bytes], _TEMPLATE.match(self.text, self.at)).end()
+        self.templates = self.text[end : end + 1] in (b"`", b"$")  # else the file ends, at most with a backslash
+        if self.templates:
+            self.code[self.at : end + 1] = self.text[self.at : end + 1].translate(_CONTINUED)
+            self.at = end + 1
+            if self.text[end : end + 1] == b"$":
+                self.at, self.before = end + 2, b"{"
+                self.braces.append(0)
+
+
 def _script(text: bytes) -> bytes:
     """JavaScript with its comments as spaces and the text of its template literals as NUL."""
-    code = bytearray(text)
-    at = after_regex = 0
-    no_regex = line = 0  # the ends of lines: of one whose rest has no regular expression, of the last one looked up
-    before = b""  # the end of the code so far, a value as `)` and a comment as a space
-    comments = templates = inline = True  # False once one has no end, `inline` a comment in this `line`
-    braces: list[int] = []  # the open ones in each `${` around this place
-
-    while (match := _SCRIPT_TOKEN.search(text, at)) is not None:
-        token, start = match[0], match.start()
-        before = (before + text[at:start].rstrip())[-16:]
-        at = match.end()
-        if token[:2] in (b"//", b"/*"):
-            if token == b"/*":
-                if start != after_regex and _PATH.match(text, start - 1) is not None:
-                    if at > line:
-                        line, inline = text.find(b"\n", at) % (len(text) + 1), True
-                    end = text.find(b"*/", at, line) if inline else -1
-                    inline = end >= 0
-                else:
-                    end = text.find(b"*/", at) if comments else -1
-                    comments = end >= 0
-                if end < 0:
-                    before = b")"
-                    continue
-                at = end + 2
-            code[start:at] = text[start:at].translate(_BLANK)
-            before = before.rstrip() + b" "
-        elif token == b"/":
-            regex = None
-            if start >= no_regex and _VALUE_FOLLOWS.search(before) is not None:
-                regex = _REGEX.match(text, start)
-                if regex is None:
-                    no_regex = text.find(b"\n", start) % (len(text) + 1)
-            before = b"/"
-            if regex is not None:
-                at = after_regex = regex.end()
-                before = b")"
-        elif token == b"{":
-            before = token
-            if braces:
-                braces[-1] += 1
-        elif token == b"}" and (not braces or braces[-1]):
-            before = token
-            if braces:
-                braces[-1] -= 1
-        elif token in (b"`", b"}"):
-            before = b")"
-            if token == b"}":
-                braces.pop()
-            if templates:
-                end = cast(re.Match[bytes], _TEMPLATE.match(text, at)).end()
-                templates = end < len(text) and text[end] != 92  # a backslash is left at the end of the file alone
-                if templates:
-                    code[at : end + 1] = text[at : end + 1].translate(_CONTINUED)
-                    at = end + 1
-                    if text[end] == 36:  # `$`, so its `{` comes next
-                        at, before = end + 2, b"{"
-                        braces.append(0)
-        else:
-            before = b")"
-    return bytes(code)
+    return _Script(text).read()
 
 
 def _python(text: bytes) -> bytes:
