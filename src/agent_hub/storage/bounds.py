@@ -330,6 +330,17 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one row per source (two): which hours of the token use are in the day sums (20261226115432_usage_day)",
         ),
         "audit_verify": ("latest", "one row: how far the job verified the audit chain"),
+        "audit_count_cursor": ("latest", "one row: the last audit row the job audit.counts counted"),
+        "audit_count": (
+            "latest",
+            "one row per workgroup, organization, ten minutes and UTC day, action and result with audit rows: their"
+            " number and seq range, written only by the job audit.counts (V54, 20261226113000_audit_counts)",
+        ),
+        "audit_prefix_count": (
+            "latest",
+            "one row per workgroup, organization, prefix of an action, ten minutes and UTC day with audit rows: their"
+            " number and seq range, written only by the job audit.counts (V54, 20261226113000_audit_counts)",
+        ),
         "topic_move_scan": ("latest", "one row: the topic the round of the job workflows.moves looked at last"),
         "event_audit_cover": ("latest", "one row per scope: how far the audit job summarised"),
         "scope_head": ("latest", "one row per scope: its newest seq"),
