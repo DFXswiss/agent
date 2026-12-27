@@ -67,7 +67,7 @@ hub/capacity: work start,2026-12-27T02:39:53Z,593.306,4,fail,2027-01-24T00:00:00
 
 hub/central,2026-12-26T23:47:38Z,342.522,4,pass,
 
-hub/ci start,2026-12-26T20:40:23Z,175.660,2,pass,
+hub/ci start,2026-12-26T22:31:44Z,312.237,2,fail,2027-01-24T00:00:00Z
 
 hub/community and invites,2026-12-26T16:52:48Z,55.358,2,pass,
 

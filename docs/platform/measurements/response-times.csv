@@ -981,13 +981,13 @@ GET /v1/orgs/{org}/pulls/{owner}/{name}/{number},5.6,2026-12-26T11:15:05.369Z,
 
 PUT /v1/orgs/{org}/pulls/{owner}/{name}/{number}/auto-fix,6.0,2026-12-26T10:18:45.556Z,
 
-GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/records,6.3,2026-12-26T10:20:24.791Z,
+GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/records,8.4,2026-12-26T22:45:51.364Z,
 
 GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/todos,2.6,2026-12-26T10:19:07.323Z,
 
 GET /v1/orgs/{org}/quotas,3.6,2026-12-26T11:05:23.115Z,
 
-GET /v1/orgs/{org}/records/{record}/findings,3.0,2026-12-26T10:19:07.319Z,
+GET /v1/orgs/{org}/records/{record}/findings,4.9,2026-12-26T22:46:07.321Z,
 
 GET /v1/orgs/{org}/release-reviews,4.0,2026-12-26T22:16:19.038Z,
 
@@ -1377,7 +1377,7 @@ PUT /v1/workgroups/{wg}/auto-merge,3.0,2026-12-26T09:24:43.962Z,
 
 GET /v1/workgroups/{wg}/charges,3.2,2026-12-26T10:21:05.603Z,
 
-GET /v1/workgroups/{wg}/ci-starts,2.2,2026-12-26T11:07:46.490Z,
+GET /v1/workgroups/{wg}/ci-starts,4.6,2026-12-26T22:46:54.752Z,
 
 POST /v1/workgroups/{wg}/ci-starts,2.1,2026-12-26T09:25:22.319Z,
 
