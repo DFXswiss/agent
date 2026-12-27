@@ -35,6 +35,7 @@ from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 from agent_hub.runplace import stream as hub_stream
 from agent_hub.stream.ws import MAX_FRAME_BYTES
 from agent_hub.vault.store import MAX_VM_MINUTES
+from agent_runner import sealfile
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.runplace import stream
 from agent_runner.runplace.source import Keys
@@ -42,7 +43,7 @@ from agent_runner.workvm import calls, jobs, remote
 from tests.platform.forward_loop import forward
 from tests.platform.forward_loop import run as run_forward
 from tests.platform.runner.workvm.test_remote_processes import AGENT, ECHO, FLOOD, STREAM, Program, drive, until
-from tests.platform.runner.workvm.test_remote_shell import JOBS, SimVm, ran_once, tar_of, work
+from tests.platform.runner.workvm.test_remote_shell import JOBS, SimVm, ran_once, sealed_scratch, tar_of, work
 
 PLACEMENT = "0193002d-0000-7000-8000-0000000000d1"
 SESSION = "0193002d-0000-7000-8000-0000000000c1"
@@ -146,7 +147,8 @@ class Hub:
             return source.keys if (device, org) == (str(source.device_id), ORG) else None
 
         self.target.calls = calls.Calls(self.target.channel, kem=self.target.kem, peer_keys=peer)
-        self.target.calls.add(self.fields(), org=ORG, shell=vm, scratch=scratch / "kept", spawn=spawn)
+        kept = sealed_scratch(scratch / "kept")
+        self.target.calls.add(self.fields(), org=ORG, shell=vm, scratch=kept, spawn=spawn)
         key = remote.new_key()
         opener = calls.source_opener(
             source.channel, self.fields(), key, target_kem=self.target.keys.kem, signing=source.signing
@@ -463,7 +465,7 @@ def test_an_answer_that_travels_longer_than_the_call_may_run_keeps_the_stream(
     output = bytes(range(256)) * (32 << 10)
 
     async def pack(_argv: Any, *, out: Path, **_options: Any) -> jobs.ShellResult:
-        out.write_bytes(output)
+        sealfile.write_bytes(out, output)
         return jobs.ShellResult(0, b"", False)
 
     async def scene() -> None:

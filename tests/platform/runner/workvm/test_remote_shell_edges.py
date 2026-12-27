@@ -19,9 +19,11 @@ from typing import Any, BinaryIO
 
 import pytest
 
+from agent_runner import sealfile, taskkeys
+from agent_runner.crypto.errors import CryptoError
 from agent_runner.workvm import browser_helper, jobmemory, jobs, remote
 from agent_runner.workvm.jobs import ShellResult
-from tests.platform.runner.workvm.test_remote_shell import JOBS, SimVm, placed, seal
+from tests.platform.runner.workvm.test_remote_shell import JOBS, TASK, SimVm, placed, seal
 
 HELPER = jobs.HELPER
 
@@ -37,7 +39,7 @@ class Recorder:
     async def __call__(
         self, argv: Any, *, stdin: bytes | Path | None, timeout: float, limit: int, out: Path | BinaryIO | None = None
     ) -> ShellResult:
-        data = stdin.read_bytes() if isinstance(stdin, Path) else stdin
+        data = sealfile.read_bytes(stdin) if isinstance(stdin, Path) else stdin
         self.calls.append((tuple(argv), data))
         if argv[3] in self.raises:
             raise OSError("limactl went away")
@@ -301,6 +303,77 @@ def test_an_input_cut_off_leaves_no_scratch_file(tmp_path: Path) -> None:
     asyncio.run(scene())
     assert vm.calls == []
     assert list(scratch.rglob("*")) == []
+
+
+@pytest.mark.parametrize("writes", [True, False], ids=["the-shell-writes-the-output", "the-shell-returns-it"])
+def test_what_a_call_leaves_on_the_disk_opens_with_the_tasks_key_alone(tmp_path: Path, writes: bool) -> None:
+    """The input while the call runs and the kept output are sealed on the target's disk (ADR-776 section 2b), the VM
+    and the source get them plain; a copy of either (a freed block, what a crash left) opens no more once the task's
+    key is destroyed."""
+    pushed, answered = b"the pushed workspace " * 20_000, b"the command's answer " * 20_000
+    stored: list[bytes] = []
+
+    async def vm(
+        _argv: Any, *, stdin: bytes | Path | None, out: Path | BinaryIO | None = None, **_options: Any
+    ) -> ShellResult:
+        assert isinstance(stdin, Path)
+        assert isinstance(out, Path)
+        stored.append(stdin.read_bytes())
+        assert sealfile.read_bytes(stdin) == pushed
+        if not writes:
+            return ShellResult(0, answered, False)
+        sealfile.write_bytes(out, answered)
+        return ShellResult(0, b"", False)
+
+    async def scene() -> None:
+        shell, _hub = placed(vm, tmp_path)  # type: ignore[arg-type]
+        result = await shell(argv_of("browser.call"), stdin=pushed, timeout=5.0, limit=1 << 20)
+        assert result == ShellResult(0, answered, False)
+        await shell.close()
+
+    asyncio.run(scene())
+    [output] = [path for path in (tmp_path / "kept").rglob("*") if path.is_file()]  # the input went after the call
+    stored.append(output.read_bytes())
+    task = sealfile.task_seal(TASK)
+    copies = [tmp_path / "copy-in", tmp_path / "copy-out"]
+    for copy, raw, plain in zip(copies, stored, (pushed, answered), strict=True):
+        assert raw.startswith(sealfile.MAGIC)
+        assert plain[:20] not in raw
+        copy.write_bytes(raw)
+        assert sealfile.read_bytes(copy, task) == plain
+    assert taskkeys.current().destroy(TASK)
+    for copy in copies:
+        with pytest.raises(CryptoError):
+            sealfile.read_bytes(copy, sealfile.task_seal(TASK))  # a new key of the task, made here
+
+
+def test_a_target_whose_task_was_wiped_takes_no_call(tmp_path: Path) -> None:
+    """The wipe drops the seal of the scratch directory a moment before the placement ends (`sealfile.forget`): a call
+    that still comes is refused, also one answered before, and writes nothing; without the refusal its input would lie
+    on the disk in plaintext."""
+    vm = Recorder()
+
+    async def scene() -> None:
+        shell, hub = placed(vm, tmp_path)  # type: ignore[arg-type]
+        assert (await shell(argv_of("browser.call"), stdin=b"before", timeout=5.0, limit=64)).returncode == 0
+        [answered] = hub.server.kept
+        before = sorted((tmp_path / "kept").rglob("*"))
+        sealfile.forget(TASK)
+        late = await shell(argv_of("browser.call"), stdin=b"the late input", timeout=5.0, limit=64)
+        assert late == ShellResult(125, b"", False)
+        argv = argv_of("browser.call")
+        header = {"call": answered, "kind": "browser.call", "argv": argv, "timeout": 5.0, "limit": 64, "input": True}
+        async with hub.opener() as link:
+            await link.send(remote.sealed(hub.server.seal, "source", 0, remote.OPEN, header))
+            message = await asyncio.wait_for(link.recv(), 5.0)
+            assert isinstance(message, bytes)
+            kind, answer, _body, _number = remote.opened(hub.server.seal, "target", message)
+        assert (kind, answer["error"]) == (remote.REFUSED, "call_refused")
+        assert sorted((tmp_path / "kept").rglob("*")) == before
+        await shell.close()
+
+    asyncio.run(scene())
+    assert [data for _argv, data in vm.calls] == [b"before"]
 
 
 def test_the_target_checks_every_call_before_the_vm(tmp_path: Path) -> None:
