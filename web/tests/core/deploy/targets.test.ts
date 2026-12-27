@@ -214,7 +214,7 @@ describe('the list', () => {
     const route = `GET /v1/workgroups/${t.wg}/deploy-targets`;
     // pages of one target each
     const list = hub.client.routes.get(route)!;
-    hub.client.on(route, (body, target) => list(body, `${target}&limit=1`));
+    hub.client.on(route, (body, target) => list(body, target.replace('limit=20', 'limit=1')));
     const labelled = (label: string) => findTarget(t.context, t.org, t.wg, (item) => item.secret?.label === label);
     expect((await labelled('T1'))?.id).toBe(ids[1]);
     expect(t.client.of(route)).toHaveLength(2);

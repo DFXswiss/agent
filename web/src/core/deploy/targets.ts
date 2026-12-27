@@ -427,6 +427,9 @@ export interface TargetPage {
   readonly total: number | null;
 }
 
+/** How many targets one page asks for unless it names another number: the hub's own default. */
+const TARGETS_PAGE = 20;
+
 /** The most targets the hub counts exactly (`total`): one more says that there are more. */
 export const TARGETS_COUNTED = 10_000;
 
@@ -438,15 +441,15 @@ export async function targetsPage(
   wg: string,
   page: { readonly before?: string | null; readonly limit?: number; readonly total?: boolean },
 ): Promise<TargetPage> {
-  const { before = null, limit, total = false } = page;
+  // the limit is always named, so the address never ends with a bare `?`: the signature covers the address, and the hub
+  // sees one without a query without that mark
+  const { before = null, limit = TARGETS_PAGE, total = false } = page;
   const query = new URLSearchParams({
-    ...(limit !== undefined && { limit: String(limit) }),
+    limit: String(limit),
     ...(before !== null && { before }),
     ...(total && { total: 'true' }),
   });
-  // no bare `?`: the signature covers the address, and the hub sees one without a query as it is without the mark
-  const search = query.size === 0 ? '' : `?${query}`;
-  const answer = await context.client.request('GET', `/v1/workgroups/${enc(wg)}/deploy-targets${search}`);
+  const answer = await context.client.request('GET', `/v1/workgroups/${enc(wg)}/deploy-targets?${query}`);
   if (!isPlainObject(answer) || !Array.isArray(answer.targets) || typeof answer.more !== 'boolean') return invalid();
   const count = total ? answer.total : null;
   if (count !== null && !(Number.isSafeInteger(count) && (count as number) >= answer.targets.length)) return invalid();

@@ -35,7 +35,7 @@
 // counts nothing (CONTRIBUTING "The frontend shows what the database holds"). An address with a section in its fragment
 // (`#list`, `#people`, `#obligations`, `#repos`, `#open`) shows that section once the page stands, and so does every new
 // address the person opens; a filter written into the address scrolls nothing.
-import { type ReactNode, useCallback, useEffect, useRef } from 'react';
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigationType, useParams } from 'react-router-dom';
 import { withAddress } from '../../../core/calm/query';
 import { formatNumber } from '../../../core/i18n';
@@ -332,6 +332,14 @@ function ReposSection({ org, read }: { readonly org: string; readonly read: Open
   );
 }
 
+/** The hub's figures of `scope` (the workgroup, the person and the age), which no filter of the list changes: while the
+ *  list of another filter is read the last ones stay, so the figure somebody pressed keeps its place and the focus. */
+function useKeptCounts(counts: PullCounts | undefined, scope: string): PullCounts | undefined {
+  const [kept, setKept] = useState<{ readonly scope: string; readonly counts: PullCounts } | null>(null);
+  if (counts !== undefined && (kept?.counts !== counts || kept.scope !== scope)) setKept({ scope, counts });
+  return counts ?? (kept?.scope === scope ? kept.counts : undefined);
+}
+
 /** The parts of the chosen workgroup (module comment, parts 5, 8 and 9), with the repositories (`repos`) and every open
  *  pull request (`every`) between the figures and the workgroup's list. */
 function Workgroup({
@@ -357,6 +365,7 @@ function Workgroup({
   // read once the workgroup's key is there: a body read without it never opens
   const queries = usePreviewQueries(person, age, !locked && ready);
   const links = useLinkQuery(org, wg, queries.open);
+  const counts = useKeptCounts(links.list.counts, `${wg} ${person ?? ''} ${age ?? ''}`);
   const owed = useLinkQuery(org, wg, queries.owed);
   const name = scope.wgName(wg);
   return (
@@ -378,7 +387,7 @@ function Workgroup({
         </div>
         <Levels scope={scope} />
         <Unlocking org={org} wg={wg}>
-          <Tiles counts={links.list.counts} />
+          <Tiles counts={counts} />
         </Unlocking>
       </section>
       {repos}

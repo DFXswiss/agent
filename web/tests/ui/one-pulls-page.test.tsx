@@ -173,8 +173,11 @@ describe('the one page "Pull Requests" (switch on)', () => {
     const untold = screen.getByTestId('pulls.summary.link.untold');
     expect(untold).toHaveAttribute('aria-pressed', 'false');
     expect(screen.getByTestId('pulls.summary.link.open')).toHaveAttribute('aria-pressed', 'true');
+    untold.focus();
     fireEvent.click(untold);
     await waitFor(() => expect(router.state.location.search).toBe('?person=all&state=untold'));
+    // the figures stay while the list of the filter is read, so the pressed one keeps the focus
+    expect(untold).toHaveFocus();
     expect(router.state.location.pathname).toBe(`/o/${t.org}/pulls`);
     expect(screen.getByTestId('pulls.summary.link.untold')).toHaveAttribute('aria-pressed', 'true');
     await waitFor(() => expect(within(screen.getByTestId('pulls.all')).getAllByTestId('pulls.item')).toHaveLength(1));
