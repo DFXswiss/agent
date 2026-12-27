@@ -30,6 +30,7 @@ LISTS = {
         "run": '. ./"$ENTRY".sh',
         "line": "\\d+ took ",
         "milliseconds": " ms=([0-9.]+)$",
+        "over": 100,
         "enter": "cat >> times.csv",
     },
 }
@@ -47,7 +48,7 @@ def repository(root: Path, setup: str = "echo prepared > ran", **runs: str) -> P
 
 def order(kind: str, *rows: str, name: str = "test-results", **more: Any) -> dict[str, Any]:
     entries = [{"list": name, "entry": entry} for entry in rows]
-    return {"kind": kind, "timeout_seconds": 5280, "rows": entries, "results": []} | more
+    return {"kind": kind, "timeout_seconds": 5280, "head": "a" * 40, "rows": entries, "results": []} | more
 
 
 def start(tmp_path: Path, root: Path, given: dict[str, Any]) -> dict[str, Any]:
@@ -83,7 +84,8 @@ def test_a_duration_over_the_bound_is_bad(tmp_path: Path, monkeypatch: pytest.Mo
     root = repository(tmp_path / "repo", **runs)
     monkeypatch.setattr(program, "own_work", lambda _root: 1.0)
     found = program.work(order("time", "fast", "slow", "odd", name="response-times"), root)
-    assert [(row["entry"], row["verdict"]) for row in found["rows"]] == [("fast", "pass"), ("slow", "fail")]
+    read = [(row["entry"], row["verdict"], row["milliseconds"]) for row in found["rows"]]
+    assert read == [("fast", "pass", 100.0), ("slow", "fail", 100.1)]
     assert found["outcome"] == "done"
 
 
@@ -101,6 +103,9 @@ def test_the_time_limit_ends_a_command_with_what_it_started(tmp_path: Path, monk
     monkeypatch.setenv("AGENT_CI_SECONDS", str(program.RESERVE_S + 1.5))  # below the order's limit
     found = program.work(order("test", "long", "after"), root)
     assert found == {"outcome": "lost", "reason": "time_up", "rows": []}
+    # also when it was the last row, whatever it printed until then
+    root = repository(tmp_path / "last", long="echo 'ran 1 green'; sleep 30")
+    assert program.work(order("test", "long"), root) == {"outcome": "lost", "reason": "time_up", "rows": []}
 
 
 @pytest.mark.parametrize(
@@ -117,27 +122,49 @@ def test_without_a_prepared_vm_nothing_is_measured(
     assert not (root / "ran").exists()
 
 
+RESULTS = [{"list": "test-results", "line": "ran 1 green"}, {"list": "test-results", "line": "ran 2 red"}]
+
+
+def entering(root: Path, command: str) -> Path:
+    """A repository with two rows whose command enters the results of its test runs so."""
+    repository(root)
+    (root / "results.csv").write_text('head\n"a, b",1\nc,1\n', encoding="utf-8")
+    given = json.loads((root / ".agent/measuring.json").read_text(encoding="utf-8"))
+    given["lists"]["test-results"]["enter"] = command
+    (root / ".agent/measuring.json").write_text(json.dumps(given), encoding="utf-8")
+    return root
+
+
 def test_the_lines_of_a_run_are_entered_by_the_repository(tmp_path: Path) -> None:
-    root = repository(tmp_path / "repo")
-    results = [{"list": "test-results", "line": "ran 1 green"}, {"list": "test-results", "line": "ran 2 red"}]
-    assert start(tmp_path, root, order("enter", results=results)) == {"outcome": "done", "reason": None, "rows": []}
-    assert (root / "results.csv").read_text(encoding="utf-8") == "head\nran 1 green\nran 2 red\n"
+    root = entering(tmp_path / "repo", "sed 's/^ran //' > new; sed -i 's/^\"a, b\",.*/\"a, b\",2/' results.csv; exit 1")
+    assert start(tmp_path, root, order("enter", results=RESULTS)) == {
+        "outcome": "done",
+        "reason": None,
+        "rows": [],
+        "changes": [{"list": "test-results", "entry": "a, b", "was": '"a, b",1', "becomes": '"a, b",2'}],
+    }
+    assert (root / "new").read_text(encoding="utf-8") == "1 green\n2 red\n"
     assert (root / "times.csv").read_text(encoding="utf-8") == "head\n"  # no line of this list
 
 
-def test_a_list_that_stayed_as_it_was_was_not_entered(tmp_path: Path) -> None:
-    root = repository(tmp_path / "repo")
-    given = json.loads((root / ".agent/measuring.json").read_text(encoding="utf-8"))
-    given["lists"]["test-results"]["enter"] = "cat > /dev/null"
-    (root / ".agent/measuring.json").write_text(json.dumps(given), encoding="utf-8")
-    results = [{"list": "test-results", "line": "ran 1 green"}]
-    assert start(tmp_path, root, order("enter", results=results))["reason"] == "enter_failed"
+def test_a_command_that_ends_in_order_may_leave_every_row(tmp_path: Path) -> None:
+    """As for a value of production that stays."""
+    found = start(tmp_path, entering(tmp_path / "repo", "cat > /dev/null"), order("enter", results=RESULTS))
+    assert (found["outcome"], found["changes"]) == ("done", [])
+
+
+def test_results_that_were_not_entered_are_lost(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = entering(tmp_path / "failed", "exit 1")
+    assert program.work(order("enter", results=RESULTS), root)["reason"] == "enter_failed"
+    monkeypatch.setenv("AGENT_CI_SECONDS", str(program.RESERVE_S + 1.5))
+    cut = entering(tmp_path / "cut", "sed -i 's/^c,1/c,2/' results.csv; sleep 30")  # a part of the lines is no result
+    assert program.work(order("enter", results=RESULTS), cut) == {"outcome": "lost", "reason": "time_up", "rows": []}
 
 
 def test_an_oversized_line_is_no_result() -> None:
     part = {"line": "ran ", "fail": "red"}
     assert program.result(part, "ran " + "x" * program.LINE_MAX) is None
-    assert program.result(part, "ran red") == ("ran red", "fail")
+    assert program.result(part, "ran red") == {"line": "ran red", "verdict": "fail"}
 
 
 def script(name: str) -> ModuleType:
@@ -157,7 +184,11 @@ def test_agents_own_definition_reads_the_line_of_a_measured_endpoint(tmp_path: P
     script("response_times_recorder").Recorder(str(log)).emit(logging.makeLogRecord({"msg": text}))
     line = log.read_text(encoding="utf-8").strip()
     part = json.loads((ROOT / ".agent/measuring.json").read_text(encoding="utf-8"))["lists"]["response-times"]
-    assert program.result(part, f"GET /v1/a: {ms} ms\n{line}\n") == (line, verdict)
+    assert program.result(part, f"GET /v1/a: {ms} ms\n{line}\n") == {
+        "line": line,
+        "verdict": verdict,
+        "milliseconds": float(ms),
+    }
 
 
 @pytest.mark.parametrize("verdict", ["pass", "fail"])
@@ -166,4 +197,4 @@ def test_agents_own_definition_reads_the_line_of_a_test_run(verdict: str) -> Non
     values = (due.SCHEMA, "hub/tasks", "2026-12-27T00:00:00Z", "1.0", "4", verdict, "a" * 64)
     line = json.dumps(dict(zip(due.FIELDS, values, strict=True)))
     part = json.loads((ROOT / ".agent/measuring.json").read_text(encoding="utf-8"))["lists"]["test-results"]
-    assert program.result(part, f"some output\n{line}\n") == (line, verdict)
+    assert program.result(part, f"some output\n{line}\n") == {"line": line, "verdict": verdict}

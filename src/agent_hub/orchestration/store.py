@@ -327,11 +327,11 @@ def end_lead(
 
 
 def watch(connection: Connection, user: UUID, task: UUID, now: datetime) -> bool:
-    """Watch a task; whether that changed anything."""
+    """Watch a task; whether that changed anything. A task watched again starts without an event of the time before."""
     row = connection.execute(
         "INSERT INTO hub.orchestrator_watch AS w (user_id, task_id, since) VALUES (%s, %s, %s)"
-        " ON CONFLICT (user_id, task_id) DO UPDATE SET since = excluded.since, ended_at = NULL"
-        " WHERE w.ended_at IS NOT NULL RETURNING task_id",
+        " ON CONFLICT (user_id, task_id) DO UPDATE SET since = excluded.since, ended_at = NULL, event = NULL,"
+        " event_at = NULL WHERE w.ended_at IS NOT NULL RETURNING task_id",
         (user, task, now),
     ).fetchone()
     return row is not None

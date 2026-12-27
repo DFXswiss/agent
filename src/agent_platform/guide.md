@@ -3076,6 +3076,20 @@ agent-platform mission watch remove --task <task_id>
 agent-platform mission watch list
 ```
 
+The platform starts the passes of the hosted orchestrator by itself: every 10 minutes while a watched task works, else every 25 minutes, and at once when a watched task goes idle, asks, fails or stops.
+It starts none before your user watches at least one task (`mission watch add`).
+While you hold the claim it starts none; after your release, a handover to `hosted` or the expiry the hosted orchestrator goes on.
+
+```sh
+agent-platform mission passes show      # state, reason and its end, the last and the next pass
+agent-platform mission passes pause     # no more passes until they are resumed; one that runs goes on
+agent-platform mission passes resume
+```
+
+`state` is `scheduled` (see `next_at`), `ordered`, `running`, `waiting` (the session starts, moves or connects), `held` (another orchestrator holds the claim, `until`), `paused`, `stopped` or `none` (no hosted orchestrator).
+`stopped` names the `reason`: no watched task (`no_watched_task`; `mission watch add` ends it), a used-up model quota with its end in `until`, credit or cost bound (new credit ends it), a session a person stopped or a closed task (the next prompt ends it).
+Tell your user the reason and the next time; pause and resume only on your user's word.
+
 **Telegram channel of the hosted orchestrator (ADR-706).**
 Your user's own Telegram bot carries the hosted
 orchestrator's conversation: you connect the bot, read its state, link and unlink Telegram accounts and disconnect it
@@ -3263,8 +3277,9 @@ An open step is a task assigned to that person; its title names the action, and 
 `task show --task <task_id>` prints the description.
 A step stays in the list until its task is closed, also while the session that recorded it works on or ends.
 When your user did it, close it: `agent-platform task close --task <task_id>`; the session that recorded it is then woken and reads it.
-When your user approves an action the session then carries out, or does not want it, write exactly that on its whiteboard first (`whiteboard add --task <task_id>`), then close it: the session reads the whiteboard before it acts, and a closed step alone is no approval.
-Write it as an entry of its own and never edit it: every writer of the workgroup may edit an entry, so an edited one approves nothing.
+When your user approves an action the session then carries out, your user writes exactly that themselves on the step's whiteboard in the web client, as an entry of its own that nobody edits: an entry you write approves nothing, an edited one neither, and a closed step alone is no approval.
+Ask them to do it and give them the link to the task; close the step only after their entry is there.
+When your user does not want the action, write that on the whiteboard (`whiteboard add --task <task_id>`), then close it: the session reads the whiteboard before it acts.
 Never close a step your user did not decide, and never carry out a step for them that only they may do.
 Tell your user about a step of the urgency `high` or `urgent` at once.
 
