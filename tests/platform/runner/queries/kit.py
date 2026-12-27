@@ -112,6 +112,7 @@ class Events:
         scope: str = "wg",
         scope_id: str = WG,
         ts: str | None = None,
+        received_at: str | None = None,
         **header: str,
     ) -> str:
         """Seal and publish one event; returns its ID."""
@@ -122,7 +123,7 @@ class Events:
         )
         seq = self.seqs.get(scope_id, 0) + 1
         self.seqs[scope_id] = seq
-        self.world.add_event(scope_id, seq, sealed)
+        self.world.add_event(scope_id, seq, sealed, received_at)
         return str(sealed["header"]["id"])
 
     def profiles(self) -> None:
