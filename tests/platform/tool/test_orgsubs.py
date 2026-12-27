@@ -1248,8 +1248,8 @@ def test_a_further_login_of_the_second_provider_moves_by_its_id_and_its_domain(a
         assert planned["subscriptions"] == []
         return
     assert planned["subscriptions"] == [
-        {"id": ids[0], "name": None, "email": "one@example.com"},
-        {"id": ids[1], "name": None, "email": "two@example.com"},
+        {"id": ids[0], "provider": "openai", "name": None, "email": "one@example.com"},
+        {"id": ids[1], "provider": "openai", "name": None, "email": "two@example.com"},
     ]
     moved = orgsubs.transfer(account, _one_args(account, ids[0]), None)  # type: ignore[arg-type]
     assert [(item["id"], item["state"]) for item in moved["moved"]] == [(ids[0], "done")]
