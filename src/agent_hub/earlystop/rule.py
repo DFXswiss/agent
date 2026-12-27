@@ -149,6 +149,7 @@ _PARKED = (
     r"|\b(?:decision|choice|call)\s+is\s+(?:yours|the\s+owner['\u2019]s)\b"
     r"|\bplease\s+(?:merge|approve|review|release|deploy|confirm|decide)\b"
     r"|\bbitte\s+(?:mergen?|freigeben|genehmigen?|prüfen?|bestätigen?|entscheiden?)\b"
+    r"|\bdeine\s+(?:entscheidung|wahl|freigabe|bestätigung)\s+(?:braucht|brauche|benötigt|benötige)\b"
     r"|\bliegt\s+bei\s+dir\b|\b(?<!only\s)(?:you|the\s+owner|a\s+person|someone|somebody)\s+(?:must|should|needs?\s+to|has\s+to|have\s+to)"
     r"\s+(?:now\s+|still\s+)?(?:decide|choose|confirm|approve)\b"
     r"|\bdu\s+(?:musst|müsstest|solltest)\s+(?:\w+\s+){0,4}?(?:entscheiden|wählen|bestätigen|freigeben)\b"

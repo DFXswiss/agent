@@ -2,6 +2,7 @@
   "summary": "The deny sentence of AskUserQuestion of a main session (question_needs_reason) says to do the work and to hand nothing to a person: no session turns to a person any more, person.request included (ADR-2911 as amended by #3282).",
   "parts": [
     "contracts/guest/objects.json",
+    "contracts/guest/sessions-create.request.json",
     "contracts/mcp/hook-deny-reasons.json",
     "contracts/mcp/objects.json"
   ]
