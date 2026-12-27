@@ -58,10 +58,7 @@ export function useOverviewRead(rangeId: string, fable: boolean) {
   // (its time stands in the card)
   const { failed } = read;
   const last = useMemo<WaitingPlaces>(() => ({ own, orgs: orgs.last }), [own, orgs.last]);
-  const waiting = useMemo<WaitingPlaces>(
-    () => ({ own: failed ? null : own, orgs: orgs.now }),
-    [failed, own, orgs.now],
-  );
+  const waiting = useMemo<WaitingPlaces>(() => ({ own: failed ? null : own, orgs: orgs.now }), [failed, own, orgs.now]);
   // an active admin of an organization while the hub has its subscriptions on (ADR-1892)
   const admin = useStore((state) => adminOrgIds(state).length > 0, app.store);
   // the failure of the list only while the list is read for the figures (`useSubscriptions`)
