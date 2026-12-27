@@ -67,7 +67,7 @@ from agent_hub.errors import HubError
 from agent_hub.events import paging
 from agent_hub.orgs import rights
 from agent_hub.orgs.logs import platform_state
-from agent_hub.subscriptions.shared import OWNER_IN_ORG, released_in
+from agent_hub.subscriptions.shared import FIRST_PROGRAM, OWNER_IN_ORG, released_in
 
 Tier = Literal["pro", "max_5x", "max_20x", "team_standard", "team_premium", "enterprise"]
 TIERS: tuple[str, ...] = get_args(Tier)
@@ -411,8 +411,9 @@ def _released(connection: Connection, org: UUID, root_key: bytes) -> dict[str, l
     the organization while its owner is an active member of it, or one the operator's pool reaches it through (the
     owner holds the platform role `operator` and the platform log grants the organization the operator's
     subscriptions). The mirror is written by the owner's client, so an organization its owner does not belong to -
-    never did or left - never counts by it."""
-    releases = released_in(connection, [str(org)], platform_state(connection, root_key))
+    never did or left - never counts by it. Only the first program's: the tiers and their prices are those of its
+    subscriptions (`TIERS`, ADR-1164 section 3)."""
+    releases = released_in(connection, [str(org)], platform_state(connection, root_key), kinds=FIRST_PROGRAM)
     return {
         "released": [release.id for release in releases],
         "pooled": [release.id for release in releases if release.pooled],

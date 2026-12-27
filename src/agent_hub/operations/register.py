@@ -402,6 +402,19 @@ class DedupeRequest(Strict):
     tag: B64u32
 
 
+MIRROR_TYPES = frozenset(
+    {
+        "github.get_pull_request",
+        "github.list_reviews",
+        "github.get_checks",
+        "github.get_job_logs",
+        "github.list_pull_requests",
+    }
+)
+"""The types the routes of the GitHub mirror answer (`agent_hub.ghmirror.sessionread`, `sessionchecks`,
+`sessionlist`)."""
+
+
 class RegistrationRequest(Strict):
     """Body of `POST /v1/device/operations` (`contracts/api/device-operations.request.json`)."""
 
@@ -481,6 +494,10 @@ class RegistrationRequest(Strict):
     """For a `github.create_pull_request` or a `github.update_pull_request` that changes the text and passed the local
     checks, only from a runner of PR-2279: the repository in plaintext, whose page address the hub answers while its
     switch `pull_page_link` is on (`agent_hub.operations.pullpage`)."""
+    mirror_target: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")] | None = None
+    """For a GitHub operation the hub's mirror may answer (`MIRROR_TYPES`) and that passed the local checks, only from a
+    runner toward a hub of `limits.api` 17: the digest of what it reads (`agent_hub.ghmirror.sessionread.target`), kept
+    with the operation; the mirror's routes answer the operation for that alone."""
     handover: Literal[True] | None = None
     """For an operation that passed the local checks and whose pre-check the central executor of its route answered,
     only to a hub with `limits.api` 6: the operation is handed over to that executor (ADR-538 section 4b point 1,
@@ -503,10 +520,6 @@ class RegistrationRequest(Strict):
             raise HubError("request_invalid", detail={"pointers": ["/label_ci"]})
         if self.review_once is not None and self.local_check != "passed":
             raise HubError("request_invalid", detail={"pointers": ["/review_once"]})
-        if self.merge_release is not None and (self.local_check != "passed" or self.type != releases.MERGE_TYPE):
-            raise HubError("request_invalid", detail={"pointers": ["/merge_release"]})
-        if self.merge_target is not None and (self.local_check != "passed" or self.type != releases.MERGE_TYPE):
-            raise HubError("request_invalid", detail={"pointers": ["/merge_target"]})
         if self.dispatch_pull is not None and (self.local_check != "passed" or self.type != dispatch.TYPE):
             raise HubError("request_invalid", detail={"pointers": ["/dispatch_pull"]})
         if self.mac_booking is not None and (self.local_check != "passed" or self.type != mac_registration.REQUEST):
@@ -520,7 +533,10 @@ class RegistrationRequest(Strict):
         if misplaced is not None:
             raise HubError("request_invalid", detail={"pointers": [misplaced]})
         for name, given, types in (
-            ("task_capture", self.task_capture, {TASK_CAPTURE}),
+            ("merge_release", self.merge_release, frozenset({releases.MERGE_TYPE})),
+            ("merge_target", self.merge_target, frozenset({releases.MERGE_TYPE})),
+            ("mirror_target", self.mirror_target, MIRROR_TYPES),
+            ("task_capture", self.task_capture, frozenset({TASK_CAPTURE})),
             ("pull_note", self.pull_note, notes.TYPES),
             ("pull_page", self.pull_page, pullpage.TYPES),
         ):
@@ -645,12 +661,13 @@ def _answer(
     (`profiles.device_state.device_json`: `lookups`, whether it announced `orchestrator.lookups`, ADR-912 §4, and
     `tools`, whether it announced `profile.tools`, rule E-76 - a runner stores this answer and starts the child with it
     before the next desired state), `child_access` (the child's access
-    order, null without a decision) and `child_model` (the model that order was decided for and whether it is required,
-    `access.model_of`) only with `with_access`: for a device whose runner obeys the orders; `child_vm_cpus` (the size of
-    a new VM of the child, its workgroup's `session_vm_cpus`, ADR-1085) only with `with_cpus`: for a device whose
-    runner announced `vm.cpus`; the error code in the form the device reads (`compat.device_code`: `runner_outdated`
-    only with `knows_outdated`, for a device whose runner announced `code.runner_outdated`, else the code that device
-    read for the refusal of `request` before)."""
+    order, null without a decision - also for a child on another device, whose access is decided right after this answer
+    and which starts from its own device's state, `children.create_child`) and `child_model` (the model that order was
+    decided for and whether it is required, `access.model_of`) only with `with_access`: for a device whose runner obeys
+    the orders; `child_vm_cpus` (the size of a new VM of the child, its workgroup's `session_vm_cpus`, ADR-1085) only
+    with `with_cpus`: for a device whose runner announced `vm.cpus`; the error code in the form the device reads
+    (`compat.device_code`: `runner_outdated` only with `knows_outdated`, for a device whose runner announced
+    `code.runner_outdated`, else the code that device read for the refusal of `request` before)."""
     body: dict[str, Any] = {"state": state}
     if state in ("denied", "rejected"):
         op_type = None if request is None else request.type
@@ -2304,8 +2321,9 @@ def _register(
     operation = UUID(request.operation_id)
     inserted = connection.execute(
         "INSERT INTO hub.operation (id, org_id, wg_id, task_id, session_id, device_id, actor_id, type, state,"
-        " dedupe_epoch, dedupe_tag, params_event_id, created_at, github_identity, triggered_by, boot_key, boot_sig)"
-        " SELECT %s, org_id, wg_id, task_id, id, device_id, owner_id, %s, 'received', %s, %s, %s, %s, %s, %s, %s, %s"
+        " dedupe_epoch, dedupe_tag, params_event_id, created_at, github_identity, triggered_by, boot_key, boot_sig,"
+        " mirror_target) SELECT %s, org_id, wg_id, task_id, id, device_id, owner_id, %s, 'received', %s, %s, %s, %s,"
+        " %s, %s, %s, %s, %s"
         " FROM hub.session WHERE id = %s ON CONFLICT (id) DO NOTHING RETURNING id",
         (
             operation,
@@ -2317,6 +2335,7 @@ def _register(
             request.github_identity,
             request.triggered_by,
             *request.boot(),
+            None if request.mirror_target is None else bytes.fromhex(request.mirror_target),
             request.session_id,
         ),
     ).fetchone()
@@ -2470,7 +2489,8 @@ def _register(
     )
     outcome.effects.org_frame(task.org_id, "operation", operation_row(connection, operation))
     if child is None:
-        # with a child its creation refreshed the task's attention after the decision was written (`refresh_task`)
+        # with a child its creation refreshed the task's attention after the decision was written (`refresh_task`), or
+        # its start right after this answer does, for one on another device (`agent_hub.sessions.child_retry.begin`)
         attention.refresh(connection, task.id, now, outcome.effects)
     store_params()  # the workgroup's scope head last: held for this statement and the commit alone
     return outcome

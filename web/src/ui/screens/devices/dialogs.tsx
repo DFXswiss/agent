@@ -24,6 +24,7 @@ import {
 import type { Directory } from '../../../core/tasks/directory';
 import { useI18n } from '../../i18n';
 import { Picker } from '../../lists/Picker';
+import { PickerSelect } from '../../lists/PickerSelect';
 import type { RowProps } from '../../lists/WindowedList';
 import { useAppEnv } from '../../shell/context';
 import { ActionDialog, BUTTON } from '../members/ActionDialog';
@@ -48,23 +49,25 @@ function WorkgroupSelect(props: {
   const { t } = useI18n();
   const id = useId();
   return (
-    <label htmlFor={id} className="flex flex-col gap-1" data-testid={props.labelTestId}>
-      <span>{t(props.org === true ? 'devices.assign.scope' : 'devices.assign.workgroup')}</span>
-      <select
+    <div className="flex flex-col gap-1">
+      <label htmlFor={id} data-testid={props.labelTestId}>
+        {t(props.org === true ? 'devices.assign.scope' : 'devices.assign.workgroup')}
+      </label>
+      <PickerSelect
         id={id}
         className="min-h-11 rounded border border-gray-300 px-2"
+        options={[
+          ...props.choices.map((wg) => ({
+            value: wg,
+            label: props.directory.workgroups.get(wg) ?? t('devices.wg.unnamed'),
+          })),
+          ...(props.org === true ? [{ value: WHOLE_ORG, label: t('devices.whole-org') }] : []),
+        ]}
         value={props.value}
-        onChange={(event) => props.onChange(event.target.value)}
-        data-testid={props.testId}
-      >
-        {props.choices.map((wg) => (
-          <option key={wg} value={wg}>
-            {props.directory.workgroups.get(wg) ?? t('devices.wg.unnamed')}
-          </option>
-        ))}
-        {props.org === true && <option value={WHOLE_ORG}>{t('devices.whole-org')}</option>}
-      </select>
-    </label>
+        onChange={props.onChange}
+        testId={props.testId}
+      />
+    </div>
   );
 }
 
@@ -86,12 +89,15 @@ const candidateKey = (row: CandidateRow) => row.device_id;
 /** A loaded candidate and the radio group's state. */
 interface CandidateChoice {
   readonly row: CandidateRow;
+  /** What the line of the chosen one calls it: a device has no name here, so its ID beside the words. */
+  readonly name: string;
   readonly chosen: boolean;
   readonly onChoose: (device: string) => void;
 }
 
 const choiceKey = (choice: CandidateChoice) => choice.row.device_id;
 const choiceText = (choice: CandidateChoice) => choice.row.device_id;
+const choiceChosen = (choice: CandidateChoice) => (choice.chosen ? choice.name : null);
 
 function CandidateRowView({ item }: RowProps<CandidateChoice>) {
   const { t } = useI18n();
@@ -139,6 +145,7 @@ function Candidates(props: {
   const { t } = useI18n();
   const items = props.rows.map((row): CandidateChoice => ({
     row,
+    name: `${t('names.device.unknown')} · ${t('names.id.value', { id: row.device_id })}`,
     chosen: props.chosen === row.device_id,
     onChoose: props.onChoose,
   }));
@@ -152,6 +159,7 @@ function Candidates(props: {
         Row={CandidateRowView}
         testId="devices.assign.candidates"
         label={t('devices.assign.candidates.search')}
+        chosen={choiceChosen}
       />
     </fieldset>
   );

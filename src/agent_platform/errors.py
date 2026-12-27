@@ -1269,6 +1269,11 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "the instruction, or work on without the mode and name in your last answer, as a remaining point, that a "
         "person switches it on in the task page."
     ),
+    ("hub_refused", "mode_stays_on"): (
+        "An agent inside a platform session cannot switch the coordinator off while the task has an open pull "
+        "request; nothing was changed. Work on with the mode: finish, commit and push the change, then end the turn; "
+        "the hub gives the next job."
+    ),
     ("hub_refused", "mode_needs"): (
         "The mode needs other modes that are off (`missing`, when the hub names them; `modes list` shows what each "
         "mode needs). Switch them on together, the needed ones first: `task mode on --task <task_id> --mode <needed> "
