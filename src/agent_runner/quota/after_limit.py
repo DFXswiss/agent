@@ -19,9 +19,10 @@ the task `quota` at once (`quota.tasks.Round`), so the read, its items (`quota`,
 the account the polls report) and its log lines are those of the regular poll:
 
 - the owner's own subscription: `subscription.SubscriptionPoller`, a further subscription the organization shares:
-  `further.FurtherPoller` - both only on the device the hub named for the owner (`quota_poll_owners`: the hub takes
-  the `quota` item of that device alone); a token file of the operator: `operator.OperatorPoller`. An access no
-  poller of this device measures is not read here: its measuring device polls it;
+  `further.FurtherPoller`, one of the second program: `program_quota.ProgramQuotaPoller` - each only on the device the
+  hub named for the owner (`quota_poll_owners`: the hub takes the `quota` item of that device alone); a token file of
+  the operator: `operator.OperatorPoller`. An access no poller of this device measures is not read here: its measuring
+  device polls it;
 - **limits of the read**: at most one per access per `CHECK_S`; never before the wait the usage endpoint demanded
   after its own `429` (`max(Retry-After, 300 s)`, kept by each poller) and never for a record the endpoint refused
   (`401`/`403`: 24 h, or until a new login) - a refused `hasten` reads nothing;
@@ -122,7 +123,9 @@ def poller_of(found: Any, key: str) -> tuple[Poller | None, str]:
         return found.subscriptions, key[len(limits.OWN) :]
     name = key[len(limits.OPERATOR) :]
     if name.startswith(FURTHER):
-        return found.further(), name[len(FURTHER) :]
+        record = name[len(FURTHER) :]
+        program = found.program()
+        return (program if record in program.records else found.further()), record
     return found.operator(), name
 
 
