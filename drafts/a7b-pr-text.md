@@ -1,4 +1,4 @@
-# A7b – Home, situations, people, deploy requests (draft; needs #2819 and #2888)
+# A7b – Home, situations, people, deploy requests (draft; needs #2819, #2888 and #2831)
 
 EN: Home, the situations, the view by person and the deploy pages show at most ten entries of a list and read no more.
 One link names the total and leads to the list's own page.
@@ -12,17 +12,17 @@ Die Aufgabenseite kann über ihre Adresse die heute fertigen Aufgaben zeigen.
 
 ## Production impact
 
-(the five lines of the template; no migration, no switch, one added response field `total`)
+(the five lines of the template; no migration, no switch, no changed answer of the hub)
 
 ## Depends on
 
-- Depends on: #2819 for the shared parts and the scan, #2888 for the limit of `loadTasks` and `loadOverview` (merge order: after both)
+- Depends on: #2819 for the shared parts and the scan, #2888 for the limit of `loadTasks` and `loadOverview`, #2831 for the task list of an organization in one read and the total of the open deploy requests (merge order: after all three)
 
 ## Details
 
 - **New pages:** `/o/:org/people/:person`, `/o/:org/situation/organizations`.
-- **Hub:** `GET /v1/orgs/{org}/deploy-attention` answers `total` (`contracts/changes/LISTS-DEPLOY-ATTENTION.md`); no new statement or index.
-- **Task cards of Home:** with a limit the table reads ten rows of a workgroup (#2888). The card "Waiting for you", the card "My tasks" and the organization card take their figures from the hub's counts.
+- **Hub:** no change of its own. The total of `GET /v1/orgs/{org}/deploy-attention` comes with #2831.
+- **Task cards of Home:** "Waiting for you", "My tasks" and the organization card read the ten newest tasks of the organization in one request (`GET /v1/orgs/{org}/tasks`, #2831), no longer ten of every workgroup. Their figures come from the hub's counts.
 - **Organization card:** ten rows and one link with the hub's number to `/o/:org/tasks?work_state=<state>`, for "Finished today" to `?done_today=1`. The table's form `byHand` has no caller left and is removed.
 - **The scan:** `open-a.json` goes from 41 to 33 entries, `open-b.json` from 60 to 59.
 
@@ -38,10 +38,9 @@ Die Aufgabenseite kann über ihre Adresse die heute fertigen Aufgaben zeigen.
 
 ### Not part of it, and why
 
-- The task cards read ten rows of each workgroup the reader can open and show the ten newest of them. One read of ten needs a hub route that lists the tasks of an organization across its workgroups, with the filters `work_state`, `done_today`, `mine`, `overview` and `query`; there is none.
 - `PullLine` shows three pull requests with "Show all {n}"; the limit of its read comes with A3, which changes `loadLinks`.
 
 ### State
 
-Written without a run: lint, types, format, tests and the measurement of the two new addresses and of the deploy route are still to do; the two new rows of `response-times.csv` stand at 0.
+Written without a run: lint, types, format, tests and the measurement of the two new addresses are still to do; the two new rows of `response-times.csv` stand at 0.
 Run without tests: the places script (158 found, 158 listed, no silent read), names imported against names exported, texts used against texts defined and `git diff --check`.

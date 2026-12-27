@@ -1,64 +1,3 @@
-diff --git a/contracts/api/orgs-deploy-attention.response.json b/contracts/api/orgs-deploy-attention.response.json
-index 1839c5846fc6eba9c3e17d8422b2f9a1b937218f..779cfc1983a4aaf9d332a42b069a7714d3f87860 100644
---- a/contracts/api/orgs-deploy-attention.response.json
-+++ b/contracts/api/orgs-deploy-attention.response.json
-@@ -2,7 +2,7 @@
-   "$schema": "https://json-schema.org/draft/2020-12/schema",
-   "$id": "https://agent.dfx.swiss/contracts/api/orgs-deploy-attention.response.json",
-   "title": "GET /v1/orgs/{org}/deploy-attention response",
--  "description": "The caller's attention records of open deploy requests (ADR-849 section 7), each needs_decision/approval with the reference deploy:<target>:<request ID> and the link to the approval page; next_before null on the last page.",
-+  "description": "The caller's attention records of open deploy requests (ADR-849 section 7), each needs_decision/approval with the reference deploy:<target>:<request ID> and the link to the approval page; next_before null on the last page; total the number of records of the whole list, the same on every page (contracts/changes/LISTS-DEPLOY-ATTENTION.md).",
-   "type": "object",
-   "properties": {
-     "items": {
-@@ -66,11 +66,16 @@
-           "type": "null"
-         }
-       ]
-+    },
-+    "total": {
-+      "type": "integer",
-+      "minimum": 0
-     }
-   },
-   "required": [
-     "items",
--    "next_before"
-+    "next_before",
-+    "total"
-   ],
-   "additionalProperties": false
- }
-diff --git a/contracts/changes/LISTS-DEPLOY-ATTENTION.md b/contracts/changes/LISTS-DEPLOY-ATTENTION.md
-new file mode 100644
-index 0000000000000000000000000000000000000000..f57449ef188c7540424f576f81345182c2703755
---- /dev/null
-+++ b/contracts/changes/LISTS-DEPLOY-ATTENTION.md
-@@ -0,0 +1,24 @@
-+# LISTS-DEPLOY-ATTENTION – the number of the open deploy requests that wait for a person
-+
-+The owner's order of 2026-12-26: a list on a page that shows anything else as well has at most 10 entries, no more than these are read, and one link names the total and leads to the page of the list.
-+Home and the situation lists show the open deploy requests that wait for the reader; the hub answered them in pages without their number, so the web client read up to 20 pages to count them.
-+
-+Additive contract change (ADR-027 section 3) without a feature switch.
-+
-+## Changed
-+
-+- Contract: `api/orgs-deploy-attention.response.json`
-+  - Added: the required `total`, the number of the caller's open deploy requests in the workgroups of the organization the caller reads, the same on every page.
-+  - `items` and `next_before` keep their meaning, and the request is unchanged: it takes `limit` already.
-+
-+## Hub
-+
-+- `agent_hub.deploy.routes.list_deploy_attention`: a first page that holds the whole list counts itself; else `agent_hub.attention.read.deploy_approvals`, the counter of "Waiting for me" in the summary, gives the number.
-+  No new statement, index or migration.
-+- `tests/platform/hub/deploy/test_attention.py` checks the number on every page and for a person nobody asked.
-+- `tests/platform/hub/deploy/test_deploy_attention_timing.py` holds the first page and a later one to 100 ms per request and statement.
-+
-+## Fixtures
-+
-+- `api/orgs-deploy-attention.response/valid/basic.json` and `valid/empty.json` with `total`.
-+- `api/orgs-deploy-attention.response/invalid/missing-total.json`, `invalid/negative-total.json`.
 diff --git a/contracts/enums/ui-views.json b/contracts/enums/ui-views.json
 index 57fb5bf6216ce1ddde354e9931dd3c3c28270c60..889cbe299db4e093ef0fa61103301e69f3b6616b 100644
 --- a/contracts/enums/ui-views.json
@@ -73,88 +12,8 @@ index 57fb5bf6216ce1ddde354e9931dd3c3c28270c60..889cbe299db4e093ef0fa61103301e69
        "/o/:org/deploys"
      ],
      "tasks": ["/o/:org/w/:wg", "/o/:org/w/:wg/all"],
-diff --git a/contracts/fixtures/api/orgs-deploy-attention.response/invalid/missing-total.json b/contracts/fixtures/api/orgs-deploy-attention.response/invalid/missing-total.json
-new file mode 100644
-index 0000000000000000000000000000000000000000..c9d86c236838a83f1757347857699ce445cc8181
---- /dev/null
-+++ b/contracts/fixtures/api/orgs-deploy-attention.response/invalid/missing-total.json
-@@ -0,0 +1,16 @@
-+{
-+  "items": [
-+    {
-+      "target": "0193d5c4-8f00-7000-8000-000000000001",
-+      "request": "abababababababababababababababababababababababababababababababab",
-+      "wg": "0193d5c4-8f00-7000-8000-000000000002",
-+      "category": "needs_decision",
-+      "reason": "approval",
-+      "ref": "deploy:0193d5c4-8f00-7000-8000-000000000001:abababababababababababababababababababababababababababababababab",
-+      "link": "/deploy/0193d5c4-8f00-7000-8000-000000000001/abababababababababababababababababababababababababababababababab",
-+      "since": "2026-12-21T09:00:00.000Z",
-+      "not_after": "2026-12-22T09:00:00.000Z"
-+    }
-+  ],
-+  "next_before": null
-+}
-diff --git a/contracts/fixtures/api/orgs-deploy-attention.response/invalid/negative-total.json b/contracts/fixtures/api/orgs-deploy-attention.response/invalid/negative-total.json
-new file mode 100644
-index 0000000000000000000000000000000000000000..90bbdf19c08fa8d59bff5e4c7515348e3cfa645a
---- /dev/null
-+++ b/contracts/fixtures/api/orgs-deploy-attention.response/invalid/negative-total.json
-@@ -0,0 +1,17 @@
-+{
-+  "items": [
-+    {
-+      "target": "0193d5c4-8f00-7000-8000-000000000001",
-+      "request": "abababababababababababababababababababababababababababababababab",
-+      "wg": "0193d5c4-8f00-7000-8000-000000000002",
-+      "category": "needs_decision",
-+      "reason": "approval",
-+      "ref": "deploy:0193d5c4-8f00-7000-8000-000000000001:abababababababababababababababababababababababababababababababab",
-+      "link": "/deploy/0193d5c4-8f00-7000-8000-000000000001/abababababababababababababababababababababababababababababababab",
-+      "since": "2026-12-21T09:00:00.000Z",
-+      "not_after": "2026-12-22T09:00:00.000Z"
-+    }
-+  ],
-+  "next_before": null,
-+  "total": -1
-+}
-diff --git a/contracts/fixtures/api/orgs-deploy-attention.response/invalid/other-reason.json b/contracts/fixtures/api/orgs-deploy-attention.response/invalid/other-reason.json
-index f55b38f8006bb3d1afc928c44fd4878027f8b8c2..3ae99daf38e3225fc40e000fffa171a4fdf03351 100644
---- a/contracts/fixtures/api/orgs-deploy-attention.response/invalid/other-reason.json
-+++ b/contracts/fixtures/api/orgs-deploy-attention.response/invalid/other-reason.json
-@@ -12,5 +12,6 @@
-       "not_after": "2026-12-22T09:00:00.000Z"
-     }
-   ],
--  "next_before": null
-+  "next_before": null,
-+  "total": 1
- }
-diff --git a/contracts/fixtures/api/orgs-deploy-attention.response/valid/basic.json b/contracts/fixtures/api/orgs-deploy-attention.response/valid/basic.json
-index c9d86c236838a83f1757347857699ce445cc8181..e24f561610a62f7fe91d92ed708ba76d7e432318 100644
---- a/contracts/fixtures/api/orgs-deploy-attention.response/valid/basic.json
-+++ b/contracts/fixtures/api/orgs-deploy-attention.response/valid/basic.json
-@@ -12,5 +12,6 @@
-       "not_after": "2026-12-22T09:00:00.000Z"
-     }
-   ],
--  "next_before": null
-+  "next_before": null,
-+  "total": 1
- }
-diff --git a/contracts/fixtures/api/orgs-deploy-attention.response/valid/empty.json b/contracts/fixtures/api/orgs-deploy-attention.response/valid/empty.json
-index 489df2edc834ef6bb83270c30b5f4a05ebfa8c42..b9b970e11136b2ad3b2554bfdea49c330f5e33d1 100644
---- a/contracts/fixtures/api/orgs-deploy-attention.response/valid/empty.json
-+++ b/contracts/fixtures/api/orgs-deploy-attention.response/valid/empty.json
-@@ -1,4 +1,5 @@
- {
-   "items": [],
--  "next_before": null
-+  "next_before": null,
-+  "total": 0
- }
 diff --git a/docs/platform/agent-parity.md b/docs/platform/agent-parity.md
-index cb62dc53dcdf22d0d14cfc87919347d362b47c17..bae117ab69c79758c9bc790e6f802136c67efa6d 100644
+index 4df2e6f4de476c560ad50175998e43c01052b7be..975d9be52dbc553b4786e3093f51251de78ed498 100644
 --- a/docs/platform/agent-parity.md
 +++ b/docs/platform/agent-parity.md
 @@ -682,7 +682,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
@@ -166,7 +25,7 @@ index cb62dc53dcdf22d0d14cfc87919347d362b47c17..bae117ab69c79758c9bc790e6f802136
    - State: done
  - Action: attention-connect-github
    - Screen: screens/home
-@@ -1895,7 +1895,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
+@@ -1897,7 +1897,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
  - Route: `GET /v1/orgs/{org}/session-starts`
    - Actions: session-starts
  - Route: `GET /v1/tasks/{task}/sessions`
@@ -207,7 +66,7 @@ index 0000000000000000000000000000000000000000..db31ae0b0dfd3c190ae5619e75b27e1c
 +|---|---|---|---|---|
 +| GET | `/o/{org}/situation/organizations` | anon | plain | not measured |
 diff --git a/docs/platform/measurements/response-times.csv b/docs/platform/measurements/response-times.csv
-index d4c18297847c19f18454726b7f8516b83bd6f407..9dbb527676c2c10a1067f3366dda5f207b16c565 100644
+index 6c971d2bc64bf78771b182ccb5916d2dc7e3b891..39a737077505c9ed5826a3de5ae74d819336821c 100644
 --- a/docs/platform/measurements/response-times.csv
 +++ b/docs/platform/measurements/response-times.csv
 @@ -121,6 +121,8 @@ GET /o/{org}/open-pulls/all,0.6,2026-12-26T09:30:36.550Z,
@@ -228,21 +87,8 @@ index d4c18297847c19f18454726b7f8516b83bd6f407..9dbb527676c2c10a1067f3366dda5f20
  GET /o/{org}/skills,0.6,2026-12-26T09:30:36.572Z,
  
  GET /o/{org}/starts,0.6,2026-12-26T09:30:36.551Z,
-diff --git a/docs/platform/spec/03-api.md b/docs/platform/spec/03-api.md
-index 6b1f964ef848cc4e168b9d81a4e1fad3d9ef11c1..98a979c67d1e5b363fdf5fcb97093e63fbda9c4d 100644
---- a/docs/platform/spec/03-api.md
-+++ b/docs/platform/spec/03-api.md
-@@ -5391,7 +5391,7 @@ A record whose person no longer reads the workgroup is neither listed nor counte
- 
- - Endpoint: `GET /v1/orgs/{org}/deploy-attention?before&limit`
-   - Auth, right: browser, `org:member` (read resource `org.deploy_attention`)
--  - Request → Response: → `{items:[{target, request, wg, category, reason, ref, link, since, not_after}], next_before}`, the caller's own records in the workgroups of the org the caller reads, longest waiting first (`since`, then `target`); `limit` 1 to 100 (default 50), `before` the `next_before` of the previous page (null on the last); `link` the approval page `/deploy/<target>/<request ID>`
-+  - Request → Response: → `{items:[{target, request, wg, category, reason, ref, link, since, not_after}], next_before, total}`, the caller's own records in the workgroups of the org the caller reads, longest waiting first (`since`, then `target`); `limit` 1 to 100 (default 50), `before` the `next_before` of the previous page (null on the last); `total` the number of all these records, the same on every page (`contracts/changes/LISTS-DEPLOY-ATTENTION.md`); `link` the approval page `/deploy/<target>/<request ID>`
- 
- The link of a record and of its notification opens the web client's approval page `/deploy/<target>/<request ID>` (ADR-849 step 6).
- The agent tool's `deploy pending` and `deploy sign` (ADR-849 step 7) read the open requests from the entries of the targets the person reads and store a signature through `POST /v1/deploy-targets/{id}/signatures`.
 diff --git a/docs/platform/spec/06-web.md b/docs/platform/spec/06-web.md
-index cc7da575b64cc0a34b4740eb8c016b907f5f5323..8f5903e6d3e0c5616be288c4b10263263b2812cc 100644
+index cc7da575b64cc0a34b4740eb8c016b907f5f5323..6e6a945b7d73c57942c3e18835bece0a8156174b 100644
 --- a/docs/platform/spec/06-web.md
 +++ b/docs/platform/spec/06-web.md
 @@ -197,6 +197,12 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
@@ -272,7 +118,7 @@ index cc7da575b64cc0a34b4740eb8c016b907f5f5323..8f5903e6d3e0c5616be288c4b1026326
  
  The page's opening summary is the five tiles of the organization card, five figures (C14).
 -A tile is the switch of its list in the card (`home.org-card.result`): the hub's filter `work_state` of the state, for "Finished today" its filter `done_today`, the rows of the card table of the task list.
-+A tile is the switch of its list in the card (`home.org-card.result`): the hub's filter `work_state` of the state, for "Finished today" its filter `done_today`, the first ten rows of the card table of the task list, which are all it reads of a workgroup.
++A tile is the switch of its list in the card (`home.org-card.result`): the hub's filter `work_state` of the state, for "Finished today" its filter `done_today`, the first ten rows of the card table of the task list, all it reads, from the one list of the organization (`GET /v1/orgs/{org}/tasks?limit=10`).
 +Beside it one link leads to the Tasks page with the same filter (`/o/:org/tasks?work_state=<state>`, for "Finished today" `?done_today=1`): "Show all {n}" with the number of the tile when there are more than ten, else "All tasks".
  "Model availability" is a card of its own, not part of the summary.
  The situations of the open tasks (below) are not shown on Home: their one place is the sub-page `/o/:org/situation?show=<tile>`, which Home links once ("Situations"; rule E-61, §12.3b).
@@ -332,64 +178,6 @@ index cc7da575b64cc0a34b4740eb8c016b907f5f5323..8f5903e6d3e0c5616be288c4b1026326
    Whether a task has links, and how many, the hub says on the task row (`pr_links`,
    `pr_open`): the entry loads only its task's own links (`?task=`, again when either number changes, so a link that
    ended shows its outcome at once) and never reads the
-diff --git a/src/agent_hub/deploy/attention.py b/src/agent_hub/deploy/attention.py
-index 81faf098fe3aa340f852efb7bd97e7ce70d1f090..857bcd6fd43428a93c27a4a5723068ff1d63a848 100644
---- a/src/agent_hub/deploy/attention.py
-+++ b/src/agent_hub/deploy/attention.py
-@@ -25,8 +25,8 @@ caller publishes them after its commit (`agent_hub.notifications.rules.publish_r
- only of the workgroups they read now (the rule of `agent_hub.attention.read.readable_workgroups`), so a person who
- lost the workgroup sees nothing before the job ends the record. `GET /v1/orgs/{org}/deploy-attention` lists them
- like a task's record of `needs_decision` (longest waiting first, a cursor of the form of the task lists), each with
--its link; the counters `needs_decision` and `needs_decision_mine` of the org's summary count them like a task's
--record that waits for the caller ("Waiting for me").
-+its link, and answers their number on every page; the counters `needs_decision` and `needs_decision_mine` of the
-+org's summary count them like a task's record that waits for the caller ("Waiting for me").
- 
- Nothing here reads a sealed box, a text, a label or a repository.
- """
-diff --git a/src/agent_hub/deploy/routes.py b/src/agent_hub/deploy/routes.py
-index 6d663a6c3bcddd1e4ea247ddb2f1ac15506cab03..0e710ce431ebb771dae986d6fbee72377d2fd7b2 100644
---- a/src/agent_hub/deploy/routes.py
-+++ b/src/agent_hub/deploy/routes.py
-@@ -35,7 +35,7 @@ from pydantic import BaseModel, ConfigDict, Field
- from starlette.requests import Request
- from starlette.responses import JSONResponse, Response
- 
--from agent_hub.attention.read import readable_workgroups
-+from agent_hub.attention.read import deploy_approvals, readable_workgroups
- from agent_hub.credentials.routes import user_author
- from agent_hub.deploy import attention, entries, targets
- from agent_hub.deploy.targets import NewTarget, Target
-@@ -235,15 +235,22 @@ async def list_deploy_attention(
-     count = _count(limit, ATTENTION_DEFAULT, 1, ATTENTION_MAX)
-     cursor = None if before is None else decode_cursor(before)
- 
--    def work(connection: Any) -> tuple[list[dict[str, Any]], Any]:
-+    def work(connection: Any) -> tuple[list[dict[str, Any]], Any, int]:
-         rights.require(connection, user, rights.ORG_MEMBER, org_id=org_id)
--        wgs = readable_workgroups(connection, org_id, user)
--        return attention.list_mine(
--            connection, org=org_id, user=user, wgs=wgs, now=context.clock(), before=cursor, limit=count
-+        wgs, now = readable_workgroups(connection, org_id, user), context.clock()
-+        items, following = attention.list_mine(
-+            connection, org=org_id, user=user, wgs=wgs, now=now, before=cursor, limit=count
-         )
--
--    items, following = await _in_transaction(context, work)
--    return {"items": items, "next_before": None if following is None else encode_cursor(*following)}
-+        # the whole list on one page counts itself; else the counter of the start page ("Waiting for me") says it
-+        whole = cursor is None and following is None
-+        return items, following, len(items) if whole else deploy_approvals(connection, org_id, user, wgs, now)
-+
-+    items, following, total = await _in_transaction(context, work)
-+    return {
-+        "items": items,
-+        "next_before": None if following is None else encode_cursor(*following),
-+        "total": total,
-+    }
- 
- 
- # --- the mailbox (ADR-849 sections 3.5 and 3.6) ---
 diff --git a/src/agent_hub/static_routes.py b/src/agent_hub/static_routes.py
 index 14d3eff57eae21eefe1e7ab00022ad3ccadf77a2..a329056fe63fbd3dd010370047354421a054f3b3 100644
 --- a/src/agent_hub/static_routes.py
@@ -426,26 +214,6 @@ index 244f2737e0591f5dff1ef59f0316b9a22e1b4efb..2ed932cd95be59461f678996b5f644ee
      # the full lists of the pull requests of a workgroup (calm pages WP-6)
      assert {"/o/{org}/pulls/all", "/o/{org}/w/{wg}/pulls/all"} <= set(SPA_ROUTES)
      # and every responsible person of their pull requests older than 24 hours (PR-STALE-BY-PERSON)
-diff --git a/tests/platform/hub/deploy/test_attention.py b/tests/platform/hub/deploy/test_attention.py
-index 4f6aa2456a30b286a4aed3cbca76e2b75e52f1e6..df615a1bfc42dfc6374f580907f13cbdbaf80276 100644
---- a/tests/platform/hub/deploy/test_attention.py
-+++ b/tests/platform/hub/deploy/test_attention.py
-@@ -253,11 +253,14 @@ def test_the_list_pages_and_refuses_strangers(bench: Bench) -> None:
-         bench.hub.clock.advance(1)
-     org = scene.org
-     first = scene.reader.browser.get(f"/v1/orgs/{org}/deploy-attention", params={"limit": "2"}).json()
--    assert [item["request"] for item in first["items"]] == requests[:2]
-+    assert ([item["request"] for item in first["items"]], first["total"]) == (requests[:2], 3)
-     rest = scene.reader.browser.get(
-         f"/v1/orgs/{org}/deploy-attention", params={"limit": "2", "before": first["next_before"]}
-     ).json()
-     assert ([item["request"] for item in rest["items"]], rest["next_before"]) == (requests[2:], None)
-+    assert rest["total"] == 3  # the whole list, not what is left of it
-+    whole = scene.reader.browser.get(f"/v1/orgs/{org}/deploy-attention").json()
-+    assert (len(whole["items"]), whole["next_before"], whole["total"]) == (3, None, 3)
-     stranger = scene.stranger.browser.get(f"/v1/orgs/{org}/deploy-attention")
-     assert stranger.status_code == 404
- 
 diff --git a/web/e2e/devices/agents-volume.spec.ts b/web/e2e/devices/agents-volume.spec.ts
 index 47e45ee4f1e6bf13d54b5b1000a8b8984ebefe1a..99ee3550df338a2c8e54a0630dc92bfcd981953e 100644
 --- a/web/e2e/devices/agents-volume.spec.ts
@@ -1304,6 +1072,129 @@ index daf448cab8b35cdf191c9c562b09b976b64b6835..99b7de8f3c4275df5a47f104f66f84cb
  /**
   * The GitHub identity of a session that acts with another one than its task's `taskIdentity` (ADR-095 section 6: a
   * subagent may act as another account), else null.
+diff --git a/web/src/core/store/slices/tasks.ts b/web/src/core/store/slices/tasks.ts
+index 8891ed7425d3a23817cdfe6acaf3118c08a8b185..8ac4cc0a332d3617f76f2cc990d1ec8a56651a7d 100644
+--- a/web/src/core/store/slices/tasks.ts
++++ b/web/src/core/store/slices/tasks.ts
+@@ -180,6 +180,7 @@ export type ListStatus = 'idle' | 'loading' | 'ready' | 'error';
+ 
+ /** One task list (`listKey(wg, state)`): task IDs newest first (latest activity) and the cursor of the next page. */
+ export interface TaskList {
++  /** The workgroup of the list, or `orgScope(org)`: every workgroup of an organization the reader reads. */
+   readonly wg: string;
+   readonly state: string | null;
+   readonly ids: readonly string[];
+@@ -283,6 +284,16 @@ export function isTransition(value: unknown): value is Transition {
+ /** The key of the list of workgroup `wg` with the state filter `state` (null: all states). */
+ export const listKey = (wg: string, state: string | null): string => `${wg} ${state ?? ''}`;
+ 
++const ORG_SCOPE = 'org:';
++
++/** The scope of the one list over every readable workgroup of an organization (`GET /v1/orgs/{org}/tasks`), in the
++ *  place of a workgroup's ID. */
++export const orgScope = (org: string): string => `${ORG_SCOPE}${org}`;
++
++/** The organization of such a scope; null for a workgroup. */
++export const scopeOrg = (scope: string): string | null =>
++  scope.startsWith(ORG_SCOPE) ? scope.slice(ORG_SCOPE.length) : null;
++
+ const emptyList = (wg: string, state: string | null): TaskList => ({
+   wg,
+   state,
+@@ -353,11 +364,12 @@ function withRows(state: TasksState, rows: readonly TaskRow[]): Readonly<Record<
+   return { ...state.tasks, ...Object.fromEntries(applied.map((row) => [row.task_id, row])) };
+ }
+ 
+-/** Places a changed task row into every loaded list of its workgroup whose filter it matches (and out of the rest). */
++/** Places a changed task row into every loaded list of its workgroup, and of its organization, whose filter it matches
++ *  (and out of the rest). */
+ function placeInLists(lists: TasksState['lists'], tasks: TasksState['tasks'], row: TaskRow): TasksState['lists'] {
+   let next = lists;
+   for (const [key, list] of Object.entries(lists)) {
+-    if (list.wg !== row.wg_id) continue;
++    if (list.wg !== row.wg_id && list.wg !== orgScope(row.org_id)) continue;
+     const present = list.ids.includes(row.task_id);
+     // a list by overview or of "My tasks" keeps the rows it holds and takes no new one: the row does not say its
+     // overview (ADR-108), and whose task it is the hub decides for the reader (`hubDecides`)
+diff --git a/web/src/core/tasks/list.ts b/web/src/core/tasks/list.ts
+index c2ff8d4c1ee9211d48d900d45596792b66fcd8e7..ffff69db09893410de6aedac9a36d56a325f2526 100644
+--- a/web/src/core/tasks/list.ts
++++ b/web/src/core/tasks/list.ts
+@@ -4,6 +4,9 @@
+ // scroll). Rows enter the `tasks` slice, the attention record each row carries (the hub's state of the row,
+ // contracts/changes/ATTENTION-STATE.md) the `attention` slice; later changes arrive as `task` and `attention` frames
+ // and move rows between the loaded lists.
++// The list of a whole organization (`orgScope`) is the same list over every workgroup the reader reads, from one read
++// of the hub (`GET /v1/orgs/{org}/tasks`, contracts/changes/org-tasks-list.md), whose only order is the latest
++// activity: a page that shows the first tasks of an organization reads just these, not some of every workgroup.
+ // Titles are encrypted: `titles` pulls the `task.meta` events of tasks whose title is not in the store yet (newest
+ // pages per workgroup, bounded per call).
+ import { eventsBefore, NEWEST, PAGE_MAX } from '../net/pages';
+@@ -17,6 +20,7 @@ import {
+   listKey,
+   listLoading,
+   listPage,
++  scopeOrg,
+   type TaskList,
+   type TaskRow,
+   taskList,
+@@ -54,8 +58,9 @@ export const selectListRows =
+   };
+ 
+ /**
+- * The request target of a page; `tz` the reader's time zone of the readers the page brings (`core/work/zone.ts`),
+- * named only while the hub has work management on; `size` the rows of the page.
++ * The request target of a page of a workgroup's list, or of an organization's (`orgScope`); `tz` the reader's time zone
++ * of the readers the page brings (`core/work/zone.ts`), named only while the hub has work management on; `size` the
++ * rows of the page.
+  */
+ export function listTarget(
+   wg: string,
+@@ -68,9 +73,11 @@ export function listTarget(
+   filterParams(filter, params);
+   if (before !== null) params.set('before', before);
+   params.set('limit', String(size));
+-  // the order of the key (ADR-108 section 2), else the latest activity (KOR-32)
+-  if (!params.has('order')) params.set('order', 'activity');
++  const org = scopeOrg(wg);
++  // the order of the key (ADR-108 section 2), else the latest activity (KOR-32); the organization's list has that one
++  if (org === null && !params.has('order')) params.set('order', 'activity');
+   if (tz !== null) params.set('tz', tz);
++  if (org !== null) return `/v1/orgs/${encodeURIComponent(org)}/tasks?${params.toString()}`;
+   return `/v1/workgroups/${encodeURIComponent(wg)}/tasks?${params.toString()}`;
+ }
+ 
+diff --git a/web/src/core/tasks/overview.ts b/web/src/core/tasks/overview.ts
+index 8521dd2d0cb83ed86f2c9aca583791569434427c..55bc9eb3f4a5eb965aee366dbfae266dd7bb617a 100644
+--- a/web/src/core/tasks/overview.ts
++++ b/web/src/core/tasks/overview.ts
+@@ -1,6 +1,6 @@
+ // The task overview of an organization (KOR-32, route `/o/:org/tasks`): every task of the workgroups the user can
+-// read, newest activity first. The hub lists tasks per workgroup only (`GET /v1/workgroups/{wg}/tasks`, right
+-// `wg:read`), so the overview loads the list of each readable workgroup – the readable set comes from the verified
++// read, newest activity first. The overview reads the hub's lists per workgroup (`GET /v1/workgroups/{wg}/tasks`, right
++// `wg:read`): it loads the list of each readable workgroup – the readable set comes from the verified
+ // membership log, a workgroup the user cannot read is never requested – and merges them (k-way merge):
+ //
+ // - Every workgroup list is ordered by latest activity (`order=activity`) and paged with its own cursor; the lists are
+@@ -10,6 +10,8 @@
+ //   shows a row in the wrong place and never skips one.
+ // - Reading on loads the next page of the list that holds the cut-off (the binding list) until at least one page more
+ //   of merged rows is shown or no list has a further page.
++// - A page that shows only the first tasks of the organization merges nothing: it names the organization's one list
++//   (`orgScope`) in the place of the workgroups.
+ // - The title search runs in the browser over the merged rows, because titles are encrypted; so do the GitHub
+ //   organisation and repository of a captured task (sealed in its `task.meta`, ADR-107 section 2). Status, urgency,
+ //   person, topic and "My tasks" (the tasks the reader created or is assigned to) are hub filters (the list key,
+@@ -35,7 +37,7 @@ export function readableWorkgroups(state: OrgState, user: string): string[] {
+ 
+ export interface OverviewQuery {
+   readonly org: string;
+-  /** The workgroups to merge (readable ones only, see `readableWorkgroups`). */
++  /** The workgroups to merge (readable ones only, see `readableWorkgroups`), or the one `orgScope`. */
+   readonly wgs: readonly string[];
+   /** The hub filters as a list key (`filters.ts`: the state alone, or with the ticket fields and "My tasks"; null:
+    * every task). */
 diff --git a/web/src/ui/pulls/hooks.ts b/web/src/ui/pulls/hooks.ts
 index 6793b96d3477f3debb4aa9b027e228365e12d53d..125eac4105cbe000d7331bc7d3672ff122b58904 100644
 --- a/web/src/ui/pulls/hooks.ts
@@ -1802,15 +1693,19 @@ index 0000000000000000000000000000000000000000..d7becee847465f42a8eb081b262e8eeb
 +  );
 +}
 diff --git a/web/src/ui/screens/home/HomeCards.tsx b/web/src/ui/screens/home/HomeCards.tsx
-index 121b15a513660b713beefa9cbb6d1443d0f50ae0..17446806f1e0845c3b6a859ef71973e80f889edd 100644
+index 121b15a513660b713beefa9cbb6d1443d0f50ae0..0d04f1cc54c43071171d0744e842b14e79036351 100644
 --- a/web/src/ui/screens/home/HomeCards.tsx
 +++ b/web/src/ui/screens/home/HomeCards.tsx
-@@ -2,7 +2,7 @@
- // hub's task list of the organization's readable workgroups as the card table of the Tasks page, the ten with the
- // newest activity first, with the hub's number in the head (rule E-58: never a count of the loaded rows; while the hub
- // counts the tasks again, KEPT-COUNTS, the head says so instead, `CountingNote`) and the way to the Tasks page filtered
+@@ -1,8 +1,8 @@
+ // The two cards of Home below "Model availability" in the DFX Work design (the prototype's `pages/home.js`), both the
+-// hub's task list of the organization's readable workgroups as the card table of the Tasks page, the ten with the
+-// newest activity first, with the hub's number in the head (rule E-58: never a count of the loaded rows; while the hub
+-// counts the tasks again, KEPT-COUNTS, the head says so instead, `CountingNote`) and the way to the Tasks page filtered
 -// by them:
-+// by them, which names that number while there are more than the ten:
++// hub's task list of the organization in one read (`GET /v1/orgs/{org}/tasks`) as the card table of the Tasks page, the
++// ten with the newest activity first, with the hub's number in the head (rule E-58: never a count of the loaded rows;
++// while the hub counts the tasks again, KEPT-COUNTS, the head says so instead, `CountingNote`) and the way to the Tasks
++// page filtered by them, which names that number while there are more than the ten:
  //
  // - "Waiting for you" (the prototype's `forMe`: the reader's tasks that wait, or wait for the merge): the hub's filter
  //   "My tasks" (`mine=1`) with the overview `waiting`, exactly the tasks whose state is "Waiting" or "Waiting for merge"
@@ -1844,6 +1739,14 @@ index 121b15a513660b713beefa9cbb6d1443d0f50ae0..17446806f1e0845c3b6a859ef71973e8
            </Link>
          </span>
        </div>
+@@ -168,6 +172,7 @@ function TaskCard({
+           state={listKey}
+           showWorkgroup
+           limit={OVERVIEW_LIMIT}
++          whole
+           layout="list"
+           card={false}
+           since={since}
 diff --git a/web/src/ui/screens/home/HomeScreen.tsx b/web/src/ui/screens/home/HomeScreen.tsx
 index e4bee34cb0c86ccbebd8c0f5b73c3a7675c5b597..f93c526ce619136075ede4a84b8945e4b36befbe 100644
 --- a/web/src/ui/screens/home/HomeScreen.tsx
@@ -1872,7 +1775,7 @@ index e4bee34cb0c86ccbebd8c0f5b73c3a7675c5b597..f93c526ce619136075ede4a84b8945e4
  const QUIET_LINK = 'flex min-h-11 items-center text-sm text-blue-800 hover:underline';
  
 diff --git a/web/src/ui/screens/home/OrgCard.tsx b/web/src/ui/screens/home/OrgCard.tsx
-index a6d39f90551f8f67afc315b0af6c20f55bf2471e..81e8071f97a84d030f0c50d2269e1f6e292482d9 100644
+index a6d39f90551f8f67afc315b0af6c20f55bf2471e..72479d3123a2b21a0441211249840854bcea6090 100644
 --- a/web/src/ui/screens/home/OrgCard.tsx
 +++ b/web/src/ui/screens/home/OrgCard.tsx
 @@ -7,9 +7,12 @@
@@ -1882,11 +1785,11 @@ index a6d39f90551f8f67afc315b0af6c20f55bf2471e..81e8071f97a84d030f0c50d2269e1f6e
 -// `work_state`, `withWorkState`, so the rows are the tasks the hub counts for it), newest activity first, as the card
 -// table of the task list; "Finished today" lists exactly the tasks `done_today` counts (the hub's filter `done_today`
 -// in the zone the counters were read in, `withDoneToday`). A second click on the tile or "Clear" hides them.
-+// `work_state`, `withWorkState`, so the rows are the tasks the hub counts for it): the ten with the newest activity, all
-+// the card reads of each workgroup, as the card table of the task list; "Finished today" lists exactly the tasks
-+// `done_today` counts (the hub's filter `done_today` in the zone the counters were read in, `withDoneToday`). The way to
-+// the Tasks page filtered by the same state names the hub's number while there are more than the ten. A second click on
-+// the tile or "Clear" hides them.
++// `work_state`, `withWorkState`, so the rows are the tasks the hub counts for it): the ten with the newest activity of
++// the whole organization, all the card reads (`GET /v1/orgs/{org}/tasks`), as the card table of the task list;
++// "Finished today" lists exactly the tasks `done_today` counts (the hub's filter `done_today` in the zone the counters
++// were read in, `withDoneToday`). The way to the Tasks page filtered by the same state names the hub's number while
++// there are more than the ten. A second click on the tile or "Clear" hides them.
 +import '../../../core/i18n/lazy/calm';
  import '../../../core/i18n/lazy/home';
  import { useId, useMemo, useState } from 'react';
@@ -1942,12 +1845,13 @@ index a6d39f90551f8f67afc315b0af6c20f55bf2471e..81e8071f97a84d030f0c50d2269e1f6e
            </div>
            {/* at most 480 px high from `md`, the rows scroll inside (the prototype's `scroll: true`); on a phone the page
                scrolls as a whole */}
-@@ -155,7 +177,7 @@ export function OrgCard({ org, state, userId, directory }: OrgCardProps) {
+@@ -155,7 +177,8 @@ export function OrgCard({ org, state, userId, directory }: OrgCardProps) {
                taskKeys={false}
                layout="list"
                card={false}
 -              byHand
 +              limit={OVERVIEW_LIMIT}
++              whole
                empty={<p className="px-4 pb-4 text-sm text-gray-600">{t('home.org.empty')}</p>}
              />
            </div>
@@ -2918,7 +2822,7 @@ index f4388add696e6b0c05b32c3423860459835e8e75..7ca63b807a6146b0ef6714817e38136f
        .filter((item) => !HUB_COLUMNS.has(item.column) && !headerColumns.has(item.column))
        .map((item) => ({
 diff --git a/web/src/ui/screens/tasks/TaskTable.tsx b/web/src/ui/screens/tasks/TaskTable.tsx
-index 2b08fd92f16bab2b4f021e95df4d92fe5b61928c..bd57894e4dc061dd38125bbebae8fdfaf4bb5d41 100644
+index 2b08fd92f16bab2b4f021e95df4d92fe5b61928c..dba903f436deaf3f98066124566da5667e3a31cd 100644
 --- a/web/src/ui/screens/tasks/TaskTable.tsx
 +++ b/web/src/ui/screens/tasks/TaskTable.tsx
 @@ -4,10 +4,10 @@
@@ -2936,7 +2840,26 @@ index 2b08fd92f16bab2b4f021e95df4d92fe5b61928c..bd57894e4dc061dd38125bbebae8fdfa
  // "My tasks" is a hub filter of the list key (`core/tasks/filters.ts`), complete without a scan.
  import '../../../core/i18n/lazy/home';
  import { type ReactNode, type RefObject, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-@@ -141,8 +141,6 @@ export interface TaskTableProps {
+@@ -62,7 +62,7 @@ import {
+   taskRowAttributes,
+ } from './TaskItem';
+ import type { AppSession } from '../../../core/account/session';
+-import type { TaskRow } from '../../../core/store/slices/tasks';
++import { orgScope, type TaskRow } from '../../../core/store/slices/tasks';
+ import type { StoreState } from '../../../core/store/store';
+ import { type DragState, isPending, placeOf } from '../../../core/work/dnd';
+ import { taskWords } from '../../../core/work/label';
+@@ -132,6 +132,9 @@ export interface TaskTableProps {
+   /** A landing page (ADR-796 C3): only the first `limit` rows, in the overview list of the calm building blocks, with
+    *  no window, no "Load more" and no search status; the full list is the sub-page's. */
+   readonly limit?: number;
++  /** The first `limit` tasks of the whole organization `org` in one read of the hub (`orgScope`), not `limit` of every
++   *  workgroup; `wgs` are then all its readable workgroups. */
++  readonly whole?: boolean;
+   /** The card's frame around the table of the layout `list` (default); without it the table stands in a card of the
+    *  caller (the tiles of Home). */
+   readonly card?: boolean;
+@@ -141,8 +144,6 @@ export interface TaskTableProps {
    readonly preview?: boolean;
    /** The card table's time column as "Since" (Home's "Waiting for you", `TaskCardTable`). */
    readonly since?: boolean;
@@ -2945,7 +2868,13 @@ index 2b08fd92f16bab2b4f021e95df4d92fe5b61928c..bd57894e4dc061dd38125bbebae8fdfa
    /** The task's key before its title (`#n`, work management on); Home's cards leave it out, as the prototype. */
    readonly taskKeys?: boolean;
  }
-@@ -444,7 +442,6 @@ export function TaskTable({
+@@ -439,12 +440,12 @@ export function TaskTable({
+   layout = 'compact',
+   boardCounts,
+   limit,
++  whole = false,
+   card = true,
+   owner = false,
    preview = false,
    since = false,
    taskKeys = true,
@@ -2953,7 +2882,28 @@ index 2b08fd92f16bab2b4f021e95df4d92fe5b61928c..bd57894e4dc061dd38125bbebae8fdfa
  }: TaskTableProps) {
    const { app } = useAppEnv();
    const { t, error } = useI18n();
-@@ -705,7 +702,6 @@ export function TaskTable({
+@@ -454,7 +455,8 @@ export function TaskTable({
+   const several = orgList.length > 1;
+   // the same array while the workgroups are the same (the lists load again only when they or the state change)
+   const wgsKey = JSON.stringify(wgs);
+-  const lists = useMemo(() => JSON.parse(wgsKey) as string[], [wgsKey]);
++  const readable = useMemo(() => JSON.parse(wgsKey) as string[], [wgsKey]);
++  const lists = useMemo(() => (whole && readable.length > 0 ? [orgScope(org)] : readable), [whole, org, readable]);
+   const query = useMemo(
+     () => ({ org, wgs: lists, state, search, githubOrg, githubRepo, columns, query: queryPart }),
+     [org, lists, state, search, githubOrg, githubRepo, columns, queryPart],
+@@ -493,8 +495,8 @@ export function TaskTable({
+   // its state, status, urgency or person (a row does not carry its attention record, and whose task it is the hub
+   // decides for the reader, so the store cannot move it between such lists itself; ADR-108, `hubDecides`)
+   const selectSignature = useMemo(
+-    () => selectCountsSignature(hubDecides(state) ? lists.join(',') : ''),
+-    [state, lists],
++    () => selectCountsSignature(hubDecides(state) ? readable.join(',') : ''),
++    [state, readable],
+   );
+   const signature = useStore(selectSignature, app.store);
+   const seen = useRef(signature);
+@@ -705,7 +707,6 @@ export function TaskTable({
              newest="start"
              page={PAGE_SIZE}
              maxRows={LIST_MAX_ROWS}
@@ -2961,7 +2911,7 @@ index 2b08fd92f16bab2b4f021e95df4d92fe5b61928c..bd57894e4dc061dd38125bbebae8fdfa
              testId="tasks.list"
              hasMore={hasMore}
              loading={view.busy}
-@@ -738,7 +734,6 @@ export function TaskTable({
+@@ -738,7 +739,6 @@ export function TaskTable({
            newest="start"
            page={PAGE_SIZE}
            maxRows={LIST_MAX_ROWS}
@@ -3384,6 +3334,86 @@ index d4cf2e93b38c6090ca3014793a7cfc755a8adde7..304fe553c1db275c54f311010569f889
  describe('identities', () => {
    it('names the identity of a session that acts with another one than its task', () => {
      expect(ownIdentity({ entry: entry('c', 0, { github_identity: 'i2' }) }, 'i1')).toBe('i2');
+diff --git a/web/tests/core/tasks/list.test.ts b/web/tests/core/tasks/list.test.ts
+index 205dcc88ab4d23dad39db8284f499a6ca4184987..f2510856444861f61ffb30faec0f867de9cd44a2 100644
+--- a/web/tests/core/tasks/list.test.ts
++++ b/web/tests/core/tasks/list.test.ts
+@@ -7,7 +7,7 @@ import { setLog } from '../../../src/core/store/slices/orgs';
+ import { dropEvents, type EventEntry, putEvents } from '../../../src/core/store/slices/events';
+ import { setPage } from '../../../src/core/store/slices/pages';
+ import { pagesKey } from '../../../src/core/tasks/pages';
+-import { listLoading, taskList, type TaskRow } from '../../../src/core/store/slices/tasks';
++import { listLoading, orgScope, taskList, type TaskRow } from '../../../src/core/store/slices/tasks';
+ import { EMPTY_DIRECTORY, selectDirectory, selectOwner, selectTitle } from '../../../src/core/tasks/directory';
+ import {
+   listTarget,
+@@ -69,6 +69,23 @@ describe('loadTasks', () => {
+     expect(taskList(t.store.getState().tasks, t.wg, null).ids).toEqual(['b']);
+   });
+ 
++  it('reads the first tasks of a whole organization in one read, which takes no order', async () => {
++    const t = await taskWorld();
++    const scope = orgScope(t.org);
++    t.client.on(`GET /v1/orgs/${t.org}/tasks`, () => ({
++      ...page([taskRow(t, { task_id: 'b', wg_id: 'other' }), taskRow(t, { task_id: 'a' })], 'c1'),
++      total: 12,
++    }));
++    await loadTasks(t.context, scope, 'mine=1', false, false, 10);
++    expect(t.client.calls.map((call) => call.target)).toEqual([`/v1/orgs/${t.org}/tasks?mine=1&limit=10`]);
++    expect(taskList(t.store.getState().tasks, scope, 'mine=1')).toMatchObject({
++      ids: ['b', 'a'],
++      nextBefore: 'c1',
++      status: 'ready',
++    });
++    expect(taskList(t.store.getState().tasks, t.wg, 'mine=1').status).toBe('idle');
++  });
++
+   it('asks for no more rows than a landing page shows, also when it reads them again', async () => {
+     const t = await taskWorld();
+     t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, () => page([taskRow(t, { task_id: 'a' })]));
+diff --git a/web/tests/core/tasks/slice.test.ts b/web/tests/core/tasks/slice.test.ts
+index 255c31a85781a46dcca9448cbae291431883bce2..139fb028495a098df35650de65b221afd4910c94 100644
+--- a/web/tests/core/tasks/slice.test.ts
++++ b/web/tests/core/tasks/slice.test.ts
+@@ -15,9 +15,11 @@ import {
+   listLoading,
+   listPage,
+   newestFirst,
++  orgScope,
+   putLaunch,
+   putSession,
+   putTasks,
++  scopeOrg,
+   setHubOffset,
+   staleSession,
+   staleTask,
+@@ -140,6 +142,26 @@ describe('lists', () => {
+     expect(taskList(store.getState().tasks, 'other', null).ids).toEqual([]);
+   });
+ 
++  it('follows the changed rows of every workgroup in the list of their organization', () => {
++    const store = createStore();
++    expect([scopeOrg(orgScope('o')), scopeOrg('w')]).toEqual(['o', null]);
++    const mine = 'mine=1';
++    const rows = [row('a', '2026-11-21T12:00:01.000Z'), row('b', '2026-11-21T12:00:00.000Z', { wg_id: 'w2' })];
++    for (const [wg, state] of [
++      [orgScope('o'), null],
++      [orgScope('o'), mine],
++      [orgScope('p'), null],
++    ] as const)
++      listPage(store, { wg, state, rows: wg === orgScope('p') ? [] : rows, nextBefore: null, first: true });
++    const ids = (org: string, state: string | null) => taskList(store.getState().tasks, orgScope(org), state).ids;
++    putTasks(store, [row('b', '2026-11-21T12:00:05.000Z', { wg_id: 'w2' })]);
++    putTasks(store, [row('c', '2026-11-21T12:00:09.000Z', { wg_id: 'w3' })]);
++    expect(ids('o', null)).toEqual(['c', 'b', 'a']);
++    // whose task a new row is the hub decides
++    expect(ids('o', mine)).toEqual(['b', 'a']);
++    expect(ids('p', null)).toEqual([]);
++  });
++
+   it('keeps the rows of a list by overview and takes no new one (the row does not say its overview, ADR-108)', () => {
+     const store = createStore();
+     const key = 'overview=no_agent';
 diff --git a/web/tests/scripts/list-markup.test.ts b/web/tests/scripts/list-markup.test.ts
 index e8505f00e20cd394af1de46dcd54398d6792681e..5083ffeb20c96edc7e30d03227fefefa3daa7336 100644
 --- a/web/tests/scripts/list-markup.test.ts
@@ -4216,11 +4246,28 @@ index ecf22b28ad6966f0fe079ed9e4caa3a6d7b88ae3..5edfad8fd84b975e2a52487a3583b0d9
      expect(more).toHaveAttribute('href', `/o/${t.org}/t/${TASK}?tab=pulls`);
    });
  
+diff --git a/web/tests/ui/start-net-free-nav.test.tsx b/web/tests/ui/start-net-free-nav.test.tsx
+index f2ca057c979e93cf841e4ea935498b7431ddcec0..c8219a99b6df54ef9faf9ffc075a0d89bd20aab3 100644
+--- a/web/tests/ui/start-net-free-nav.test.tsx
++++ b/web/tests/ui/start-net-free-nav.test.tsx
+@@ -123,6 +123,7 @@ async function world(on: boolean, options: { member?: boolean; unnamed?: boolean
+   if (!options.unnamed)
+     putEvents(t.store, t.org, [event(1, { kind: 'wg.profile', wg: t.wg, author: t.me.id }, { name: 'Default' })]);
+   t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, () => ({ tasks: [], next_before: null }));
++  t.client.on(`GET /v1/orgs/${t.org}/tasks`, () => ({ tasks: [], next_before: null, total: 0 }));
+   t.client.on(`GET /v1/workgroups/${t.wg}`, () => ({ devices: [{}] }));
+   // the reader's waiting tasks (Home's card "Waiting for you" and the badge of Home) are 4; every other list is empty
+   t.client.on(`GET /v1/orgs/${t.org}/tasks/counts`, (_body, target) => {
 diff --git a/web/tests/ui/start-net-free.test.tsx b/web/tests/ui/start-net-free.test.tsx
-index edde6e01cfcb5c0fa45c24d6cf076d8fb90766b2..a5243bab6eedcf45c21de22dcd0e54b7f106c682 100644
+index edde6e01cfcb5c0fa45c24d6cf076d8fb90766b2..1aca957be6f43c9e041f90ef4f3bc211af472146 100644
 --- a/web/tests/ui/start-net-free.test.tsx
 +++ b/web/tests/ui/start-net-free.test.tsx
-@@ -574,10 +574,18 @@ describe('the organization card of the start page', () => {
+@@ -570,14 +570,23 @@ describe('the organization card of the start page', () => {
+     const t = await world();
+     start(t);
+     const listed = (query: string) =>
+-      t.client.calls.some((call) => call.target.startsWith(`/v1/workgroups/${t.wg}/tasks?${query}`));
++      t.client.calls.some((call) => call.target.startsWith(`/v1/orgs/${t.org}/tasks?${query}`));
      fireEvent.click(await screen.findByTestId('home.org-card.tile.waiting'));
      expect(screen.getByTestId('home.org-card.tile.waiting')).toHaveAttribute('aria-pressed', 'true');
      await waitFor(() => expect(listed('work_state=waiting')).toBe(true));
@@ -4228,7 +4275,8 @@ index edde6e01cfcb5c0fa45c24d6cf076d8fb90766b2..a5243bab6eedcf45c21de22dcd0e54b7
      // the counters are read without `tz`: the list of "Finished today" takes the hub's UTC day, as `done_today` counts
      fireEvent.click(screen.getByTestId('home.org-card.tile.done'));
      await waitFor(() => expect(listed('done_today=UTC')).toBe(true));
-+    // the first ten rows are all the card asks a workgroup for
++    // the first ten rows of the organization in one read are all the card asks for, no list of a workgroup
++    expect(t.client.calls.some((call) => /^\/v1\/workgroups\/[^/]+\/tasks\?/.test(call.target))).toBe(false);
 +    const asked = t.client.calls
 +      .map((call) => call.target)
 +      .filter((target) => /\/tasks\?(?:work_state=waiting|done_today=UTC)/.test(target));
@@ -4239,7 +4287,7 @@ index edde6e01cfcb5c0fa45c24d6cf076d8fb90766b2..a5243bab6eedcf45c21de22dcd0e54b7
      expect(t.client.calls.some((call) => call.target.includes('situation=closed'))).toBe(false);
      fireEvent.click(screen.getByTestId('home.org-card.clear'));
      expect(screen.queryByTestId('home.org-card.result')).toBeNull();
-@@ -616,7 +624,7 @@ describe('the card "My tasks" of the start page', () => {
+@@ -616,7 +625,7 @@ describe('the card "My tasks" of the start page', () => {
      const asked: string[] = [];
      t.client.on(`GET /v1/orgs/${t.org}/tasks/counts`, (_body, target) => {
        asked.push(target);
@@ -4248,7 +4296,12 @@ index edde6e01cfcb5c0fa45c24d6cf076d8fb90766b2..a5243bab6eedcf45c21de22dcd0e54b7
      });
      start(t);
      const count = await screen.findByTestId('home.card.mine.count');
-@@ -631,7 +639,11 @@ describe('the card "My tasks" of the start page', () => {
+@@ -627,11 +636,15 @@ describe('the card "My tasks" of the start page', () => {
+     await waitFor(() =>
+       expect(
+         t.client.calls.some(
+-          (call) => call.target.startsWith(`/v1/workgroups/${t.wg}/tasks?`) && /mine=1.*query=/.test(call.target),
++          (call) => call.target.startsWith(`/v1/orgs/${t.org}/tasks?`) && /mine=1.*query=/.test(call.target),
          ),
        ).toBe(true),
      );
@@ -4261,7 +4314,27 @@ index edde6e01cfcb5c0fa45c24d6cf076d8fb90766b2..a5243bab6eedcf45c21de22dcd0e54b7
    });
  
    it('shows in "Waiting for you" the reader\'s tasks that wait or wait for the merge, with "Since"', async () => {
-@@ -1120,6 +1132,7 @@ describe('the switch of the start page', () => {
+@@ -651,7 +664,7 @@ describe('the card "My tasks" of the start page', () => {
+       expect(
+         t.client.calls.some(
+           (call) =>
+-            call.target.startsWith(`/v1/workgroups/${t.wg}/tasks?`) &&
++            call.target.startsWith(`/v1/orgs/${t.org}/tasks?`) &&
+             call.target.includes('mine=1') &&
+             call.target.includes('overview=waiting'),
+         ),
+@@ -682,8 +695,8 @@ describe('the card "My tasks" of the start page', () => {
+ 
+   // KEPT-COUNTS: while the hub counts the tasks again it answers `counting` and no figure; neither a failure nor zero.
+   // The counters ask again after `COUNTING_RETRY_MS` (5 s), on real timers here, as the page's other timers run.
+-  /** Every alert of the page but the cards' own task lists (`tasks.error`): this world serves no list of a workgroup,
+-   *  so those fail with figures as well; a failure of the counters would be any other alert. */
++  /** Every alert of the page but the cards' own task lists (`tasks.error`): this world serves no task list, so those
++   *  fail with figures as well; a failure of the counters would be any other alert. */
+   const otherAlerts = () =>
+     screen
+       .queryAllByRole('alert')
+@@ -1120,6 +1133,7 @@ describe('the switch of the start page', () => {
        t.client.on(`GET /v1/orgs/${t.org}/deploy-attention`, () => ({
          items: [{ ...item, wg: t.wg }],
          next_before: null,

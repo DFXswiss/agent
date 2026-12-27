@@ -1,12 +1,12 @@
-# A6 – Situations and the records of a pull request (draft; needs #2819, #2888 and A7b)
+# A6 – Situations, pull requests, CI runs and GitHub accounts (draft; needs seven merges, below)
 
-EN: The situations of the task overview and the records of a pull request show at most ten entries and read no more.
-One link leads to a page with the whole list and names the hub's number.
-Two pages are new: the records of the earlier heads of a pull request, and the findings of one review.
+EN: The situations, the records and the tasks of a pull request, the pull requests and CI runs of a task and the GitHub accounts show at most ten entries of a list and read no more.
+One link leads to a page with the whole list; it names the hub's number where the hub knows one.
+Eight pages are new, each for one list.
 
-DE: Die Situationen der Task-Übersicht und die Einträge zu einem Pull Request zeigen höchstens zehn Einträge und lesen nicht mehr.
-Ein Link führt zu einer Seite mit der ganzen Liste und nennt die Anzahl des Hubs.
-Zwei Seiten sind neu: die Einträge der früheren Heads eines Pull Requests und die Befunde eines Reviews.
+DE: Die Situationen, die Einträge und Tasks zu einem Pull Request, die Pull Requests und CI-Läufe eines Tasks und die GitHub-Konten zeigen höchstens zehn Einträge einer Liste und lesen nicht mehr.
+Ein Link führt zu einer Seite mit der ganzen Liste; er nennt die Anzahl des Hubs, wo der Hub sie kennt.
+Acht Seiten sind neu, jede für eine Liste.
 
 ## Production impact
 
@@ -14,43 +14,63 @@ Zwei Seiten sind neu: die Einträge der früheren Heads eines Pull Requests und 
 
 ## Depends on
 
-- Depends on: #2819, #2888, A7b (merge order: after A7b)
+- Depends on: #2819, #2888, #2831, A7b, #2843 with A3, #2836 and the hub draft `lists-ten-entries-hub-last-draft` (merge order: after all of them)
 
 ## Details
 
-- **New pages:** `/github/:owner/:repo/pull/:number/records/:org` and `…/records/:org/:record`.
-- **Task overview:** the filter "Situation" shows ten tasks; "Show all" leads to `/o/:org/situation?show=…` and takes the search along. `?show=mine` and `?show=blocked` are new there.
-- **The scan:** `AttentionGroup.tsx` leaves `LIST_PAGES`, so the shell `FullListPage` is the only entry; `open-a.json` loses the three entries of `PullRecords.tsx`.
-- **Shared:** the hub orders the findings, so `blockersFirst` leaves the web client with its test.
-- **Removed:** the rows of the subscriptions above "Needs a decision" (`SubscriptionRequests.tsx`, `ownerRequests`, `withFiles`).
+### New pages
+
+- `/github/:owner/:repo/pull/:number/records/:org`: the records of the earlier heads of a pull request.
+- `/github/:owner/:repo/pull/:number/records/:org/:record`: the findings of one review.
+- `/github/:owner/:repo/pull/:number/tasks/:org`: every task that worked on a pull request, with the filter `?wg=`.
+- `/o/:org/t/:task/pulls/all`: every pull request of a task.
+- `/o/:org/t/:task/ci`: every CI run of a task.
+- `/o/:org/t/:task/ci/:run`: every check of one run.
+- `/settings/connections/github`: every own GitHub account.
+- `/o/:org/github/all`: every company GitHub account of an organization.
+
+### What changes
+
+- **Task overview:** the filter "Situation" shows ten tasks; the link leads to `/o/:org/situation?show=…` and takes the search along. `?show=mine` and `?show=blocked` are new there.
+- **"Waiting for me":** the badge and the link take `needs_decision_mine_tasks`, the number of tasks alone.
+- **Pull requests of a task:** ten with the hub's total. The task head and the line of Home share this one read.
+- **CI runs:** the ten newest runs of `GET /v1/tasks/{task}/ci-runs` and ten checks of the open one.
+- **Who worked on it:** ten tasks of `pr-involvement`. Their titles come with the answer, so the read per task is gone.
+- **GitHub accounts:** ten accounts of one owner (`owner=`, `limit=10`), each verified in the browser as before. The choices of an account keep the full answer, because a page has no `choices`.
+- **The scan:** 150 places on the base, 140 after this change; `AttentionGroup.tsx` leaves `LIST_PAGES`.
+- **Removed:** `blockersFirst` (the hub orders the findings), the rows of the subscriptions above "Needs a decision" (`SubscriptionRequests.tsx`, `ownerRequests`, `withFiles`).
 - **Volume data:** 120 review records of earlier heads of `dfxswiss/agent#1`, the newest with 50 findings.
 
 ### Decisions
 
 1. The page of a situation holds one list, its tasks. Subscriptions and deploy requests are no tasks: each is one link with the hub's number to its own list. The empty text reads "No task waits for a decision.", so it does not contradict those links.
-2. The list of a situation uses the shared `FullListPage`, no list of its own. At most 50 entries are in the DOM, as before.
-3. The hub's number of "Waiting for me" also counts open deploy requests. While one waits, the link on the task overview names no number, because a wrong one would be worse. `needs_decision_mine_tasks` ends that (below).
-4. The hub orders the findings and leaves out the current head (`order=class`, `heads=earlier`); the client sorts and filters nothing.
-5. The page of the records names its organization in the address, because several organizations may keep records of one pull request.
+2. Every full list uses the shared `FullListPage`. At most 50 entries of a situation are in the DOM, as before.
+3. The hub orders the findings and leaves out the current head (`order=class`, `heads=earlier`); the client sorts and filters nothing.
+4. The pages of a pull request name the organization in the address, because several organizations may keep records of one pull request.
+5. A CI run is shown only once all its events are read, because an unread event could turn a check red. A red check is always among the ten.
+6. A single run is compared with the ten newest runs of the task, not with twenty.
+7. A review gets its number only when every row of the pull request is read; a number from a part could be wrong. "Pushed after a review" is said only from reviews of the same page.
+8. The lookup of a pull request reads two pages of ten, who is responsible and who took part, instead of up to 100 tasks.
+9. The company accounts are ordered by a column only while all of them are shown. An order of ten of more would say something about the ten alone.
+10. After a change on a list page of accounts the list is read anew from its start, because the hub orders it by the newest change.
+11. The workgroups of a release that could not follow the primary mark (up to 50) are one sentence instead of one line each. All names stay, because the reader needs every one to repair it.
 
-### Still to build in the web client, once the hub parts are merged
+### What the hub cannot answer
 
-- **Involved people** (`Involved.tsx`, `core/pulls/involvement.ts`, `core/pulls/responsible.ts`): the hub draft answers `limit`, `before`, `next_before` and `total` for both `pr-involvement` reads. The client still reads and shows up to 100 tasks. To build: ten tasks, a link with the total and a list page. `total` is null above 1000, so the link then names no number.
-- **CI runs** (`CiTab.tsx`, `core/ci/checks.ts`): the hub draft adds `GET /v1/tasks/{task}/ci-runs`. The client still groups the task's events and shows up to 20 checks of a run. To build: reading runs by page, ten checks of a run and a link to `?tab=ci&run=<run>`.
-- **GitHub accounts** (`CompanyAccountsScreen.tsx`, `Accounts.tsx`, `core/github/identities.ts`): #2836 answers `owner`, `limit`, `before`, `next_before` and `total`. To build: the page read for both lists and a list page for the own accounts. The pickers keep the full answer, because a page has no `choices`.
-- **Pull requests of a task** (`LinkList.tsx`): #2843 answers `total=true`. To build after A3, which changes `loadLinks`: ten rows and the link with the total.
-- **"Waiting for me"** (`Badge.tsx`, the link of the task overview): the hub draft answers `needs_decision_mine_tasks`. To build: that number in place of `needs_decision_mine`; decision 3 then falls away.
+In these cases the link names no number, or the entry stays:
 
-What the hub still cannot answer:
-
-- The number of checks of a CI run: the events are sealed, so it counts states (`events_total`). The client knows the number only after it read all events of the run.
-- The number of CI runs without those a later run of the same head replaced: `total` counts them too, so the list must show them.
+- The number of checks of a CI run: the events are sealed, so the hub counts states (`events_total`).
+- The number of CI runs without those a later run of the same head replaced: `total` counts them too, so the list shows them.
+- The number of tasks that took part, above the bound of the hub's count.
+- A page of `pr-involvement` holds the link of a task but no row of it when that task stands on a later page. The client then reads on until the task is known.
 
 ### Merging with the other drafts
 
-A9 adds its routes, seed rows and e2e entries at the same places as A6, so the second of the two resolves conflicts in thirteen files; both sides stay. With A3 and A4 only the number of routes and `open-a.json` (A3) conflict.
+With A9 thirteen files conflict: both add routes, seed rows and e2e entries at the same places, and both sides stay.
+The number of `SPA_ROUTES` is counted again after every merge.
 
 ### State
 
 Written without a run: lint, types, format, tests, e2e, the seed and the measurements are still to do; the new rows of `response-times.csv` stand at 0.
-Run without tests: the places script (154 found, 154 listed, no silent read), names imported against names exported, JSON and Python syntax, `git diff --check`.
+The volume data holds no GitHub account, so the two pages of accounts are measured empty.
+Run without tests: the places script (140 found, 140 listed, no silent read), names imported against names exported, texts used against texts defined, JSON syntax and `git diff --check`.
