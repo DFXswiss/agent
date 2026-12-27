@@ -83,7 +83,7 @@ Since rule [E-96](KONZEPT.md#e-96) (2026-12-22) what a package of this inventory
 | low | 92 | 24 | 91 | 207 |
 | total | 424 | 69 | 109 | 602 |
 
-602 items in 1027 modules; 517 modules decide nothing (their line in the module table names why).
+602 items in 1028 modules; 517 modules decide nothing (their line in the module table names why).
 The figures were counted again from the summary and the module table on 2026-12-21, when the four items RG-01 to RG-04 (the GitHub gates, [additions-github-gates.md](runner-logic-inventory/additions-github-gates.md), ADR-1932) were added; their line numbers refer to b4a8ee6, and six module lines that had called them "decides no work" name them now.
 The item AP-01 (the admission of an admin's private organization's order, [additions-admin-private.md](runner-logic-inventory/additions-admin-private.md), ADR-1907) has the verdict `stays`; its line numbers refer to the head of #1907 that adds it, and the four modules it names had a line already.
 AP-01 also names `src/agent_runner/model/ordered.py` (`_program_org`, `_served_opened`): the session's device opens an organization's subscription of the second program and admits the record of an organization the private organization is served for by the same check; its module line names AP-01 beside MQ-33.
@@ -2044,7 +2044,7 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: choose, policy-check, threshold
-  - Where: `src/agent_runner/github/merge3.py` `merge_entries` (129), `_both_changed` (92), `_types` (115), `merge_text` (239), `_sync_regions` (163), `has_markers` (267), `TEXT_LIMIT` (56)
+  - Where: `src/agent_runner/github/merge3.py` `merge_entries` (129), `_both_changed` (92), `_types` (115), `merge_text` (239), `_sync_regions` (163), `has_markers` (267), `TEXT_LIMIT` (56); `src/agent_runner/github/merge_lists.py` `merge`, `FORMS` (which row of a generated list stays, ADR-3037)
   - Decides: which side wins without asking (modes, modify/delete, links, protected names, file against directory: the head), when a text merge is trusted (unique anchors, same result reversed), the 1 MiB text limit, what counts as a leftover marker.
   - Package: WP-27
 - ID: GA-52
@@ -5677,6 +5677,8 @@ covers that.
   - Items: GA-13
 - Module: `src/agent_runner/github/merge_commit.py`
   - Items: GB-01
+- Module: `src/agent_runner/github/merge_lists.py`
+  - Items: GA-51
 - Module: `src/agent_runner/github/merge_prep.py`
   - Items: GB-02, GB-03
 - Module: `src/agent_runner/github/migration_note.py`
