@@ -35,7 +35,7 @@ hub/autofix,2026-12-26T23:47:23Z,151.511,4,fail,2027-01-10T00:00:00Z
 
 hub/automation,2026-12-25T00:17:37Z,125.786,4,pass,
 
-hub/automerge,2026-12-27T12:14:49Z,603.633,4,pass,
+hub/automerge,2026-12-27T13:22:08Z,428.621,4,pass,
 
 hub/automerge: decided and handover reports,2026-12-25T02:23:28Z,126.377,4,pass,
 
@@ -49,7 +49,7 @@ hub/backup: restore,2026-12-27T12:02:12Z,1278.071,4,fail,2027-01-10T00:00:00Z
 
 hub/backup: split and memory,2026-12-27T00:14:46Z,460.051,4,pass,
 
-hub/basics,2026-12-27T09:24:35Z,399.470,4,fail,2027-01-10T00:00:00Z
+hub/basics,2026-12-27T12:51:53Z,431.175,2,fail,2027-01-10T00:00:00Z
 
 hub/billing and costs,2026-12-27T07:29:39Z,378.993,4,fail,2027-01-09T00:00:00Z
 
@@ -59,7 +59,7 @@ hub/boards: room and unseen,2026-12-27T00:14:23Z,110.984,2,pass,
 
 hub/calls,2026-12-25T09:15:04Z,58.436,2,pass,
 
-hub/capacity,2026-12-27T10:58:35Z,221.335,4,pass,
+hub/capacity,2026-12-27T12:48:04Z,316.762,2,fail,2027-01-10T00:00:00Z
 
 hub/capacity: rebalance and run placement,2026-12-27T11:13:57Z,329.421,4,pass,
 
@@ -85,7 +85,7 @@ hub/contexts: pull request links and people,2026-12-27T11:46:55Z,425.881,2,fail,
 
 hub/contexts: pull request watch,2026-12-27T11:11:28Z,448.337,4,pass,
 
-hub/coordinator,2026-12-27T09:04:30Z,586.729,4,pass,
+hub/coordinator,2026-12-27T11:27:16Z,441.482,4,pass,
 
 hub/core,2026-12-27T12:03:57Z,249.656,4,fail,2027-01-10T00:00:00Z
 
@@ -101,7 +101,7 @@ hub/crypto and db,2026-12-27T11:55:45Z,273.359,4,pass,
 
 hub/dates and events,2026-12-27T09:01:57Z,248.453,4,pass,
 
-hub/deploy and release,2026-12-27T11:11:47Z,1245.061,4,fail,2026-12-30T00:00:00Z
+hub/deploy and release,2026-12-27T12:57:00Z,1435.692,2,fail,2026-12-30T00:00:00Z
 
 hub/devices,2026-12-27T12:51:41Z,208.043,2,fail,2027-01-10T00:00:00Z
 
@@ -197,7 +197,7 @@ hub/requests,2026-12-27T09:31:32Z,76.261,4,pass,
 
 hub/scheduler,2026-12-27T11:07:14Z,350.651,2,pass,
 
-hub/scheduler: occupancy,2026-12-27T04:09:41Z,73.224,4,pass,
+hub/scheduler: occupancy,2026-12-27T12:51:16Z,81.471,2,pass,
 
 hub/scheduler: placement and reach,2026-12-26T21:19:39Z,264.037,4,pass,
 
@@ -287,7 +287,7 @@ repository/attacks,2026-12-26T18:33:25Z,14.782,4,pass,
 
 repository/basics,2026-12-27T11:55:39Z,76.606,4,fail,2027-01-10T00:00:00Z
 
-repository/ci rules,2026-12-27T07:28:33Z,374.421,2,pass,
+repository/ci rules,2026-12-27T11:21:43Z,265.391,4,fail,2027-01-03T00:00:00Z
 
 repository/contracts,2026-12-27T09:22:42Z,61.817,4,pass,
 
@@ -301,7 +301,7 @@ runner/basics,2026-12-27T11:11:33Z,55.920,4,fail,2027-01-10T00:00:00Z
 
 runner/central,2026-12-26T22:09:33Z,40.715,2,pass,
 
-runner/ci,2026-12-27T10:16:20Z,142.355,4,pass,
+runner/ci,2026-12-27T12:57:21Z,58.696,4,pass,
 
 runner/contexts,2026-12-27T08:56:09Z,114.099,2,pass,
 
@@ -513,7 +513,7 @@ web ui/monitoring and devices,2026-12-27T09:07:34Z,11.264,4,pass,
 
 web ui/organization and members,2026-12-27T05:23:46Z,34.766,4,pass,
 
-web ui/pulls and release,2026-12-27T11:31:00Z,20.709,4,fail,2027-01-10T00:00:00Z
+web ui/pulls and release,2026-12-27T12:35:49Z,17.174,2,pass,
 
 web ui/task page,2026-12-27T09:07:07Z,20.942,4,pass,
 
