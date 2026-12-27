@@ -394,10 +394,12 @@ The second review of this ADR's first pull request found seven defects, and the 
   The one after them is spent; a missing permission, a request out of form and a hub that stopped between the claim and the outcome are spent at once, as before.
 - Each kind is repeated only where that can do no harm, and every attempt passes the whole revalidation again:
   - `status`: the same text on the same commit, and only the newest planned one of the head.
+    While the newest one is repeated, the head may show it or the one before (`plan.Done.status_unknown`), so an earlier text that is wanted again is written again, after the same waits and within the same 3 attempts.
   - `draft_hold`: a pull request that is a draft again makes it `stale`; one out of draft goes back only while the facts say so, as above.
   - `ci_cancel`, `ci_rerun` and `ci_approve` pick their runs anew from the mirror, no earlier than 120 seconds after the attempt before (`runs.closed`), so a write sent in part goes on with the runs it did not reach.
     A re-run still names only first attempts, a cancellation only runs that go, and an approval proves every condition again.
   - `ci_dispatch` and `ci_recover` wait as long and leave out every workflow of which the mirror shows a dispatched run of the head since the first of those attempts (`runs.begun`).
+    A recovery counts the attempts of the dispatch as its own, within the same head and open cycle (`live.START_KINDS`).
     With none left the write sends nothing and is `done`; while the mirror is off, behind or without the row, nothing is started.
 - A start marked `records` keeps its one key and its own recovery (`prflow.dispatch`), as before.
 - **A Ready that never left the hub uses up none of its three attempts**; [ADR-1939](1939-the-hub-decides-and-writes-ready.md) says how it waits.

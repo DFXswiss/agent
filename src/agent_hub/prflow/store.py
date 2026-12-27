@@ -29,7 +29,9 @@
   `rerun_at` are those times of the newest `ci_dispatch`/`ci_recover` and `ci_rerun`, the dispatches and `recovered`
   only of the view's open cycle (the intent's detail `cycle`, `0` for an intent without one); the statuses count as
   recorded, so a write that failed is not planned again for the same head - but a `live` one that never reached GitHub,
-  recorded `stale` or expired unrun, is not what the head carries, so its explanation is planned again. `transitions`
+  recorded `stale` or expired unrun, is not what the head carries, so its explanation is planned again. While the newest
+  one that may have reached GitHub is repeated (`_lost_again`), what the head shows is unknown (`status_unknown`), so an
+  earlier explanation that is wanted again is written again. `transitions`
   counts every recorded `ready` and `draft_hold` of the head (the attempt of the next one), but `last_transition` is the
   newest that holds: a `shadow` one, or a `live` one that was claimed - whatever GitHub answered, but a failure that
   passes by itself, which is repeated a few times (`_lost_again`) - or has not run and can still run within
@@ -355,6 +357,7 @@ def read_done(
     statuses = [row for row in own if row[1] == "status"]
     carried = [row[3] for row in statuses if row[6]]
     status = carried[-1].get("description") if carried else None
+    reached = [str(row[0]) in again for row in statuses if row[6] or str(row[0]) in again]
     last = holding[-1] if holding else None
     return Done(
         keys=keys,
@@ -366,6 +369,7 @@ def read_done(
         last_transition=None if last is None else "ready" if last[1] == "ready" else "draft_hold",
         transition_shown=last is not None and _shown(connection, pull, last),
         status=None if status is None else str(status),
+        status_unknown=bool(reached) and reached[-1],
         status_writes=len(statuses),
         records=records,
         leads=leads,

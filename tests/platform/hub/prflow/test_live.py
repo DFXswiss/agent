@@ -1623,17 +1623,63 @@ def test_a_start_whose_result_is_unknown_is_repeated_only_where_the_mirror_shows
     assert (_runs(owner)[key], done.dispatched_at) == ("done", later)
 
 
-def test_a_start_that_may_be_repeated_starts_no_wait_for_its_run_and_names_no_recovery(
-    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock
+def test_a_recovery_counts_the_unclear_dispatch_of_its_head_and_open_cycle(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """It sends the same requests as the dispatch, so it starts only what the mirror shows no run of."""
+    files = ("pr-check.yml", "static.yml")
+    repo = _seed(owner)
+    _trusted(owner, repo, *files)
+    _ran(owner, _intent(owner, repo, "ci_dispatch", clock(), cycle="1"), "refused:again_timeout", clock())
+    _kept(monkeypatch, _dispatched(1, clock() + timedelta(seconds=2)))
+    key = _intent(owner, repo, "ci_recover", clock(), cycle="1")
+    fake = Fake()
+    writer = _org(GitHubWriter(fake, {REPO: files}))
+    soon, later = clock() + timedelta(seconds=120), clock() + timedelta(seconds=121)
+    assert live.run_pass(hub_pool, soon, writer, Assessing()) == {"deferred": 1}
+    with monkeypatch.context() as silent:
+        silent.setattr(mirror_runs, "pull_runs", lambda *_args, **_kwargs: None)
+        assert live.run_pass(hub_pool, later, writer, Assessing()) == {"deferred": 1}
+    assert (fake.calls, key in _claims(owner)) == ([], False)
+    assert live.run_pass(hub_pool, later, writer, Assessing()) == {"done": 1}
+    assert _posts(fake) == [f"/repos/{REPO}/actions/workflows/static.yml/dispatches"]
+
+
+@pytest.mark.parametrize(("head", "cycle"), [(HEAD, "0"), (NEXT, "1")], ids=["cycle", "head"])
+def test_a_recovery_counts_no_unclear_dispatch_of_another_cycle_or_head(
+    hub_pool: Pool,
+    owner: psycopg.Connection[Any],
+    clock: FixedClock,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    head: str,
+    cycle: str,
 ) -> None:
     repo = _seed(owner)
     _trusted(owner, repo, "pr-check.yml")
-    for kind in ("ci_dispatch", "ci_recover"):
+    unclear = _intent(owner, repo, "ci_dispatch", clock(), head=head, cycle=cycle)
+    _ran(owner, unclear, "refused:again_timeout", clock())
+    _kept(monkeypatch, _dispatched(1, clock()))
+    _intent(owner, repo, "ci_recover", clock(), cycle="1")
+    fake = Fake()
+    writer = _org(GitHubWriter(fake, {REPO: ("pr-check.yml",)}))
+    assert live.run_pass(hub_pool, clock(), writer, Assessing()) == {"done": 1}
+    assert _posts(fake) == [f"/repos/{REPO}/actions/workflows/pr-check.yml/dispatches"]
+
+
+def test_a_start_that_may_be_repeated_starts_no_wait_for_its_run_and_names_no_recovery(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _seed(owner)
+    _trusted(owner, repo, "pr-check.yml")
+    _kept(monkeypatch)  # the mirror shows no run, so the recovery sends its request once it knows that
+    later = clock() + timedelta(seconds=121)
+    for kind, now in (("ci_dispatch", clock()), ("ci_recover", later)):
         _intent(owner, repo, kind, clock() - EARLIER)
-        assert live.run_pass(hub_pool, clock(), _org(Refusing(WriteRefused("timeout"))), Assessing()) == {
+        assert live.run_pass(hub_pool, now, _org(Refusing(WriteRefused("timeout"))), Assessing()) == {
             "refused:again_timeout": 1
         }
-    done = _done(owner, repo, clock())
+    done = _done(owner, repo, later)
     assert (done.dispatched_at, done.recovered, len(done.lost)) == (None, False, 2)
 
 

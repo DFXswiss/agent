@@ -349,8 +349,8 @@ reads the pull request's whole history; `core_pull_intent_pull`, the run's uniqu
 takes the head the link marks readied (Review 1 of 72ab7f8: never another head's Ready) and of its Readies the one
 `_judged` names (Review 1 of 3a898eb: a later Ready of the same head after a settled one is judged on its own). The
 rank of each head: the Ready that wrote (`done`), else one that may have written (Review 1 of 72ab7f8, ADR-1298:
-`failed` - a timeout or transport error after the POST -, `refused:github_5xx` - a gateway status after the mutation
--, or a claim older than `CLAIM_WINDOW` without an outcome, `stuck` - the hub stopped after the write), else one still
+`failed` - an error the writer did not name -, `refused:github_5xx` - a gateway status after the mutation -, or a claim
+older than `CLAIM_WINDOW` without an outcome, `stuck` - the hub stopped after the write), else one still
 in flight (a younger claim), else the newest other (a clear refusal, `stale`, or an intent not yet claimed). Its head,
 the time of its claim, the time of its newest row, whether it wrote, whether it has an outcome at all, its key (the
 compensation's `detail.readied_key`), whether its outcome is unclear, and when it was recorded."""

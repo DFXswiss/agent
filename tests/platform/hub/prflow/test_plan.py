@@ -768,6 +768,18 @@ def test_the_pending_status_never_replaces_an_explanation_while_the_hub_writes(
     assert ("status" in kinds(view(), None, done=done)) is wanted
 
 
+@pytest.mark.parametrize(
+    ("unknown", "writes", "wanted"),
+    [(True, 2, True), (False, 2, False), (True, planner.STATUS_LIMIT, False)],
+)
+def test_the_explanation_a_head_carried_is_written_again_after_a_newer_one_that_may_have_arrived(
+    unknown: bool, writes: int, wanted: bool
+) -> None:
+    done = Done(live=True, status="review1_missing", status_unknown=unknown, status_writes=writes)
+    assert ("status" in kinds(view(), assessment(review1="missing", light="missing"), done=done)) is wanted
+    assert "status" not in kinds(view(), None, done=done)  # facts that are read again replace nothing
+
+
 def test_a_head_gets_a_bounded_number_of_statuses_while_the_hub_writes() -> None:
     """GitHub takes 1000 statuses per commit and context: an explanation that flaps stops at `STATUS_LIMIT`."""
     wanted = [

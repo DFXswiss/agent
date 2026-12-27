@@ -158,8 +158,8 @@ The fallback records a compensation only for a Ready that may have written and t
 claim older than `readying.CLAIM_WINDOW` without an outcome, before `prflow.ready._unsettled` closes it.
 
 A Ready whose answer or outcome does not say whether it reached a newer head counts as an answer without the head:
-`done` answered without the head (a 2xx whose body names none), `failed` (a timeout or a transport error after the
-POST), `refused:github_5xx` (a gateway status after the mutation) and a claim older than `readying.CLAIM_WINDOW`
+`done` answered without the head (a 2xx whose body names none), `failed` (an error the writer did not name; a timeout
+after the POST is `refused:timeout`, see below), `refused:github_5xx` (a gateway status after the mutation) and a claim older than `readying.CLAIM_WINDOW`
 without an outcome (the hub stopped after the write).
 GitHub may have carried such a Ready out, so it is never settled for its outcome alone; clear refusals (4xx,
 `graphql_error`) and `stale` are.
@@ -250,8 +250,11 @@ The retries are bounded per head like merges (`automerge.store.MAX_REFUSALS`): a
 bound is told once with the reason `stopped` (a person marks it ready, or a new head starts afresh), and afterwards
 nothing is recorded, written, audited or told for that head.
 Amended by #3056: a Ready that provably never left the hub (`refused:unsent_<code>`: the rate guard held it, its token could not be had, or no connection was made) is none of these attempts.
-The next one waits after it 1, 2, 4, 8 and 16 minutes, then 30 each time (`prflow.plan.unsent_wait`), and `prflow.ready` leaves a pending Ready unclaimed while the provider waits out a rate limit.
-Such a Ready needs no compensation, because GitHub never got it; one whose request was sent keeps its compensation and counts as before.
+The next one waits after it 1, 2, 4, 8 and 16 minutes, then 30 each time (`prflow.plan.unsent_wait`).
+While the provider waits out a rate limit, `prflow.ready` leaves a pending Ready unclaimed only with the full writer (`prflow.full_writer`); with the Ready-only writer (`prflow.ready_writer`) it is claimed, ends `refused:unsent_throttled` and uses up no attempt.
+Such a Ready needs no compensation, because GitHub never got it; one whose request was sent counts as an attempt as before.
+Of those that were sent, a Ready that ended `failed` or `refused:github_5xx` keeps its compensation, as above.
+A Ready that timed out after it was sent is recorded `refused:timeout` and gets no compensation today, although GitHub may have carried it out.
 Amended on 2026-12-24 ([KONZEPT E-60](../KONZEPT.md#e-60), switch `hub_self_merge`): the hub's own pass without a device (`automerge.hubdecide`) wants such a Ready again by itself before the bound, so a finished draft needs no device's report for it.
 It does so only while the facts of the head still want the Ready (`conditions.ready_wanted`), as for the first attempt.
 The task is not told of that attempt; its audited `readied` names the code of the one before, and the failure that reaches the bound is still told through a device's report.

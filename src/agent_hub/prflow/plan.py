@@ -30,7 +30,8 @@ them:
   having judged the hold; never while the facts do not say who did, or miss an event.
 - `status`: the hub's explaining status `CONTEXT` on the head, with the planner's explanation, whenever it differs
   from the one the head carries (`Done.status`); its attempt counts the head's statuses, so an explanation that
-  returns to an earlier text is a new record, and an unchanged one none. While the hub writes it (`Done.live`), an
+  returns to an earlier text is a new record, and an unchanged one none - unless a newer status may have reached GitHub
+  (`Done.status_unknown`), after the waits and within the bounds below. While the hub writes it (`Done.live`), an
   explanation the head already carries is not replaced by `assessment_pending` - facts that are read again would write
   it twice each time -, and a head gets at most `STATUS_LIMIT` statuses, those that never left the hub not counted:
   GitHub keeps 1000 per commit and context.
@@ -269,6 +270,9 @@ class Done:
     nothing: a person who returns a pull request to draft restricts, and the hub never overrides a restriction."""
     status: str | None = None
     """The explanation the newest `status` intent of the view's head carried."""
+    status_unknown: bool = False
+    """A newer `status` than that one may have reached GitHub (`store.AGAIN`) and is repeated: the head may show either,
+    so `status` is written again when it is wanted (`_status_wanted`)."""
     status_writes: int = 0
     """How many `status` intents the view's head got: the attempt of the next one, so an explanation that returns to
     an earlier text is written again."""
@@ -415,7 +419,7 @@ def plan(
 
 def _status_wanted(explanation: str, done: Done) -> bool:
     """The head is to carry `explanation` (module docstring, `status`)."""
-    if explanation == done.status:
+    if explanation == done.status and not done.status_unknown:
         return False
     if not done.live:
         return True

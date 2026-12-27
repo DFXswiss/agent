@@ -50,8 +50,12 @@ as `prflow.live` carries out its writes (its lock class `live.LOCK`, its rows `l
 A Ready that ends without the write - `stale`, `refused:<code>`, `failed`, or never run within `store.LIVE_WINDOW` -
 is told to the task and wanted again by auto-merge (`agent_hub.operations.readying.failed`,
 `agent_hub.automerge.store._ready_failed`), never lost silently. One whose write provably never left the hub
-(`refused:unsent_<code>`) uses up none of the attempts of its head and is wanted again after a growing wait. An intent
-waits without a claim while its organization's writer waits out a rate limit (`OrgWriters.waits`).
+(`refused:unsent_<code>`) uses up none of the attempts of its head and is wanted again after a growing wait. While the
+provider waits out a rate limit, an intent waits without a claim only with the full writer, which says so
+(`full_writer.FullWriter.paused`, `OrgWriters.waits`); the Ready-only writer (`ready_writer.ReadyWriter`) does not, so
+the intent is claimed and ends `refused:unsent_throttled`. A Ready that timed out after it was sent is recorded
+`refused:timeout`: it counts as an attempt and gets no compensation, although GitHub may have carried it out
+(`unclear`).
 
 Where the organization has no writer of the coordinator role (`live.WRITER` registers none for it), nothing is written
 and the registration refuses Ready with `hub_writer_unavailable` before (`readying.writes_for`), so no session waits
@@ -448,8 +452,9 @@ def _written(writers: live.OrgWriters, write: live.Write) -> tuple[str, str | No
 
 
 def unclear(outcome: str) -> bool:
-    """An outcome after which GitHub may have carried out the Ready (Review 1 of 72ab7f8, ADR-1298): `failed` (a timeout
-    or transport error after the POST) or `refused:github_5xx` (a gateway status after the mutation)."""
+    """An outcome that is compensated because GitHub may have carried out the Ready (Review 1 of 72ab7f8, ADR-1298):
+    `failed` (an error the writer did not name) or `refused:github_5xx` (a gateway status after the mutation). The
+    provider names a timeout after the POST, so that one is `refused:timeout` and is not among them."""
     return outcome == "failed" or outcome.startswith("refused:github_5")
 
 

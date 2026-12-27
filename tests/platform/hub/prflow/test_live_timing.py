@@ -12,8 +12,8 @@ partial index `core_pull_intent_start`) and its read of the trusted light workfl
 the pending read of `prflow.live` again beside those marked starts, which it walks past,
 the newest status of a head (`live.NEWEST`), the hub's own re-run of a head (`live.RERAN`, `RUN` of them) and the
 coordinator's states of a pull request (`live.ORDERED`, alone and with `live.LOCKED`, `TASKS` tasks with the mode), the
-hub's own Ready of a pull request before a time (`facts.HUB_READY`, `READIES` of them), the earlier attempts of a
-kind on a head that may have reached GitHub (`live.TRIED`, `RUN` of them on one head, with `store._DONE` of that head),
+hub's own Ready of a pull request before a time (`facts.HUB_READY`, `READIES` of them), the earlier
+starts that may have reached GitHub (`live.TRIED`, `RUN` of them on one head, with `store._DONE` of that head),
 the draft changes of a pull request since a Ready (`facts.DRAFT_CHANGES`, `CHANGES` of them among `OLD` changes),
 the node ID (`live.NODE`) and the base's chain of pushes among `BRANCHES` listed branches (`live.LINEAR`) with the write
 of that chain (`agent_hub.pulls.handoff.LINEAR`), the view the revalidation reads (`store.read_pull`), what was
@@ -208,15 +208,16 @@ def _own_reruns(writer: psycopg.Connection[Any], owner: psycopg.Connection[Any],
 
 
 def _unclear_starts(writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], repo: UUID, now: datetime) -> None:
-    """The head's earlier attempts of a kind that may have arrived (`live.TRIED`), `RUN` of them on one head, more than
-    a head ever gets (`plan.AGAIN_TRIES` in a row), and what the planner reads of them all (`store._DONE`)."""
+    """The head's earlier starts of both kinds that may have arrived (`live.TRIED`), `RUN` of them on one head, more
+    than a head ever gets (`plan.AGAIN_TRIES` in a row), and what the planner reads of them all (`store._DONE`)."""
     number = PULLS // 3
     head = f"{number:040x}"
     owner.execute(
         "INSERT INTO hub.core_pull_intent (id, org_id, repo_id, number, head_sha, kind, key, mode, detail, recorded_at)"
-        " SELECT gen_random_uuid(), %s, %s, %s, %s, 'ci_dispatch', encode(sha256(('u' || n)::bytea), 'hex'), 'live',"
+        " SELECT gen_random_uuid(), %s, %s, %s, %s, (%s::text[])[1 + n %% 2],"
+        " encode(sha256(('u' || n)::bytea), 'hex'), 'live',"
         ' \'{"cycle": "0"}\', %s FROM generate_series(1, %s::integer) AS n',
-        (ORG, repo, number, head, now - timedelta(minutes=5), RUN),
+        (ORG, repo, number, head, sorted(live.START_KINDS), now - timedelta(minutes=5), RUN),
     )
     owner.execute(
         "INSERT INTO hub.core_pull_intent_run (id, org_id, key, outcome, ran_at)"
@@ -225,7 +226,7 @@ def _unclear_starts(writer: psycopg.Connection[Any], owner: psycopg.Connection[A
         (ORG, now - timedelta(minutes=5), RUN),
     )
     owner.execute("ANALYZE hub.core_pull_intent, hub.core_pull_intent_run")
-    params = (repo, number, head, ORG, "ci_dispatch", "0")
+    params = (repo, number, head, ORG, sorted(live.START_KINDS), "0")
     assert len(writer.execute(live.TRIED, params).fetchall()) == RUN
     assert writer.execute(live.TRIED, (*params[:5], "1")).fetchall() == []  # another open cycle
     _each_call("earlier unclear attempts", lambda: writer.execute(live.TRIED, params).fetchall())

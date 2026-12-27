@@ -92,7 +92,7 @@ kind is repeated only where that can do no harm, and every attempt passes step 1
   attempt did (`TRIED`, `runs.closed`): only those still going, still red at their first attempt, or still held and
   proven. So a write sent in part goes on with the runs it did not reach, and no run is re-run twice.
 - `ci_dispatch`, `ci_recover`: as late, and without every workflow of which the mirror shows a run since the first of
-  those attempts (`_restarted`); while the mirror does not answer, nothing is started.
+  those attempts of either kind (`START_KINDS`, `_restarted`); while the mirror does not answer, nothing is started.
 
 An intent with a claim is never run again, whether or not its outcome was recorded: a hub that stopped after the call,
 or a second transaction that failed, leaves the claim, which counts as carried out at its time (`store.read_done`).
@@ -166,6 +166,8 @@ RUN_KINDS = frozenset({"ci_cancel", "ci_rerun", "ci_approve"})
 """The writes that name workflow runs (`runs`)."""
 LIGHT_KINDS = frozenset({"ci_dispatch", "ci_recover", "ci_rerun", "ci_cancel"})
 """The writes that need the light workflows of the repository (`_light_files`)."""
+START_KINDS = LIGHT_KINDS - RUN_KINDS
+"""The writes that start the light workflows (`_restarted`)."""
 ORDER: tuple[tuple[str, ...], ...] = (tuple(sorted(KINDS - {"status"})), ("status",))
 """The kinds of a pass in their order: what moves a pull request goes before what only explains it."""
 PACE_BURST = 20
@@ -273,11 +275,12 @@ TRIED = (
     "SELECT c.ran_at, d.ran_at FROM hub.core_pull_intent i"
     " JOIN hub.core_pull_intent_run c ON c.org_id = i.org_id AND c.key = i.key AND c.outcome = 'claimed'"
     " JOIN hub.core_pull_intent_run d ON d.org_id = i.org_id AND d.key = i.key AND d.outcome LIKE 'refused:again%%'"
-    " WHERE i.repo_id = %s AND i.number = %s AND i.head_sha = %s AND i.org_id = %s AND i.kind = %s"
+    " WHERE i.repo_id = %s AND i.number = %s AND i.head_sha = %s AND i.org_id = %s AND i.kind = ANY(%s)"
     " AND (i.detail ->> 'cycle') IS NOT DISTINCT FROM %s::text"
 )
-"""The claim and the outcome of the head's earlier attempts of a kind in an open cycle that GitHub may have carried out
-(`store.AGAIN`), by the indexes `core_pull_intent_pull` and `core_pull_intent_run_key`."""
+"""The claim and the outcome of the head's earlier attempts of some kinds in an open cycle that GitHub may have carried
+out (`store.AGAIN`), by the indexes `core_pull_intent_pull` and `core_pull_intent_run_key`. A start counts those of both
+`START_KINDS`: a recovery sends the same requests as the dispatch before it."""
 NODE = "SELECT node_id FROM hub.core_pull WHERE repo_id = %s AND number = %s"
 """GitHub's node ID of the pull request as the central reader keeps it (`agent_hub.pulls.graphql.Pull.node_id`, E-93;
 the primary key of the reader's row)."""
@@ -670,7 +673,8 @@ def _filled(connection: Any, write: Write, repo_id: UUID, now: datetime, *, mirr
         write = replace(write, workflows=_light_files(connection, write, repo_id))
         if not write.workflows:
             return f"{HELD}{NO_LIGHT}"
-    place = (repo_id, write.number, write.head_sha, write.org, write.kind, write.detail.get("cycle"))
+    kinds = sorted(START_KINDS) if write.kind in START_KINDS else [write.kind]
+    place = (repo_id, write.number, write.head_sha, write.org, kinds, write.detail.get("cycle"))
     tried = connection.execute(TRIED, place).fetchall()
     if not runs.closed(tried, now):
         return DEFERRED
