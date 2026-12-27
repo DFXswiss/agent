@@ -444,7 +444,7 @@
     },
     "release_record": {
       "type": "object",
-      "description": "github.comment (docs/platform/pull-request-records.md, kind release): the facts of the release review or security review the comment gives for the head of a release pull request; its runner names them in clear in the registration (release_record) and, while the hub's switches pull_records and pull_records_release are on, the hub stores the release record or refuses the comment with its reason (release_record=<reason>); while records_decide is on as well, the record alone counts and the comment is not posted. The text stays sealed in the parameters. type release_review or security_review; outcome pass or fail; findings: how many findings it reports against the head, 0 to 1000, and 0 for a pass",
+      "description": "github.comment (docs/platform/pull-request-records.md, kind release): the result of the release review or security review a person started with this session's task on the page of a release pull request; its runner names the facts in clear in the registration (release_record) and, while the hub's switches pull_records and pull_records_release are on, the hub stores them as the release record of the head the review was started for, or refuses the comment with its reason (release_record=<reason>). Only the main session of that task gives it, once, and the comment is never posted; every other task is refused. The text stays sealed in the parameters. type release_review or security_review; outcome pass or fail; findings: how many findings it reports against the head, 0 to 1000, and 0 for a pass",
       "properties": {
         "head_sha": {
           "$ref": "#/$defs/sha"
