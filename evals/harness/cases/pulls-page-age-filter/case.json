@@ -1,6 +1,6 @@
 {
   "id": "pulls-page-age-filter",
-  "title": "An age filter at the top of the one pull request page",
+  "title": "Put an age filter at the top of the pull request page",
   "role": "main",
   "kind": "feature",
   "source": {
