@@ -1149,7 +1149,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
      release and the old mark; a category with one provider names it in its line,
      one with several has a line per provider below.
      The third level of the page adds what the former table showed and the
-     levels did not: status (where the line does not say it), note, use, plan and changed
+     levels did not: status (where the line does not say it), note, use, listed and changed
      (time of the record), and the way to the page "Manage subscriptions" where a subscription is renamed, noted, its use
      set, logged out and removed; "Log in now" for a further subscription that is not logged in stands in its line.
      The third level of an own subscription also leads to its page "Refusals and limits" (`/subscriptions/limits/:subscription`, SUB-LIMITS).

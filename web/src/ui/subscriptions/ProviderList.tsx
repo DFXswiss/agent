@@ -22,8 +22,8 @@
 //    (rule E-61).
 // 3. A click on a subscription opens its details: the counted windows one by one (`factors`: 5 hours, week; a token
 //    file its binding one), each with what is left, a bar and its reset as time of day and time to it, and the source
-//    and age of its measurement; also its facts, each once: status, note, use, listed, plan and changed, and
-//    the way to the page where it is renamed, noted, its use set, logged out and removed ("Manage subscriptions",
+//    and age of its measurement; also its facts, each once: status, note, use, listed and changed, and the
+//    way to the page where it is renamed, noted, its use set, logged out and removed ("Manage subscriptions",
 //    ADR-642).
 // Every figure has its (i) (`Why`): how exactly it is computed, with the numbers of its line. A row opens and closes
 // with a button (`aria-expanded`), so the buttons of a line – its (i), its login, its menu – are not nested in another

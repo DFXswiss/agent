@@ -1257,6 +1257,7 @@ Its replacement exists and works: the further subscription with `use: pool` is l
 - Reading the files on until the strip: the lists would go on counting entries that break the rule.
 
 There is no feature switch: the rule holds wherever the release runs.
+
 ### 6. Settings, programs and checks of a runner device after the strip
 
 - Refused with `config_invalid <NAME>`: `OPENROUTER_KEY_FILE`, `OPENROUTER_MANAGEMENT_KEY_FILE`,

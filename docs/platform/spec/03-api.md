@@ -3564,7 +3564,7 @@ The groups of a section, the lines of the preview and the course are per categor
 The figures depend only on the database (owner rule 2026-12-10): the hub decides itself which records verify (`agent_hub.subscriptions.verdict`: stored header, author key and signature, CK epoch;
 for a subscription an organization owns the author is a reader of the organization's own key by its verified log and the epoch one of that key, ADR-1892 §2;
 ADR-082 §9.14: one that does not is in no figure, never usable); what a client could open or load changes no figure, and `skip` and `unloaded` of older clients are accepted and ignored.
-`names`, per record the key of its sealed name, is checked and ignored: it matched a token file to a record until 2026-12-27, and clients from before then still send it.
+`names`, per record the key of its sealed name, is accepted and ignored, whatever it holds: it matched a token file to a record until 2026-12-27, and clients from before then still send it.
 Category: `workspace` for the primary record, a record whose mirrored use names the pool or an organization and one that does not verify; `view` for measure only.
 Per subscription its one figure (the product of the shares left of its counted windows – 5 hours and week, with Fable also the week of Fable, of the two weeks only the fuller one binds –, 0 while the hub's state counts it as not usable, `at` its release or the reset of its tightest counted window);
 totals per category and per category and provider: the headline is the mean of the figures of the subscriptions of the category, `usable` of `counted` ("usable now: x of y"), the next release;

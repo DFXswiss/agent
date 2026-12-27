@@ -524,7 +524,7 @@ async def _waiting(env: SessionEnv, session: LocalSession, order: orders.Order) 
     unknown = installed == access.UNKNOWN_HOLDER
     entry = await operator.bound(env.context, session.id) if unknown else installed
     if entry is not None and await _release_ended(env, session, entry):
-        _line(env, f"shared_release_ended session_id={session.id} file={entry} seq={order.seq}")
+        _line(env, f"shared_release_ended session_id={session.id} file={_entry_text(entry)} seq={order.seq}")
         return ENDED
     origin = entry is None and unknown and await operator.used_pool(env.context, session.id)
     if origin and await _origin_ended(env, session):
@@ -662,7 +662,7 @@ async def _ordered_entry(env: SessionEnv, session: LocalSession, wanted: Any, or
     assert pool is not None  # `ordered.entry` read the entry from it
     if pool.bindings.get(session.id) != name:
         await operator.bind(env.context, pool, session.id, name)
-        _line(env, f"order_entry session_id={session.id} seq={order.seq} file={name}")
+        _line(env, f"order_entry session_id={session.id} seq={order.seq} file={_entry_text(name)}")
     stamp = Stamp(access="subscription", owner_id=session.owner_id or "", operator=(name, identity))
     if known == stamp:
         return known, None
@@ -770,10 +770,10 @@ async def bound_target(env: SessionEnv, session: LocalSession, name: str) -> tup
     current = pool.current(name) if stays else None
     if current is None:
         if _ended(pool, name, orgs):
-            _line(env, f"shared_release_ended session_id={session.id} file={name}")
+            _line(env, f"shared_release_ended session_id={session.id} file={_entry_text(name)}")
             return ENDED
         # gone, unreadable or not opened right now: the gateway keeps what it holds until the next order
-        pool.note(f"kept:{session.id}", name, f"operator_entry_kept session_id={session.id} file={name}")
+        pool.note(f"kept:{session.id}", name, f"operator_entry_kept session_id={session.id} file={_entry_text(name)}")
         return KEEP
     pool.reported.pop(f"kept:{session.id}", None)
     token, identity = current
@@ -783,6 +783,12 @@ async def bound_target(env: SessionEnv, session: LocalSession, name: str) -> tup
         return known, None
     upstream = access.upstream_anthropic(env.context)
     return stamp, provision.owner_credential(kind="subscription", secret=token, upstream=upstream, catalog=env.catalog)
+
+
+def _entry_text(name: str) -> str:
+    """The entry of a line of the log: a shared subscription by its record, a token file a session is still bound to
+    without its name, which a person chose."""
+    return name if name.startswith(orders.SHARED_PREFIX) else "token_file"
 
 
 def _ended(pool: operator.Pool, name: str, orgs: frozenset[str]) -> bool:
@@ -797,20 +803,21 @@ def _not_served(env: SessionEnv, session: LocalSession, pool: operator.Pool, nam
     the list still names for the session whose record could not be opened now - a failed fetch, an expired token, a
     record that does not verify right now (ADR-818 section 7: a session that already runs keeps what it holds)."""
     if _ended(pool, name, orgs):
-        _line(env, f"shared_release_ended session_id={session.id} file={name}")
+        _line(env, f"shared_release_ended session_id={session.id} file={_entry_text(name)}")
         return ENDED
     if pool.unsettled(name):
-        pool.note(f"kept:{session.id}", name, f"shared_list_unreadable session_id={session.id} file={name}")
+        shown = _entry_text(name)
+        pool.note(f"kept:{session.id}", name, f"shared_list_unreadable session_id={session.id} file={shown}")
         return KEEP
     if pool.released is None:
         # the desired state carries no list of shared subscriptions (absent, not empty): no end of the release is known
         # and no access was revoked, so the gateway keeps what it holds (Review 2 of #2371 at 2fa4fcf3, finding 2)
-        pool.note(f"kept:{session.id}", name, f"shared_list_absent session_id={session.id} file={name}")
+        pool.note(f"kept:{session.id}", name, f"shared_list_absent session_id={session.id} file={_entry_text(name)}")
         return KEEP
     # the hub's list still names the further subscription for the session, and this device could not open its record
     # now (`operator.refresh_shared` opens the record a live session is bound to or holds, with or without an order).
     # Nothing is known against it: the session keeps what it holds (ADR-818 section 7)
-    pool.note(f"kept:{session.id}", name, f"operator_entry_kept session_id={session.id} file={name}")
+    pool.note(f"kept:{session.id}", name, f"operator_entry_kept session_id={session.id} file={_entry_text(name)}")
     return KEEP
 
 

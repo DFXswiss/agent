@@ -14,7 +14,7 @@ No field, value or item kind is removed: older web clients, agent tools, runners
 
 ## The hub reads less
 
-- The query `names` of `GET /v1/me/subscriptions/summary` is checked and ignored: it matched token files to records by their name.
+- The query `names` of `GET /v1/me/subscriptions/summary` is accepted and ignored, whatever it holds: it matched token files to records by their name.
 - The outbox item `operator_quota` of an older runner is accepted and nothing of it is stored, so the outbox of that runner goes on.
 - An org device that sends it still gets `403 forbidden`.
 

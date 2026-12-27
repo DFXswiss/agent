@@ -432,7 +432,7 @@ def test_a_bound_session_whose_organization_no_entry_serves_any_more(monkeypatch
     assert "sub-a" in pool.shared  # nothing was taken away, and nothing else was taken
     # a session still bound to a token file: its token is taken away, also with a list that is not complete
     assert target("f") == gateways.ENDED
-    assert "shared_release_ended session_id=s1 file=f" in context.log.getvalue()
+    assert "shared_release_ended session_id=s1 file=token_file" in context.log.getvalue()
 
 
 def test_a_session_bound_to_a_further_subscription_keeps_what_it_holds_without_an_order(

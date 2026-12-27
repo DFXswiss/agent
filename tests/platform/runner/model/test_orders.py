@@ -1067,7 +1067,7 @@ def test_a_session_still_on_a_token_file_loses_its_access_and_moves_with_the_hub
         found.set_desired(obeying(listed(1, None), subscriptions=shared))
         await renew(found, sid)
         assert secret(found.credentials()[-1][1]) == "withdrawn"
-        assert f"shared_release_ended session_id={sid} file=max-01" in found.log()
+        assert f"shared_release_ended session_id={sid} file=token_file" in found.log()
         assert sid in access.provisions(found.context).withdrawn
         assert await held_holder(found, sid) == access.HELD_NONE
 

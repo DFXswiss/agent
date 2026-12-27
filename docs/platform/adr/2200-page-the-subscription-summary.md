@@ -160,7 +160,7 @@ Every statement of the job reads and writes in batches that stay within 100 ms, 
   Until then the request folded a record named like a token file with that file, by the keys the client sent in `names`.
 - So the client stores no keys of its records' names, and the route `PUT /v1/me/subscriptions/name-keys` proposed for them is not needed.
   The question whether the hub may keep such a key (PR 898) ends with it.
-- `names` of the request is checked and ignored; clients from before 2026-12-27 still send it.
+- `names` of the request is accepted and ignored; clients from before 2026-12-27 still send it.
 - The verdict comes from the database (`agent_hub.subscriptions.verdict`), so the job reads it as the request does today; a change of it triggers a pass (section 2.3).
 
 #### 2.7 The web and the agent tool

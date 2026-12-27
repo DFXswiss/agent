@@ -502,7 +502,7 @@ The further subscriptions of the operator with `use: pool`, records measured by 
      The hub decides itself from the stored record and keys which
      records verify (`agent_hub.subscriptions.verdict`); what a client could open or load changes no figure, and the
      hub ignores both parameters of older clients.
-      `names` is checked and ignored since 2026-12-27: it served only to match a token file to a record, and older clients still send it.
+      `names` is accepted and ignored since 2026-12-27: it served only to match a token file to a record, and older clients still send it.
    - **Sorted by** (2026-12-04: "Wir brauchen einen Filter, also sortiert nach und dann kann man auswählen zwischen am
      wenigsten frei, wieder nutzbar … und natürlich noch eine Version alphabetisch"): the switch "least free first"
      becomes one control "Sorted by" – "alphabetical" (the default, the page's former order: the own subscription
