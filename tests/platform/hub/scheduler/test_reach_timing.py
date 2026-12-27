@@ -18,8 +18,8 @@ and each kind of refusal is there as often as for the first program; every figur
 Measured (the slowest of `TRIES` calls each): the start failures of every candidate (`health.failures` with the
 devices), of every device (the textfile, `health.failures` without), the owners each candidate opens
 (`eligibility.owners_by_device`), the subscriptions a session may run on (`reach.subscriptions`), whether it needs one
-(`reach.preference`), the devices that open none (`reach.lacking`), the whole check (`load.with_reach`), and the two HTTP
-calls `GET /v1/orgs/{org}/devices` and `GET /v1/platform/fleet` at the hub (`HubTime`).
+(`reach.preference`), the devices that open none (`reach.lacking`), the whole check (`load.with_reach`), and the two
+HTTP calls `GET /v1/orgs/{org}/devices` and `GET /v1/platform/fleet` at the hub (`HubTime`).
 
 #2397 adds a session of the writer's private organization over the same candidates (`_admin_private`): the writer an
 active admin of `ADMIN_ORGS` organizations that release `ADMIN_RELEASED` subscriptions each - the volume bound
@@ -166,7 +166,8 @@ SELECT {V7}, %(owner)s, k, 1, 1, '{{}}', '\\x00', decode(repeat('00', 64), 'hex'
   %(now)s - interval '1 day', true, %(owner_kind)s
 FROM unnest(%(kinds)s::text[]) k
 """
-"""The primary records of an owner: the writer's own subscription and API key (Review 1 of #1992 at a5bd2696: `reach._OWN_REFUSED` reads them)."""
+"""The primary records of an owner: the writer's own subscription and API key (Review 1 of #1992 at
+a5bd2696: `reach._OWN_REFUSED` reads them), and those of the second program."""
 OWN_LIMITS = 5_000
 """Refused orders of the writer's own subscription and API key over a week, spread over the devices."""
 _OWN_LIMITS = f"""

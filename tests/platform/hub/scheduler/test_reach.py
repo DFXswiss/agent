@@ -242,9 +242,7 @@ def test_a_device_without_the_key_of_the_records_owner_lacks_one(two: Desk, walk
 
 
 @WALKS
-def test_a_refused_order_of_a_record_holds_until_a_new_version_or_a_new_connection(
-    two: Desk, walk: reach.Walk
-) -> None:
+def test_a_refused_order_of_a_record_holds_until_a_new_version_or_a_new_connection(two: Desk, walk: reach.Walk) -> None:
     """Review 1 of #1992: a device taken out gets no order, so the refusal of an order of a released record must not
     end by its time - else the next session goes back to the device and fails. It holds while the record's current
     version is the refused one and the device has not connected anew; a refusal of an older version counts no more."""
@@ -758,9 +756,7 @@ def test_the_reach_is_judged_alike_for_both_programs_in_every_organization(
 
     def judged() -> tuple[list[bool], str]:
         with bound.hub.pool.connection() as connection:
-            found = load.with_reach(
-                connection, both_devices(bound), bound.wg, writer, task=task, now=bound.hub.clock()
-            )
+            found = load.with_reach(connection, both_devices(bound), bound.wg, writer, task=task, now=bound.hub.clock())
             decision = load.choose_reaching(connection, both_devices(bound), bound.wg, writer, task=task, now=NOW)
         assert isinstance(decision, Placement)
         return [item.reaches for item in found], decision.device_id

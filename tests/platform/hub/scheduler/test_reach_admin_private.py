@@ -186,9 +186,7 @@ def test_without_a_usable_device_that_serves_it_the_candidates_stay(scene: Desk,
 
 
 @JUDGED
-def test_with_the_switch_off_nothing_changes(
-    scene: Desk, walk: reach.Walk, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_with_the_switch_off_nothing_changes(scene: Desk, walk: reach.Walk, monkeypatch: pytest.MonkeyPatch) -> None:
     """The switch off: the rule is not read (no statement of it), and the private organization is judged by itself as
     before - it releases nothing and the owner holds nothing, so no device is ruled out. The workgroup's organization
     is read with the statement before (`load.ORG_OF`), not with `load.PRIVATE_ORG_OF`: each in turn replaced by one that

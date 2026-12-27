@@ -704,6 +704,7 @@ def _reached(
     wg_id: UUID | str,
     owner: UUID | str | None,
     task: UUID | str | None,
+    *,
     session: UUID | str | None = None,
 ) -> reach.Subscriptions | None:
     """What a new session of `owner` may run on (`reach.subscriptions`), None when the reach is not judged: without an
@@ -772,7 +773,7 @@ def choose_reaching(
     decision = choose(found, now=now, preferred=preferred, avoid=avoid)
     if not isinstance(decision, Placement):
         return decision
-    subscriptions = _reached(connection, found, wg_id, owner, task, session)
+    subscriptions = _reached(connection, found, wg_id, owner, task, session=session)
     if subscriptions is None or not reach.lacking(connection, [decision.device_id], subscriptions, now):
         return decision
     return choose(_marked(connection, found, subscriptions, now), now=now, preferred=preferred, avoid=avoid)

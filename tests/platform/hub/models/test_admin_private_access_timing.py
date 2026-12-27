@@ -759,10 +759,10 @@ def test_a_second_program_follow_up_beside_a_private_only_device_is_measured(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """#2397 (V6): the follow-up of the test before for a task pinned to the second program's subscription
-    (`PROGRAM_ORGS`): its placement judges both candidates by the
-    one rule and reads the records of the private organization and of the organizations served (`reach._records`,
-    `shared.admin_records` bound and fail closed) once per request. Every new main session lands on the scene's device and orders the record of the first free organization
-    (`_each_ordered`). Every one of `TRIES` requests by the hub's own measure, held to `BOUND` each."""
+    (`PROGRAM_ORGS`): its placement judges both candidates by the one rule and reads the records of the private
+    organization and of the organizations served (`reach._records`, `shared.admin_records` bound and fail closed) once
+    per request. Every new main session lands on the scene's device and orders the record of the first free
+    organization (`_each_ordered`). Every one of `TRIES` requests by the hub's own measure, held to `BOUND` each."""
     scene, record, tasks = program_ended_tasks
     judged = _judged(monkeypatch)
     further: list[int] = []
