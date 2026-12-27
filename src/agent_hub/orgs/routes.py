@@ -34,6 +34,7 @@ from agent_hub.agents.scope import session_paired, steps_confirmable
 from agent_hub.auth.keys import Principal
 from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
+from agent_hub.events import chosen
 from agent_hub.events.notify import announce
 from agent_hub.features import STEP_CONFIRMATION
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
@@ -288,7 +289,16 @@ async def get_log(
     return await asyncio.to_thread(log_page, context, org_id, user_id(principal), after_seq, size)
 
 
-def access_page(context: HubContext, org_id: UUID, user: UUID, after: UUID | None, limit: int) -> dict[str, Any]:
+def access_page(
+    context: HubContext,
+    org_id: UUID,
+    user: UUID,
+    after: UUID | None,
+    limit: int,
+    *,
+    members: Sequence[UUID] | None = None,
+    detail: bool = True,
+) -> dict[str, Any]:
     """The body of `GET /v1/orgs/{org}/access` (`agent_hub.orgs.access`): the right and every read from one snapshot,
     so a member removed or demoted meanwhile is either read with the right or refused, never half. The first page first
     asks the hub's job for the organization's totals (`access_totals.request`), in a transaction of its own, so the
@@ -302,7 +312,9 @@ def access_page(context: HubContext, org_id: UUID, user: UUID, after: UUID | Non
         with connection.transaction():
             connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
             rights.require(connection, user, rights.ORG_ADMIN, org_id=org_id)
-            return access.overview(connection, org_id, user, now, after=after, limit=limit)
+            return access.overview(
+                connection, org_id, user, now, after=after, limit=limit, chosen=members, detail=detail
+            )
 
 
 def _after(text: str | None) -> UUID | None:
@@ -316,12 +328,31 @@ def _after(text: str | None) -> UUID | None:
 
 @router.get("/v1/orgs/{org}/access", auth="browser", right="org:admin", read_resource="org.access")
 async def get_access(
-    context: Context, principal: CurrentPrincipal, org: str, after: str | None = None, limit: str | None = None
+    context: Context,
+    principal: CurrentPrincipal,
+    org: str,
+    *,
+    after: str | None = None,
+    limit: str | None = None,
+    members: str | None = None,
+    detail: str | None = None,
 ) -> dict[str, Any]:
+    """`members`: only these members, without `after` and `limit`; `detail=false`: their figures without the items,
+    a page of at most `access.FIGURES_MAX` (`agent_hub.orgs.access`)."""
     org_id = _org_id(org)
     start = _after(after)
-    size = _page(limit, access.PAGE_DEFAULT, 1, access.PAGE_MAX)
-    return await asyncio.to_thread(access_page, context, org_id, user_id(principal), start, size)
+    if detail is None:
+        size = _page(limit, access.PAGE_DEFAULT, 1, access.PAGE_MAX)
+    else:
+        size = _page(limit, access.FIGURES_MAX, 1, access.FIGURES_MAX)
+    shown = chosen.ids(members, "/members")
+    if shown is not None and (after is not None or limit is not None):
+        raise HubError("request_invalid", detail={"pointers": ["/members"]})
+    if detail not in (None, "false"):
+        raise HubError("request_invalid", detail={"pointers": ["/detail"]})
+    return await asyncio.to_thread(
+        access_page, context, org_id, user_id(principal), start, size, members=shown, detail=detail is None
+    )
 
 
 def _put_unique_name(

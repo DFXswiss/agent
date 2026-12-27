@@ -306,6 +306,7 @@ BOUNDS: dict[str, str] = {
     "/v1/operations/{id}": "capped:100",
     "/v1/orgs/{org}": "structural: the membership and the workgroups, complete by design (ADR-086 section 2)",
     "/v1/orgs/{org}/attention": "paged",
+    # at most 50 named members (`agent_hub.events.chosen`), or
     # ADR-1811: a page of members after `after` (`limit` at most agent_hub.orgs.access.PAGE_MAX, 200), the stored totals
     "/v1/orgs/{org}/access": "paged",
     "/v1/orgs/{org}/attention/summary": "structural: five counters of the org's attention categories",

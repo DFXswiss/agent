@@ -785,6 +785,9 @@
    "CURSOR_MAX": "size",
    "LIST_MAX": "page"
   },
+  "src/agent_hub/events/chosen.py": {
+   "CHOSEN_MAX": "page"
+  },
   "src/agent_hub/events/paging.py": {
    "LIST_MAX": "page",
    "limit": "page"
@@ -909,6 +912,7 @@
    "LIST_MAX": "answer"
   },
   "src/agent_hub/orgs/access.py": {
+   "FIGURES_MAX": "page",
    "PAGE_MAX": "page"
   },
   "src/agent_hub/orgs/admit.py": {

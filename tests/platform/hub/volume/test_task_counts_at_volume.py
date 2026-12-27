@@ -24,7 +24,8 @@ the job runner's, not the counters', and not part of this test.
 **The cells**, each `FIRST` requests on the fresh hub and then `WARM` warm ones, asserted: the counters without a
 filter, with `work_state=done`, with `state=closed&urgency=high`, with `tz=Europe/Zurich`, `GET /v1/me/tasks/counts`,
 the status route, and (part 2, inventory V67) with `assignee=<person>`, `assignee=none`, `topic=<topic>`,
-`mine=1`, `people=1`, `people=1&status=todo`, and `GET /v1/me/tasks/counts` with `mine=1` and with `people=1`. Then
+`mine=1`, `people=1`, `people=1&status=todo`, `people=1` with the `members` of a page of a table, and
+`GET /v1/me/tasks/counts` with `mine=1` and with `people=1`. Then
 the known limit of a long transaction (`_pinned`): the status route and the drift check while `PINNED` tasks stay
 marked, asserted the same way. No cell reads every task: the present read (a query, a group, two of `assignee`,
 `topic`, `mine` and `people`) is the violation V67 (a counter request past `READ_PENDING_MAX` marked tasks answers
@@ -59,6 +60,7 @@ import pytest
 
 from agent_hub.attention.read import READABLE
 from agent_hub.db.pool import transaction
+from agent_hub.events.chosen import CHOSEN_MAX
 from agent_hub.http import limits, timing
 from agent_hub.tasks import kept
 from tests.platform.hub.agents.support import stored_agent
@@ -142,6 +144,8 @@ PEOPLE = int(os.environ.get("AGENT_HUB_COUNTS_PEOPLE", "1000"))
 """The persons the seeded tasks are spread over (`_people`)."""
 PERSON = large.person_id(7)
 TOPIC = large.topic_id(5)
+MEMBERS = ",".join(large.person_id(index) for index in range(CHOSEN_MAX))
+"""The people a page of the members table shows."""
 
 
 def _people(database: HubDatabase, desk: Desk) -> None:
@@ -439,6 +443,7 @@ def test_the_kept_counters_answer_within_100_ms(
         ("counts mine=1", f"{org}?mine=1", COUNTS),
         ("counts people=1", f"{org}?people=1", COUNTS),
         ("counts people=1&status=todo", f"{org}?people=1&status=todo", COUNTS),
+        ("counts people=1&members", f"{org}?people=1&members={MEMBERS}", COUNTS),
         ("me counts mine=1", f"{ME}?mine=1", ME),
         ("me counts people=1", f"{ME}?people=1", ME),
     )
@@ -462,6 +467,7 @@ COUNTING_CELLS = (
     ("counts assignee=person", f"?assignee={PERSON}", COUNTS),
     ("counts mine=1", "?mine=1", COUNTS),
     ("counts people=1", "?people=1", COUNTS),
+    ("counts people=1&members", f"?people=1&members={MEMBERS}", COUNTS),
     ("me counts", "", ME),
     ("me counts people=1", "?people=1", ME),
 )
