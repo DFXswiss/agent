@@ -37,8 +37,8 @@ the one merge executor carries it out.
    with `conditions()` - the hub's merge of every finished pull request (`Conditions.self_merge`, switch
    `hub_self_merge`) - and with the merge blockers of the head's records; `engine.passes` and `engine.failing` read the
    verdict as for a core pull request. A head without any check run or status fails the rule `checks` and is named
-   `no_checks` (`NO_CHECKS`): nothing is green without a check, so the hub never asks for such a merge, and a person
-   merges it.
+   `no_checks` (`NO_CHECKS`): nothing is green without a check, so the hub asks for its merge only once checks of
+   it passed, and until then only a person merges it.
 3. **The request** (`run_pass`, the job `records.outside_merge` every `INTERVAL_SECONDS`): a row with a build of its
    current head that was not asked yet (`CANDIDATES`, one range of `pull_record_pull_merge_ready`) is held by its
    primary key without waiting (`HELD`); when the installation still reaches its repository, the organization does not
