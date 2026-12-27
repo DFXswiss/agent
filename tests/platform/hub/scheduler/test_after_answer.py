@@ -18,13 +18,10 @@ and the scheduler's worker places them right after the answer, by the rule of `s
   that reached the session before the worker decided, each author once - while a new task notifies nobody, and the
   job `scheduler.reschedule` places a session whose worker never ran (the hub process ended between the answer and
   it).
-- `POST /v1/device/outbox` and `PUT /v1/tasks/{task}/model` (decision 10): the next session after a refused start, after
-  a restart that ended an interrupted session and after a model its queued start cannot run is created waiting and
-  placed by the worker. The next session of a moved task is tested in `tests/platform/hub/capacity/test_moves.py`.
 
 While the worker is held (`held`) the answer and the database show the state before the placement; once it ran, the
 sessions are where the in-request path put them, with the same `session.start` hints, and a placement that fails
-shows its reason as before. Outside `held` the test client waits for the worker after the routes of decisions 9 and 10
+shows its reason as before. Outside `held` the test client waits for the worker after the two routes above
 (`tests/platform/hub/conftest.placed_after_the_answer`, `tests/platform/hub/scheduler_hold.py`). The starts of
 `POST /v1/device/pr-watch` are tested in `tests/platform/hub/contexts/test_pr_watch.py`."""
 
@@ -47,7 +44,6 @@ from agent_hub.scheduler.core import CATEGORIES, WAITING_FOR_DEVICE
 from agent_hub.sessions import model_retry, taskstate
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.device.support import Fleet
-from tests.platform.hub.outbox.support import Outbox
 from tests.platform.hub.placement.test_placement import grant_operator
 from tests.platform.hub.scheduler.test_capacity_refusal import mains
 from tests.platform.hub.scheduler_hold import held
@@ -1039,64 +1035,6 @@ def test_a_main_session_whose_worker_never_ran_is_placed_by_the_job(desk: Desk, 
     assert device_of(desk, follow_up) is not None
     assert {hint["session_id"] for hint in hints(published, kind="session.start")} == {session, follow_up}
     assert desk.task(created)["state"] == "starting"
-    assert desk.task(task)["state"] == "starting"
-
-
-def report(desk: Desk, fleet: Fleet, session: str, state: str, reason: str) -> None:
-    """The session's device reports the transition with `POST /v1/device/outbox`."""
-    on = desk.scene.device if device_of(desk, session) == desk.scene.device.id else desk.scene.other_device
-    outbox = Outbox(desk, fleet)
-    seq = outbox.position(on) + 1
-    found = outbox.statuses(outbox.transition(seq, session, state, reason), device=on)
-    assert [status for _seq, status, _error in found] == ["ok"], found
-
-
-@pytest.mark.parametrize("reason", ["capacity_exhausted", "device_shutdown"])
-def test_a_devices_report_leaves_the_next_session_for_the_worker(
-    desk: Desk, fleet: Fleet, published: MemoryPublisher, reason: str
-) -> None:
-    """ADR-2431 decision 10: a start refused for capacity (`retry.start`) and an interrupted session that failed after
-    a restart (`transitions._continue`) create the next main session waiting in the request; the worker places it."""
-    task, first = desk.started()
-    if reason == "device_shutdown":
-        on = desk.scene.device if device_of(desk, first) == desk.scene.device.id else desk.scene.other_device
-        desk.walk(first, "vm_assigning", "prompt_delivering", "working", device=on)
-        # what the device-failure sweep stores on a session it finds no other device for (`failover.sweep`)
-        desk.execute("UPDATE hub.session SET interrupted_at = %s WHERE id = %s", desk.hub.clock(), first)
-    published.clear()
-    with held():
-        report(desk, fleet, first, "failed", reason)
-        found = mains(desk, task)
-        assert len(found) == 2
-        assert (found[1][1], found[1][2]) == ("requested", None)
-        assert (desk.task(task)["state"], desk.task(task)["state_reason"]) == ("scheduling", None)
-        assert hints(published, kind="session.start") == []
-    session = mains(desk, task)[1][0]
-    assert device_of(desk, session) in {desk.scene.device.id, desk.scene.other_device.id}
-    assert [hint["session_id"] for hint in hints(published, kind="session.start")] == [session]
-    assert desk.task(task)["state"] == "starting"
-
-
-def test_a_model_choice_leaves_the_replaced_start_for_the_worker(desk: Desk, published: MemoryPublisher) -> None:
-    """ADR-2431 decision 10: a model chosen for a start that waits on a device which cannot run it ends that start and
-    creates its successor waiting (`models.choice.replace_outdated`); the worker places it where the model runs."""
-    old, current = desk.scene.device, desk.scene.other_device
-    desk.offline(current)
-    task, first = desk.started()
-    assert device_of(desk, first) == old.id
-    desk.online(current)
-    desk.execute("UPDATE hub.device SET features = '{}' WHERE id = %s", old.id)
-    desk.execute("UPDATE hub.device SET features = '{task.model}' WHERE id = %s", current.id)
-    published.clear()
-    with held():
-        response = desk.scene.writer.browser.put(f"/v1/tasks/{task}/model", json={"model_id": "claude-opus-4-8"})
-        assert response.status_code == 200, response.text
-        found = mains(desk, task)
-        assert [(state, device) for _, state, device, _reason in found] == [("failed", old.id), ("requested", None)]
-        assert hints(published, kind="session.start") == []
-    session = mains(desk, task)[1][0]
-    assert device_of(desk, session) == current.id
-    assert [hint["session_id"] for hint in hints(published, kind="session.start")] == [session]
     assert desk.task(task)["state"] == "starting"
 
 

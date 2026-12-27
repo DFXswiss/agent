@@ -591,39 +591,6 @@ def test_the_placement_asks_only_the_chosen_device_while_it_opens_one(
         assert asked == []
 
 
-def test_a_reach_judged_before_the_lock_is_not_judged_again_under_it(
-    two: Desk, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """ADR-3361: with what `load.reached_ahead` found, `load.choose_reaching` makes the same choice and asks no device;
-    a candidate that was not asked then has all of them asked now."""
-    writer = two.scene.writer.id
-    device, other_device = two.scene.device.id, two.scene.other_device.id
-    monkeypatch.setattr(reach, "subscriptions", lambda *_args, **_options: reach.Subscriptions((), writer))
-    own_record(two, writer, reach.OWN_SUBSCRIPTION)
-    found = [replace(dev(A, load=10), device_id=device), replace(dev(B, load=60), device_id=other_device)]
-    both = frozenset({device, other_device})
-    task, _session = two.started()
-
-    def chosen(connection: Any, ahead: load.Reached | None) -> str:
-        decision = load.choose_reaching(connection, found, two.wg, writer, task=task, now=NOW, ahead=ahead)
-        assert isinstance(decision, Placement)
-        return decision.device_id
-
-    with two.hub.pool.connection() as connection:
-        fine = load.reached_ahead(connection, found, two.wg, writer, task=task, now=NOW)
-        unjudged = load.reached_ahead(connection, found, two.wg, None, task=None, now=NOW)
-        assert fine == unjudged == load.Reached(both, frozenset())
-        refuse(two, limits.own_key(writer), device)
-        refused = load.reached_ahead(connection, found, two.wg, writer, task=task, now=NOW)
-        assert refused == load.Reached(both, frozenset({device}))
-        with monkeypatch.context() as patched:
-            patched.setattr(reach, "lacking", lambda *_args: pytest.fail("asked under the lock"))
-            assert chosen(connection, fine) == device
-            assert chosen(connection, refused) == other_device
-        assert chosen(connection, load.Reached(frozenset({device}), frozenset())) == other_device
-        assert chosen(connection, None) == other_device
-
-
 def test_the_reach_is_not_judged_for_a_single_candidate_or_without_an_owner(two: Desk) -> None:
     found = [dev(A), dev(B)]
     with two.hub.pool.connection() as connection:

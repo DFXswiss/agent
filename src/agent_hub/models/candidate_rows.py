@@ -46,9 +46,9 @@ from __future__ import annotations
 
 import hmac
 import logging
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import AbstractContextManager
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime
 from functools import lru_cache
 from typing import Any
@@ -273,10 +273,6 @@ def known(connection: Connection) -> list[tuple[UUID, bool]]:
     return sorted(found)
 
 
-Versions = dict[UUID, tuple[Any, ...]]
-"""The versions of some lists (`VERSIONS`, in that order) by their organization."""
-
-
 @dataclass(frozen=True)
 class Prepared:
     """What `read` gives the decision of an organization: the releases, newest change first, each with its record's
@@ -287,26 +283,6 @@ class Prepared:
     verdicts: list[str]
     readings: dict[UUID, dict[str, Any]]
     stale: set[str]
-    versions: Versions = field(default_factory=dict, compare=False)
-    """The versions (`VERSIONS`) each list read here had, by its organization: while they stand (`versions_now`), no
-    release was added to a list or taken from it. Empty when nothing was read from a list (`current`)."""
-
-
-VERSIONS_NOW = (
-    "SELECT o.id, o.log_head_seq,"
-    " CASE WHEN %(platform)s THEN (SELECT p.seq FROM hub.platform_entry p ORDER BY p.seq DESC LIMIT 1) END,"
-    " n.uses, n.uses_set_at FROM hub.org o CROSS JOIN LATERAL (SELECT count(*) AS uses, max(u.set_at) AS uses_set_at"
-    " FROM hub.subscription_use u WHERE u.orgs ? o.id::text OR u.pool) n WHERE o.id = ANY(%(orgs)s::uuid[])"
-)
-"""The current versions (`VERSIONS`) of the lists of some organizations, as `HEAD` reads those of one."""
-
-
-def versions_now(connection: Connection, orgs: Iterable[UUID], *, platform: bool) -> Versions:
-    """The versions the lists of `orgs` have now in the mode `platform`, by organization, in one statement that reads no
-    row of a list: a caller that read the lists before it took its locks compares them with `Prepared.versions`
-    (`agent_hub.models.access.look_ahead`)."""
-    rows = connection.execute(VERSIONS_NOW, {"orgs": list(orgs), "platform": platform}).fetchall()
-    return {row[0]: tuple(row[1:]) for row in rows}
 
 
 def _part(value: bytes) -> bytes:
@@ -475,7 +451,7 @@ def read(
         else:
             connection.execute(INCOMPLETE, (org, mode))
     stale = _needs(connection, [release.id for release in releases]) if needs else set()
-    return Prepared(releases, verdicts, readings, stale, {org: versions})
+    return Prepared(releases, verdicts, readings, stale)
 
 
 def admin_read(
@@ -520,11 +496,9 @@ def admin_read(
         readings.update(prepared.readings)
     ids = sorted(owners, key=lambda record: record.bytes, reverse=True)
     orgs = [str(org), *(str(other) for other in others)]
-    # of every list, also of those the bound leaves out: whether they are served hangs on what all of them hold
-    versions = {listed: found for prepared in lists for listed, found in prepared.versions.items()}
     if not admin_within_bound(connection, str(org), orgs, served=len(ids)):
         mine = [release.id for release in own.releases]
-        return Prepared(own.releases, own.verdicts, own.readings, _needs(connection, mine), versions)
+        return Prepared(own.releases, own.verdicts, own.readings, _needs(connection, mine))
     releases = [
         Release(record, owners[record], tuple(sorted(named[record])), tuple(sorted(pooled[record]))) for record in ids
     ]
@@ -533,7 +507,6 @@ def admin_read(
         [verdicts[record] for record in ids],
         {record: readings[record] for record in ids if record in readings},
         _needs(connection, ids),
-        versions,
     )
 
 

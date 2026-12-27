@@ -12,19 +12,18 @@ the billing area (credit used up or added, KOR-31, ADR-062). `sessions.waiting` 
 that left the placement of waiting sessions of that workgroup for right after its answer (`core.after_answer`,
 ADR-2431): `PUT /v1/tasks/{task}/placement` (whether the hub switch `child_anywhere` is on or off, so that request
 never runs the pass itself; with the switch on rule E-92 asks the same, Review 2 of #2046 at 0420519e, finding 4), the
-attempts after a stored model credential, the starts of `POST /v1/device/pr-watch`, and the next main session that a
-device's report (`POST /v1/device/outbox`) or a chosen model (`PUT /v1/tasks/{task}/model`) creates (decision 10);
-those routes bind the context themselves, as the tasks routes do. Its subscriber `on_waiting` queues the workgroup with
-`on_workgroup`, the one entry per workgroup below, so a request and the signals of the same workgroup share one pending
-pass. `sessions.model_retry` (`owner_id`) is the signal of a credential write that left attempts of the owner's tasks
-beyond the ones it created itself (`sessions.model_retry.IN_REQUEST`) and marked (`hub.model_retry_due`): the worker
-creates them (`continue_later`, one pending entry per owner, at most `RETRY_BATCH` tasks per entry; the owner is
-signalled again while more remain), then places them. Signals carry identifiers only and no app context: like the
-reconcile hints of the device area, the subscribers read with the pool of a bound hub context (bound by the tasks
-routes and by the job `scheduler.reschedule`, `agent_hub.scheduler.jobs`) and send nothing before one is bound - the
-job's sweep places those sessions at its next run. A subscriber only queues the work on a background thread (the
-emitter may run on the event loop or in a request); failures there are logged. `wait` drains the queues (tests,
-shutdown).
+attempts after a stored model credential and the starts of `POST /v1/device/pr-watch`; those routes bind the context
+themselves, as the tasks routes do. Its subscriber `on_waiting` queues the workgroup with `on_workgroup`, the one entry
+per workgroup below, so a request and the signals of the same workgroup share one pending pass. `sessions.model_retry`
+(`owner_id`) is the signal of a credential write that left attempts of the owner's tasks beyond the ones it created
+itself (`sessions.model_retry.IN_REQUEST`) and marked (`hub.model_retry_due`): the worker creates them
+(`continue_later`, one pending entry per owner, at most `RETRY_BATCH` tasks per entry; the owner is signalled again
+while more remain), then places them. Signals carry
+identifiers only and no app context: like the reconcile hints of the device area, the subscribers read with the pool
+of a bound hub context (bound by the tasks routes and by the job `scheduler.reschedule`, `agent_hub.scheduler.jobs`)
+and send nothing before one is bound - the job's sweep places those sessions at its next run. A subscriber only queues
+the work on a background thread (the emitter may run on the event loop or in a request); failures there are logged.
+`wait` drains the queues (tests, shutdown).
 
 There are two such threads, each with its own queue (`_Lane`, ADR-2964). `_PLACING` runs only `run`, the placement of
 waiting sessions, which waits for no audit lock (`agent_hub.scheduler.reschedule`, "Locks"). `_WRITING` runs the work

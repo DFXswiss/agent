@@ -88,7 +88,7 @@ from agent_hub.errors import HubError
 from agent_hub.log.platform import PlatformState
 from agent_hub.models import access, limits, quotas
 from agent_hub.models.allowed import check_task as check
-from agent_hub.scheduler.core import AFTER_ANSWER, after_answer
+from agent_hub.scheduler import load
 from agent_hub.sessions import failover, rows, transitions
 from agent_hub.sessions.derive import FAILED, MODEL_OUTDATED
 from agent_hub.sessions.effects import Effects
@@ -98,6 +98,7 @@ from agent_hub.subscriptions.accounts import duplicate_owners
 from agent_hub.subscriptions.shared import released_in
 from agent_hub.subscriptions.store import reading_of
 from agent_hub.tasks.service import task_for_write
+from agent_hub.usage import binding
 
 Connection = psycopg.Connection[Any]
 LOG = logging.getLogger("agent_hub.models.choice")
@@ -190,9 +191,8 @@ def replace_outdated(connection: Connection, task: TaskRow, now: datetime, *, ef
     the first prompt it takes, else for the person the ended start was for; when the ended start itself continued an
     earlier session - the successor of a session lost with its device, or an attempt of such a chain, `failover_of`
     set - it takes over that start's marks and continues the earlier session, so its device hands the interrupted
-    instruction over and restores from the checkpoint pinned for it) is placed by the scheduler's worker right after the
-    answer for the task's model (`scheduler.core.AFTER_ANSWER`, ADR-2431 decision 10; `load.task_model`): on a
-    device that runs it, else it waits `device_outdated`. The session ID
+    instruction over and restores from the checkpoint pinned for it) is placed by the scheduler for the task's
+    model (`load.decide` with `model`): on a device that runs it, else it waits `device_outdated`. The session ID
     never goes to a second device. The device may already have begun the start it was sent (`session.start`) before
     the hub sees it leave `requested`: that start may still run there briefly on the access default until the device
     reconciles; its later reports are refused (the session ended). A session that started keeps running on the model
@@ -229,13 +229,23 @@ def replace_outdated(connection: Connection, task: TaskRow, now: datetime, *, ef
         )
         effects.hint(device, "reconcile", {})
         LOG.warning("session_taken_back session_id=%s device_id=%s reason=task_model", session_id, device)
+        decision = load.decide(
+            connection,
+            task.wg_id,
+            now,
+            binding.online_window(),
+            pin=load.task_pin(connection, task.id),
+            owner=task.owner_id,
+            task=task.id,
+            model=True,
+        )
         found = failover.successor(
             connection,
             task,
             session_id,
             was=WAS,
             triggered_by=triggered_by,
-            decision=AFTER_ANSWER,
+            decision=decision,
             now=now,
             effects=effects,
             reason=TAKEN_BACK,
@@ -245,8 +255,6 @@ def replace_outdated(connection: Connection, task: TaskRow, now: datetime, *, ef
         )
         if found is None:  # an interrupted start that takes no prompt: nothing follows until the next prompt
             refresh_task(connection, task, now, HUB, effects)
-        else:
-            after_answer(effects, task.wg_id)
 
 
 def _entry(kind: str, *, available: bool, reason: str | None = None, until: datetime | None = None) -> dict[str, Any]:

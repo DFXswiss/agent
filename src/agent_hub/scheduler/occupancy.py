@@ -323,13 +323,6 @@ def next_turn(connection: Connection) -> int:
     return int(row[0]) if row is not None else -1
 
 
-def coming_turn(connection: Connection) -> int:
-    """The value `next_turn` would give now, without taking it: for a plan before the placement lock that wants to know
-    which of several equal devices the decision will probably take (`agent_hub.scheduler.ahead`)."""
-    row = connection.execute(f"SELECT pg_catalog.pg_sequence_last_value('{TURN_SEQUENCE}'::regclass)").fetchone()
-    return 0 if row is None or row[0] is None else int(row[0]) + 1  # NULL before its first value, which is 0
-
-
 def round_of(units: Iterable[int], turns: Iterable[int]) -> int:
     """The round of one decision as `turn` takes it: the counter its candidates carry (`Candidate.turn`, the same for
     all of them, from 0), or - for candidates of no database decision, which carry -1 - the sum of their units moved

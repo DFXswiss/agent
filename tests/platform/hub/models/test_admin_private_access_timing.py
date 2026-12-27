@@ -1378,12 +1378,12 @@ def test_a_model_choice_of_the_private_organization_beside_a_private_only_device
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """#2397 (V25): `PUT /v1/tasks/{task}/model` of a task of the private organization whose main session waits to start
-    on a device without `task.model` (`agent_hub.models.choice.replace_outdated`): the hub ends that start and creates
-    its successor waiting; the scheduler's worker places it right after the answer for the task's model (ADR-2431
-    decision 10). With the switch on, the placement reads `PRIVATE_ORG_OF` and judges the serving and the private-only
-    device - both run the model, the source does not - by the one rule at the volume bound of 180 candidates
-    (`_judged`: once per request, exactly those two, an organization served); every successor lands on the serving
-    device. Every one of `TRIES` requests by the hub's own measure (`_hub_each`), held to `BOUND` each."""
+    on a device without `task.model` (`agent_hub.models.choice.replace_outdated`): the hub ends that start and places
+    its successor for the task's model (`load.decide` with `model`, `load.choose_reaching`, `load._reached`). With the
+    switch on, the placement reads `PRIVATE_ORG_OF` and judges the serving and the private-only device - both run the
+    model, the source does not - by the one rule at the volume bound of 180 candidates (`_judged`: once per request,
+    exactly those two, an organization served); every successor lands on the serving device. Every one of `TRIES`
+    requests by the hub's own measure (`_hub_each`), held to `BOUND` each."""
     trio, tasks = model_tasks
     judged = _judged(monkeypatch)
     writer = keys.bill.scene.writer
@@ -1473,13 +1473,12 @@ def test_the_outbox_transitions_of_the_private_organization_beside_a_private_onl
     caplog: pytest.LogCaptureFixture,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """#2397 (V2): the runner's session transitions through `POST /v1/device/outbox` that create a session of the
-    private organization (`OUTBOX_SERIES`): `failed` `capacity_exhausted` of a waiting start (`retry.start`) and
-    `failed` `device_shutdown` of an interrupted session (`transitions._continue`), whose next session the scheduler's
-    worker places right after the answer (ADR-2431 decision 10), and `stopped` `device_short` of a session a move
-    released (`handlers_session.prepare`: `prompts.move_plan`, `room.plan`, `load.elsewhere`, `load.with_reach`, which
-    judges every usable candidate; then `prompts.carry_over`, `moved_to`: on the device found there, else by the
-    worker). With the switch on every placement judges the serving and the private-only device
+    """#2397 (V2): the runner's session transitions through `POST /v1/device/outbox` that place a session of the
+    private organization inside the request (`OUTBOX_SERIES`): `failed` `capacity_exhausted` of a waiting start
+    (`retry.start`, `load.decide`), `failed` `device_shutdown` of an interrupted session (`transitions._continue`,
+    `load.decide`) and `stopped` `device_short` of a session a move released (`handlers_session.prepare`:
+    `prompts.move_plan`, `room.plan`, `load.elsewhere`, `load.with_reach`, which judges every usable candidate; then
+    `prompts.carry_over`, `moved_to`). With the switch on every placement judges the serving and the private-only device
     by the one rule at the volume bound of 180 candidates (`_judged`: at least once per request, an organization
     served; the source, which serves the admin organizations too, may be judged beside them where it is a candidate);
     no new main session lands on the private-only device. Every one of `TRIES` requests of each series by the hub's
@@ -1548,8 +1547,7 @@ def test_a_follow_up_after_a_move_of_the_private_organization_beside_a_private_o
     """#2397 (V6): `POST /v1/tasks/{task}/prompts` to a task whose main session a move released and ended without a next
     session: the request computes the room of the move before its locks (`prompts.task_move_plan`, `room.plan`,
     `load.elsewhere`, `load.with_reach`: every usable candidate but the source judged) and places the new main session
-    like that end would have (`prompts.moved_to`, `room.pick`; without a device with room the scheduler's worker places
-    it right after the answer, ADR-2431 decision 10). With the switch on the serving and the private-only
+    like that end would have (`prompts.moved_to`, `room.pick`). With the switch on the serving and the private-only
     device are judged by the one rule at the volume bound of 180 candidates (`_judged`: at least once per request,
     exactly those two, an organization served); no new main session lands on the private-only device. Every one of
     `TRIES` requests by the hub's own measure (`_hub_each`), held to `BOUND` each."""

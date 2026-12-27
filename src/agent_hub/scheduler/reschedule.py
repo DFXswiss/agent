@@ -30,10 +30,9 @@ first (`occupancy.lock_alone`), then the task row and the session row, each only
 first child it then holds the row of its `subagent.request` in share mode (`_request_held`), also only tried: every
 writer of an operation's state locks that row for its change (`agent_hub.outbox.handlers_operation`,
 `agent_hub.operations.jobs`, `agent_hub.failover.sweep`), so no expiry or transition falls between the read of the
-request and the placement it decides. An ending writes audit rows and belongs under the audit lock, and so does the
-placement of a moved task's next session with its row `task.moved` (`prompts.next_of_move`, ADR-2431 decision 10): the
-placement's transaction is rolled back before its first write (`AuditNeeded`) and the session gets a second transaction
-that takes the audit lock first and waits in its queue for at most `audit.chain.BRIEF_WAIT_MS` (`_turn` with `audited`).
+request and the placement it decides. An ending writes audit rows and belongs under the audit lock: the placement's
+transaction is rolled back before its first write (`AuditNeeded`) and the session gets a second transaction that takes
+the audit lock first and waits in its queue for at most `audit.chain.BRIEF_WAIT_MS` (`_turn` with `audited`).
 
 A session whose turn met a lock another transaction holds is not dropped: its transaction is rolled back and the pass
 comes back to it in the next of its `ROUNDS`, after the other sessions and a pause of `ROUND_PAUSE_SECONDS`. After the
@@ -63,11 +62,9 @@ No request runs it, whether the switch `child_anywhere` is on or off (ADR-2431; 
 same, Review 2 of #2046 at 0420519e, finding 4): a request that would place a number of sessions -
 `PUT /v1/tasks/{task}/placement`, the attempts after a stored model credential (`agent_hub.sessions.model_retry`), the
 starts of `POST /v1/device/pr-watch` (`agent_hub.contexts.watch`) - and, since ADR-2431 decision 9 was amended, a
-request that creates one main session - `POST /v1/tasks` and a follow-up prompt (`agent_hub.tasks.service`), and since
-its decision 10 a device's report and a chosen model (`agent_hub.sessions.transitions`, `agent_hub.models.choice`; for a
-moved task this worker then writes `task.moved`, `prompts.moved_by_worker`) - creates them waiting
-(`core.AFTER_ANSWER`) or leaves the waiting ones as they are and records the signal `core.WAITING_SIGNAL` of their
-workgroup (`core.after_answer`); after its commit the subscriber queues this function for that workgroup on the
+request that creates one main session - `POST /v1/tasks` and a follow-up prompt (`agent_hub.tasks.service`) - creates
+them waiting (`core.AFTER_ANSWER`) or leaves the waiting ones as they are and records the signal `core.WAITING_SIGNAL`
+of their workgroup (`core.after_answer`); after its commit the subscriber queues this function for that workgroup on the
 scheduler's worker (`agent_hub.scheduler.signals.on_waiting`, which hands it to `on_workgroup`), which places them right
 after the answer, and the job `scheduler.reschedule` places them within 15 s when no context was bound or the hub
 process ended before the worker ran (its queue lives in memory; the waiting session is the durable mark). The callers
@@ -76,10 +73,6 @@ without a chosen device, on the device of the workgroup's booked Mac, as `load.d
 (`load.mac_preference`, ADR-1106). A main session that this pass leaves waiting for a device tells the author of each
 follow-up prompt it received since its creation, once per prompt, as the requests of those prompts did before
 (`_told_waiting`).
-
-Right before a session's transaction the worker reads, without a lock, which devices open a subscription of the session
-and the access inputs for the device it will probably get (`agent_hub.scheduler.ahead`, ADR-3361), so the locks are held
-only for what another placement can change; the decision is made under them.
 """
 
 from __future__ import annotations
@@ -104,7 +97,7 @@ from agent_hub.audit.chain import (
     without_audit_lock,
 )
 from agent_hub.db.pool import transaction
-from agent_hub.scheduler import ahead, health, load, occupancy
+from agent_hub.scheduler import health, load, occupancy
 from agent_hub.scheduler.core import CATEGORIES, WAITING_FOR_DEVICE, Candidate, Decision, NoPlacement, Placement
 from agent_hub.sessions import child_retry
 from agent_hub.sessions import jobs as sessions_jobs
@@ -210,8 +203,7 @@ def reschedule(context: Any, wg_ids: Iterable[UUID]) -> int:
         if number:
             time.sleep(ROUND_PAUSE_SECONDS)
         held = {}
-        # ADR-3361: each session's plan is read right before its turn takes a lock, in each round anew
-        for session_id, task_id, wg, of_parent in ahead.Planned(context, waiting, online_seconds):
+        for session_id, task_id, wg, of_parent in waiting:
             act = partial(_waiting, wg=wg, read=anywhere and bool(of_parent), online_seconds=online_seconds)
             try:
                 placed += _placed(context, task_id, session_id, act, ending="audit" not in held.values())
@@ -463,51 +455,35 @@ def _one(
         child = None  # a main session (`_waiting` reads only a child), or no child `child_retry.waiting` found
     else:
         child = child_retry.candidates(connection, session_id, running, now)  # an attempt, as before the switch
-    # what was read before the locks (ADR-3361): it saves reads here, the decision is made on what holds now
-    planned = ahead.of(session_id)
-    reached, looked = (None, None) if planned is None else (planned.reached, planned.access)
     decision: Decision
     if child is not None:
         parent = None if waiting_child is None else waiting_child.parent_device  # read under the lock (`waiting`)
         if child:
             avoid = health.avoided_child(connection, session_id)
-            decision = load.choose_reaching(
-                connection, child, wg, task.owner_id, task=task.id, now=now, avoid=avoid, ahead=reached
-            )
+            decision = load.choose_reaching(connection, child, wg, task.owner_id, task=task.id, now=now, avoid=avoid)
         else:
             # an attempt while the switch is off is read here, a statement by primary keys
             read = waiting_child or cast(child_retry.Waiting, child_retry.waiting(connection, session_id))
             decision = NoPlacement(child_retry.unplaced(connection, wg, read, running, now))
         if isinstance(decision, Placement):
             device = UUID(decision.device_id)
-            child_retry.place(
-                connection, task, session_id, device, parent=parent, now=now, effects=effects, ahead=looked
-            )
+            child_retry.place(connection, task, session_id, device, parent=parent, now=now, effects=effects)
             return 1
         _judged(connection, task, session_id, decision, now, parent=parent, effects=effects)
         return 0
     # the platform's attempt after a failed start, or after a resume the watchdog ended, avoids the device it failed on
     # (rule E-78 point 6, `health.avoided`)
-    decision = _main(connection, task, wg, able, now, avoid=health.avoided(connection, session_id), reached=reached)
+    decision = _main(connection, task, wg, able, now, avoid=health.avoided(connection, session_id))
     if isinstance(decision, NoPlacement) and decision.reason == task.state_reason:
         # the task waits for this reason already (a follow-up to a task whose former session never got a device): the
         # follow-up's new session still tells its author, once per prompt (`_told_waiting`)
         _told_waiting(connection, session_id, decision, now, effects)
         _log_waiting(session_id, decision, now)
         return 0
+    place(connection, task, session_id, decision, now, actor=HUB, effects=effects)
     if isinstance(decision, NoPlacement):
-        place(connection, task, session_id, decision, now, actor=HUB, effects=effects)
         _told_waiting(connection, session_id, decision, now, effects)
-        return 0
-    from agent_hub.sessions import prompts  # noqa: PLC0415 - the routing imports the scheduler
-
-    moved = prompts.next_of_move(connection, session_id)
-    if moved is not None:
-        need_audit_lock(connection)  # `task.moved` is an audit row: before the first write (module docstring, "Locks")
-    place(connection, task, session_id, decision, now, actor=HUB, effects=effects, ahead=looked)
-    if moved is not None:
-        prompts.moved_by_worker(connection, task, moved, decision.device_id, now)
-    return 1
+    return 1 if isinstance(decision, Placement) else 0
 
 
 @dataclass(frozen=True)
@@ -532,18 +508,8 @@ def _able(connection: Any, task: TaskRow, found: list[Candidate], now: datetime,
     return _Able(bool(owned), load.with_model(connection, running, load.task_model(connection, task.id)), runtime)
 
 
-def _main(
-    connection: Any,
-    task: TaskRow,
-    wg: UUID,
-    able: _Able,
-    now: datetime,
-    *,
-    avoid: str | None,
-    reached: load.Reached | None = None,
-) -> Decision:
-    """The decision for a main session of the task among its candidates (module docstring); `reached` is the reach read
-    before the locks (`agent_hub.scheduler.ahead`)."""
+def _main(connection: Any, task: TaskRow, wg: UUID, able: _Able, now: datetime, *, avoid: str | None) -> Decision:
+    """The decision for a main session of the task among its candidates (module docstring)."""
     # ADR-940 section 5: a monitor's session only where its check's key epochs are held, as `load.decide` judges a new
     # main session (ADR-2431: the sessions a request leaves for this worker keep its rule)
     keyed = load.with_monitor_keys(connection, able.running, wg, task.id)
@@ -555,7 +521,7 @@ def _main(
     if not pick:
         return load.without_device(connection, wg)
     return load.choose_reaching(
-        connection, pick, wg, task.owner_id, task=task.id, now=now, preferred=preferred, avoid=avoid, ahead=reached
+        connection, pick, wg, task.owner_id, task=task.id, now=now, preferred=preferred, avoid=avoid
     )
 
 

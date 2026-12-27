@@ -38,7 +38,6 @@ from agent_hub.outbox.chains import chains
 from agent_hub.outbox.copies import run_push
 from agent_hub.outbox.pacing import pacer_of
 from agent_hub.outbox.process import PARTS, Outcome, RowsRefused, process
-from agent_hub.scheduler import signals as scheduler_signals
 
 LOG = logging.getLogger("agent_hub.outbox")
 router = HubRouter()
@@ -52,7 +51,6 @@ async def post_outbox(context: Context, principal: ActiveDevice, body: OutboxReq
     if retry_after is not None:
         raise HubError("rate_limited", headers={"Retry-After": str(retry_after)})
     now, root = context.clock(), context.config.platform_root_key
-    scheduler_signals.bind(context)  # the worker places the main sessions a transition creates (ADR-2431)
 
     def attempt(before: Outcome | None, *, together: bool, apart: bool) -> Outcome:
         with context.pool.connection() as connection, connection.transaction():

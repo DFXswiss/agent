@@ -820,7 +820,6 @@ def place(
     parent: str | None,
     now: datetime,
     effects: Effects,
-    ahead: access.Ahead | None = None,  # as `sessions.lifecycle.place` takes it
 ) -> None:
     """Place a waiting child - an attempt or a first child that waited since its registration - on `device`
     (`agent_hub.scheduler.reschedule`), as `start` places one: the hub decides its model access as for a child, the
@@ -834,7 +833,7 @@ def place(
         "UPDATE hub.session SET device_id = %s, placed_at = %s, join_vm_id = %s, state_reason = NULL WHERE id = %s",
         (device, now, joins, session_id),
     )
-    access.decide_placed(connection, session_id, now, trigger=access.CHILD, effects=effects, ahead=ahead)
+    access.decide_placed(connection, session_id, now, trigger=access.CHILD, effects=effects)
     found = parent if parent is not None else cast(str, parent_device(connection, session_id))  # an attempt has one
     effects.hint(UUID(found), RECONCILE_HINT, {})
     LOG.info("child_retry.placed session=%s device=%s", session_id, device)

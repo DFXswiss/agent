@@ -8,11 +8,11 @@ twice and `failed` is final (02-data-model.md section 2.4.1), so the hub re-sche
 transaction that stores the refusal (`agent_hub.sessions.transitions.apply`) it creates the next main session of the
 task, whose first transition `requested` carries the reason `capacity_exhausted` (audit `session.requested` by the
 hub with that reason). The prompts the refused session did not deliver are routed to the attempt
-(`agent_hub.sessions.prompts.route`), so each one is delivered exactly once. The scheduler's worker places the attempt
-right after the answer (ADR-2431 decision 10); it does not count the refusing device as free until its next heartbeat
-(`agent_hub.scheduler.load`), so the attempt goes to another device of the workgroup with room or waits with the
-task `scheduling` (`capacity_exhausted`) until a device reports capacity (`agent_hub.scheduler.reschedule`). The task is
-derived once, after the attempt exists: it never shows `failed` in between.
+(`agent_hub.sessions.prompts.route`), so each one is delivered exactly once. The scheduler places the attempt; it does
+not count the refusing device as free until its next heartbeat (`agent_hub.scheduler.load`), so the attempt goes to
+another device of the workgroup with room or waits with the task `scheduling` (`capacity_exhausted`) until a
+device reports capacity (`agent_hub.scheduler.reschedule`). The task is derived once, after the attempt exists: it
+never shows `failed` in between.
 
 `planned` decides whether a refusal gets an attempt and when it is created (`None`: the refusal stays the session's
 end, the task fails with the reason and shows "Retry"):
@@ -44,12 +44,13 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.crypto.ids import uuid7
-from agent_hub.scheduler import settings
+from agent_hub.scheduler import load, settings
 from agent_hub.scheduler.core import AFTER_ANSWER, CAPACITY_EXHAUSTED, Decision, NoPlacement, after_answer
 from agent_hub.sessions import failover, prompts
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.lifecycle import Continues, create_main_session
 from agent_hub.sessions.taskstate import HUB, TaskRow
+from agent_hub.usage import binding
 
 Connection = psycopg.Connection[Any]
 LOG = logging.getLogger("agent_hub.sessions.retry")
@@ -119,14 +120,16 @@ def start(
     attempt: Attempt,
     effects: Effects,
     reason: str = REASON,
+    *,
+    later: bool = False,
 ) -> TaskRow:
-    """Create the next attempt (after the refusal is stored, so the scheduler sees it); the derived task. The attempt is
-    created waiting and placed by the scheduler's worker right after the answer (`scheduler.core.after_answer`,
-    ADR-2431 decision 10): no request places it.
+    """Create and place the next attempt (after the refusal is stored, so the scheduler sees it); the derived task.
     At the refusal limit the attempt waits and is held back (module docstring). `reason` is the reason of the
     attempt's first transition: `capacity_exhausted`, or `model_access_unavailable` for the attempt after the owner
     connected model access (`agent_hub.sessions.model_retry`, ADR-079), which is never held back. The attempt is
-    triggered by the author of the first prompt it takes over (`triggered_by`, ADR-083 section 2)."""
+    triggered by the author of the first prompt it takes over (`triggered_by`, ADR-083 section 2). `later`: the attempt
+    is created waiting and placed by the scheduler's worker right after the answer (`scheduler.core.after_answer`,
+    ADR-2431) - a request that may create many of them (`model_retry.after_credential`) places none itself."""
     created = attempt.created
     limit = settings.capacity_refusals()
     # the attempt counts as the next one in the row: the refusals before it are the row of the refused session
@@ -135,9 +138,20 @@ def start(
     if held:
         LOG.warning("capacity_refusal_limit task_id=%s session_id=%s", task.id, session_id)
         decision: Decision = HELD
-    else:
+    elif later:
         decision = AFTER_ANSWER
         after_answer(effects, task.wg_id)
+    else:
+        decision = load.decide(
+            connection,
+            task.wg_id,
+            created,
+            binding.online_window(),
+            pin=load.task_pin(connection, task.id),
+            owner=task.owner_id,
+            task=task.id,
+            model=load.task_model(connection, task.id),
+        )
     found = create_main_session(
         connection,
         task,

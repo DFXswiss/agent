@@ -33,7 +33,6 @@ from agent_hub.outbox import handlers_session
 from agent_hub.outbox.base import PushContext
 from agent_hub.outbox.bodies import RawItem, SessionTransitionBody
 from agent_hub.scheduler.core import LOAD_FRESH_SECONDS
-from agent_hub.scheduler.reschedule import reschedule
 from agent_hub.sessions import prompts
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import TaskRow
@@ -1087,34 +1086,6 @@ def test_a_follow_up_that_finds_no_device_names_no_move_yet(moves: Moves) -> Non
         ("requested", None, session),
     ]
     assert audit_rows(moves.desk, "task.moved") == []
-    # the scheduler's worker chose no device in the request's place; once one is back it places the session and names
-    # the move with that device, once (ADR-2431 decision 10, `prompts.moved_by_worker`)
-    moves.desk.online(moves.room, ROOM)
-    assert reschedule(moves.context, [UUID(moves.desk.wg)]) == 1
-    assert moves.mains(task)[1][1:] == ("requested", moves.room.id, session)
-    assert [(row[2], row[3]) for row in audit_rows(moves.desk, "task.moved")] == [
-        (task, {"from_device": moves.short.id, "to_device": moves.room.id, "reason": "device_short", "cut": False})
-    ]
-    assert reschedule(moves.context, [UUID(moves.desk.wg)]) == 0
-
-
-def test_the_worker_places_the_next_session_of_a_cut_turn_and_names_the_move(moves: Moves) -> None:
-    """The end of a cut session finds no device: the report creates the next session waiting, and once a device is back
-    the worker places it and writes `task.moved` with `cut` (ADR-2431 decision 10)."""
-    task, session, prompt = _cut_scene(moves)
-    assert moves.run() == 1
-    moves.desk.offline(moves.room)
-    moves.desk.offline(moves.short)
-    moves.answer(session, "cutting")
-    moves.end(session, cut=prompt)
-    assert moves.mains(task)[1][1:] == ("requested", None, session)
-    assert audit_rows(moves.desk, "task.moved") == []
-    moves.desk.online(moves.room, ROOM)
-    assert reschedule(moves.context, [UUID(moves.desk.wg)]) == 1
-    assert moves.mains(task)[1][1:] == ("requested", moves.room.id, session)
-    assert [row[3] for row in audit_rows(moves.desk, "task.moved")] == [
-        {"from_device": moves.short.id, "to_device": moves.room.id, "reason": "device_short", "cut": True}
-    ]
 
 
 def test_ends_and_follow_ups_without_a_move_write_no_row(moves: Moves) -> None:

@@ -92,11 +92,9 @@ def test_a_refused_session_is_placed_on_a_second_device(
     assert hints(published, other, "session.start") != []
     detail = desk.task(task)
     assert (detail["state"], detail["state_reason"], detail["main_session_id"]) == ("starting", None, second)
-    # the user never sees a failed task in between: the attempt waits until the worker places it right after the answer
-    # (ADR-2431 decisions 5 and 10), so the task is `scheduling` without a reason, then `starting` again
-    assert task_transitions(desk, task) == [("scheduling", None), ("starting", None)] * 2
-    states = [item["state"] for item in task_signals if item["task_id"] == UUID(task)]
-    assert states == ["starting", "scheduling", "starting"]
+    # the user never sees a failed task in between: no task transition, no `task.state` signal
+    assert task_transitions(desk, task) == [("scheduling", None), ("starting", None)]
+    assert [item["state"] for item in task_signals if item["task_id"] == UUID(task)] == ["starting"]
     assert pending(desk, task) == {first: [first_prompt(desk, task)], second: [first_prompt(desk, task)]}
     # the browser sees the new attempt with the reason of its first transition
     shown = [item for item in frames(published, "session") if item["session"]["session_id"] == second]

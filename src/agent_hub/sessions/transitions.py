@@ -45,9 +45,7 @@ caller's audit rows (lock order of `agent_hub.sessions.taskstate`). It
    `failed` with `device_shutdown` or `guest_unreachable` of a main session interrupted by a device failure (a device
    back after a restart) gets its successor on any device (`agent_hub.sessions.failover`, ADR-087 section 3); every
    other `failed` with a reason the platform is responsible for gets the hub's automatic next attempt, within its
-   limit (`agent_hub.sessions.recovery`, HOT-51), decided before step 4 like the capacity attempt. A main session
-   created here waits, and the scheduler's worker places it right after the answer (ADR-2431 decision 10); only the
-   next session of a moved task whose device was found before the locks is placed here (`prompts.moved_to`).
+   limit (`agent_hub.sessions.recovery`, HOT-51), decided before step 4 like the capacity attempt.
 
 The caller sends the effects with `Applied.effects.flush()` **after its commit**. `hub_transition` is the same step for
 changes the hub makes itself (closing a task, stopping a session without device). `record_all` stores the transitions
@@ -74,7 +72,7 @@ from agent_hub.capacity import rebalance, room
 from agent_hub.contexts import start_failures
 from agent_hub.errors import HubError
 from agent_hub.models.families import FAMILIES
-from agent_hub.scheduler.core import AFTER_ANSWER, after_answer
+from agent_hub.scheduler import load
 from agent_hub.sessions import child_retry, failover, model_retry, prompts, recovery, retry, rows
 from agent_hub.sessions.derive import (
     ALLOWED,
@@ -92,6 +90,7 @@ from agent_hub.sessions.derive import (
 )
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import Actor, TaskRow, audit_row, lock_task, refresh_task
+from agent_hub.usage import binding
 
 Connection = psycopg.Connection[Any]
 SESSION_FAILURE_REASONS = frozenset(
@@ -576,7 +575,6 @@ def _follow(
             by_device=state == STOPPED,
             create=not created,
             plan=move_plan,
-            later=True,
         )
     if state == IDLE:
         rebalance.after_turn(connection, task, session, after_turn, effects)
@@ -607,24 +605,31 @@ def _continue(
     connection: Connection, task: TaskRow, session: SessionRow, author: UUID | None, *, now: datetime, effects: Effects
 ) -> bool:
     """A device back after a restart reported an interrupted main session failed: its successor continues on any
-    device, this one included (`agent_hub.sessions.failover`, ADR-087 section 3), placed by the scheduler's worker right
-    after the answer (ADR-2431 decision 10); the task is derived either way.
+    device, this one included (`agent_hub.sessions.failover`, ADR-087 section 3); the task is derived either way.
     Whether a successor was created: none for a session that was `stopping` (a session a move released, ADR-631), whose
     next session the carry-over of `_follow` creates."""
+    decision = load.decide(
+        connection,
+        task.wg_id,
+        now,
+        binding.online_window(),
+        pin=load.task_pin(connection, task.id),
+        owner=task.owner_id,
+        task=task.id,
+        model=load.task_model(connection, task.id),
+    )
     found = failover.successor(
         connection,
         task,
         session.id,
         was=session.state,
         triggered_by=author,
-        decision=AFTER_ANSWER,
+        decision=decision,
         now=now,
         effects=effects,
     )
     if found is None:
         refresh_task(connection, task, now, Actor("device", session.device_id), effects)
-    else:
-        after_answer(effects, task.wg_id)
     return found is not None
 
 

@@ -61,7 +61,7 @@ owner holds such a record, the preferred model applies again without a change of
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
@@ -148,28 +148,6 @@ def quota_used_up(
         return True
     reading = family_reading(connection, owner_ref, family)
     return reading is not None and quotas.subscription_state(reading["windows"], now) is not None
-
-
-def used_up(
-    connection: Connection, records: Mapping[UUID, UUID], family: str, *, model: str, now: datetime
-) -> set[UUID]:
-    """The holders among `records` (organization -> its one record of `family`) whose subscription is used up for
-    `model`, each by `quota_used_up`'s rule. Two statements for all of them, never one per record (ADR-1191, ADR-3361):
-    an admin's private organization is served for any number of organizations."""
-    from agent_hub.models import limits, quotas  # noqa: PLC0415 - as in `quota_used_up`
-    from agent_hub.subscriptions.store import readings_of  # noqa: PLC0415 - the same
-
-    keys = {holder: (str(record), limits.own_key(holder, family)) for holder, record in records.items()}
-    active = limits.active(connection, [key for found in keys.values() for key in found], now)
-    readings = readings_of(connection, list(records.values()))
-    spent = set()
-    for holder, record in records.items():
-        reading = readings.get(record)
-        if _limited([limit for key in keys[holder] for limit in active.get(key, [])], model) or (
-            reading is not None and quotas.subscription_state(reading["windows"], now) is not None
-        ):
-            spent.add(holder)
-    return spent
 
 
 def _limited(held: Iterable[Any], model: str) -> bool:
