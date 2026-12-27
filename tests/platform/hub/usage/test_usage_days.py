@@ -37,6 +37,9 @@ NOW = datetime(2026, 10, 27, 9, 20, tzinfo=UTC)
 FIRST = datetime(2026, 10, 21, 22, 0, tzinfo=UTC)
 """The first slot of the random use: the span to `NOW` holds the end of summer time (2026-10-25T01:00Z), so a viewer's
 midnight lies at 22:00 UTC before it and at 23:00 UTC after it."""
+EARLIEST, LATEST = datetime(1, 1, 1, tzinfo=UTC), datetime(9999, 12, 31, 23, 59, 59, 999000, tzinfo=UTC)
+"""The first and the last time a request can name (`agent_hub.crypto.encoding.parse_time`)."""
+LAST_HOURS = datetime(9999, 12, 31, 19, tzinfo=UTC)
 SLOTS = int((NOW - FIRST) / timedelta(minutes=5)) + 1
 MINUTES = range(0, 60, 5)
 FEW = (0, 45)
@@ -405,6 +408,69 @@ def test_the_hours_around_1970_lie_in_their_own_days(meter: Meter, use: Use) -> 
     assert _all(meter, now) == 2
     assert use.late() == [0, 0]
     assert answers() == late
+
+
+def _mark(meter: Meter, at: datetime, goal: datetime) -> None:
+    """The marks of a job that summed no hour yet and began at `at`, with the past back to `goal` ahead of it."""
+    with transaction(meter.hub.pool) as connection:
+        for source in usagedays.SOURCES:
+            connection.execute(usagedays.ENTER, {"source": source.name, "start": at, "goal": goal})
+
+
+@pytest.mark.parametrize(
+    ("first", "spans"),
+    [
+        # `since` and `until` in minutes from `first`, and `minute`
+        (EARLIEST, ((0, 30, 0), (5, 35, 5), (0, 60, 0), (0, 310, 0), (30, 200, 30), (0, 92 * 24 * 60, 0))),
+        (LAST_HOURS, ((240, None, 0), (299, None, 55), (170, None, 45), (0, None, 0), (300 - 91 * 24 * 60, None, 30))),
+    ],
+    ids=["earliest", "latest"],
+)
+def test_both_routes_at_the_ends_of_time(
+    meter: Meter, use: Use, first: datetime, spans: tuple[tuple[int, int | None, int], ...]
+) -> None:
+    """The earliest and the latest time a request may name: both routes answer the sums of the five-minute rows, before
+    and after the hours are summed."""
+    slots = [first + place * timedelta(minutes=5) for place in range(60)]
+    with transaction(meter.hub.pool) as connection, connection.cursor() as cursor:
+        cursor.executemany(TOKEN_WRITE, [use.token_row(slot, place) for place, slot in enumerate(slots, 1)])
+        cursor.executemany(USAGE_WRITE, [use.usage_row(slot, place) for place, slot in enumerate(slots, 1)])
+
+    def equal() -> None:
+        for begin, end, minute in spans:
+            since = first + timedelta(minutes=begin)
+            until = LATEST if end is None else first + timedelta(minutes=end)
+            query = Query(hours.hour_of(since, minute), until, minute)
+            with transaction(meter.hub.pool) as connection:
+                org = _org_reference(connection, use.org, query)
+                me = _me_reference(connection, use.caller, query, use.listed)
+            assert org["total"] > 0, query
+            asked = {"since": format_time(since), "until": format_time(until), "minute": str(minute)}
+            for path, former in ((f"/v1/orgs/{use.org}/usage/hours", org), ("/v1/me/subscriptions/usage/hours", me)):
+                response = meter.scene.writer.browser.get(path, params=asked)
+                assert (response.status_code, response.json()) == (200, former), (path, query)
+
+    equal()  # no mark: everything from the five-minute rows
+    now = first + 3 * HOUR
+    _mark(meter, now, first)
+    use.steps(1, now)
+    for source in usagedays.SOURCES:
+        assert meter.rows(MARK, source.name) == [(first, now, first)]
+    equal()
+
+
+def test_the_last_step_of_the_past_at_the_earliest_time(meter: Meter, use: Use) -> None:
+    """A step sums up to `BACK_HOURS`, also where that many hours before its mark are no time any more."""
+    for slot in (EARLIEST, EARLIEST + 2 * HOUR):
+        meter.execute(TOKEN_WRITE, *use.token_row(slot))
+        meter.execute(USAGE_WRITE, *use.usage_row(slot))
+    now = EARLIEST + 3 * HOUR
+    _mark(meter, now, EARLIEST)
+    for source in usagedays.SOURCES:
+        assert _step(meter, source, now) is True
+        assert meter.rows(MARK, source.name) == [(EARLIEST, now, EARLIEST)]
+        assert _step(meter, source, now) is False
+    assert [_total(meter, table) for table in DAY_TABLES] == [26] * 4
 
 
 def test_a_span_without_use(meter: Meter, use: Use) -> None:

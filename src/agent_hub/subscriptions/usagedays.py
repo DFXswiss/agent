@@ -250,7 +250,7 @@ def step(connection: Connection, source: Source, now: datetime) -> bool:
         return True
     if folded_from <= goal:
         return False
-    return _hours(connection, source, max(goal, folded_from - BACK_HOURS * HOUR), folded_from, BACKWARD)
+    return _hours(connection, source, folded_from - min(BACK_HOURS * HOUR, folded_from - goal), folded_from, BACKWARD)
 
 
 RANGES = (
@@ -305,7 +305,8 @@ class Span:
         cut = self.since + self.whole * HOUR
         start = self.start
         # the last instant the day rows count for; a span of less than an hour reads its first day row and uses none
-        end = max(cut.astimezone(UTC) - timedelta(minutes=self.minute, microseconds=1), start)
+        # (before the earliest time there is no instant to name)
+        end = cut.astimezone(UTC) - timedelta(minutes=self.minute, microseconds=1) if self.whole else start
         return {
             "since": self.since,
             "until": self.until,
