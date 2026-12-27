@@ -93,9 +93,9 @@ UP_KINDS = frozenset({"commit_snapshot", "workspace_listing", "gitstate", "ci_im
 """`ci_head` and `ci_image` are the head archive and the image archive of a central image build (ADR-538 section 4c
 point 4): the build ID takes the place of the operation and the device of the build's placement that of the session
 (`agent_runner.central.builds.build_header`). `vm_image` is the image of the VMs a build device uploads to the build's
-executor in the same form (ADR-2020 D-2020-8, ML-05 part 2 step 2, `agent_runner.central.archive`). The branch keeper's kinds `keeper_export` and `keeper_import` are gone
-with the keeper (ADR-1316 P9a): nothing ever produced them (ADR-1316 D-4 gave the keeper's merge commit to no
-executor), so a header that names one is `header_invalid`."""
+executor in the same form (ADR-2020 D-2020-8, ML-05 part 2 step 2, `agent_runner.central.archive`). The branch
+keeper's kinds `keeper_export` and `keeper_import` are gone with the keeper (ADR-1316 P9a): nothing ever produced them
+(ADR-1316 D-4 gave the keeper's merge commit to no executor), so a header that names one is `header_invalid`."""
 HEADER_KEYS = frozenset({"bytes", "direction", "kind", "operation_id", "parts", "session_id", "sha256", "v"})
 ITEM_KINDS = {"params": "guest", "gitstate": "runner"}
 """The kinds of an item sealed to the central executor and the sender each names."""

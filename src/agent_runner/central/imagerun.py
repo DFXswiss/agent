@@ -41,6 +41,8 @@ FIELD = "vm_images"
 REPORT = "/v1/device/image-builds/{build}/report"
 KEPT_STATES = frozenset({"current", "previous"})
 """The states of the images of the field an executor keeps; a `retired` one it removes."""
+clock = time.monotonic
+"""The clock of the waits the hub names (`Retry-After`)."""
 
 
 @dataclass
@@ -69,9 +71,11 @@ def _attempt(store: Mapping[str, Any]) -> tuple[str, int]:
     return str(store.get("id")), int(store.get("placements") or 0)
 
 
-def due(images: archive.ImageStore, stores: Iterable[Mapping[str, Any]], kept: Reports) -> list[tuple[str, dict]]:
+def due(
+    images: archive.ImageStore, stores: Iterable[Mapping[str, Any]], kept: Reports
+) -> list[tuple[str, dict[str, Any]]]:
     """The reports of this pass (module docstring, **The reports**): `(build, body)`."""
-    found: list[tuple[str, dict]] = []
+    found: list[tuple[str, dict[str, Any]]] = []
     stored: set[tuple[str, int]] = set()
     listed = list(stores)
     for store in listed:
@@ -115,7 +119,7 @@ async def report(context: Any, channel: archive.Channel, stores: list[Mapping[st
     if channel.images is None:
         return
     for build, body in due(channel.images, stores, kept):
-        await send(context, kept, build, body, time.monotonic())
+        await send(context, kept, build, body, clock())
 
 
 def kept_images(section: Mapping[str, Any], stores: Iterable[Mapping[str, Any]]) -> set[str]:

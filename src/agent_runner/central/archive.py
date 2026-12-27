@@ -704,15 +704,15 @@ def _refuse(request: BaseHTTPRequestHandler, code: str) -> None:
     request.close_connection = True
 
 
-def _copy(source: IO[bytes], sink: IO[bytes], start: int, end: int) -> None:
-    """The bytes `start` to `end` of `source` into `sink`, at most one part (1 MiB) in memory at a time."""
+def _copy(source: IO[bytes], sink: Callable[[bytes], object], start: int, end: int) -> None:
+    """The bytes `start` to `end` of `source` written with `sink`, at most one part (1 MiB) in memory at a time."""
     source.seek(start)
     left = end - start
     while left > 0:
         chunk = source.read(min(handover.PART_BYTES, left))
         if not chunk:
             raise OSError("the image ended before its size")
-        sink.write(chunk)
+        sink(chunk)
         left -= len(chunk)
 
 
@@ -744,7 +744,7 @@ def serve_image(channel: Channel, request: BaseHTTPRequestHandler) -> None:
             request.send_header("Content-Range", f"bytes {start}-{end - 1}/{size}")
         request.send_header("Connection", "close")
         request.end_headers()
-        _copy(source, request.wfile, start, end)
+        _copy(source, request.wfile.write, start, end)
     request.close_connection = True
 
 
@@ -964,7 +964,9 @@ async def upload_image(
     to the executor (module docstring, **The device**); the parts sent."""
     size, sha256 = _sha256_b64u(path)
     parts = -(-size // handover.PART_BYTES)
-    header = builds.build_header(kind=kind, build_id=build_id, device=peer.device, size=size, parts=parts, sha256=sha256)
+    header = builds.build_header(
+        kind=kind, build_id=build_id, device=peer.device, size=size, parts=parts, sha256=sha256
+    )
     key = handover.new_key()
     sealed_key = handover.seal_key(peer.executor_keys.kem, header, peer.executor, key)
     body = json.dumps({"transfer": handover.envelope(header, sealed_key)}, separators=(",", ":")).encode()

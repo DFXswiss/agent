@@ -155,7 +155,7 @@ def test_a_stored_report_waits_as_long_as_the_hub_says(tmp_path: Path, monkeypat
     hub = Hub(HubRefusal(503, "unavailable", retry_after=5), HubRefusal(404, "not_found"))
     context = _context(tmp_path, monkeypatch, hub)
     clock = [100.0]
-    monkeypatch.setattr(imagerun.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(imagerun, "clock", lambda: clock[0])
     (tmp_path / buildrun.IMAGES).mkdir()
     (tmp_path / buildrun.IMAGES / SHA).write_bytes(DATA)
     try:
@@ -209,7 +209,10 @@ def test_a_noted_refusal_is_reported_refused_unless_the_image_is_stored(
         _step(context, field(store(), other))
         events = [(target.split("/")[4], body["event"], body.get("reason")) for target, body in hub.posted]
         assert events == [(BUILD, "stored", None), (OTHER_BUILD, "refused", archive.OVERSIZED)]
-        assert imagerun.reports_of(context).refusals == {(BUILD, 1): archive.IMAGE_MISMATCH}
+        # the refusals stay until their attempt leaves the field; the one reported is in `sent`, never sent again
+        refusals = {(BUILD, 1): archive.IMAGE_MISMATCH, (OTHER_BUILD, 1): archive.OVERSIZED}
+        assert imagerun.reports_of(context).refusals == refusals
+        assert (OTHER_BUILD, 1, "refused") in imagerun.reports_of(context).sent
         _step(context, field())
         assert imagerun.reports_of(context).refusals == {}
         assert imagerun.reports_of(context).sent == set()

@@ -359,7 +359,7 @@ def test_a_fetch_is_signed_by_a_certified_device(tmp_path: Path) -> None:
 
 
 def test_both_ends_of_an_image_over_the_tls_front(tmp_path: Path) -> None:
-    """The build device uploads with `upload_image` (kind `vm_image`), a launcher fetches the whole image and a range."""
+    """The build device uploads with `upload_image` (kind `vm_image`); a launcher fetches it whole and one range."""
     cert = tls_material(tmp_path / "tls")
     served = channel(tmp_path)
     served.clock = time.time
