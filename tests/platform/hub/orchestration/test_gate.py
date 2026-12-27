@@ -2,19 +2,30 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
-from collections.abc import Iterator
+import threading
+from collections.abc import Callable, Iterator
 from typing import Any, get_args
+from uuid import UUID
 
 import pytest
 from pydantic import BaseModel
 
 from agent_hub.app import collect_routes, discovered_routers
 from agent_hub.crypto.ids import uuid7
+from agent_hub.db.pool import transaction
+from agent_hub.errors import HubError
+from agent_hub.http import pipeline
 from agent_hub.http.routing import route_spec
 from agent_hub.http.writelog import WRITE_METHODS
+from agent_hub.orchestration import gate
 from agent_hub.orchestration.gate import EXEMPT, GUARDED
-from tests.platform.hub.merging.support import HEAD, pull, repo_id
+from agent_hub.orchestration.holder import HOSTED
+from agent_hub.orchestration.store import Target, hand_lead
+from agent_hub.tasks import routes
+from tests.platform.hub.merging.support import HEAD, grant, pull, repo_id
+from tests.platform.hub.orchestration.hosted_support import Hosted
 from tests.platform.hub.orchestration.support import Caller, Crew, refusal
 from tests.platform.hub.workflowruns.support import AGENT, FORK, Estate, Provider, sender
 
@@ -201,6 +212,171 @@ def test_the_next_orchestrator_works_on_after_a_handover_an_end_or_the_expiry(cr
         assert status == 200
         rows = crew.checkpoints.outbox.desk.rows("SELECT state FROM hub.task WHERE id = %s", scene.task)
         assert rows == [("closed",)]
+
+
+def meanwhile(monkeypatch: pytest.MonkeyPatch, act: Callable[[Any], object]) -> None:
+    """`act` commits a transaction of its own between the pipeline's check of a write and the write's transaction."""
+
+    def checked(context: Any, *request: Any) -> Any:
+        found = gate.check(context, *request)
+        with transaction(context.pool) as connection:
+            act(connection)
+        return found
+
+    monkeypatch.setattr(pipeline, "check_lead", checked)
+
+
+@pytest.mark.parametrize("write", ["prompt", "merge", "close"])
+def test_a_lead_handed_over_after_the_first_check_refuses_the_old_holders_write(
+    crew: Crew, monkeypatch: pytest.MonkeyPatch, write: str
+) -> None:
+    """The write's own transaction judges the lead again: nothing of the old holder's write is stored, the refusal is
+    audited, and the same write of the new holder succeeds."""
+    scene, desk = crew.checkpoints.scene, crew.checkpoints.outbox.desk
+    task = pull(crew.checkpoints, NUMBER)
+    path, body, stored = {
+        "prompt": (
+            f"/v1/tasks/{task}/prompts",
+            {"event": scene.prompt(scene.writer, task)},
+            f"SELECT count(*) FROM hub.event WHERE task_id = '{task}' AND kind = 'prompt'",
+        ),
+        "merge": (
+            f"/v1/workgroups/{scene.wg}/merge-requests",
+            {
+                "repo": "DFXswiss/agent",
+                "number": NUMBER,
+                "base": "develop",
+                "head_sha": HEAD,
+                "idempotency_key": "key-of-the-handover",
+            },
+            "SELECT count(*) FROM hub.merge_request",
+        ),
+        "close": (
+            f"/v1/tasks/{task}/close",
+            {},
+            f"SELECT count(*) FROM hub.task WHERE id = '{task}' AND state = 'closed'",
+        ),
+    }[write]
+    assert grant(crew.checkpoints, crew.user)[0] == 200
+    before = desk.rows(stored)
+    assert crew.main.lead("set", {"task_id": task}, until=crew.later(hours=1))[0] == 200
+
+    def hand(connection: Any) -> None:
+        now = crew.hub.clock()
+        hand_lead(connection, UUID(crew.user), Target(task=UUID(task)), None, HOSTED, None, now, force=True)
+
+    with monkeypatch.context() as patched:
+        meanwhile(patched, hand)
+        answer = crew.main.send("POST", path, body, contract=False)
+    assert refusal(answer) == (409, "led_by_other", crew.hosted.holder)
+    assert desk.rows(stored) == before
+    assert len(crew.audited("request.refused")) == 1
+    crew.hub.clock.advance(1)
+    status, answered = crew.hosted.send("POST", path, body, contract=False)
+    assert status == 200, answered
+    assert desk.rows(stored) == [(before[0][0] + 1,)]
+
+
+@pytest.mark.parametrize("write", ["workflow", "checks"])
+def test_a_refusal_for_another_reason_keeps_it_when_the_lead_is_handed_over_before_its_row(
+    crew: Crew, monkeypatch: pytest.MonkeyPatch, write: str
+) -> None:
+    """Both routes record a refusal in a transaction of its own, after the one of the write was rolled back: its row is
+    no write on the target, so the new lead neither replaces the reason nor loses the row."""
+    desk = crew.checkpoints.outbox.desk
+    body: dict[str, Any]
+    if write == "workflow":
+        estate = Estate(crew.checkpoints)
+        estate.pull(NUMBER, name=AGENT)
+        estate.run(file="platform-static.yml", branch="feature", head=HEAD, status="in_progress")
+        path, action, reason = estate.requests, "pr.workflow_run", "run_active"
+        body = {
+            "action": "start",
+            "workflow": "platform-static.yml",
+            "branch": "feature",
+            "idempotency_key": "a-key-of-it",
+        }
+    else:
+        pull(crew.checkpoints, NUMBER)
+        path, action, reason = f"/v1/workgroups/{desk.wg}/ci-starts", "pr.ci_start", "review1_missing"
+        body = {"number": NUMBER, "head_sha": HEAD, "checks": []}
+    target = Target.pull("dfxswiss/agent", NUMBER)
+    led = {"repo": "DFXswiss/agent", "number": NUMBER}
+    assert crew.main.lead("set", led, until=crew.later(hours=1))[0] == 200
+
+    def hand(connection: Any) -> None:
+        hand_lead(connection, UUID(crew.user), target, None, HOSTED, None, crew.hub.clock(), force=True)
+
+    with monkeypatch.context() as patched:
+        meanwhile(patched, hand)
+        answer = crew.main.send("POST", path, {"repo": "DFXswiss/agent", **body})
+    assert refusal(answer) == (409, reason, None)
+    rows = desk.rows("SELECT result, actor_id, agent_id, detail FROM hub.audit WHERE action = %s", action)
+    assert [(row[0], str(row[1]), str(row[2]), row[3]["event"], row[3]["reason"]) for row in rows] == [
+        ("denied", crew.user, crew.main.holder["agent_id"], "refused", reason)
+    ]
+
+
+def test_a_write_whose_request_was_cancelled_still_judges_the_lead_again(
+    crew: Crew, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The client goes away while the worker thread of the write runs, and the lead changes hands before the write's
+    transaction: the thread runs on without its request, and its commit would be the old holder's."""
+    task = crew.task()
+    assert crew.main.lead("set", {"task_id": task}, until=crew.later(hours=1))[0] == 200
+    begun, go, ended = threading.Event(), threading.Event(), threading.Event()
+    refused: list[str] = []
+    write, app = routes._run, crew.hub.app.middleware_stack
+
+    def waiting(*work: Any) -> Any:
+        begun.set()
+        assert go.wait(30)
+        try:
+            return write(*work)
+        except HubError as error:
+            refused.append(str((error.detail or {}).get("reason")))
+            raise
+        finally:
+            ended.set()
+
+    async def leaving(scope: Any, receive: Any, send: Any) -> None:
+        request = asyncio.ensure_future(app(scope, receive, send))
+        assert await asyncio.to_thread(begun.wait, 30)
+        request.cancel()
+        await asyncio.wait({request})
+        assert request.cancelled()
+        await send({"type": "http.response.start", "status": 503, "headers": []})  # what a proxy answers then
+        await send({"type": "http.response.body", "body": b""})
+
+    with monkeypatch.context() as patched:
+        patched.setattr(routes, "_run", waiting)
+        patched.setattr(crew.hub.app, "middleware_stack", leaving)
+        name = {"Agent-Lead": str(crew.main.name)}
+        gone = crew.main.client.post(f"/v1/tasks/{task}/close", headers=name, json={}, extensions={"contract": False})
+        assert gone.status_code == 503
+    with transaction(crew.hub.pool) as connection:
+        now = crew.hub.clock()
+        hand_lead(connection, UUID(crew.user), Target(task=UUID(task)), None, HOSTED, None, now, force=True)
+    go.set()
+    assert ended.wait(30)
+    rows = crew.checkpoints.outbox.desk.rows("SELECT state FROM hub.task WHERE id = %s", task)
+    assert refused == ["led_by_other"]
+    assert rows != [("closed",)]
+
+
+def test_the_claim_of_another_orchestrator_refuses_no_write(crew: Crew) -> None:
+    """The hub cannot tell a person's order from a pass that goes on (ADR-2807 section 6): the lead alone decides."""
+    hosted = Hosted(crew)
+    hosted.sweep()
+    hosted.passed()
+    hosted.state("working", "platform_prompt")
+    crew.hub.clock.advance(46 * 60)
+    assert crew.main.claim("take")[0] == 200
+    led, free = crew.task(), crew.task()
+    assert crew.main.lead("set", {"task_id": led}, until=crew.later(hours=1))[0] == 200
+    assert crew.hosted.send("POST", f"/v1/tasks/{free}/close", {}, contract=False)[0] == 200
+    answer = crew.hosted.send("POST", f"/v1/tasks/{led}/close", {}, contract=False)
+    assert refusal(answer) == (409, "led_by_other", crew.main.holder)
 
 
 def test_the_own_lead_of_a_pull_request_leaves_its_task_free(crew: Crew) -> None:
