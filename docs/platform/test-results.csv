@@ -115,7 +115,7 @@ hub/github,2026-12-27T06:27:13Z,201.642,4,fail,2027-01-10T00:00:00Z
 
 hub/github mirror,2026-12-27T00:57:16Z,275.349,4,pass,
 
-hub/guest link and host bridge,2026-12-27T10:44:55Z,104.806,4,pass,
+hub/guest link and host bridge,2026-12-27T11:11:51Z,101.552,4,pass,
 
 hub/launcher and mac booking,2026-12-27T05:44:43Z,102.286,4,pass,
 
@@ -211,7 +211,7 @@ hub/sprints,2026-12-26T11:59:55Z,128.254,4,pass,
 
 hub/storage,2026-12-27T08:58:29Z,141.650,4,fail,2027-01-10T00:00:00Z
 
-hub/stream,2026-12-27T10:46:30Z,199.541,4,pass,
+hub/stream,2026-12-27T11:13:23Z,194.497,4,pass,
 
 hub/stream: terminal,2026-12-25T03:53:59Z,15.366,4,pass,
 
