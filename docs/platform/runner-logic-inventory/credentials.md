@@ -350,10 +350,10 @@
 - risk: medium
 
 ### CR-18  `credential.check`: probe model and verdict mapping
-- where: `src/agent_runner/login/requests.py` `_probe` (533), `_model` (525), `credential_check` (562)
+- where: `src/agent_runner/login/requests.py` `_probe`, `_first_program`, `_second_program`, `_model`, `credential_check`
 - names: `agent_runner.login.requests:_probe`, `agent_runner.login.requests:_model`, `agent_runner.login.requests:CHECK_MODEL`, `agent_runner.login.requests:CHECK_KINDS`, `agent_runner.login.requests:HTTP_TIMEOUT`
 - kind: fallback, threshold
-- decides: the probe's model (the device's catalog default, else the fixed name in `CHECK_MODEL`) and that 2xx is valid and 401/403 is not valid.
+- decides: the probe's model (the device's catalog default, else the fixed name in `CHECK_MODEL`) and that 2xx is valid and 401/403 is not valid; for the second program's subscription the usage endpoint, whose `403` counts only with its own JSON error.
 - inputs: the device's model catalog file, the provider's answer.
 - hub knows today: nothing.
 - two devices differ: a device whose catalog names a model the credential may not use reports "not valid" where another reports "valid".

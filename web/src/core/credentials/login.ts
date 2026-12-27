@@ -24,8 +24,10 @@
 //   to the chosen device (the owner decision of 2026-12-14), with the modes and options of `claude.login` (the owner's
 //   order of 2026-12-27). Its steps are read by the same `loginProgress`; only its `authorize` differs: it names the
 //   code to confirm at the address (`user_code`), and no code goes back from here.
-// - `startCheck`: `credential.check {kind}` (the API key or the subscription) or `mailbox.check {}`; `checkProgress`
-//   reads `done {valid}` or a failure.
+// - `startCheck`: `credential.check {kind}` (the API key or the subscription of either program) or `mailbox.check {}`;
+//   the second program's subscription only to a device with the capability `program_parallel`, whose runner knows the
+//   kind (`no_device_available` for another one, before anything is sent); `checkProgress` reads `done {valid}` or a
+//   failure.
 import {
   type AutomationReason,
   type LoginPicture,
@@ -34,9 +36,11 @@ import {
   type VerifyImage,
 } from '../requests/bodies';
 import {
+  eligibleDevices,
   type OpenedResponse,
   type PreparedRequest,
   prepareRequest,
+  RequestError,
   type RequestsContext,
   type RequestView,
   submitRequest,
@@ -191,7 +195,7 @@ export interface ProgramLoginTarget {
 
 // --- checks ---
 
-export type CheckKind = 'anthropic_api_key' | 'claude_subscription' | 'mailbox';
+export type CheckKind = 'anthropic_api_key' | 'claude_subscription' | 'openai_subscription' | 'mailbox';
 
 /** Seals and posts the check of the stored `kind` credential to `device`; for `mailbox` with `subscriptionId` the own
  * mailbox of that further subscription (KOR-73), with `org` of that organization's subscription (ADR-1892). */
@@ -202,6 +206,12 @@ export async function startCheck(
   subscriptionId?: string,
   org?: string,
 ): Promise<PreparedRequest> {
+  if (kind === 'openai_subscription') {
+    const able = (await eligibleDevices(context)).some(
+      (item) => item.device_id === device && item.can.includes('program_parallel'),
+    );
+    if (!able) throw new RequestError('no_device_available');
+  }
   const mailbox = subscriptionId === undefined ? {} : { subscription_id: subscriptionId };
   const owner = org !== undefined && subscriptionId !== undefined ? { org } : {};
   const prepared =

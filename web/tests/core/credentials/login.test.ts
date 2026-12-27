@@ -25,6 +25,23 @@ function accept(t: CredWorld) {
   });
 }
 
+/** The world's device, online, with a runner that announced `features`. */
+function announce(t: CredWorld, features: string[]) {
+  t.client.on('GET /v1/me/devices', () => ({
+    devices: [
+      {
+        device_id: t.device.id,
+        kind: 'platform',
+        org_id: t.org,
+        wg_ids: [t.wg],
+        online: true,
+        last_seen_at: null,
+        features,
+      },
+    ],
+  }));
+}
+
 async function opened(t: CredWorld, index: number) {
   const envelope = (t.client.of('POST /v1/device-requests')[index]!.body as { envelope: never }).envelope;
   const plaintext = await openRequest(t.device.identity.kem, envelope, b64uDecode(t.me.identity.public().sig));
@@ -59,18 +76,29 @@ describe('requests', () => {
     expect((await opened(t, 2)).body).toEqual({ mode: 'automatic' });
   });
 
-  it('sends the checks of the API key, the subscription and the mailbox', async () => {
+  it.each(['anthropic_api_key', 'claude_subscription', 'openai_subscription', 'mailbox'] as const)(
+    'sends the check of %s',
+    async (kind) => {
+      const t = await credWorld();
+      accept(t);
+      announce(t, ['login.program', 'login.program_options']);
+      await startCheck(t.context, t.device.id, kind);
+      const sent = await opened(t, 0);
+      expect(sent.header).toMatchObject({ kind: kind === 'mailbox' ? 'mailbox.check' : 'credential.check' });
+      expect(sent.body).toEqual(kind === 'mailbox' ? {} : { kind });
+    },
+  );
+
+  it('sends the check of the second program’s subscription to no device whose runner does not know it', async () => {
     const t = await credWorld();
     accept(t);
-    await startCheck(t.context, t.device.id, 'anthropic_api_key');
-    await startCheck(t.context, t.device.id, 'claude_subscription');
-    await startCheck(t.context, t.device.id, 'mailbox');
-    expect(await opened(t, 0)).toMatchObject({
-      header: { kind: 'credential.check' },
-      body: { kind: 'anthropic_api_key' },
+    announce(t, ['login.program']);
+    await expect(startCheck(t.context, t.device.id, 'openai_subscription')).rejects.toMatchObject({
+      code: 'no_device_available',
     });
-    expect((await opened(t, 1)).body).toEqual({ kind: 'claude_subscription' });
-    expect(await opened(t, 2)).toMatchObject({ header: { kind: 'mailbox.check' }, body: {} });
+    expect(t.client.of('POST /v1/device-requests')).toHaveLength(0);
+    await startCheck(t.context, t.device.id, 'claude_subscription');
+    expect((await opened(t, 0)).body).toEqual({ kind: 'claude_subscription' });
   });
 });
 
@@ -169,26 +197,12 @@ describe('the second agent program’s login', () => {
   it('runs the primary login by hand on every device, and by itself only on one that takes the options', async () => {
     const t = await credWorld();
     accept(t);
-    const announce = (features: string[]) =>
-      t.client.on('GET /v1/me/devices', () => ({
-        devices: [
-          {
-            device_id: t.device.id,
-            kind: 'platform',
-            org_id: t.org,
-            wg_ids: [t.wg],
-            online: true,
-            last_seen_at: null,
-            features,
-          },
-        ],
-      }));
-    announce(['login.program']);
+    announce(t, ['login.program']);
     await startPrimaryProgramLogin(t.context, t.device.id, 'manual');
     await expect(startPrimaryProgramLogin(t.context, t.device.id, 'automatic')).rejects.toMatchObject({
       code: 'no_device_available',
     });
-    announce(['login.program', 'login.program_options']);
+    announce(t, ['login.program', 'login.program_options']);
     await startPrimaryProgramLogin(t.context, t.device.id, 'automatic');
     expect([(await opened(t, 0)).body, (await opened(t, 1)).body]).toEqual([
       { kind: 'openai_subscription' },

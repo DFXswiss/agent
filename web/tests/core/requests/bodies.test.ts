@@ -53,10 +53,12 @@ describe('validRequestBody', () => {
     expect(validRequestBody('github.connect', { app: 'oauth_app', token: 'ghp_x' }, false)).toBe(false);
     expect(validRequestBody('github.connect', { token: 'x', extra: 1 }, false)).toBe(false);
     expect(validRequestBody('mailbox.check', {}, false)).toBe(true);
-    expect(validRequestBody('credential.check', { kind: 'anthropic_api_key' }, false)).toBe(true);
-    expect(validRequestBody('credential.check', { kind: 'claude_subscription' }, false)).toBe(true);
+    for (const kind of ['anthropic_api_key', 'claude_subscription', 'openai_subscription']) {
+      expect(validRequestBody('credential.check', { kind }, false)).toBe(true);
+      expect(validRequestBody('credential.check', { kind }, true)).toBe(false);
+      expect(validRequestBody('credential.check', { kind, extra: 1 }, false)).toBe(false);
+    }
     expect(validRequestBody('credential.check', { kind: 'github' }, false)).toBe(false);
-    expect(validRequestBody('credential.check', { kind: 'anthropic_api_key' }, true)).toBe(false);
     expect(validRequestBody('claude.login', { mode: 'manual' }, false)).toBe(true);
     expect(validRequestBody('claude.login', { mode: 'automatic' }, false)).toBe(true);
     expect(validRequestBody('claude.login', { mode: 'other' }, false)).toBe(false);

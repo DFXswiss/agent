@@ -27,7 +27,9 @@
   (`agent_platform.orgkas`, ADR-418 as amended on 2026-12-23); on a hub with `org_kas` or `org_subscriptions` off
   `set-kas` stores the user's own record as before (`set_kas`).
 - `credentials delete --kind`: `DELETE /v1/me/credentials/{kind}` (`404` counts as done).
-- `credentials check --kind`: the device request `credential.check` (API key, subscription) or `mailbox.check`.
+- `credentials check --kind`: the device request `credential.check` (API key, the subscription of either program) or
+  `mailbox.check`. The second program's subscription goes to a device of `PROGRAM_PARALLEL` only, whose runner knows
+  the kind (without one `no_device` with `device_outdated`), and only on a hub with `multi_agent` on, as its login.
 - `github status|connect|disconnect`: the GitHub connection (the `github` record, written by the device that made the
   connection): its login, scopes, source (`device_flow` or `token`; records without it came from the device flow),
   creation time and whether the token is one the platform minted (`revocable`: made by a device flow), never
@@ -126,7 +128,7 @@ from agent_runner.crypto.credential import open_credential, verify_credential
 from agent_runner.crypto.encoding import parse_json
 from agent_runner.crypto.errors import CryptoError
 
-CHECK_KINDS = ("anthropic_api_key", "claude_subscription", "mailbox")
+CHECK_KINDS = ("anthropic_api_key", "claude_subscription", "openai_subscription", "mailbox")
 GITHUB_SETTINGS_URL = "https://github.com/settings/applications"
 DEFAULT_WAIT_S = 60
 GH_HOST = "github.com"
@@ -489,6 +491,11 @@ def credentials_check(account: Account, args: Any, environ: Any) -> dict[str, An
         prepared = resume(account, args.request, ("credential.check", "mailbox.check"))
     elif args.kind is None:
         raise PlatformError("invalid_argument")
+    elif args.kind == PROGRAM_KIND:
+        if not multi_agent_on(account):
+            raise PlatformError("hub_refused", reason="multi_agent_off")
+        chosen, keys, _can = serving_device(account, args.device, PROGRAM_PARALLEL, assign=True)
+        prepared = submit(account, (chosen, keys), "credential.check", {"kind": args.kind})
     else:
         device = choose_device(account, args.device)
         if args.kind == "mailbox":

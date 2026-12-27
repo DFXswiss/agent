@@ -991,6 +991,14 @@ The order supersedes every older sentence that gives a login, a mailbox, a regis
    A plain login goes to every device that announced `login.program`, as before.
 7. **Only a person's steps stay with a person, alike for both.**
    A check for humans is never circumvented and a second factor is never answered by the platform: the login is handed to its owner with the address and, for the second program, the code.
+8. **One check of a stored login.**
+   `credential.check` takes `openai_subscription` with the answers of `claude_subscription`: `done {valid}`, or `failed` with `credential_missing`, `upstream_error` or `upstream_unreachable`.
+   The device opens the owner's primary record and sends one `GET` to the usage endpoint, with the headers of the quota poller; it runs no model and uses nothing up.
+   A check is no measurement: it reads the status alone and reports no quota, so the quota is still read only by a central executor (rule [E-62](../KONZEPT.md#e-62)), and ADR-1027 already names the check as a path both programs share.
+   It renews and writes nothing, because two exchanges with one refresh token would lose the login; an access token that ran out is "not valid" until the central executor renewed it.
+   A `403` without the endpoint's own JSON error comes from something in front of it and is `upstream_error`, never "not valid".
+   The clients send the kind only to a device of `program_parallel`: `login.program_options` comes with the same release, so it needs no feature token of its own, and an older runner gets no such request (`no_device`, `device_outdated`).
+   As for the first program, it checks the primary record only, and the web offers no button for a subscription's check.
 
 ### What stays different, and why
 
