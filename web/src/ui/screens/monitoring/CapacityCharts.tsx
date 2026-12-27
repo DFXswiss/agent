@@ -5,7 +5,9 @@
 //   the hub's core-weighted average of the devices, and, for at most `DEVICE_LINES` devices, one line per device -, a
 //   step without a figure as a gap, with the range switch of "My subscriptions" (1 h to 90 days), the legend and the
 //   data table of the shared `Chart`; how the figure is formed and that it is measured headroom, not schedulable
-//   capacity, stand behind the (i) of the chart;
+//   capacity, stand behind the (i) of the chart; without any total in the window although devices were measured
+//   (`total_missing.all`), one sentence from the hub's account says why: in place of "no data" when nothing is drawn,
+//   below the chart when device lines are;
 // - "Who used how much" (`RunnerUsage`): the runner capacity per person as the overview of "Who used how much" of the
 //   subscriptions shows its people - the figures of the hub's total, the ten people who used most, each with the hub's
 //   share as a bar and its core hours, and "Show all {n}" to the full list (`RunnerUsageScreen`), which keeps the range;
@@ -26,7 +28,9 @@ import {
   loadCapacity,
   loadRunnerUsage,
   type RunnerUsage as RunnerUsageAnswer,
+  type TotalMissing,
 } from '../../../core/monitoring/capacity';
+import { hasData } from '../../../core/monitoring/series';
 import { formatPercent } from '../../../core/monitoring/units';
 import { Disclosure } from '../../calm/Disclosure';
 import { Info } from '../../calm/Info';
@@ -53,6 +57,25 @@ import { useUnits } from './units';
 /** The top of the axis: a share in percent. */
 const TOP = 100;
 
+/** The test ID of the sentence that says why the window has no total. */
+const TOTAL_MISSING_TEST_ID = 'monitoring.capacity.total-missing';
+
+/** Why the window has no total at all, in one sentence from the hub's `total_missing`: its first device by name (or as
+ *  a device without a name) with its reason, and how many devices it concerns when there are more. Null while some step
+ *  has a total or every step with a device has one: then the line shows its gaps, or the chart says "no data". */
+function useTotalMissingText(missing: TotalMissing | null): string | null {
+  const { t, locale } = useI18n();
+  if (missing === null || !missing.all) return null;
+  const first = missing.devices[0]!;
+  const device = first.nameHint ?? t('monitoring.capacity.missing.unnamed');
+  return missing.devicesTotal > 1
+    ? t(`monitoring.capacity.missing.several.${first.reason}`, {
+        device,
+        count: formatNumber(missing.devicesTotal, locale),
+      })
+    : t(`monitoring.capacity.missing.one.${first.reason}`, { device });
+}
+
 /** The range switch of a panel with its visible name, as on "My subscriptions". */
 export function RangeRow({ testId, rangeKey }: { readonly testId: string; readonly rangeKey: string }) {
   const { t } = useI18n();
@@ -77,6 +100,7 @@ export function CapacityChart({ org }: { readonly org: string }) {
     [read.answer],
   );
   const title = t('monitoring.capacity.title');
+  const missing = useTotalMissingText(chart?.capacity.totalMissing ?? null);
   return (
     <section className="flex min-w-0 flex-col gap-2" data-testid="monitoring.capacity" data-range={range.id}>
       <RangeRow testId="monitoring.capacity.range" rangeKey={CAPACITY_RANGE_KEY} />
@@ -105,7 +129,14 @@ export function CapacityChart({ org }: { readonly org: string }) {
             formatTick={units.tick}
             yMax={TOP}
             axis={{ span: [chart.capacity.window.from / 1000, chart.capacity.window.to / 1000] }}
+            empty={missing === null ? undefined : { text: missing, testId: TOTAL_MISSING_TEST_ID }}
           />
+          {/* the device lines are drawn, the total has no value: the sentence once below the chart */}
+          {missing !== null && hasData(chart.data) && (
+            <p className="text-sm text-gray-700" data-testid={TOTAL_MISSING_TEST_ID}>
+              {missing}
+            </p>
+          )}
           {chart.capacity.devices.length > DEVICE_LINES && (
             <p className="text-sm text-gray-700" data-testid="monitoring.capacity.devices-hidden">
               {t('monitoring.capacity.devices-hidden', { count: formatNumber(DEVICE_LINES, locale) })}
