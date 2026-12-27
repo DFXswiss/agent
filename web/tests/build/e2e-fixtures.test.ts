@@ -34,11 +34,7 @@ import {
 import { CACHE_ASSETS, CACHE_INDEX, SECURITY_HEADERS } from '../../e2e/fixtures/headers.ts';
 import { spawn } from 'node:child_process';
 import { handler, startHub, testConfig, waitForHealth } from '../../e2e/fixtures/server.ts';
-import {
-  START_NET_FREE as SUITE_SWITCH,
-  startNetFreeSwitch,
-  switchedBrowser,
-} from '../../e2e/fixtures/switch.ts';
+import { START_NET_FREE as SUITE_SWITCH, startNetFreeSwitch, switchedBrowser } from '../../e2e/fixtures/switch.ts';
 import { laneReady } from '../../e2e/fixtures/test.ts';
 import { START_NET_FREE } from '../../src/core/work/features';
 import { laneError } from '../../e2e/volume/completeness.ts';

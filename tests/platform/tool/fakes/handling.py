@@ -16,9 +16,9 @@
   for a task that already had a main session (`Handling.started`: created with its prompt or prompted, or a
   `main_session_id` on the row) `409 conflict` with `detail.reason: "started"`; answers `{task}`;
 - `GET /v1/orgs/{org}/task-handling` (members, else `404`; a feature route) and `PUT` (admins, else `403 forbidden`;
-  the four values, and `default_modes` or the stored ones stay, else `400 request_invalid`; a model outside `hubfake.CATALOG_MODELS` `400 params_invalid`
-  at the field, an unknown handling `400 request_invalid` at `/default_handling`): `{settings, defaults, stored,
-  set_at}`, the defaults DFX's.
+  the four values, and `default_modes` or the stored ones stay, else `400 request_invalid`; a model outside
+  `hubfake.CATALOG_MODELS` `400 params_invalid` at the field, an unknown handling `400 request_invalid` at
+  `/default_handling`): `{settings, defaults, stored, set_at}`, the defaults DFX's.
 
 Every body the fake accepts and every answer it derives are checked against their contracts
 (`contracts/api/tasks-create.request.json` for a create that names `handling`, `task-handling-put.request.json`,

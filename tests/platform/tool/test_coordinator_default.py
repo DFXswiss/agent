@@ -189,18 +189,18 @@ FAILED_READS = [
 ]
 
 
-@pytest.mark.parametrize(("answer", "code_named"), FAILED_READS)
+@pytest.mark.parametrize("failed", FAILED_READS)
 def test_a_setting_that_cannot_be_read_creates_the_task_without_the_default_and_says_so(
     tool: Tool,
     on: HubFake,
     account: User,
     capsys: pytest.CaptureFixture[str],
-    answer: tuple[int, Any],
-    code_named: str,
+    failed: tuple[tuple[int, Any], str],
 ) -> None:
     """A failed read of the setting never fails a creation that succeeds without the default: the task is created with
     the modes given, and the answer and one line on stderr say that the default was left out, with the hub's error code
     where it named one, else the tool's own."""
+    answer, code_named = failed
     _set(tool)
     wg = default_wg(on, account)
     on.hooks[("GET", f"/v1/orgs/{private_org(on, account)}/task-handling")] = lambda body, request: answer

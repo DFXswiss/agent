@@ -633,7 +633,6 @@
         },
         "default_modes": {
           "type": "array",
-          "maxItems": 1,
           "uniqueItems": true,
           "items": {
             "type": "string",

@@ -1303,7 +1303,7 @@ describe('the page "Task handling"', () => {
       ).toEqual(['None', 'Coordinator']),
     );
     expect(explained('task-handling.defaultModes.info')).toBe(
-      'Ticked in “New task”, where everyone may untick them, and named by the agent tool\'s “task create” unless ' +
+      "Ticked in “New task”, where everyone may untick them, and named by the agent tool's “task create” unless " +
         '“--no-coordinator” is given. Existing tasks keep their modes.',
     );
     const saves = () => t.client.of(`PUT /v1/orgs/${t.org}/task-handling`).map((call) => call.body);

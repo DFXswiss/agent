@@ -179,7 +179,10 @@ export async function saveOrgHandling(
   settings: HandlingSettings,
 ): Promise<OrgHandling> {
   const body = Object.fromEntries(
-    SETTING_FIELDS.filter((field) => settings[field] !== undefined).map((field) => [WIRE_NAMES[field], settings[field]]),
+    SETTING_FIELDS.filter((field) => settings[field] !== undefined).map((field) => [
+      WIRE_NAMES[field],
+      settings[field],
+    ]),
   );
   return parseOrgHandling(await context.client.request('PUT', settingPath(org), { body }));
 }

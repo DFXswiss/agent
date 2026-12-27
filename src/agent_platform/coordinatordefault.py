@@ -52,9 +52,9 @@ class Named:
 
 
 def with_coordinator(account: Account, wg: str, modes: list[str] | None, declined: bool) -> Named:
-    """The modes of `task create` in `wg` with `coordinator` added once while its organization's setting names it and the
-    person did not decline it (`--no-coordinator`, which asks the hub nothing); a failed read of the setting names only
-    the modes given, with its error code (module docstring)."""
+    """The modes of `task create` in `wg`, with `coordinator` added once while its organization names it and the person
+    did not decline it (`--no-coordinator`, which asks the hub nothing); a failed read of the setting names only the
+    modes given, with its error code (module docstring)."""
     if declined:
         return Named(modes)
     try:

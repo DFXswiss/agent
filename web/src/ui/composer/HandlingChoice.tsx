@@ -42,8 +42,7 @@ export interface HandlingState {
 }
 
 type Outcome =
-  | { readonly kind: 'read'; readonly settings: HandlingSettings }
-  | { readonly kind: 'failed'; readonly code: string };
+  { readonly kind: 'read'; readonly settings: HandlingSettings } | { readonly kind: 'failed'; readonly code: string };
 
 const NO_MODES: readonly string[] = [];
 
