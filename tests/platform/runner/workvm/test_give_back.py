@@ -653,6 +653,7 @@ def tree(tmp_path: Path) -> Path:
     (tmp_path / unsaved.MARK[1:]).mkdir(parents=True)
     time.sleep(0.05)  # the change time of a file has the granularity of the kernel's clock
     for left_out in (
+        *("root/.nuget/v3-cache/x", "etc/systemd/system/multi-user.target.wants/lima-guestagent.service"),
         *("etc/hosts", "etc/systemd/system/lima-guestagent.service", "usr/bin/tool", "usr/local/lib/python3/x.py"),
         *("mnt/lima-cidata/user-data", "workspace/a.txt", "workspace/node_modules/a\\b", "var/lib/dpkg/status"),
         *("root/.cache/repo/.git/config", "root/.cargo/registry/x", "root/.bashrc", "root/.bash_history"),
@@ -667,6 +668,7 @@ def tree(tmp_path: Path) -> Path:
     return tmp_path
 
 
+ROOTS = unsaved.ROOT_SLICE.removeprefix(unsaved.CGROUPS + "/")
 linux = pytest.mark.skipif(sys.platform != "linux", reason="the looks run in the Linux work VM, with GNU find")
 
 
@@ -686,6 +688,7 @@ linux = pytest.mark.skipif(sys.platform != "linux", reason="the looks run in the
         *("usr/src/x", "usr/local/src/r/x", "var/www/x", "var/lib/postgresql/16/main/base", "opt/x"),
         *("var/lib/docker/volumes/v1/_data/x", "var/lib/docker/containers/a/config.v2.json"),
         *("root/.ssh/id_ed25519", "root/.gnupg/private-keys-v1.d/A.key", "var/lib/git/r.git/HEAD"),
+        *("root/.gnupg/secring.gpg", "root/.nuget/local/Example.1.0.0.nupkg"),
         *("root/.config/systemd/user/x.service", "root/.local/share/containers/storage/volumes/v/_data/x"),
     ],
 )
@@ -710,7 +713,9 @@ def test_the_first_look_finds_what_may_still_write_and_what_no_pack_names(tree: 
         *("etc/crontab", "etc/init.d/mine", "var/spool/cron/crontabs/root", "etc/systemd/user/mine.timer"),
         *("run/systemd/system/mine.service", "run/systemd/transient/run-r1.scope"),
         *("run/systemd/transient/run-r1.timer", "run/systemd/transient/session-c1.scope"),
-        "run/user/0/systemd/transient/run-r1.service",
+        *("run/user/0/systemd/transient/run-r1.service", "etc/cron.d/netplan-backup", "etc/cron.d/workvm-mine"),
+        *("etc/systemd/system/netplan-export.service", "run/systemd/system/netplan-mine.service"),
+        *("etc/systemd/system/lima-mine.service", "etc/systemd/system/x.service.d/10-netplan.conf"),
     ):
         written = _write(tree, unit)
         assert unsaved.cause_of(_found(unsaved.first_argv(), tree)) == "in_use", unit
@@ -720,7 +725,7 @@ def test_the_first_look_finds_what_may_still_write_and_what_no_pack_names(tree: 
         (tree / linked).symlink_to("/usr/bin/tool")
         assert unsaved.cause_of(_found(unsaved.first_argv(), tree)) == "in_use", linked
         (tree / linked).unlink()
-    for running in ("workvm.slice/workvm-jobs.slice/workvm-job-j-1.service", "system.slice/docker-1.scope"):
+    for running in ("workvm.slice/workvm-jobs.slice/workvm-job-j-1.service", "system.slice/docker-1.scope", ROOTS):
         cgroup = tree / unsaved.CGROUPS[1:] / running
         cgroup.mkdir(parents=True)
         assert unsaved.cause_of(_found(unsaved.first_argv(), tree)) == "in_use"
