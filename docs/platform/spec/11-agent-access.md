@@ -508,12 +508,9 @@ An event of a task another orchestrator leads wakes nobody; the next pass only r
 The prompt is fixed text of the platform with task IDs and event kinds.
 The report that a pass was handed over renews the claim, so a late pass still starts with the whole of it.
 When that report is lost, the transition with which the session begins the turn delivers the pass: it names the prompt (`platform_prompt_id`, [03-api.md](03-api.md) §6.1).
-A session the model quota suspended in a pass may go on after the claim expired: while another orchestrator holds the claim then, its writes on tasks and pull requests are refused `409 conflict` `claim_held` while it works, until it rests or a person begins a turn of it.
-A Telegram text of the user to the orchestrator's own task is never refused for the claim.
-A platform prompt after a pass counts as the pass going on, also a wake for an older order of a person, and a person's turn counts from the device's report of it when the end of the pass had not reached the hub before.
-That holds for a pass the hub cancelled before it learned of the turn too: `turn_pass` of `hub.orchestrator_passes` names the pass the turn belongs to, in the order the device reported the turns.
-Only a runner from before `platform_prompt_id` names no prompt, so its turn of a cancelled pass is not recognised.
-The hub does not see such a pass in a GitHub operation of the session or in a write that names no task and no pull request.
+A session the model quota suspended in a pass may go on after the claim expired and another orchestrator took it.
+The pass prompt and the session's topic then have it read `mission claim show` first and end the pass without a further write; the hub does not enforce that rule (ADR-2807 section 6).
+A lead on a task or a pull request still refuses such a write.
 A used-up model quota, credit or cost bound stops the passes: `mission passes show` names the reason and the next time, and the notification of the orchestrator's task tells the user as for every task.
 An event stays open meanwhile and goes with the first pass afterwards.
 

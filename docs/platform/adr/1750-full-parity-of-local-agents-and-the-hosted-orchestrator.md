@@ -76,12 +76,6 @@ Each item is a known difference between the two sides at `develop` d5b9c6c; it s
 - G8 (added on 2026-12-27), [ADR-2925](2925-notes-about-a-pull-request-stay-on-the-platform.md): the hosted orchestrator writes a note about a pull request with `pull.note`, while a locally connected agent has no command and no route for it, because a note belongs to a session and its task.
   A local agent reads the notes through the Agent API and reaches the responsible task with `agent-platform task prompt`.
   Target: a note of a person's agent without a session, written by the same rules and shown on the same page.
-- G9 (added on 2026-12-27), [ADR-2807](2807-both-orchestrators-of-a-user-have-the-same-mission.md) (`agent_hub.orchestration.gate._pass_lost`): while another orchestrator holds the claim on the passes, only the hosted orchestrator is refused its writes on tasks and pull requests (`claim_held`), as long as it works in the turn of a pass; a Telegram text of the user to its own task is excepted.
-  A locally connected agent that lost the claim keeps these writes, and it learns of the loss only when it reads or changes the claim.
-  Reason: the hub starts the passes of the hosted orchestrator and its device reports each turn with its cause, so the hub knows that the turn belongs to a pass (`turn_pass` of `hub.orchestrator_passes`).
-  Of a local agent the hub keeps the claim alone, with its holder and its end, and sees neither a turn nor a pass, so it cannot tell a write of a lost pass from one the person ordered.
-  A lead on a task or a pull request holds both sides back alike.
-  Target: a local orchestrator tells the hub that it works on a pass, and the same rule refuses its writes once another orchestrator holds the claim.
 
 ### 5. Implementation status (2026-12-19)
 
@@ -95,7 +89,7 @@ Each item is a known difference between the two sides at `develop` d5b9c6c; it s
 - Merge controls: the hub already decided the merge requests, grants, managers and the freeze for the hosted orchestrator as for its user (ADR-1528), while the agent tool in a session refused them; the tool now leaves them to the hub, which still refuses an agent acting as a session.
 - G1: closed behind the feature switch `step_confirmation` of `src/agent_hub/features.json` (below).
 - G4: closed: section 11a of `11-agent-access.md` and the rows `telegram-unlink` and `telegram-disconnect` of `agent-parity.md` describe the built code.
-- Open: the rest of G1 named below (`recovery new`, `vnc`, the commands of the organization's KAS login and the subscription options `--vnc`, `--click`, `--from-kas`), G2 (narrowed by the staged file transport: a path of the hosted orchestrator's workspace and outputs as files of it, section 4), G5, G7 and, since 2026-12-27, G8 and G9.
+- Open: the rest of G1 named below (`recovery new`, `vnc`, the commands of the organization's KAS login and the subscription options `--vnc`, `--click`, `--from-kas`), G2 (narrowed by the staged file transport: a path of the hosted orchestrator's workspace and outputs as files of it, section 4), G5, G7 and, since 2026-12-27, G8.
 
 #### Decision of 2026-12-19 on G1
 

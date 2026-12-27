@@ -9,25 +9,14 @@ task or a pull request the hub sees in the clear, `EXEMPT` every other write tha
 A pull request's own lead decides; without one the lead of its task does. A write on a target another orchestrator leads
 is refused `409 conflict` with the reason `led_by_other`, the holder and the end.
 
-The hosted orchestrator also loses these writes, with the reason `claim_held`, while it works in the turn of a pass and
-another orchestrator holds the claim on the passes: a session the model quota suspended in a pass goes on by itself
-after the claim expired. While nobody else holds the claim it goes on with the pass. The turn of a pass is one the
-pass's prompt began, or a later platform prompt with no turn of a person in between, as after such a pause
-(`delivery.began`), whether the hub cancelled the pass meanwhile or not; it lasts while the device reports the session
-`working` (`_ON_PASS`). A resting session is held back by no claim: its first writes come from a turn the hub has not
-heard of yet, which may be a person's. Two limits follow from what the hub knows. A person's turn that begins before the
-end of the pass has reached the hub is still taken for the pass until the device reports it, and so is the turn of a
-platform prompt after a pass, also one that wakes the session for something a person had ordered before.
-
-A Telegram text of the user is a prompt to the orchestrator's own task, which its agent signs (`_telegram`): no claim
-holds it back, also in the turn of a pass, whose other writes stay refused. The mark `running_only` tells it from a
-prompt the pass writes itself, whose turn would count as a person's.
-
 The check runs twice: before the route, and once more inside each transaction of the route right after its audit row
 took the global audit lock (`agent_hub.audit.chain.rechecked`), which every guarded write appends before its commit.
-Every change of a lead or of the claim commits under the same lock, so one that changed hands since the first check
-refuses the write and rolls it back, and one that changes hands later comes after the write's commit. The targets are
-those the first check found: the write itself may remove the link they were found by.
+Every change of a lead commits under the same lock, so one that changed hands since the first check refuses the write
+and rolls it back, and one that changes hands later comes after the write's commit. The targets are those the first
+check found: the write itself may remove the link they were found by.
+
+The claim on the passes holds back no write here: the hub cannot tell reliably whether a turn of the hosted orchestrator
+belongs to a pass or to a person (ADR-2807 section 6).
 """
 
 from __future__ import annotations
@@ -42,11 +31,10 @@ from uuid import UUID
 import psycopg
 from pydantic import ValidationError
 
-from agent_hub.agents.hosted_rows import ROWS
 from agent_hub.audit.chain import Check
 from agent_hub.http.context import HubContext
-from agent_hub.orchestration.holder import HOSTED, Holder
-from agent_hub.orchestration.store import Lead, Target, claim, held, leads_of
+from agent_hub.orchestration.holder import Holder
+from agent_hub.orchestration.store import Lead, Target, held, leads_of
 from agent_hub.workflowruns.models import RunRequest
 from agent_hub.workflowruns.target import pulls_of
 
@@ -189,7 +177,6 @@ def _body_events(_connection: Connection, request: Request) -> list[Target]:
     return list(found.values())
 
 
-PROMPTS = ("POST", "/v1/tasks/{task}/prompts")
 GUARDED: Mapping[tuple[str, str], Named] = {
     ("POST", "/v1/events"): _body_events,
     ("POST", "/v1/sessions/{session}/control"): _path_session,
@@ -210,7 +197,7 @@ GUARDED: Mapping[tuple[str, str], Named] = {
     ("PUT", "/v1/tasks/{task}/monitor"): _path_task,
     ("POST", "/v1/tasks/{task}/offers/{offer}/answer"): _path_task,
     ("PUT", "/v1/tasks/{task}/placement"): _path_task,
-    PROMPTS: _path_task,
+    ("POST", "/v1/tasks/{task}/prompts"): _path_task,
     ("POST", "/v1/tasks/{task}/prompts/{event}/withdraw"): _path_task,
     ("POST", "/v1/tasks/{task}/todos"): _path_task,
     ("POST", "/v1/tasks/{task}/todos/{todo}/done"): _path_task,
@@ -259,62 +246,26 @@ EXEMPT: Mapping[tuple[str, str], str] = {
 reason."""
 
 
-_ON_PASS = (
-    "SELECT 1 FROM hub.orchestrator_passes p WHERE p.user_id = %s AND p.turn_pass IS NOT NULL AND EXISTS (SELECT 1"
-    f" FROM {ROWS} o JOIN hub.session s ON s.task_id = o.task_id WHERE o.user_id = p.user_id AND s.depth = 0"
-    " AND s.state = 'working')"
-)
-"""Whether the user's hosted orchestrator is in the turn of a pass (`agent_hub.orchestration.delivery.began`)."""
-
-
-def _telegram(connection: Connection, user: UUID, route: tuple[str, str], request: Request) -> bool:
-    """Whether the write hands a Telegram text to the user's hosted orchestrator: a prompt to its own task with
-    `running_only`, which the agent tool sends with such a text alone (`agent_platform.tasks.send_prompt`) and no
-    command of a session's agent can."""
-    if route != PROMPTS or not isinstance(request[1], dict) or request[1].get("running_only") is not True:
-        return False
-    row = connection.execute(
-        f"SELECT 1 FROM {ROWS} o WHERE o.user_id = %s AND o.task_id = ANY(%s)",
-        (user, [target.task for target in _path_task(connection, request)]),
-    ).fetchone()
-    return row is not None
-
-
-def _pass_lost(connection: Connection, user: UUID, now: datetime) -> None:
-    """Refuse the hosted orchestrator's write for a pass whose claim another orchestrator holds (module docstring)."""
-    current = claim(connection, user, now)
-    if current is None or current.holder == HOSTED:
-        return
-    if connection.execute(_ON_PASS, (user,)).fetchone() is not None:
-        raise held("claim_held", current.holder, current.expires_at)
-
-
 def check(  # noqa: PLR0917 - one write, as the pipeline holds it
     context: HubContext, user: UUID, holder: Holder, route: tuple[str, str], path: Mapping[str, Any], body: bytes
 ) -> Check | None:
-    """Refuse an orchestrator's write on a task or a pull request another orchestrator of the user leads, and the hosted
-    one's for a pass it lost; the same check for the write's own transaction (module docstring), None when the write
-    names no target."""
+    """Refuse an orchestrator's write on a task or a pull request another orchestrator of the user leads; the same check
+    for the write's own transaction (module docstring), None when the write names no target."""
     try:
         parsed = json.loads(body) if body else None
     except (ValueError, RecursionError):
         parsed = None  # it names no target; the path still does, and a route without a body would not refuse this one
     request: Request = (path, parsed)
     deciding: list[list[Target]] = []
-    claimed = holder == HOSTED
 
     def again(connection: Connection) -> None:
-        now = context.clock()
-        for lead in _leads(connection, user, deciding, now):
+        for lead in _leads(connection, user, deciding, context.clock()):
             if lead.holder != holder:
                 raise held("led_by_other", lead.holder, lead.until)
-        if claimed:
-            _pass_lost(connection, user, now)
 
     with context.pool.connection() as connection:
         deciding += [_deciding(connection, user, target) for target in GUARDED[route](connection, request)]
         if not deciding:
             return None
-        claimed = claimed and not _telegram(connection, user, route, request)
         again(connection)
     return again

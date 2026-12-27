@@ -10,7 +10,7 @@ from uuid import UUID
 import pytest
 
 from agent_hub.attention.derive import CREDIT_EMPTY, URGENCY_HOLD
-from agent_hub.crypto.ids import uuid7, uuid7_ms
+from agent_hub.crypto.ids import uuid7
 from agent_hub.monitorops import messages
 from agent_hub.notices.routes import NOTICE_HINT
 from agent_hub.orchestration import delivery, passes
@@ -44,10 +44,17 @@ def test_the_prompt_names_only_commands_of_the_agent_tool() -> None:
     assert named == [
         ["mission", "lead", "list"],
         ["mission", "watch", "list"],
+        ["mission", "claim", "show"],
         ["mission", "watch", "remove", "--task", "<task_id>"],
     ]
     for command in named:
         parser.parse_args(command)
+
+
+def test_the_prompt_ends_a_pass_that_goes_on_after_a_pause_when_the_claim_is_gone() -> None:
+    """The hub does not enforce it (ADR-2807 section 6), so the session has to read it."""
+    assert "When this pass goes on after a pause, first read who holds the claim" in delivery.DUTIES
+    assert "end it without a further write when another orchestrator does." in delivery.DUTIES
 
 
 def test_a_pass_handed_over_late_starts_with_the_whole_claim(hosted: Hosted) -> None:
@@ -168,15 +175,6 @@ def test_a_turn_with_the_prompt_of_a_cancelled_pass_loses_no_event(hosted: Hoste
     hosted.steer("pause")
     begin(hosted, found["prompt_id"])
     assert (hosted.row().last_pass, hosted.kept(task)) == (None, "idle")
-
-
-def test_the_id_of_a_pass_follows_from_its_user_and_its_time(hosted: Hosted) -> None:
-    hosted.sweep()
-    key = hosted.row().pass_id
-    assert key is not None
-    ms = uuid7_ms(str(key))
-    assert key == passes.key_of(hosted.user, ms)
-    assert key not in {passes.key_of(hosted.user, ms + 1), passes.key_of(OWN, ms)}
 
 
 def test_a_pass_waits_for_a_session_that_serves_its_tools(crew: Crew) -> None:

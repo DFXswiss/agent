@@ -93,6 +93,17 @@ With write rights such a text could do harm, so the bound does not rest on the m
 - There is no feature switch for this: the watched task itself is the start, and `mission passes pause` stops the passes at any time.
 - Follow-up: a stored mission record starts the schedule as well, and the page "Orchestrator" shows the state and the cost of the passes.
 
+### 6. A pass that goes on after a pause for the model quota (2026-12-27)
+
+- The model quota can suspend the hosted orchestrator in the middle of a pass; the claim expires after 45 minutes, and another orchestrator may take it before the session goes on.
+- The session then reads `mission claim show` first and ends the pass without a further write when another orchestrator holds the claim.
+  The prompt of the pass (`agent_hub.orchestration.delivery`) and the topic `hosted-orchestrator` say so.
+- This is a rule for the session, and the hub does not enforce it: a session that ignores it can write on a task or a pull request nobody leads.
+- The hub does enforce the lead of a task and of a pull request, before the write and again in its transaction, so a write on what another orchestrator leads is refused in this case too.
+- Why the hub does not refuse by the claim: it cannot tell a person's turn from the turn of a pass reliably.
+  A Telegram text of the user is signed with the key of the orchestrator's agent, a prompt over the relay can arrive before the device's report of that turn, and text typed while the session works makes no transition.
+  A refusal would therefore also hit what the person has just ordered, which weighs more than a rare second write of a pass.
+
 ## Consequences
 
 - An older runner or guest applies the wider profile unchanged, because both apply the profile the hub sends (E-76); a running session gets the new types with its next start or resume.

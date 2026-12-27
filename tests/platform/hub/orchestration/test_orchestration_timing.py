@@ -9,8 +9,7 @@ check (`POST /v1/tasks/{task}/prompts` by its task, `POST /v1/workgroups/{wg}/me
 `POST /v1/events` with the largest batch, the led task last).
 The check alone, for each write it guards: called by the leading orchestrator itself, so every statement runs and
 nothing is refused. This is what the check adds to a write that goes on; its bound covers each of its statements. The
-second check of the same write is measured apart, in a transaction that holds the audit lock. What both add for the
-hosted orchestrator (the claim on the passes) is in `test_passes_timing.py`.
+second check of the same write is measured apart, in a transaction that holds the audit lock.
 """
 
 from __future__ import annotations

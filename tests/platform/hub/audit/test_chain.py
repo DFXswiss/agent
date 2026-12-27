@@ -3,6 +3,8 @@ section 2.9 against hand-computed vectors, tamper detection on a copy and in the
 
 from __future__ import annotations
 
+import asyncio
+import contextvars
 import json
 import re
 import threading
@@ -33,6 +35,7 @@ from agent_hub.audit.chain import (
     verify_rows,
 )
 from agent_hub.crypto.errors import CryptoError
+from agent_hub.http import timing
 from tests.platform.contracts.harness import Contracts
 from tests.platform.hub.conftest import FixedClock, HubDatabase
 
@@ -543,6 +546,48 @@ def test_a_recheck_runs_under_the_lock_and_rolls_the_write_back(
     assert seen == [True]
     assert chain.append_audit(writer, ROW_1).seq == 3
     assert verify_chain(writer).ok
+
+
+def test_a_worker_keeps_the_check_when_its_request_is_cancelled(writer: psycopg.Connection[Any]) -> None:
+    """The worker thread outlives the block of `rechecked`, and its transaction may still commit."""
+    begun, go = threading.Event(), threading.Event()
+    refused: list[str] = []
+
+    def refuse(_connection: psycopg.Connection[Any]) -> None:
+        raise RuntimeError("the state changed")
+
+    def write() -> None:
+        begun.set()
+        assert go.wait(30)
+        try:
+            chain.append_audit(writer, ROW_1)
+        except RuntimeError as error:
+            refused.append(str(error))
+
+    async def request() -> None:
+        with chain.rechecked(refuse):
+            await asyncio.to_thread(write)
+
+    async def cancelled() -> None:
+        running = asyncio.create_task(request())
+        assert await asyncio.to_thread(begun.wait, 30)
+        running.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await running
+        go.set()
+
+    asyncio.run(cancelled())  # it joins the worker thread at its end
+    assert (refused, list(read_audit(writer))) == (["the state changed"], [])
+
+
+def test_a_task_that_outlives_a_request_runs_without_its_check(writer: psycopg.Connection[Any]) -> None:
+    def refuse(_connection: psycopg.Connection[Any]) -> None:
+        raise RuntimeError("the state changed")
+
+    with chain.rechecked(refuse):
+        assert timing.owned_context("task", "y").run(chain.append_audit, writer, ROW_1).seq == 1
+        with pytest.raises(RuntimeError, match="the state changed"):
+            contextvars.copy_context().run(chain.append_audit, writer, ROW_1)
 
 
 def test_a_held_row_is_checked_when_it_is_held(writer: psycopg.Connection[Any]) -> None:

@@ -6,11 +6,9 @@ each watched by another user, which every look reads; 200,000 leads of other use
 tasks, each with an open event, 5,000 of them led by another orchestrator; 200,000 turns and rests of 2,000 sessions of
 other tasks; 20 earlier sessions of the measured orchestrator with 1,000 turns each, all with a platform prompt.
 
-The paths beside the routes: the transitions with which the orchestrator's session begins a turn (`delivery.began`) - of
-the largest pass, which it delivers, of a pass cancelled meanwhile, of a person after a pass and of a person after a
-person - and the hosted orchestrator's writes while another orchestrator holds the claim: a write refused by the first
-check, the second check alone under the audit lock, a Telegram text to the orchestrator's own task, and, after a person
-began a turn, a write that goes on after both checks.
+The paths beside the routes: the transitions with which the orchestrator's session begins a turn with a platform prompt
+(`delivery.began`) - of the largest pass, which it delivers, and of another prompt while that pass is open - and a write
+of the hosted orchestrator that goes on after both checks of the lead (`gate`).
 """
 
 from __future__ import annotations
@@ -24,17 +22,14 @@ from uuid import UUID
 import psycopg
 import pytest
 
-from agent_hub.audit.chain import AUDIT_LOCK, WAIT_AUDIT_LOCK
 from agent_hub.crypto.ids import uuid7
-from agent_hub.errors import HubError
 from agent_hub.http import limits, timing
 from agent_hub.monitorops import messages
-from agent_hub.orchestration import delivery, events, gate, passes
-from agent_hub.orchestration.holder import HOSTED
+from agent_hub.orchestration import delivery, events, passes
 from tests.platform.hub.autofix.test_autofix_timing import BOUND_SECONDS, Bench, Timer, figures
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.orchestration.hosted_support import PASSES, Hosted
-from tests.platform.hub.orchestration.support import Crew, refusal
+from tests.platform.hub.orchestration.support import Crew
 from tests.platform.hub.pulls.routes.test_pulls_read_timing import V7
 from tests.platform.hub.quiet import quiet
 
@@ -206,9 +201,7 @@ def test_the_passes_stay_below_100_ms(
     assert len(pages) == 3 * 21  # 1,001 users
     measured["a page of the job's look at the users"] = pages
     measured |= delivered(hosted, owner, bench, traced)
-    steer("pause")  # the session rests, so the claim is free
-    measured |= turns(hosted, owner, bench, traced)
-    measured |= lost(hosted, owner, bench, traced)
+    measured |= writes(hosted, bench, traced)
     for name, durations in measured.items():
         print("ms max/p99/median", name, [round(value, 1) for value in figures(durations)])
     over = {name: max(durations) for name, durations in measured.items() if max(durations) >= BOUND_SECONDS}
@@ -221,16 +214,18 @@ REOPEN = (
 )
 
 
-def begin(hosted: Hosted, reason: str | None, **named: str) -> None:
-    """The resting session begins a turn, as its device's outbox reports it in one request."""
+def begin(hosted: Hosted, prompt: str) -> None:
+    """The resting session begins a turn with a platform prompt, as its device's outbox reports it."""
     outbox = hosted.crew.checkpoints.outbox
-    item = outbox.transition(outbox.position() + 1, hosted.session, "working", reason, **named)
+    seq = outbox.position() + 1
+    item = outbox.transition(seq, hosted.session, "working", "platform_prompt", platform_prompt_id=prompt)
     [(_seq, _status, error)] = outbox.statuses(item)
     assert error is None, error
 
 
 def delivered(hosted: Hosted, owner: psycopg.Connection[Any], bench: Bench, traced: Traced) -> dict[str, list[float]]:
-    """The transition that delivers the largest open pass (module docstring), each call with a pass of its own."""
+    """The turn of the largest open pass, which it delivers, and that of another platform prompt (module docstring),
+    each call with a pass of its own."""
     hosted.sweep()
     row, key = hosted.row(), uuid7()
     assert len(row.event_tasks) == events.EVENTS_MAX
@@ -244,112 +239,39 @@ def delivered(hosted: Hosted, owner: psycopg.Connection[Any], bench: Bench, trac
         owner.execute(REOPEN, (key, *order, hosted.user))
 
     def turn() -> None:
-        prompt = messages.stable_id(delivery.PROMPT_KIND, UUID(key))
-        begin(hosted, "platform_prompt", platform_prompt_id=str(prompt))
+        begin(hosted, str(messages.stable_id(delivery.PROMPT_KIND, UUID(key))))
         found = hosted.row()
-        assert (found.pass_id, found.last_pass, found.turn_pass) == (None, UUID(key), UUID(key))
+        assert (found.pass_id, found.last_pass) == (None, UUID(key))
 
-    name = "POST /v1/device/outbox: the turn that delivers the largest pass"
-    bench.routes[name], bench.resets[name] = turn, reopen
-    found = {name: traced.measure(bench, name)}
+    def other() -> None:
+        begin(hosted, uuid7())
+        assert hosted.row().pass_id == UUID(key)
+
+    paths = {"the turn that delivers the largest pass": turn, "the turn of another platform prompt": other}
+    found = {}
+    for path, call in paths.items():
+        name = f"POST /v1/device/outbox: {path}"
+        bench.routes[name], bench.resets[name] = call, reopen
+        found[name] = traced.measure(bench, name)
     hosted.rest()
     return found
 
 
-MARK = "UPDATE hub.orchestrator_passes SET turn_pass = %s WHERE user_id = %s"
+def writes(hosted: Hosted, bench: Bench, traced: Traced) -> dict[str, list[float]]:
+    """A write of the hosted orchestrator that goes on after both checks of the lead (module docstring)."""
+    crew, tasks = hosted.crew, [""]
 
-
-def turns(hosted: Hosted, owner: psycopg.Connection[Any], bench: Bench, traced: Traced) -> dict[str, list[float]]:
-    """The turns that deliver no pass (module docstring), each from a session that rests."""
-    cancelled = passes.key_of(hosted.user, 1_790_000_000_000)
-    prompt = str(messages.stable_id(delivery.PROMPT_KIND, cancelled))
-
-    def resting(marked: UUID | None) -> Callable[[], None]:
-        def reset() -> None:
-            hosted.hub.clock.advance(1)
-            hosted.rest()
-            owner.execute(MARK, (marked, hosted.user))
-
-        return reset
-
-    def late() -> None:
-        begin(hosted, "platform_prompt", platform_prompt_id=prompt)
-        assert hosted.row().turn_pass == cancelled
-
-    def person() -> None:
-        begin(hosted, None)
-        assert hosted.row().turn_pass is None
-
-    outbox = "POST /v1/device/outbox: the turn of "
-    cases = {
-        outbox + "a cancelled pass": (late, None),
-        outbox + "a person after a pass": (person, cancelled),
-        outbox + "a person after a person": (person, None),
-    }
-    found = {}
-    for name, (turn, marked) in cases.items():
-        bench.routes[name], bench.resets[name] = turn, resting(marked)
-        found[name] = traced.measure(bench, name)
-    resting(cancelled)()
-    return found
-
-
-def lost(hosted: Hosted, owner: psycopg.Connection[Any], bench: Bench, traced: Traced) -> dict[str, list[float]]:
-    """The hosted orchestrator's writes while another orchestrator holds the claim (module docstring)."""
-    crew, tasks = hosted.crew, [hosted.crew.task()]
-    owner.execute(MARK, (uuid7(), hosted.user))
-    hosted.state("working")
-    route, path = ("POST", "/v1/tasks/{task}/close"), {"task": tasks[0]}
-    again = gate.check(crew.hub.app.state.hub, hosted.user, HOSTED, route, path, b"{}")  # nobody holds the claim
-    assert again is not None
-    crew.hub.clock.advance(1)
-    assert crew.main.claim("take")[0] == 200
-
-    def close() -> tuple[int, Any]:
-        return crew.hosted.send("POST", f"/v1/tasks/{tasks[-1]}/close", {}, contract=False)
-
-    def refused() -> None:
-        assert refusal(close()) == (409, "claim_held", crew.main.holder)
-
-    def closed() -> None:
-        answer = close()
+    def close() -> None:
+        answer = crew.hosted.send("POST", f"/v1/tasks/{tasks[-1]}/close", {}, contract=False)
         assert answer[0] == 200, answer
-
-    def judged() -> float:
-        """The second check of the lost pass under the audit lock, without the wait for it."""
-        with crew.hub.pool.connection() as connection, connection.transaction(force_rollback=True):
-            connection.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))
-            started = time.perf_counter()
-            with pytest.raises(HubError, match="conflict"):
-                again(connection)
-            return time.perf_counter() - started
 
     def fresh() -> None:
         crew.hub.clock.advance(1)
         tasks.append(crew.task())
 
-    scene = crew.checkpoints.scene
-    text: dict[str, Any] = {}
-
-    def texted() -> None:
-        answer = crew.hosted.send("POST", f"/v1/tasks/{hosted.task}/prompts", text, contract=False)
-        assert answer[0] == 200, answer
-
-    def sealed() -> None:
-        crew.hub.clock.advance(1)
-        text.update(event=scene.prompt(scene.writer, hosted.task), running_only=True)
-
-    first, on = "check: a write of a pass whose claim is lost", "a write after both checks of the claim"
-    telegram = "a Telegram text in the turn of a pass whose claim is lost"
-    bench.routes |= {first: refused, telegram: texted, on: closed}
-    bench.resets |= {first: lambda: crew.hub.clock.advance(1), telegram: sealed, on: fresh}
-    found = {first: traced.measure(bench, first)}
-    found["second check alone: a write of a pass whose claim is lost"] = [judged() for _ in range(110)][10:]
-    found[telegram] = traced.measure(bench, telegram)
-    crew.hub.clock.advance(1)
-    hosted.rest()
-    begin(hosted, None)  # a person's prompt
-    return found | {on: traced.measure(bench, on)}
+    name = "a write after both checks of the lead"
+    bench.routes[name], bench.resets[name] = close, fresh
+    return {name: traced.measure(bench, name)}
 
 
 def _alone(crew: Crew, work: Callable[[psycopg.Connection[Any]], object]) -> float:

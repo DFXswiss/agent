@@ -15,12 +15,6 @@ transition until the hub took it. So a pass the session works on is cancelled on
 claim expired or the user paused, or from a device whose runner names no prompt; its events are open again then and may
 be named twice. None is ever lost.
 
-The same transitions say whose turn it is (`turn_pass`, read by `gate`), in the order the device wrote them and never by
-their times, as all of one request carry the same: the prompt of a pass sets it, also of one cancelled meanwhile; a turn
-a person began clears it; any other platform prompt leaves it, as after a pause for the model quota the runner lets the
-pass go on. It outlives the turn for that reason alone: `gate` reads it only while the session works. A report alone
-sets it too, for a runner that names no prompt.
-
 The text names the cause, the IDs of the tasks and the kinds of their events (`text`). It carries no title and no text
 of a task, of GitHub or of a log.
 """
@@ -40,12 +34,10 @@ from agent_hub.agents.orchestrator import MISSING
 from agent_hub.attention.derive import CREDIT_EMPTY, URGENCY_HOLD
 from agent_hub.audit.chain import AUDIT_LOCK, WAIT_AUDIT_LOCK
 from agent_hub.audit.recorder import unchanged
-from agent_hub.crypto.ids import uuid7_ms
 from agent_hub.errors import HubError
 from agent_hub.monitorops import messages, notices
 from agent_hub.orchestration import events, passes, store
 from agent_hub.orchestration.holder import HOSTED
-from agent_hub.sessions.prompts import PLATFORM_TURN
 
 Connection = psycopg.Connection[Any]
 KIND = "monitor"
@@ -66,7 +58,8 @@ DUTIES = "\n".join(
         "Do one pass as the topic `hosted-orchestrator` of the rules says, with the tool `run` of the server"
         " `orchestrator`:",
         '1. Read who leads what (`["mission", "lead", "list"]`) and the watched tasks'
-        ' (`["mission", "watch", "list"]`).',
+        ' (`["mission", "watch", "list"]`). When this pass goes on after a pause, first read who holds the claim'
+        ' (`["mission", "claim", "show"]`) and end it without a further write when another orchestrator does.',
         "2. Look after the work of the mission in this order: red checks on `develop` or `staging`, missing heavy"
         " suites where the user's standing instructions allow them, questions of tasks, pull requests with red checks,"
         " a conflict or open findings, merge blockers, stuck tasks, finished tasks to close, finished pull requests to"
@@ -170,74 +163,40 @@ def outcome(  # noqa: PLR0917 - one report of a device
     if outcome != "delivered":
         unchanged()
         return {"state": "open"}
-    turn = row.turn_pass if connection.execute(_PERSONS_TURN, (session, PLATFORM_TURN)).fetchone() else key
-    _deliver(connection, device, user, row, session, now, turn)
+    _deliver(connection, device, user, row, session, now)
     return {"state": "delivered"}
 
 
-_PERSONS_TURN = "SELECT 1 FROM hub.session WHERE id = %s AND state = 'working' AND state_reason IS DISTINCT FROM %s"
-"""Whether the session is in a turn a person began: a report that comes that late says nothing about it."""
-_PASSES_OF = (
-    f"SELECT o.user_id, p.pass_id, p.last_pass, p.turn_pass FROM hub.session s JOIN {ROWS} o ON o.task_id = s.task_id"
-    " JOIN hub.orchestrator_passes p ON p.user_id = o.user_id WHERE s.id = %s AND s.depth = 0"
+_OPEN_OF = (
+    f"SELECT o.user_id, p.pass_id FROM hub.session s JOIN {ROWS} o ON o.task_id = s.task_id"
+    " JOIN hub.orchestrator_passes p ON p.user_id = o.user_id WHERE s.id = %s AND s.depth = 0 AND p.pass_id IS NOT NULL"
 )
+"""The open pass of the user whose hosted orchestrator the session is the main one of."""
 
 
-def _pass_of(user: UUID, prompt: UUID | None, known: Sequence[UUID | None]) -> UUID | None:
-    """The pass of the user whose prompt `prompt` is: one of `known`, or one no row names any more (`passes.key_of`)."""
-    if prompt is None:
-        return None
-    keys = (*known, passes.key_of(user, uuid7_ms(str(prompt))))
-    return next((key for key in keys if key is not None and messages.stable_id(PROMPT_KIND, key) == prompt), None)
-
-
-def began(  # noqa: PLR0917 - one transition
-    connection: Connection,
-    device: UUID,
-    session: UUID,
-    now: datetime,
-    prompt: UUID | None,
-    reason: str | None,
-    changed: bool,
-) -> None:
-    """The session reported `working` with `reason` and, for a platform prompt, its ID; `changed`: the hub saw it in
-    another state before. The open pass `prompt` belongs to is delivered, and the row names the pass whose turn it is
-    (module docstring). Only a hosted orchestrator's main session has a row; nothing is locked or written when it stands
-    right already. The caller applied the transition, so it holds the session's row, as every transition does before it
-    takes the audit lock."""
-    found = connection.execute(_PASSES_OF, (session,)).fetchone()
-    if found is None:
+def began(connection: Connection, device: UUID, session: UUID, now: datetime, prompt: UUID) -> None:
+    """The session began a turn with the platform prompt `prompt`: the open pass it belongs to is delivered (module
+    docstring). Any other prompt locks and writes nothing. The caller applied the transition, so it holds the session's
+    row, as every transition does before it takes the audit lock."""
+    found = connection.execute(_OPEN_OF, (session,)).fetchone()
+    if found is None or messages.stable_id(PROMPT_KIND, found[1]) != prompt:
         return
-    user, opened, last, turn = found
-    key = _pass_of(user, prompt, (opened, last))
-    if key is None and (reason == PLATFORM_TURN or not changed):
-        return  # another platform prompt, or the same turn again
-    if key == turn and (key is None or key != opened):
-        return
+    user, key = found
     connection.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))
     row = passes.read_row(connection, user, lock=True)
-    if key is not None and row.pass_id == key and notices.serving_owner(connection, user) == (session, device):
-        _deliver(connection, device, user, row, session, now, key)
-    elif row.turn_pass != key:
-        connection.execute("UPDATE hub.orchestrator_passes SET turn_pass = %s WHERE user_id = %s", (key, user))
+    if row.pass_id == key and notices.serving_owner(connection, user) == (session, device):
+        _deliver(connection, device, user, row, session, now)
 
 
 def _deliver(  # noqa: PLR0917 - one delivery
-    connection: Connection,
-    device: UUID,
-    user: UUID,
-    row: passes.Row,
-    session: UUID,
-    now: datetime,
-    turn: UUID | None,
+    connection: Connection, device: UUID, user: UUID, row: passes.Row, session: UUID, now: datetime
 ) -> None:
-    """The open pass of the locked `row` is the last one, and the claim starts anew with it; `turn`: the pass whose turn
-    the orchestrator is in then."""
+    """The open pass of the locked `row` is the last one, and the claim starts anew with it."""
     connection.execute(
         "UPDATE hub.orchestrator_passes SET last_pass = pass_id, last_cause = cause, last_at = %s, last_session = %s,"
-        " pass_id = NULL, cause = NULL, ordered_at = NULL, event_tasks = NULL, event_kinds = NULL, led_tasks = NULL,"
-        " turn_pass = %s WHERE user_id = %s",
-        (now, session, turn, user),
+        " pass_id = NULL, cause = NULL, ordered_at = NULL, event_tasks = NULL, event_kinds = NULL, led_tasks = NULL"
+        " WHERE user_id = %s",
+        (now, session, user),
     )
     claim = store.claim(connection, user, now)
     if claim is not None and claim.holder == HOSTED:

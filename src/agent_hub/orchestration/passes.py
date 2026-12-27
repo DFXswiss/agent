@@ -34,17 +34,11 @@ whose user watches no task any more is cancelled and its events are open again; 
 `YIELD`, so another orchestrator can take over. A session that ended is placed again for an open pass by
 `agent_hub.monitorops.orchestrator`, with its bounds.
 
-`turn_pass` is the pass whose turn the orchestrator is in, or was in last (`delivery.began`), also when that pass was
-cancelled before the hub learned of the turn: the ID of a pass follows from its user and its time (`key_of`), so its
-prompt is known without a row. A turn a person begins clears it, and it counts only while the session works (`gate`).
-
 The global audit lock comes first, then the row, then the claim and the watched tasks; the routes keep the same order.
 """
 
 from __future__ import annotations
 
-import hashlib
-import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, cast
@@ -92,7 +86,6 @@ class Row:
     last_cause: str | None = None
     last_at: datetime | None = None
     last_session: UUID | None = None
-    turn_pass: UUID | None = None
 
 
 @dataclass(frozen=True)
@@ -134,7 +127,7 @@ class Standing:
 
 _ROW = (
     "SELECT paused_at, not_before, pass_id, cause, ordered_at, event_tasks, event_kinds, led_tasks, last_pass,"
-    " last_cause, last_at, last_session, turn_pass FROM hub.orchestrator_passes WHERE user_id = %s"
+    " last_cause, last_at, last_session FROM hub.orchestrator_passes WHERE user_id = %s"
 )
 _SESSION = (
     "SELECT s.wait_until, EXISTS (SELECT 1 FROM hub.session_access q WHERE q.session_id = s.id AND q.wait IS NOT NULL),"
@@ -290,13 +283,6 @@ def audit(  # noqa: PLR0917 - the parts of one audit row
     )
 
 
-def key_of(user: UUID, ms: int) -> UUID:
-    """The ID of the pass ordered for the user at the Unix time `ms`: a UUIDv7 with that time and, as the rest, bits of
-    SHA-256 over the user and the time. So a pass is recognised from its time alone, also once no row names it."""
-    rest = hashlib.sha256(f"{AUDIT}:{user}:{ms}".encode()).digest()[:10]
-    return UUID(uuid7(ms, rest))
-
-
 def cancel(connection: Connection, user: UUID, row: Row, reason: str, now: datetime) -> None:
     """End the open pass that was never handed over: its events are open again, with the time it was ordered."""
     events.restore(connection, user, row.event_tasks, row.event_kinds, cast(datetime, row.ordered_at))
@@ -319,7 +305,7 @@ def _order(connection: Connection, user: UUID, facts: Facts, now: datetime) -> b
         events.take(connection, user, [event.task for event in found if event not in named])
         return False
     events.take(connection, user, [event.task for event in found])
-    key, cause, until = key_of(user, time.time_ns() // 1_000_000), EVENT if own else SCHEDULE, now + CLAIM
+    key, cause, until = UUID(uuid7()), EVENT if own else SCHEDULE, now + CLAIM
     store.take_claim(connection, user, HOSTED, until, now)
     if facts.claim is None:
         detail: dict[str, Any] = {"holder": HOSTED.name, "holder_agent": None, "until": format_time(until)}

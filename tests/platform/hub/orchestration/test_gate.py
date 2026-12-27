@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
+import threading
 from collections.abc import Callable, Iterator
-from datetime import timedelta
 from typing import Any, get_args
 from uuid import UUID
 
@@ -14,13 +15,15 @@ from pydantic import BaseModel
 from agent_hub.app import collect_routes, discovered_routers
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
+from agent_hub.errors import HubError
 from agent_hub.http import pipeline
 from agent_hub.http.routing import route_spec
 from agent_hub.http.writelog import WRITE_METHODS
 from agent_hub.orchestration import gate
 from agent_hub.orchestration.gate import EXEMPT, GUARDED
-from agent_hub.orchestration.holder import HOSTED, Holder
-from agent_hub.orchestration.store import Target, hand_lead, take_claim
+from agent_hub.orchestration.holder import HOSTED
+from agent_hub.orchestration.store import Target, hand_lead
+from agent_hub.tasks import routes
 from tests.platform.hub.merging.support import HEAD, grant, pull, repo_id
 from tests.platform.hub.orchestration.hosted_support import Hosted
 from tests.platform.hub.orchestration.support import Caller, Crew, refusal
@@ -274,252 +277,66 @@ def test_a_lead_handed_over_after_the_first_check_refuses_the_old_holders_write(
     assert desk.rows(stored) == [(before[0][0] + 1,)]
 
 
-def turn(hosted: Hosted, state: str, reason: str | None = None) -> None:
-    """The orchestrator's session goes to `state`, as its device reports it."""
-    hosted.hub.clock.advance(1)
-    outbox = hosted.crew.checkpoints.outbox
-    [(_seq, _status, error)] = outbox.statuses(outbox.transition(outbox.position() + 1, hosted.session, state, reason))
-    assert error is None
-
-
-def close(crew: Crew) -> tuple[int, Any, Any]:
-    """The hosted orchestrator closes a task of its user."""
-    crew.hub.clock.advance(1)
-    return refusal(crew.hosted.send("POST", f"/v1/tasks/{crew.task()}/close", {}, contract=False))
-
-
-def test_a_pass_that_goes_on_after_its_claim_was_taken_writes_nothing(
+def test_a_write_whose_request_was_cancelled_still_judges_the_lead_again(
     crew: Crew, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The model quota suspends the session in a pass, the claim expires, and the runner lets the turn go on later. The
-    session writes while nobody holds the claim and is refused once another orchestrator does, also when that one takes
-    it between the two checks, while it works on the pass."""
+    """The client goes away while the worker thread of the write runs, and the lead changes hands before the write's
+    transaction: the thread runs on without its request, and its commit would be the old holder's."""
+    task = crew.task()
+    assert crew.main.lead("set", {"task_id": task}, until=crew.later(hours=1))[0] == 200
+    begun, go, ended = threading.Event(), threading.Event(), threading.Event()
+    refused: list[str] = []
+    write, app = routes._run, crew.hub.app.middleware_stack
+
+    def waiting(*work: Any) -> Any:
+        begun.set()
+        assert go.wait(30)
+        try:
+            return write(*work)
+        except HubError as error:
+            refused.append(str((error.detail or {}).get("reason")))
+            raise
+        finally:
+            ended.set()
+
+    async def leaving(scope: Any, receive: Any, send: Any) -> None:
+        request = asyncio.ensure_future(app(scope, receive, send))
+        assert await asyncio.to_thread(begun.wait, 30)
+        request.cancel()
+        await asyncio.wait({request})
+        assert request.cancelled()
+        await send({"type": "http.response.start", "status": 204, "headers": []})
+        await send({"type": "http.response.body", "body": b""})
+
+    with monkeypatch.context() as patched:
+        patched.setattr(routes, "_run", waiting)
+        patched.setattr(crew.hub.app, "middleware_stack", leaving)
+        name = {"Agent-Lead": str(crew.main.name)}
+        gone = crew.main.client.post(f"/v1/tasks/{task}/close", headers=name, json={}, extensions={"contract": False})
+        assert gone.status_code == 204
+    with transaction(crew.hub.pool) as connection:
+        now = crew.hub.clock()
+        hand_lead(connection, UUID(crew.user), Target(task=UUID(task)), None, HOSTED, None, now, force=True)
+    go.set()
+    assert ended.wait(30)
+    rows = crew.checkpoints.outbox.desk.rows("SELECT state FROM hub.task WHERE id = %s", task)
+    assert refused == ["led_by_other"]
+    assert rows != [("closed",)]
+
+
+def test_the_claim_of_another_orchestrator_refuses_no_write(crew: Crew) -> None:
+    """The hub cannot tell a person's order from a pass that goes on (ADR-2807 section 6): the lead alone decides."""
     hosted = Hosted(crew)
-    assert close(crew) == (200, None, None)  # it had no pass yet
     hosted.sweep()
     hosted.passed()
-    turn(hosted, "working", "platform_prompt")
-    turn(hosted, "suspended", "model_quota_exhausted")
-    crew.hub.clock.advance(46 * 60)
-    turn(hosted, "resuming")
-    turn(hosted, "idle")
-    turn(hosted, "working", "platform_prompt")
-    assert crew.main.read()["claim"] is None
-    assert close(crew) == (200, None, None)
-
-    def taken(connection: Any) -> None:
-        now = crew.hub.clock()
-        holder = Holder(UUID(str(crew.main.agent)), "orchestrator")
-        take_claim(connection, UUID(crew.user), holder, now + timedelta(minutes=45), now)
-
-    with monkeypatch.context() as patched:
-        meanwhile(patched, taken)
-        assert close(crew) == (409, "claim_held", crew.main.holder)
-    assert close(crew) == (409, "claim_held", crew.main.holder)
-    assert crew.main.lead("set", {"task_id": crew.task()}, until=crew.later(hours=1))[0] == 200  # the holder works on
-    hosted.replace()  # a session that replaced it goes on with the same pass
-    turn(hosted, "working", "platform_prompt")
-    assert close(crew) == (409, "claim_held", crew.main.holder)
-    turn(hosted, "idle")
-    turn(hosted, "working")  # a person's prompt
-    assert close(crew) == (200, None, None)
-
-
-def reported(hosted: Hosted, *states: tuple[str, str | None, str | None]) -> None:
-    """The orchestrator's device reports the states `(state, reason, platform prompt)` in one request of its outbox, so
-    all of them carry the same time at the hub."""
-    hosted.hub.clock.advance(1)
-    outbox = hosted.crew.checkpoints.outbox
-    items = []
-    for seq, (state, reason, prompt) in enumerate(states, outbox.position() + 1):
-        named = {} if prompt is None else {"platform_prompt_id": prompt}
-        items.append(outbox.transition(seq, hosted.session, state, reason, **named))
-    assert [error for _seq, _status, error in outbox.statuses(*items)] == [None] * len(items)
-
-
-PERSON = ("working", None, None)
-TYPED = ("working", "typed_prompt", None)
-IDLE = ("idle", None, None)
-
-
-def on_pass(prompt: str | None) -> tuple[str, str | None, str | None]:
-    return ("working", "platform_prompt", prompt)
-
-
-@pytest.mark.parametrize("person", [PERSON, TYPED])
-def test_a_persons_turn_after_a_pass_in_one_request_is_never_blocked(crew: Crew, person: Any) -> None:
-    """The report of the pass was lost, and the device's next request brings its turn and the person's."""
-    hosted = Hosted(crew)
-    hosted.sweep()
-    [found] = hosted.listed()
-    reported(hosted, on_pass(found["prompt_id"]), IDLE, person)
-    assert hosted.row().last_pass == UUID(found["id"])
+    hosted.state("working", "platform_prompt")
     crew.hub.clock.advance(46 * 60)
     assert crew.main.claim("take")[0] == 200
-    assert close(crew) == (200, None, None)
-
-
-def test_a_pass_after_a_persons_turn_in_one_request_is_refused(crew: Crew) -> None:
-    hosted = Hosted(crew)
-    hosted.sweep()
-    [found] = hosted.listed()
-    reported(hosted, PERSON, IDLE, on_pass(found["prompt_id"]))
-    crew.hub.clock.advance(46 * 60)
-    assert crew.main.claim("take")[0] == 200
-    assert close(crew) == (409, "claim_held", crew.main.holder)
-    reported(hosted, IDLE, on_pass(uuid7()))  # the prompt of another notice: the pass goes on with it
-    assert close(crew) == (409, "claim_held", crew.main.holder)
-    reported(hosted, IDLE, PERSON, IDLE, on_pass(uuid7()))
-    assert close(crew) == (200, None, None)
-
-
-QUOTA = (("suspended", "model_quota_exhausted", None), ("resuming", None, None))
-ON = ("working", "platform_prompt", "another")
-"""The turn of a platform prompt that is no pass's: a continuation, a wake or another notice."""
-
-
-@pytest.mark.parametrize(
-    ("before", "after", "held"),
-    [
-        pytest.param((), (IDLE,), False, id="the pass ended"),
-        pytest.param((), QUOTA[:1], False, id="paused"),
-        pytest.param((), (*QUOTA, IDLE), False, id="resumed at rest"),
-        pytest.param((), (*QUOTA, IDLE, ON), True, id="goes on after the pause"),
-        pytest.param((), (IDLE, *QUOTA, IDLE, ON), True, id="goes on after an interrupt and the pause"),
-        pytest.param((), (IDLE, ON), True, id="goes on after an error, or a notice"),
-        pytest.param((), (*QUOTA, PERSON), False, id="resumed for a person"),
-        pytest.param((), (IDLE, TYPED), False, id="a person typed"),
-        pytest.param((), (IDLE, PERSON, IDLE, ON), False, id="a notice after a person"),
-        pytest.param((PERSON, IDLE), (), True, id="after a person"),
-    ],
-)
-def test_the_claim_holds_the_orchestrator_back_only_in_the_turn_of_a_pass(
-    crew: Crew, before: tuple[Any, ...], after: tuple[Any, ...], held: bool
-) -> None:
-    """Every order of the turns in one request of the device. At rest a write comes from a turn the device has not
-    reported yet, as the first one a person ordered."""
-    hosted = Hosted(crew)
-    hosted.sweep()
-    [found] = hosted.listed()
-    named = [(state, reason, uuid7() if prompt == "another" else prompt) for state, reason, prompt in after]
-    reported(hosted, *before, on_pass(found["prompt_id"]), *named)
-    crew.hub.clock.advance(46 * 60)
-    assert crew.main.claim("take")[0] == 200
-    assert close(crew) == ((409, "claim_held", crew.main.holder) if held else (200, None, None))
-
-
-def prompt(crew: Crew, task: str, *, telegram: bool = True) -> tuple[int, Any, Any]:
-    """The hosted orchestrator's agent sends a prompt to the task, as the guest does with a Telegram text."""
-    crew.hub.clock.advance(1)
-    scene = crew.checkpoints.scene
-    body = {"event": scene.prompt(scene.writer, task), **({"running_only": True} if telegram else {})}
-    return refusal(crew.hosted.send("POST", f"/v1/tasks/{task}/prompts", body, contract=False))
-
-
-def test_a_telegram_text_after_a_pass_is_accepted_and_its_turn_ends_the_refusals(crew: Crew) -> None:
-    hosted = Hosted(crew)
-    hosted.sweep()
-    [found] = hosted.listed()
-    reported(hosted, on_pass(found["prompt_id"]), IDLE)
-    crew.hub.clock.advance(46 * 60)
-    assert crew.main.claim("take")[0] == 200
-    assert prompt(crew, hosted.task) == (200, None, None)
-    reported(hosted, PERSON)
-    assert hosted.row().turn_pass is None
-    assert close(crew) == (200, None, None)
-
-
-def test_a_telegram_text_in_the_turn_of_a_pass_gives_the_pass_nothing(
-    crew: Crew, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The claim is taken between the two checks of the text, and neither holds it back. The pass still writes nowhere:
-    not to another task, whatever the prompt says, and not to its own without the mark of such a text."""
-    hosted = Hosted(crew)
-    hosted.sweep()
-    [found] = hosted.listed()
-    reported(hosted, on_pass(found["prompt_id"]))
-    crew.hub.clock.advance(46 * 60)
-
-    def taken(connection: Any) -> None:
-        now = crew.hub.clock()
-        holder = Holder(UUID(str(crew.main.agent)), "orchestrator")
-        take_claim(connection, UUID(crew.user), holder, now + timedelta(minutes=45), now)
-
-    with monkeypatch.context() as patched:
-        meanwhile(patched, taken)
-        assert prompt(crew, hosted.task) == (200, None, None)
-    lost = (409, "claim_held", crew.main.holder)
-    assert close(crew) == lost
-    assert prompt(crew, crew.task()) == lost
-    assert prompt(crew, hosted.task, telegram=False) == lost
-    assert prompt(crew, hosted.task) == (200, None, None)
-    assert crew.main.lead("set", {"task_id": hosted.task}, until=crew.later(hours=1))[0] == 200
-    assert prompt(crew, hosted.task) == (409, "led_by_other", crew.main.holder)
-
-
-@pytest.mark.parametrize("earlier", [False, True])
-def test_the_turn_of_a_pass_cancelled_before_it_was_reported_writes_nothing(crew: Crew, earlier: bool) -> None:
-    """The claim expired before the device's transition came: no row names the pass any more. `earlier`: the user had a
-    pass before. Its events are open again, and nobody else's claim ends."""
-    hosted = Hosted(crew)
-    if earlier:
-        hosted.sweep()
-        hosted.passed()
-        reported(hosted, PERSON, IDLE)
-        crew.hub.clock.advance(30 * 60)
-    task = hosted.watched()
-    hosted.turn(task, "idle")
-    hosted.sweep()
-    [found] = hosted.listed()
-    hosted.sweep(minutes=46)
-    assert (hosted.steps()[-1], hosted.row().pass_id, hosted.kept(task)) == ("cancelled", None, "idle")
-    assert crew.main.claim("take")[0] == 200
-    last = hosted.row().last_pass
-    reported(hosted, on_pass(found["prompt_id"]))
-    assert close(crew) == (409, "claim_held", crew.main.holder)
-    row = hosted.row()
-    assert (row.last_pass, row.turn_pass, hosted.kept(task)) == (last, UUID(found["id"]), "idle")
-    assert crew.main.read()["claim"]["holder"] == crew.main.holder
-    reported(hosted, IDLE, PERSON)
-    assert close(crew) == (200, None, None)
-
-
-@pytest.mark.parametrize("prompted", [False, True])
-def test_a_report_that_comes_after_a_persons_turn_blocks_nothing(crew: Crew, prompted: bool) -> None:
-    """`prompted`: the runner names the prompt of the turn; one from before does not, and the report is all it sends."""
-    hosted = Hosted(crew)
-    hosted.sweep()
-    [found] = hosted.listed()
-    reported(hosted, on_pass(found["prompt_id"] if prompted else None), IDLE, PERSON)
-    assert hosted.report(found["id"]) == (200, {"state": "delivered"})
-    crew.hub.clock.advance(46 * 60)
-    assert crew.main.claim("take")[0] == 200
-    assert close(crew) == (200, None, None)
-
-
-def test_a_repeated_state_of_a_turn_keeps_whose_it_is(crew: Crew) -> None:
-    """The state again, as after a refused transition: the prompt it names counts, and without one nothing changes."""
-    hosted = Hosted(crew)
-    hosted.sweep()
-    [found] = hosted.listed()
-    reported(hosted, PERSON)
-    reported(hosted, on_pass(found["prompt_id"]))
-    assert hosted.row().turn_pass == UUID(found["id"])
-    reported(hosted, PERSON)
-    assert hosted.row().turn_pass == UUID(found["id"])
-
-
-def test_a_session_of_an_ordinary_task_says_nothing_about_the_passes(crew: Crew) -> None:
-    hosted = Hosted(crew)
-    hosted.sweep()
-    [found] = hosted.listed()
-    reported(hosted, on_pass(found["prompt_id"]))
-    before, own = hosted.row(), hosted.session
-    _task, hosted.session = crew.checkpoints.outbox.session()
-    hosted.rest()
-    reported(hosted, PERSON, IDLE, on_pass(found["prompt_id"]), IDLE)
-    hosted.session = own
-    assert hosted.row() == before
+    led, free = crew.task(), crew.task()
+    assert crew.main.lead("set", {"task_id": led}, until=crew.later(hours=1))[0] == 200
+    assert crew.hosted.send("POST", f"/v1/tasks/{free}/close", {}, contract=False)[0] == 200
+    answer = crew.hosted.send("POST", f"/v1/tasks/{led}/close", {}, contract=False)
+    assert refusal(answer) == (409, "led_by_other", crew.main.holder)
 
 
 def test_the_own_lead_of_a_pull_request_leaves_its_task_free(crew: Crew) -> None:
