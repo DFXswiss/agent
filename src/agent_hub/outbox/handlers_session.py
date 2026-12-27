@@ -41,7 +41,7 @@ MOVE = "move"
 
 
 def prepare(push: PushContext, items: Sequence[RawItem]) -> None:
-    """Before the push takes the audit lock (`agent_hub.outbox.process`, ahead of its event phase and of every item, as
+    """Before the push takes the audit lock (`agent_hub.outbox.process`, ahead of every item, as
     an earlier item of the same push may hold the audit lock already; the push's own row of `hub.device_stream` is
     locked by then): the rooms its session transitions need (module
     docstring), by kind and session in `push.rooms`. Only for sessions of the pushing device; an item whose body is
