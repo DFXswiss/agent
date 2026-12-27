@@ -12,14 +12,17 @@ without a conflict; a file without these lines is read as well and stays without
 column is read as one that is not ignored.
 
     python3 scripts/last_test_results.py --ignore "<run>" <time> <task>
+    python3 scripts/last_test_results.py --ignore "<run>" <time> "106.2 ms: <statement or call>"
     python3 scripts/last_test_results.py --unignore "<run>"
 
 set and take back `ignored_until`. Until that time (`2027-01-10T00:00:00Z`) the row holds nothing back, whatever it
-says. A time that is set lies at most `IGNORE_DAYS` days ahead, and its entry names the agent.dfx.swiss task that
-repairs the row (`refused`, ADR-3374), so a list without a folder of entries takes none. A time from before that rule
-stays until it comes, at most 30 days ahead at every moment a check reads it (`ignored` of
+says. The entry of a time that is set says why (`refused`, ADR-3374), so a list without a folder of entries takes none:
+it names the agent.dfx.swiss task that repairs the row, at most `IGNORE_DAYS` days ahead, or, for a run that is red only
+because something took over 100 ms, the measured value with its statement or call, at most 30 days ahead. A time from
+before that rule stays until it comes, at most 30 days ahead at every moment a check reads it (`ignored` of
 `scripts/response_times.py`). When it may be used says `images/harness/topics/tests.md`. A pass that is entered takes
-the time back by itself, a failure leaves it. Nothing here changes a result.
+the time back by itself. A failure leaves it, but takes back one with an overrun: nobody has said yet that the new run
+is red for that alone (`renewed`). Nothing here changes a result.
 
 A file whose header has no `ignored_until` yet keeps that form: only a row that is ignored gets the column, so a change
 of one row changes no other line. `--column` gives the header and every row the column.
@@ -114,8 +117,9 @@ TIME_FORM = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", re.ASCII)
 CLOCKS = timedelta(minutes=5)
 """How far the clocks of two machines may lie apart before a run counts as one of the future."""
 IGNORE_DAYS = 3
-"""How far ahead a time that is set for a row of this list may lie (ADR-3374). The hub has the same number
-(`agent_hub.automerge.ignores.AHEAD`); the list of response times keeps its own one."""
+"""How far ahead a time with a repair task may lie for a row of this list (ADR-3374). The hub has the same number
+(`agent_hub.automerge.ignores.AHEAD`); an overrun and the list of response times have the one of
+`scripts/response_times.py`."""
 CALLER = "heavy-results"
 """The workflow that calls the heavy suites, so the `workflow_name` of their jobs."""
 BRANCH = "develop"
@@ -677,12 +681,26 @@ def store(file: Path, rows: Rows, every: bool = False) -> None:
 
 
 def save(file: Path, rows: Rows, now: datetime, tasks: Mapping[str, str] | None = None) -> None:
-    """Make `rows` the list: with an entry where it has a folder for them, else in the file. `tasks` names who repairs a
-    row whose `ignored_until` is set now, which only an entry can hold."""
+    """Make `rows` the list: with an entry where it has a folder for them, else in the file. `tasks` says why a row
+    whose `ignored_until` is set now is ignored, which only an entry can hold."""
     if entries.folder(file).is_dir():
         entries.write(entries.TESTS, file, file_rows(file), rows, now, tasks=tasks)
     else:
         store(file, rows)
+
+
+def renewed(file: Path, old: Rows, rows: Rows) -> Rows:
+    """`rows` in which a new run that failed takes the time back its row in `old` has for an overrun: the reason was
+    given for the run before, and another failure would hide behind it."""
+    named = entries.repairs(entries.TESTS, entries.held(file))
+    return {
+        name: run._replace(ignored_until="")
+        if run.result == "fail"
+        and times.bare(run) != times.bare(old.get(name, EMPTY))
+        and entries.overrun(named.get((name, run.ignored_until), ""))
+        else run
+        for name, run in rows.items()
+    }
 
 
 def enter(file: Path, found: Rows, definition: Any, now: datetime) -> None:
@@ -693,24 +711,30 @@ def enter(file: Path, found: Rows, definition: Any, now: datetime) -> None:
     with times.alone(file):
         names = [run.name for run in definition.runs]
         if file.exists() and file_rows(file):
-            save(file, merged(refillable(held(file), now), found, names, now), now)
+            old = refillable(held(file), now)
+            save(file, renewed(file, old, merged(old, found, names, now)), now)
         else:
             store(file, merged({}, found, names, now))
 
 
-def refused(until: str, task: str, now: datetime) -> str:
-    """Why no row may be ignored until this time in the future from `now` on with this task to repair it, empty when it
-    may (ADR-3374). Whether the task exists and is open only the hub knows (`agent_hub.automerge.ignores`)."""
-    if times.ignored(until, now)[0] is None or until > f"{now + timedelta(days=IGNORE_DAYS):{TIME}}":
-        return f"{until or 'no time'} is not a time in the future, at most {IGNORE_DAYS} days ahead"
-    if not entries.TASK.fullmatch(task):
-        return f"ignored until {until} without the ID of the task that repairs it"
+def refused(until: str, why: str, result: str, now: datetime) -> str:
+    """Why no row with this result may be ignored until this time in the future from `now` on for the reason `why`, a
+    task that repairs it or an overrun; empty when it may (ADR-3374). Whether the task exists and is open only the hub
+    knows (`agent_hub.automerge.ignores`), and whether a run is red for an overrun alone only who read its output."""
+    over = entries.overrun(why)
+    days = times.IGNORE_DAYS if over else IGNORE_DAYS
+    if times.ignored(until, now)[0] is None or until > f"{now + timedelta(days=days):{TIME}}":
+        return f"{until or 'no time'} is not a time in the future, at most {days} days ahead"
+    if over and result != "fail":
+        return f"ignored until {until} for an overrun, but its last run is not red"
+    if not over and not entries.TASK.fullmatch(why):
+        return f"ignored until {until} without the ID of the task that repairs it or an overrun of 100 ms"
     return ""
 
 
 def ignore(file: Path, name: str, until: str, now: datetime, task: str = "") -> None:
-    """Give the row of the run `name` this `ignored_until` with the task that repairs it, empty to take it back; a
-    refusal without such a row. The caller judges the time and the task (`refused`)."""
+    """Give the row of the run `name` this `ignored_until` with the task that repairs it or its overrun, empty to take
+    it back; a refusal without such a row. The caller judges the time and the reason (`refused`)."""
     with times.alone(file):
         rows = held(file)
         if name not in rows:
@@ -742,8 +766,9 @@ def main(argv: Sequence[str] | None = None, root: Path = ROOT, now: datetime | N
     parser.add_argument("--leave-out", action="store_true", help="name a refused report and go on without it")
     parser.add_argument("--file", type=Path, default=RESULTS, help="the file to update")
     parts = parser.add_mutually_exclusive_group()
-    named = ("RUN", "TIME", "TASK")
-    parts.add_argument("--ignore", nargs=3, metavar=named, help="ignore this row until TIME (UTC); TASK repairs it")
+    named = ("RUN", "TIME", "WHY")
+    why_help = "ignore this row until TIME (UTC); WHY is the task that repairs it, or `106.2 ms: <statement>`"
+    parts.add_argument("--ignore", nargs=3, metavar=named, help=why_help)
     parts.add_argument("--unignore", metavar="RUN", help="count the row of this run again")
     parts.add_argument("--resolve", action="store_true", help="resolve the conflict markers of a merge in the file")
     parts.add_argument("--column", action="store_true", help="give every row the column ignored_until")
@@ -758,13 +783,15 @@ def main(argv: Sequence[str] | None = None, root: Path = ROOT, now: datetime | N
     now = now or datetime.now(UTC)
     try:
         if args.ignore or args.unignore:
-            name, until, task = args.ignore or (args.unignore, "", "")
-            if args.ignore and (why := refused(until, task, now)):
-                raise ReportError(f"{name}: {why}")
+            name, until, why = args.ignore or (args.unignore, "", "")
+            result = held(args.file).get(name, EMPTY).result
+            if args.ignore and (wrong := refused(until, why, result, now)):
+                raise ReportError(f"{name}: {wrong}")
             if args.ignore and not entries.folder(args.file).is_dir():
-                raise ReportError(f"{args.file}: has no folder of entries, so nothing can name the task")
-            ignore(args.file, name, until, now, task)
-            print(f"{name}: ignored until {until}, repaired by {task}" if until else f"{name}: counts again")
+                raise ReportError(f"{args.file}: has no folder of entries, so nothing can say why")
+            ignore(args.file, name, until, now, why)
+            by = why if entries.overrun(why) else f"repaired by {why}"
+            print(f"{name}: ignored until {until}, {by}" if until else f"{name}: counts again")
             return 0
         if args.column or args.show or args.fold or args.new:
             as_file(args)

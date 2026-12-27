@@ -19,8 +19,9 @@ But a run of the branch that failed stays a failure then, and an older row in pl
 pass. A central file touches no run; it is named as a hint. A row whose `ignored_until` lies ahead, by at most 30 days,
 holds nothing back: it is counted in the first line and named with its state and that time. One further ahead or
 unreadable is refused, in any row (`scripts/last_test_results.py` sets and takes it back). So is a time the branch set
-or moved further ahead, in any row, without the ID of the task that repairs it or more than 3 days ahead (`unrepaired`,
-ADR-3374); a time develop has stays valid until it comes.
+or moved further ahead, in any row, more than 3 days ahead or without the ID of the task that repairs it, unless its
+entry names the overrun of 100 ms the row is red for (`unrepaired`, ADR-3374); a time develop has stays valid until it
+comes.
 
 `check` is the same comparison with `origin/develop` (`--base` names another commit) as the light check of every pull
 request (`scripts/light_consistency.py platform`): it fails while a touched run is not renewed or did not pass. It
@@ -163,7 +164,10 @@ def unrepaired(root: Path, start: str, base: str, held: Mapping[str, Any], now: 
             name: until for name, until in longer.items() if until > before.get(name, results.EMPTY).ignored_until
         }
     tasks = results.entries.repairs(form, results.entries.held(root / file)) if longer else {}
-    found = {name: results.refused(until, tasks.get((name, until), ""), now) for name, until in longer.items()}
+    found = {
+        name: results.refused(until, tasks.get((name, until), ""), held[name].result, now)
+        for name, until in longer.items()
+    }
     return {name: why for name, why in found.items() if why}
 
 

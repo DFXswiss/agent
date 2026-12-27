@@ -22,12 +22,13 @@ when half of it is the same, compared in pieces of 64 bytes, and two branches th
 conflict. With the mark in front the first piece always differs, also of a line that comes again with the same values,
 so a removed file whose lines are all under `PIECES` bytes never reaches the half, whatever is added.
 
-A line that sets a time may name the task that repairs its row: `<mark> <task ID>` in its first field (ADR-3374,
-`repairs`). Whoever reads the rows alone passes over that field, so an older reader takes such a line like any other. A
-later line with the same time names the task again until that time has come (`write`).
+A line that sets a time may say in its first field, after the mark, why its row is ignored: the ID of the task that
+repairs it, or the statement or call that took over `BOUND_MS`, as `106.2 ms: <statement>` (ADR-3374, `repairs`).
+Whoever reads the rows alone passes over that field, so an older reader takes such a line like any other. A later line
+with the same time says it again until that time has come (`write`).
 
 `write` also removes files no row needs any more (`Merged.used`), at most `TIDIED` per call and none with a longer
-line, unless it names tasks and its times have come: no new line names a task for such a time, so none is half the
+line, unless each of its lines says why and its times have come: no new line does for such a time, so none is half the
 same. Both branches may remove the same one. What a file is superseded by stands in the tree it is removed from, and
 newer entries only supersede more, so no order of merges loses the newest one.
 
@@ -63,6 +64,9 @@ STAMP = "%Y%m%dT%H%M%SZ"
 FILE = re.compile(r"(\d{8}T\d{6}Z)-[0-9a-f]{8}\.csv", re.ASCII)
 TASK = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}", re.ASCII)
 """The ID of a task of agent.dfx.swiss, as a line names it."""
+BOUND_MS = 100
+OVERRUN = re.compile(r"(\d{1,9}(?:\.\d{1,3})?) ms: [^\s\x00-\x1f\x7f][^\x00-\x1f\x7f]{0,299}", re.ASCII)
+"""A measured value and its statement or call, as a line names an overrun (`overrun`)."""
 PIECES = 128
 """Two pieces of 64 bytes, which is how git compares files (module docstring)."""
 TIDIED = 10
@@ -124,12 +128,18 @@ def moment(text: str) -> datetime | None:
         return None
 
 
+def overrun(why: str) -> bool:
+    """Whether the reason of an ignored row is a measured value over `BOUND_MS` with its statement or call."""
+    found = OVERRUN.fullmatch(why)
+    return found is not None and float(found.group(1)) > BOUND_MS
+
+
 def _line(form: Form, mark: str, name: str, values: Values) -> Values:
     return (mark, values[form.time], *values[: form.time], *values[form.time + 1 :], name)
 
 
 def text_of(form: Form, mark: str, rows: Mapping[str, Values], tasks: Mapping[str, str] | None = None) -> str:
-    """The text of the entry with this mark and these rows; `tasks` names who repairs a row, for a line with a time."""
+    """The text of the entry with this mark and these rows; `tasks` says why a row is ignored, where a time is set."""
     named = {name: task for name, task in (tasks or {}).items() if name in rows and moment(rows[name][-1])}
     out = io.StringIO()
     csv.writer(out, lineterminator="\n").writerows(
@@ -152,15 +162,15 @@ def read(form: Form, file: str, text: str) -> Rows:
 
 
 def repairs(form: Form, files: Mapping[str, str]) -> dict[tuple[str, str], str]:
-    """The task that repairs a row, by the row's name and the `ignored_until` whose line names it, for every line of the
-    entries `files` that sets a time; empty when none names one. Of several the latest file decides."""
+    """The task that repairs a row, or its overrun, by the row's name and the `ignored_until` whose line names it, for
+    every line of the entries `files` that sets a time; empty when none does. Of several the latest file decides."""
     found: dict[tuple[str, str], str] = {}
     for file in sorted(files):
         rows = read(form, file, files[file])
         for first, *_values, name in filter(None, csv.reader(io.StringIO(files[file]), strict=True)):
-            until, task = rows[name][-1], first.partition(" ")[2]
+            until, why = rows[name][-1], first.partition(" ")[2]
             if moment(until) is not None:
-                found[name, until] = task if TASK.fullmatch(task) else found.get((name, until), "")
+                found[name, until] = why if TASK.fullmatch(why) or overrun(why) else found.get((name, until), "")
     return found
 
 
@@ -315,7 +325,7 @@ def write(
     tasks: Mapping[str, str] | None = None,
 ) -> None:
     """Enter what turns the list `file`, whose own rows are `base`, into the rows `new`, and tidy its folder (module
-    docstring); nothing is written when nothing changes. `tasks` names who repairs a row whose time is set now. The
+    docstring); nothing is written when nothing changes. `tasks` says why a row whose time is set now is ignored. The
     caller holds the list from its reading on."""
     files = held(file)
     rows = merged(form, base, files).rows
@@ -375,9 +385,9 @@ def _short(text: str) -> bool:
 
 
 def _over(form: Form, file: str, text: str, now: datetime) -> bool:
-    """Whether the entry sets times alone that have come by `now`, each with its task."""
+    """Whether the entry sets times alone that have come by `now`, each with its task or overrun."""
     named = repairs(form, {file: text})
-    return bool(named) and all(task and (moment(until) or now) <= now for (_name, until), task in named.items())
+    return bool(named) and all(why and (moment(until) or now) <= now for (_name, until), why in named.items())
 
 
 def superseded(form: Form, base: Mapping[str, Values], files: Mapping[str, str], now: datetime = FIRST) -> list[str]:

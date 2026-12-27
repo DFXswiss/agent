@@ -6,6 +6,7 @@ It amends [ADR-2777](2777-a-row-of-the-two-lists-can-be-ignored-until-a-time.md)
 - [KONZEPT](../KONZEPT.md): [E-54](../KONZEPT.md#e-54), [E-59](../KONZEPT.md#e-59), [E-67](../KONZEPT.md#e-67), [E-87](../KONZEPT.md#e-87), [E-93](../KONZEPT.md#e-93)
 - Deviates from DESIGN.md: no
 - Summary: In the list of the test runs of DFXswiss/agent, a new or extended `ignored_until` is valid only when it lies at most 3 days ahead and its entry names an open task that repairs the row.
+  A row that is red only for an overrun of 100 ms names the overrun instead and may be ignored for 30 days.
   The script, the light check and the hub refuse every other one.
 
 (Numbered after its pull request, `adr/README.md`.)
@@ -24,20 +25,28 @@ It amends [ADR-2777](2777-a-row-of-the-two-lists-can-be-ignored-until-a-time.md)
    - its entry names the task that repairs the row; the task exists, is not closed, and is not the task that sets the entry, unless that task repairs the row itself.
 
    Where a pull request repairs the row, its task is the one to name.
+
+   **An overrun needs no task.**
+   A row whose last run is red only because a call, a statement or a commit took over 100 ms may be ignored for at most 30 days without a task.
+   Its entry names the measured value and the statement or call instead.
+   A run that is red for anything else as well falls under the rule above.
    What a session does stands in ["What a pull request tests and measures"](https://github.com/DFXswiss/agent/blob/develop/images/harness/topics/tests.md) alone.
-2. **How the task is named.**
-   The first field of the entry's line holds the mark and, after a space, the task's ID: `<mark> <task ID>`.
+2. **How the reason is named.**
+   The first field of the entry's line holds the mark and, after a space, the task's ID, `<mark> <task ID>`, or the overrun, `<mark> 106.2 ms: <statement or call>`.
    Every reader passed over that field before, so an older branch and the hub that runs before this release read such a line as before.
    No table, column or migration is needed.
    A later red run repeats the time of its row and names the same task again.
+   A later red run of a row with an overrun takes the time back, because the reason was given for the run before and another failure would hide behind it; it is ignored again with a reason of its own.
 3. **What counts as new.**
    A time is new or extended when it lies ahead and is later than the row's time on the base branch.
    The light check compares with the commit the branch left and with the tip of `develop`, the hub with its rows of `develop`.
    A time that comes from `develop` is none of the branch.
 4. **The script refuses first.**
    `scripts/last_test_results.py --ignore "<run>" <time> <task ID>` takes no time over 3 days ahead, none without a task ID, and none for a list without a folder of entries, because a line of the CSV file can name no task.
+   With `"106.2 ms: <statement or call>"` in place of the task ID it takes a time up to 30 days ahead, but only for a value over 100 ms and a row whose last run is red.
 5. **The light check refuses the form.**
-   `scripts/due_tests.py check`, a part of `platform-pr-check`, fails for a new or extended time that is too far ahead or names no task ID, in any row, also in the CSV file.
+   `scripts/due_tests.py check`, a part of `platform-pr-check`, fails for a new or extended time that is too far ahead or names neither a task ID nor the overrun of a red row, in any row, also in the CSV file.
+   Whether the run is red for the overrun alone no check can see, because a row says only that its run failed; the review compares the reason with the run (`REVIEW.md`).
 6. **The hub refuses the task.**
    The build of a pull request's merge facts reads the entries the pull request changes and judges the time again and the task by the hub's own tables (`agent_hub.automerge.ignores`).
    - A task is one that sets the entry when it opened the pull request, stands in its title or is responsible for it.
@@ -55,8 +64,8 @@ It amends [ADR-2777](2777-a-row-of-the-two-lists-can-be-ignored-until-a-time.md)
 9. **Only pull requests into `develop`.**
    A release carries the times `develop` took, and its gate reads them as before.
 10. **An entry with a long line is tidied later.**
-    With the task a line of a long name exceeds the 128 bytes of ADR-3245 point 4, so its entry is removed only once every time in it has come and no row needs it.
-    No new line names a task for such an old time, so git takes no new entry for the removed one renamed.
+    With its reason a line may exceed the 128 bytes of ADR-3245 point 4, so its entry is removed only once every time in it has come and no row needs it.
+    No new line names a reason for such an old time, so git takes no new entry for the removed one renamed.
 
 ## Consequences
 
@@ -65,6 +74,7 @@ It amends [ADR-2777](2777-a-row-of-the-two-lists-can-be-ignored-until-a-time.md)
 - When the named task closes before the merge, the next build of the facts refuses the pull request; the facts are built again after about 5 minutes.
   A merge in between can still pass.
 - After the merge nothing takes the time back when the task closes: it ends by itself within 3 days.
+- An overrun can stay unrepaired for 30 days, and nobody is assigned to it.
 - The page of ignored tests and measurements reads nothing new.
   Who repairs an entry still comes from `hub.entry_repair`; the task in the entry's line is in none of the hub's tables.
 

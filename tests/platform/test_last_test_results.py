@@ -764,6 +764,48 @@ def test_no_time_is_set_without_the_task_that_repairs_the_row(
     assert results.entries.held(file) == {}
 
 
+OVER = "106.2 ms: SELECT 1, 'pulls'"
+
+
+@pytest.mark.parametrize(
+    ("until", "why", "result", "message"),
+    [
+        ("2027-01-23T12:00:00Z", OVER, "fail", ""),  # exactly 30 days
+        ("2027-01-23T12:00:01Z", OVER, "fail", "at most 30 days ahead"),
+        (SOON, "100.001 ms: COMMIT", "fail", ""),
+        (SOON, "100 ms: COMMIT", "fail", "or an overrun of 100 ms"),
+        (SOON, "106.2 ms: ", "fail", "or an overrun of 100 ms"),
+        (SOON, "106.2 ms", "fail", "or an overrun of 100 ms"),
+        (SOON, "106.2 ms: a\nb", "fail", "or an overrun of 100 ms"),
+        (SOON, "too slow", "fail", "or an overrun of 100 ms"),
+        (SOON, OVER, "pass", "its last run is not red"),
+        (SOON, OVER, "", "its last run is not red"),
+    ],
+)
+def test_an_overrun_of_a_red_run_is_ignored_for_30_days_without_a_task(
+    root: Path, capsys: pytest.CaptureFixture[str], *, until: str, why: str, result: str, message: str
+) -> None:
+    run = Run(AT, "1.000", "4", result) if result else EMPTY
+    file = listed(root, {OLD: run})
+    assert option(root, "--ignore", OLD, until, why) == int(bool(message))
+    assert message in capsys.readouterr().err
+    assert results.held(file)[OLD] == run._replace(ignored_until="" if message else until)
+    named = {} if message else {(OLD, until): why}
+    assert results.entries.repairs(results.entries.TESTS, results.entries.held(file)) == named
+
+
+@pytest.mark.parametrize(("why", "until"), [(OVER, ""), (TASK, SOON)])
+def test_a_new_failure_takes_the_time_of_an_overrun_back_and_no_other(root: Path, why: str, until: str) -> None:
+    """The overrun was the reason of the run before; a functional failure would hide behind it."""
+    file = listed(root, {OLD: Run(AT, "1.000", "4", "fail")})
+    assert option(root, "--ignore", OLD, SOON, why) == 0
+    definition = results.heavy_tests.load(root)
+    results.enter(file, {OLD: Run(AT, "1.000", "4", "fail")}, definition, NOW)  # the same run
+    assert results.held(file)[OLD].ignored_until == SOON
+    results.enter(file, {OLD: Run(LATER, "1.000", "4", "fail")}, definition, NOW)
+    assert results.held(file)[OLD] == Run(LATER, "1.000", "4", "fail", until)
+
+
 def test_a_list_that_can_name_no_task_takes_no_time(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
     held(root, dict.fromkeys(sorted(RUNS), EMPTY))
     assert option(root, "--ignore", OLD, SOON, TASK) == 1

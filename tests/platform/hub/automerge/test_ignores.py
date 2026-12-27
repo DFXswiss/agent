@@ -116,6 +116,16 @@ def test_a_time_over_3_days_ahead_is_refused(
     assert judge(writer, scene, text) == [[ROW, reason] for reason in found]
 
 
+def test_an_overrun_of_a_red_run_needs_no_task_for_30_days(writer: psycopg.Connection[Any], scene: Scene) -> None:
+    over = "106.2 ms: SELECT 1, 'pulls'"
+    assert judge(writer, scene, entry("2027-01-26T12:00:00Z", over)) == []
+    assert judge(writer, scene, entry("2027-01-26T12:00:01Z", over)) == [[ROW, ignores.TOO_FAR]]
+    assert judge(writer, scene, entry(SOON, "100 ms: COMMIT")) == [[ROW, ignores.UNNAMED]]
+    assert judge(writer, scene, entry(SOON, over, run=(*FAILED[:3], "pass"))) == [[ROW, ignores.UNNAMED]]
+    task = task_of(writer, scene)  # a named task beside it is still judged
+    assert judge(writer, scene, entry(SOON, over), entry(SOON, task, name="hub/new")) == []
+
+
 def test_a_task_that_is_closed_missing_or_of_another_organization_is_refused(
     writer: psycopg.Connection[Any], scene: Scene
 ) -> None:
@@ -303,8 +313,9 @@ def test_a_judged_build_is_never_taken_as_unchanged(monkeypatch: pytest.MonkeyPa
 
 
 def test_the_number_of_days_is_the_one_of_the_script() -> None:
-    script = (Path(__file__).resolve().parents[4] / "scripts" / "last_test_results.py").read_text(encoding="utf-8")
-    assert f"\nIGNORE_DAYS = {ignores.AHEAD.days}\n" in script
+    scripts = Path(__file__).resolve().parents[4] / "scripts"
+    for file, ahead in (("last_test_results.py", ignores.AHEAD), ("response_times.py", ignores.OVERRUN_AHEAD)):
+        assert f"\nIGNORE_DAYS = {ahead.days}\n" in (scripts / file).read_text(encoding="utf-8")
     assert lists.PATHS[ignores.REPO][lists.TESTS] == f"{ignores.FOLDER}.csv"
 
 

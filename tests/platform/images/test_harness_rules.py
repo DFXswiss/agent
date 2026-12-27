@@ -240,6 +240,7 @@ MANDATORY = [
     # ADR-3374: a new ignore of a test run of this repository names its repair task and lasts at most 3 days
     '`--ignore "<name>" <time> <task ID>`, at most 3 days ahead.',
     "The task repairs the row, is open, and is yours only if `task.capture` assigned it this row",
+    'no task: `--ignore "<name>" <time> "106.2 ms: <statement or call>"`, at most 30 days.',
 ]
 FORBIDDEN = [
     # ADR-902, decision D1: the label `ci` comes before the Review 1 comment, never after it

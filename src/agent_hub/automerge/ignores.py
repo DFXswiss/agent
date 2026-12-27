@@ -1,9 +1,10 @@
 """A pull request that ignores a row of the list of test runs of DFXswiss/agent longer than `develop` does (ADR-3374).
 
 Such a time lies at most `AHEAD` ahead, and its entry names the task that repairs the row
-(`agent_hub.pulls.list_entries.repairs`). The light check of the repository judges the time and the form of the ID
-(`unrepaired` of `scripts/due_tests.py`). Only the hub knows the task itself, so the build of the facts judges all of it
-(`with_ignores`):
+(`agent_hub.pulls.list_entries.repairs`). A row that is red only because something took over 100 ms needs no task: its
+entry names the measured value with its statement or call, and its time lies at most `OVERRUN_AHEAD` ahead. The light
+check of the repository judges the time and the form of the reason (`unrepaired` of `scripts/due_tests.py`). Only the
+hub knows the task itself, so the build of the facts judges all of it (`with_ignores`):
 
 - It reads the entries the pull request changes, each blob once (`READ`), and puts them on top of the rows of `develop`
   (`hub.core_list_row`). A row that is then ignored longer than before, and still is, was ignored by this pull request.
@@ -43,7 +44,9 @@ if TYPE_CHECKING:
 
 REPO, BASE = "dfxswiss/agent", "develop"
 AHEAD = timedelta(days=3)
-"""How far ahead a new time may lie; `IGNORE_DAYS` of `scripts/last_test_results.py`."""
+"""How far ahead a new time with a task may lie; `IGNORE_DAYS` of `scripts/last_test_results.py`."""
+OVERRUN_AHEAD = timedelta(days=30)
+"""How far ahead one for an overrun may lie; `IGNORE_DAYS` of `scripts/response_times.py`."""
 KEY = "ignores"
 UNNAMED, TOO_FAR, CLOSED, OWN, UNREAD = REASONS = (
     "ignore_unnamed",
@@ -57,8 +60,8 @@ SHOWN = 100
 FOLDER = lists.PATHS[REPO][lists.TESTS].removesuffix(".csv")
 ENTRY = re.compile(re.escape(FOLDER) + r"/([^/]+\.csv)")
 READ: OrderedDict[str, tuple[tuple[str, list_entries.Values, str], ...] | None] = OrderedDict()
-"""The lines of each entry that set or decide something, by its blob SHA: the row's name, its values and the task it
-names; None for a file of another form. A blob SHA names its content, so a later build reads no blob again."""
+"""The lines of each entry that set or decide something, by its blob SHA: the row's name, its values and the task or
+overrun it names; None for a file of another form. A blob SHA names its content, so no later build reads one again."""
 READ_MAX = 1024
 
 ROWS = (
@@ -111,8 +114,8 @@ async def _entry(read: Any, repo: str, sha: object, file: str) -> tuple[tuple[st
 async def entries(
     read: Any, repo: str, files: Collection[Mapping[str, Any]]
 ) -> tuple[dict[str, str], dict[tuple[str, str], str], list[str]]:
-    """The entries among the changed `files` by their name, as texts again, the tasks they name and the entries that did
-    not read; a failure that holds the reader is raised (`rules.read.HOLDING`)."""
+    """The entries among the changed `files` by their name, as texts again, the tasks and overruns they name and the
+    entries that did not read; a failure that holds the reader is raised (`rules.read.HOLDING`)."""
     texts: dict[str, str] = {}
     tasks: dict[tuple[str, str], str] = {}
     unread: list[str] = []
@@ -139,8 +142,8 @@ async def entries(
     return texts, tasks, unread
 
 
-def _longer(connection: Any, repo_id: UUID, texts: Mapping[str, str], now: datetime) -> dict[str, str]:
-    """The rows the entries `texts` ignore longer than `develop` does, and until when."""
+def _longer(connection: Any, repo_id: UUID, texts: Mapping[str, str], now: datetime) -> dict[str, list_entries.Values]:
+    """The rows the entries `texts` ignore longer than `develop` does, with their values."""
     form = list_entries.TESTS
     times = {
         name
@@ -156,12 +159,12 @@ def _longer(connection: Any, repo_id: UUID, texts: Mapping[str, str], now: datet
             ROWS, (repo_id, BASE, lists.TESTS, sorted(times))
         ).fetchall()
     }
-    found: dict[str, str] = {}
+    found: dict[str, list_entries.Values] = {}
     for name, values in list_entries.merged(form, before, texts).rows.items():
         until = list_entries.moment(values[-1])
         old = list_entries.moment(before[name][-1]) if name in before else None
         if name in times and until is not None and until > max(now, old or now):
-            found[name] = values[-1]
+            found[name] = values
     return found
 
 
@@ -180,8 +183,8 @@ def judge(
     longer = _longer(connection, repo_id, texts, now)
     if not longer:
         return None
-    named = {name: tasks.get((name, until), "") for name, until in longer.items()}
-    idents = sorted({task for task in named.values() if task})
+    named = {name: tasks.get((name, values[-1]), "") for name, values in longer.items()}
+    idents = sorted({why for why in named.values() if why and not list_entries.overrun(why)})
     alive: set[str] = set()
     own: set[str] = set()
     assigned: dict[str, tuple[str, int | None]] = {}
@@ -193,12 +196,15 @@ def judge(
         rows = connection.execute(ASSIGNED, (repo_id, lists.TESTS, sorted(longer))).fetchall()
         assigned = {str(entry): (str(task), pull) for entry, task, pull in rows}
     found: list[list[str]] = []
-    for name, until in sorted(longer.items()):
-        task, at = named[name], list_entries.moment(until)
+    for name, values in sorted(longer.items()):
+        task, at = named[name], list_entries.moment(values[-1])
         target = assigned.get(name, ("", None))
-        if at is None or at > now + AHEAD:
+        over = list_entries.overrun(task)
+        if at is None or at > now + (OVERRUN_AHEAD if over else AHEAD):
             found.append([name, TOO_FAR])
-        elif not task:
+        elif over and list_entries.TESTS.bad(values):
+            continue
+        elif over or not task:
             found.append([name, UNNAMED])
         elif task not in alive:
             found.append([name, CLOSED])

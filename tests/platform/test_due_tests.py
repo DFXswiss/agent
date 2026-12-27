@@ -436,7 +436,8 @@ def test_an_ignored_run_holds_no_change_back(repository: Repository, capfd: pyte
 
 
 TASK = "01a2b852-4481-792b-b74a-ad21e12f5c24"
-UNNAMED = "without the ID of the task that repairs it"
+UNNAMED = "without the ID of the task that repairs it or an overrun of 100 ms"
+OVER = "106.2 ms: SELECT 1, 'pulls'"
 FAR = "is not a time in the future, at most 3 days ahead"
 
 
@@ -462,6 +463,34 @@ def test_a_row_the_branch_ignores_names_its_task_and_lasts_3_days(
         capfd.readouterr()
         assert call(repository, "check", "--base", base, now=NOW) == int(bool(why))
         assert (f"- {UNITS}: {why}" in capfd.readouterr().out.splitlines()) == bool(why)
+
+
+@pytest.mark.parametrize(
+    ("until", "why", "result", "message"),
+    [
+        ("2027-01-23T12:00:00Z", OVER, "fail", ""),
+        ("2027-01-23T12:00:00Z", TASK, "fail", f"2027-01-23T12:00:00Z {FAR}"),
+        ("2026-12-26T00:00:00Z", "", "fail", f"ignored until 2026-12-26T00:00:00Z {UNNAMED}"),
+        ("2026-12-26T00:00:00Z", "99.9 ms: COMMIT", "fail", f"ignored until 2026-12-26T00:00:00Z {UNNAMED}"),
+        (
+            "2026-12-26T00:00:00Z",
+            OVER,
+            "pass",
+            "ignored until 2026-12-26T00:00:00Z for an overrun, but its last run is not red",
+        ),
+    ],
+)
+def test_only_an_overrun_of_a_red_run_needs_no_task(
+    repository: Repository, capfd: pytest.CaptureFixture[str], *, until: str, why: str, result: str, message: str
+) -> None:
+    repository.write(f"{RESULTS.removesuffix('.csv')}/README.md", "What these files are.\n")
+    repository.rows[UNITS] = f"2026-12-24T09:00:00Z,1.000,4,{result}"
+    base = repository.commit()
+    due.results.ignore(repository.root / RESULTS, UNITS, until, NOW, why)
+    repository.commit()
+    capfd.readouterr()
+    assert call(repository, "check", "--base", base, now=NOW) == int(bool(message))
+    assert (f"- {UNITS}: {message}" in capfd.readouterr().out.splitlines()) == bool(message)
 
 
 def test_a_time_of_the_base_stays_and_is_extended_only_with_a_task(
