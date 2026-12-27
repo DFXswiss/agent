@@ -13,6 +13,7 @@ from typing import Any
 import pytest
 
 from agent_runner.guestlink.errors import GuestRefused, GuestUnreachable
+from agent_runner.orchestrator import gate
 from agent_runner.prompts.deliver import TYPED_RETRY_S
 from agent_runner.prompts.resume import REST_S, RESUMED, RETRY
 from agent_runner.sessions import records
@@ -294,6 +295,27 @@ def test_an_outdated_suspended_state_sends_no_second_request(rig: Rig) -> None:
         await pk.set_state(sid, "suspended")
         assert await resumer.resume(await pk.session(sid)) == RESUMED
         assert creates(pk) == 2
+
+    run(rig, body)
+
+
+def test_an_outdated_caller_with_a_held_prompt_tries_again(rig: Rig, monkeypatch: Any) -> None:
+    """The running resume brings a hosted orchestrator back without its prompt (`orchestrator.gate.waking`): the caller
+    with the prompt gets `retry`, never `resumed`, and no second request goes out."""
+
+    async def body(env: Any) -> None:
+        pk = await setup(env)
+        sid = await pk.add_session(state="suspended")
+        stale = await pk.session(sid)
+        resumer = pk.deliverer.resumer
+        assert await resumer.wake(stale) == RESUMED
+
+        async def waking(_env: Any, _session_id: str) -> bool:
+            return True
+
+        monkeypatch.setattr(gate, "waking", waking)
+        assert await resumer.resume(stale) == RETRY
+        assert creates(pk) == 1
 
     run(rig, body)
 
