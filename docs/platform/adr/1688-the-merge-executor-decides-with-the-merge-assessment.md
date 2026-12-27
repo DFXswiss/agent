@@ -62,6 +62,7 @@ It weakens no condition of [ADR-695](695-auto-merge-per-task-and-pull-request.md
 
 - The executor of ADR-1660 is complete on the decision side; the pieces of an actual merge are the hub's shared provider of the one App of DFX Agent (`merging.policy.TokenSource`) and the decision D-7 behind the switch `merge_criteria_hub` with the workgroup's own constraints kept on the hub (ADR-1660 section 5).
 - ADR-1658 D-6 is closed: a release waits until its declared gate and every check its base's rulesets require passed.
-- Open for a person with admin rights: the ruleset of `main` of this repository does not require `release gate` as ADR-1065 says, so GitHub itself would not refuse a write without it; the hub's assessment holds such a release anyway.
+- The ruleset of `main` of this repository does not require `release gate`, so GitHub itself would not refuse a write without it; the hub's assessment holds such a release anyway.
+  No admin has to change that: by the [amendment of 2026-12-27 of ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md#amendment-of-2026-12-27-red-light-checks-show-before-staging) nobody applies a ruleset that requires a check without a bypass for the owner.
 - A new release gate of a repository is a change of `inputs.DECLARED_GATES`, a protected path, reviewed like every rule of the gate.
 - The reader reads, per built head while the switch is on, the repository, the trusted file and the rules of the base again (mostly answered `304`) and the checks of the head when the base requires any.

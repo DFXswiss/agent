@@ -2,7 +2,7 @@
   "columns": [
     ["operation_id", "uuid"],
     ["session_id", "uuid"],
-    ["models", "text[]"],
+    ["models", "ARRAY"],
     ["max_tokens", "bigint"],
     ["created_at", "timestamp with time zone"]
   ],

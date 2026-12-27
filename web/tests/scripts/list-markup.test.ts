@@ -363,18 +363,27 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: 'the fixed access kinds and the two fallback settings (ADR-081 section 1); the models are PickerSelects',
   },
   'src/ui/charts/DataTable.tsx': {
-    count: 3,
+    count: 5,
     reason:
       'at most TABLE_ROWS buckets of a chart range (the newest of the hourly bars of 30 and 90 days, with a note), a ' +
-      'real table (header cells, rows, cells)',
+      'real table (header cells, rows, cells), and the columns a chart adds without a line of its own (a handful of ' +
+      'its caller, `ChartProps.columns`: the two device counts of the platform load) in its header and its rows',
   },
   'src/ui/screens/platform-fleet/PlatformFleetScreen.tsx': {
-    count: 4,
+    count: 6,
     reason:
-      "the admin's own orgs whose names are read (GET /v1/me, a handful, they render nothing), the three presences " +
-      'of the filter "State" (online, limited, offline; closed list), the seven fixed VM ' +
+      "the admin's own orgs whose names are read (GET /v1/me, a handful, they render nothing), the hub's three " +
+      'hardware sums in the information of the device list (cores, RAM, disk; closed list), the four state tiles ' +
+      'and the four states of the filter "State" (offline, paused, restricted, online; closed list), the seven ' +
+      'fixed VM ' +
       'groups of one device and the orgs one platform device serves (administrative assignments); the devices are ' +
       'a ResponsiveTable of at most 10 rows and a WindowedList on their sub-page, the VMs of a group a WindowedList',
+  },
+  'src/ui/screens/platform-fleet/FleetState.tsx': {
+    count: 1,
+    reason:
+      'the reasons of the one state of a device as the hub names them (a closed set of reason codes, each at most ' +
+      'once per device)',
   },
   'src/ui/screens/platform-fleet/WorkStarts.tsx': {
     count: 1,
@@ -857,8 +866,8 @@ const NATIVE_SELECTS: Readonly<Record<string, Allowed>> = {
   'src/ui/screens/offers/Offers.tsx': { count: 1, reason: 'the seven sizes of the memory' },
   'src/ui/screens/open-pulls/EveryOpenPull.tsx': { count: 1, reason: 'the four orders (SORTS)' },
   'src/ui/screens/platform-fleet/PlatformFleetScreen.tsx': {
-    count: 3,
-    reason: 'the filters of the devices, "all" included: the state (four), the kind (three) and the attention (two)',
+    count: 2,
+    reason: 'the filters of the devices on the landing page, "all" included: the state (five) and the kind (three)',
   },
   'src/ui/screens/pulls/PullsScreen.tsx': {
     count: 2,

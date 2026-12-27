@@ -1,0 +1,115 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/platform-fleet-series.response.json",
+  "title": "GET /v1/platform/fleet/series response",
+  "description": "contracts/changes/FLEET-STATE.md: the load and the work of the whole platform over time for platform admins (03-api.md section 4.11, 08-monitoring.md section 6.2, agent_hub.platform.fleet_series): one point per step of the window [from, to), ts the step's start, read from the steps the hub's background pass stored (hub.fleet_platform_step), never aggregated in the request. load_pct is the load figure of the fleet's devices (load_use) averaged over the step per device and weighted by its CPU cores over the measured devices; null only while no device was measured in the step. devices counts the runner devices that reported a load measurement in the step, measured those of them whose measurements carried a free figure and whose CPU cores are known, so a device without a figure is told and never makes the line null; cores the CPU cores of the measured devices; core_hours the CPU core-hours the sessions and work VMs of the platform measured in the step (the term of the runner usage, ADR-477). The central executors' hosts, also one removed since, are no devices here. A step is computed (computed true) when it starts before computed_through and not before the oldest step the pass's back-fill reached; any other step has computed false, its figures null and 0.",
+  "type": "object",
+  "properties": {
+    "range": {
+      "type": "string",
+      "enum": [
+        "1h",
+        "5h",
+        "24h",
+        "7d",
+        "30d",
+        "90d"
+      ]
+    },
+    "from": {
+      "$ref": "../common.json#/$defs/time"
+    },
+    "to": {
+      "$ref": "../common.json#/$defs/time"
+    },
+    "step": {
+      "type": "integer",
+      "enum": [
+        300,
+        1800,
+        7200,
+        21600
+      ]
+    },
+    "computed_through": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/time"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "the end of the newest step the background pass computed; null before its first pass"
+    },
+    "points": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "ts": {
+            "$ref": "../common.json#/$defs/time"
+          },
+          "computed": {
+            "type": "boolean",
+            "description": "whether the hub's background pass computed the step: true when the step starts before computed_through and not before the oldest step its back-fill reached; the back-fill stops at the oldest measurement or at the start of the rollups' 90 days, so a step before that stays false. A step that is not computed has null figures and 0 counts; a computed step without a stored row had no measurement and has the same null figures and 0 counts"
+          },
+          "load_pct": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 100
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "devices": {
+            "$ref": "../common.json#/$defs/count"
+          },
+          "measured": {
+            "$ref": "../common.json#/$defs/count"
+          },
+          "cores": {
+            "$ref": "../common.json#/$defs/count"
+          },
+          "core_hours": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "null when no session or work VM measured CPU in the step"
+          }
+        },
+        "required": [
+          "ts",
+          "computed",
+          "load_pct",
+          "devices",
+          "measured",
+          "cores",
+          "core_hours"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 0,
+      "maxItems": 360
+    }
+  },
+  "required": [
+    "range",
+    "from",
+    "to",
+    "step",
+    "computed_through",
+    "points"
+  ],
+  "additionalProperties": false
+}
