@@ -15,6 +15,7 @@ from typing import Any
 import pytest
 
 from agent_hub.credentials import jobs, notices, records
+from agent_hub.sessions import model_retry
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.central.test_renewals import WINDOW, online, polls
 from tests.platform.hub.conftest import SignedClient, switched_off
@@ -264,7 +265,9 @@ def test_with_multi_agent_off_a_rotated_record_of_the_second_program_leaves_the_
     assert _changed(other) == [writer.id]
 
 
-def test_the_second_programs_subscription_is_renewed_without_a_request_like_the_first_programs(desk: Desk) -> None:
+def test_the_second_programs_subscription_is_renewed_without_a_request_like_the_first_programs(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """`renewal: true` instead of a `request_id` (`subscriptions.api` 7;
     `agent_hub.credentials.renewal.measures_owner`): only the device the hub names for the owner in
     `quota_poll_owners` - the one renewing party, as for the first program's further subscriptions, by the real
@@ -297,7 +300,10 @@ def test_the_second_programs_subscription_is_renewed_without_a_request_like_the_
     assert (polls(desk, device), polls(desk, other)) == ([], [writer.id])
     by_other = desk.record(writer, "openai_subscription", author=other, version=2, record_id=record_id, body=renewed)
     assert _renew(desk.client(device), writer, both, 1).json() == {"error": "forbidden"}
+    continued: list[str] = []
+    monkeypatch.setattr(model_retry, "after_credential", lambda _connection, _owner, kind, *_rest: continued.append(kind))
     assert _renew(desk.client(other), writer, by_other, 1).json() == {"version": 2}
+    assert continued == []  # a renewal is no login: no task that waits for an access gets an attempt for it
     [*_earlier, (actor_kind, actor_id, *_rest)] = desk.audit("credential.put")
     assert (actor_kind, str(actor_id)) == ("device", other.id)
     # the usual checks: a stale `expected_version` is `409 version_conflict`, the author must be the writing device

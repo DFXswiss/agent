@@ -29,7 +29,7 @@ from agent_hub.contexts import watch
 from agent_hub.crypto import context as crypto
 from agent_hub.crypto.ids import uuid7
 from agent_hub.http import timing
-from agent_hub.sessions import recovery
+from agent_hub.sessions import model_kinds, recovery
 from agent_hub.sessions.taskstate import TaskRow
 from tests.platform.hub.autofix.support import without_auto_fix
 from tests.platform.hub.contexts.support import WK, Checkpoints
@@ -85,7 +85,7 @@ def _given_up(checkpoints: Checkpoints, sessions: list[str]) -> None:
     desk = checkpoints.outbox.desk
     desk.execute(
         "UPDATE hub.session SET state = 'failed', state_reason = %s, recovery_attempt = %s WHERE id = ANY(%s::uuid[])",
-        recovery.MODEL_ACCESS,
+        model_kinds.REASONS[0],
         recovery.MAX_ATTEMPTS,
         sessions,
     )
@@ -137,7 +137,7 @@ def test_conflict_reports_answer_within_100_ms_and_leave_the_starts_to_the_worke
             "SELECT id, org_id, wg_id, owner_id, state, state_reason FROM hub.task WHERE id = %s", (probe_task,)
         ).fetchall()
         task_row = TaskRow(*probe_row)
-        assert recovery._applies(connection, task_row, UUID(probe), recovery.MODEL_ACCESS)
+        assert recovery._applies(connection, task_row, UUID(probe), model_kinds.REASONS[0])
         assert recovery.attempt_number(connection, task_row.id) == recovery.MAX_ATTEMPTS + 1
     # the reports never count HOT-51's attempts statement by statement: the count is part of their one read
     counted: list[UUID] = []

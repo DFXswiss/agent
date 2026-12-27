@@ -120,6 +120,26 @@ FAILED: dict[str, str] = {
     ),
 }
 REASONS |= FAILED
+# The same step for a task pinned to a combination (ADR-1027) whose session failed because its owner holds no record of
+# the pinned kind (`combination_unavailable` with the detail `credential`), by provider family and access kind.
+CONNECT: dict[tuple[str, str], str] = {
+    ("claude", "subscription"): (
+        "Connect the pinned model access: `agent-platform claude connect` (the Claude Code login of this computer)."
+        " The task then continues by itself."
+    ),
+    ("claude", "api_key"): (
+        "Connect the pinned model access: an API key (`agent-platform credentials set-api-key`). The task then"
+        " continues by itself."
+    ),
+    ("openai", "subscription"): (
+        "Connect the pinned model access: `agent-platform program login` (the second agent program's subscription)."
+        " The task then continues by itself."
+    ),
+    ("openai", "api_key"): (
+        "Connect the pinned model access: an API key (`agent-platform credentials set-api-key --family openai`). The"
+        " task then continues by itself."
+    ),
+}
 REASONS |= {
     "task_failed": "Send the prompt again or start a new task.",
     "task_closed": "The task is closed; start a new task.",
@@ -184,12 +204,21 @@ CLAUDE_REASONS = frozenset({"claude_missing", "claude_expired", "claude_unreadab
 """The findings of the own Claude login, which `fallback.own_to_dfx` covers (ADR-081 section 1)."""
 
 
-def task_next(row: dict[str, Any]) -> str | None:
-    """The next step for a task row: why a `scheduling` task waits, or what fixes a `failed` one (KOR-67)."""
+def task_next(row: dict[str, Any], session: dict[str, Any] | None = None) -> str | None:
+    """The next step for a task row: why a `scheduling` task waits, or what fixes a `failed` one (KOR-67); `session` is
+    its main session, whose `combination_detail` names what a pinned task is missing."""
     reason = row.get("state_reason")
     if row.get("state") == "scheduling":
         return WAITING.get(str(reason), REASONS["task_waiting"])
     if row.get("state") == "failed":
+        pinned = row.get("combination")
+        if (
+            reason == "combination_unavailable"
+            and isinstance(pinned, dict)
+            and (session or {}).get("combination_detail") == "credential"
+        ):
+            key = (str(pinned.get("provider_family")), str(pinned.get("access_kind")))
+            return CONNECT.get(key, REASONS["task_failed"])
         return FAILED.get(str(reason), REASONS["task_failed"])
     return None
 

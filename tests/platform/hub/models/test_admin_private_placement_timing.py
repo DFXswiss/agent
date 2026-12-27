@@ -105,7 +105,7 @@ and the worker places exactly what each request left."""
 HIDDEN = timedelta(days=3650)
 """How far `not_before` holds a waiting session back until its request (`scheduler.reschedule` skips it until then)."""
 MODEL_KIND = "anthropic_api_key"
-"""The model credential the owner stores (`model_retry.MODEL_KINDS`); the scene's owner holds no primary one."""
+"""The model credential the owner stores (`model_kinds.MODEL_KINDS`); the scene's owner holds no primary one."""
 WORKER = "signal scheduler"
 """The owner of the scheduler worker's statements (`agent_hub.scheduler.signals._queue`)."""
 SWITCHES = pytest.mark.parametrize("switches", [None, WITHOUT], ids=["admin-private-on", "admin-private-off"])

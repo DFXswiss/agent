@@ -1,14 +1,18 @@
 """U-TOOL (ADR-1027 section 6): `agent-platform task show` names the combination a task is pinned to and, while it
-cannot run, the missing part - both as the hub answers them (`combination` of the task row, `combination_detail` of the
-session row); the tool derives neither."""
+cannot run, the missing part and the step that connects it - the first two as the hub answers them (`combination` of the task row, `combination_detail` of the
+session row)."""
 
 from __future__ import annotations
 
 import copy
 import json
 from pathlib import Path
+from typing import Any
 
-from agent_platform import tasks
+import pytest
+
+from agent_platform import tasks, window
+from agent_platform.diagnose import REASONS, task_next
 
 FIXTURES = Path(__file__).resolve().parents[3] / "contracts" / "fixtures" / "api"
 TASK = json.loads((FIXTURES / "task-get.response" / "valid" / "facts.json").read_text(encoding="utf-8"))
@@ -28,3 +32,38 @@ def test_the_missing_part_only_while_the_hub_names_it() -> None:
     shown = tasks.main_session(failed)
     assert shown is not None
     assert shown["combination_detail"] == "relay"
+
+
+@pytest.mark.parametrize(
+    ("family", "kind", "command"),
+    [
+        ("claude", "subscription", "`agent-platform claude connect`"),
+        ("claude", "api_key", "`agent-platform credentials set-api-key`"),
+        ("openai", "subscription", "`agent-platform program login`"),
+        ("openai", "api_key", "`agent-platform credentials set-api-key --family openai`"),
+        ("google", "api_key", None),
+    ],
+)
+def test_the_next_step_connects_the_pinned_access(family: str, kind: str, command: str | None) -> None:
+    """A task of either agent program that misses its access names the command that connects it, and that it continues
+    by itself; what no login gives keeps the general step."""
+    row: dict[str, Any] = {
+        **TASK["task"],
+        "state": "failed",
+        "state_reason": "combination_unavailable",
+        "combination": {**PINNED, "provider_family": family, "access_kind": kind},
+    }
+    step = task_next(row, {"combination_detail": "credential"})
+    assert step is not None
+    if command is None:
+        assert step == REASONS["task_failed"]
+    else:
+        assert command in step
+        assert step.endswith("continues by itself.")
+    assert task_next(row, {"combination_detail": "relay"}) == REASONS["task_failed"]
+    assert task_next(row) == REASONS["task_failed"]
+    # the task's window says the same step
+    answer = copy.deepcopy(TASK)
+    answer["task"] = {**row, "main_session_id": answer["sessions"][0]["session"]["session_id"]}
+    answer["sessions"][0]["session"].update(state_reason="combination_unavailable", combination_detail="credential")
+    assert step in window.situation(answer)

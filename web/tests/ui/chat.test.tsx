@@ -1,7 +1,7 @@
 // U-WEB-ui-chat: the task page with tabs, the chat timeline and every chat item (also with odd bodies), the composer
 // and the session controls with their failures, the usage slot, Markdown link rules and the Sessions tab in jsdom
 // against the core task world. The Playwright specs (`e2e/devices/{chat,sessions}.spec.ts`) run them against the hub.
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createI18n } from '../../src/core/i18n';
 import { HubError } from '../../src/core/net/signedFetch';
@@ -547,6 +547,44 @@ describe('chat timeline and items', () => {
     expect(screen.queryByTestId('chat.model-access')).toBeNull();
     act(() => putSession(t.store, sessionRow(t, { state: 'working' }) as never, [], 0));
     expect(screen.queryByTestId('chat.model-access')).toBeNull();
+  });
+
+  it.each([
+    ['claude', 'subscription', 'Claude subscription'],
+    ['claude', 'api_key', 'Anthropic API key'],
+    ['openai', 'subscription', 'ChatGPT plan (Codex login)'],
+    ['openai', 'api_key', 'OpenAI API key'],
+  ])('shows the same card for a task pinned to %s with %s that misses its access', async (family, kind, access) => {
+    const program = family === 'claude' ? 'claude-code' : 'codex-app-server';
+    const combination = { agent_program: program, provider_family: family, access_kind: kind, model_id: null };
+    const failed = { state: 'failed', state_reason: 'combination_unavailable', combination_detail: 'credential' };
+    const { t } = await taskPage({ session: failed, task: { state: 'failed', combination } });
+    const card = screen.getByTestId('chat.model-access');
+    expect(card).toHaveTextContent(`Connect your ${access} – the task continues by itself`);
+    expect(within(card).getByTestId('chat.model-access.connect')).toHaveAttribute('href', '/subscriptions/access');
+    expect(within(card).getByTestId('chat.model-access.connect')).toHaveTextContent(`Connect ${access}`);
+    act(() => t.store.update('me', (me) => ({ ...me, userId: 'reader' })));
+    expect(screen.getByTestId('chat.model-access')).toHaveTextContent('the owner has been asked');
+    // a combination that misses something else is no matter of a login
+    const other = { ...failed, combination_detail: 'device_runtime' };
+    act(() => putSession(t.store, sessionRow(t, other) as never, [], 0));
+    expect(screen.queryByTestId('chat.model-access')).toBeNull();
+  });
+
+  it('shows no card for a pinned access no login of the owner gives, and names it in German', async () => {
+    const failed = { state: 'failed', state_reason: 'combination_unavailable', combination_detail: 'credential' };
+    const pinned = (agent_program: string, provider_family: string, access_kind: string) => ({
+      state: 'failed',
+      combination: { agent_program, provider_family, access_kind, model_id: null },
+    });
+    await taskPage({ session: failed, task: pinned('claude-code', 'openrouter', 'platform') });
+    expect(screen.queryByTestId('chat.model-access')).toBeNull();
+    cleanup();
+    await taskPage({ session: failed, task: pinned('codex-app-server', 'openai', 'subscription'), locale: 'de' });
+    expect(screen.getByTestId('chat.model-access')).toHaveTextContent(
+      'Verbinde deinen Zugang „ChatGPT-Plan (Codex-Login)“ – die Aufgabe läuft danach von selbst weiter.',
+    );
+    expect(screen.getByTestId('chat.model-access.connect')).toHaveTextContent('ChatGPT-Plan (Codex-Login) verbinden');
   });
 
   it('shows no model-access card without a main session', async () => {

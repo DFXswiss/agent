@@ -891,7 +891,7 @@ def task_show(account: Account, task: str, limit: int | None = None, before: int
         "pr_links": row.get("pr_links"),
         "pr_open": row.get("pr_open"),
         "glance": glance_of(account, task),
-        "next": task_next(row),
+        "next": task_next(row, _main_row(answer)),
         **mode_view(account, org, row),
         "title": titles[-1] if titles else None,
         "events": removed.merged(
@@ -1074,7 +1074,8 @@ def task_follow(account: Account, task: str, after: int, wait: int) -> dict[str,
         if opened["kind"] == autofix.CHAT_KIND and "body" in opened:
             opened["line"] = autofix.chat_line(opened["body"])
         events.append(opened)
-    now = _task_row(account, task)
+    answer = task_answer(account, task)
+    now = answer["task"]
     gaps = removed.placeholders(account, wg, task, after)
     last = max([last, *(gap["seq"] for gap in gaps)])
     chat = removed.merged(annotate(account, (org, wg, task), events, None), gaps)
@@ -1082,7 +1083,7 @@ def task_follow(account: Account, task: str, after: int, wait: int) -> dict[str,
         "task_id": task,
         "url": task_url(account, org, task),
         "state": now.get("state"),
-        "next": task_next(now),
+        "next": task_next(now, _main_row(answer)),
         "events": chat,
         "next_after": last,
         "unverified": skipped,

@@ -16,6 +16,7 @@ from agent_hub.contexts import watch as hub_watch
 from agent_hub.crypto import context
 from agent_hub.db.whole import WholeCursor
 from agent_hub.http import timing
+from agent_hub.scheduler import settings
 from agent_hub.scheduler import signals as scheduler_signals
 from agent_hub.sessions import prompts, recovery
 from agent_hub.stream import publish
@@ -26,6 +27,7 @@ from tests.platform.hub.contexts.test_pr_links import OTHER, TAG, sealed
 from tests.platform.hub.contexts.test_pr_links import link as person_link
 from tests.platform.hub.contexts.test_pr_links import post as device_link
 from tests.platform.hub.kept import history
+from tests.platform.hub.scheduler import access_cases
 from tests.platform.hub.scheduler_hold import held
 from tests.platform.hub.tasks.support import audit_rows
 
@@ -422,6 +424,34 @@ def test_a_failure_a_person_must_change_starts_nothing(
     assert report(checkpoints, item(notice=NOTICE)) == (200, {"items": [answer("waits")]})
     monkeypatch.setattr(recovery, "attempt_number", lambda *_a: recovery.MAX_ATTEMPTS)
     assert report(checkpoints, item(key=NEWER, notice=NOTICE)) == (200, {"items": [answer("started")]})
+    assert desk.rows("SELECT count(*) FROM hub.session WHERE task_id = %s", task) == [(2,)]
+
+
+@pytest.mark.parametrize("case", access_cases.PROGRAMS.values(), ids=access_cases.PROGRAMS)
+def test_a_missing_access_starts_a_session_only_with_the_credential_that_serves_it(
+    checkpoints: Checkpoints, case: access_cases.Case
+) -> None:
+    """A session of either agent program that found no access is started again for a notice while its owner holds the
+    credential of that program, which the platform could not use (HOT-51); the other program's changes nothing."""
+    desk = checkpoints.outbox.desk
+    task, session = scene(checkpoints)
+    if case.pin is not None:
+        desk.execute(
+            "INSERT INTO hub.task_combination (task_id, agent_program, provider_family, access_kind, created_at)"
+            " VALUES (%s, %s, %s, %s, %s)",
+            task,
+            *case.pin,
+            desk.hub.clock(),
+        )
+    failed(checkpoints, session, case.reason)
+    access_cases.lacking(desk, case, session)
+    other = access_cases.SECOND if case is access_cases.FIRST else access_cases.FIRST
+    owner = str(desk.rows("SELECT owner_id FROM hub.task WHERE id = %s", task)[0][0])
+    settings.bind(desk.hub.config)
+    access_cases.stored(desk, owner, other.kind, desk.hub.clock())
+    assert report(checkpoints, item(notice=NOTICE)) == (200, {"items": [answer("waits")]})
+    access_cases.stored(desk, owner, case.kind, desk.hub.clock())
+    assert report(checkpoints, item(notice=NOTICE)) == (200, {"items": [answer("started")]})
     assert desk.rows("SELECT count(*) FROM hub.session WHERE task_id = %s", task) == [(2,)]
 
 
