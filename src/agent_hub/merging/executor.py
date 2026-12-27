@@ -13,9 +13,11 @@
   freeze puts it back to `queued` without an attempt, also one only the assessment saw (`policy.FROZEN`, `_failed`,
   ADR-2363); else it ends `refused` with `rights_lost`, `grant_revoked`,
   `order_ended`, `switch_off`, `opt_out` (a request of auto-merge's paths whose pull request has a link set `off`,
-  `requests.PULL_OFF`), `pull_unknown`, `not_open`, `base_mismatch`, `stale_head`, `assessment_unavailable`,
-  `policy_changed`, or `assessment_failed` when the decision engine does not pass exactly this head with the pinned
-  policy version - with the reason of the workgroup's own criteria instead when they refuse exactly the head
+  `requests.PULL_OFF`), `task_closed`, `no_merge_account` or `link_conditions` (only a request the orchestration handed
+  over, `requests.coordinator_hold`), `pull_unknown`, `not_open`, `base_mismatch`, `stale_head`,
+  `assessment_unavailable`, `policy_changed`, or `assessment_failed` when the decision engine does not pass exactly
+  this head with the pinned policy version - with the reason of the workgroup's own criteria instead when they refuse
+  exactly the head
   (`branch_protected`, `checks_not_green`, `approvals_missing`; `policy.HEAD_CRITERIA`, ADR-1316 D-7). The checks run
   once before the assessment and once after it; the second time also renews the lease, which must still hold, so the
   write starts with a full lease (the writer answers within `policy.ANSWER_SECONDS`). A request into `main` of
@@ -282,11 +284,19 @@ def _opted_out(connection: Connection, row: tuple[Any, ...]) -> bool:
     return bool(found and found[0])
 
 
+def _handoff_held(connection: Connection, row: tuple[Any, ...]) -> str | None:
+    """What holds a merge the orchestration handed over (`requests.coordinator_hold`); None for every other origin."""
+    if row[ORIGIN] != requests.COORDINATOR:
+        return None
+    return requests.coordinator_hold(connection, org=row[ORG], wg=row[WG], repo=row[REPO], number=row[NUMBER])
+
+
 def _authority(connection: Connection, row: tuple[Any, ...], now: datetime) -> str | None:
     """Why the request's authority is gone, None while it holds: for a person `wg:write` (which needs an active
     membership of the organization) and the pinned grant; for the hub's own paths the workgroup's auto-merge switch,
     for a merge order that the order is still open, and for auto-merge's paths that no link of the pull request is set
-    `off` (`requests.PULL_OFF`, checked again right before the write: an opt-out holds for the pull request)."""
+    `off` (`requests.PULL_OFF`, checked again right before the write: an opt-out holds for the pull request); for
+    a merge the orchestration handed over also what its assessor does not read (`_handoff_held`)."""
     wg, actor, grant, order = row[WG], row[ACTOR], row[GRANT], row[ORDER]
     if actor is None:
         if connection.execute(_SWITCH_OFF, (wg,)).fetchone() is not None:
@@ -295,7 +305,7 @@ def _authority(connection: Connection, row: tuple[Any, ...], now: datetime) -> s
             return "order_ended"
         if row[ORIGIN] in requests.AUTOMATIC and _opted_out(connection, row):
             return "opt_out"
-        return None
+        return _handoff_held(connection, row)
     if not rights.can(connection, actor, rights.WG_WRITE, wg_id=wg):
         return "rights_lost"
     covered = grant is not None and grants.still_covers(

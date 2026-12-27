@@ -110,6 +110,22 @@ def test_every_operation_type_is_answered_with_its_entry_and_its_parameters(
         assert needed == sorted(needed, reverse=True), name
 
 
+ANSWER = 10_000
+"""The most bytes of one answer, far below the contract's bound of a text (65 536 characters): what a session reads in
+one step beside its work."""
+
+
+@pytest.mark.usefixtures("many_reads")
+def test_every_answer_stays_short_enough_to_be_read_at_once(mcp: McpClient, start: Meta, image: harness.Rules) -> None:
+    """The text as it reaches the session, with every switch on: entries with their parameters, topics, and the list an
+    unknown name is answered with."""
+    start(switches=tuple(sorted(harness.RULE_SWITCHES)))
+    asked = [{"operation": name} for name in image.operations] + [{"topic": name} for name in image.topics]
+    for arguments in [*asked, {"operation": "zzzz"}, {"topic": "zzzz"}]:
+        [item] = mcp.tool("get_reference", arguments)["content"]
+        assert len(item["text"].encode()) <= ANSWER, arguments
+
+
 @pytest.mark.usefixtures("start")
 def test_the_parameters_say_type_and_meaning(mcp: McpClient) -> None:
     rows = tool_json(mcp.tool("get_reference", {"operation": "github.list_issues"}))["parameters"]
@@ -439,9 +455,11 @@ def test_a_refusal_of_the_platform_keeps_its_words_and_gets_the_example(
 
 @pytest.mark.usefixtures("start")
 @pytest.mark.parametrize("kind", ["cloudflare.pages_deploy", "cloudflare.pages_rollback"])
-def test_each_entry_of_a_deployment_says_that_an_unclear_failure_is_not_repeated(mcp: McpClient, kind: str) -> None:
-    text = " ".join(tool_json(mcp.tool("get_reference", {"operation": kind}))["text"].split())
-    assert "check the project's deployments first" in text
+def test_each_entry_of_a_deployment_leads_to_the_rule_on_an_unclear_failure(mcp: McpClient, kind: str) -> None:
+    entry = " ".join(tool_json(mcp.tool("get_reference", {"operation": kind}))["text"].split())
+    assert "Read the topic `cloudflare` first" in entry
+    text = " ".join(tool_json(mcp.tool("get_reference", {"topic": "cloudflare"}))["text"].split())
+    assert "A failure of either type that says to check the project's deployments first" in text
     assert "check them before you request it again" in text
 
 
