@@ -70,7 +70,7 @@
     "before": {
       "type": "object",
       "description": "for a prepared merge: by path, the files the pull request changed without a conflict as they are without it, null where there is none",
-      "additionalProperties": { "type": ["string", "null"] }
+      "additionalProperties": { "anyOf": [{ "type": "string" }, { "type": "null" }] }
     },
     "expect": {
       "type": "object",
