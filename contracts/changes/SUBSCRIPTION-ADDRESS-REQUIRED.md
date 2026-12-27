@@ -30,7 +30,9 @@ A write without a request (a renewal, a re-seal) may name `address` and `address
 - Each entry of `GET /v1/me/subscriptions/usage` for a subscription of another owner carries `address`.
 - The overview of an organization's subscription value lists no subscription whose address the organization does not hold; its cost stays in the sums.
 - `GET /v1/device/subscription-addresses` carries both; `PUT /v1/device/subscriptions/{id}/addresses` and `PUT /v1/subscriptions/{id}/addresses` take the optional `address`, and `addresses` may be empty with it.
-- `need.cause` gains `address_unknown`: a record from before whose account the provider names no address for; its owner logs it in again.
+- `quota.need.cause` gains `address_unknown` (a record from before whose login works and whose account nobody names; its owner is told to log it in again) and `login_incomplete` (a record whose login never completed, or ended without anybody naming its account; the hub removes it).
+  `login_incomplete` carries `version`, the version of the record the device opened; the hub removes nothing while another version is stored.
+  No answer names either: such a record is in no list.
 
 ## Compatibility
 

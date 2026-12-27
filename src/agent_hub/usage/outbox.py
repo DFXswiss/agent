@@ -322,7 +322,7 @@ def handle_quota(item: ItemContext, body: QuotaBody) -> None:
         return
     if body.account_ref is not None:
         accounts.measured(item.connection, UUID(body.owner_id), subscription, body.account_ref, fetched)
-    wanted = None if body.need is None else (body.need.cause, body.need.blocker)
+    wanted = None if body.need is None else (body.need.cause, body.need.blocker, body.need.version)
     item.notices.extend(
         need.store(
             item.connection,

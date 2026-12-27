@@ -33,7 +33,8 @@ key can use any more (`agent_hub.subscriptions.orgowned.prune_uploads`). `subscr
 rollback, stored samples without them, and deleted samples without their rows.
 `subscriptions.outcomes` gives every subscription whose measurement no device reported in time the failure `no_device`
 (`agent_hub.subscriptions.outcomes`, ADR-1892 section 6d), so none stays out of the lists.
-`subscriptions.addresses` logs every subscription from before that still has no address (section 6e)."""
+`subscriptions.addresses` logs every subscription from before that still has no address (section 6e), and
+`subscriptions.unfinished` removes every record whose login never completed (`agent_hub.subscriptions.unfinished`)."""
 
 from __future__ import annotations
 
@@ -46,13 +47,15 @@ from uuid import UUID
 from agent_hub.db.pool import transaction
 from agent_hub.jobs import Job
 from agent_hub.jobs.runner import OFFSET_WINDOW_MIN_SECONDS
-from agent_hub.subscriptions import orgowned, outcomes, steps, usagedays, usagehours, verdict
+from agent_hub.subscriptions import orgowned, outcomes, steps, unfinished, usagedays, usagehours, verdict
 from agent_hub.subscriptions.history import SAMPLE_SECONDS, prune
 
 LOG = logging.getLogger("agent_hub")
 OUTCOME_SECONDS = 15.0
 """The time between two passes of `subscriptions.outcomes`: how much longer than `outcomes.WAIT` a subscription no
 device measures stays out of the lists at most."""
+UNFINISHED_SECONDS = 15.0
+"""The time between two passes of `subscriptions.unfinished`; the records it removes are in no list before."""
 ADDRESS_SECONDS = 3600.0
 """The time between two passes of `subscriptions.addresses`."""
 ADDRESS_START_SECONDS = 600.0
@@ -330,6 +333,7 @@ def name_unaddressed(context: Any) -> int:
 
 JOBS = (
     Job("subscriptions.addresses", ADDRESS_SECONDS, name_unaddressed, initial_delay_seconds=ADDRESS_START_SECONDS),
+    Job("subscriptions.unfinished", UNFINISHED_SECONDS, unfinished.remove, initial_delay_seconds=UNFINISHED_SECONDS),
     Job("subscriptions.outcomes", OUTCOME_SECONDS, expire_outcomes, initial_delay_seconds=OUTCOME_START_SECONDS),
     Job("subscriptions.prune_history", float(SAMPLE_SECONDS), prune_history, initial_delay_seconds=60.0),
     Job("subscriptions.prune_steps", float(SAMPLE_SECONDS), StepSweep(), initial_delay_seconds=90.0),

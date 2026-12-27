@@ -380,13 +380,20 @@ This section replaces every sentence of sections 6c and 6d that names a missing 
 
 - Every record from before starts with the mark, also one whose addresses are stored for organizations, because only a holder of the owner's key can seal `address`; the measuring device does so for every marked record in its first round.
   Where the record names no address the device asks the provider with the record's own login.
-- A marked record the provider names no address for needs a new login: it asks its owner to act like every other login that ended (`need`, cause `address_unknown`), and the job `subscriptions.addresses` logs its ID and the count of all of them, never an address.
+- A marked record without an address whose login needs a person is in no list, count or figure from the start of the new hub; the address its body names brings it back with the device's first round.
+- When neither the record nor the provider names an address, the login decides:
+  - it still works: the record stays and serves its sessions, its owner is told to log it in again (`need`, cause `address_unknown`, blocker `manual`), and it is listed once that login stored the address;
+  - it has ended, or the record never held one: the login never completed or can no longer be used, so the record is no subscription (`login_incomplete`), and the job `subscriptions.unfinished` removes it within seconds, with the audit row `credential.delete` of the hub.
+- `login_incomplete` holds for every record, not only a marked one, and names the version of the record the device opened: the hub compares versions, never times, so a login stored meanwhile stays.
+  A provider that does not answer, or a record the device cannot open, is never a reason to remove one.
+- The job `subscriptions.addresses` logs the ID of each record that still has no address and their count, never an address.
 
 **Rejected.**
 
 - A check in the routes alone: a later writer could forget it.
 - An address the hub can read: it would end KM-36, by which the hub never sees the address.
 - A login that is stored first and gets its address by the measuring device: that is the gap this section removes.
+- Keeping a record whose login never completed as "login needed": it would be a subscription nobody can name.
 
 ### 7. Performance
 

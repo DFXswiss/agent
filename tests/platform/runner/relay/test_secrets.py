@@ -149,7 +149,7 @@ def test_a_refused_item_is_logged_once(kem: X25519PrivateKey) -> None:
 def test_the_pool_becomes_further_subscriptions_with_use_pool(kem: X25519PrivateKey) -> None:
     lines: list[str] = []
     found = held(kem, lines)
-    named = {"owner": OWNER, "email": "pool@example.com"}
+    named: dict[str, Any] = {"owner": OWNER, "email": "pool@example.com"}
     found.take([item(kem, "operator_subscription", "POOLTOKEN", expires_at="2027-01-01T00:00:00.000Z", **named)])
     written: list[tuple[str, str, dict[str, object]]] = []
     failing = [True]

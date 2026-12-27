@@ -7,7 +7,9 @@ record at once (`agent_runner.quota.after_login`), outside every request, and re
 answer of the hub knows a third state.
 
 - `HAS_OUTCOME`: the rule as an SQL condition over a record `c`, for the statements that select records themselves.
-- `pending(connection, records)`: those of the given records without an outcome, in one statement.
+- `LISTED`: `HAS_OUTCOME` and no unfinished record (`UNFINISHED`, `agent_hub.subscriptions.unfinished`): what every
+  list, count and figure holds.
+- `pending(connection, records)`: those of the given records that are not `LISTED`, in one statement.
 - `fail(connection, ...)`: a device's report of a measurement that gave no reading. The newer report wins, and a report
   older than the record's reading is dropped. A record that has a reading keeps showing it, with the failure of a
   later round beside it (`beside`).
@@ -54,8 +56,21 @@ HAS_OUTCOME = (
 )
 """Over a record `c` of `hub.credential`: its measurement has an outcome. Each branch is a probe of a primary key (the
 readings of a person's own first-program record are kept by owner)."""
+INCOMPLETE = "login_incomplete"
+ADDRESS_UNKNOWN = "address_unknown"
+UNSHOWN = (INCOMPLETE, ADDRESS_UNKNOWN)
+"""The needs of a record that is in no list, so no answer names them (`agent_hub.subscriptions.unfinished`)."""
+UNFINISHED = (
+    "EXISTS (SELECT 1 FROM hub.subscription_need un WHERE un.credential_id = c.id"
+    f" AND ((un.cause = '{INCOMPLETE}' AND un.record_version = c.version)"
+    " OR (c.address_legacy AND un.blocker IS NOT NULL)))"
+)
+"""Over a record `c`: its login never completed, or it is a record from before without an address whose login needs a
+person (`agent_hub.subscriptions.unfinished`); a probe of the primary key of the needs."""
+LISTED = f"({HAS_OUTCOME} AND NOT {UNFINISHED})"
+"""Over a record `c`: it is listed and counted."""
 PRIMARY = "SELECT id FROM hub.credential WHERE owner_id = %s AND kind = %s AND is_primary"
-PENDING = "SELECT c.id FROM hub.credential c WHERE c.id = ANY(%s::uuid[]) AND NOT " + HAS_OUTCOME
+PENDING = "SELECT c.id FROM hub.credential c WHERE c.id = ANY(%s::uuid[]) AND NOT " + LISTED
 FAIL = (
     "INSERT INTO hub.subscription_failure (credential_id, owner_id, cause, failed_at, device_id)"
     " SELECT c.id, c.owner_id, %(cause)s, %(at)s, %(device)s FROM hub.credential c"
@@ -76,7 +91,8 @@ EXPIRE = (
 
 
 def pending(connection: Connection, records: Iterable[UUID | str]) -> set[UUID]:
-    """The records of `records` whose measurement has no outcome yet (module docstring); no statement without one."""
+    """The records of `records` that are in no list (`LISTED`): without an outcome of their measurement yet, or
+    unfinished; no statement without a record."""
     asked = sorted({str(record) for record in records})
     if not asked:
         return set()

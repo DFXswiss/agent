@@ -516,7 +516,7 @@ def _update(
 def _audit(
     connection: Connection,
     action: str,
-    actor: Author,
+    actor: Author | None,
     now: datetime,
     *,
     target_kind: str,
@@ -524,7 +524,7 @@ def _audit(
     detail: Mapping[str, Any],
     org_id: UUID | None = None,
 ) -> None:
-    actor_kind, actor_id = actor.actor
+    actor_kind, actor_id = ("hub", None) if actor is None else actor.actor
     append_audit(
         connection,
         AuditRow(
@@ -534,7 +534,7 @@ def _audit(
             action=action,
             result="ok",
             org_id=org_id,
-            device_id=actor.device_id,
+            device_id=None if actor is None else actor.device_id,
             target_kind=target_kind,
             target_id=target_id,
             detail=dict(detail),
@@ -961,7 +961,7 @@ def delete_identity(
     connection: Connection,
     identity: Identity,
     *,
-    actor: Author,
+    actor: Author | None,
     now: datetime,
     root_key: bytes,
     wg: UUID | None = None,
@@ -971,7 +971,8 @@ def delete_identity(
     workgroup of a `personal_rules` record, named in the audit. The caller authorized the deletion for the owner
     `identity` names, read before this owner's lock: the record goes only while it still has that owner, else `404
     not_found` - a transfer that moved it to another owner meanwhile (`subscriptions.orgowned.put_item`, which holds the
-    owners' locks) is never undone by a deletion authorized for the former one."""
+    owners' locks) is never undone by a deletion authorized for the former one. Without `actor` the hub removes it
+    itself (`agent_hub.subscriptions.unfinished`)."""
     lock_owner(connection, identity.owner.id, identity.owner.kind)
     row = connection.execute(
         "DELETE FROM hub.credential WHERE id = %s AND owner_id = %s AND owner_kind = %s RETURNING version",

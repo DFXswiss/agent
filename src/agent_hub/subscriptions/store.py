@@ -285,11 +285,13 @@ def rows_for(
     )
     read = {i.id: own_reading if i.primary and i.kind == SUBSCRIPTION else readings.get(i.id) for i in records}
     # a record is listed only with an outcome of its measurement (ADR-1892 section 6d): its reading, its failure or both
+    # and only as a finished one with an address (`outcomes.LISTED`, section 6e)
     failed = outcomes.failures(connection, read)
+    unlisted = outcomes.pending(connection, read)
     found = []
     for identity in records:
         reading = read[identity.id]
-        if reading is None and identity.id not in failed:
+        if identity.id in unlisted:
             continue
         its = [limit for key in keys[identity.id] for limit in active.get(key, [])]
         blocked = blocked_since(its)
@@ -436,23 +438,21 @@ FAMILY_RECORDS = (
     + ", q.windows, q.unreadable, q.fetched_at, q.device_id, x.cause, x.failed_at FROM hub.credential c"
     " LEFT JOIN hub.subscription_quota q ON q.credential_id = c.id"
     " LEFT JOIN hub.subscription_failure x ON x.credential_id = c.id"
-    " WHERE c.owner_id = %s AND c.kind = ANY(%s) AND c.is_primary ORDER BY c.kind"
+    f" WHERE c.owner_id = %s AND c.kind = ANY(%s) AND c.is_primary AND {outcomes.LISTED} ORDER BY c.kind"
 )
 """Every own subscription login of a further program's family of the owner with its newest reading, in one read
 (`family_records`): one record per kind and owner (`credential_owner_primary`)."""
 
 
 def family_records(connection: Connection, owner: UUID) -> list[FamilyRecord]:
-    """The owner's own subscription logins of the further programs' families (`FAMILY_KINDS`), by kind, each with its
-    newest reading in the form of `rows_for` (`fetched_at` as text, `device_id`, `unreadable`, `windows`): the rows of
-    "My subscriptions" of the second agent program (`agent_hub.subscriptions.summary.program_rows`)."""
+    """The listed own subscription logins (`outcomes.LISTED`) of the further programs' families (`FAMILY_KINDS`), by
+    kind, each with its newest reading in the form of `rows_for` (`fetched_at` as text, `device_id`, `unreadable`,
+    `windows`): the rows of "My subscriptions" of the second agent program (`agent_hub.subscriptions.summary.program_rows`)."""
     width = len(IDENTITY_COLUMNS.split(","))
     found = []
     for row in connection.execute(FAMILY_RECORDS, (owner, list(KIND_FAMILIES))).fetchall():
         identity = identity_of(row[:width])
         windows, unreadable, fetched, device, cause, failed_at = row[width:]
-        if fetched is None and cause is None:
-            continue  # not listed before its measurement has an outcome (ADR-1892 section 6d)
         reading = (
             None
             if fetched is None

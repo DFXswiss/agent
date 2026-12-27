@@ -117,9 +117,7 @@ def test_a_persons_shared_record_shows_its_address_in_the_first_answer_that_name
     _refused(admin.browser.put(f"/v1/subscriptions/{record}", json=named, extensions=ALONE), "/addresses")
     assert _version(studio, record) == []
     assert _shared(reader, record) is None
-    stored = admin.browser.put(
-        f"/v1/subscriptions/{record}", json={**named, "addresses": [item]}, extensions=ALONE
-    )
+    stored = admin.browser.put(f"/v1/subscriptions/{record}", json={**named, "addresses": [item]}, extensions=ALONE)
     assert stored.status_code == 200, stored.text
     assert studio.rows("SELECT address FROM hub.credential WHERE id = %s", record) == [(scenes.SEALED,)]
     assert studio.rows("SELECT sealed FROM hub.subscription_address_head WHERE record_id = %s", record) == [

@@ -532,7 +532,7 @@ class AddressesBody(BaseModel):
     address: OwnerAddressBody | None = None
     addresses: Addresses
 
-    def own(self) -> addresses.Own | None:
+    def own(self) -> tuple[int, str] | None:
         """The owner's own address, None without one."""
         return None if self.address is None else (self.address.epoch, self.address.sealed)
 

@@ -840,7 +840,7 @@ def _read_at(reading: dict[str, Any] | None) -> tuple[Sequence[dict[str, Any]] |
 
 NEEDS_LOGIN = (
     "SELECT n.credential_id::text FROM hub.subscription_need n JOIN hub.credential c ON c.id = n.credential_id"
-    " WHERE n.credential_id = ANY(%b) AND (n.cause IN ('token_expired', 'token_refused')"
+    " WHERE n.credential_id = ANY(%b) AND (n.cause IN ('token_expired', 'token_refused', 'login_incomplete')"
     " OR (n.cause = 'renewal_failed' AND c.kind = 'openai_subscription')) AND n.fetched_at >= c.updated_at"
 )
 """The records whose measuring device reported that their token expired or was refused (`quota.need`, 05-runner.md
@@ -1986,7 +1986,7 @@ def own_step(connection: Connection, facts: Facts, step: str, model: str | None 
 OWN_NEEDS_LOGIN = (
     "SELECT 1 FROM hub.subscription_need n JOIN hub.credential c ON c.id = n.credential_id"
     " WHERE c.owner_id = %s AND c.kind = 'claude_subscription' AND c.is_primary"
-    " AND n.cause IN ('token_expired', 'token_refused') AND n.fetched_at >= c.updated_at"
+    " AND n.cause IN ('token_expired', 'token_refused', 'login_incomplete') AND n.fetched_at >= c.updated_at"
 )
 """The owner's own subscription record needs a login: `NEEDS_LOGIN` for the primary record - a report of its
 measuring device made since its newest version was stored. A renewal or a login stores a new version, which ends it."""

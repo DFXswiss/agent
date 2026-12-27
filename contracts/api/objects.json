@@ -6499,8 +6499,7 @@
             "token_refused",
             "renewal_failed",
             "unreadable",
-            "provider_refused",
-            "address_unknown"
+            "provider_refused"
           ]
         },
         "blocker": {

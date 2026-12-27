@@ -599,8 +599,19 @@ class QuotaNeed(Strict):
     """What the subscription needs before it can be measured again (05-runner.md section 10.6a): the cause and what
     stops the platform (null: the platform logs it in again by itself)."""
 
-    cause: Literal["token_expiring", "token_expired", "token_refused", "renewal_failed", "address_unknown"]
+    cause: Literal[
+        "token_expiring", "token_expired", "token_refused", "renewal_failed", "address_unknown", "login_incomplete"
+    ]
     blocker: Literal["mailbox_missing", "human_check", "login_failed", "manual"] | None
+    version: Annotated[int, Field(ge=1)] | None = None
+    """The version of the record the device opened (ADR-1892 section 6e): with `login_incomplete`, and only with it."""
+
+    @model_validator(mode="after")
+    def _version_of_the_removed(self) -> QuotaNeed:
+        _absent_not_null(self, ("version",))
+        if (self.cause == "login_incomplete") != (self.version is not None):
+            raise ValueError("login_incomplete names the version of its record, no other cause does")
+        return self
 
 
 class QuotaBody(Strict):

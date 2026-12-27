@@ -68,7 +68,7 @@ from agent_hub.events import paging
 from agent_hub.orgs import rights
 from agent_hub.orgs.logs import platform_state
 from agent_hub.subscriptions import addresses
-from agent_hub.subscriptions.outcomes import HAS_OUTCOME
+from agent_hub.subscriptions.outcomes import LISTED
 from agent_hub.subscriptions.shared import OWNER_IN_ORG, released_in
 
 Tier = Literal["pro", "max_5x", "max_20x", "team_standard", "team_premium", "enterprise"]
@@ -270,7 +270,7 @@ _SUBSCRIPTIONS = (
     " c.owner_id AS holder"
     " FROM found f JOIN hub.credential c ON c.id = f.id"
     " WHERE c.kind = 'claude_subscription' AND greatest(c.created_at, %(start)s) < %(until)s"
-    f" AND {HAS_OUTCOME}"
+    f" AND {LISTED}"
     " GROUP BY c.id, c.created_at, c.owner_id),"
     f" {_SEGMENTS},"
     " v AS MATERIALIZED (SELECT x.tier, x.a_from,"
