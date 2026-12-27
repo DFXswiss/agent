@@ -30,8 +30,9 @@ Every row added to `reservation_counter` is also added to `hub.cost_hour` in the
 hours of the part of the interval its price was in force (ADR-1010 section 4, `agent_hub.costs.record.hour_parts`).
 
 The rows of all `runtime` items of a push are written together at its end, one statement per table (`write`), and what
-the items read is read once per push (`agent_hub.outbox.runtime`, ADR-1191): the push holds the scope head of its
-workgroup and the audit lock while its items run.
+the items read is read once per push (`agent_hub.outbox.runtime`, ADR-1191). No item runs while the push holds the scope
+head of its workgroup (`agent_hub.outbox.process`, rule 2); the rows written at the end stand behind that head when the
+same part stores events, so they may wait there for a push of another device that writes the same `hub.cost_hour` row.
 """
 
 from __future__ import annotations

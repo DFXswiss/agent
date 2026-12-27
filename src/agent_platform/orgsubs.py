@@ -46,8 +46,8 @@ subscriptions, the own mailbox included; the other `subscriptions` commands (`lo
 - `subscriptions org-rotate --org <org>`: a new epoch of the organization's credential key, wrapped for every reader
   of the verified log (assigned devices, active admins, their agents), with every record of the organization sealed
   again under it - its subscriptions, its subscription of the second program, its KAS login and its company GitHub
-  records, all or nothing, more than `ROTATED_AT_ONCE` of them uploaded in parts first (`_rotate`); only when the KAS
-  login is among them does the answer count them by kind (`kinds`). Run it
+  records, all or nothing, more than `ROTATED_AT_ONCE` of them or `PART_BYTES` of ciphertext uploaded in parts first
+  (`_rotate`); only when the KAS login is among them does the answer count them by kind (`kinds`). Run it
   when `subscriptions org` says `rotation_due` (an admin was removed or demoted). In a session the hub sends no KAS
   login of the organization (the owner's order "never to a session", `agent_platform.orgkas`) and refuses a rotation
   of an organization that holds one (`403 forbidden` `human_only`): the command answers `not_in_session`, nothing
@@ -1021,14 +1021,14 @@ def _rotate(account: Account, org: str, epoch: int, opened: list[tuple[str, int,
     key = secrets.token_bytes(32)
     kems = {reader: b64u_decode(log.state.principals[reader].kem, 32) for reader in readers}
     wraps = [make_wrap(account.signer, WrapSlot(CRED, org, epoch, reader), kems[reader], key) for reader in readers]
-    records = []
+    records: list[dict[str, Any]] = []
     for kind, version, body in opened:
         record_id = body.pop("__id")
         fields = new_header(
             id=record_id, owner=org, kind=kind, version=version + 1, epoch=epoch, author=account.actor, ts=_now()
         )
         records.append(seal_credential(key, fields, body_json(body), account.signer.sig))
-    if len(records) <= ROTATED_AT_ONCE:
+    if len(records) <= ROTATED_AT_ONCE and sum(len(record["ct"]) for record in records) <= PART_BYTES:
         account.call("POST", f"{_base(org)}/credentials/rotate", {"epoch": epoch, "wraps": wraps, "records": records})
     else:
         rotation = f"{_base(org)}/credentials/rotations/{uuid7()}"
@@ -1045,7 +1045,8 @@ PART_RECORDS = 100
 """The most records of one part (`org-credentials-rotation-records.request.json`)."""
 PART_BYTES = 900 * 1024
 """The most characters of ciphertext of one part: the rest of the hub's bound of a body (1 MiB) is for the headers and
-signatures of `PART_RECORDS` records, about 700 bytes each."""
+signatures of `PART_RECORDS` records, about 700 bytes each. A rotation with more goes in parts whatever its number of
+records: the hub takes at most 1 MiB of ciphertext in one `POST .../credentials/rotate`."""
 
 
 def _parts(records: list[dict[str, Any]]) -> Iterator[list[dict[str, Any]]]:

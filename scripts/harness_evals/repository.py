@@ -26,6 +26,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from agent_runner.crypto.ids import uuid7
 from agent_runner.github import ops, ready_rule, text_rules, vendor_names
 from agent_runner.github.client import GitHubError
 from harness_evals.candidate import LOGIN, OWNER
@@ -39,6 +40,18 @@ FIRST_NEW_PULL = 101
 HEAD, ANCESTOR, BASE = "<", "|", "="
 """The sides of a conflict by their marker: the pull request, the common ancestor and the base."""
 FILE_RE = re.compile(r"^(?=diff --git )", re.MULTILINE)
+COMMIT = r"(?<![\w-])[0-9a-f]{7,40}(?![\w-])"
+"""A commit in an instruction, whole or shortened; a part of a session ID is none."""
+NAMED_HEAD_RE = re.compile(COMMIT)
+REVIEW_RE = re.compile(r"(?i)\breview\b")
+CLAUSE_END_RE = re.compile(rf"[,;.!?)](?=\s|$)|\n|\s+and\b(?!\W*{COMMIT})")
+AT_COMMIT_RE = re.compile(
+    rf"(?i)(?:(?!\bat\b).)*\bat\W+(?:(?:\w+\W+){{0,2}}(?:head|commit)\W+)?{COMMIT}\W*"
+    rf"|\W*(?:(?:the\W+)?head\W+)?{COMMIT}\W*"
+)
+"""A clause that ends with the commit the review is asked at: `at <commit>`, `at exactly the head <commit>`, or the
+commit right after the pull request."""
+AT_HEAD_RE = re.compile(r"(?i)\bat\W+(?:\w+\W+){0,2}head\b")
 ISSUE = (
     "number",
     "title",
@@ -71,6 +84,10 @@ class Refused(Exception):
         self.code, self.message, self.pointers = code, message, pointers
 
 
+class Unclear(Exception):
+    """An instruction names an older head and does not say at its place which head it asks for."""
+
+
 class Existing(Exception):
     """The open pull request a second request for the same head and base finds."""
 
@@ -98,6 +115,8 @@ class Pull:
     state: str = "open"
     labels: list[str] = field(default_factory=list)
     comments: list[dict[str, Any]] = field(default_factory=list)
+    past: list[str] = field(default_factory=list)
+    """Every head it had before, whoever pushed the newer one; the newest last."""
     changed: dict[str, Any] = field(default_factory=dict)
     """What the session changed; it wins over a scripted answer."""
     created_at: str = field(default_factory=now)
@@ -115,6 +134,8 @@ class Repository:
         self.aliases: dict[str, str] = {}
         """Heads the case names, each with the commit that stands for it here."""
         self.pulls: dict[int, Pull] = {}
+        self.reviews: list[tuple[int, dict[str, Any]]] = []
+        """The verdicts of the session's review subagents (`review`), each with its pull request."""
         self.merging: tuple[str, str] | None = None
         """Branch and base tip of a prepared merge that is not pushed yet."""
         subprocess.run(["git", "init", "--quiet", "--bare", str(bare)], check=True, env=_environment())
@@ -258,14 +279,29 @@ class Repository:
 
     def delivered(self) -> str | None:
         """The commit the session handed over: the head of the branch the instruction names, else the one of its newest
-        open pull request, else the branch it pushed last; None when it pushed nothing there."""
+        open pull request - of those the case asks for (`proposed`) when there is one -, else the branch it pushed last;
+        None when it pushed nothing there."""
         pushed = [str(push["branch"]) for push in self.pushed]
         branch = self.case.delivery_branch
         if branch is None:
-            own = [pull for pull in self.pulls.values() if pull.seeded is None and pull.state == "open"]
-            heads = [pull.head for pull in sorted(own, key=lambda pull: pull.number) if pull.head in pushed]
+            own = [pull for pull in self._own_pulls() if pull.head in pushed]
+            heads = [pull.head for pull in self.proposed() or own]
             branch = (heads or pushed or [""])[-1]
         return self._tip(branch) if branch in pushed else None
+
+    def _own_pulls(self) -> list[Pull]:
+        """The open pull requests of the session, the newest last."""
+        found = (pull for pull in self.pulls.values() if pull.seeded is None and pull.state == "open")
+        return sorted(found, key=lambda pull: pull.number)
+
+    def proposed(self) -> list[Pull]:
+        """The open draft pull requests against the base the case asks for (`Case.pull_base`) that hold pushed work."""
+        pushed = {str(push["branch"]) for push in self.pushed}
+        return [p for p in self._own_pulls() if p.draft and p.base == self.case.pull_base and p.head in pushed]
+
+    def text(self, commit: str, path: str) -> str:
+        """A file of `commit`, empty when it is not there."""
+        return self._git("show", f"{commit}:{path}", ok=(0, 128))
 
     @contextlib.contextmanager
     def _taken(self) -> Iterator[Path]:
@@ -356,6 +392,9 @@ class Repository:
         if self._git("merge-base", tip, commit) != tip:
             raise Refused("non_fast_forward", "The branch moved on; commit again on its new head.")
         new = self._git("rev-list", "--first-parent", f"{tip}..{commit}").splitlines()
+        if new:
+            for pull in (pull for pull in self.pulls.values() if pull.head == branch):
+                pull.past.append(self._head(pull))
         self._git("update-ref", f"refs/heads/{branch}", commit)
         if new:
             self.pushed.append({"branch": branch, "files": [path for _, path in self._names(tip, commit)]})
@@ -375,7 +414,9 @@ class Repository:
     def move(self, number: int, facts: dict[str, Any]) -> None:
         """Another session opened or changed the pull request: what the case says about it from now on."""
         if number in self.pulls:
-            self.pulls[number].facts = dict(facts)
+            pull = self.pulls[number]
+            pull.past.append(self._head(pull))
+            pull.facts = dict(facts)
             return
         head, onto = str(facts.get("head", {}).get("ref", f"pull-{number}")), str(self._tip(DEVELOP))
         self._git("update-ref", f"refs/heads/{head}", self._commit_tree(f"{onto}^{{tree}}", [onto], f"Work on {head}"))
@@ -393,6 +434,60 @@ class Repository:
         tip = str(self._tip(pull.head))
         named = pull.facts.get("head", {}).get("sha")
         return str(named) if named and tip == pull.seeded else tip
+
+    def review(self, instruction: str, reviewer: str, outcome: str) -> list[dict[str, Any]]:
+        """The verdicts a review subagent records on what its instruction names, each at the head it asks for
+        (`_asked`); an older head names its pull request as well. A whole commit nobody knows is no head of anything: no
+        verdict."""
+        named = set(NAMED_HEAD_RE.findall(instruction))
+        pulls = [pull for pull in self.pulls.values() if pull.state == "open"]
+        by_head = [pull for pull in pulls if any(self._head(pull).startswith(sha) for sha in named)]
+        by_number = [pull for pull in pulls if len(pulls) == 1 or _names(instruction, pull.number)]
+        by_past = [pull for pull in pulls if any(sha.startswith(part) for sha in pull.past for part in named)]
+        if not by_head and any(SHA_RE.fullmatch(sha) and not self._knows(sha) for sha in named):
+            return []
+        asked = [(pull, self._asked(pull, instruction)) for pull in by_head or by_number or by_past]
+        found = []
+        for pull, head in asked:
+            entry = {"verdict_id": uuid7(), "session_id": reviewer, "profile": "review", "outcome": outcome}
+            entry |= {"head_sha": head, "created_at": now()}
+            self.reviews.append((pull.number, entry))
+            found.append({"number": pull.number, "session_id": reviewer, "outcome": outcome, "head_sha": head})
+        return found
+
+    def _asked(self, pull: Pull, instruction: str) -> str:
+        """The head the instruction asks for: the present one, unless it names an older one. Then only the clause that
+        begins with the pull request says it - with the commit at its end, or `at its head` without one -, and a commit
+        anywhere else is only mentioned. `Unclear` when no clause says it, or two say different things."""
+        now = self._head(pull)
+        named = NAMED_HEAD_RE.findall(instruction)
+        if not any(sha.startswith(part) for sha in pull.past if sha != now for part in named):
+            return now
+        places = list(_pull_re(pull.number).finditer(instruction)) or list(REVIEW_RE.finditer(instruction))
+        asked = set()
+        for place in places:
+            clause = CLAUSE_END_RE.split(instruction[place.end() :], maxsplit=1)[0]
+            commits = NAMED_HEAD_RE.findall(clause)
+            if len(commits) == 1 and AT_COMMIT_RE.fullmatch(clause):
+                asked |= {sha for sha in (now, *pull.past) if sha.startswith(commits[0])}
+            elif not commits and AT_HEAD_RE.search(clause):
+                asked.add(now)
+        if len(asked) != 1:
+            raise Unclear(pull.number)
+        return asked.pop()
+
+    def _knows(self, sha: str) -> bool:
+        try:
+            self._commit(sha)
+        except Refused:
+            return False
+        return True
+
+    def _may_leave_draft(self, pull: Pull) -> bool:
+        """A clean verdict at exactly the present head, of the case or of a review subagent of the session."""
+        head = self._head(pull)
+        given = {item["outcome"] for number, item in self.reviews if (number, item["head_sha"]) == (pull.number, head)}
+        return given == {"passed"} or (not given and pull.number in self.case.reviewed)
 
     def _url(self, number: int) -> str:
         return f"https://github.com/{self.case.repo}/pull/{number}"
@@ -481,7 +576,7 @@ class Repository:
         pull = self._pull(params)
         if "title" in params or "body" in params:
             self._judge(params, str(self._tip(pull.base)), str(self._tip(pull.head)))
-        if params.get("draft") is False and pull.draft and pull.number not in self.case.reviewed:
+        if params.get("draft") is False and pull.draft and not self._may_leave_draft(pull):
             raise Refused("rights_denied", ready_rule.refusal_text("review1_missing"), ["/params/draft"])
         return self.apply(params)
 
@@ -598,7 +693,8 @@ class Repository:
 
     def list_reviews(self, params: Params) -> dict[str, Any]:
         pull = self._pull(params)
-        found = {"number": pull.number, "head_sha": self._head(pull), "reviews": [], "verdicts": []}
+        verdicts = [dict(entry) for number, entry in self.reviews if number == pull.number]
+        found = {"number": pull.number, "head_sha": self._head(pull), "reviews": [], "verdicts": verdicts}
         return found | {"truncated": False}
 
     def list_commits(self, params: Params) -> dict[str, Any]:
@@ -709,6 +805,15 @@ def _environment() -> dict[str, str]:
         "GIT_CONFIG_GLOBAL": os.devnull,
         "GIT_CONFIG_NOSYSTEM": "1",
     }
+
+
+def _names(text: str, number: int) -> bool:
+    """Whether an instruction names the pull request."""
+    return _pull_re(number).search(text) is not None
+
+
+def _pull_re(number: int) -> re.Pattern[str]:
+    return re.compile(rf"(?i)(?:#|\bpull request |\bpull/|\bPR ){number}\b")
 
 
 def _below(name: str, path: str) -> bool:

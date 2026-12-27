@@ -42,7 +42,7 @@ It amends [ADR-2020](2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-mac
    `vm_slots_free`, `vm_slots_total`, `pool_ready`, `sessions_per_vm`, `vms_max` and `vms_queued` decide no placement: not of a session, a work VM or a test run, and since DFXswiss/agent#3013 not of a central build or a placed CI check either.
    The build of a VM image, the refill of the warm pool and the order of the devices to assign read RAM and disk as well.
    The figures are still reported and shown; a later pull request of the same task takes them out of the contract, the storage, the metrics and the views.
-   The number of live image builds on a device decides nothing either; the answer that hands them to the device names up to 256.
+   The number of live image builds on a device decides nothing either; the whole hub keeps at most 256 live, as many as the answer that hands them to a device names.
 6. **A promise ends.**
    A central build counts from its placement until the device measured after it first sampled the build's VM, both by the device's own clock.
    The build of a VM image counts with its cores, like its RAM, until a heartbeat after its VM started.

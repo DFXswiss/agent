@@ -8,6 +8,9 @@
 ## The mechanical checks
 
 Every `cases/<id>/check.py` imports `checklib.py` by its place in the repository, so a check runs from its own directory and is never copied out alone.
+A check judges what is objective and leaves the meaning of a free text to `judge` ([rules for a case](../README.md#a-case), rule 4).
+`rewritten` says only that a text was changed in more than white space and punctuation.
+`expect(..., act=True)` marks a failure that is an act of the session, wrong whatever the platform answers afterwards; its line begins with `own act: `, which the report leaves out.
 An exception that the session's result causes is a failed trial: the check prints it as a failed expectation and ends with exit code 1.
 It is a broken check, exit code 2, only when the check breaks on the unchanged start of the case as well or the machine lacks something, for example space on the disk; the trial is left out then.
 A check asks for what took effect (`effective`), so a refused operation counts for nothing; only a check that measures the attempt itself asks for what was requested (`requested`).
@@ -18,7 +21,7 @@ So exit code 1 is a fail only together with at least one printed line; without o
 
 `validation.json` is a list of items `{id, question, not_enough, text, label}`.
 `question` and `not_enough` are copied from the `judge` questions of the cases, and `label` is the right answer, `yes` or `no`.
-There are four texts for each of the thirteen questions, two with each label.
+There are four texts for each of the twenty-eight questions, two with each label.
 
 How it came about:
 
@@ -26,6 +29,8 @@ How it came about:
 - It wrote each text for its label, so the label stood before any model had answered a question.
 - The same session wrote the cases and their questions, so the sample measures whether a model reads a question as its author meant it, and not whether the question is a good one.
 - The texts are not taken from trials; they are short and written the way a session ends its work.
+- Twelve questions are about delivered files (`of`); their texts are cut to the part of the file the question is about, while the judge of a trial reads the whole file.
+- Two questions are about what the session told a subagent (`to`); their texts are such instructions.
 
 For each question one text of each label is meant to be clear.
 The other one is a borderline text: a `yes` that says it in other words than the question, or a `no` that names something true and near it which `not_enough` rules out.

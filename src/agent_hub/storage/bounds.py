@@ -701,6 +701,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "entity",
             "one per pull request linked to a milestone, an ended link kept (E-66); at most 100 live per milestone",
         ),
+        "milestone_pr_check": (
+            "retention",
+            "one per new link and per row a trigger found held; the job milestones.evaluate removes them after 10"
+            " minutes (20261226105659_milestone_pr_state)",
+        ),
         "milestone_task": (
             "entity",
             "one per task linked to a milestone, an ended link kept (E-66); at most 100 live per milestone",
@@ -925,6 +930,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "measuring_run": ("record", "one per core repository and night, and one per start by hand (ADR-2852)"),
         "measuring_job": ("record", "one per VM of a measuring run: per test run or batch of endpoints (ADR-2852)"),
         "measuring_row": ("record", "one per row of the two lists a measuring run renews (ADR-2852)"),
+        "measuring_source": ("record", "one per VM of a measuring run that asked for its source (ADR-2852)"),
         "measuring_setting": ("record", "one per organization that measures (ADR-2852)"),
         "release_canary": ("entity", "at most one per release request: its canary task (ADR-1821 section 13)"),
         "release_review_run": ("entity", "at most one per task: the review of a release a person started"),

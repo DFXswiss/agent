@@ -14,6 +14,7 @@ Amended on 2026-12-24 by the owner's order on several subscriptions of the secon
 Amended on 2026-12-25 on the owner's order to manage them completely (section "Built: the transfer, the commands and the web"): the transfer, the commands of the agent tool and the web handle an organization's subscriptions of both programs alike.
 Amended on 2026-12-26 (section "Built: a limit per program" point 7): the organization's list makes no signature check in its request; a record whose check is not made yet is named as such, and the hub makes the check right after the answer.
 Amended on 2026-12-26 (section "Amendment of 2026-12-26: a reviewer waits for a device of its program"): devices that are closed for new sessions, offline or full are no reason to fall back; `no_device` means that no other device of the workgroup could ever start the reviewer.
+Amended on 2026-12-27 (section "Built: a limit per program" point 5): a rotation in one request takes at most 1 MiB of ciphertext; more comes in parts, like more than 222 records.
 Amends [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md) decision 3 (the model of Review 2) and, for one narrow case, [ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) section 6 (the pin of a task's sessions);
 its amendment of 2026-12-21 also amends ADR-1027's amendment of 2026-12-14 point 2, the amendment of 2026-12-14 of [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) and section 1 of [ADR-1892](1892-subscriptions-owned-by-an-organization.md);
 builds on [ADR-021](021-single-agent-software-v1.md) (the attack-suite gate) and keeps [ADR-775](775-production-logs-through-the-hub.md) section 3 (as amended on 2026-12-23: the second program's family is a permitted provider family).
@@ -691,6 +692,9 @@ The owner decision of 2026-12-24 in point 1 of "Design"; it had to be built befo
    - Each step makes a fixed number of indexed statements, whatever the number of records.
    - A rotation of at most 222 records stays one request, so an agent tool from before works up to that size.
      Beyond it the hub answers `size_exceeded` with the reason `rotation_in_parts`; the agent tool of this change uploads in parts by itself.
+     Amended on 2026-12-27: that request takes at most 1 MiB of ciphertext as well, in characters of base64url over all records (`orgowned.MAX_ROTATED_CHARS`), with the same refusal beyond it, before any signature is checked.
+     With a body of 4 MiB the slowest of ten rotations of test run tr-62b31d3487a5 took 129.5 ms, the longest statement 55.8 ms ([M73](../hub-call-inventory/M73.md)).
+     The agent tool goes in parts above 900 KiB of ciphertext, the bound of one part (`orgsubs.PART_BYTES`), so it never meets the refusal; an older one works up to 1 MiB.
 6. **The list right after a restart.**
    The hub keeps the result of each signature check in its process, by a digest of the exact stored bytes and the key (`verdict._signed_epoch`), and a write keeps the check it made (`verdict.keep`).
    A restart loses them; until now the job `subscriptions.warm_signatures` made them again right after the hub had begun to serve, so the first list of a full organization checked 400 signatures itself (up to 125.7 ms).

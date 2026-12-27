@@ -68,8 +68,8 @@ step names its own reason again once the turn ended. A new job or step clears it
 **A review that runs or ended** (test (a) of 2026-12-23, task #2633 on DFXswiss/agent#2204): the hub reads the task's
 subagent sessions (`Facts.helpers_read`); while the hub leads only the reviews of this pull request and the state
 changes on it count, not the task's other work (`store.work_on`). A delivered review job whose run has no result while
-no subagent of the task runs, no operation of the task is pending (`Facts.operating`: the full suite of a `review_2`
-job's step 0b, for example) and `REVIEW_IDLE` passed since the job's delivery and since the newest state change of a
+no subagent of the task runs, no operation of the task is pending (`Facts.operating`: a `test.run` of the
+review, for example) and `REVIEW_IDLE` passed since the job's delivery and since the newest state change of a
 subagent - its turn ended without an answer, or no subagent was started at all - starts the run once more as its
 `REVIEW_WAIT` would (`_run_ended`), then asks; before, such a run waited 4 hours. A pending operation keeps the run
 open, still bounded by `REVIEW_WAIT`. The first job of a review run waits with the reason `review_running` while a
@@ -619,8 +619,8 @@ class Facts:
     (`store.gone`): a job delivered to a session that ended is offered again (module docstring, "An interrupted
     job")."""
     operating: bool = False
-    """An operation of the task is `accepted` or `executing` (`store.operating`): the session works on its job - the
-    full suite of a `review_2` job's step 0b, for example - although no session runs, so a review run is not judged
+    """An operation of the task is `accepted` or `executing` (`store.operating`): the session works on its job - a
+    `test.run` of the review, for example - although no session runs, so a review run is not judged
     ended (`_run_ended`). While the hub leads only an operation on this pull request counts (`store.work_on`)."""
     checking: bool = False
     """A check run of the head has not ended (`store.checking`), whoever started it: a light check, or a run the

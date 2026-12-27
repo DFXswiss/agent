@@ -849,6 +849,11 @@ EXCLUDED: Mapping[str, str] = {
         "the platform-wide feed of GitHub's deliveries (ADR-798 A1.3), no org's data: devices read it from its current"
         " end, and a missed delivery is covered by the slow fallback poll"
     ),
+    "measuring_source": (
+        "runtime state: the short-lived download links of the VMs of measuring runs that wait for their source"
+        " (migration 20261227073000_measuring_sources); a link opens a private repository for some minutes, and a"
+        " restored hub's devices ask again"
+    ),
     "org_rotation_record": (
         "runtime state: the uploaded records of a rotation that did not switch the key yet (migration"
         " 20261225014115_org_rotation_record); the client of an admin uploads them again"
@@ -1082,6 +1087,11 @@ EXCLUDED: Mapping[str, str] = {
         "the kept counts of the closed tasks per dimension, value and quarter hour, derived from hub.task and"
         " hub.task_attention (ADR-108 section 1b part 2, migration 20261223162335_task_counts_by): the job"
         " tasks.counts counts them again"
+    ),
+    "milestone_pr_check": (
+        "the marks of the rows of milestone_pr whose kept state can be wrong (migration"
+        " 20261226105659_milestone_pr_state): a restore runs alone, so its triggers give every live row the right"
+        " state and mark none"
     ),
     "session_open_count": (
         "the folded number of open sessions per workgroup and VM (migration 20261222182519_session_active_order),"

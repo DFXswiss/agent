@@ -531,6 +531,7 @@ There is no feature switch.
   Without it the update fails with `workvm_proof_<cause>` and the rollout stops at that device, before the canary task and before any other device.
   The proof stays owed on the device until its runner gave it, so no later run passes the device by.
   The new release stays on the device: a restart or a repair of the boundary is the remedy, and the previous release would meet the same boundary.
+  One case stops nothing, but leaves the proof owed: test runs that outlived the restart ([ADR-3021](3021-a-restart-never-throws-away-a-test-run.md)) hold the room for the VM and the boundary holds (`occupied`).
 - **The result.**
   The service writes `started`, then `done` or `failed`, bound to the digest of the order and, once it started, to the request; the runner posts it to `POST /v1/device/release-update/report`.
   It does so also when the hub names no order any more, because the service may have started or refused it just before.

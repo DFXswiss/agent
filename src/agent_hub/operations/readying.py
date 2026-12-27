@@ -305,7 +305,7 @@ def refusal_of(  # noqa: PLR0911 - one rule, its codes in their order
     repository requires in the text (`Assessment.summary_both`, else `summary_missing`), a Review 2 model the
     hub could decide (the approval policy loaded, else `review_unreadable` as develop's rule), Review 1 and a clean
     Review 2 of the head -, never a merge condition. Where Review 2 follows the merge (`Assessment.review2_after`),
-    Review 1 is enough."""
+    Review 1 is enough while no Review 2 of the head has defects (`Assessment.review2_holds`)."""
     hold = draft_hold.hold_for(assessment.ready_hold, own)
     if hold == "held":
         return "draft_hold"
@@ -319,12 +319,8 @@ def refusal_of(  # noqa: PLR0911 - one rule, its codes in their order
         return "review_unreadable"  # the approval policy did not load: no Review 2 model decided (develop's code)
     if assessment.review1 != "clean":
         return "review1_missing"
-    if assessment.review2_after:
-        return None
-    if assessment.review2 == "defects":
-        return "review2_defects"
-    if assessment.review2 != "clean":
-        return "review2_missing"
+    if assessment.review2_holds:
+        return "review2_defects" if assessment.review2 == "defects" else "review2_missing"
     return None
 
 
