@@ -1,7 +1,7 @@
 // The waiting and run time of a task's test runs (ADR-477 section 6; twin of `agent_platform/machines.py`). The hub
 // never sees these: they live in the sealed `test.run` events of the task (`ready_ms`: the wait for the test VM,
-// `duration_ms`: the run). A work VM is not logged (ADR-3022), so its commands are no part of this; its measured
-// runtime, CPU and memory are the hub's (`workvms` of `./consumption.ts`).
+// `duration_ms`: the run). A work VM is not logged (ADR-3022): its measured runtime, CPU and memory are the hub's
+// (`workvms` of `./consumption.ts`), and of its jobs only those stored before that are known (`storedJobs`).
 //
 // - Test runs, the newest state of each: requested at (its start once the VM was ready minus the wait), waiting
 //   (`ready_ms`), run time (while it runs: the time since its start), result (an `error` with reason `vm_lost` is
@@ -11,11 +11,17 @@
 //   1 CPU core, 2 GiB RAM, 15 GiB disk (owner rule of 2026-12-14) names its own cores and memory; for an older record of a size
 //   name they are the hub's (`sizes` of its answer, history): the web keeps no table of sizes. A reservation is never
 //   use.
+// - Stored jobs (`workvm.run`), the newest state of each: started at, run time and result. Nothing follows them, so
+//   nothing of them grows: a job whose newest state is `running` never got its end recorded (`UNENDED`), and its run
+//   time is not known. A list and sums of them end with the release that stopped recording; every view says so.
 import { parseTime } from '../encoding/time';
 import type { Sizes } from './consumption';
 import type { TestRun } from '../chat/testrun';
+import type { WorkvmRun } from '../chat/workvm';
 
 export const LOST = 'lost';
+/** The result of a stored job whose end was never recorded. */
+export const UNENDED = 'unended';
 
 /** A verified body with the time of its event. */
 export interface Timed<T> {
@@ -50,12 +56,33 @@ export interface Machines {
   readonly summary: MachineSummary;
 }
 
-/** The newest body of each run of `items` (in log order). */
-function latest(items: readonly Timed<TestRun>[]): Map<string, TestRun> {
-  const found = new Map<string, TestRun>();
-  for (const item of items) found.set(item.body.run_id, item.body);
+/** A stored job of a work VM or a dedicated Mac. */
+export interface JobRow {
+  readonly jobId: string;
+  /** The work VM or the dedicated Mac it ran on. */
+  readonly machineId: string;
+  readonly startedAt: number;
+  /** Null when its end was never recorded (`UNENDED`). */
+  readonly runMs: number | null;
+  readonly result: string;
+}
+
+export interface StoredJobs {
+  /** Newest start first. */
+  readonly rows: readonly JobRow[];
+  readonly results: Readonly<Record<string, number>>;
+  /** The summed run time of the jobs whose end was recorded. */
+  readonly runMs: number;
+}
+
+/** The newest body of each `key` of `items` (in log order). */
+function latest<T>(items: readonly Timed<T>[], key: (body: T) => string): Map<string, T> {
+  const found = new Map<string, T>();
+  for (const item of items) found.set(key(item.body), item.body);
   return found;
 }
+
+const runId = (run: TestRun) => run.run_id;
 
 function counts(results: readonly string[]): Record<string, number> {
   const found: Record<string, number> = {};
@@ -76,7 +103,7 @@ const byRequestDesc = (a: Clocked, b: Clocked) =>
 
 /** The test runs of `items` as clocked rows (module comment); `sizes`: the hub's cores and memory of each size. */
 function clockedTestRuns(items: readonly Timed<TestRun>[], sizes: Sizes): Clocked[] {
-  return [...latest(items).values()]
+  return [...latest(items, runId).values()]
     .map((run): Clocked => {
       // a run of the packages names its cores and memory; an older run its size name, with the hub's figures
       const capacity =
@@ -107,7 +134,7 @@ function clockedTestRuns(items: readonly Timed<TestRun>[], sizes: Sizes): Clocke
 
 /** Whether a test run still runs by its newest state: its figures grow, so the tab's clock ticks. */
 export function stillRunning(runs: readonly Timed<TestRun>[]): boolean {
-  return [...latest(runs).values()].some((run) => run.state === 'running');
+  return [...latest(runs, runId).values()].some((run) => run.state === 'running');
 }
 
 /** The test runs and their summary at `now` (module comment). */
@@ -116,6 +143,23 @@ export function machines(runs: readonly Timed<TestRun>[], now: number, sizes: Si
 }
 
 const sum = (values: readonly number[]) => values.reduce((total, value) => total + value, 0);
+
+/** The jobs stored before work VMs stopped being logged, and their sums (module comment). */
+export function storedJobs(items: readonly Timed<WorkvmRun>[]): StoredJobs {
+  const rows = [...latest(items, (job) => job.job_id).values()]
+    .map((job): JobRow => {
+      const ended = job.state !== 'running';
+      return {
+        jobId: job.job_id,
+        machineId: job.workvm_id,
+        startedAt: parseTime(job.started_at),
+        runMs: ended ? job.duration_ms : null,
+        result: ended ? job.state : UNENDED,
+      };
+    })
+    .sort((a, b) => b.startedAt - a.startedAt || (a.jobId < b.jobId ? 1 : -1));
+  return { rows, results: counts(rows.map((row) => row.result)), runMs: sum(rows.map((row) => row.runMs ?? 0)) };
+}
 
 /**
  * The figures of the test runs (`machines`) at any time for the tab's clock (KOR-35): the events are read, parsed and

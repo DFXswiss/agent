@@ -313,6 +313,46 @@ describe('the tab Consumption', () => {
     );
   });
 
+  it('shows the jobs stored before work VMs stopped being logged, and that they end there', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(Date.parse('2026-11-21T12:00:00.000Z'));
+    const t = await consumptionTab(() => consumptionBody(TASK));
+    await waitFor(() => expect(screen.getByTestId('consumption.test-runs')).toHaveTextContent('none'));
+    // a task without stored jobs says nothing of them
+    expect(screen.queryByTestId('consumption.jobs')).toBeNull();
+    expect(screen.getByRole('heading', { name: 'Per work VM and test run' })).toBeVisible();
+    const job = {
+      workvm_id: 'wvm-0a1b2c3d',
+      job_id: 'j-000000000001',
+      kind: 'exec',
+      command: 'npm',
+      state: 'exited',
+      exit_code: 0,
+      started_at: '2026-11-21T11:00:00.000Z',
+      ended_at: '2026-11-21T11:02:00.000Z',
+      duration_ms: 120_000,
+      output_bytes: 0,
+    };
+    // its end was never recorded: no run time, and nothing of it grows
+    const unended = { ...job, job_id: 'j-000000000002', state: 'running', exit_code: null, ended_at: null };
+    act(() =>
+      putEvents(t.store, t.wg, [
+        verified(t, 'workvm.run', job, { seq: 1 }),
+        verified(t, 'workvm.run', { ...unended, duration_ms: 0 }, { seq: 2 }),
+      ]),
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId('consumption.jobs')).toHaveTextContent(
+        '2 (exited: 1, end not recorded: 1) · ran 2 min · only up to the release that stopped recording them',
+      ),
+    );
+    expect(screen.getByRole('heading', { name: 'Per work VM, test run and stored job' })).toBeVisible();
+    expect(screen.getAllByTestId('consumption.job').map((node) => node.textContent)).toEqual([
+      expect.stringMatching(/^Job j-000000000002 on wvm-0a1b2c3d · started .+ · ran – · end not recorded$/),
+      expect.stringMatching(/^Job j-000000000001 on wvm-0a1b2c3d · started .+ · ran 2 min · exited$/),
+    ]);
+  });
+
   it('reads no machine events while the task row is not known', async () => {
     const t = await taskWorld();
     t.client.on(`GET /v1/tasks/${TASK}/consumption`, () => consumptionBody(TASK));
@@ -358,7 +398,7 @@ describe('the tab Consumption', () => {
       }),
     );
     expect(await screen.findByTestId('consumption.machines-cut')).toHaveTextContent(
-      'Only the newest 10,000 events of Macs and test runs were read',
+      'Only the newest 10,000 events of Macs, test runs and stored jobs were read',
     );
     expect(t.client.of(`GET /v1/scopes/${t.wg}/events`)).toHaveLength(10);
     cleanup();

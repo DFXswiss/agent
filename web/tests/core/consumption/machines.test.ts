@@ -1,10 +1,11 @@
 // U-WEB-consumption-machines (ADR-477 section 6): the waiting and run time of test runs, with the size a run reserved
 // from the hub's table of sizes (the reserved capacity is the hub's, not computed here) - the twin of
 // tests/platform/tool/test_machines.py: the owner's run that waited 12 min 16 s and ran 9 s, a lost run and a running
-// one. A work VM is not logged (ADR-3022): its commands are no part of it.
+// one; and the work VM jobs stored before work VMs stopped being logged (ADR-3022).
 import { describe, expect, it } from 'vitest';
 import type { TestRun } from '../../../src/core/chat/testrun';
-import { machineClock, machines, stillRunning, type Timed } from '../../../src/core/consumption/machines';
+import type { WorkvmRun } from '../../../src/core/chat/workvm';
+import { machineClock, machines, stillRunning, storedJobs, type Timed } from '../../../src/core/consumption/machines';
 
 const NOW = Date.parse('2026-12-02T12:00:00.000Z');
 const MIN = 60_000;
@@ -126,6 +127,43 @@ describe('the clock of the tab (KOR-35)', () => {
     expect([first.testRuns[0]!.runMs, later.testRuns[0]!.runMs]).toEqual([2 * MIN, 3 * MIN]);
     expect(first.testRuns[0]!.result).toBe('running');
     expect(later.summary.testRunMs - first.summary.testRunMs).toBe(MIN);
+  });
+});
+
+describe('the stored jobs', () => {
+  const job = (jobId: string, changes: Partial<WorkvmRun> = {}): WorkvmRun =>
+    ({
+      job_id: jobId,
+      workvm_id: 'wvm-0a1b2c3d',
+      state: 'exited',
+      started_at: at(30),
+      duration_ms: 5000,
+      ...changes,
+    }) as WorkvmRun;
+
+  it('count the newest state of each; one whose end was never recorded has no run time', () => {
+    const first = job('j-000000000001');
+    const found = storedJobs([
+      timed(30, { ...first, state: 'running', duration_ms: 0 }),
+      timed(29, first),
+      timed(20, job('j-000000000002', { state: 'lost', started_at: at(20), duration_ms: 1000 })),
+      timed(10, job('j-000000000003', { state: 'running', workvm_id: 'mac-0000000a', started_at: at(20) })),
+    ]);
+    expect(found.rows.map((row) => [row.jobId, row.machineId, row.runMs, row.result])).toEqual([
+      ['j-000000000003', 'mac-0000000a', null, 'unended'],
+      ['j-000000000002', 'wvm-0a1b2c3d', 1000, 'lost'],
+      ['j-000000000001', 'wvm-0a1b2c3d', 5000, 'exited'],
+    ]);
+    expect(found.rows[2]!.startedAt).toBe(NOW - 30 * MIN);
+    expect([found.runMs, found.results]).toEqual([6000, { exited: 1, lost: 1, unended: 1 }]);
+  });
+
+  it('order the same whatever the order of the events, and are empty without any', () => {
+    const jobs = [timed(5, job('j-000000000001')), timed(4, job('j-000000000002'))];
+    const ids = (items: typeof jobs) => storedJobs(items).rows.map((row) => row.jobId);
+    expect(ids(jobs)).toEqual(['j-000000000002', 'j-000000000001']);
+    expect(ids([...jobs].reverse())).toEqual(ids(jobs));
+    expect(storedJobs([])).toEqual({ rows: [], results: {}, runMs: 0 });
   });
 });
 

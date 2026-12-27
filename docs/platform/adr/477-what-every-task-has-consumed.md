@@ -179,7 +179,7 @@ them alike from the verified events of the task:
   job found the VM ready (waiting 0).
   Run time `duration_ms`, result `state`, the size of its VM; a job of a dedicated
   Mac has no work VM size and no wait.
-  Since [ADR-3022](3022-what-the-hub-stops-keeping.md) work VMs write no events: no jobs are listed or summed here any more, also not those stored before (the chat of their session shows them), and a work VM's time is what the hub measured (`workvms`).
+  Since [ADR-3022](3022-what-the-hub-stops-keeping.md) work VMs write no events: only the jobs stored before are listed and summed, by their start, run time and result, with the note that they end with that release; a work VM's time is what the hub measured (`workvms`), and its waiting time and its size are not shown any more.
 - **Lost:** a test run that ended `error` with reason `vm_lost`, and a job in state `lost` (its VM was released while
   it ran), are counted and named `lost`.
 - **Summary:** the number of test runs and of jobs by result and their summed waiting and run times.

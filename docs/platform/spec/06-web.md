@@ -218,7 +218,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Right: task:read
 - Route: `/o/:org/s/:session`
   - Layout (DFX Work design, §12.3a): the whole content column; the head with the task's title, below it the session's name ("Main session", "Subagent 1.2 · started by subagent 1") and on its right the session's state ring and the row menu of the head with "Make this session an orchestrator";
-    then the cards "Sessions", "Overview" (the facts as tiles: state, where it runs - the device, quiet below it its VM and whether the hub reaches the device -, the model's name with its ID quiet below it, tokens, cost, and the work VM time of the session with the task's quiet below it - the session's runtime while the task had no work VM), "Subscriptions" beside "Work VM",
+    then the cards "Sessions", "Overview" (the facts as tiles: state, where it runs - the device, quiet below it its VM and whether the hub reaches the device -, the model's name with its ID quiet below it, tokens, cost, and the work VM time of the session with the task's quiet below it, "at least" when the hub's list of work VMs was cut - the session's runtime while the task had no work VM), "Subscriptions" beside "Work VM",
     and the card of the tabs Chat, Subagents (`?tab=children`), Browser and Details (`?tab=details`: the session's whole ID and its VM in the monospace, and its start; the view type `session.details` of the UI health report).
   - The chat of the session shows the prompts and the agent's messages as the design's messages (`MessageBubble`: the round mark "Ag", "You", "Su" or the person's initials, the bubble with the name and the time), the other rows as quiet lines.
   - The page of the task's main session has the task's composer above its chat for writers (§5.2), since a prompt to the task goes to its main session; a subagent's page has no composer, a person does not prompt a subagent.
@@ -3048,7 +3048,8 @@ The tab is the design's card "What this task has consumed" (the prototype's `pag
   - CPU (core time, mean and peak in cores) and memory (mean, peak, GiB-hours), each "not measured" when it never was.
     The measured CPU and memory are never shown in money (the equivalent prices the reservation).
   - Test runs (ADR-477 section 6, `core/consumption/machines.ts`, from the sealed `test.run` events the tab pulls with the others): their number by result (lost named "lost"), the summed waiting time for a VM apart from the summed run time (a running test run grows).
-    Work VM jobs are not listed since [ADR-3022](../adr/3022-what-the-hub-stops-keeping.md); those stored before are in the chat of their session.
+  - Stored work VM jobs (`consumption.jobs`, `storedJobs` of the same module, from the sealed `workvm.run` events): only for a task that has some, since none is written any more ([ADR-3022](../adr/3022-what-the-hub-stops-keeping.md)).
+    Their number by result ("end not recorded" for one whose last state is `running`), their summed run time, and that they go only up to the release that stopped recording them.
   - "Reserved capacity" (`consumption.reserved`): a note without numbers that it is part of the USD equivalent, with "not measured" for the use inside test VMs; that a reservation is not use stands behind the i symbol of the card.
     The USD equivalent is the one place of their vCPU-hours and GiB-hours, the hub's `vcpu` and `memory` quantities, never computed by the web.
     It reads "loading" or "could not be read" until the events are known, never 0.
@@ -3064,10 +3065,11 @@ The tab is the design's card "What this task has consumed" (the prototype's `pag
   While the task row is not known yet, the sessions stand in a card of their own without the figures.
 - **Per work VM and test run** (`consumption.breakdown`, one order newest first: a work VM by its newest measurement, a test run by its request, the key breaking a tie): measured runtime, CPU and memory per work VM; per test run requested at (the log time), waiting, run time, result and reserved size.
   A test run's size shows the cores and memory of the hub's `sizes` (the size's name alone when they do not name it).
+  A task with stored work VM jobs has one row for each of them as well (its machine, start, run time and result), and the card's title names them.
   The tab shows the first ten rows, and "Show all {n}" leads to their list page (§12.3c C3), the windowed list `task.consumption`.
 - When the hub cut the list (1000 rows) a line says so; the figures cover all.
 
-The tab reads at most ten pages of the machine events (`consumption.machines-cut`): when older ones remain, a line says that the figures of the test runs and the Mac runtime miss them.
+The tab reads at most ten pages of the machine events (`consumption.machines-cut`): when older ones remain, a line says that the figures of the test runs, the stored jobs and the Mac runtime miss them.
 While it is open the tab shows its task and these events as a paged list (section 2.3), so live test runs reach it and the event store keeps them before everything else.
 When the store drops some all the same, a line says so (`consumption.machines-evicted`, "Reload" reads them again).
 Each opening, "Reload" and a resync read anew.
@@ -3378,7 +3380,7 @@ shows them once, in the run's card (ADR-642 §3).
 an item whose job kept a full log before offers "Open full log".
 The work VM panel of a session shows the state, size and runtime of its work VM; its runs and test
 runs are the items of the session's chat, their one place on the page (ADR-642).
-Since [ADR-3022](../adr/3022-what-the-hub-stops-keeping.md) a work VM writes no events: the panel shows the work VM the hub measured last for the session with its measured runtime, CPU and memory, or that none was measured, and says that commands in a work VM are not logged; the chat still shows the runs and states stored before.
+Since [ADR-3022](../adr/3022-what-the-hub-stops-keeping.md) a work VM writes no events: the panel shows the work VM the hub measured last for the session with its measured runtime, CPU and memory, or that none was measured (none among the listed ones when the hub cut its list of 1000), and says that commands in a work VM are not logged; the chat still shows the runs and states stored before.
 The log viewer reads
 the log's manifest and its chunks on demand (`GET /v1/tasks/{task}/logs/{object}` and `.../chunks/{index}`, 256 KiB of
 output each), checks that the manifest's `ref` and object are those of the event that named it, opens each chunk
