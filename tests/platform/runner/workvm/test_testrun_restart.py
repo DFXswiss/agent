@@ -40,13 +40,15 @@ def again(operation: str = OP, *, attempt: int = 1, last: bool = False) -> Opera
     return dataclasses.replace(ctx(COMMAND, operation), attempt=attempt, resumed=True, last=last)
 
 
-def operation(world: World, operation_id: str = OP, state: str = "executing") -> None:
+def operation(
+    world: World, operation_id: str = OP, state: str = "executing", *, params: dict[str, Any] = COMMAND
+) -> None:
     with psycopg.connect(world.dsn, autocommit=True) as conn:
         conn.execute("DELETE FROM runner.operation WHERE id = %s", (operation_id,))
         conn.execute(
             "INSERT INTO runner.operation (id, session_id, task_id, wg_id, type, state, params, created_at, updated_at)"
             " VALUES (%s, %s, %s, %s, 'test.run', %s, %s::jsonb, %s, %s)",
-            (operation_id, SESSION, TASK, WG, state, json.dumps(COMMAND), START, START),
+            (operation_id, SESSION, TASK, WG, state, json.dumps(params), START, START),
         )
 
 
@@ -254,6 +256,196 @@ def test_a_new_heavy_run_waits_for_the_look_at_the_runs_before_and_never_runs_ne
     assert (refused.code, refused.message) == ("limit_exceeded", testrun.second_heavy(result["run_id"]))
     assert result["state"] == "passed"
     assert len(world.started) == 1
+
+
+def test_a_finished_run_is_answered_as_often_as_the_end_of_its_operation_is_not_stored(world: World) -> None:
+    async def body(vms: WorkVms) -> list[dict[str, Any]]:
+        await started(world, vms)
+        _, runs = runner(world, vms.deps.db)
+        await runs.reconcile()
+        ends(world)
+        return [await runs.execute(again()) for _ in range(3)]  # the pipeline finds it `executing` again
+
+    first, *later = world.run(body)
+    assert first["state"] == "passed"
+    assert later == [first, first]
+    assert len(world.started) == 1
+
+
+OTHER = {**COMMAND, "command": "pytest tests/other.py"}
+
+
+def test_a_lost_run_keeps_its_turn_until_it_ran_again(world: World) -> None:
+    """A heavy run requested meanwhile took its place, and the platform's second attempt was refused for good."""
+
+    async def body(vms: WorkVms) -> tuple[list[OperationFailed], list[dict[str, Any]]]:
+        await started(world, vms)
+        world.instances.clear()
+        world.scripts["pytest"] = (PASSED, "exited", 0)
+        world.scripts["pytest tests/other.py"] = (PASSED, "exited", 0)
+        operation(world, OP_B)  # `executing` when the runner looks, but not interrupted
+        _, runs = runner(world, vms.deps.db)
+        refused = []
+        fresh = asyncio.ensure_future(runs.execute(ctx(OTHER, OP_B)))
+        await runs.reconcile()
+        for attempt in (fresh, runs.execute(again()), runs.execute(ctx(OTHER, OP_B))):
+            with pytest.raises(OperationFailed) as failed:
+                await attempt
+            refused.append(failed.value)
+        return refused, [await runs.execute(again(attempt=2)), await runs.execute(ctx(OTHER, OP_B))]
+
+    (early, lost, late), results = world.run(body)
+    assert lost.message == testrun.RESTARTED
+    for refused in (early, late):
+        assert (refused.code, refused.retryable) == ("limit_exceeded", True)
+        assert refused.message == testrun.INTERRUPTED
+    assert [result["state"] for result in results] == ["passed", "passed"]
+
+
+def test_an_identical_interrupted_run_that_comes_first_is_not_refused_for_good(world: World) -> None:
+    async def body(vms: WorkVms) -> tuple[OperationFailed, dict[str, Any]]:
+        await started(world, vms)
+        world.instances.clear()
+        world.scripts["pytest"] = (PASSED, "exited", 0)
+        operation(world, OP_B)  # it had joined the lost run
+        _, runs = runner(world, vms.deps.db)
+        await runs.reconcile()
+        for lost in (OP, OP_B):
+            with pytest.raises(OperationFailed, match="workvm_unavailable"):
+                await runs.execute(again(lost))
+        with pytest.raises(OperationFailed) as refused:
+            await runs.execute(again(OP_B, attempt=2))
+        assert OP_B in runs.owed
+        await runs.execute(again(attempt=2))
+        return refused.value, await runs.execute(again(OP_B, attempt=3))
+
+    refused, result = world.run(body)
+    assert (refused.retryable, refused.message) == (True, testrun.INTERRUPTED)
+    assert result["state"] == "passed"
+
+
+@pytest.mark.parametrize(
+    ("error", "kept"),
+    [
+        (OperationFailed("timeout", retryable=True), [OP]),
+        (OperationFailed("timeout", retryable=True, retry_after=61), []),  # a full queue: the pipeline ends it
+        (OperationFailed("workvm_unavailable"), []),
+        (RuntimeError(), []),
+        (asyncio.CancelledError(), [OP]),
+    ],
+)
+def test_the_turn_ends_when_no_attempt_follows(world: World, error: BaseException, kept: list[str]) -> None:
+    async def body(vms: WorkVms) -> None:
+        operation(world)
+        _, runs = runner(world, vms.deps.db)
+        await runs.reconcile()
+        with pytest.raises(OperationFailed):
+            await runs.execute(again())
+
+        async def refuse(*_args: Any, **_kwargs: Any) -> Any:
+            raise error
+
+        runs.workvms.obtain = refuse  # type: ignore[method-assign]
+        with pytest.raises(type(error)):
+            await runs.execute(again(attempt=2))
+        assert list(runs.owed) == kept
+
+    world.run(body)
+
+
+def test_an_interrupted_light_check_keeps_no_turn(world: World) -> None:
+    async def body(vms: WorkVms) -> None:
+        operation(world, params={"cpus": 1, "kind": "lint", "command": "ruff check src"})
+        _, runs = runner(world, vms.deps.db)
+        await runs.reconcile()
+        assert not runs.owed
+
+    world.run(body)
+
+
+@pytest.mark.parametrize("last", [True, False])
+def test_the_turn_of_an_interrupted_run_ends_with_its_operation(world: World, last: bool) -> None:
+    async def body(vms: WorkVms) -> dict[str, Any]:
+        operation(world)  # interrupted before it had a run
+        _, runs = runner(world, vms.deps.db)
+        await runs.reconcile()
+        assert list(runs.owed) == [OP]
+        if last:
+            with pytest.raises(OperationFailed):
+                await runs.execute(again(attempt=4, last=True))
+        else:  # its session went, so no executor is called
+            operation(world, state="failed")
+            await runs.files_pass()
+        assert not runs.owed
+        world.scripts["pytest tests/other.py"] = (PASSED, "exited", 0)
+        return await runs.execute(ctx(OTHER, OP_B))
+
+    assert world.run(body)["state"] == "passed"
+
+
+def test_interrupted_runs_go_in_one_order_and_never_block_each_other(world: World) -> None:
+    async def body(vms: WorkVms) -> None:
+        await started(world, vms)
+        world.instances.clear()
+        operation(world, OP_B)
+        with psycopg.connect(world.dsn, autocommit=True) as conn:  # older, but without a run
+            conn.execute("UPDATE runner.operation SET created_at = %s WHERE id = %s", (START - timedelta(1), OP_B))
+        _, runs = runner(world, vms.deps.db)
+        await runs.reconcile()
+        assert list(runs.owed) == [OP, OP_B]
+        found = frozenset({"example-org/example-repo"})
+        runs._check_alone(TASK, OP, found)
+        runs._check_alone(TASK, OP_B, None)  # a light check
+        runs._check_alone(WG, OP_B, found)  # another task
+        with pytest.raises(OperationFailed, match="limit_exceeded"):
+            runs._check_alone(TASK, OP_B, found)
+
+    world.run(body)
+
+
+def test_a_new_run_waits_for_the_look_at_the_runs_before_only_so_long(world: World) -> None:
+    """The volume of the slot homes may be away for hours; the session gets an answer that says what is wrong."""
+
+    async def body(vms: WorkVms) -> tuple[OperationFailed, dict[str, Any]]:
+        world.scripts["pytest"] = (PASSED, "exited", 0)
+        _, runs = runner(world, vms.deps.db)
+        runs.settled_seconds = 0.01
+        with pytest.raises(OperationFailed) as failed:
+            await runs.execute(ctx(COMMAND))
+        await runs.reconcile()
+        return failed.value, await runs.execute(ctx(COMMAND))
+
+    failed, result = world.run(body)
+    assert (failed.code, failed.retryable, failed.message) == ("workvm_unavailable", True, testrun.UNSETTLED)
+    assert result["state"] == "passed"
+
+
+@pytest.mark.parametrize("gone", ["job_seconds", "policy", "job_id", "key"])
+def test_a_record_the_new_runner_cannot_read_ends_the_run_with_its_vm(world: World, gone: str) -> None:
+    async def body(vms: WorkVms) -> tuple[OperationFailed, list[str]]:
+        await started(world, vms)
+        _, runs = runner(world, vms.deps.db)
+        assert runs.keep is not None
+        begun = await runs.keep.get(runkeep.BEGUN, TASK, OP)
+        assert begun is not None
+        del begun[gone]
+        await runs.keep.put(runkeep.BEGUN, TASK, OP, begun)
+        await runs.reconcile()
+        if gone == "key":  # only the join of an identical run needs it
+            ends(world)
+            assert (await runs.execute(again()))["state"] == "passed"
+            return OperationFailed("workvm_unavailable", message=testrun.RESTARTED), list(runs.active)
+        with pytest.raises(OperationFailed) as failed:
+            await runs.execute(again())
+        return failed.value, list(runs.active)
+
+    failed, active = world.run(body)
+    assert (failed.message, active) == (testrun.RESTARTED, [])
+    assert vm_rows(world)[0]["state"] == "deleted"
+    (row,) = run_rows(world)
+    if gone != "key":
+        assert (row["state"], row["result"]["reason"]) == ("error", "restart")
+        assert row["result"]["log"]["bytes"] == len(PYTEST_FAIL)
 
 
 def test_a_run_that_goes_on_for_an_operation_that_ended_is_removed_with_its_files(world: World) -> None:

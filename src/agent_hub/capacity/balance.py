@@ -222,7 +222,8 @@ def consider(
         for placement, item in zip(chosen.candidates, chosen.judged, strict=True)
         if placement.device_id in counted.units and not delayed(item)  # nothing waits for this move
     ]
-    # the plan judged its candidates before the lock: the image builds' RAM is read again under it, as the bookings
+    # the plan judged its candidates before the lock: the RAM and the cores of the image builds are read again under it,
+    # as the bookings, and a device whose free CPU no longer holds the session beside them is no target
     fresh = room.with_image_memory(connection, [item for _placement, item in kept])
     pairs = [(placement, item) for (placement, _plan), item in zip(kept, fresh, strict=True)]
     # weighed over the source and its targets only, as the scheduler weighs the candidates of one decision
@@ -232,6 +233,8 @@ def consider(
         target = placement.device_id
         if not improves(current.share(source.device_id), current.units[target], current.weights[target]):
             return False  # in the order of the share once they take it: no later target improves either
+        if item.reserved.image_cpus and item.cpu_short(item.session_cpus):
+            continue
         booked = room.booked_mib(connection, target, now, without=task_id)
         if room.has_room(item, chosen.need_mib, booked):
             marks.request(
