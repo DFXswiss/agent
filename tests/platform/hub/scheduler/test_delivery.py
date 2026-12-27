@@ -277,5 +277,5 @@ def test_the_job_measures_and_the_placement_and_the_textfile_read_it(
 
 def test_the_job_is_registered() -> None:
     [found] = [job for job in jobs.JOBS if job.name == "scheduler.delivery"]
-    assert found.interval_seconds == delivery.INTERVAL_SECONDS
+    assert found.interval_seconds == found.initial_delay_seconds == delivery.INTERVAL_SECONDS
     assert delivery.FRESH_SECONDS == 3 * delivery.INTERVAL_SECONDS
