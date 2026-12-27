@@ -95,8 +95,9 @@ class Ends:
 class FakeHub:
     """The hub's protocol of placed runs in memory (module docstring: simulated)."""
 
-    choose: Callable[[set[str]], str]
-    """The target among the devices not refused for the operation (the test's stand-in for the hub's order)."""
+    choose: Callable[[set[str]], str | None]
+    """The target among the devices not refused for the operation (the test's stand-in for the hub's order); None: no
+    device takes the run now."""
     attempts: dict[str, dict[str, Any]] = field(default_factory=dict)
     by_operation: dict[str, str] = field(default_factory=dict)
     refused: dict[str, set[str]] = field(default_factory=dict)
@@ -141,6 +142,8 @@ class FakeHub:
         ended = current is not None and self.attempts[current]["state"] in ("refused", "lost")
         if current is None or (ended and operation not in self.started):
             target = self.choose(self.refused.get(operation, set()))
+            if target is None:
+                return {"state": "unplaced", "reason": "busy"}
             placement = ids.uuid7()
             self.attempts[placement] = {
                 "placement_id": placement,

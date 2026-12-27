@@ -1801,8 +1801,9 @@ found starting or being deleted) and an `OperationFailed` code outside the close
 `unavailable` when the declaration of a `command` could not be read from the session's workspace) - all count: the
 device did not give the session its work VM; `workvm_unavailable` does not count - the answer when it started nothing because work
 VMs are not switched on, not ready or their volume is away, and to a resume whose start failed while that volume was
-away or its instance could not be confirmed gone, which keeps the VM stopped with its disk; the runner's own alert
-`agent-runner-vm-start-failed` fires on that one), and sessions that ended `failed` with `model_access_unavailable`
+away or its instance could not be confirmed gone, which keeps the VM stopped with its disk, and to a new VM whose start
+failed because the network boundary did not hold; the runner's own alert
+`agent-runner-vm-start-failed` fires on the starts that failed), and sessions that ended `failed` with `model_access_unavailable`
 or `combination_unavailable` before they ever worked whose newest access decision on that device named no access,
 held no eligible subscription and excluded one as `runner_refused` by a refusal of the device's runner that held then,
 for a reason of the device - `missing`, `unreadable` or `record_invalid` (a start without a model access
@@ -1826,6 +1827,8 @@ session only with an undelivered prompt of the queue) or an `idle` or `suspended
 later of the session's state and the prompt's arrival; a session that holds its prompts on purpose (credit, budget,
 model quota, an access order that waits, a move) does not count in any state, nor does one that is working, resuming or
 interrupted.
+The wait begins at the earliest with the connection of the device, the end of such a hold and the end of a mark for a move, since the runner could not deliver before.
+A prompt that waited longer than 10 seconds and was taken up between two measurements counts for the alarm, not for the placement.
 The hub measures it from its own rows every 15 seconds (the job `scheduler.delivery`) and keeps it in the process; a
 measurement counts for 45 seconds for the placement, and without one no device is delayed.
 The device reports nothing for it, and its load score does not show it: the runner is one process, so it can be at its
@@ -2056,6 +2059,7 @@ A waiting subagent is placed by the 15 s job once a device has room, or ended `s
 While it is off (`agent_hub.operations.placement._beside_parent`, ADR-1284, ADR-1452), the request is denied when the parent's device does not run the task's chosen model or, for a subagent that takes the subagent setting, has not announced `model.access_order`.
 A task bound to its device, or a parent's device whose runner does not take a remote child (`capacity.move`), keeps the subagent on the parent's device, except in the two cases of denial named below.
 Otherwise the parent's device - never for a subagent that runs another program than its task - keeps it only while it has room and is not strained (`room_key`: a free VM slot or a ready pool VM, RAM that is not short and no VM waiting in its queue).
+A strained device of the parent keeps it as well while the first other device with room is delayed (prompts wait there too long) and its own is not.
 Even then the subagent goes elsewhere when the first other device with room whose runner takes a remote child - the least strained first - is as little strained and less occupied once it takes the subagent, or, at equal occupancy, freer when every eligible device reports its free figure (ML-22).
 When the parent's device does not keep it, the subagent goes to that other device; without one it stays on its parent's device, and the request is denied when the parent's device runs below the minimum runner version (KONZEPT E-89) or the subagent runs another program than its task (ADR-1882).
 That the parent's device comes first at all while the switch is off is today's state, an open deviation of E-78 (sharpened 2026-12-22) that ML-17 of ADR-2020 ends, never a rule.

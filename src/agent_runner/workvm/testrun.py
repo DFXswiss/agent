@@ -1210,8 +1210,9 @@ class TestRuns:
             await _to_end(self._give_up_placed(run, RESTART))
             return
         exported = scratch / "export.tar"
-        if self.keep is not None:  # without it only a run whose workspace still has to be sent ends (`source.GONE`)
-            await self.keep.take_workspace(run.identity.task_id, run.operation_id, exported)
+        assert self.keep is not None  # the run's record came from it
+        # without a kept workspace only a run whose workspace still has to be sent ends (`source.GONE`)
+        await self.keep.take_workspace(run.identity.task_id, run.operation_id, exported)
         self.store.log(f"runner.testrun taken_up run_id={run.run_id} operation_id={run.operation_id} placed=true")
         await self._follow_placed(ctx, run, active, begun, source=source, exported=exported)
 

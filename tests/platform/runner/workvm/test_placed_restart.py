@@ -67,11 +67,11 @@ def restarted(
     devices: dict[str, Device],
     hub: FakeHub,
     *,
-    at: str,
+    at: str | None,
     then: Callable[[Runs, Runs, Source], Awaitable[Any]],
 ) -> Any:
-    """Stop A's runner once the attempt of its run is `at`; `then(old, new, source)` with the next runner over the same
-    store and files, before it looked at the runs."""
+    """Stop A's runner once it asked and the attempt of its run is `at` (None: no attempt); `then(old, new, source)`
+    with the next runner over the same store and files, before it looked at the runs."""
     a = devices[DEVICE_A]
     operation(a)
 
@@ -90,7 +90,7 @@ def restarted(
             old = runner()
             await old.reconcile()
             task = asyncio.ensure_future(old.execute(ctx()))
-            await until(lambda: task.done() or state_of(hub) == at)
+            await until(lambda: task.done() or (hub.tickets and state_of(hub) == at))
             task.cancel()
             with pytest.raises(asyncio.CancelledError):
                 await task
@@ -204,6 +204,22 @@ def test_a_placed_run_nobody_can_follow_ends_with_the_restart_and_its_attempt(
     failed = restarted(scene, hub, at="running", then=then)
     assert (failed.code, failed.retryable, failed.message) == ("workvm_unavailable", True, testrun.RESTARTED)
     assert hub.cancels == ["operation_ended"]
+    assert rows(scene[DEVICE_A], "SELECT state, result->>'reason' FROM runner.test_run") == [("error", "restart")]
+
+
+def test_a_placed_run_given_up_before_its_first_attempt_cancels_nothing(scene: dict[str, Device]) -> None:
+    """The run still waited for a device when the runner stopped, and the next one cannot follow it."""
+    hub = FakeHub(choose=lambda refused: None)
+
+    async def then(_old: Runs, new: Runs, _source: Source) -> OperationFailed:
+        new.served = lambda _context: False
+        assert await new.reconcile() == 1
+        with pytest.raises(OperationFailed) as failed:
+            await new.execute(again())
+        return failed.value
+
+    assert restarted(scene, hub, at=None, then=then).message == testrun.RESTARTED
+    assert (len(hub.tickets), hub.attempts, hub.cancels) == (1, {}, [])
     assert rows(scene[DEVICE_A], "SELECT state, result->>'reason' FROM runner.test_run") == [("error", "restart")]
 
 
