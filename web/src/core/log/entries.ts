@@ -44,7 +44,10 @@ type Check = (value: unknown) => unknown;
 const ENTRY_KEYS = ['body', 'sig'];
 const ACCEPT_ENTRY_KEYS = ['body', 'sig', 'inv_sig'];
 const AGENT_KEYS = ['id', 'pub', 'gen', 'cert'];
-const CAPACITY_KEYS = ['pool_ready', 'vm_memory_budget_mib', 'vm_memory_used_mib', 'vm_slots_free', 'vm_slots_total'];
+const CAPACITY_KEYS = ['pool_ready', 'vm_memory_budget_mib', 'vm_memory_used_mib'];
+/** What the former form of a signed capacity holds beside `CAPACITY_KEYS`: entries signed with it stay valid for good
+ *  (contracts/changes/VM-SLOTS.md). */
+const FORMER_COUNTERS = ['vm_slots_free', 'vm_slots_total'];
 const VERSION_TEXT_RE = /^[0-9A-Za-z][0-9A-Za-z.+_-]{0,63}$/;
 /** `os` and `arch` of the enrollment body (`contracts/api/device-enroll.request.json`). */
 const PLATFORM_TEXT_RE = /^[a-z0-9_]{1,32}$/;
@@ -104,9 +107,12 @@ function text(pattern: RegExp): Check {
   };
 }
 
+/** One of two forms: with one former counter the other one is required as well. */
 function capacity(value: unknown): unknown {
-  const fields = F.requireKeys(value, CAPACITY_KEYS);
-  for (const name of CAPACITY_KEYS) F.requireInt(fields[name], 0);
+  const former = isPlainObject(value) && FORMER_COUNTERS.some((name) => Object.hasOwn(value, name));
+  const keys = former ? [...CAPACITY_KEYS, ...FORMER_COUNTERS] : CAPACITY_KEYS;
+  const fields = F.requireKeys(value, keys);
+  for (const name of keys) F.requireInt(fields[name], 0);
   return fields;
 }
 

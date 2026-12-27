@@ -69,9 +69,9 @@ def test_an_own_device_reports_room_until_a_vm_session_asks_and_then_builds(harn
         return quiet, waiting.value, building
 
     quiet, waiting, building = harness.run(body)
-    assert quiet["vm_slots_free"] > 0
+    assert quiet["memory_free_mib"] > 0
     assert (waiting.code, waiting.name) == ("capacity_exhausted", "golden")
-    assert (building["vm_slots_free"], building["pool_ready"]) == (0, 0)
+    assert (building["memory_free_mib"], building["pool_ready"]) == (0, 0)
     assert demand.wanted(tmp_path)
     assert build.started == 2
     assert [line for line in harness.logs if line[0] == "vm.golden_wanted"] == [("vm.golden_wanted", {})]
@@ -86,7 +86,7 @@ def test_a_platform_device_waits_for_its_golden_as_before(harness: Harness) -> N
         return await manager.report()
 
     report = harness.run(body)
-    assert (report["vm_slots_free"], report["pool_ready"]) == (0, 0)
+    assert (report["memory_free_mib"], report["pool_ready"]) == (0, 0)
     assert ("vm.pool_no_golden", {}) in harness.logs
 
 
