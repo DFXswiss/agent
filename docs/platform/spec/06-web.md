@@ -294,7 +294,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
     - the list pages: `/o/:org/pulls/open` for every open pull request (`?kind=release` for the release ones), `/o/:org/pulls/repos` for the repositories, and `/o/:org/w/:wg/pulls/all`, `/people` and `/obligations` for the workgroup's linked ones, its persons and its merged ones
     - the limit of ten and these list pages come with the pull request of this area (§12.3c)
     - top to bottom: the heading; the filter "Responsible person" of the whole page, what it filters behind the i symbol beside it (C15); directly below it the chart; while no person is chosen each person's open and old pull requests (`#people`); the chosen workgroup (`?wg=`, the default without it) with its tabs and the hub's five figures, each filtering the list in place
-    - defaults: an address without a person means "Mine" and one without an age "> 24h", each for itself; with `#people` an address without a person means "All"; the controls show it, nothing is read without it and the address stays as it was opened (`core/pulls/filters.ts`, `open-pulls/filters.ts`, ADR-1516 section 9, amendment of 2026-12-26)
+    - defaults: an address without a person means "Mine" and one without an age "> 24h", each for itself; with `#people` or `otask=none` an address without a person means "All"; the controls show it, nothing is read without it and the address stays as it was opened (`core/pulls/filters.ts`, `open-pulls/filters.ts`, ADR-1516 section 9, amendment of 2026-12-26)
     - "All" stands in the address as `?person=all` and `?age=all`; the links of the page and the way back from one repository name both choices, and a link inside the platform that promises every pull request names both as `all`
     - nothing matches: one sentence with "Show all" directly below the chart, from the hub's answers alone, which sets both filters to `all` in one entry of the history
     - then the first ten repositories of the setting with "Open on GitHub, repositories of the setting", and behind the i symbol beside it why it may differ from the workgroup's "Open, linked to tasks" (C15)
@@ -597,7 +597,7 @@ States and steps (`04-crypto.md` §5.1–§5.3):
     the name is the account's, "Use another name in this organization" opens the field (asked for only when no org of the account has a name); side paths "Use another account", "Create a new account instead" (KOR-36)
   - Calls: login ceremony §3.4 if locked, in the same action; then `accept` with the registered identity (`04-crypto.md` §5.2a); `invite_registered` → error state
 - State: `create_passkey`
-  - UI: gesture 1 explained ("Your device will ask you to create a passkey")
+  - UI: gesture 1: the button "Create passkey" says "Waiting for your device…" while the browser asks for the passkey
   - Calls: `POST /v1/passkeys/register/begin` (ES256 only), `navigator.credentials.create()`, `POST /v1/passkeys/register/finish` (incl. the self-wrap of the user's new `CK_1`)
 - State: `unlock_passkey`
   - UI: gesture 2 explained ("Confirm once more to sign in")
@@ -714,7 +714,7 @@ code per §3.3) → load `GET /v1/me`, verify logs of all orgs (§11.3), fetch w
 → route.
 Unlock failure after a valid login (`decrypt_failed`) shows §3.3 options.
 
-The page shows the heading, one line of instruction and the button, nothing else; its header has the brand but no
+The page shows the heading and the button, nothing else; its header has the brand but no
 "Sign in" link (the other signed-out pages keep that link).
 Only after a sign-in the user started has failed (the passkey dialog dismissed, or the sign-in refused) does the page
 show the link **"Recover your account"** (`/recover`, §3.5; `login.recover`) beside the error; a new attempt, a
@@ -1789,10 +1789,11 @@ Its summary shows five figures, each the hub's counter over every organization o
 user (below): all tasks, the three ticket statuses and the urgent tasks; a figure is a link to the full list with that
 filter set (`?status=`, `?urgency=`, the full list's own parameters of these filters).
 One quiet control, "Situation"
-(`?situation=`, below), then the ten tasks with the newest activity – with a situation chosen, the first ten entries of
-its list – and "Show all {n}" with the hub's total; for a situation the number is the hub's counter of that situation
-in the route's organization (`needs_decision_mine`, `blocked`, `working`, `closed_since` of its attention summary), and
-the link reads "Show all" only while the hub has not delivered it.
+(`?situation=`, below), then the ten tasks with the newest activity and "Show all {n}" with the hub's total.
+With a situation chosen, the page shows the whole list of that situation in their place: the shared windowed list, without
+first ten entries and without "Show all".
+Present state: its "Load more" reads the hub's next page.
+Target (§12.3c C4): the next page comes by itself while scrolling.
 An address of the landing page that names a saved
 view, the grouping by responsible person or "My tasks" (`?view=`, `?group=person`, `?mine=`) opens the full list, so
 older links keep working.
@@ -3388,7 +3389,7 @@ The Browser tab of the session detail (§5.5) shows:
   browser (local storage) and sent as `browser_kbps`;
 - the **action record**: the session's `browser.action` events, newest first
   (`GET /v1/scopes/{wg}/events?session=…&kinds=browser.action`), the newest ten beside the live view; "Show all" leads to the list page of
-  the record, which loads page by page while scrolling and shows a window (§12.3c C3): time, tool and action, target, typed text (masked for passwords), URL, title, result or error and notice, as
+  the record, which loads page by page while scrolling and shows a window (§12.3c C3): time, tool and action, target, typed text (masked for passwords and for a typing that did not succeed), URL, title, result or error and notice, as
   text - no picture per action (ADR-085 amendment of 2026-12-12; an entry stored before carries `image` and
   `image_omitted`, which the client drops unread, `LEGACY_FIELDS`, and shows the entry like any other); live entries arrive as `browser_action` frames (not replayed on
   reconnect: the tab pulls the newest page again);
@@ -3809,7 +3810,10 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
   From 1181 px two cards stand side by side, below one under the other; a single card takes the whole width.
 - Lists: `/github/:owner/tests`, `/github/:owner/endpoints` and `/github/:owner/ignored` in the shared sub-page shell (list `github-owner.entries`), filtered by the hub by repository (`?repo=`), state (`?state=`) and branch (`?branch=`), 100 a page while scrolling (§12.4).
   They take the form `byScroll` of the shared list: no control brings rows, and a failed read of a further page keeps the rows and says so at their end with "Try again".
-  A live frame reads as many rows again as are shown.
+  A live frame reads as many rows again as are shown; one read is under way at a time, and a frame or a further page asked for meanwhile comes after or with it.
+  A failed read keeps the rows and says so above them with "Read again"; on the overview the last page of the organization stays in the same way.
+  Without a search and an order to choose they are an exception to C4 (ADR-2895 point 13).
+  A repository in the address the hub does not know leaves the filters on the page with a sentence of its own.
   They name the repositories the hub holds no row of in any list asked for, and those with a list that is not up to date.
   Without a choice the branch is `develop`, and the filter says so instead of "All" (`FilterDef.emptyLabel`).
   An endpoint without a measurement is "never measured", a test run without a run "never run", in the filter and in the row.
@@ -3817,7 +3821,7 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
 - The hub serves the pages with status 200 for their routes and every spelling of them the client accepts (`DEEP_LINK` of `agent_hub.static_routes`).
 - The view type of the UI health report is `other`; the volume gate measures the pages in `e2e/volume/github-owner.spec.ts`.
 - Test IDs of the overview: `github-owner.screen` (`data-status`), `github-owner.summary`, `github-owner.missing`, `github-owner.ignored`, `github-owner.expiry` (also in the lists), `github-owner.repo`, `github-owner.pulls`, `github-owner.ci`, `github-owner.releases`, `github-owner.count` (`data-state`), `github-owner.none`, `github-owner.failed`, `github-owner.retry`.
-- Test IDs of the lists: `github-owner.entries` (`.back`, `.rows.older`, `.rows.newer`, `.rows.retry`, `.total`, `.unread`, `.stale`, `.empty`, `.failed`), `github-owner.entry` (`data-state`).
+- Test IDs of the lists: `github-owner.entries` (`.back`, `.rows.older`, `.rows.newer`, `.rows.retry`, `.total`, `.unread`, `.stale`, `.empty`, `.failed`, `.retry`, `.no-repo`), `github-owner.entry` (`data-state`).
 
 ## 6. Whiteboards and notifications
 
@@ -3944,7 +3948,7 @@ Both pages are calm pages (ADR-796): a landing page (the newest ten conversation
 - Accounts and access, for admins only ([ADR-1811](../adr/1811-accounts-and-access-of-the-members.md), `GET /v1/orgs/{org}/access`): the card "Konten und Zugänge" ("Accounts and access") stands above the member card.
   It opens with five figures of the hub's totals as its job counted them (`Overview`, C14): accounts with the roles as their hint, permanent access, sign-in passkeys (a disc), connected agents (a square, the active agent pairings) and valid browser sessions.
   The labels take the terms of the agents page (C10): "Agenten" ("Agents"), "verbundene Agenten" ("connected agents"), "getrennt" ("disconnected").
-  The split of the permanent access, the removed passkeys and the disconnected or uncompleted agents, the organization's devices (with a link to §7.3) and why other members' times are private stay closed until asked for (C6); the time of the count stands below, and before the first count the card says the totals are being counted.
+  The split of the permanent access, the removed passkeys and the disconnected or uncompleted agents, and the organization's devices (with a link to §7.3) stay closed until asked for (C6); why other members' times are private stands behind the (i) of the card's title; the time of the count stands below, and before the first count the card says the totals are being counted.
   The member table gains one column of the hub's figures of each person, "permanent (passkeys + agents) · sessions", ordered by the permanent access; on a phone the cell names itself ("Access").
   The row menu's "Show access" opens the person's details in a read-only dialog: the figures in a sentence, registration where the hub gives it, membership since, each numbered passkey and agent with how it is connected and its times, the valid browser sessions per passkey with the hub's count of the unlisted ones.
   Both lists of the dialog are card tables of `ResponsiveTable`; on a phone each time names its column.
@@ -4225,6 +4229,14 @@ all still shown, in these places:
   The figure VMs reads "VMs in total" with "with reserve, stopped and set aside" below it: the hub's `summary.vms`, the whole inventory.
   A figure an older hub does not send (active sessions) reads "–", never zero.
   A line above the tiles says that the page is read again every 15 s ("Live: updated every 15 s").
+  The hub keeps the answer ready and builds a new one with every read; every page of the overview reads it the same way (`ui/screens/platform-fleet/useFleet.ts`).
+  An answer the hub marks `outdated` (built more than 5 s before the request, after a pause in reading) is shown, but not as live: in place of the live line a quiet status says that the page is updating and names the hub's `built_at` as the page shows times ("Data as of 3 min. ago" / "Stand vor 3 Min.").
+  Such an answer is read again after 1 s, at most five times in a row, then with the 15 s poll; the line stays while the answer is outdated, and a current answer brings the live line back.
+  The page judges no age of its own, and an answer without a valid `built_at` (an older hub) reads as live.
+  While the hub has no answer stored (before its first one, or when the stored one is gone) it refuses with `503 unavailable` and `Retry-After`: that is no failure, the page keeps what it shows (before the first answer "Loading…") and reads again after the given time, at most ten such answers in a row, the tenth shows the failure with its code and the poll goes on.
+  A shown answer with a `built_at` no longer reads as live from the first such answer on, also after the tenth: it shows the quiet status with its `built_at` in place of the live line until a current answer brings the live line back; one without a `built_at` (an older hub) stays as it is.
+  An `unavailable` without `Retry-After`, `forbidden`, a network failure and every other failure show "The overview could not be loaded." with its code at once.
+  Nothing is read again while the page is hidden, one wait runs at a time, the poll skips its read while such a read is scheduled (it comes within 15 s) or while a read that left within the last 15 s is still out, a page shown again reads at once in place of the scheduled read, and a late answer of an older read never replaces a newer one.
   The figure active sessions is the hub's `summary.active_sessions`, with `summary.active_vms` below it as "n active VMs" (agent VMs with a session and running work VMs, which run no session of their own).
   The hub's `work_state` (contracts/changes/FLEET-ASSIGNMENT.md) adds no tile: its figures are lines of the tiles (C14).
   Below active sessions: "work executing: n · queued: n · waiting for a VM - work: n, CI: n, sessions: n" (work VMs executing, central starts queued at the hub, and the hub's counts of the starts waiting on a device for a VM per kind; the page adds nothing up).
@@ -4497,8 +4509,9 @@ A private organization shows instead that every GitHub action uses the own
 account of the task owner (where the owner released it to the workgroup, ADR-636), and offers no company account.
 The
 workgroup's default and the composer's "GitHub account" offer only company accounts enabled for the workgroup, none in a
-private organization, where a line says that commits, pushes, pull requests and comments always use the task owner's
+private organization, where the (i) beside the composer's choice says that commits, pushes, pull requests and comments always use the task owner's
 released own account.
+With a company account chosen, the composer says in the open below the choice who is named as co-author: the person who gives the instruction (when that person has an own GitHub account), for text typed into the task's window the task owner.
 The card "Agent" of the task page names the account that acts – the chosen one or, for "Automatic", the enabled
 workgroup or organization default, else "the task owner's own GitHub account (where released to this workgroup)" – and,
 behind the (i) of its title (no sentence below the value, the DFX Work design), for a company account that it commits and opens the pull requests (GitHub signs a GitHub App's commits, ADR-681) and
@@ -4647,7 +4660,7 @@ German addresses the person as "du" and says "Session".
   heading); a settings page opened with the anchor of a section scrolls that section into view once it is on the page,
   and again while the page's lazy sections render, until the user scrolls, touches, clicks or types
   (`settings/useHashScroll.ts`).
-- A user's own `kas` record from before ([ADR-418](../adr/418-subscription-mailboxes-from-kas.md) as amended on 2026-12-23), while the hub has the organization's KAS login on: its row says "Login {login} (the agent tool takes subscription mailboxes over with it)" and that it must move (`KasMove` of `OrgKas.tsx`).
+- A user's own `kas` record from before ([ADR-418](../adr/418-subscription-mailboxes-from-kas.md) as amended on 2026-12-23), while the hub has the organization's KAS login on: its row says "Login {login}" and that it must move (`KasMove` of `OrgKas.tsx`).
   - The organization's KAS login is on exactly while both `org_kas` and `org_subscriptions` are on (`orgKasOn`, the one rule of hub, agent tool and web); with either off the row is the one of before, without a notice or a move.
   - The notice (catalog `credentials.list.kas.*`): `move-needed` while the user is an active admin of an organization ("This KAS login belongs to the organization now: move it there.", and that until then only the user reads and deletes it).
   - `no-admin` without such an organization: only an admin of the organization moves it, after storing it for the organization; the user then deletes the own one.
@@ -4981,8 +4994,8 @@ The core is
   A choice by name: "Personal" (sealed under the user's `CK`), each organization of `GET /v1/me` with
   a verified log ("Organization <name>", its `OK`) and each workgroup of it the user reads ("Workgroup <name>", its
   `WK`).
-  A sentence says what the collection is: personal (only the user opens it; its items serve only the user's
-  tasks in the private organization), shared (every reader opens it; the policy decides the sessions) or read-only.
+  A visible sentence says who can use or open the items: personal (only the user's own tasks can use them), shared (everyone who reads the collection can open them) or read-only (only its writers can change it).
+  Behind the i symbol beside the heading (C15) stands the rest: that a personal collection is sealed under the user's own key and works only in workgroups of the private organization where only the user writes, and that the policy of a shared item decides which sessions may use it.
 - **Items.**
   `GET /v1/vault/items` page by page (200 per page, along `next_before`), each record opened and checked in
   the browser (ADR-101 section S1e).
@@ -6532,6 +6545,7 @@ The rules of the DFX Work design for every page of the app (the parts with a loo
 - **Dialogs.**
   Every dialog is the one sheet of `ui/responsive/Sheet.tsx`, as the prototype's dialog: up to 560 px wide it rises from the lower edge, as wide as the screen, at most 85 % of its height, rounded above and without a line below; wider it is the centred card, at most 560 px wide, radius 12 and a 1 px line without a shadow.
   Its title stands in a head with a line below it, with an inset of 24 px (16 px below `md`).
+  An i symbol that explains the whole dialog stands beside the title (`info`, C15).
   Its actions stand at its end, left-aligned, Cancel first and then the primary action (`DialogActions`); there is no Close link in the head.
   A dialog that only shows something is the same sheet with `dismiss`: its body, then the one button that closes it.
   Its first field takes the focus when it opens (its first control when it has no field).

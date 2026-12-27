@@ -1812,6 +1812,7 @@ describe('the memo of the rows', () => {
       { main: { ...item.main, title: 'Other' } },
       { main: { ...item.main, state: 'working' } },
       { main: { ...item.main, state: null } },
+      { main: { ...item.main, reason: 'pull_draft' } },
       { linked: false },
       { label: 'Other' },
       { unnamed: true },
