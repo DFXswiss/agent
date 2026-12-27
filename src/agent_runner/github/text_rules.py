@@ -480,7 +480,8 @@ def _sub_tags(pattern: re.Pattern[str], replace: str, text: str) -> str:
 
 
 def _escaped(span: str) -> str:
-    return span.replace("<", CODE_LT)
+    """The text of code in which nothing is markup: no `<` starts a tag and no `](` makes a link (`_TARGET`)."""
+    return span.replace("<", CODE_LT).replace("](", "] (")
 
 
 def _code(span: str) -> str:
@@ -833,8 +834,9 @@ def _worded(line: str) -> bool:
     """True when a person reads a word in `line`: more than tags, character references (`&nbsp;`), the backticks of
     inline code, the address of a link or an image, the marks the line starts with (`_MARKERS`) and an answer that is
     no answer (`_PLACEHOLDER`)."""
-    text = _TARGET.sub(r"\1", _TARGET.sub(r"\1", line))  # before the tags: `<a b>` may be an address; twice: an image
-    text = _REFERENCE.sub(" ", _answer_text(text)).replace("`", "").strip()
+    text = _answer_text(_ANGLED.sub("](x", line))  # the addresses in `<...>` first: they are no tags
+    text = _TARGET.sub(r"\1\2", _TARGET.sub(r"\1\2", text))  # twice: an image may be the text of a link
+    text = _REFERENCE.sub(" ", text).replace("`", "").strip()
     return _PLACEHOLDER.match(_MARKERS.sub("", text)) is None
 
 
@@ -1340,9 +1342,14 @@ _LINK_TEXT = r"((?:[^\[\]\\]|\\.|\[(?:[^\[\]\\]|\\.)*+\])*+)"
 """The text of a link or an image, also with a pair of brackets in it; a backslash takes the next character with it."""
 _LINK_TITLE = r"""(?:"(?:[^"\\]|\\.)*+"|'(?:[^'\\]|\\.)*+'|\((?:[^()\\]|\\.)*+\))"""
 """The title of a link or an image, with escaped quotes in it."""
-_TARGET = re.compile(rf"!?\[{_LINK_TEXT}\]\(\s*+(?:<(?:[^<>\\]|\\.)*+>|{_ADDRESS})(?:\s++{_LINK_TITLE})?\s*+\)")
-"""A link or an image with its address and title, which nobody sees; its text is group 1 (`_worded`). Other words in
-the parentheses (`[](Two words.)`) make no link, so a person reads them."""
+_LINK_END = rf"(?:\s++{_LINK_TITLE})?\s*+\)"
+"""What follows the address of a link or an image."""
+_ANGLED = re.compile(rf"\]\(\s*+<(?:[^<>\\]|\\.)*+>(?={_LINK_END})")
+"""The start of a link's parentheses with an address in `<...>`, which may hold spaces and is no tag (`_worded`)."""
+_TARGET = re.compile(rf"(\\.)|!?\[{_LINK_TEXT}\]\(\s*+{_ADDRESS}{_LINK_END}")
+"""A link or an image with its address and title, which nobody sees; its text is group 2 (`_worded`). Group 1 is an
+escaped character, which stays: an escaped bracket starts no link, and no search starts again at each of many
+(quadratic time). Other words in the parentheses (`[](Two words.)`) make no link, so a person reads them."""
 _MARKERS = re.compile(r"^(?:(?:>|(?:[-+]|#{1,6}|\d{1,9}[.)]|\[[ xX]\])(?=\s|$))\s*)+")
 """The marks a line starts with: list items, block quotes (also without a space, `>Text`), headings and check boxes,
 also nested (`_worded`)."""

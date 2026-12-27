@@ -136,11 +136,13 @@ def test_a_block_without_a_word_is_missing(markdown_only: bool) -> None:
     escaped = (r"[](a (one \) two))", r"[](<a \> b>)", r"[\]](b)")
     nested = ("[[]](https://example.com)", '[![](a.png "A title")](b "Another title")')
     bound = ("[](" + "a(" * 32 + ")" * 33, "[](a\u00a0b)")  # as deep as an address may nest; a no-break space
-    for empty in (*marks, *quotes, *links, *deep, *titled, *escaped, *nested, *bound):
+    tagged = ('[<span title="]"></span>](b)', "[<b></b>](<a b>)", "[](<https://example.com>)", r"\\[](b)")
+    for empty in (*marks, *quotes, *links, *deep, *titled, *escaped, *nested, *bound, *tagged):
         assert judged(f"EN:\nOne.\n\nDE:\n{empty}\n\n" + rest) == [missing], empty
     words = ("- Eins.", "1. Eins", "> Eins", "[Eins](b)", "- [ ] Eins", "<https://example.com>", "3.5 Eins", "#1")
     unlinked = (">Eins", "[](Leere Felder gehen jetzt.)", "[](a(b)", "(Eins)", "[Eins](b(c(d)))", '[[Eins]](b "c d")')
-    for german in (*words, *unlinked, "[](" + "a(" * 33 + ")" * 34):
+    literal = (r"\[](Wort)", "`[](a(b(c)))`", "```\n[](a(b(c)))\n```", "~~~\n![](Wort)\n~~~", "\n    [](Wort)")
+    for german in (*words, *unlinked, *literal, "[](" + "a(" * 33 + ")" * 34):
         assert judged(f"EN:\nOne.\n\nDE:\n{german}\n\n" + rest) == [], german
     assert judged("**EN:** One.\n\n**DE: **\n\n" + rest) == [missing]
     # a code block counts with the words in it, not with its fences
