@@ -83,8 +83,11 @@ class GitHub:
     world: parity.World
     counted: list[str] = field(default_factory=list)
     known: dict[tuple[str, str], str] = field(default_factory=dict)
+    asked: int = 0
+    """Every request, the free ones (`304`) included."""
 
     async def rest(self, path: str, params: Any = None, *, keep: bool = True) -> RestAnswer:
+        self.asked += 1
         path = path.replace(f"/repos/{STORED}", f"/repos/{REPO}", 1)
         key = (path, str(sorted((params or {}).items())))
         try:
@@ -498,12 +501,12 @@ def test_what_a_patch_says_of_a_migration_is_kept_without_the_patch() -> None:
     patch = "@@ -1 +1 @@\n--- requires: 20260101000000_a\n+-- requires: 20260101000001_b"
     github, cache = GitHub(world()), KeptAnswers()
     github.world.answers[COMPARE] = {"files": [{**FILE, "patch": patch}]}
-    asyncio.run(reader(github, cache).get(COMPARE.replace(REPO, STORED)))  # kept before, without its patches
+    asyncio.run(reader(github, cache).get(COMPARE.replace(REPO, STORED)))  # read by another rule before
     for _ in range(2):
         [files] = ask(reader(github, cache), LISTED)
         assert migrations.changes_of(files) == migrations.changes_of([{**FILE, "patch": patch}])
         assert files[0][migrations.REQUIREMENTS_ONLY] is True
-    assert github.spent().count(COMPARE) == 2
+    assert github.spent().count(COMPARE) == 1  # what its patches said was read before they were left out
 
 
 @pytest.mark.parametrize(

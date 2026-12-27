@@ -390,30 +390,43 @@ def test_a_delivery_the_hub_never_stored(scene: Scene, kind: str, event: str) ->
     assert created is not None
     since = created[0] if kind != "pull" else datetime.fromtimestamp(scene.second, UTC)
 
-    def lost(at: datetime, reason: str = "failed", *, of: str = event, by: str | None = None) -> None:
+    def lost(
+        at: datetime,
+        reason: str = "failed",
+        *,
+        of: str | None = event,
+        by: str | None = None,
+        repository: int | None = None,
+    ) -> None:
         scene.write(
             "INSERT INTO hub.gh_delivery_gap (hook, delivery_id, event, http_status, reason, delivered_at, listed_at,"
-            " closed_at, closed_by) VALUES ('app:1', %s, %s, 0, %s, %s, now(), CASE WHEN %s::text IS NOT NULL THEN"
-            " now() END, %s)",
+            " closed_at, closed_by, repository_id) VALUES ('app:1', %s, %s, 0, %s, %s, now(), CASE WHEN %s::text IS NOT"
+            " NULL THEN now() END, %s, %s)",
             str(new_id()),
             of,
             reason,
             at,
             by,
             by,
+            repository,
         )
 
     lost(since - timedelta(seconds=1))  # before the text's state, or before the pull request
     lost(scene.now, of="push")
     lost(scene.now, by="stored")
     lost(scene.now, "owner", by="settled")
+    lost(scene.now, repository=scene.double.id + 1)  # of another repository
     assert scene.reason(kind) is None
     lost(scene.now, by="expired")
     assert scene.reason(kind) == "incomplete"
     scene.write("DELETE FROM hub.gh_delivery_gap WHERE closed_by = 'expired'")
     assert scene.reason(kind) is None
-    lost(since)
-    assert scene.reason(kind) == "incomplete"
+    # of this repository; of none GitHub's list named; of an event it did not name
+    for of, repository in ((event, scene.double.id), (event, None), (None, scene.double.id), (None, None)):
+        lost(since, of=of, repository=repository)
+        assert scene.reason(kind) == "incomplete"
+        scene.write("DELETE FROM hub.gh_delivery_gap WHERE delivered_at = %s AND closed_at IS NULL", since)
+        assert scene.reason(kind) is None
 
 
 @pytest.mark.parametrize("kind", KINDS)

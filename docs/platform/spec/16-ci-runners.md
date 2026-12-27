@@ -2204,9 +2204,11 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    characters, `cpus` the CPU cores of the check's VM, one of the sizes of the package catalogue, which gives its RAM and disk (§7.2; required, no
    default, neither in the file nor in the controller's configuration), `timeout_seconds` 60–5280 (default 3600),
    `cwd` a relative path without `..`.
-   5280 is the work time of the check's VM (13-work-vm.md §12.2b, ADR-1849): a larger value makes the file invalid, and
-   the status `error` on `agent/ci` names the pointer and the limit (`timeout_seconds above 5280, the work time of a CI
-   VM (ADR-1849)`); the check never starts with a limit it cannot keep.
+   5280 is the work time of the check's VM (13-work-vm.md §12.2b, ADR-1849).
+   A value from 5281 to 21600, the maximum before that limit, is read as 5280, and the controller logs `ci.definition_deprecated` for it.
+   The file is read on the base branch, so refusing such a value would also stop the pull request that corrects it.
+   A value above 21600 makes the file invalid, and the status `error` on `agent/ci` names the pointer and the limit (`timeout_seconds above 5280, the work time of a CI VM (ADR-1849)`).
+   A rule that becomes stricter keeps reading what was valid before it, for the same reason.
    While the switch `run_vm_lifetime` is on, `timeout_seconds` is cut to what is left of the lifetime of the check's VM
    after its start, transfer and setup, and a check that limit ended is `timed_out` with the reason `lifetime`.
    A check without `cpus`, with a size the catalogue does not have or with the former key `size` makes the file invalid with the
@@ -2552,7 +2554,7 @@ An administrator starts a run by hand; the hub of production also starts one per
    A device ends the VM of a job its state lists no more, and its audit row ends with `withdrawn`.
 4. **Bounds**, all the hub's: a placed VM not started within 15 minutes is given back; a started one is lost when its device is offline for 15 minutes or gave no end within 2 hours; a VM without a device within 12 hours stays not finished.
 5. **Pull request**: the hub's job `measuring.publish` (every 30 s, `agent_hub.measuring.publish`) writes the commit and the pull request of a run whose results are entered, or brings the open one of an earlier run up to date.
-   Its light checks on GitHub start by the hub's dispatch without a review (`agent_hub.prflow.measured`); the platform's own CI checks still wait for a Review 1 record.
+   Its light checks on GitHub start by the hub's dispatch without a review (`agent_hub.prflow.measured`); the platform's own CI checks belong to pull requests of a session, so it gets none of them.
    A person merges it.
    A run that could not write it for six hours after its last VM fails with the reason; one that no further pass could write fails at once.
 

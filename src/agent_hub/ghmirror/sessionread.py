@@ -150,18 +150,27 @@ ARRIVED = (
     " AND x.number = g.number AND x.owner = g.owner))"
 )
 """When the newest delivery of the pull request the mirror holds arrived."""
-_LOST = "COALESCE(" + losses.NEWEST.format(event="%(event)s") + " >= {since}, false)"
-"""Whether GitHub lists a delivery of the event since a time that the hub never stored."""
-HELD = (
+_LOST = "COALESCE(" + losses.newest("g.repository_id", "%(event)s") + " >= {since}, false)"
+"""Whether GitHub lists a delivery of the event of the repository since a time that the hub never stored."""
+_HELD = (
     "SELECT g.id, g.state, g.merged, g.draft, g.head_sha, g.base_ref, g.as_of, " + ARRIVED + ","
     " EXISTS (SELECT 1 FROM hub.gh_sync_reason m WHERE m.kind = 'pull' AND m.object_id = g.id AND m.owner = g.owner"
     " AND m.closed_at IS NULL), EXISTS (SELECT 1 FROM hub.gh_pull_event e WHERE e.pull_id = g.id AND e.owner = g.owner"
-    " AND e.action = 'opened'), " + _LOST.format(since="CASE WHEN %(text)s THEN g.as_of ELSE g.created_at END") + ","
-    " " + losses.COMPARED + ","
+    " AND e.action = 'opened'),{more}"
     " CASE WHEN %(text)s THEN (SELECT w.body FROM hub.github_delivery_raw w WHERE w.seq = g.text_seq) END"
     " FROM hub.gh_pull g WHERE g.repository_id = %(repository)s AND g.number = %(number)s AND g.owner = %(owner)s"
 )
+HELD = _HELD.format(more="")
 """The mirror's row of the pull request by its unique key, with the stored delivery of its text where asked."""
+WITNESSED = _HELD.format(
+    more=" "
+    + _LOST.format(since="CASE WHEN %(text)s THEN g.as_of ELSE g.created_at END")
+    + ", "
+    + losses.COMPARED
+    + ","
+)
+"""`HELD` with what the ledger says of the read's event; a build of merge facts asks the ledger on its own
+(`agent_hub.automerge.mirrored`)."""
 _LIST = (
     "WITH l AS (SELECT x.id, x.{seq} AS seq, x.as_of, {changed} OR EXISTS (SELECT 1 FROM hub.gh_sync_reason m"
     " WHERE m.kind = '{kind}' AND m.object_id = x.id AND m.owner = x.owner AND m.closed_at IS NULL) AS open"
@@ -179,7 +188,7 @@ REVIEWS = _LIST.format(seq="seq", changed="x.edited", kind="pull_review", table=
 """A page of the list's stored deliveries with the list's count, its newest delivery and whether an object of it has an
 open reason, a text that may be older than its row or no stored delivery, by the index of the repository and the number;
 one row without an object for an empty page."""
-STATEMENTS = (GATE, HELD, COMMENTS, REVIEWS)
+STATEMENTS = (GATE, WITNESSED, COMMENTS, REVIEWS)
 """`tests/platform/hub/contexts/test_mirror_session_read_timing.py` times each."""
 PULL_FIELDS = ("number", "title", "body", "state", "draft", "html_url", "changed_files")
 
@@ -228,7 +237,7 @@ class Anchor:
 
 @dataclass(frozen=True)
 class Held:
-    """The mirror's row of the pull request (`HELD`)."""
+    """The mirror's row of the pull request (`WITNESSED`)."""
 
     as_of: datetime
     opened: bool
@@ -342,7 +351,7 @@ def held(connection: Connection, asked: Asked, anchor: Anchor, event: str, *, te
     """The mirror's row of the pull request while both witnesses agree on it and no delivery of `event` is lost, else
     the reason (module docstring)."""
     named = {"repository": anchor.repository, "number": asked.number, "owner": asked.owner}
-    row = connection.execute(HELD, {**named, "text": text, "event": event}).fetchone()
+    row = connection.execute(WITNESSED, {**named, "text": text, "event": event}).fetchone()
     if row is None:
         return "incomplete"
     _id, state, merged, draft, head_sha, base, as_of, arrived, open_reason, opened, lost, compared, body = row

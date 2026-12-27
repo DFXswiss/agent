@@ -75,7 +75,10 @@ READ_AUDIT = "read.workgroup.merge_requests"
 OUTSIDE = policy.OUTSIDE
 """The origin of the hub's merge of a pull request outside the core repositories (`agent_hub.records.outside_merge`,
 switch `pull_records_outside_hub`): its facts are the row of `hub.pull_record_pull` (`OUTSIDE_PULL`), not `PULL`."""
-AUTOMATIC = frozenset({"auto_merge", "merge_order", "coordinator", OUTSIDE})
+COORDINATOR = "coordinator"
+"""The origin of a merge the hub's pull request orchestration hands over (ADR-1661 step 4, `agent_hub.prflow.handoff`):
+its assessor reads no link, so the executor checks what a link asks for (`coordinator_hold`)."""
+AUTOMATIC = frozenset({"auto_merge", "merge_order", COORDINATOR, OUTSIDE})
 LIVE_SHOWN = 500
 """The newest live requests `list_requests` answers; `cut` says when older live ones were left out."""
 COLUMNS = (
@@ -92,6 +95,9 @@ REASON_TEXTS: dict[str, str] = {
     "switch_off": "The workgroup's auto-merge switch is off.",
     "order_ended": "The merge order of the request ended.",
     "opt_out": "A link of the pull request is set off for auto-merge.",
+    "task_closed": "Every task of the workgroup linked to the pull request is closed.",
+    "no_merge_account": "The workgroup has no merge account.",
+    "link_conditions": "A link of the pull request has conditions of its own, which auto-merge judges.",
     "pull_unknown": "The hub no longer keeps the pull request linked to the workgroup.",
     "not_open": "The pull request is not open.",
     "base_mismatch": "The base of the pull request changed.",
@@ -528,6 +534,42 @@ OPT_OUT = (
 )
 """The person's opt-outs `for_task` honours, in one statement: any link of the pull request set `off` (`PULL_OFF`), or
 the link the registration names (`epoch`, `tag`) set `off`; and the workgroup's switch, by its primary key."""
+COORDINATOR_HOLD = (
+    "SELECT EXISTS (SELECT 1 FROM hub.core_pull_task ct JOIN hub.task t ON t.id = ct.task_id"
+    " WHERE ct.repo_id = r.id AND ct.number = %(number)s AND t.wg_id = %(wg)s AND t.state <> 'closed'),"
+    " EXISTS (SELECT 1 FROM hub.auto_merge_release s JOIN hub.credential k ON k.id = s.identity_id"
+    " JOIN hub.github_enablement g ON g.identity_id = k.id AND g.wg_id = s.wg_id"
+    " WHERE s.wg_id = %(wg)s AND k.kind = 'github' AND k.owner_kind = 'org' AND k.owner_id = r.org_id),"
+    " EXISTS (SELECT 1 FROM hub.pr_link_auto_merge a JOIN hub.pr_link l ON l.wg_id = a.wg_id AND l.epoch = a.epoch"
+    " AND l.tag = a.tag AND l.outcome IS DISTINCT FROM 'merged'"
+    " WHERE a.repo_id = r.id AND a.number = %(number)s"
+    " AND (COALESCE((a.conditions ->> 'github_approvals')::integer, 0) > 0"
+    " OR COALESCE((a.conditions ->> 'quiet_minutes')::integer, 0) > 0"
+    " OR COALESCE(a.conditions -> 'checks', '[]'::jsonb) <> '[]'::jsonb))"
+    " FROM hub.core_repo r WHERE r.org_id = %(org)s AND r.full_name = %(repo)s"
+)
+"""What `coordinator_hold` judges, in one statement by the keys of the pull request (`pr_link_auto_merge_by_pull`):
+whether a task of the workgroup linked to it is open, whether the workgroup has its merge account (as
+`agent_hub.automerge.store.Link.account`), and whether a link of it that is not `merged` has conditions of its own - of
+every session, task and workgroup, as an opt-out holds for the pull request (`off_at`)."""
+
+
+def coordinator_hold(connection: Connection, *, org: UUID, wg: UUID, repo: str, number: int) -> str | None:
+    """Why the merge the orchestration handed over (`COORDINATOR`) may not be written, None when nothing holds it:
+    `task_closed`, `no_merge_account` or `link_conditions`. Its assessor takes all three as given (ADR-1661 step 3), as
+    auto-merge never does for a link. Conditions of a link are not judged here, only their presence: a refused handoff
+    is not tried again for its head, while auto-merge decides such a link of an open task at every report."""
+    row = connection.execute(COORDINATOR_HOLD, {"org": org, "wg": wg, "repo": repo, "number": number}).fetchone()
+    if row is None:
+        return "pull_unknown"
+    task_open, account, conditions = row
+    if not task_open:
+        return "task_closed"
+    if not account:
+        return "no_merge_account"
+    return "link_conditions" if conditions else None
+
+
 PIN = (
     "INSERT INTO hub.merge_operation (operation_id, wg_id, task_id, actor_id, repo, number, head_sha, epoch, tag,"
     " answer, at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"

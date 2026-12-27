@@ -18,9 +18,10 @@ The hub counts what failed to *start* on a device - not what a session or a job 
   is excluded only when three sessions met it within the window. `workvm_unavailable` does not count: the
   runner answers it when it started nothing (work VMs not switched on, image or boundary not ready, the volume
   away), and also to a resume whose start failed while the volume of the slot homes was away or its instance could
-  not be confirmed gone - then it keeps the VM stopped with its disk (`_start_stopped`, `_resume_held`). Both are a
+  not be confirmed gone - then it keeps the VM stopped with its disk (`_start_stopped`, `_resume_held`) - and to a
+  new VM whose start failed because the network boundary did not hold (`_boot`, #3224). All of them are a
   state of the device's setup the hub does not count; the runner's own alert `agent-runner-vm-start-failed` still
-  fires on the latter;
+  fires on the starts that failed;
 - **starts without a model access because of the device** (`ACCESS_CAUSES`, task 01a29cae, the incident of
   2026-12-22): sessions that ended `failed` with `model_access_unavailable` or `combination_unavailable` before they
   ever worked, whose newest access decision on that device named no access, held no eligible subscription and excluded

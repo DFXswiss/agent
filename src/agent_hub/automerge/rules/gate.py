@@ -52,6 +52,9 @@ NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,39}")
 CWD = re.compile(r"[A-Za-z0-9._/-]{1,255}")
 COMMAND_MAX = 4096
 TIMEOUT_DEFAULT, TIMEOUT_MIN, TIMEOUT_MAX = 3600, 60, 5280
+TIMEOUT_FORMER_MAX = 21600
+"""The most a check could ask for before ADR-1849's limit `TIMEOUT_MAX`: a base branch may still name it, and the
+controller runs such a check with `TIMEOUT_MAX` (`definition.TIMEOUT_FORMER_MAX`)."""
 RESERVED = frozenset({"ci", "approval"})
 LIGHT, HEAVY = "light", "heavy"
 KINDS = (LIGHT, HEAVY)
@@ -128,7 +131,7 @@ def _check(data: object) -> tuple[str, bool]:
         raise DefinitionError("command")
     _cpus(data)
     timeout = data.get("timeout_seconds", TIMEOUT_DEFAULT)
-    if not isinstance(timeout, int) or isinstance(timeout, bool) or not TIMEOUT_MIN <= timeout <= TIMEOUT_MAX:
+    if not isinstance(timeout, int) or isinstance(timeout, bool) or not TIMEOUT_MIN <= timeout <= TIMEOUT_FORMER_MAX:
         raise DefinitionError("timeout_seconds")
     cwd = data.get("cwd", ".")
     if not isinstance(cwd, str) or CWD.fullmatch(cwd) is None or cwd.startswith("/") or ".." in cwd.split("/"):

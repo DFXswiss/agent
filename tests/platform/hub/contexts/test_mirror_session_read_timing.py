@@ -40,14 +40,16 @@ TABLES = (
     "gh_review_thread",
 )
 GAPS = 100_000
-"""Deliveries the hub never stored, of the events the reads ask for, all older than the pull request."""
+"""Deliveries the hub never stored, of the events the reads ask for, all older than the pull request: a
+third each of the repository, of another one and of none GitHub's list named."""
 VOLUME = f"""
 INSERT INTO hub.gh_delivery_gap (hook, delivery_id, event, http_status, reason, delivered_at, listed_at, closed_at,
-  closed_by)
+  closed_by, repository_id)
 SELECT 'app:1', 'gap-' || n,
   (ARRAY['pull_request', 'issue_comment', 'pull_request_review', 'workflow_run',
     'check_run', 'status'])[mod(n, 6) + 1],
-  0, 'failed', '1960-01-01'::timestamptz + n * interval '1 second', now(), now(), 'expired'
+  0, 'failed', '1960-01-01'::timestamptz + n * interval '1 second', now(), now(), 'expired',
+  CASE mod(n / 6, 3) WHEN 0 THEN 7 WHEN 1 THEN 8 END
   FROM generate_series(1, {GAPS}) n;
 INSERT INTO hub.github_delivery_raw (seq, delivery_id, hook_id, event, action, owner, repository, headers, body, size,
   digest, received_at)

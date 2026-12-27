@@ -67,7 +67,7 @@
       "ADR-631 section 8, migration 0105_handed_runs: a test run handed to another device",
       "ADR-538 step P1, migration 20261210111730_central_executor",
       "ADR-538 section 4b point 1, migration 20261216063512_operation_handover",
-      "ADR-2032 S9, migration 20261226231600_operation_mirror_target"
+      "ADR-2032 S9, migration 20261227150100_operation_mirror_target"
     ],
     "indexes": [
       "the open question of a task and the typed turns (ADR-076 addendum 2026-12-14, 20261214195512_open_questions)",

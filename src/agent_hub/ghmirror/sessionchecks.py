@@ -172,7 +172,7 @@ def head(
         return sessionread.Waiting(position)
     else:
         since = None if ci.rerunning(found) else found.since
-    if since is None or losses.lost(connection, losses.CHECK_EVENTS, since):
+    if since is None or losses.lost(connection, repository, losses.CHECK_EVENTS, since):
         return "incomplete"
     return Head(sha, repository, found)
 

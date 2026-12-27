@@ -1,5 +1,5 @@
--- 20261226231600_operation_mirror_target: what a reading GitHub operation asks the hub's mirror for (ADR-2032 S9, #3069)
--- requires: 20261226231500_github_mirror_lost_facts
+-- 20261227150100_operation_mirror_target: what a reading GitHub operation asks the hub's mirror for (ADR-2032 S9, #3069)
+-- requires: 20261227150000_github_mirror_lost_facts
 --
 -- `operation.mirror_target`: the SHA-256 of the repository and of the number or ref an operation reads, as its
 -- registration names it (`agent_hub.ghmirror.sessionread.target`). The routes of the mirror answer an operation only

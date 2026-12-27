@@ -59,8 +59,8 @@ its object closes it, and where its object ID cannot be read its closed record (
 What is not covered: a failed delivery whose body is no JSON object, or whose payload names no readable commit or no
 readable repository ID, keeps its reason or record without a commit, counted as every failed delivery; it makes no
 head `unknown`, so the one object it carried is missing from the head it belongs to until a newer fact of it arrives
-or a read settles it (S6). The first consumer that gates a merge or Ready on `head_checks` lists this gap in KONZEPT
-part D (E-93 point 9).
+or a read settles it (S6). KONZEPT part D lists this gap since the facts of a merge are built from `head_checks`
+(E-93 point 9; `agent_hub.automerge.mirrored`).
 """
 
 from __future__ import annotations
