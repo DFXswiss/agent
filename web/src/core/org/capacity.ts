@@ -1,26 +1,21 @@
 // The capacity a device reports to the hub (03-api.md section 4.6.2, ADR-075 section 2) and its check, and the figures
-// the hub computes from it for every device row (why the capacity is low, the memory use, the device's load score, the
-// session limit per VM): the client shows them and judges nothing itself. A module of its own so that the monitoring slice of the first
-// load does not pull the device screen's flows (`devices.ts`).
+// the hub computes from it for every device row (why the capacity is low, the memory use, the device's load score): the
+// client shows them and judges nothing itself. A device's room is its RAM, CPU and disk, never a number of VMs
+// (contracts/changes/VM-SLOTS.md). A module of its own so that the monitoring slice of the first load does not pull the
+// device screen's flows (`devices.ts`).
 import { isRecord } from '../registry';
 
 export interface Capacity {
   readonly vm_memory_budget_mib: number;
   readonly vm_memory_used_mib: number;
-  readonly vm_slots_total: number;
-  readonly vm_slots_free: number;
   readonly pool_ready: number;
-  // optional counters and settings of a runner that reports them (ADR-075 section 2)
+  // optional counters of a runner that reports them (ADR-075 section 2)
   readonly cpus?: number;
   readonly memory_total_mib?: number;
   readonly disk_free_mib?: number;
   readonly vms_running?: number;
   readonly sessions_active?: number;
   readonly work_vms_running?: number;
-  /** Occupying sessions per VM (0 = no limit). */
-  readonly sessions_per_vm?: number;
-  /** VMs of the device that occupy a slot (0 = only the memory budget decides). */
-  readonly vms_max?: number;
   /** The stock of dedicated Macs (ADR-325 section 9): boxes not retired, free, assigned, being erased or set up. */
   readonly macs_total?: number;
   readonly macs_free?: number;
@@ -37,7 +32,7 @@ export interface Capacity {
   readonly vms_queued?: number;
 }
 
-const CAPACITY_FIELDS = ['vm_memory_budget_mib', 'vm_memory_used_mib', 'vm_slots_total', 'vm_slots_free', 'pool_ready'];
+const CAPACITY_FIELDS = ['vm_memory_budget_mib', 'vm_memory_used_mib', 'pool_ready'];
 
 /** A non-negative safe integer. */
 export const count = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
@@ -46,11 +41,11 @@ export const isCapacity = (value: unknown): value is Capacity =>
   isRecord(value) && CAPACITY_FIELDS.every((field) => count(value[field]));
 
 /** What the hub names as short (`capacity_reasons`, contracts/changes/CAPACITY-STATE.md; the reason `cpu` ended with
- *  E-71.md): the really free memory, the promise to the VMs, the VMs waiting in the device's queue, or an older
- *  runner's VM slots. The warning shows room for a new VM, not load. */
-export type CapacityReason = 'memory' | 'promised' | 'queued' | 'slots';
+ *  E-71.md): the really free memory, the promise to the VMs, the VMs waiting in the device's queue, or that the
+ *  runner reports no free memory (VM-SLOTS.md). The warning shows room for a new VM, not load. */
+export type CapacityReason = 'memory' | 'promised' | 'queued' | 'unreported';
 
-const REASONS: readonly string[] = ['memory', 'promised', 'queued', 'slots'];
+const REASONS: readonly string[] = ['memory', 'promised', 'queued', 'unreported'];
 
 /** `capacity_reasons` of a device row is absent (a hub before CAPACITY-STATE) or a list of strings. */
 export const isCapacityReasons = (value: unknown): boolean =>
@@ -63,9 +58,9 @@ export function capacityReasons(value: unknown): readonly CapacityReason[] | nul
   return value.filter((reason): reason is CapacityReason => REASONS.includes(reason as string));
 }
 
-/** The reasons for which the host itself is short (the badge is red): the really free memory, the slots. The
- *  promise and the queue leave RAM really free; their badge is amber (CAPACITY-STATE). */
-const HOST_SHORT: readonly CapacityReason[] = ['memory', 'slots'];
+/** The reasons for which the host itself is short (the badge is red): the really free memory. The promise and the queue
+ *  leave RAM really free, and a missing report says nothing about it; their badge is amber (CAPACITY-STATE). */
+const HOST_SHORT: readonly CapacityReason[] = ['memory'];
 
 /** Whether the badge of `reasons` is red: the host itself is short, or the hub names no reason (an older hub). */
 export const hostShort = (reasons: readonly CapacityReason[] | null): boolean =>
@@ -74,8 +69,7 @@ export const hostShort = (reasons: readonly CapacityReason[] | null): boolean =>
 // --- the hub's figures of every device row (03-api.md section 4.5, `agent_hub.scheduler.core.Capacity.fields`) ---
 
 /** The memory the host really uses of the RAM above its reserve, its share, whether the host itself is short of memory
- *  (the hub names the really free memory or an older runner's slots, `capacity_reasons`) and the free RAM under which a
- *  memory figure is short. */
+ *  (the hub names the really free memory, `capacity_reasons`) and the free RAM under which a memory figure is short. */
 export interface MemoryUse {
   readonly used_mib: number;
   readonly budget_mib: number;
@@ -102,7 +96,6 @@ export interface DeviceLoad {
 export interface CapacityFigures {
   readonly memory_use: MemoryUse;
   readonly load: DeviceLoad | null;
-  readonly session_limit: number | null;
 }
 
 const isAmount = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0;
@@ -127,12 +120,6 @@ const isDeviceLoad = (value: unknown): value is DeviceLoad =>
 
 /** The figures of a device row, null when one of them is missing or malformed. */
 export function capacityFigures(row: Readonly<Record<string, unknown>>): CapacityFigures | null {
-  const limit = row.session_limit;
   if (!isMemoryUse(row.memory_use) || !(row.load === null || isDeviceLoad(row.load))) return null;
-  if (!(limit === null || (count(limit) && limit > 0))) return null;
-  return {
-    memory_use: row.memory_use,
-    load: row.load,
-    session_limit: limit,
-  };
+  return { memory_use: row.memory_use, load: row.load };
 }

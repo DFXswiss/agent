@@ -106,17 +106,15 @@ def test_the_vm_of_the_workgroup_attracts_no_session(desk: Desk, vm_state: str) 
 
 
 def test_without_pool_the_estimate_is_a_clone(desk: Desk) -> None:
-    desk.set_capacity(desk.scene.device, {**_capacity(free=7), "pool_ready": 0})
+    desk.set_capacity(desk.scene.device, {**_capacity(pool=1), "pool_ready": 0})
     assert desk.placed(desk.create(desk.scene.writer))["session"]["estimate_ms"] == 8000
 
 
-def _capacity(free: int) -> dict[str, int]:
+def _capacity(pool: int) -> dict[str, int]:
     return {
         "vm_memory_budget_mib": 65536,
         "vm_memory_used_mib": 0,
-        "vm_slots_total": 8,
-        "vm_slots_free": free,
-        "pool_ready": 1 if free else 0,
+        "pool_ready": pool,
     }
 
 
@@ -136,15 +134,15 @@ def test_offline_devices_leave_the_task_scheduling(desk: Desk, published: Memory
 
 
 def test_full_devices_leave_the_task_scheduling_with_capacity_exhausted(desk: Desk) -> None:
-    # full is a device whose measured free RAM holds no new VM; free slots and ready pool VMs decide nothing (ADR-2928)
-    full = {**_capacity(free=7), "memory_measured_free_mib": 0, "memory_free_mib": 0}
+    # full is a device whose measured free RAM holds no new VM; ready pool VMs decide nothing (ADR-2928)
+    full = {**_capacity(pool=1), "memory_measured_free_mib": 0, "memory_free_mib": 0}
     desk.set_capacity(desk.scene.device, full)
     desk.set_capacity(desk.scene.other_device, full)
     body = desk.placed(desk.create(desk.scene.writer))
     assert (body["task"]["state"], body["task"]["state_reason"]) == ("scheduling", "capacity_exhausted")
-    # with free RAM again, also without a free slot or a ready pool VM, the worker that a new task wakes places the
+    # with free RAM again, also without a ready pool VM, the worker that a new task wakes places the
     # waiting sessions of the workgroup there, the oldest first
-    room = {**_capacity(free=0), "memory_measured_free_mib": 65536, "memory_free_mib": 65536}
+    room = {**_capacity(pool=0), "memory_measured_free_mib": 65536, "memory_free_mib": 65536}
     desk.set_capacity(desk.scene.device, room)
     desk.placed(desk.create(desk.scene.writer))
     assert desk.session(body["session"]["session_id"])["device_id"] == desk.scene.device.id
