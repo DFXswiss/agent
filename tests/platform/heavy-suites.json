@@ -2985,7 +2985,8 @@
       "web/tests/core/browser/shape.test.ts"
     ],
     "web/src/core/browser/takeover.ts": [
-      "web/tests/core/browser/takeover.test.ts"
+      "web/tests/core/browser/takeover.test.ts",
+      "web/tests/core/credentials/org-subscriptions.test.ts"
     ],
     "web/src/core/browser/watchlist.ts": [
       "web/tests/core/browser/watchlist.test.ts",

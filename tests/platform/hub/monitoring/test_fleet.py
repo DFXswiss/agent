@@ -1072,9 +1072,9 @@ def test_a_row_written_anew_with_the_copys_number_is_served_anew(watch: Watch, m
         connection.execute("DELETE FROM hub.fleet_answer")
         # the row as the builders write it anew, once its number has counted up again to the one of the copy
         connection.execute(
-            "INSERT INTO hub.fleet_answer (id, seq, began_at, wanted, built_at, overview, checks, marks)"
-            " VALUES (1, %s, now(), false, %s, %s, %s::jsonb, %s::jsonb)",
-            (held.seq, built_at, fleet.encode(other), found[1], found[2]),
+            "INSERT INTO hub.fleet_answer (id, seq, began_at, wanted, built_at, overview, checks, marks, form)"
+            " VALUES (1, %s, now(), false, %s, %s, %s::jsonb, %s::jsonb, %s)",
+            (held.seq, built_at, fleet.encode(other), found[1], found[2], fleet_store.FORM),
         )
     response = reader.browser.get(ROUTE)
     assert response.status_code == 200, response.text
@@ -1082,6 +1082,25 @@ def test_a_row_written_anew_with_the_copys_number_is_served_anew(watch: Watch, m
     copy = fleet_store.copies_of(app.state).copy
     assert copy is not None
     assert (copy.seq, copy.built_at) == (held.seq, built_at)
+
+
+def test_an_answer_of_another_form_is_never_served(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
+    """After a release that changed the fields, the row still holds the answer of the release before (its form is
+    another one). While the start build is pending or failed, a reader gets `503 unavailable` with `Retry-After: 1`,
+    never that answer, also when the process holds a copy of it; the first build of this release replaces it."""
+    reader = admin(watch)
+    assert read(reader)["devices"]
+    settled(reader)
+    with monkeypatch.context() as patch:
+        patch.setattr(fleet_store.Builds, "ask", lambda _self: None)  # no build comes
+        assert reader.browser.get(ROUTE).status_code == 200
+        watch.desk.execute("UPDATE hub.fleet_answer SET form = 0")
+        response = reader.browser.get(ROUTE)
+        assert (response.status_code, response.headers["retry-after"]) == (503, "1"), response.text
+    assert read(reader)["devices"]
+    settled(reader)
+    with watch.hub.pool.connection() as connection:
+        assert connection.execute("SELECT form FROM hub.fleet_answer").fetchone() == (fleet_store.FORM,)
 
 
 async def kept(builder: fleet_store.Builds, seconds: float) -> None:

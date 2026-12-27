@@ -1273,7 +1273,12 @@ describe('the load score with its two bars, and the reason of the warning (E-71,
     const text = screen.getByTestId('devices.item.capacity-low.why.text');
     expect(text).toHaveTextContent('The hub names what is short of the room for a new VM');
     // the CPU is no reason of the warning (E-71); the rule names it only for where new sessions go
-    expect(text).toHaveTextContent('short of memory, CPU or disk takes no new session');
+    // a running VM is joined first; a strained device is chosen only without another one (ADR-3028)
+    expect(text).toHaveTextContent(
+      'a new session goes to a device where it joins a running VM of its workgroup, and only without one to a device with room for a new VM',
+    );
+    expect(text).toHaveTextContent('short of memory, CPU or disk takes the session only when no other is left');
+    expect(text).toHaveTextContent('enough free memory counts first, then enough disk, then the shorter queue');
     expect(text.textContent!.match(/CPU/g)).toHaveLength(1);
     expect(screen.queryByTestId('devices.capacity-low.why.cpu')).toBeNull();
     expect(screen.getByTestId('devices.capacity-low.why.memory')).toHaveTextContent(
