@@ -580,9 +580,7 @@ def _open_pull(ops: Ops, task: str) -> bool:
         return store.has_open_pull(connection, UUID(task))
 
 
-def test_a_pull_request_handed_back_or_driven_by_another_task_still_counts_as_open(
-    ops: Ops, core_org: CoreOrg
-) -> None:
+def test_a_pull_request_handed_back_or_driven_by_another_task_still_counts_as_open(ops: Ops, core_org: CoreOrg) -> None:
     """`store.has_open_pull` names every open pull request of the task, also one `store.drives_open` leaves out
     (ADR-1417 addendum "A session leaves the mode on")."""
     core_org(ops.scene.org)
