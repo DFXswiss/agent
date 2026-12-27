@@ -139,9 +139,9 @@ def test_a_push_without_rejections_and_common_rows_opens_no_pipeline(outbox: Out
     session = outbox.session()[1]
     outbox.ok(metrics(1, outbox, session))  # no event: a push with one takes its scope heads in the pipeline
     assert process.RECEIPTS in sent.all
-    # the two writes of the `metrics` item share one; the bookkeeping behind them runs without
-    assert sent.all.count(timing.PIPELINE_WAIT) == 1
-    assert sent.all.index(timing.PIPELINE_WAIT) < sent.all.index(process.RECEIPTS)
+    # the lock and what the `metrics` item reads share one, its two writes another; the bookkeeping runs without
+    assert sent.all.count(timing.PIPELINE_WAIT) == 2
+    assert timing.PIPELINE_WAIT not in sent.all[sent.all.index(process.RECEIPTS) :]
 
 
 @pytest.mark.parametrize("table", ["usage_counter", "token_usage"])

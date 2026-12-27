@@ -338,6 +338,30 @@ def test_the_grace_after_an_order_the_window_of_a_streak_and_a_success(keys: Key
     assert keys.rows("SELECT count(*) FROM hub.access_observation WHERE status = 'success'") == [(1,)]
 
 
+def test_the_order_and_the_streak_a_push_read_ahead_decide_like_the_reads_of_its_item(keys: Keys) -> None:
+    """`placed_sent` (ADR-1191): without an open streak nothing is kept; with one the first of two items of a push ends
+    it and the second finds it ended, though both hold the same answer. A session on no such order has an empty one."""
+    _further(keys, keys.bill.scene.writer.id, 20)
+    plain = UUID(_session(keys))
+    with keys.hub.pool.connection() as connection:
+        placed = limits.placed_sent(connection, [plain], _now(keys))()
+        assert placed == {plain: ()}
+        assert limits.success(connection, plain, _now(keys), placed[plain]) is False
+    session, _order = _placed(keys)
+    _wait(keys, 61)
+
+    def ends() -> list[bool]:
+        with keys.hub.pool.connection() as connection, connection.transaction():
+            placed = limits.placed_sent(connection, [UUID(session)], _now(keys))()[UUID(session)]
+            return [limits.success(connection, UUID(session), _now(keys), placed) for _item in range(2)]
+
+    assert ends() == [False, False]
+    _observe(keys, session, "429")
+    _wait(keys, 1)
+    assert ends() == [True, False]
+    assert _effects(keys, session) == ["deferred", "success"]
+
+
 def test_a_refusal_of_a_first_placement_counts_within_the_grace(keys: Keys) -> None:
     """ADR-818 amendment of 2026-12-17: a token that dies before a measuring device reports it and before a session
     older than `GRACE` is refused is hit only by new sessions, each failing within seconds (on 2026-12-16 review

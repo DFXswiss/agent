@@ -33,7 +33,7 @@ notification worker (`agent_hub.usage.outbox.frame_later`): the push only queues
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
@@ -53,6 +53,7 @@ from agent_hub.sessions.effects import Effects
 if TYPE_CHECKING:
     from agent_hub.consumption.prices import Market
     from agent_hub.http.readlog import ReadLog
+    from agent_hub.models.limits import Placed
 
 Connection = psycopg.Connection[Any]
 Write = Callable[["PushContext", list[Any]], None]
@@ -98,6 +99,16 @@ class PushContext:
     (`agent_hub.outbox.runtime`): read once per push, as a session never changes them."""
     market: Market = field(default_factory=dict)
     """The market prices in force over the intervals of the push's `runtime` items (`agent_hub.outbox.runtime`)."""
+    facts: dict[str, SessionFacts] = field(default_factory=dict)
+    """The session rows the push's `usage` items share, by session ID, read ahead (`agent_hub.outbox.ahead`)."""
+    placed: dict[UUID, Placed] = field(default_factory=dict)
+    """The access each session with an answered request runs on (`agent_hub.models.limits.placed_sent`), read ahead."""
+    vms: dict[str, UUID] = field(default_factory=dict)
+    """The device of each VM the push's `metrics` items sample, read ahead."""
+    sampled: dict[UUID, tuple[UUID | None, UUID, bool]] = field(default_factory=dict)
+    """Device, workgroup and pull-request link of each session those items name, read ahead."""
+    savepoint: bool = False
+    """Whether the savepoint of an earlier item is still open (`agent_hub.outbox.process.light_savepoint`)."""
     quiet: set[int] = field(default_factory=set)
     """The `origin_seq`s of the items whose chain runs no statement of its own (`agent_hub.outbox.runtime`)."""
     together: bool = True
@@ -229,10 +240,13 @@ def session_on_device(item: ItemContext, session_id: str | UUID) -> tuple[UUID, 
     return row[0], row[1], row[2], row[3]
 
 
-SESSION_FACTS = (
+_SESSION_FACTS = (
     "SELECT org_id, wg_id, task_id, id, device_id, owner_id, model_access, model_id, created_at"
-    " FROM hub.session WHERE id = %s"
+    " FROM hub.session WHERE id = "
 )
+SESSION_FACTS = _SESSION_FACTS + "%s"
+SESSION_FACTS_OF = _SESSION_FACTS + "ANY(%s::uuid[])"
+"""The rows of the sessions of a push's `usage` items, in one read by the primary key (`facts_sent`)."""
 
 
 @dataclass(frozen=True)
@@ -250,13 +264,20 @@ class SessionFacts:
     created_at: datetime
 
 
+def facts_sent(connection: Connection, sessions: Iterable[str]) -> Callable[[], dict[str, SessionFacts]]:
+    """The rows of `sessions`, their answer read by the returned call, for a statement that goes out in a pipeline."""
+    asked = connection.execute(SESSION_FACTS_OF, (sorted(sessions),))
+    return lambda: {str(row[3]): SessionFacts(*row) for row in asked.fetchall()}
+
+
 def session_facts(item: ItemContext, session_id: str | UUID) -> SessionFacts:
     """The row of a session that runs on the pushing device (the rule of `session_on_device`: `404 not_found`,
     `403 forbidden`), read once per item: the handlers of a `usage` item - its base handler and the extensions of the
     billing, models and subscriptions areas - share it (rule E-87, ADR-1191). None of them changes these columns, so
-    the row read by the first stays the row of the item; an item of another kind reads its own."""
+    the row read by the first stays the row of the item; an item of another kind reads its own. A row the push read
+    ahead (`agent_hub.outbox.ahead`) is taken from there."""
     key = str(session_id)
-    facts = item.sessions.get(key)
+    facts = item.sessions.get(key) or item.push.facts.get(key)
     if facts is None:
         row = item.connection.execute(SESSION_FACTS, (key,)).fetchone()
         if row is None:

@@ -50,7 +50,8 @@ to the first part of the push (rule 2); the route calls it again for the next pa
    its own savepoint, with the checked body of its kind (`agent_hub.outbox.bodies`); the bodies of all new items are
    checked before the push takes its first lock (`parse_all`, ADR-1191), and a chain of handlers that run no statement
    (`NO_STATEMENTS`: the base handler of `event`; `PushContext.quiet`: a `runtime` item that finds everything read
-   already) runs without a savepoint. A content refusal (`HubError` with a
+   already) runs without a savepoint. The savepoints of `metrics` and `usage` items cost one round trip each
+   (`light_savepoint`). A content refusal (`HubError` with a
    status below 500, a body that breaks its contract, a value the database refuses as data, an audit row of the item
    that the audit chain refuses or a model refusal of one of its values - `DATA_REFUSALS`) rolls the savepoint back and
    acknowledges the item as `rejected` with the error code (`request_invalid` when the refusal is no `HubError`; a
@@ -87,8 +88,8 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-from collections.abc import Callable, Collection, Sequence
-from contextlib import nullcontext
+from collections.abc import Callable, Collection, Iterator, Sequence
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, cast
@@ -103,7 +104,7 @@ from agent_hub.errors import HubError
 from agent_hub.events.store import Ready, StoredEvent, append_events, check_alone, check_events, send_events
 from agent_hub.models import dfx
 from agent_hub.monitoring.rollup import RAW_RETENTION
-from agent_hub.outbox import handlers_event, handlers_session, runtime
+from agent_hub.outbox import ahead, handlers_event, handlers_session, runtime
 from agent_hub.outbox.base import Connection, EventsFirst, ItemContext, PushContext
 from agent_hub.outbox.bodies import METRICS_WORKVMS, EventBody, RawItem, RuntimeBody, UsageBody, parse
 from agent_hub.outbox.chains import chains
@@ -266,14 +267,18 @@ POSITION = "SELECT last_origin_seq FROM hub.device_stream WHERE device_id = %s F
 
 def _position(push: PushContext, parsed: dict[int, object], *, exists: bool) -> int:
     """The stream position of the device, its `device_stream` row created if missing (`exists` false) and held
-    `FOR UPDATE`. What the `runtime` items among `parsed` read (`agent_hub.outbox.runtime`) goes out behind the lock in
-    the same pipeline, so the push waits once for both (ADR-1191). The server runs the statements one after the other:
+    `FOR UPDATE`. What the `runtime` items among `parsed` read (`agent_hub.outbox.runtime`) and what the `usage` and
+    `metrics` items do (`agent_hub.outbox.ahead`) goes out behind the lock in the same pipeline, so the push waits once
+    for all of it (ADR-1191). The server runs the statements one after the other:
     the reads run once the lock is held, each with a snapshot of its own (READ COMMITTED), so they see what a push of
     the device that held the row before committed, as when they were sent after the lock's answer. They lock nothing:
     the stream row stays the first lock of every push."""
     connection = push.connection
     bodies = runtime.runtime_bodies(parsed)
-    with connection.pipeline() if bodies else nullcontext():
+    checked = [body for body in parsed.values() if not isinstance(body, Unparsed)]
+    reads: list[Callable[[], None]] = []
+    together = ahead.applies(checked)
+    with connection.pipeline() if bodies or together else nullcontext():
         if not exists:
             connection.execute(
                 "INSERT INTO hub.device_stream (device_id, last_origin_seq) VALUES (%s, 0)"
@@ -281,9 +286,12 @@ def _position(push: PushContext, parsed: dict[int, object], *, exists: bool) -> 
                 (push.device,),
             )
         locking = connection.execute(POSITION, (push.device,))
-        read = runtime.prepare_sent(push, bodies) if bodies else None
+        if bodies:
+            reads.append(runtime.prepare_sent(push, bodies))
+        if together:
+            reads.append(ahead.prepare_sent(push, checked))
     # the answers are here: the block's end waited for all of them
-    if read is not None:
+    for read in reads:
         read()
     return int(cast(tuple[int], locking.fetchone())[0])
 
@@ -635,6 +643,30 @@ stored by its part). A chain of only such handlers needs no savepoint, which wou
 (ADR-1191)."""
 
 
+LIGHT_KINDS = frozenset({"metrics", "usage"})
+"""The kinds whose items run in a `light_savepoint`. They store no event, so there is no notification a rollback would
+have to drop (`agent_hub.http.timing.TimedConnection.transaction`); every other kind runs in `transaction()`."""
+FIRST_SAVEPOINT = "SAVEPOINT outbox_item"
+NEXT_SAVEPOINT = "RELEASE SAVEPOINT outbox_item; SAVEPOINT outbox_item"
+UNDO = "ROLLBACK TO SAVEPOINT outbox_item"
+
+
+@contextmanager
+def light_savepoint(push: PushContext) -> Iterator[None]:
+    """The savepoint of one item at one round trip instead of two (ADR-1191): it stays open when the item is done, the
+    next one releases it and opens its own in the same message (`NEXT_SAVEPOINT`), and the commit ends the last. A
+    content refusal rolls back to it, so only what the refused item wrote is undone; any other failure rolls the whole
+    push back. Two commands in one message cannot be prepared, so the statements never are."""
+    connection = push.connection
+    connection.execute(NEXT_SAVEPOINT if push.savepoint else FIRST_SAVEPOINT, prepare=False)
+    push.savepoint = True
+    try:
+        yield
+    except (HubError, *DATA_REFUSALS):
+        connection.execute(UNDO, prepare=False)
+        raise
+
+
 def run_item(item: ItemContext, raw: RawItem, parsed: object | None = None) -> Refusal | None:
     """Rule 3 for one item: None when its chain applied, else its content refusal. A refused session transition is
     logged with the hub's and the reported state and the code (IDs and states only, HOT-44). `parsed` is the item's
@@ -643,7 +675,8 @@ def run_item(item: ItemContext, raw: RawItem, parsed: object | None = None) -> R
         body = parse(raw.item_kind, raw.body) if parsed is None else body_of(parsed)
         chain = chains()[raw.item_kind]
         silent = raw.origin_seq in item.push.quiet or NO_STATEMENTS.issuperset(chain)
-        with nullcontext() if silent else item.connection.transaction():
+        light = raw.item_kind in LIGHT_KINDS
+        with nullcontext() if silent else light_savepoint(item.push) if light else item.connection.transaction():
             for handler in chain:
                 handler(item, body)
     except TransitionRefused as error:

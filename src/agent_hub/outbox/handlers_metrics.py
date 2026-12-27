@@ -43,6 +43,7 @@ a few milliseconds off each time, and every such sample kept a new version of th
 
 from __future__ import annotations
 
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any
@@ -54,7 +55,7 @@ from psycopg.types.json import Jsonb
 from agent_hub.capacity.room import _readable_time
 from agent_hub.errors import HubError
 from agent_hub.monitoring.read import DISK_COLUMNS, MEMORY_COLUMNS
-from agent_hub.outbox.base import ItemContext, moment, on_device
+from agent_hub.outbox.base import Connection, ItemContext, moment, on_device
 from agent_hub.outbox.bodies import MetricSample, MetricsBody
 
 COLUMNS = (
@@ -353,6 +354,32 @@ ADR-1776, ML-18), each once: at most two index probes per session (`_PLACED`) fo
 is refused."""
 
 
+def sampled(bodies: Iterable[MetricsBody]) -> tuple[set[str], set[UUID]]:
+    """The VMs and the sessions the samples of `bodies` name: what `owners` reads of them."""
+    keys: set[CheckKey] = {
+        (sample.entity_kind, sample.entity_id, sample.session_id) for body in bodies for sample in body.samples
+    }
+    vms = {entity for kind, entity, _session in keys if kind == "vm"}
+    sessions = {UUID(entity) for kind, entity, _session in keys if kind == "session"}
+    # `MetricSample` requires the session of a work VM
+    sessions |= {UUID(session) for kind, _entity, session in keys if kind == "workvm" and session is not None}
+    return vms, sessions
+
+
+def vms_sent(connection: Connection, vms: Iterable[str]) -> Callable[[], dict[str, UUID]]:
+    """`VMS`, its answer read by the returned call, for a statement that goes out in a pipeline."""
+    asked = connection.execute(VMS, (sorted(vms),))
+    return lambda: {row[0]: row[1] for row in asked.fetchall()}
+
+
+def sessions_sent(
+    connection: Connection, sessions: Iterable[UUID]
+) -> Callable[[], dict[UUID, tuple[UUID | None, UUID, bool]]]:
+    """`SESSIONS`, its answer read by the returned call, for a statement that goes out in a pipeline."""
+    asked = connection.execute(SESSIONS, (sorted(sessions),))
+    return lambda: {row[0]: (row[1], row[2], row[3]) for row in asked.fetchall()}
+
+
 @dataclass(frozen=True)
 class Owners:
     """What `check_entity` needs to know about the entities of one item, read in three bounded statements before the
@@ -379,32 +406,18 @@ def owners(item: ItemContext, body: MetricsBody) -> Owners:
     """The `Owners` of the entities `handle` checks, at most the 1000 samples of the item (`MetricsBody`): every VM,
     every session a sample is of or names, and the newest stored sample of every work VM; a kind the item does not
     sample reads nothing."""
-    vms: set[str] = set()
-    sessions: set[UUID] = set()
-    workvms: set[str] = set()
-    workvm_sessions: set[UUID] = set()
-    seen: set[CheckKey] = set()
-    for sample in body.samples:
-        key = (sample.entity_kind, sample.entity_id, sample.session_id)
-        if key in seen:
-            continue
-        seen.add(key)
-        if sample.entity_kind == "vm":
-            vms.add(sample.entity_id)
-        elif sample.entity_kind == "workvm":
-            assert sample.session_id is not None  # `MetricSample` requires it for a work VM
-            sessions.add(UUID(sample.session_id))
-            workvm_sessions.add(UUID(sample.session_id))
-            workvms.add(sample.entity_id)
-        elif sample.entity_kind == "session":
-            sessions.add(UUID(sample.entity_id))
+    vms, sessions = sampled([body])
+    ofvms = {(sample.entity_id, sample.session_id) for sample in body.samples if sample.entity_kind == "workvm"}
+    workvms = {vm for vm, _session in ofvms}
+    workvm_sessions = {UUID(session) for _vm, session in ofvms if session is not None}
     connection = item.connection
-    found_vms = {row[0]: row[1] for row in connection.execute(VMS, (sorted(vms),))} if vms else {}
-    found_sessions = (
-        {row[0]: (row[1], row[2], row[3]) for row in connection.execute(SESSIONS, (sorted(sessions),))}
-        if sessions
-        else {}
-    )
+    push = item.push  # what the push read ahead (`agent_hub.outbox.ahead`); the rest is read here
+    found_vms = {vm: push.vms[vm] for vm in vms if vm in push.vms}
+    found_sessions = {session: push.sampled[session] for session in sessions if session in push.sampled}
+    if missing_vms := vms - found_vms.keys():
+        found_vms |= vms_sent(connection, missing_vms)()
+    if missing := sessions - found_sessions.keys():
+        found_sessions |= sessions_sent(connection, missing)()
     newest: dict[str, tuple[UUID, UUID | None]] = {}
     latest: dict[str, Seen] = {}
     if workvms:

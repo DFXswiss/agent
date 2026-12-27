@@ -182,7 +182,7 @@ session has an order without an access, which neither of them finds.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Collection, Iterable, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -812,26 +812,53 @@ def observe(connection: Connection, seen: Observed, now: datetime) -> list[str]:
     return made
 
 
-_PLACED = (
+_PLACED_OF = (
     "SELECT a.seq, s.org_id, s.device_id, "
     + ACCESS_KEY.format(key="a.key", order="a")
-    + " FROM hub.session_access a JOIN hub.session s ON s.id = a.session_id JOIN hub.device d ON d.id = s.device_id"
+    + ", a.session_id FROM hub.session_access a JOIN hub.session s ON s.id = a.session_id"
+    + " JOIN hub.device d ON d.id = s.device_id"
     + PROGRAM_JOIN
-    + " WHERE a.session_id = %s AND a.applied"
+    + " WHERE a.applied AND a.session_id = "
 )
+_PLACED = _PLACED_OF + "%s"
+Placed = tuple[Any, ...]
+"""The order a session runs on, a row of `_PLACED`: its number, organization, device, access key and session. A row of
+`PLACED_MANY` says as well whether the access has an open streak; an empty one stands for no such order."""
 _OPEN_STREAK = (
     "SELECT 1 FROM hub.access_observation o WHERE o.access_key = %(key)s AND o.status = '429'"
     " AND o.effect IN ('deferred', 'counted') AND o.at > %(since)s" + _OPEN + " LIMIT 1"
 )
+PLACED_MANY = (
+    "WITH p (seq, org_id, device_id, key, session_id) AS MATERIALIZED ("
+    + _PLACED_OF
+    + "ANY(%(sessions)s::uuid[])) SELECT p.*, EXISTS ("
+    + _OPEN_STREAK.replace("%(key)s", "p.key")
+    + ") FROM p"
+)
+"""`_PLACED` and `_OPEN_STREAK` of the sessions of a push (`placed_sent`), by the same indexes."""
 
 
-def success(connection: Connection, session: UUID, now: datetime) -> bool:
+def placed_sent(connection: Connection, sessions: Collection[UUID], now: datetime) -> Callable[[], dict[UUID, Placed]]:
+    """The orders `sessions` run on, their answer read by the returned call, for a statement in a pipeline."""
+    asked = connection.execute(PLACED_MANY, {"sessions": sorted(sessions), "since": now - STREAK_WINDOW})
+
+    def read() -> dict[UUID, Placed]:
+        found = {row[4]: row for row in asked.fetchall()}
+        return {session: found.get(session, ()) for session in sessions}
+
+    return read
+
+
+def success(connection: Connection, session: UUID, now: datetime, placed: Placed | None = None) -> bool:
     """An answered request of a session: it ends the open streak of the access the session runs on (module
-    docstring); True when there was one."""
-    row = connection.execute(_PLACED, (session,)).fetchone()
-    if row is None or row[3] is None:
+    docstring); True when there was one. `placed` is that order when the caller read it (`placed_sent`): without an
+    open streak nothing is left to ask, and an open one is asked for again, because an item before may have ended it."""
+    row = connection.execute(_PLACED, (session,)).fetchone() if placed is None else placed
+    if not row or row[3] is None:
         return False
-    seq, org, device, key = row
+    seq, org, device, key, _session, *streak = row
+    if streak == [False]:
+        return False
     if connection.execute(_OPEN_STREAK, {"key": key, "since": now - STREAK_WINDOW}).fetchone() is None:
         return False
     values = {
@@ -1002,16 +1029,25 @@ def _proven(
     return True
 
 
-def worked(connection: Connection, session: UUID, at: datetime, record: str | None, *, now: datetime) -> str | None:
+def worked(
+    connection: Connection,
+    session: UUID,
+    at: datetime,
+    record: str | None,
+    *,
+    now: datetime,
+    placed: Placed | None = None,
+) -> str | None:
     """An answered request of a session made at `at` on the record `record` (the item's `subscription_id`; None: the
     access the session runs on now), received at the hub's time `now`, ends the blocks of that record of the
     organization that its current version shows wrong and are not confirmed, or else its probation (module
     docstring, "A record that works again", "Bounded flapping") - only while the session's order in effect at `at`
-    named the record and was carried out. The access key whose blocks or probation ended, None when nothing did."""
+    named the record and was carried out. The access key whose blocks or probation ended, None when nothing did.
+    `placed` is the order the session runs on now when the caller read it (`placed_sent`)."""
     key = record
     if key is None:
-        row = connection.execute(_PLACED, (session,)).fetchone()
-        key = None if row is None else row[3]
+        row = connection.execute(_PLACED, (session,)).fetchone() if placed is None else placed
+        key = row[3] if row else None
     if key is None or not RECORD_RE.fullmatch(key):
         return None
     order = connection.execute(_IN_EFFECT, (session, at)).fetchone()
