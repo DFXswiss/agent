@@ -936,9 +936,7 @@ async def _check_facts(
         both = (head_lists[0] + merge_lists[0], head_lists[1] + merge_lists[1])
     try:
         migrations: str | None = (
-            None
-            if head_lists is None
-            else await rules["migrations"].state(read, repo, base_ref, head_lists[1], files)
+            None if head_lists is None else await rules["migrations"].state(read, repo, base_ref, head_lists[1], files)
         )
     except GitHubAppError as error:
         _swallow(error)

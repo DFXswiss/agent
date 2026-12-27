@@ -25,7 +25,7 @@ hub/agents,2026-12-26T22:18:15Z,199.887,4,pass,
 
 hub/analysis and attachments,2026-12-26T20:43:18Z,173.928,2,fail,2027-01-10T00:00:00Z
 
-hub/attention,2026-12-27T01:23:59Z,103.525,2,pass,
+hub/attention,2026-12-27T03:14:20Z,121.228,2,pass,
 
 hub/audit,2026-12-26T23:55:34Z,238.205,4,fail,2027-01-10T00:00:00Z
 
@@ -39,7 +39,7 @@ hub/automerge,2026-12-27T01:26:25Z,610.416,4,pass,
 
 hub/automerge: decided and handover reports,2026-12-25T02:23:28Z,126.377,4,pass,
 
-hub/automerge: decisions of the hub,2026-12-27T01:13:52Z,379.867,4,pass,
+hub/automerge: decisions of the hub,2026-12-27T03:17:18Z,222.534,2,fail,2027-01-10T00:00:00Z
 
 hub/automerge: read reasons,2026-12-26T18:23:51Z,233.771,2,pass,
 
@@ -79,7 +79,7 @@ hub/contexts: device records and occupancy,2026-12-26T20:32:51Z,161.152,4,pass,
 
 hub/contexts: hub bookings and outcomes,2026-12-25T04:19:35Z,109.909,4,pass,
 
-hub/contexts: merge obligations,2026-12-27T00:08:01Z,406.641,2,pass,
+hub/contexts: merge obligations,2026-12-27T03:19:49Z,319.610,2,pass,
 
 hub/contexts: pull request links and people,2026-12-26T11:57:58Z,387.933,2,pass,
 
@@ -191,7 +191,7 @@ hub/pulls: open counts and age filter,2026-12-25T03:38:03Z,135.444,4,pass,
 
 hub/pulls: routes,2026-12-27T00:26:38Z,483.348,2,fail,2027-01-10T00:00:00Z
 
-hub/records,2026-12-27T00:35:47Z,77.971,2,pass,
+hub/records,2026-12-27T03:15:57Z,82.704,2,pass,
 
 hub/requests,2026-12-25T08:04:42Z,84.630,2,pass,
 

@@ -751,9 +751,7 @@ def test_a_pull_request_outside_the_core_repositories_reads_its_review_records(
     kept.desk.execute("UPDATE hub.pull_record_pull SET state = 'open' WHERE number = 6")
     assert kept.kind() == ("done", "pull_held")
     seen()
-    kept.desk.execute(
-        "UPDATE hub.pull_record_pull SET merge_failure = NULL, merge_asked = head_sha WHERE number = 7"
-    )
+    kept.desk.execute("UPDATE hub.pull_record_pull SET merge_failure = NULL, merge_asked = head_sha WHERE number = 7")
     kept.desk.execute(
         "INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, origin,"
         " idempotency_key, state, created_at, updated_at) VALUES (%s, %s, %s, %s, 7, 'develop', %s, 'hub',"
