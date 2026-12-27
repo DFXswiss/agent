@@ -200,6 +200,8 @@ FEATURES = (
     "wait.self_pull",
     "mac.refusal",
     "loki.pending",
+    "start.confirmed",
+    "subagent.beside",
     "child.program",
 )
 """What this runner understands: `log.admit` - membership logs with `admit` entries and platform logs with
@@ -284,6 +286,11 @@ session then reads the sentence of that refusal (`operations.failures.MAC_REFUSA
 `billing.meter`, contracts/changes/MAC-BOOKING-RUNTIME.md);
 `loki.pending` - it takes the answer `pending` of a log query and asks again (`loki.executors`, ADR-1191,
 contracts/changes/LOKI-PENDING.md), so the hub runs the query of only such a device after its request;
+`start.confirmed` - it creates the guest session of a start only after the hub took the session's `vm_ready`
+(`sync.confirm`, ADR-2928), so the hub places a session that got no VM in a short time on another device only when the
+first one announced it: the start it withdrew never runs there; `subagent.beside` - it starts a child the hub placed on
+its parent's own device after the registration (`subagents.remote.BESIDE`, ADR-2928), so the hub gives a waiting child
+back to its parent's device only when it announced it;
 `child.program` - it reads `child_program` of the registration answer of `subagent.request` and starts the child on that
 agent program (`sessions.desired.with_program`, contracts/changes/ADR-1027-child-program.md), so the hub leaves a child
 of another program than the first one with its parent only on such a device."""

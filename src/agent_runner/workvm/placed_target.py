@@ -37,10 +37,10 @@ took the VM up again could run a command twice. The work VM reconciliation delet
 listed `placed` or `accepted` served no call yet (the hub admits none before `started`) and is carried from its
 beginning.
 
-**The scratch directory** of a placement holds the input and the kept answers of its calls. `RemoteServer` reads and
-writes them as plain files, so the directory is bound to no task (`bulkio.make_scratch` with None): with a task's seal
-the VM's shell would read the plain input as sealed. It is private to the runner, goes with the placement, and one a
-crash left goes at the daemon's next start with every scratch directory.
+**The scratch directory** of a placement holds the input and the kept answers of its calls, sealed with the key of the
+placement's task, to which the directory is bound (`bulkio.make_scratch`, ADR-776 section 2b). It goes with the
+placement, and one a crash left goes at the daemon's next start with every scratch directory; what the disk still holds
+of it is ciphertext.
 """
 
 from __future__ import annotations
@@ -273,7 +273,7 @@ class PlacedTarget:
         fields = call_fields(
             placement_id=placement, session_id=holder.id, source=str(order["source"]), target=self.device
         )
-        scratch = await bulkio.run(bulkio.make_scratch, self.workvms.deps.scratch, None)
+        scratch = await bulkio.run(bulkio.make_scratch, self.workvms.deps.scratch, holder.task_id)
         try:
             self.calls.add(fields, org=holder.org_id, shell=self._shell(vm, holder), scratch=scratch)
             self.begun.add(placement)  # before it is sent: an answer that is lost leaves it running at the hub
@@ -311,7 +311,7 @@ class PlacedTarget:
         for task in running:
             task.cancel()
         await asyncio.gather(*running, return_exceptions=True)
-        server.forget()
+        await server.forget()
 
     # -- the VM's shell --------------------------------------------------------------------------------------------
 

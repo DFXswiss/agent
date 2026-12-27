@@ -24,6 +24,7 @@ from agent_hub.device.features import (
     CHILD_PROGRAM,
     MODEL_ACCESS_ORDER,
     PROGRAM_RECORDS,
+    SUBAGENT_BESIDE,
     SUBAGENT_RETRY,
     TASK_MODEL,
 )
@@ -527,13 +528,16 @@ def test_a_child_of_the_second_program_stays_only_with_a_parent_whose_runner_sta
         assert answer["child_program"] == {"agent_program": entry["agent_program"], "program": entry["program"]}
 
 
-@pytest.mark.parametrize(("kind", "runs"), [(FIRST, True), (FIRST, False), (SECOND, True)])
+@pytest.mark.parametrize(
+    ("kind", "runs", "beside"),
+    [(FIRST, True, False), (FIRST, False, False), (FIRST, False, True), (SECOND, True, False)],
+)
 def test_the_next_attempt_of_a_chosen_subagent_keeps_its_program_while_a_device_runs_it(
-    keys: Keys, kind: str, runs: bool
+    keys: Keys, kind: str, runs: bool, beside: bool
 ) -> None:
-    """A device that refuses the child for lack of room: its next attempt runs the same program on another device; only
-    where no other device could ever run that program - every one runs the first - it is an ordinary child of the
-    task."""
+    """A device that refuses the child for lack of room: its next attempt runs the same program on another device, or
+    on its parent's once that takes a child placed later (`subagent.beside`, ADR-2928); only where no such device could
+    ever run that program - every one runs the first - it is an ordinary child of the task."""
     mine = _shared(keys, kind, 10)
     _task, session = _new(keys)
     _working(keys, session)
@@ -544,8 +548,9 @@ def test_the_next_attempt_of_a_chosen_subagent_keeps_its_program_while_a_device_
     skipped = () if runs else (CODEX_RUNTIME,)
     _features(keys, keys.issuer, *(name for name in RUNS if name not in skipped))
     _desk(keys).online(keys.issuer, ROOM)
+    _features(keys, keys.device, *RUNS, *((SUBAGENT_BESIDE,) if beside else ()))
     _desk(keys).walk(child, "vm_assigning")
     _desk(keys).transition(child, "failed", "capacity_exhausted")
     [(attempt,)] = keys.rows("SELECT id::text FROM hub.session WHERE retry_of = %s", child)
     program, model, _device = _runs(keys, attempt)
-    assert (program, model) == ((PROGRAM[OTHER[kind]] if runs else None), None)
+    assert (program, model) == ((PROGRAM[OTHER[kind]] if runs or beside else None), None)
