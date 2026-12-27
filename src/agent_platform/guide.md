@@ -2755,10 +2755,10 @@ still runs, or when that step failed (`use_failed`), `then` names the command th
 done.
 Where no login names the account, a pasted or setup token, name it with `--email`; else the command is refused before
 anything is sent (`email_required`).
-A subscription from before whose account nobody names shows its ID as `title` and is `login_needed` (cause
-`address_unknown`): the login stores the address.
-One whose login never completed, or ended for good without an address, is removed by the platform (cause
-`login_incomplete`): add it again.
+A subscription from before whose account nobody names is in no list once its device reported it; its owner is notified.
+Until then it shows its ID as `title` and is `login_needed`: the login (`next`) stores the address.
+One whose login never completed, or ended for good without an address, is in no list and the platform removes it: add it
+again.
 `address_required` is the hub's refusal of a write without it, and `address_key_missing` says that the current member key
 of an organization is not here yet, so its members could not read the address.
 `subscriptions addresses` is needed only when a member key changed and no device of the platform stores the addresses
@@ -2785,7 +2785,7 @@ that reading), unless the measuring device stored a need of its own or the provi
 (`provider_refused`).
 An older hub names no need: there such a subscription is `login_needed` with `since` that reading and without `need`.
 No status is `not_readable`.
-For the primary one only a missing address (`address_unknown`) gives a login command as `next`: log it in with
+For the primary one only a missing address gives a login command as `next`: log it in with
 `claude login --email <address>`.
 A primary one marked `duplicate` gets as `next` the command that removes it.
 A login made since KOR-71

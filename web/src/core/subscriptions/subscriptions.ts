@@ -44,7 +44,7 @@ import { isRecord } from '../registry';
 import { type RequestsContext, RequestError, requestErrorCode } from '../requests/client';
 import { logsIncomplete } from '../store/slices/orgs';
 import type { StoreState } from '../store/store';
-import { addressEntries, hubAddress, openAddressOf, type SealedAddress, storedAddress } from './addresses';
+import { addressEntries, holdsNone, hubAddress, openAddressOf, type SealedAddress, storedAddress } from './addresses';
 
 export const KIND = 'claude_subscription';
 /** The platform role `operator` (its one definition is `core/platform/admin.ts`). */
@@ -88,9 +88,8 @@ export type Status =
 export interface Need {
   /** `token_expiring`, `token_expired`, `token_refused`, `renewal_failed`, `provider_refused` (the provider refused
    *  its use, `401`/`403`: a new login is needed, unless for a further record whose block is not confirmed a reading
-   *  or an answered request shows its current version works); `address_unknown` (ADR-1892 section 6e: a record from
-   *  before whose account's address nobody can name, so its owner logs it in again); `unreadable` when only the reading
-   *  says so (an older hub or device). */
+   *  or an answered request shows its current version works); `unreadable` when only the reading says so (an older
+   *  hub or device). */
   readonly cause: string;
   /** `mailbox_missing`, `human_check`, `login_failed`, `manual`; null while the platform logs it in itself. */
   readonly blocker: string | null;
@@ -98,31 +97,19 @@ export interface Need {
   readonly since: number;
 }
 
-/** The cause of a record from before the rule "no subscription without its address" whose account the provider names no
- *  address for: only a new login by its owner stores one. */
-export const ADDRESS_UNKNOWN = 'address_unknown';
-
 export const NEED_CAUSES = [
   'token_expiring',
   'token_expired',
   'token_refused',
   'renewal_failed',
   'provider_refused',
-  ADDRESS_UNKNOWN,
   'unreadable',
 ];
 export const NEED_BLOCKERS = ['mailbox_missing', 'human_check', 'login_failed', 'manual'];
 
-/** The status of a subscription that needs something (module comment of `Status`); one whose address is unknown always
- *  asks its owner to log it in, the platform cannot. */
+/** The status of a subscription that needs something (module comment of `Status`). */
 export const needStatus = (found: Need): Status =>
-  found.cause === ADDRESS_UNKNOWN
-    ? 'login_needed'
-    : found.blocker === null
-      ? 'renewing'
-      : found.blocker === 'human_check'
-        ? 'check_needed'
-        : 'login_needed';
+  found.blocker === null ? 'renewing' : found.blocker === 'human_check' ? 'check_needed' : 'login_needed';
 
 /** A status that asks its owner to act ("Needs your decision"). */
 export const asksOwner = (status: Status): boolean => status === 'login_needed' || status === 'check_needed';
@@ -323,7 +310,8 @@ function sharedOwner(value: unknown, use: Use): string | null | undefined {
  * "view only"); the reading (without its device) as for an own record – their figures are the hub's (`summary.ts`) –;
  * the hub lists every one, never cut (ADR-788 section 2 l; the page windows them). The hub's `mine` and `tasks` are not
  * read: the user's own use and tasks are on "Who used how much" (rule E-61). An older hub sends none (and its
- * `shared_truncated` is not read); a malformed item and a repeated ID are left out.
+ * `shared_truncated` is not read); a malformed item, a repeated ID and one without an address are left out (one whose
+ * address only does not open here stays).
  */
 export function sharedRows(body: unknown): SubscriptionRow[] {
   if (!isRecord(body) || !Array.isArray(body.shared)) return [];
@@ -332,7 +320,8 @@ export function sharedRows(body: unknown): SubscriptionRow[] {
     const use = isRecord(item) ? parseUse(item.via) : null;
     if (!isRecord(item) || typeof item.id !== 'string' || seen.has(item.id) || use === null) return [];
     const owner = sharedOwner(item.owner_id, use);
-    if (owner === undefined) return [];
+    const hub = hubAddress(item.address);
+    if (owner === undefined || hub === null) return [];
     seen.add(item.id);
     return [
       {
@@ -353,7 +342,7 @@ export function sharedRows(body: unknown): SubscriptionRow[] {
         changedAt: null,
         need: null,
         mailbox: false,
-        shared: { owner, hub: hubAddress(item.address), address: null },
+        shared: { owner, hub, address: null },
       },
     ];
   });
@@ -557,6 +546,8 @@ export interface ProgramLogin {
   /** Its address as the owner's browser opened it at this read (`ownProgramAddress`); null when it does not open here,
    *  absent until it is opened. */
   readonly address?: string | null;
+  /** Its record names no address and the hub holds none (`ownProgramAddress`): it has no row. */
+  readonly missing?: boolean;
 }
 
 /** The row of the user's own subscription login of the second agent program (shown only while the hub has
@@ -729,8 +720,7 @@ export async function openSubscriptions(context: LoadContext, list: Subscription
   // the page names the organization and the owner of a shared one from that organization's verified log and names
   // (ADR-754): its log is read like the logs of the own records' organizations (each once per load), and so is the log
   // of the organization a shared row's address is sealed for, whose member key opens it (`openSharedAddresses`)
-  const sealedFor = (row: SubscriptionRow): string[] =>
-    row.shared?.hub != null ? [row.shared.hub.orgId] : [];
+  const sealedFor = (row: SubscriptionRow): string[] => (row.shared?.hub != null ? [row.shared.hub.orgId] : []);
   const orgs = new Set([
     ...(listed.length > 0 ? own : []),
     ...shared.flatMap((row) => sharedOrg(row) ?? []),
@@ -768,8 +758,10 @@ export async function openSubscriptions(context: LoadContext, list: Subscription
   // the platform log is where one of them needs it (the keys of a device that wrote a record come from them);
   // otherwise no verdict now
   const logsMissing = logsIncomplete(context.store.getState().orgs, own);
-  // a record whose body names no address shows the one the hub holds sealed for its owner (`storedAddress`)
-  const stored = addressEntries(isRecord(body) ? body.own_addresses : undefined);
+  // a record whose body names no address shows the one the hub holds sealed for its owner (`storedAddress`); without
+  // one there it has no row (`holdsNone`)
+  const held = isRecord(body) ? body.own_addresses : undefined;
+  const stored = addressEntries(held);
   const rows = await Promise.all(
     listed.map(async (item, index): Promise<SubscriptionRow | null> => {
       const { answer, error } = read[index]!;
@@ -781,6 +773,7 @@ export async function openSubscriptions(context: LoadContext, list: Subscription
         const found = await openSubscription(context, item.id, answer, opened);
         // the record opened, so there is a user
         const email = found.email ?? (await storedAddress(userId!, opened, stored.get(item.id), found.version));
+        if (email === null && holdsNone(held, item.id)) return null;
         return recordRow(item, { ...found, email }, null);
       } catch (failure) {
         const code = requestErrorCode(failure);

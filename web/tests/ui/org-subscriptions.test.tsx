@@ -9,8 +9,6 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Sealed } from '../../src/core/crypto/signed';
-import german from '../../src/core/i18n/lazy/subscriptions.de.json';
-import texts from '../../src/core/i18n/lazy/subscriptions.en.json';
 import { HubError } from '../../src/core/net/signedFetch';
 import { setProfile } from '../../src/core/store/slices/me';
 import { setLog } from '../../src/core/store/slices/orgs';
@@ -301,27 +299,15 @@ describe('the rows and the notices of an organization (ADR-1892)', () => {
     expect(keys()).toEqual([B, A, C]);
   });
 
-  it('asks for a login of a record from before whose account nobody can name, named by its record ID', async () => {
+  it('does not list a record without an address for which the hub holds none', async () => {
     const { t, hub, key, answer } = await orgWorld();
     const before = { id: B, owner: t.org, kind: 'claude_subscription', body: body({ email: null }), key };
     hub.rows.set(B, { ...hub.rows.get(B)!, record: await sealed(t, before) });
-    const subscriptions = (answer.subscriptions as { id: string }[]).map((item) =>
-      item.id === B ? { ...item, need: { cause: 'address_unknown', blocker: 'manual', since: TS } } : item,
-    );
-    const entries = [await ownedEntry(t.org, key, B, null)];
-    t.client.on(list(t), () => ({ ...answer, subscriptions, addresses: entries }));
-    for (const [locale, text] of [
-      ['en', texts['cause.address_unknown']],
-      ['de', german['cause.address_unknown']],
-    ] as const) {
-      open(t, PATH, locale);
-      await screen.findAllByTestId('orgsubs.row');
-      const shown = within(row(B));
-      expect(shown.getByTestId('orgsubs.row.name').textContent).toBe(B);
-      expect(shown.getByTestId('orgsubs.row.need').textContent).toBe(text);
-      expect(shown.getByTestId('orgsubs.row.login')).toBeVisible();
-      cleanup();
-    }
+    t.client.on(list(t), () => ({ ...answer, addresses: [] }));
+    open(t);
+    await screen.findAllByTestId('orgsubs.row');
+    expect(keys()).toEqual([A, C]);
+    expect(document.body).not.toHaveTextContent(B);
   });
 
   it('titles a record whose body names no address by the one stored for the organization', async () => {

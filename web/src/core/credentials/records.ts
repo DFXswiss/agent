@@ -58,6 +58,7 @@ import { logsIncomplete } from '../store/slices/orgs';
 import type { Store } from '../store/store';
 import { isInstructionsBody, isMissionBody, isRepositoriesBody, isStateBody, missionEntries } from './mission-body';
 import { isTelegramBotBody } from './telegram-body';
+import { ownStored } from '../subscriptions/addresses';
 
 export type CredentialKind =
   | 'github'
@@ -306,16 +307,14 @@ export const isProgramSubscriptionBody = (value: unknown): value is ProgramSubsc
   optional(value.email, isEmail);
 
 /** The `openai_subscription` body of a form (the token trimmed, the expiry only when given, the account's address as
- *  the token names it, else as entered), or null when the contract does not allow it or no address is known. */
-export function programSubscriptionBody(
-  token: string,
-  expiresAt: string,
-  address: string,
-): ProgramSubscriptionBody | null {
+ *  the token itself names it), or null when the contract does not allow it or the token names none. */
+export function programSubscriptionBody(token: string, expiresAt: string): ProgramSubscriptionBody | null {
+  const email = tokenAddress(token.trim());
+  if (email === null) return null;
   const expiry = expiresAt.trim();
   const body = {
     token: token.trim(),
-    email: tokenAddress(token.trim()) ?? address.trim(),
+    email,
     ...(expiry !== '' && { expires_at: expiry }),
   };
   return isProgramSubscriptionBody(body) ? body : null;
@@ -742,6 +741,24 @@ export async function fetchRecord(context: RequestsContext, kind: CredentialKind
 export const openCode = (error: unknown): string =>
   error instanceof CryptoError || error instanceof RequestError ? error.code : 'unavailable';
 
+const isSubscription = (kind: CredentialKind): boolean => kind === SUBSCRIPTION_KIND || kind === PROGRAM_KIND;
+
+/** The summary of an opened subscription login by its account's address: the one the hub holds when the body names none
+ *  (`ownStored`), null when it holds none either - such a login is not listed (ADR-1892 section 6e). An address that
+ *  could not be read is not "none". */
+async function namedSummary(
+  context: RequestsContext,
+  kind: CredentialKind,
+  { header, body, summary }: Awaited<ReturnType<typeof openRecord>>,
+  keys: readonly OwnKey[],
+): Promise<Summary | null> {
+  if (!isSubscription(kind) || bodyEmail(kind, body) !== null) return summary;
+  const record = { id: String(header.id), version: header.version as number, owner: String(header.owner) };
+  const found = await ownStored(context, record, keys).catch(() => ({ email: null, missing: false }));
+  if (found.missing) return null;
+  return summary.kind === 'claude_subscription' ? { ...summary, email: found.email } : summary;
+}
+
 /** Loads, opens and summarizes every record into the `credentials` slice (module comment). */
 export async function loadCredentials(context: RequestsContext): Promise<readonly CredentialEntry[]> {
   const generation = context.store.generation;
@@ -755,7 +772,8 @@ export async function loadCredentials(context: RequestsContext): Promise<readonl
     if (record === null) continue;
     try {
       const opened = await openRecord(context, item.kind, record, keys);
-      entries.push({ ...item, status: 'verified', summary: opened.summary, code: null });
+      const summary = await namedSummary(context, item.kind, opened, keys);
+      if (summary !== null) entries.push({ ...item, status: 'verified', summary, code: null });
     } catch (error) {
       entries.push({ ...item, status: 'unverifiable', summary: null, code: openCode(error) });
     }
@@ -763,8 +781,6 @@ export async function loadCredentials(context: RequestsContext): Promise<readonl
   if (context.store.generation === generation) setCredentials(context.store, entries);
   return entries;
 }
-
-const isSubscription = (kind: CredentialKind): boolean => kind === SUBSCRIPTION_KIND || kind === PROGRAM_KIND;
 
 async function putOnce(context: RequestsContext, kind: CredentialKind, body: unknown): Promise<number> {
   const { userId, identity } = context.store.getState().me;

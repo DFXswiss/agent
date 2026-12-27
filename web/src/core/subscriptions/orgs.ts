@@ -13,8 +13,9 @@
 //   name, address, own mailbox and whether it holds a token; no record is read one by one. The organization's records
 //   of the second program the hub names (`program_records`) stand beside them alike, opened by `openProgramRecord`; they
 //   have no own mailbox (ADR-1882 as amended on 2026-12-25). A record that does not open keeps the hub's need and names
-//   its code; it is never logged in from here. The records whose signature the hub has not checked yet (`unchecked`)
-//   are none of them: their number says that a later read may name more.
+//   its code; it is never logged in from here. One nobody can name has no row (`holdsNone`). The records whose
+//   signature the hub has not checked yet (`unchecked`) are none of them: their number says that a later read may name
+//   more.
 // - `orgWaiting`: those rows, the longest waiting first.
 import { meOrgs } from '../account/session';
 import { openCredential, verifyCredential } from '../crypto/credential';
@@ -30,7 +31,7 @@ import { keysAre } from '../requests/bodies';
 import { RequestError, type RequestsContext, requestErrorCode } from '../requests/client';
 import type { StoreState } from '../store';
 import { featureOn } from '../work/features';
-import { addressEntries, isAddress, PROGRAM_KIND, programEmail, storedAddress } from './addresses';
+import { addressEntries, holdsNone, isAddress, PROGRAM_KIND, programEmail, storedAddress } from './addresses';
 import {
   asksOwner,
   type Failure,
@@ -168,6 +169,7 @@ export async function loadOrgSubscriptions(context: RequestsContext, org: string
     try {
       const { header, body: opened } = await openProgramRecord(context, org, record, keys);
       const email = await addressOf(header, programEmail(opened), item.id);
+      if (email === null && holdsNone(body.addresses, item.id)) continue;
       rows.push({
         ...base,
         byId: !item.primary || opened.name !== undefined || opened.note !== undefined,
@@ -197,6 +199,7 @@ export async function loadOrgSubscriptions(context: RequestsContext, org: string
       const found = await openSubscription(context, item.id, { owner_id: org, record }, keys, org);
       const opened = found.body;
       const email = await addressOf(found.header, opened.email, item.id);
+      if (email === null && holdsNone(body.addresses, item.id)) continue;
       rows.push({
         ...base,
         name: text(opened.name, 64),

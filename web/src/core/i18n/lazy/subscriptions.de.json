@@ -142,7 +142,6 @@
   "cause.renewal_failed": "die Erneuerung ist gescheitert",
   "cause.provider_refused": "der Anbieter hat das Abo abgewiesen",
   "cause.unreadable": "der Anbieter zeigt das Kontingent nicht",
-  "cause.address_unknown": "die E-Mail-Adresse des Kontos ist unbekannt – melde es einmal an",
   "blocker.mailbox_missing": "kein Postfach für die automatische Anmeldung hinterlegt",
   "blocker.human_check": "der Anbieter verlangt eine Prüfung für Menschen",
   "blocker.login_failed": "die automatische Anmeldung ist gescheitert",

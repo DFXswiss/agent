@@ -37,9 +37,11 @@ describe('an own subscription that was just logged in', () => {
     fireEvent.click(await screen.findByTestId('submanage.add'));
     await screen.findByTestId('subadd.mailbox');
     type('subadd.name', 'Team');
-    type('subadd.email', 'team@example.com');
     fireEvent.click(screen.getByTestId('subadd.start'));
     await waitFor(() => expect(d.sent).toHaveLength(1));
+    // the device stores the record, then ends the login
+    const id = (await d.opened(0)).subscription_id as string;
+    await hub.add(id, body({ name: 'Team' }));
     await d.respond(0, { step: 'done', email: 'team@example.com' }, true);
     expect(await screen.findByTestId('submanage.reading')).toHaveTextContent(READING);
     // never "no subscription" beside it, and the list is read again without a click
@@ -47,7 +49,7 @@ describe('an own subscription that was just logged in', () => {
     await waitFor(() => expect(t.client.of(OWN).length).toBeGreaterThan(reads + 1));
     expect(screen.queryByTestId('submanage.empty')).toBeNull();
     listed = true;
-    expect(await screen.findByTestId(`subcard.${hub.puts[0]!.id}`)).toBeVisible();
+    expect(await screen.findByTestId(`subcard.${id}`)).toBeVisible();
     await waitFor(() => expect(screen.queryByTestId('submanage.reading')).toBeNull());
     // it is there: nothing is read again for it
     const after = t.client.of(OWN).length;
@@ -70,6 +72,25 @@ describe("an organization's login of the second program", () => {
     fireEvent.click(screen.getByTestId('orgadd.program.openai'));
     fireEvent.click(screen.getByTestId('orgadd.start'));
   };
+
+  it('leaves nothing behind when it fails, is tried again and is closed', async () => {
+    const w = await page(async () => undefined);
+    fireEvent.click(await screen.findByTestId('orgmanage.add'));
+    fireEvent.click(screen.getByTestId('orgadd.program.openai'));
+    type('orgadd.name', 'Docs');
+    fireEvent.click(screen.getByTestId('orgadd.start'));
+    await waitFor(() => expect(w.d.sent).toHaveLength(1));
+    await w.d.respond(0, { step: 'failed', code: 'timeout' }, true);
+    fireEvent.click(await screen.findByTestId('openai-login.retry'));
+    await waitFor(() => expect(w.d.sent).toHaveLength(2));
+    // the same subscription again
+    expect(await w.d.opened(1)).toEqual(await w.d.opened(0));
+    fireEvent.click(await screen.findByTestId('orgprogram.close'));
+    await screen.findByTestId('orgmanage.add');
+    expect(w.hub.rows.size).toBe(0);
+    const writes = w.t.client.calls.filter((call) => call.method === 'PUT');
+    expect(writes.filter((call) => call.target.startsWith('/v1/subscriptions'))).toEqual([]);
+  });
 
   it('is compared with the others once it is listed, and taken back when its account is there already', async () => {
     const w = await page(async (world) => {

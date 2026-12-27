@@ -18,9 +18,10 @@ measure only). The token is created on the device and never printed here.
   `login_needed`, `check_needed` (a check for humans) or `renewing` (the platform logs it in itself), with `need`
   `{cause, blocker}` and `since` - also a subscription the provider refuses (a `blocked` limit: `login_needed` since
   the block, cause `provider_refused`, blocker `manual`, unless its device stored a need) and a record from before
-  whose account nobody names (`login_needed`, cause `address_unknown`, blocker `manual`, its `title` the record ID; the
-  login stores the address, ADR-1892 section 6e); a refused token without a need (an older hub) is `login_needed`
-  since the refusal; `unverifiable` with its code), `use`, `login` (the kind: `oauth_login`, `setup_token`,
+  whose account nobody names while the hub still lists it (`login_needed` without a `need` of its own, its `title` the
+  record ID; the login stores the address, ADR-1892 section 6e); a refused token without a need (an older hub) is
+  `login_needed` since the refusal; `unverifiable` with its code), `use`, `login` (the kind: `oauth_login`,
+  `setup_token`,
   `login_token`), `expires_at` of the access token, `plan` (`type`, `tier`) when the login reported it, for
   the primary record its own sealed name as `record_name` when it has one (`name` stays `own sessions`), the last
   reading
@@ -679,8 +680,6 @@ def _entry(
         # what is to be done (SUB-NEED), never "not readable"
         blocker = need.get("blocker")
         status = "renewing" if blocker is None else "check_needed" if blocker == "human_check" else "login_needed"
-        if need.get("cause") == subaddresses.UNKNOWN:
-            status = "login_needed"  # nothing but a login names the account
     elif "token" not in body:
         status = "relogin" if body.get("relogin") == RELOGIN else "not_logged_in"
     else:
@@ -2280,8 +2279,7 @@ def _login_options(sub: Any) -> None:
     sub.add_argument("--automatic", action="store_true", help="sign in through the user's mailbox (no browser)")
     sub.add_argument(
         "--email",
-        help="the account's e-mail address; required where the record is written before the login and its own mailbox "
-        "names none (add with --org or --register-name); with --automatic: the address to sign in with",
+        help="the account's e-mail address; with --automatic: the address to sign in with, when it is not the mailbox's",
     )
     sub.add_argument("--device", help="the platform device (default: an online one that can do it)")
     sub.add_argument("--wait", type=int, default=DEFAULT_WAIT_S, help="seconds to wait for the device (0-600)")

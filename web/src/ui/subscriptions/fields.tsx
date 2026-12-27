@@ -1,7 +1,7 @@
 // Form parts of adding Claude subscriptions on a device that runs logins side by side (KOR-73, ADR-100): the
-// subscription's own mailbox, the data of a new account with the consents of the account holder (each unticked, each
-// saying that the person whose address it is gave it), the organizations that may use it, and whether the device can
-// do it (`useParallel`).
+// subscription's own mailbox (sent with its login, which stores it), the data of a new account with the
+// consents of the account holder (each unticked, each saying that the person whose address it is gave it), the
+// organizations that may use it, and whether the device can do it (`useParallel`).
 import { useEffect, useState } from 'react';
 import { meOrgs } from '../../core/account/session';
 import { type Account, isMailbox, type Mailbox, parallelAvailable } from '../../core/credentials/subscriptions';
@@ -39,21 +39,6 @@ export function mailboxOf(draft: MailboxDraft): Mailbox | null | undefined {
     email: email.trim(),
   };
   return isMailbox(found) ? found : null;
-}
-
-/** The account's address of a form that writes a record before its login: the entered one, else the own mailbox's.
- *  Empty when neither is given: no subscription is stored without it (ADR-1892 section 6e), so the form does not send. */
-export const addressOf = (email: string, mailbox: MailboxDraft): string => email.trim() || mailbox.email.trim();
-
-/** Why a form without the account's address does not send, below its field. */
-export function AddressRequired({ id, show }: { readonly id: string; readonly show: boolean }) {
-  const { t } = useI18n();
-  if (!show) return null;
-  return (
-    <p id={id} className="text-sm text-gray-700" data-testid={id}>
-      {t('subscription-login.email.required')}
-    </p>
-  );
 }
 
 export interface AccountDraft {

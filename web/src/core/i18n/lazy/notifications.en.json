@@ -48,6 +48,7 @@
   "text.skills.failed": "The skills of “{org}” could not be loaded for “{task}” ({error}) – check the source",
   "text.model.switched": "Task “{task}”: model switched",
   "text.subscription.login": "A subscription needs a login – log in now",
+  "text.subscription.address": "A subscription is missing from your lists until its e-mail address is known – log it in now",
   "text.subscription.check": "A subscription needs a check for humans – pass it now",
   "text.model.switched.to": "Task “{task}”: model switched: {from} → {to}",
   "text.model.switched.until": "Task “{task}”: model switched: {from} → {to} ({from} used up until {time})",

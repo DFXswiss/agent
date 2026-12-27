@@ -104,7 +104,7 @@ export function ValueSubscriptionsScreen() {
   const admin = useOrgAdmin(org);
   const stored = useStoredSettings(org, admin);
   const answer = read.answer;
-  const label = useSubscriptionLabel(org, answer?.subscriptions ?? []);
+  const { label, listed } = useSubscriptionLabel(org, answer?.subscriptions ?? []);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
@@ -134,7 +134,7 @@ export function ValueSubscriptionsScreen() {
         info={<ValueInfo topic={t('value.subscriptions.title')}>{t('value.subscriptions.intro')}</ValueInfo>}
         back={{ to: back, label: t('value.assumptions.title') }}
         listId="value.subscriptions"
-        items={answer?.subscriptions ?? []}
+        items={listed}
         getKey={(row) => row.subscriptionId}
         Row={SubscriptionRow}
         rowAttributes={(row) => ({ 'data-subscription': row.subscriptionId, 'data-pool': String(row.pool) })}

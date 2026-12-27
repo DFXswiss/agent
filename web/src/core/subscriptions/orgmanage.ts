@@ -28,7 +28,6 @@ import {
   isMailbox,
   logoutSubscription,
   nameEdit,
-  needsAddress,
   noteEdit,
   noteSubscription,
   openSubscription,
@@ -44,7 +43,7 @@ import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import { RequestError, type RequestsContext, requestErrorCode } from '../requests/client';
 import { logsIncomplete } from '../store/slices/orgs';
-import { addressEntries, PROGRAM_KIND, programEmail, readStoredAddress, storedAddress } from './addresses';
+import { addressEntries, holdsNone, PROGRAM_KIND, programEmail, readStoredAddress, storedAddress } from './addresses';
 import { openProgramRecord } from './orgs';
 import { failureOf, need as listedNeed } from './subscriptions';
 
@@ -152,9 +151,12 @@ export async function loadOrgManaged(context: RequestsContext, org: string): Pro
   const incomplete = logsIncomplete(context.store.getState().orgs, [org]);
   const accounts: { readonly title: string; readonly account: ProgramAccount }[] = [];
   const items: Subscription[] = [];
-  // a login whose body names no address shows the one the hub holds sealed for the organization (`storedAddress`)
+  // a login whose body names no address shows the one the hub holds sealed for the organization (`storedAddress`);
+  // without one there it is in no list (`holdsNone`)
   const stored = addressEntries(body.addresses);
   for (const row of rows) {
+    // whether a login is needed is the hub's `need`, never a guess of the browser (owner rule 2026-12-10)
+    const need = listedNeed(row.meta.need);
     const reading = readingOf(row.meta.reading);
     const base = { id: row.id, primary: row.primary, reading, failure: failureOf(row.meta.failure), use: null };
     let opened: Record<string, unknown>;
@@ -172,6 +174,7 @@ export async function loadOrgManaged(context: RequestsContext, org: string): Pro
     const second = row.program === 'openai';
     const own = second ? programEmail(opened) : textOr(opened.email);
     const email = own ?? (await storedAddress(org, keys, stored.get(row.id), version));
+    if (email === null && holdsNone(body.addresses, row.id)) continue;
     let sameAs: string | null = null;
     // one that holds no login shares no quota
     if (second && opened.token !== undefined) {
@@ -180,12 +183,8 @@ export async function loadOrgManaged(context: RequestsContext, org: string): Pro
       sameAs = accounts.find((known) => sameAccount(known.account, account))?.title ?? null;
       if (own !== null) accounts.push({ title: accountTitle(own, textOr(opened.name)), account });
     }
-    // whether a login is needed is the hub's `need`, never a guess of the browser (owner rule 2026-12-10)
-    const need = listedNeed(row.meta.need);
-    const addressUnknown = needsAddress(need);
-    const status: SubscriptionStatus = addressUnknown
-      ? 'login_needed'
-      : opened.token === undefined
+    const status: SubscriptionStatus =
+      opened.token === undefined
         ? 'not_logged_in'
         : need !== null && need.blocker !== null
           ? 'login_needed'
@@ -199,7 +198,6 @@ export async function loadOrgManaged(context: RequestsContext, org: string): Pro
       email,
       mailbox: isMailbox(opened.mailbox) ? opened.mailbox.email : null,
       owned: { org, program: row.program, sameAs },
-      ...(addressUnknown && { addressUnknown }),
     });
   }
   return {

@@ -61,7 +61,8 @@ export async function manageWorld(options: { member?: boolean; on?: boolean; mul
   const failures = new Map<string, unknown>();
   /** The records no list names yet: their first measurement has no outcome (ADR-1892 section 6d). */
   const unlisted = new Set<string>();
-  /** The entries of the owners' lists (`addresses` of the organization, `own_addresses` of the user). */
+  /** The entries of the owners' lists (`addresses` of the organization, `own_addresses` of the user); a record without
+   *  one here is listed with an address the hub holds that does not open in the browser (`entries`). */
   const stored: { org: unknown[]; own: unknown[] } = { org: [], own: [] };
   const jobs = new Map<string, Job>();
   /** What fails next: the start of a job, the write of its item. */
@@ -127,11 +128,25 @@ export async function manageWorld(options: { member?: boolean; on?: boolean; mul
   const of = (owner: string, program: boolean) =>
     [...hub.rows.entries()].filter(([, row]) => ownerOf(row) === owner && isProgram(row) === program);
   const listed = (owner: string, program: boolean) => of(owner, program).filter(([id]) => !unlisted.has(id));
+  const entries = (owner: string, known: unknown[]) => [
+    ...known,
+    ...[...hub.rows.entries()]
+      .filter(([id, row]) => ownerOf(row) === owner && !known.some((item) => (item as { id?: unknown }).id === id))
+      .map(([id, row]) => ({
+        id,
+        kind: headerOf(row).kind,
+        version: row.version,
+        sealed: [],
+        due: [],
+        address: { epoch: 9, sealed: 'sealed-under-another-key' },
+        owner_due: false,
+      })),
+  ];
   t.client.on(`GET /v1/orgs/${t.org}/subscriptions`, () => ({
     ...answer,
     rotation_due: false,
     owner_requests: { count: 0, subscriptions: [] },
-    addresses: stored.org,
+    addresses: entries(t.org, stored.org),
     subscriptions: listed(t.org, false).map(([id, row]) => meta(id, row)),
     records: of(t.org, false).map(([id, row]) => ({ id, record: row.record })),
     program_records: listed(t.org, true)
@@ -140,7 +155,7 @@ export async function manageWorld(options: { member?: boolean; on?: boolean; mul
   }));
   t.client.on('GET /v1/me/subscriptions', () => ({
     subscriptions: listed(me, false).map(([id, row]) => meta(id, row)),
-    own_addresses: stored.own,
+    own_addresses: entries(me, stored.own),
   }));
   t.client.on('GET /v1/me/credentials/openai_subscription', () => {
     const found = of(me, true)[0];

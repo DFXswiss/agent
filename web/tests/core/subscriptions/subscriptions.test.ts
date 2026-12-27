@@ -399,9 +399,11 @@ describe('loadSubscriptions', () => {
       estimated_percent: estimated,
     });
     const task = { task_id: id(80), org_id: t.org, sessions: [id(81), 7], last_used_at: AT };
+    const sealed = { org_id: t.org, epoch: 1, sealed: 'not-opening-here' };
     const shared = {
       id: id(70),
       via: { pool: true, orgs: [] },
+      address: { sealed },
       reading: { fetched_at: AT, unreadable: false, windows: [win('five_hour', 40), win('seven_day', 20)] },
       state: { usable: true, binding: 'five_hour', release: null },
       fable_state: { usable: true, binding: 'five_hour', release: null },
@@ -422,6 +424,8 @@ describe('loadSubscriptions', () => {
         shared, // a repeated ID: once
         { ...shared, id: id(71), via: null }, // malformed: left out
         { ...shared, id: id(72), mine: null }, // read: the page shows no `mine` (rule E-61)
+        { ...shared, id: id(75), address: null }, // no address is stored: in no list (ADR-1892 section 6e)
+        { ...shared, id: id(76), address: undefined },
         { id: 5 },
         'noise',
         { ...shared, id: id(73), reading: null, state: null, fable_state: null, tasks: null, mine: { week: 'x' } },
@@ -445,11 +449,11 @@ describe('loadSubscriptions', () => {
     });
     expect(row!.reading!.deviceId).toBeNull();
     // the hub's `mine` and `tasks` are not read: the user's own use and tasks are on "Who used how much" (rule E-61)
-    // the item names no `address`: nothing to open, so the page names it by its ID (ADR-1892 section 6e)
-    const noAddress = { owner: null, hub: null, address: null };
-    expect(row!.shared).toEqual(noAddress);
+    // its address does not open here, so the page names it by its ID (ADR-1892 section 6e)
+    const closed = { owner: null, hub: { orgId: t.org, epoch: 1, sealed: sealed.sealed }, address: null };
+    expect(row!.shared).toEqual(closed);
     // the hub cuts none (ADR-788 section 2 l): an older hub's `shared_truncated` is not read
-    expect(sharedRows({ shared: [shared], shared_truncated: true })[0]!.shared).toEqual(noAddress);
+    expect(sharedRows({ shared: [shared], shared_truncated: true })[0]!.shared).toEqual(closed);
     // their figures are the hub's (`summary.ts`): the row carries the reading as listed and no state
     expect(unread).toMatchObject({ reading: null, shared: { owner: null } });
     expect(Object.keys(row!)).not.toContain('usage');
@@ -476,7 +480,8 @@ describe('loadSubscriptions', () => {
   });
 
   it('reads the owner of an organization share and groups the shared ones by organization (ADR-754)', () => {
-    const base = { reading: null, state: null, fable_state: null, mine: {}, tasks: [] };
+    const address = { sealed: { org_id: id(91), epoch: 1, sealed: 'not-opening-here' } };
+    const base = { address, reading: null, state: null, fable_state: null, mine: {}, tasks: [] };
     const [orgA, orgB, owner] = [id(91), id(92), id(93)];
     const rows = sharedRows({
       shared: [
@@ -502,14 +507,15 @@ describe('loadSubscriptions', () => {
   it('reads the log of every organization a shared one is listed under, once per load, also when it fails (ADR-754)', async () => {
     const t = await credWorld();
     const other = id(94);
-    const base = { reading: null, state: null, fable_state: null, mine: {}, tasks: [] };
+    const address = (org: string) => ({ sealed: { org_id: org, epoch: 1, sealed: 'not-opening-here' } });
+    const base = { address: address(other), reading: null, state: null, fable_state: null, mine: {}, tasks: [] };
     t.client.on('GET /v1/me/subscriptions', () => ({
       subscriptions: [],
       shared: [
         { ...base, id: id(70), via: { pool: false, orgs: [other] }, owner_id: id(93) },
         { ...base, id: id(71), via: { pool: false, orgs: [other] }, owner_id: id(93) },
         // its log is there already: read again all the same (owner rule 2026-12-10: nothing of an earlier load is kept)
-        { ...base, id: id(72), via: { pool: false, orgs: [t.org] }, owner_id: id(93) },
+        { ...base, address: address(t.org), id: id(72), via: { pool: false, orgs: [t.org] }, owner_id: id(93) },
         { ...base, id: id(73), via: { pool: true, orgs: [] } },
       ],
     }));
@@ -529,7 +535,8 @@ describe('loadSubscriptions', () => {
     const t = await credWorld();
     const need = { cause: 'token_expired', blocker: 'human_check', since: AT };
     const records = Array.from({ length: RECORD_READS + 3 }, (_, index) => index + 1);
-    const pool = { via: { pool: true, orgs: [] }, reading: null, state: null, fable_state: null };
+    const address = { sealed: { org_id: t.org, epoch: 1, sealed: 'not-opening-here' } };
+    const pool = { address, via: { pool: true, orgs: [] }, reading: null, state: null, fable_state: null };
     t.client.on('GET /v1/me/subscriptions', () => ({
       subscriptions: records.map((n) => item(n, n === 1 ? { primary: true, need } : {})),
       shared: [{ ...pool, id: id(70) }],

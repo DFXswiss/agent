@@ -3,16 +3,17 @@
 // `titleById` and `fullName` of `texts.ts`) - an own record as "My subscriptions" names it (the records are opened once,
 // only when an own record served a session), one of another owner by the address the hub returned with the entry,
 // sealed for the session's organization and opened here (another person's own one too: its owner seals it for the
-// organizations it is a member of), never by its owner's name (ADR-703 §6, ADR-754 §9) - with its tokens (and the four counts), requests, its share of the session's tokens and its first and last use; the one in
-// use now is marked; a session on no subscription says so with its access (the names the notifications use); the
-// tokens no subscription holds; an older hub's answer "not reported".
+// organizations it is a member of), never by its owner's name (ADR-703 §6, ADR-754 §9); one that has no address is left
+// out, with no text in its place (ADR-1892 §6e) - with its tokens (and the four counts), requests, its share of the
+// session's tokens and its first and last use; the one in use now is marked; a session on no subscription says so with
+// its access (the names the notifications use); the tokens no subscription holds; an older hub's answer "not reported".
 import '../../core/i18n/lazy/notifications';
 import { useCallback, useEffect, useState } from 'react';
 import type { ServedBy, SessionSubscriptions } from '../../core/consumption/consumption';
 import { relativeTime } from '../../core/calm/time';
 import { formatNumber, localTimeZone } from '../../core/i18n';
 import '../../core/i18n/lazy/consumption';
-import { openAddressOf } from '../../core/subscriptions/addresses';
+import { openAddressOf, ownProgramAddress, type ProgramAddress } from '../../core/subscriptions/addresses';
 import { loadSubscriptions, type SubscriptionRow } from '../../core/subscriptions/subscriptions';
 import { useStore } from '../hooks/useStore';
 import type { useI18n } from '../i18n';
@@ -22,8 +23,9 @@ import { useTexts } from './texts';
 type Translate = ReturnType<typeof useI18n>['t'];
 type Locale = ReturnType<typeof useI18n>['locale'];
 
-/** The name of a subscription that served a session as the reader may read it (`useServedName`). */
-export type ServedName = (served: ServedBy) => string;
+/** The name of a subscription that served a session as the reader reads it (`useServedName`); null for one without an
+ *  address, which is not shown. */
+export type ServedName = (served: ServedBy) => string | null;
 
 /** The access kinds the notifications name (`notifications.access.*`). */
 const ACCESS_KINDS: readonly string[] = ['subscription', 'api_key', 'platform'];
@@ -40,9 +42,13 @@ export function servedText(
   // the relative words of `TimeLabel` ("5 min. ago"), never milliseconds: the line is text, where the label cannot stand
   const when = (at: number) => relativeTime(at, { locale, timeZone: localTimeZone(), now });
   const number = (value: number) => formatNumber(value, locale);
-  const parts = found.served.map((served) =>
+  const shown = found.served.flatMap((served) => {
+    const named = name(served);
+    return named === null ? [] : [{ served, named }];
+  });
+  const parts = shown.map(({ served, named }) =>
     t('consumption.subscriptions.entry', {
-      name: name(served),
+      name: named,
       now: served.subscriptionId === found.current ? t('consumption.subscriptions.now') : '',
       tokens: number(served.tokens),
       input: number(served.inputTokens),
@@ -62,36 +68,62 @@ export function servedText(
       : ACCESS_KINDS.includes(found.access)
         ? t(`notifications.access.${found.access}`)
         : found.access;
-  const lines = [
-    parts.length > 0
-      ? t('consumption.subscriptions', { list: parts.join('; ') })
-      : t('consumption.subscriptions.empty'),
-  ];
+  const lines: string[] = [];
+  if (parts.length > 0) lines.push(t('consumption.subscriptions', { list: parts.join('; ') }));
+  else if (found.served.length === 0) lines.push(t('consumption.subscriptions.empty'));
   if (found.access !== 'subscription') lines.push(t('consumption.subscriptions.none', { access }));
   if (found.unattributedTokens > 0)
     lines.push(t('consumption.subscriptions.unattributed', { tokens: number(found.unattributedTokens) }));
   return lines.join(' · ');
 }
 
-const NO_ROWS: ReadonlyMap<string, SubscriptionRow> = new Map();
-
 /** The rows of "My subscriptions" by record ID, read once and only when `wanted` (a record of the reader is to be
- *  named); none until they are read and when the read failed. */
-export function useSubscriptionRows(wanted: boolean): ReadonlyMap<string, SubscriptionRow> {
+ *  named); null until they are read and when the read failed: then nobody knows what the list holds. */
+export function useSubscriptionRows(wanted: boolean): ReadonlyMap<string, SubscriptionRow> | null {
   const { app } = useAppEnv();
   const [rows, setRows] = useState<ReadonlyMap<string, SubscriptionRow> | null>(null);
+  const [failed, setFailed] = useState(false);
   useEffect(() => {
-    if (!wanted || rows !== null) return undefined;
+    if (!wanted || rows !== null || failed) return undefined;
     let live = true;
     loadSubscriptions(app.tasks).then(
       (found) => live && setRows(new Map(found.map((row) => [row.key, row]))),
-      () => live && setRows(NO_ROWS),
+      () => live && setFailed(true),
     );
     return () => {
       live = false;
     };
-  }, [app, wanted, rows]);
-  return rows ?? NO_ROWS;
+  }, [app, wanted, rows, failed]);
+  return rows;
+}
+
+/** The name of an own subscription the list of the first program's records does not hold (`useOwnProgram`). */
+export type UnlistedName = (id: string) => string | null;
+
+/** Names an own subscription that is not in the user's list: the own login of the second program by its address, which
+ *  is read once and only when `wanted`; until then and while it could not be read by the record ID. Any other one is
+ *  gone or has no address: null, it is not shown. */
+export function useOwnProgram(wanted: boolean): UnlistedName {
+  const { app } = useAppEnv();
+  // undefined until it is read
+  const [program, setProgram] = useState<ProgramAddress | null | undefined>(undefined);
+  useEffect(() => {
+    if (!wanted || program !== undefined) return undefined;
+    let live = true;
+    void ownProgramAddress(app.tasks).then((found) => live && setProgram(found));
+    return () => {
+      live = false;
+    };
+  }, [app, wanted, program]);
+  return useCallback<UnlistedName>(
+    (id) => {
+      if (program === undefined) return id;
+      if (program === null) return null;
+      if (program.id === null) return id;
+      return program.id === id && !program.missing ? (program.email ?? id) : null;
+    },
+    [program],
+  );
 }
 
 /** A row of the hub that names a subscription and carries its address (a served subscription, a counted one of the AI
@@ -137,18 +169,25 @@ export function useServedName(blocks: readonly (SessionSubscriptions | null)[]):
   const me = useStore((state) => state.me.userId, app.store);
   const own = blocks.some((block) => block?.served.some((served) => served.ownerId === me) === true);
   const rows = useSubscriptionRows(own);
+  const unlisted = useOwnProgram(
+    rows !== null &&
+      blocks.some((block) => block?.served.some((item) => item.ownerId === me && !rows.has(item.subscriptionId))),
+  );
   const others = blocks.flatMap((block) => block?.served.filter((served) => served.ownerId !== me) ?? []);
   const addressOf = useRowAddresses(others);
   // one namer while what it names by stays the same, so a list is not rebuilt on every render
   return useCallback<ServedName>(
     (served) => {
       // every subscription by its e-mail address (owner order of 2026-12-23): of another owner the address its entry
-      // carried, opened for the reader (also of another person's own one), never its owner's name
-      if (served.ownerId !== me) return titleById(served.subscriptionId, addressOf(served));
-      // an own record with its second line (`fullName`); one the list does not hold by its ID
+      // carried, opened for the reader (also of another person's own one), never its owner's name; without one not at
+      // all
+      if (served.ownerId !== me)
+        return served.address === null ? null : titleById(served.subscriptionId, addressOf(served));
+      // an own record with its second line (`fullName`); while the list is not known by its ID
+      if (rows === null) return titleById(served.subscriptionId, null);
       const row = rows.get(served.subscriptionId);
-      return row === undefined ? titleById(served.subscriptionId, null) : fullName(row);
+      return row === undefined ? unlisted(served.subscriptionId) : fullName(row);
     },
-    [me, rows, addressOf, fullName, titleById],
+    [me, rows, unlisted, addressOf, fullName, titleById],
   );
 }

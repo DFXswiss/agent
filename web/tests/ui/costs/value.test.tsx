@@ -59,6 +59,14 @@ vi.mock('../../../src/ui/subscriptions/served', async (original) => ({
 const VALUE = `/o/${ORG}/costs/value`;
 const text = (id: string) => screen.getByTestId(id).textContent;
 const loaded = () => waitFor(() => expect(screen.getByTestId('value.headline')).toBeInTheDocument());
+/** The answer whose subscriptions carry an address the reader has no key for. */
+const closedOf = () =>
+  answerOf({
+    subscriptions: (answerOf().subscriptions as object[]).map((row) => ({
+      ...row,
+      address: { sealed: { org_id: ORG, epoch: 9, sealed: 'sealed-under-another-key' } },
+    })),
+  });
 /** A request that never answers. */
 const pending = () => new Promise<never>(() => undefined);
 
@@ -773,7 +781,7 @@ describe('the counted subscriptions and their tiers', () => {
     const { calls, gets, settingsGets } = open(
       PAGE,
       hub(
-        () => answerOf(),
+        () => closedOf(),
         () => {
           if (fail) throw new HubError('request_invalid', 400);
           return writtenOf(0, 1);
@@ -788,8 +796,8 @@ describe('the counted subscriptions and their tiers', () => {
       'Both are comparison values: nothing is charged.',
       expect.stringMatching(/^Every subscription the organization counts in the period\./),
     ]);
-    // the owner from the member list or the operator's pool is the second line; the title is the address, of an older
-    // hub that sends none the record ID, never the owner in its place
+    // the owner from the member list or the operator's pool is the second line; the title is the address, while
+    // that does not open here the record ID, never the owner in its place
     expect(screen.getAllByTestId('value.subscription.owner').map((item) => item.textContent)).toEqual([
       'Ada Lovelace',
       'Operator pool',
@@ -842,13 +850,13 @@ describe('the counted subscriptions and their tiers', () => {
     expect(screen.getByTestId('value.subscriptions.page.back')).toHaveAttribute('href', `${VALUE}/assumptions`);
   });
 
-  it('titles a subscription by the address of the own list and finds it by that, of an older hub one not listed by its record ID', async () => {
+  it('titles one by the address of the own list and finds it by that, a closed one by its record ID', async () => {
     const [first, second] = ['01a26000-0000-7000-8000-00000000000a', '01a26000-0000-7000-8000-00000000000b'];
     const row = { key: first, provider: 'claude', source: 'record', primary: false, name: 'Team', status: 'measured' };
     own.rows = new Map([[first, { ...row, email: 'team@example.com', use: 'own', code: null, need: null }]]);
     open(
       PAGE,
-      hub(() => answerOf()),
+      hub(() => closedOf()),
       { role: 'admin' },
     );
     await waitFor(() => expect(screen.getAllByTestId('value.subscription.row')).toHaveLength(2));
@@ -904,6 +912,23 @@ describe('the counted subscriptions and their tiers', () => {
       act(() => void memberKey(store, ORG));
       await waitFor(() => expect(titles()).toEqual(['team@example.com', 'own@example.com']));
     });
+  });
+
+  it('lists no subscription without an address, but every one while the own list is not known', async () => {
+    const page = () =>
+      open(
+        PAGE,
+        // the hub names no address for either one (ADR-1892 section 6e)
+        hub(() => answerOf()),
+        { role: 'admin' },
+      );
+    page();
+    await waitFor(() => expect(screen.getByTestId('value.subscriptions.none')).toBeInTheDocument());
+    expect(screen.queryByTestId('value.subscription.row')).toBeNull();
+    cleanup();
+    own.rows = null;
+    page();
+    await waitFor(() => expect(screen.getAllByTestId('value.subscription.row')).toHaveLength(2));
   });
 
   it('names the cut of the hub and a period without subscriptions', async () => {

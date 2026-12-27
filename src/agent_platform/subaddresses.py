@@ -29,7 +29,8 @@ text:
 
 A subscription whose address does not open here - a record that does not verify, a key the caller does not hold, one
 that left the list - is named by its record ID, and its status says what is wrong with it. A record from before whose
-account nobody can name is named by its ID as well and needs a login (`needs_login`; the hub's need `address_unknown`).
+account nobody can name is in no list once its device reported it, and no answer names a need of it; one the hub still
+lists is named by its ID as well and needs a login (`needs_login`).
 
 A login of the second program whose token cannot be decoded is named by the address its record keeps; every answer that
 shows, stores or compares that address carries `address_fallback` with the reason (`token_unreadable`), never a part of
@@ -80,7 +81,8 @@ KINDS = frozenset({CLAUDE_KIND, PROGRAM_KIND})
 REQUIRED = "address_required"
 """The hub's `detail.reason` for a write that lacks an address."""
 UNKNOWN = "address_unknown"
-"""The hub's cause of the need of a record from before whose account nobody can name."""
+"""The reason of a refused change and of a failed item of a transfer: nobody can name the account of the record from
+before. Never the cause of a need in an answer of the hub, which lists no such record."""
 MAX_WRITE = 50
 """The most addresses one request names (`agent_hub.subscriptions.addresses.MAX_WRITE`, `MAX_ADDRESSES` of the web); a
 record due in more organizations is written in several requests."""
@@ -365,14 +367,12 @@ def own_title(entry: dict[str, Any]) -> dict[str, Any]:
 
 
 def needs_login(entry: dict[str, Any], command: str | None) -> None:
-    """Marks an opened record without an address (module docstring) as needing a login: its `status`, the `need` where
-    the hub named none, and the `command` that logs it in, unless the entry has another next step."""
+    """Marks an opened record without an address (module docstring) as needing a login: its `status` and the `command`
+    that logs it in, unless the entry has another next step. Its `need` stays the hub's."""
     if unverifiable(entry) or is_address(entry.get("email")):
         return
     if entry.get("status") in ("logged_in", "renewing"):
         entry["status"] = "login_needed"
-    if entry.get("need") is None:
-        entry["need"] = {"cause": UNKNOWN, "blocker": "manual"}
     if command is not None:
         entry.setdefault("next", command)
 

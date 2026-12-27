@@ -341,24 +341,32 @@ export interface SubscriptionLabel {
 export function useSubscriptionLabel(
   org: string,
   subscriptions: readonly ValueSubscription[],
-): (row: ValueSubscription) => SubscriptionLabel {
+): {
+  readonly label: (row: ValueSubscription) => SubscriptionLabel;
+  /** The rows the page lists: one without an address is left out (ADR-1892 section 6e), one whose address only does not
+   *  open here stays, and so does every one while the reader's own list is not known. */
+  readonly listed: readonly ValueSubscription[];
+} {
   const { t } = useI18n();
   const { title, titleById } = useTexts();
   const person = usePersonName(org);
   const rows = useSubscriptionRows(subscriptions.length > 0);
   const addressOf = useRowAddresses(subscriptions);
   const titleOf = (row: ValueSubscription): string => {
-    const found = rows.get(row.subscriptionId);
+    const found = rows?.get(row.subscriptionId);
     return found === undefined ? titleById(row.subscriptionId, addressOf(row)) : title(found);
   };
-  return (row) => ({
-    title: titleOf(row),
-    owner: row.pool
-      ? t('value.subscription.pool')
-      : row.ownerId === null
-        ? t('value.subscription.no-member')
-        : person(row.ownerId),
-  });
+  return {
+    listed: subscriptions.filter((row) => row.address !== null || rows === null || rows.has(row.subscriptionId)),
+    label: (row) => ({
+      title: titleOf(row),
+      owner: row.pool
+        ? t('value.subscription.pool')
+        : row.ownerId === null
+          ? t('value.subscription.no-member')
+          : person(row.ownerId),
+    }),
+  };
 }
 
 /** A time in days as the hub computed it ("1 day" for exactly one). */

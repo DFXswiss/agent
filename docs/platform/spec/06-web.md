@@ -1261,7 +1261,8 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
      provider's check for humans is shown right there (`HumanCheck`), else link and code; the own subscription's login is
      in its credentials on the page "Model access" (§8.2, `/subscriptions/access#settings-credentials`).
      `/subscriptions/all?login=<id>` opens a login at once (one click from "Needs a decision" or from the
-     notification `subscription.attention`, §6.2); every login starts a new check when the provider's one ran out.
+     notification `subscription.attention`, §6.2), also of a subscription that no list names ("The address of a
+     subscription" below); every login starts a new check when the provider's one ran out.
      The
      subscriptions that ask for a login or a check stand at the top of the list of the tile "Needs a decision" on the
      sub-page of the situations (§4.0; the longest waiting first, counted in the number of that tile but not in the sum of the open tasks,
@@ -4947,8 +4948,13 @@ No subscription of either agent program is stored without the e-mail address of 
   A change of a stored record (name, note, mailbox, use, logout) keeps its account, so it names only `addresses`, among them each organization the record is newly released to; with `address` the hub would take it as another account and end the addresses the request leaves out.
   A rotation of the user's key seals the records anew and names no address; the hub keeps the stored ones.
 - Without an address, or without the key of an organization that must read it, the client sends nothing and says why: `address_required` (the address is missing) and `address_key_missing` (the current key of an organization is not here yet), in the words of `subscription-login.refusal.*` in German and English; the hub's own refusal (`detail.reason` `address_required`) reads the same.
-- A form that writes the record before its login ("Add a subscription" and "Add several subscriptions" with a device that runs logins side by side) and the form of a pasted token ask for the address and say at the field that nothing is stored without it; the address of the subscription's own mailbox counts as well.
-  A login on a device without such a form asks for none: the device stores the record once it knows the account's address.
+- The client writes no record before its login is complete, and never an address somebody typed: the device stores the record with the address the account itself has.
+  The own mailbox of a new subscription goes with the login request (`mailbox` of `claude.login`, exactly the fields of `contracts/credentials/mailbox.json`, only with the mode `automatic` and `subscription_id`), sealed to the device, which signs in with it and stores it with the login; the client never stores, logs or shows it.
+  The use for organizations is set once the login is done (`setSubscriptionUse`, `ui/subscriptions/CompleteSubscription.tsx`), with the address sealed for each of them; when that write fails the page says why and offers to try again, and the login stays.
+  A dialog closed before the login ended sets no use: a login that still completes is a subscription without a use, listed as only measured.
+  A login that fails or is given up leaves nothing behind, and a new attempt names the same record ID; this holds for both programs and for an organization's subscriptions.
+  An address is entered for an automatic login only, to sign in with.
+  The form of a pasted token takes only a token that names the address of its account and says so otherwise.
 - A login is offered only on a device that stores the address with it (it announced `subscriptions.addresses`; the hub names no login in `can` of any other one).
   Without such a device the page says that a newer release of the device is needed; a login the hub refuses with `409 peer_outdated` shows the text of that code.
 - No visit of a page stores an address.
@@ -4956,9 +4962,16 @@ No subscription of either agent program is stored without the e-mail address of 
 - The title of a subscription is its address on every page (`subscriptionNames` of `ui/subscriptions/texts.ts`): an own record by the address its body names, else by the one stored for its owner, opened with the credential key (`own_addresses`, `addresses`, `storedAddress`); one of another owner by the address its row carries, opened with the member key (`openAddressOf`).
   An entry of "Who used how much" for a subscription of another owner carries it as well (`address` of `GET /v1/me/subscriptions/usage`), so it is titled also when the reader's list no longer holds the subscription.
   The hub names no row of another owner without a stored address.
-- No text stands in place of the address: a subscription whose address does not open in this browser - a key that is not here yet, a record that does not verify, one that left the reader's list - is titled with its record ID alone.
+- No row is shown without its address, of an own, an organization's or a shared subscription of either program, on no page that lists subscriptions ("My subscriptions", "Manage subscriptions", "Credentials", the organization's section, usage, sessions, consumption and AI value), and no count of the client holds one.
+  The hub leaves them out of its lists; the client checks it as well (`holdsNone`): a record that names no address and for which the hub's list holds none, and a row of another owner without `address`.
+  An own subscription that a session or the usage names and that neither the reader's list nor the own login of the second program holds is left out as well (`useOwnProgram`).
+  An answer without the list of addresses says nothing about them, so its rows stay.
+- No text stands in place of the address: a subscription whose address is only not readable yet - the list is still read or its read failed, a key is not here yet, the record does not verify - is titled with its record ID alone.
   A token file has no address and is titled with its label.
-- A record from before whose account nobody can name has the need `address_unknown`: "Login needed" with "the account's e-mail address is unknown – log it in once" and the login as its action; until then it is titled with its record ID, and no change or move of it is sent.
+- A record from before whose login works and whose account nobody can name is in no list until its owner logs it in, no answer of the hub names a need of it, and no change or move of it is sent.
+  Its owner gets the notification `subscription.attention` with the cause `address_unknown`: "A subscription is missing from your lists until its e-mail address is known – log it in now".
+  Its link `/subscriptions/all?login=<record ID>` opens the login although no list names the record (`core/subscriptions/unlisted.ts`, `ui/subscriptions/UnlistedLogin.tsx`): the client reads it by its ID (`GET /v1/subscriptions/{id}`), a further one and an organization's log in right there under their own name, the own subscription and the own login of the second program on the page "Model access".
+  An ID with nothing to log in opens nothing.
 
 **The subscriptions of an organization ([ADR-1892](../adr/1892-subscriptions-owned-by-an-organization.md), [ADR-1882](../adr/1882-review-2-prefers-the-accepted-second-program-model.md) as amended on 2026-12-25).**
 Below the own subscriptions, "Manage subscriptions" shows an active admin the section "Subscriptions of the organization" while the hub has `org_subscriptions` on (`ui/subscriptions/OrgManager.tsx`, core `core/subscriptions/orgmanage.ts`).
@@ -5009,17 +5022,16 @@ When the preselected
 device can run logins side by side (`can` `subscription_parallel`: it announced `subscriptions.parallel`;
 `subscriptionDevices().parallel`; otherwise everything above stays):
 - "Add a subscription" also takes the subscription's **own mailbox** (IMAP host, port 993, user, password, address –
-  `MailboxFields`), the address to sign in with (required, unless the own mailbox names it), the **organizations** that may use it (`use.orgs`, E-31) and, with a
-  mailbox, the data of a **new account** (full name, date of birth, and three consents – terms, minimum age, product
+  `MailboxFields`), the **organizations** that may use it (`use.orgs`, E-31) and, for the automatic login through the user's own
+  mailbox (a checkbox), the address to sign in with and the data of a **new account** (full name, date of birth, and three consents – terms, minimum age, product
   e-mails – each unticked and worded as given by the account holder, the person whose address it is).
-  The record is
-  written first (`PUT /v1/subscriptions/{id}`, `expected_version` 0, no token, `kind` `oauth_login`, with the mirror of
-  the use, its `address` and its `addresses`), then `claude.login` goes out with `extended: true` and the subscription as plaintext `slot`; with a mailbox
-  it is automatic and may carry `account`.
+  Nothing is written before the login: `claude.login` goes out with `extended: true`, the name, the note and the subscription as plaintext `slot`; an automatic one
+  may carry `account`. A subscription with its own mailbox always logs in automatically: the request carries `mailbox`.
+  The device stores the record with it; the use for the organizations follows ("The address of a subscription" above).
 - "Add several subscriptions" (`AddSeveral`, shown only with such a device): at most `MAX_BATCH` (200) rows (label,
-  address, required as above, own mailbox, new account) and one choice of organizations for all; "Log them all in" starts the logins one
+  automatic login with address and new account, own mailbox) and one choice of organizations for all; "Log them all in" starts the logins one
   after another, `START_SPACING_MS` (2 s: five requests a start with the row's first read, 150 a minute, a quarter of
-  the hub's limit per browser session) apart (`addSubscriptions`, one record, request and slot each; a start refused
+  the hub's limit per browser session) apart (`addSubscriptions`, one request and slot each; a start refused
   for the rate waits its `Retry-After`, 1 s without one, and is tried again, three attempts in all), shows each row
   as soon as its login started with the progress of that subscription (stages, the check for humans, link and code,
   done or failed; "again" restarts that row's login) and starts no further login once the dialog is closed.

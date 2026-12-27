@@ -1755,15 +1755,13 @@ describe('the page', () => {
     cleanup();
     // only shared ones: no own list above them (an older hub names no owner: the organization's share is then read as
     // one of the pool, and its `shared_truncated` is not read - no note of a cut, ADR-788 section 2 l)
-    const older = both.shared.map((item) => ({ ...item, owner_id: undefined, address: undefined }));
+    const older = both.shared.map((item) => ({ ...item, owner_id: undefined }));
     t.client.on(LIST, () => ({ subscriptions: [], shared: older, shared_truncated: true }));
     summary(t, figures(others));
     mount(t, ALL, '/subscriptions/all');
     await openedRows();
     expect(shownKeys()).toEqual([id(71), id(70)]);
     expect(screen.queryByText(/most recently changed/)).toBeNull();
-    // the older hub returns no address with its rows: the record ID
-    expect(within(account(id(71))).getByTestId('subscriptions.account.title').textContent).toBe(id(71));
   });
 
   it('lists every shared subscription, more than 100, in the one windowed list (ADR-788 section 2 l)', async () => {
@@ -2060,6 +2058,51 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
     await waitFor(() => expect(router.state.location.search).toBe(''));
     expect(screen.queryByTestId('subscriptions.login')).toBeNull();
     expect(router.state.location.pathname).toBe('/subscriptions/all');
+  });
+
+  // ADR-1892 section 6e: a record without an address is in no list; the notification of its owner names it by its ID
+  const attention = (record: string) =>
+    notificationTarget({
+      kind: 'subscription.attention',
+      org_id: null,
+      target: { kind: 'subscriptions', subscription: record },
+    } as never);
+  it.each([
+    ['by link and code', {}, 'manual'],
+    ['from its own mailbox', { mailbox: BOX }, 'automatic'],
+  ])('a link to a subscription no list names opens its login (%s)', async (_case, more, mode) => {
+    const t = await needWorld();
+    await serveRecord(t, 9, { ...SUBSCRIPTION, email: null, name: 'Former', ...more });
+    const { router } = mount(t, ALL, attention(id(9)));
+    const login = await screen.findByTestId('subscriptions.login');
+    expect(login).toHaveAttribute('data-key', id(9));
+    expect(login).toHaveAttribute('data-mode', mode);
+    expect(within(login).getByRole('heading', { level: 2 })).toHaveTextContent(/^Former$/);
+    // it stays out of the list, and no ID stands in its place
+    expect(shownKeys()).not.toContain(id(9));
+    expect(login).not.toHaveTextContent(id(9));
+    await waitFor(() => expect(router.state.location.search).toBe(''));
+    fireEvent.click(within(login).getByTestId('sublogin.close'));
+    expect(screen.queryByTestId('subscriptions.login')).toBeNull();
+  });
+
+  it('a link to the own subscription no list names opens its login in the settings', async () => {
+    const t = await needWorld();
+    const record = await storedRecord(t, KIND, { ...SUBSCRIPTION, email: null }, { id: id(9) });
+    t.client.on(`GET /v1/subscriptions/${id(9)}`, () => ({ owner_id: t.me.id, primary: true, record }));
+    const access = { path: '/subscriptions/access', element: <p data-testid="settings">settings</p> };
+    const { router } = mount(t, [...ALL, access], attention(id(9)));
+    expect(await screen.findByTestId('settings')).toBeVisible();
+    expect(router.state.location.search).toBe('?renew=1');
+  });
+
+  it('says why when the subscription of a link could not be read', async () => {
+    const t = await needWorld();
+    t.client.on(`GET /v1/subscriptions/${id(9)}`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    mount(t, ALL, attention(id(9)));
+    expect(await screen.findByTestId('subscriptions.login.failed')).toHaveAttribute('data-code', 'unavailable');
   });
 
   it('keeps the switch of an operator with token files only while the variant switched to is read', async () => {
@@ -3015,19 +3058,19 @@ describe('the addresses of the own records (ADR-1892 section 6e)', () => {
     expect(title()).toBe(id(1));
   });
 
-  it.each([
-    ['en', 'Login needed'],
-    ['de', 'Anmeldung nötig'],
-  ] as const)('asks for a login of one from before without any, named by its record ID (%s)', async (locale, word) => {
+  it('shows and counts no record without an address for which the hub holds none', async () => {
     const t = await storedWorld({ ...SUBSCRIPTION, email: null }, null);
-    const need = { cause: 'address_unknown', blocker: 'manual', since: iso(FRESH) };
-    t.client.on(LIST, () => ({ subscriptions: [item(1, { reading: measured(), need })], own_addresses: [] }));
-    mount(t, ALL, '/subscriptions/all', locale);
+    await serveRecord(t, 2, { ...SUBSCRIPTION, name: 'Team' });
+    const subscriptions = [item(1, { reading: measured() }), item(2, { reading: measured() })];
+    t.client.on(LIST, () => ({ subscriptions, own_addresses: [] }));
+    // the hub's figures still name both
+    const both = [id(1), id(2)].map((key) => sub(key, { measured_at: iso(FRESH) }));
+    summary(t, unchecked(NOW, variant(NOW, both)));
+    mount(t, ALL, '/subscriptions/all');
     await openedRows();
-    expect(title()).toBe(id(1));
-    expect(account(id(1))).toHaveTextContent(word);
-    openRowMenu(account(id(1)));
-    expect(within(account(id(1))).getByTestId('subscriptions.row.login')).toBeVisible();
+    await waitFor(() => expect(shownKeys()).toEqual([id(2)]));
+    expect(screen.getByTestId('subscriptions.all.count')).toHaveTextContent(/^1 entry$/);
+    expect(document.body).not.toHaveTextContent(id(1));
   });
 });
 

@@ -24,7 +24,7 @@ import { useNow } from '../../countdown/useNow';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
-import { useSubscriptionRows } from '../../subscriptions/served';
+import { useOwnProgram, useSubscriptionRows } from '../../subscriptions/served';
 import { useTexts } from '../../subscriptions/texts';
 
 /** The reasons a session waits on the subscription its order names that have a sentence of their own (the hub's
@@ -42,18 +42,21 @@ function accessText(
   texts: Texts,
   error: ErrorOf,
   found: AccessDecision,
-  name: (chosen: AccessCandidate) => string,
-): string {
+  name: (chosen: AccessCandidate) => string | null,
+): string | null {
   const { t, freeText } = texts;
   const { chosen, kind } = found;
   if (chosen !== null) {
+    const named = name(chosen);
+    // a subscription without an address is not shown, with no text in its place (ADR-1892 section 6e)
+    if (named === null) return null;
     if (found.wait !== null) {
       const why = chosen.reason !== null && WAITS_ON.includes(chosen.reason) ? chosen.reason : 'other';
-      return t(`consumption.decision.chosen.waits.${why}`, { name: name(chosen) });
+      return t(`consumption.decision.chosen.waits.${why}`, { name: named });
     }
-    if (chosen.freePercent === null) return t('consumption.decision.chosen.unread', { name: name(chosen) });
+    if (chosen.freePercent === null) return t('consumption.decision.chosen.unread', { name: named });
     const key = found.inFlight ? 'flight' : found.mostFree ? 'most' : 'kept';
-    return t(`consumption.decision.chosen.${key}`, { name: name(chosen), free: freeText(chosen.freePercent) });
+    return t(`consumption.decision.chosen.${key}`, { name: named, free: freeText(chosen.freePercent) });
   }
   // the hub orders a wait only on an access with a release time - the owner's own subscription (used up, or it
   // refused the session's model for a time: the decision names no cause for an own access, so its sentence says
@@ -74,19 +77,23 @@ export function SessionAccess({ session }: { readonly session: string }) {
   const found = useStore((state) => state.sessions.details[session]?.subscriptions?.decision ?? null, app.store);
   // a subscription is named as "My subscriptions" names it (its address, `fullName`): its rows - the own and those of
   // other owners the reader's sessions may use - are read once, only when the chosen one is a subscription
-  const rows = useSubscriptionRows(found?.chosen?.subscriptionId != null);
+  const chosenId = found?.chosen?.subscriptionId ?? null;
+  const rows = useSubscriptionRows(chosenId !== null);
+  const unlisted = useOwnProgram(rows !== null && chosenId !== null && !rows.has(chosenId));
   const now = useNow(true, 60_000);
   if (found === null) return null;
   const when = (at: number) => logTime(at, { locale, timeZone: localTimeZone(), now });
-  const name = (chosen: AccessCandidate): string => {
+  const name = (chosen: AccessCandidate): string | null => {
     if (chosen.label !== null) return chosen.label;
     if (chosen.subscriptionId === null) return t('consumption.decision.unnamed');
-    // one the list does not hold (still read, removed, or no longer shared with the reader) by its ID
+    // while the list is not known by its ID; one it does not hold is the own login of the second program or not shown
+    if (rows === null) return titleById(chosen.subscriptionId, null);
     const row = rows.get(chosen.subscriptionId);
-    return row === undefined ? titleById(chosen.subscriptionId, null) : fullName(row);
+    return row === undefined ? unlisted(chosen.subscriptionId) : fullName(row);
   };
   const eligible = found.candidates.filter((candidate) => candidate.eligible).length;
-  const lines = [accessText(texts, error, found, name)];
+  const access = accessText(texts, error, found, name);
+  const lines = access === null ? [] : [access];
   if (found.wait !== null)
     lines.push(t(`consumption.decision.wait${found.wait.dfxChoice ? '.dfx' : ''}`, { at: when(found.wait.until) }));
   if (found.candidates.length > 0)

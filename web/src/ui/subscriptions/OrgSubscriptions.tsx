@@ -23,7 +23,6 @@ import {
   type OrgSubscriptions as Loaded,
   orgWaiting,
 } from '../../core/subscriptions/orgs';
-import { ADDRESS_UNKNOWN } from '../../core/subscriptions/subscriptions';
 import { CopyButton } from '../calm/CopyButton';
 import { COPIED_MS } from '../calm/NameWithId';
 import { TimeLabel } from '../calm/TimeLabel';
@@ -40,9 +39,7 @@ import { OrgName } from './UseEditor';
 import '../../core/i18n/lazy/subscription-login';
 import '../../core/i18n/lazy/subscriptions';
 
-type OrgState =
-  | { readonly kind: 'ready'; readonly found: Loaded }
-  | { readonly kind: 'error'; readonly code: string };
+type OrgState = { readonly kind: 'ready'; readonly found: Loaded } | { readonly kind: 'error'; readonly code: string };
 
 /** What runs on one row now: its login (a new one on every click) or its mailbox form. */
 type Open = { readonly key: string; readonly what: 'login' | 'mailbox'; readonly round: number } | null;
@@ -98,7 +95,6 @@ export function OrgEntryRow({ entry, now }: { readonly entry: OrgEntry; readonly
   // name as second line
   const title = titleById(row.key, row.email);
   const blocker = row.need?.blocker ?? null;
-  const unknown = row.need?.cause === ADDRESS_UNKNOWN;
   return (
     <div className="flex flex-col gap-2 py-2 text-sm" data-testid="orgsubs.row" data-key={row.key}>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 [overflow-wrap:anywhere]">
@@ -110,9 +106,9 @@ export function OrgEntryRow({ entry, now }: { readonly entry: OrgEntry; readonly
             {row.name}
           </span>
         )}
-        {(unknown || blocker !== null) && (
-          <span className="text-red-800" data-testid="orgsubs.row.need" data-blocker={blocker ?? ''}>
-            {t(unknown ? `subscriptions.cause.${ADDRESS_UNKNOWN}` : `subscriptions.blocker.${blocker}`)}
+        {blocker !== null && (
+          <span className="text-red-800" data-testid="orgsubs.row.need" data-blocker={blocker}>
+            {t(`subscriptions.blocker.${blocker}`)}
           </span>
         )}
         {row.need !== null && <TimeLabel at={row.need.since} now={now} testId="orgsubs.row.since" />}

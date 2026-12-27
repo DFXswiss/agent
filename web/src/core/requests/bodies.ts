@@ -94,6 +94,9 @@ export const BIRTH_DATE_RE = /^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])
 const JPEG_B64_RE = /^[A-Za-z0-9+/]+={0,2}$/;
 const MAX_JPEG_B64 = 136536;
 
+/** The fields of an own mailbox (`contracts/credentials/mailbox.json`), all required, no other one. */
+export const MAILBOX_FIELDS = ['imap_host', 'imap_port', 'imap_user', 'imap_password', 'email'] as const;
+
 /** https URLs, or http on the loopback host (hermetic doubles); at most 2048 characters. */
 export const URL_RE = /^(https:\/\/[!-~]{1,2040}|http:\/\/(127\.0\.0\.1|localhost)(:[0-9]{1,5})?(\/[!-~]{0,2000})?)$/;
 export const USER_CODE_RE = /^[A-Z0-9-]{4,16}$/;
@@ -323,9 +326,15 @@ export function validRequestBody(kind: RequestKind, body: unknown, followUp: boo
       if (body.owner !== undefined && !isUuid7(body.owner)) return false;
       if (followUp) return isLoginFollowUp(withoutOwner(body));
       // KOR-69 (ADR-090 section 2): a further subscription, its label and note and, automatic only, the address;
-      // KOR-73 (ADR-100 section 5): automatic only, the data of a new account
+      // KOR-73 (ADR-100 section 5): automatic only, the data of a new account; ADR-1892 section 6e: automatic and with
+      // the subscription only, its own mailbox, which the device stores with the login (its values are checked by the
+      // sender, `isMailbox` of `core/credentials/subscriptions.ts`)
       return (
-        keysAre(body, ['mode'], ['subscription_id', 'name', 'note', 'email', 'account', 'extended', 'owner']) &&
+        keysAre(
+          body,
+          ['mode'],
+          ['subscription_id', 'name', 'note', 'email', 'account', 'mailbox', 'extended', 'owner'],
+        ) &&
         (body.owner === undefined || body.subscription_id !== undefined) &&
         (body.extended === undefined || body.extended === true) &&
         (body.mode === 'manual' || body.mode === 'automatic') &&
@@ -333,7 +342,12 @@ export function validRequestBody(kind: RequestKind, body: unknown, followUp: boo
         (body.name === undefined || isLabel(body.name, 64)) &&
         (body.note === undefined || isLabel(body.note, 500)) &&
         (body.email === undefined || (body.mode === 'automatic' && matches(body.email, EMAIL_RE, 254))) &&
-        (body.account === undefined || (body.mode === 'automatic' && isAccount(body.account)))
+        (body.account === undefined || (body.mode === 'automatic' && isAccount(body.account))) &&
+        (body.mailbox === undefined ||
+          (body.mode === 'automatic' &&
+            body.subscription_id !== undefined &&
+            isRecord(body.mailbox) &&
+            keysAre(body.mailbox, MAILBOX_FIELDS)))
       );
     case 'mac.restore':
     case 'process.profile':

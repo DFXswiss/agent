@@ -328,14 +328,23 @@ describe('changes', () => {
     expect(await hub.opened(A)).toMatchObject({ name: 'New', email: 'stored@example.com' });
   });
 
-  it('asks for a login while its address is unknown, whatever stops the platform', async () => {
+  it('leaves out a record that names no address and for which the hub holds none, and no other one', async () => {
     const { t, hub } = await world();
     await hub.add(A, body({ email: null }));
-    for (const blocker of ['manual', null]) {
-      const need = { cause: 'address_unknown', blocker, since: TS };
-      const subscriptions = hub.list().subscriptions.map((row) => ({ ...row, need }));
-      t.client.on('GET /v1/me/subscriptions', () => ({ subscriptions }));
-      expect((await loadSubscriptions(t.context))[0]).toMatchObject({ status: 'login_needed', addressUnknown: true });
+    await hub.add(B, body());
+    const { subscriptions } = hub.list();
+    const serve = (more: object) => t.client.on('GET /v1/me/subscriptions', () => ({ subscriptions, ...more }));
+    const listed = async () => (await loadSubscriptions(t.context)).map((item) => item.id).sort();
+    const entry = (email: string | null, more: object = {}) => ownedEntry(t.me.id, t.credKey, A, email, more);
+    // the hub says that it holds none, with an entry or without one
+    for (const own_addresses of [[], [await entry(null)]]) {
+      serve({ own_addresses });
+      expect(await listed()).toEqual([B]);
+    }
+    // it does not say so, or holds one that does not open here: the row stays
+    for (const more of [{}, { own_addresses: [await entry('stored@example.com', { epoch: 9 })] }]) {
+      serve(more);
+      expect(await listed()).toEqual([A, B]);
     }
   });
 

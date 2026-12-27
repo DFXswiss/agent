@@ -193,23 +193,27 @@ async function world(): Promise<CredWorld> {
     reading: null,
     address: sealed[id],
   });
+  const own = (id: string) => ({
+    id,
+    owner_id: t.me.id,
+    primary: false,
+    version: 1,
+    epoch: 1,
+    created_at: iso(NOW),
+    updated_at: iso(NOW),
+    reading: null,
+  });
+  // the further own ones an answer of these tests names (`seat-1@example.com` …)
+  const seats = [1, 2, 3].map((n) => [sub(n), { ...SUBSCRIPTION, email: `seat-${n}@example.com` }] as const);
+  const bodies = [[SUB, { ...SUBSCRIPTION, name: 'Team' }] as const, ...seats];
   t.client.on('GET /v1/me/subscriptions', () => ({
-    subscriptions: [
-      {
-        id: SUB,
-        owner_id: t.me.id,
-        primary: false,
-        version: 1,
-        epoch: 1,
-        created_at: iso(NOW),
-        updated_at: iso(NOW),
-        reading: null,
-      },
-    ],
+    subscriptions: bodies.map(([id]) => own(id)),
     shared: [shared(POOL), shared(OTHER)],
   }));
-  const record = await storedRecord(t, KIND, { ...SUBSCRIPTION, name: 'Team' }, { id: SUB });
-  t.client.on(`GET /v1/subscriptions/${SUB}`, () => ({ owner_id: t.me.id, primary: false, record }));
+  for (const [id, body] of bodies) {
+    const record = await storedRecord(t, KIND, body, { id });
+    t.client.on(`GET /v1/subscriptions/${id}`, () => ({ owner_id: t.me.id, primary: false, record }));
+  }
   return t;
 }
 
@@ -547,18 +551,23 @@ describe('who used how much: the landing page', () => {
     expect(await screen.findByTestId('subusage.load-failed')).toHaveAttribute('data-code', 'unavailable');
   });
 
-  it('shows the loading state and an unnamed own subscription in the detail of a person', async () => {
+  it('shows the loading state and the own login of the second program in the detail of a person', async () => {
     const t = await world();
     let release: (value: unknown) => void = () => undefined;
     onUsage(t, () => new Promise((resolve) => (release = resolve)));
     open(t);
     expect(await screen.findByTestId('subusage.loading')).toHaveTextContent('Loading usage');
     const alone = entry(t, { subscription_id: sub(8), people: [person(t.me.id, 10, 1, 40)] });
-    // an own subscription the list does not hold is named by its ID, never by a placeholder
+    // the list of the first program's records does not hold it: it is named by its own address, once that is read
+    const login = { token: 'not-real', kind: 'oauth_login', email: 'program@example.com' };
+    const record = await storedRecord(t, 'openai_subscription', login, { id: sub(8) });
+    t.client.on('GET /v1/me/credentials/openai_subscription', () => ({ record }));
     const me = overall(t.me.id, 40, 1, 10, [[sub(8), 10, 1, 40]]);
     await act(async () => release(answer('five_hour', [alone], [me])));
     fireEvent.click(within(persons()[0]!).getByTestId('subusage.people.detail.toggle'));
-    expect(screen.getByTestId('subusage.people.sub.link')).toHaveTextContent(sub(8));
+    await waitFor(() =>
+      expect(screen.getByTestId('subusage.people.sub.link')).toHaveTextContent(/^program@example\.com$/),
+    );
     expect(screen.queryByTestId('subusage.overview.remainder')).toBeNull();
   });
 
@@ -683,6 +692,27 @@ describe('who used how much: the full list', () => {
     expect(allKeys()).toEqual([OTHER]);
     expect(address(router)).toBe('/subscriptions/usage/all?use=used&owner=foreign');
     expect(screen.getByTestId('subusage.all.count')).toHaveTextContent(/^1 of 4 entries$/);
+  });
+
+  it('neither shows nor counts a subscription without an address (ADR-1892 section 6e)', async () => {
+    const t = await world();
+    const unused = { people: [], total: null, measured: null };
+    onUsage(t, () => ({
+      period: 'five_hour',
+      subscriptions: [
+        entry(t),
+        // an own one no list holds and that is no login of the second program, and another owner's the hub names none
+        // for
+        entry(t, { subscription_id: sub(8), ...unused }),
+        entry(t, { subscription_id: sub(9), owner_id: OWNER, own: false, address: null, ...unused }),
+      ],
+    }));
+    open(t, '/subscriptions/usage/all');
+    await waitFor(() => expect(screen.getByTestId('subusage.all.rows')).toHaveAttribute('data-total', '1'));
+    expect(allKeys()).toEqual([SUB]);
+    expect(screen.getByTestId('subusage.all.count')).toHaveTextContent(/^1 entry$/);
+    expect(screen.getByRole('main')).not.toHaveTextContent(sub(8));
+    expect(screen.getByRole('main')).not.toHaveTextContent(sub(9));
   });
 
   it('opens filtered by a link, switches the period and keeps it on the way back', async () => {
@@ -950,8 +980,7 @@ describe('who used how much: one subscription', () => {
     // the colour of the bar is the one "My subscriptions" gives the share that is left (a quarter: amber)
     const amber = await screen.findByTestId('subusage.subscription');
     expect(within(amber).getByTestId('subusage.measured.used')).toHaveAttribute('data-tone', 'warn');
-    // the list does not hold this own subscription: its ID, never a placeholder
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(sub(3));
+    await waitFor(() => expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/^seat-3@example\.com$/));
   });
 
   it("titles another owner's subscription by the address its entry carries, never by a label (ADR-1892 section 6e)", async () => {

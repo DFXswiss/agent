@@ -115,7 +115,7 @@ describe("the organization's subscriptions of both programs", () => {
       email: 'box@example.com',
     };
     await w.put(A, body({ name: 'Tessa', mailbox }));
-    await w.put(B, { email: null, kind: 'oauth_login', name: 'Never' });
+    await w.put(B, { email: 'never@example.com', kind: 'oauth_login', name: 'Never' });
     await w.put(P1, { relogin: 'logged_out', email: 'out@example.com' }, { program: true, primary: true });
     await w.put(P2, programBody(), { program: true, key: Secret.random() });
     const found = await loadOrgManaged(w.t.context, w.t.org);
@@ -123,7 +123,7 @@ describe("the organization's subscriptions of both programs", () => {
       [P1, 'not_logged_in', null, 'out@example.com', null],
       [P2, 'unverifiable', 'decrypt_failed', null, null],
       [A, 'logged_in', null, 'team@example.com', 'box@example.com'],
-      [B, 'not_logged_in', null, null, null],
+      [B, 'not_logged_in', null, 'never@example.com', null],
     ]);
     expect(found.items[1]!.owned).toEqual({ org: w.t.org, program: 'openai', sameAs: null });
   });
@@ -272,16 +272,27 @@ describe('changing a managed subscription', () => {
     expect(w.hub.puts).toEqual([]);
   });
 
-  it('asks for the login of a record from before whose account nobody can name', async () => {
+  it('lists no subscription without an address, of neither program', async () => {
     const w = await manageWorld();
     await w.put(P1, programBody(), { program: true, primary: true });
-    w.stored.org = [await ownedEntry(w.t.org, w.key, P1, null)];
-    // whatever stops the platform: its owner logs it in
-    for (const blocker of ['manual', null]) {
-      w.needs.set(P1, { cause: 'address_unknown', blocker, since: TS });
-      const [item] = (await loadOrgManaged(w.t.context, w.t.org)).items;
-      expect([item!.status, item!.email, item!.addressUnknown]).toEqual(['login_needed', null, true]);
-    }
+    await w.put(A, { ...body(), email: null });
+    await w.put(B, body());
+    const ids = async () => (await loadOrgManaged(w.t.context, w.t.org)).items.map((item) => item.id);
+    w.stored.org = [await ownedEntry(w.t.org, w.key, P1, null), await ownedEntry(w.t.org, w.key, A, null)];
+    expect(await ids()).toEqual([B]);
+    // the hub holds one: listed, also when it does not open here
+    w.stored.org = [
+      await ownedEntry(w.t.org, w.key, P1, 'first@example.com'),
+      await ownedEntry(w.t.org, w.key, A, 'tessa@example.com', { epoch: 9 }),
+    ];
+    const items = (await loadOrgManaged(w.t.context, w.t.org)).items;
+    expect(items.map((item) => [item.id, item.email]).sort()).toEqual(
+      [
+        [P1, 'first@example.com'],
+        [A, null],
+        [B, 'team@example.com'],
+      ].sort(),
+    );
   });
 
   it('reads the record again once after a concurrent write', async () => {
