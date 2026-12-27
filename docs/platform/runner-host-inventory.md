@@ -134,7 +134,7 @@ Pull request #2031 (ML-02, merged, `develop` 3f911fe) removes every launchd limi
 | Boundary check of the runner | `workvm/manager.py` `guard_pass`, in the work VM round | every minute, six `pfctl` reads through `sudo -n` | removed |
 | Work VM health | `workvm/tasks.py` `HEALTH_INTERVAL`, `WorkVms.health_pass` | every 30 s one `limactl shell` per running work VM through `sudo -n -u` | in VM: the guest reports to the hub (ML-06) |
 | Work VM disk | `workvm/tasks.py` `DISK_INTERVAL`, `service.SlotAllocations.refresh` | every 15 s per slot `sudo -n -u <slot account>`, the wrapper and `du` | launcher report by `fstatat` of each VM disk (ADR-2020 section 3, no process) |
-| Placed work VMs | `workvm/tasks.py` `run_workvm_placed`, `placed_source.PlacedSource.settle` | every 60 s one poll of the hub per session's work VM on another device, no process (ML-18) | hub decides; the record of the VM goes with its session |
+| Placed work VMs | `workvm/tasks.py` `run_workvm_placed`, `placed_source.PlacedSource.settle` | every 60 s one poll of the hub per session's work VM on another device and one list of those it holds, no process (ML-18) | hub decides; the record of the VM goes with its session |
 | Test run poll | `workvm/testrun.py` `POLL_SECONDS` | every 5 s per running test run one `limactl shell` through `sudo -n -u` | in VM: the guest reports to the hub (ML-06) |
 | CI check poll | `ci/area.py` `POLL_S`, `_execute` (`jobs.wait_argv` through `shell_for(vm)`) | every 5 s per running CI check one `limactl shell` through `sudo -n -u` | in VM: the guest reports (ML-06); ML-20 placed the check on any device with room, the poll runs on that device |
 | VM pool, health and idle | `vm/tasks.py` `POOL_INTERVAL_S`, `HEALTH_INTERVAL_S`, `IDLE_INTERVAL_S` | pool pass every 60 s, health every 5 s, idle stop every 60 s, each with `limactl` | hub decides (WP-01, WP-03); launcher carries out |
@@ -478,6 +478,9 @@ State on 2026-12-24 (`develop` 0081b9a; #1894, #2160 and #2167 at `develop` f750
     - `agent_runner/workvm/placed_target.py` carries out `work_placements` (the reconcile step of that name) and joins the calls at the hint `work.call`
     - a running placement is not taken up again after a restart of the daemon: what makes a repeated call safe lives in memory only (`remote.RemoteServer`), so it ends with the reason `restart`
     - the hub takes the samples of a placed work VM from its target (`agent_hub/outbox/handlers_metrics.py`)
+  - Covered by, sixth part, no VM outlives its source: pull request #3319, inert until a device announces `work.placed` ([contracts/changes/ML-18-ORPHANED-PLACEMENTS.md](../../contracts/changes/ML-18-ORPHANED-PLACEMENTS.md))
+    - `placed_source.py` keeps an end without a VM row until the hub took it (runner migration `20261227132219_workvm_placement_end`) and reports every minute the placements it holds
+    - the hub ends a running placement two reports in a row do not name (`agent_hub/workplace/store.py` `held`, hub migration `20261227132217_work_placement_missing`)
   - Left, after the fifth part (each read again at `develop` 7d69364):
     - the announcement of `work.placed` with the raise file of the runner version (E-89), because no runner carries out a placed work VM before it announces the feature; the features the runner announces (`agent_runner/sync/ws.py`) do not name it
     - the scratch files of `remote.RemoteServer` sealed with the task's key (`agent_runner.sealfile`), so the target can bind a placement's scratch directory to its task (ADR-776 section 2b); `RemoteServer` still makes them with `tempfile.mkdtemp` below its scratch directory, unsealed (the source's own input files of `placed_source` are sealed)
