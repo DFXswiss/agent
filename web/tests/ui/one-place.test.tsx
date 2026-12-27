@@ -177,7 +177,6 @@ const VIEWS: Readonly<Record<string, string>> = {
   // `/platform/fleet/work-starts` (its rows), and the block of the page of one device (its detail)
   WorkStartsSection: 'src/ui/screens/platform-fleet/PlatformFleetScreen.tsx',
   DeviceWorkStarts: 'src/ui/screens/platform-fleet/PlatformFleetScreen.tsx',
-  TreeList: 'src/ui/screens/monitoring/UnassignedScreen.tsx',
   GithubRelease: 'src/ui/settings/sections/github/index.tsx',
   // the agent vault (ADR-904 S1e): an item with its metadata and actions, only in the section "Agent vault"
   VaultItem: 'src/ui/settings/sections/vault/VaultView.tsx',
@@ -878,6 +877,11 @@ const SUB_PAGES: Readonly<
   '/o/:org/devices/:device': {
     landing: '/o/:org/devices',
     module: 'src/ui/screens/devices/DeviceScreen.tsx',
+  },
+  // the entries of the monitoring assigned to no listed device or VM (06-web.md section 9.1)
+  '/o/:org/monitoring/unassigned': {
+    landing: '/o/:org/monitoring',
+    module: 'src/ui/screens/monitoring/UnassignedScreen.tsx',
   },
   // the full list of "Who used how much" of the monitoring page, the runner capacity per person (08-monitoring.md
   // section 6.3)

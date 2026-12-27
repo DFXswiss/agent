@@ -5286,8 +5286,10 @@ the client shows nothing of this section and sends no `handling`.
   without a listed VM (their row's `vm_id`: mostly paused sessions without a VM and sessions being continued) are not
   shown on the monitoring page.
   They have a subpage of their own, headed "Sessions and VMs without a running VM or
-  without a listed device", with the same rows, charts and live values (the same overview and `metrics` frames) and a
-  link back.
+  without a listed device", with the same rows, charts and live values and a link back.
+  It is a list page (`monitoring.tree`) that reads these entries alone, a page of 100 at a time while it is scrolled
+  (`GET /v1/monitoring/overview?part=unassigned`), and again every minute; the `metrics` frames reach the loaded entries.
+  When the hub cut the sessions of a page's VMs (`truncated`), it says "Not every session of these VMs is shown."
   The monitoring page reaches it through one quiet link with the hub's number of them (`summary.unassigned`,
   counted before the session cap), "Not assigned (N)", absent while N = 0.
   View type of the UI health report:
@@ -5298,16 +5300,14 @@ the client shows nothing of this section and sends no `handling`.
   count entries, a card and each row below it, and while older pages of devices exist its total is every device of the
   log plus the rows of the open cards).
   An open card shows the first ten of these rows, and "Show all {n}" leads to their list page (§12.3c C3).
-  On the subpage the unassigned VMs and sessions are shown the same way as the
-  windowed list `monitoring.tree`: 100 rows at first, 50 per move, at most 200 rendered.
   Rows are memoized on their
   content.
   The ages ("Updated 5 s ago") count in their
   own cells on one shared one-second clock; the tree re-renders only when its data changes or an entity turns stale.
   Task titles come from one selector for the whole list.
   When the hub cut the overview (at most 2 000 sessions,
-  `truncated`, ADR-086 §2) "Devices" and the subpage say "Showing the 2,000 most recently active of N sessions"; when it
-  cut the devices at 10 000 (`devices_truncated`) they say "Showing the first N devices; the hub has more".
+  `truncated`, ADR-086 §2) "Devices" says "Showing the 2,000 most recently active of N sessions"; when it
+  cut the devices at 10 000 (`devices_truncated`) it says "Showing the first N devices; the hub has more".
 - Charts (uPlot) via `GET /v1/monitoring/series?range=`: ranges 15 min, 1 h, 6 h, 24 h, 7 d, 30 d, 90 d; the hub
   answers each range's window and whether it read raw samples or rollups, which the line under the range switch names
   once the first chart is loaded; a chart with two metrics reads the second with the window (`from`, `to`, `step`)
@@ -5327,8 +5327,8 @@ the client shows nothing of this section and sends no `handling`.
   The sentence stands in place of "No data in this time range" when the chart has nothing to draw, and once below the chart when device lines are drawn.
   With `all` false the total line shows its gaps without a sentence; with `total_missing` null or absent (an older hub) nothing changes, and "No data in this time range" stays for a window without any available device.
   The client counts no step and judges no point: it formats the hub's field, and a malformed one makes the answer unavailable.
-  "Who used how much" (`GET /v1/monitoring/runner-usage`) shows the hub's total as figures (people, core hours, mean cores, sessions, work VMs, who used most), then the ten people who used most in the hub's order, each named by the member list ("you" for oneself) with the hub's `share` as a bar, the core hours and the sessions and work VMs.
-  "Show all n" leads to the full list `/o/:org/monitoring/runner-usage` (windowed list `monitoring.runners`, search by name, order "used most" or by name, the range kept in the address, a link back to the opened chart).
+  "Who used how much" (`GET /v1/monitoring/runner-usage`) shows the hub's total as figures (people, core hours, mean cores, sessions, work VMs, who used most), then the ten people who used most in the hub's order (`?limit=10`), each named by the member list ("you" for oneself) with the hub's `share` as a bar, the core hours and the sessions and work VMs.
+  "Show all n" leads to the full list `/o/:org/monitoring/runner-usage` (list page `monitoring.runners`, read on while it is scrolled, search by name, order "used most" or, once everybody is loaded, by name, the range kept in the address, a link back to the opened chart).
   A span the hub names as `pending` is said in one sentence above the figures and above the full list: its use is still being computed and not yet in these figures (`monitoring.runners.pending`), as the hourly charts say theirs.
   View type of the UI health report: `monitoring.runners`.
   The client computes no figure: core hours are the hub's core-seconds shown in hours.

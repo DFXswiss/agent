@@ -19,7 +19,7 @@ test('route:/o/:org/monitoring/runner-usage', async ({ volume }, info) => {
     id: 'route:/o/:org/monitoring/runner-usage',
     path: orgPath(volume.data, '/monitoring/runner-usage?runners_range=90d'),
     ready: (page) =>
-      page.locator('[data-testid="monitoring.runners.page.count"], [data-testid="monitoring.runners.empty"]').first(),
+      page.locator('[data-testid="monitoring.runners.page.rows"], [data-testid="monitoring.runners.empty"]').first(),
     primary: (page) => page.getByTestId('monitoring.runners.range.7d'),
     also: ['list:monitoring.runners'],
   });
@@ -38,9 +38,10 @@ test('route:/o/:org/monitoring/unassigned', async ({ volume }, info) => {
   await openView(volume, info, {
     id: 'route:/o/:org/monitoring/unassigned',
     path: orgPath(volume.data, '/monitoring/unassigned'),
-    // loaded: the subpage without its loading line
-    primary: (page) =>
-      page.locator('[data-testid="monitoring.unassigned.screen"]:not(:has([data-testid="monitoring.loading"]))'),
+    // loaded: the page of the list without its loading line
+    ready: (page) =>
+      page.locator('[data-testid="monitoring.unassigned"]:not(:has([data-testid="monitoring.loading"]))'),
+    primary: (page) => page.getByTestId('monitoring.unassigned.back'),
     also: ['list:monitoring.tree'],
   });
 });

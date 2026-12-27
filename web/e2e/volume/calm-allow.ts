@@ -53,7 +53,6 @@ export const CALM_ALLOW: Readonly<Record<string, Allowed>> = {
   'route:/o/:org/github': ORG,
   'route:/o/:org/billing': ORG,
   'route:/o/:org/w/:wg/settings': ORG,
-  'route:/o/:org/monitoring/unassigned': WATCH,
   'route:/o/:org/audit': WATCH,
   'route:/settings': ACCOUNT,
   'route:/subscriptions/access': ACCOUNT,

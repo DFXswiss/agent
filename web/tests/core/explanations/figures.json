@@ -149,6 +149,7 @@
     "monitoring.truncated": "state",
     "monitoring.unassigned.empty": "empty",
     "monitoring.unassigned.title": "label",
+    "monitoring.unassigned.truncated": "state",
     "monitoring.vms.none": "empty",
     "monitors.empty": "empty",
     "monitors.forbidden": "state",
