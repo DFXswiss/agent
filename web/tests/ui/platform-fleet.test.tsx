@@ -2934,6 +2934,19 @@ describe('platform overview: devices of one model and their work', () => {
     if (valuesToggle().getAttribute('aria-expanded') === 'false') fireEvent.click(valuesToggle());
     expect(screen.getByTestId('platform-fleet.device.version')).toBeVisible();
     expect(screen.queryByTestId('platform-fleet.device.pause')).toBeNull();
+    cleanup();
+    // a hardware name that is not of a Mac's form stands whole
+    const linux = await adminWorld();
+    linux.client.on(GET, () => {
+      const body = model(linux);
+      const named = (device: Record<string, unknown>) =>
+        device.device_id === FOURTH ? { ...device, name_hint: 'ThinkCentre M90q Gen 4' } : device;
+      return { ...body, devices: (body.devices as Record<string, unknown>[]).map(named) };
+    });
+    mount(linux, at, `/platform/fleet/${FOURTH}`);
+    expect(await screen.findByTestId('platform-fleet.device.hardware-model')).toHaveTextContent(
+      /^HardwareThinkCentre M90q Gen 4$/,
+    );
   });
 
   it('speaks German', async () => {
@@ -3769,6 +3782,25 @@ describe('platform overview: the installed hardware in the information of the de
     const shown = totals(screen.getByTestId('platform-fleet.devices.section'));
     expect(shown.title).toBe('Eingebaute Hardware (1 aufgeführtes Gerät), wie der Hub sie summiert:');
     expect(shown.lines).toEqual({ ram: '192 GiB RAM' });
+    cleanup();
+    // the RAM left out as well while another sum is known, and no list at all when no device reported any
+    const nothing = { ...sums, memory_total_mib: null, memory_devices: 0, disk_free_bytes: null, disk_devices: 0 };
+    const cores = await adminWorld();
+    cores.client.on(GET, () => fleetBody(cores, { hardware_total: { ...nothing, cpus: 48, cpus_devices: 1 } }));
+    mount(cores, at, '/platform/fleet');
+    await waitFor(() => expect(devices()).toHaveLength(2));
+    expect(totals(screen.getByTestId('platform-fleet.devices.section')).lines).toEqual({
+      cores: '48 logical CPU cores',
+    });
+    cleanup();
+    const silent = await adminWorld();
+    silent.client.on(GET, () => fleetBody(silent, { hardware_total: nothing }));
+    mount(silent, at, '/platform/fleet');
+    await waitFor(() => expect(devices()).toHaveLength(2));
+    fireEvent.click(screen.getByTestId('platform-fleet.devices.info'));
+    expect(
+      within(screen.getByTestId('platform-fleet.devices.info.text')).queryByTestId('platform-fleet.total'),
+    ).toBeNull();
     cleanup();
     // an older hub without sums: the information names where the values come from, nothing more
     const older = await adminWorld();

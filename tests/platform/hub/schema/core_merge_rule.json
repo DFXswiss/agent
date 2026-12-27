@@ -6,7 +6,8 @@
     ["merge_after", "text"],
     ["pulls", "text"],
     ["set_by", "uuid"],
-    ["set_at", "timestamp with time zone"]
+    ["set_at", "timestamp with time zone"],
+    ["repair_ignores", "boolean"]
   ],
   "primary_key": ["org_id", "repo", "base"],
   "plaintext_allowed": [
@@ -16,7 +17,9 @@
   "notes": {
     "columns": [
       "when the hub merges the pull requests of a repository into a base (ADR-1153, amendment of 2026-12-26, migration",
-      "20261227090552_core_merge_rule)"
+      "20261227090552_core_merge_rule; the release gate of main since 20261227185500_core_merge_rule_release_gate);",
+      "`repair_ignores`: whether an ignored test run must name its repair (ADR-3374, migration",
+      "20261227201500_merge_rule_ignores)"
     ],
     "plaintext_allowed": [
       "the repository a rule names, `owner/name` in lower case, one of the listed core repositories the hub reads in the",

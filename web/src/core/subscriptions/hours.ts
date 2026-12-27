@@ -20,6 +20,7 @@ import type { ChartData } from '../monitoring/series';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import type { RequestsContext } from '../requests/client';
+import { ordered } from './orders';
 import { type Category, CATEGORIES, type HistoryRange } from './summary';
 
 export const HOUR_MS = 3_600_000;
@@ -79,32 +80,16 @@ export function hoursWindow(range: HistoryRange, now: number, minute: number): H
   return { since: hourStart(now - range.seconds * 1000, minute), until: now, minute };
 }
 
-/** The query of a read of `window`. `partial`: the page takes an answer in which hours the hub still sums are missing
- *  and names them (`Hours.prepared`); a hub asked without it answers every hour in full (SUB-HOURS-PREPARED). */
-export function hoursQuery(window: HoursWindow, partial: boolean): string {
-  const query = new URLSearchParams({
+/** The query of a read of `window`. */
+export const hoursQuery = (window: HoursWindow): string =>
+  new URLSearchParams({
     since: formatTime(window.since),
     until: formatTime(window.until),
     minute: String(window.minute),
-  });
-  if (partial) query.set('partial', 'true');
-  return query.toString();
-}
+  }).toString();
 
 /** The target of the read of `window`. */
-export const hoursTarget = (window: HoursWindow, partial = true): string =>
-  `/v1/me/subscriptions/usage/hours?${hoursQuery(window, partial)}`;
-
-/** The hub's answer to the target of a read that takes a partial answer. A hub from before the parameter refuses it
- *  (`request_invalid`); it is asked once more without it, and its answer misses nothing. */
-export async function requestHours(context: RequestsContext, target: (partial: boolean) => string): Promise<unknown> {
-  try {
-    return await context.client.request('GET', target(true));
-  } catch (error) {
-    if (!(error instanceof HubError) || error.code !== 'request_invalid') throw error;
-    return await context.client.request('GET', target(false));
-  }
-}
+export const hoursTarget = (window: HoursWindow): string => `/v1/me/subscriptions/usage/hours?${hoursQuery(window)}`;
 
 export interface Hour {
   /** Unix ms. */
@@ -181,15 +166,16 @@ export function parseHours(body: unknown): Hours {
   };
 }
 
-/** The hours of `range` up to `now` in the hours of the viewer's zone. */
+/** The hours of `range` up to `now` in the hours of the viewer's zone. The hub makes them after the request
+ *  (SUB-HOURS-ORDER, `ordered`); `live` false stops asking for them (the read was replaced). */
 export async function loadHours(
   context: RequestsContext,
   range: HistoryRange,
   now: number,
+  live: () => boolean = () => true,
   offset: ZoneOffset = browserOffset,
 ): Promise<Hours> {
-  const window = hoursWindow(range, now, zoneMinute(now, offset));
-  return parseHours(await requestHours(context, (partial) => hoursTarget(window, partial)));
+  return parseHours(await ordered(context, hoursTarget(hoursWindow(range, now, zoneMinute(now, offset))), live));
 }
 
 /** The chart data: per hour (x: its start in Unix seconds) one series per line (its key `hoursLineOf`) with its tokens;

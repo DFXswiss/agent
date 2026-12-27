@@ -73,7 +73,7 @@ describe('the open steps on the start page', () => {
     const links = screen.getAllByTestId('home.steps.open');
     expect(links.map((link) => link.dataset.task)).toEqual(steps(t, 8).map((one) => one.task.task_id));
     expect(links[0]).toHaveAttribute('href', `/o/${t.org}/t/${id(1)}`);
-    expect(links[0]).toHaveTextContent('Step without a readable title');
+    expect(links[0]).toHaveTextContent('Task without a readable title');
     expect(screen.getAllByTestId('home.steps.since')).toHaveLength(8);
     const all = screen.getByTestId('home.steps.show-all');
     expect(all).toHaveAttribute('href', `/o/${t.org}/situation?show=steps`);
@@ -120,7 +120,9 @@ describe('the open steps on the start page', () => {
     );
     home(t);
     // the first read failed: a person must not take the empty place for "nothing waits"
-    expect(await screen.findByTestId('home.steps.failed')).toHaveTextContent(/^The open steps could not be read: \S/);
+    expect(await screen.findByTestId('home.steps.failed')).toHaveTextContent(
+      /^The tasks assigned to you could not be read: \S/,
+    );
     expect(screen.queryByTestId('home.steps.list')).toBeNull();
     fail = false;
     fireEvent.click(screen.getByTestId('home.steps.reload'));
@@ -263,7 +265,7 @@ describe('every open step on the sub-page of the situations', () => {
   it('says so while none waits', async () => {
     const t = await world(() => ({ items: [], next_before: null }));
     full(t);
-    expect(await screen.findByTestId('home.steps.empty')).toHaveTextContent('No open step waits for you.');
+    expect(await screen.findByTestId('home.steps.empty')).toHaveTextContent('No task waits for you.');
   });
 
   it('says that a read failed, never that none waits, and reads again on "Reload"', async () => {
@@ -273,7 +275,9 @@ describe('every open step on the sub-page of the situations', () => {
     );
     full(t);
     expect(screen.getByTestId('home.steps.loading')).toBeVisible();
-    expect(await screen.findByTestId('home.steps.failed')).toHaveTextContent(/^The open steps could not be read: \S/);
+    expect(await screen.findByTestId('home.steps.failed')).toHaveTextContent(
+      /^The tasks assigned to you could not be read: \S/,
+    );
     expect(screen.queryByTestId('home.steps.empty')).toBeNull();
     fail = false;
     fireEvent.click(screen.getByTestId('home.steps.reload'));
