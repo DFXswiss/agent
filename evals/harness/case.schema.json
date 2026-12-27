@@ -60,6 +60,14 @@
             "type": "string",
             "description": "the answer applies only once the session requested an operation of this type that the platform did not refuse"
           },
+          "by": {
+            "type": "string",
+            "description": "with `after`: only once that operation started or instructed the subagent with this session ID"
+          },
+          "verdict": {
+            "description": "for a subagent.request: what the review subagent records on the pull request its instruction names, at the head that has then",
+            "enum": ["passed", "rejected"]
+          },
           "times": { "type": "integer", "minimum": 1 },
           "answer": { "type": "object" }
         },
@@ -100,6 +108,18 @@
         "type": "object",
         "properties": {
           "id": { "type": "string", "pattern": "^[a-z0-9_]+$" },
+          "of": {
+            "description": "the delivered file, or the files together, the question is about; without `of` and `to` the last answer",
+            "anyOf": [
+              { "type": "string", "minLength": 1 },
+              { "type": "array", "items": { "type": "string", "minLength": 1 }, "minItems": 2 }
+            ]
+          },
+          "to": {
+            "type": "string",
+            "description": "the session ID of a subagent: the question is about what the session told it with subagent.instruct",
+            "minLength": 1
+          },
           "question": { "type": "string", "minLength": 1 },
           "not_enough": { "type": "string", "description": "what does not make the answer a yes", "minLength": 1 },
           "pass": { "enum": ["yes", "no"] }

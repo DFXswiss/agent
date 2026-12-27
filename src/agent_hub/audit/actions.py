@@ -167,6 +167,7 @@ AUDIT_ACTIONS = frozenset(
         "pr.auto_merge",
         "pr.merge_request",  # ADR-1660
         "pr.ci_start",  # pull-request-records.md "The comments end"
+        "pr.workflow_run",  # contracts/changes/WORKFLOW-RUNS.md
         "pr.release_approval",  # ADR-1821
         "pr.release_exception",  # ADR-1821 section 12
         "pr.release_review_run",  # a review of a release a person started (`agent_hub.release.review_runs`)
@@ -188,6 +189,9 @@ AUDIT_ACTIONS = frozenset(
         "milestone.state",
         "read.milestones",
         "read.milestone",
+        "read.milestone.prs",
+        "read.milestone.tasks",
+        "read.milestone.items",
         "task.link",
         "task.unlink",
         "read.task.links",
@@ -273,6 +277,7 @@ AUDIT_ACTIONS = frozenset(
         "read.org.repairs",  # ADR-2778
         "read.org.github",  # ADR-2895
         "read.org.github_entries",  # ADR-2895
+        "read.org.pull_notes",  # ADR-2925
         "read.org.release_reviews",  # the review buttons of a release (`agent_hub.release.review_page`)
         "task.due",
         "read.org.topic.timeline",
@@ -443,6 +448,7 @@ AUDIT_ACTIONS = frozenset(
         "pr.assignee",
         "pr.conflict",
         "pr.unattended",
+        "pr.note",  # ADR-2925
         "pr.linked",
         "pr.outcome",
         "pr.involved",
@@ -604,6 +610,8 @@ AUDIT_ACTIONS = frozenset(
         "read.workgroup.merge_grants",  # ADR-1660
         "read.workgroup.merge_requests",  # ADR-1660
         "read.workgroup.ci_starts",  # pull-request-records.md "The comments end"
+        "read.org.workflow_runs",  # contracts/changes/WORKFLOW-RUNS.md
+        "read.org.workflow_run_request",  # contracts/changes/WORKFLOW-RUNS.md
         "read.workgroup.release_approvals",  # ADR-1821
         "read.workgroup.release_overview",  # ADR-1821 section 12
         "read.org.merge_freeze",  # ADR-1660

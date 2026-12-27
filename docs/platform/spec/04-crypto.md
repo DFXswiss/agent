@@ -505,7 +505,8 @@ Event kinds, scopes and allowed authors (hub and readers enforce; bodies in `03-
 ```
 
 `kind` ∈ {`github`, `anthropic_api_key`, `claude_subscription`, `mailbox`, `dfx_debug`, `personal_rules`, `kas`,
-`cloudflare_pages`, `telegram_bot`, `openai_api_key`, `openai_subscription`}; `openai_api_key {key}` and
+`cloudflare_pages`, `telegram_bot`, `openai_api_key`, `openai_subscription`, `orchestrator_mission`,
+`orchestrator_repositories`, `orchestrator_instructions`, `orchestrator_state`}; `openai_api_key {key}` and
 `openai_subscription {token?, refresh_token?, account_id?, expires_at?, kind?:"oauth_login", relogin?, name?, note?, email?}` are the second agent program's API key and subscription login, handled
 exactly like `anthropic_api_key` and `claude_subscription` (the owner decision of 2026-12-14, ADR-1027 and ADR-538:
 the same readers, every device the owner's `CK` reaches).
@@ -514,6 +515,11 @@ Its `relogin` `logged_out` is the form of a record an admin logged out: no token
 `cloudflare_pages {api_token, account_id, projects, use?}` is a Cloudflare API
 token for Pages deployments with its account, the owner's list of projects and the release (ADR-524; only the device
 opens it, for `cloudflare.pages_deploy` and `cloudflare.pages_rollback`).
+`orchestrator_mission {text}` (at most 20 000 characters), `orchestrator_repositories {repositories: ["owner/name"]}` (at most 200),
+`orchestrator_instructions {instructions: [{text, date}]}` (at most 100 of 4 000 characters) and `orchestrator_state {text}` (at most 40 000 characters) are the mission every orchestrator of a user shares: no secret, but user content the hub must not read.
+Only the user's clients and the user's agents open them; the hub gives them to no device and to no agent that acts as a session of a task.
+That is a rule of the hub and no key of its own: whoever holds `CK` could open a copy.
+The rotation of `CK` (§5.10) seals them again like every primary record.
 Bodies (`contracts/credentials/`): `github {token, login, user_id, scopes, created_at}` (or, for a company record
 only, the GitHub App form below), `anthropic_api_key {key}`,
 `claude_subscription {token, email, kind:"setup_token"|"login_token", expires_at?}` (`login_token`: transferred from
@@ -547,6 +553,7 @@ Authors: the
 owner (browser) or a device that holds `CK` and acted on a device request of the owner.
 `version` = previous version
 + 1 (1 for a new record), set by the author and checked by the hub against `expected_version`.
+Residual risk, for every kind of credential record: the agent tool and the web client do not detect a hub that serves an older, correctly signed version, because they keep no newest version they saw; a device detects it only against the version in its cache.
 
 **GitHub identities (KOR-47, ADR-078).**
 An owner may hold several `github` records (one per GitHub account; the
@@ -2330,6 +2337,10 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
   - Purpose: the overview page of a GitHub owner, what is red, due or ignored
 - Data: Of a measuring run of a core repository's develop (ADR-2852, `hub.measuring_run`, `hub.measuring_job`, `hub.measuring_row`): the commit, the blob IDs of its two lists, its test runs and endpoints with the lines the repository's own script printed and changed in the lists (the exception to E-67, ADR-2784 point 6), and the pull request it opened; never a file or a test's output
   - Purpose: keeping finished results across a restart, entering them in the repository's lists, the page of the runs
+- Data: The source of a VM of a measuring run (ADR-2852 point 19, `hub.measuring_source`): GitHub's download links of the commits it needs, for at most some minutes, in no history row and not in the export; whoever holds the link of a private repository can download that commit until GitHub ends it (after about five minutes)
+  - Purpose: giving the links to the one device that started the VM without a request that waits for GitHub
+- Data: Of a note of a task about a pull request the hub keeps (ADR-2925, `hub.pull_note`): the pull request, the class, the head, the author's session and task, the time, the task it is told to and its delivery; never its text
+  - Purpose: the page of the pull request, the notice to the responsible task
 - Data: The routing metadata of handed-over operations (ADR-538 §4b): the routes and the record of the transfer relay (no item, seal or size), and the URL of each central executor's archive channel, an operator's address the executor reports (`hub.central_channel`)
   - Purpose: naming the executor and its channel to the session's device
 - Data: Resource metrics, token counters, cost, context-window percentage, subscription quota percentages; anonymous UI health counters per day, web client version and view type (`ui_health_daily`, `ui_health_slot`, ADR-081: no user, org, device or object ID)
@@ -2347,6 +2358,8 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
   - Purpose: overview of subscriptions (E-30, E-31), telling devices which subscriptions they may be asked to use, listing a subscription to the other users whose sessions may use it (`shared` of `GET /v1/me/subscriptions`, ADR-703 §1: its measured use, of the owner only the user ID of an organization share both are active members of, ADR-754)
 - Data: Subscription addresses sealed for the members (ADR-1892 §6c, §4.4d): per record and organization whether an address is stored, under which epoch, by whom and when, and that a login with a new account cleared it; never the address
   - Purpose: returning each row's address with the row and telling the writers where one is due
+- Data: The shared mission of a user's orchestrators (`orchestrator_*`, §4.4): that a user stored each of its four documents, its version, its size, when it changed and which agent changed it (audit `credential.put`) – never the mission, the repositories, the instructions or the state
+  - Purpose: one mission for every orchestrator of the user, the refusal of a write on another version, who changed it and when
 - Data: Personal rules per workgroup (ADR-478 §3): the number of a user's `personal_rules` records, which one is the general record, and for every other one the workgroup it is for (`personal_rules_use`, the plaintext mirror the owner's client sends; audit `wg_id`) – which workgroups of a user have rules of their own, never their text;
   the rules of an organization and of a workgroup are events whose kind (`rules.org`, `rules.workgroup`) and header the hub sees like every event's
   - Purpose: one record per user and workgroup, the device read of a workgroup's record
@@ -2357,8 +2370,9 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
   per SSH forwarding into a job (`vault.ssh`) the job, the item's scope, the count of its host entries, the connections, signatures and refusals and how it ended; never the name, purpose, tags or a field (a key or a host key among them), nor the path, query, headers or body of a request
   - Purpose: routing, rights, policy, audit
 - Data: Admission (ADR-060): `user_certify` entries, the identity proof of a platform registration, the capabilities a device announced (`device.features`), which account looked up which identity or account code (read log);
-  the hardware name a device's runner proposes for it (`device.name_hint`: a Mac's model and chip, a Linux computer's maker and model, else its host name – never the label, which stays sealed in `device.profile`)
-  - Purpose: direct admission without consent steps; the name of a device without a label
+  the hardware name a device's runner proposes for it (`device.name_hint`: a Mac's model and chip, a Linux computer's maker and model, else its host name – never the label, which stays sealed in `device.profile`);
+  the host name of a platform device, its first label only (`device.host_name`, ADR-3033: operational metadata of the platform's own hardware, never kept in this column for an organization's own device, whose `device.name_hint` may still be its host name as above, never the label)
+  - Purpose: direct admission without consent steps; the name of a device without a label; the name of a platform device on the fleet page
 - Data: Conflict watch of pull-request links (ADR-608): per link (opaque tag, epoch) the merge state the device last read (`clean`, `conflict`, `checking`, `merged`, `closed`), when it was read (`checked_at`) and reported (`polled_at`), since when the link has been in a conflict (`conflict_since`), the opaque conflict key (an HMAC under `k_conflict`, §4.11b;
   never a SHA), the key, time and session a session was told of (`told_*`), and at most one conflict notice sealed under `k_notice` of fixed length with its task (`hub.pr_link_notice`, §4.11b); in `GET /v1/device/pr-watch` the link's origin and the state of the task's newest main session; the audits `pr.conflict {epoch, event}` and `read.device.pr_watch`;
   never repository, number, branch, path or text

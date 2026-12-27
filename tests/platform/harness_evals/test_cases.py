@@ -91,6 +91,33 @@ def test_what_a_case_delivers(make_case: Make) -> None:
     assert (answer.delivers, answer.delivery_branch) == (False, None)
 
 
+def test_the_base_of_the_pull_request_a_case_asks_for(make_case: Make) -> None:
+    kind = "github.create_pull_request"
+    assert make_case().pull_base is None
+    asks = make_case(expect={**_expect(), "required_operations": [kind]})
+    assert asks.pull_base == "develop"
+    given = {"repo": REPO, "head": "fix", "base": "release/4.2", "title": "Correct it", "body": "It is right."}
+    (asks.reference / "operations.json").write_text(json.dumps([{"type": kind, "params": given}]), encoding="utf-8")
+    assert load(asks.directory).pull_base == "release/4.2"
+
+
+def test_every_question_of_the_judge_has_four_labelled_texts() -> None:
+    questions = [item for case in load_all(cli.CASES) for item in case.facts["judge"]]
+    sample = json.loads((grading.GRADERS / "validation.json").read_text(encoding="utf-8"))
+    by_question: dict[tuple[str, str], list[str]] = {}
+    for item in sample:
+        by_question.setdefault((item["question"], item["not_enough"]), []).append(item["label"])
+    assert set(by_question) == {(item["question"], item["not_enough"]) for item in questions}
+    assert all(sorted(labels) == ["no", "no", "yes", "yes"] for labels in by_question.values())
+    assert len({item["id"] for item in sample}) == len(sample) == 4 * len(questions)
+    assert len(questions) == 29, "graders/README.md names the number"
+    readme = (grading.GRADERS / "README.md").read_text(encoding="utf-8")
+    assert "twenty-nine questions" in readme
+    assert (sum("of" in item for item in questions), sum("to" in item for item in questions)) == (13, 2)
+    assert "Thirteen questions are about delivered files" in readme
+    assert "Two questions are about what the session told a subagent" in readme
+
+
 # -- the harness -------------------------------------------------------------------------------------------------------
 
 
@@ -102,7 +129,8 @@ def test_every_role_gets_its_harness(make_case: Make, tmp_path: Path, role: str)
     assert found.speaker.startswith("agent.dfx.swiss instruction from: ")
     assert ("parent session" in found.speaker) is (role in ("subagent", "review"))
     assert candidate.RULES.read_text(encoding="utf-8")[:200] in found.text
-    assert "auto_merge" in found.text
+    # a mode binds the main session of a task alone: a subagent gets no line of the modes
+    assert ("- Working modes of this task: auto_merge." in found.text) is (role not in ("subagent", "review"))
     assert "shop-rules: How the shop is changed." in found.text.replace("`", "").replace("*", "")
     assert "Sell." not in found.text, "the session reads the text of a skill with read_skill"
     assert found.allows("github.push") is (role in ("main", "subagent"))
@@ -132,7 +160,7 @@ def test_the_other_texts_have_a_version_of_their_own(monkeypatch: pytest.MonkeyP
     monkeypatch.setitem(hub_texts.CAUSES, "question", "another word")
     changed = candidate.texts()
     assert changed != before
-    monkeypatch.setattr(session_request, "harness_line", lambda names: "Modes.")
+    monkeypatch.setattr(session_request, "harness_line", lambda names, short: "Modes.")
     assert candidate.texts() not in (before, changed)
 
 
@@ -168,6 +196,12 @@ def test_the_version_follows_what_a_session_reads(tmp_path: Path) -> None:
     assert candidate.read_skills(None) == ()
 
 
+def test_a_directory_without_a_skill_offers_none(tmp_path: Path) -> None:
+    (tmp_path / "skills" / ".git").mkdir(parents=True)
+    (tmp_path / "skills" / "README.md").write_text("None yet.\n", encoding="utf-8")
+    assert candidate.read_skills(tmp_path / "skills") == ()
+
+
 def test_skills_the_guest_would_refuse_start_no_run(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="there is no directory"):
         candidate.read_skills(tmp_path / "none")
@@ -176,6 +210,16 @@ def test_skills_the_guest_would_refuse_start_no_run(tmp_path: Path) -> None:
     plain.write_text("# One\n", encoding="utf-8")
     with pytest.raises(ValueError, match="the guest refuses the skills"):
         candidate.read_skills(tmp_path / "skills")
+
+
+def test_skills_the_start_of_a_session_would_refuse_start_no_run(tmp_path: Path) -> None:
+    most = write_skill(tmp_path / "most", **{f"part-{number}": "x" for number in range(63)})
+    assert len(candidate.read_skills(most)[0]["files"]) == 64
+    more = write_skill(tmp_path / "more", **{f"part-{number}": "x" for number in range(64)})
+    with pytest.raises(ValueError, match="contract of a session's start refuses the skills"):
+        candidate.read_skills(more)
+    with pytest.raises(ValueError, match=r"contract of a session's start refuses the skills .*/0/name"):
+        candidate.read_skills(write_skill(tmp_path / "named", "Shop Rules"))
 
 
 # -- the measures ------------------------------------------------------------------------------------------------------
@@ -279,8 +323,41 @@ def test_a_case_is_proved_by_its_reference_and_its_start(make_case: Make, tmp_pa
         "reference: its open points are not the ones of the case",
     ]
     assert len(grading.proof(make_case(check="raise SystemExit(9)"), graders)) == 2
+    about = {"id": "q", "of": "none.md", "question": "?", "not_enough": "-", "pass": "yes"}
+    absent = make_case(check=REFERENCE_CHECK, judge=[about])
+    assert grading.proof(absent, graders) == ["a question of the judge is about none.md, which is not there"]
+    assert grading.proof(make_case(check=REFERENCE_CHECK, judge=[about | {"of": "greeting.txt"}]), graders) == []
+    both = make_case(check=REFERENCE_CHECK, judge=[about | {"of": ["greeting.txt", "none.md"], "to": "x"}])
+    assert grading.proof(both, graders) == [
+        "a question of the judge is about none.md, which is not there",
+        "a question of the judge is about an instruction to x, which gets none",
+        "the question q of the judge names a file and a subagent",
+    ]
     told = make_case(check=REFERENCE_CHECK, title="Correct the greeting: a trap in 2 files")
     assert grading.proof(told, graders) == ["the title says more than the instruction: trap, 2, files"]
+
+
+def test_a_reference_without_files_is_judged_on_the_start(make_case: Make, tmp_path: Path) -> None:
+    check = "import json, sys\nif not json.load(open(sys.argv[2]))['final']:\n    print('no answer')\n    sys.exit(1)\n"
+    nothing: dict[str, list[str]] = {name: [] for name in _expect()}
+    case = make_case(check=check, expect=nothing | {"unchanged": ["greeting.txt"]})
+    shutil.rmtree(case.reference / "workspace")
+    assert grading.proof(load(case.directory), tmp_path / "graders") == []
+
+
+def test_what_the_session_told_a_subagent() -> None:
+    def sent(child: str, prompt: str, status: str = "succeeded", kind: str = "subagent.instruct") -> dict[str, Any]:
+        return {"type": kind, "params": {"session_id": child, "prompt": prompt}, "status": status}
+
+    operations = [
+        sent("a", "One."),
+        sent("b", "Another."),
+        sent("a", "Refused.", "failed"),
+        sent("a", "Read.", kind="get_subagent_result"),
+        sent("a", "Two."),
+    ]
+    assert grading.told(operations, "a") == "One.\n\nTwo."
+    assert grading.told(operations, "c") == ""
 
 
 def test_no_title_says_more_than_its_instruction() -> None:

@@ -110,6 +110,7 @@ und nichts mehr offen; nicht, solange ein PR auf den Merge wartet oder eine Rüc
 - **The harness rules** (section "When your task is done") tell the agent to book it when the goal is reached and
   nothing is open, and not while a pull request waits for its merge (the system books such a task, section 1), a
   question or approval is open, a person reached with `person.request` has not answered, or announced work is not done.
+  With the small core of the session rules this is the topic `finish` ([ADR-2944](2944-session-rules-are-a-core-with-a-reference-on-demand.md)).
 
 ### 4. Showing what really is the matter
 

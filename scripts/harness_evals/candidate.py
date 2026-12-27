@@ -22,6 +22,7 @@ from typing import Any
 from agent_guest import harness
 from agent_guest import skills as guest_skills
 from agent_guest.mcp import load_tools
+from agent_guest.schema import SchemaSet
 from agent_hub.earlystop import rule as hub_rule
 from agent_hub.earlystop import store as hub_store
 from agent_hub.earlystop import texts as hub_texts
@@ -32,11 +33,13 @@ from agent_runner.profiles.model import Profile
 from agent_runner.profiles.session_request import harness_line as profile_line
 from agent_runner.prompts import speaker
 from agent_runner.sessions.harness import MAIN_LIMITS
-from agent_runner.subagents import rules as subagents
 from harness_evals.cases import REPO_ROOT, Case, digest_of, files_below
 
 RULES = REPO_ROOT / "images" / "harness" / "RULES.md"
 TOOLS = REPO_ROOT / "contracts" / "mcp" / "tools"
+CONTRACTS = REPO_ROOT / "contracts"
+SKILLS_SCHEMA = "guest/sessions-create.request.json#/properties/harness/properties/skills"
+"""The skills in the request that starts a session."""
 FEATURES = REPO_ROOT / "src" / "agent_hub" / "features.json"
 ENVIRONMENT = "prd"
 ORG = "019a0000-0000-7000-8000-000000000001"
@@ -56,6 +59,8 @@ ROLE_PROFILES = {
     "orchestrator": hub_profiles.TASK_ORCHESTRATOR,
 }
 """The built-in rights profile of each role; a main session has none."""
+MAX_NAMED = 10
+"""How many faults of a set of skills one message names."""
 Skills = Sequence[Mapping[str, Any]]
 """The organization's skills as the start of a session hands them to the guest: a name and every file of each."""
 
@@ -107,7 +112,7 @@ def switches(path: Path = FEATURES) -> frozenset[str]:
 
 def read_skills(directory: Path | None) -> Skills:
     """Every skill below `directory` with all its files, in the form the start of a session gets them; `ValueError` for
-    a set the guest would refuse (`agent_guest.skills.check`)."""
+    a set the start of a session refuses, by its contract or by the guest's own check (`agent_guest.skills.check`)."""
     if directory is None:
         return ()
     if not directory.is_dir():
@@ -116,6 +121,11 @@ def read_skills(directory: Path | None) -> Skills:
     for skill in sorted(path for path in directory.iterdir() if path.is_dir() and not path.name.startswith(".")):
         files = [{"path": name, "content_b64u": _b64u((skill / name).read_bytes())} for name in files_below(skill)]
         found.append({"name": skill.name, "files": files})
+    if not found:
+        return ()
+    if wrong := SchemaSet(CONTRACTS).errors(SKILLS_SCHEMA, found):
+        said = ", ".join(f"{error.pointer or '/'} ({error.keyword})" for error in wrong[:MAX_NAMED])
+        raise ValueError(f"the contract of a session's start refuses the skills below {directory}: {said}")
     try:
         guest_skills.check(found)
     except ValueError as error:
@@ -175,12 +185,10 @@ def _render(
         limits=LIMITS,
         github=LOGIN if connected else None,
     )
-    if modes_on:
-        context += "\n" + modes.harness_line(modes_on)
+    if modes_on and not child:
+        context += "\n" + modes.harness_line(modes_on, short=True)
     if profile is not None:
-        context += "\n" + profile_line(profile, depth)
-    if child:
-        context += "\n" + subagents.harness_line(PARENT, TASK)
+        context += "\n" + profile_line(profile, depth, short=True)
     listed = guest_skills.listed(guest_skills.check(skills))
     limits: dict[str, Any] = {**MAIN_LIMITS.body()}
     facts = harness.SessionFacts(
@@ -202,7 +210,7 @@ def texts() -> str:
     """The SHA-256 over what a session reads besides its harness, which `version` does not hold: the line of the working
     modes, the wakes, the continuations with the rule that decides them, and the platform's tools."""
     said = {
-        "modes": modes.harness_line(["first", "second"]),
+        "modes": modes.harness_line(["first", "second"], short=True),
         "wakes": [wake.LINE, dict(wake.TEXTS)],
         "rule": [hub_rule.RULE, hub_store.MAX_CONTINUATIONS],
         "continuations": [speaker.PLATFORM + hub_texts.LINE, *map(hub_texts.text, hub_texts.CAUSES)],

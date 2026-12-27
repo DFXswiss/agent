@@ -1,7 +1,20 @@
 # Notes on the response times
 
-[response-times.csv](response-times.csv) holds one row per endpoint with the duration and the time of its newest measurement, and until when the row is ignored.
+[response-times.csv](response-times.csv) holds one row per endpoint with the duration of the slowest request of its last fed log, the time of the newest request of that log, and until when the row is ignored.
+A measurement in a test VM is a log of one request.
 This page says what a row means where the row alone does not tell it; a note holds until the endpoint's next measurement replaces the row.
+
+## A fed log of the hub
+
+- `scripts/response_times.py` judges an endpoint by the slowest request of the fed log, because the bound of 100 ms holds for every single request.
+- `request-counts.csv` beside the list keeps how many requests the endpoint had in its last fed log of more than one request and how many were over 100 ms; the first feed creates it.
+  A log with a single request of the endpoint, from a test VM or from production, writes no count: its row says everything, a slow one is named when it is fed, and the older count stays with its own time.
+- A feed says something only about the requests in its window, so the window covers 24 hours, a whole day with its peak.
+  The hub's container log holds only a few minutes, so the operator follows it for that time: `timeout 24h docker logs --timestamps --follow <hub container> 2>&1 | python3 scripts/response_times.py`.
+  The command only reads the log, and the script writes once, at the end.
+- A release replaces the container and ends its log, so the window starts after the release and ends before the next one.
+- A short feed after a long one replaces its rows and its counts: a window of a few minutes is no proof that a violation is gone.
+- The rows entered before #3182 (2026-12-27) hold the newest request alone, until the next feed or measurement replaces them.
 
 ## A slow value of production stays
 
@@ -13,7 +26,7 @@ While the row is ignored it holds no release back, however old it is; when the i
 
 #3174 read the hub's log of production of 2026-12-27, 04:20:45 to 04:27:05 UTC, for the ignored device rows.
 In that window 11,794 of about 25,650 device requests took more than 100 ms, so one fast request does not show that its endpoint keeps the bound.
-`scripts/response_times.py` records the newest request alone and takes the ignore back when that one is within the bound, however many others of the same log are over it.
+Until #3182 `scripts/response_times.py` recorded the newest request alone and took the ignore back when that one was within the bound, however many others of the same log were over it.
 So #3174 entered the newest request only where it is over 100 ms; the six other endpoints keep their slow row of 2026-12-24 and its ignore.
 All requests of these endpoints in the window:
 

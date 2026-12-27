@@ -4,7 +4,7 @@ This document is part of [ADR-2032](../adr/2032-webhook-deliveries-replace-githu
 It was read from the code at commit `a3896471`.
 
 It lists every request that `src/agent_hub`, `src/agent_platform` and `src/agent_core` send to GitHub, without tests and without `src/agent_doubles`.
-The IDs H-01 to H-100 are stable; H-67 to H-70 are not used.
+The IDs H-01 to H-112 are stable; H-67 to H-70 are not used.
 
 Three findings shape the plan:
 
@@ -17,7 +17,7 @@ Three findings shape the plan:
   Amended on 2026-12-23: package S1b (#2177) takes the writes among those requests at the same `send` and matches each to its webhook delivery in memory (`agent_hub.github_echo`), sending nothing and counting no request a second time.
 - **The live-write job was not wired; it writes behind the switch `hub_pr_live` since #2801.**
   The hub's start registers `prflow.full_writer` on `live.WRITER` while the switches `hub_pr_orchestration` and `hub_pr_live` are on and the one App of DFX Agent is configured.
-  H-71, H-73, H-75 to H-77 and H-82 then go over E2; the reads H-72, H-74 and H-78 to H-81 are gone, since no write reads GitHub ([KONZEPT E-93](../KONZEPT.md#e-93)).
+  H-71, H-73, H-75 to H-77 and H-82 then go over E2; the reads H-72, H-74 and H-78 to H-81 are gone, since no write of this job reads GitHub ([KONZEPT E-93](../KONZEPT.md#e-93)); the job `measuring.publish` still does (section 1, callers of E2), a gap listed in KONZEPT part D.
 - **No redelivery job exists.**
   ADR-1937 section 4.7 describes listing and redelivering hook deliveries, but no code in these three trees calls a hooks or deliveries endpoint.
 
@@ -103,6 +103,8 @@ It is a `ScopedReaderApp` over E2 when the settings of the DFX Agent App exist, 
 - Amended on 2026-12-24: #2549 adds one caller to E2, the job `records.outside_light` (`agent_hub.records.outside_light.Dispatches`, role `coordinator`, operation `actions.dispatch`), only while the switch `pull_records_outside_hub` acts; it sends H-77 for a pull request outside the core list.
   With the role `coordinator` and the existing operation `actions.dispatch` it sends H-77, `POST /repos/{o}/{r}/actions/workflows/{file}/dispatches`, once per light workflow of a marked intent `ci_dispatch` or `ci_recover`, and nothing else (`Dispatcher._call`); it reads nothing at GitHub.
   Each marked intent is sent at most once (`prflow.live` leaves it out), at most `LIMIT` 100 per page and `PAGES` 10 pages per pass every 30 s; no new exit.
+- Amended on 2026-12-26: #2810 adds one caller to E2, the job `workflowruns.send` (`agent_hub.workflowruns.sender.Sender`, role `coordinator`, operations `actions.dispatch` and `actions.runs`).
+  It sends H-111 or H-112 once per request a user's agent stored (contracts/changes/WORKFLOW-RUNS.md), at most `LIMIT` 20 per pass every 5 s, and reads nothing at GitHub; no new exit.
 - Amended on 2026-12-24: #2490 adds one caller to the reader client (E1 and E2), the job `release.overview` (`agent_hub.release.overview.run_pass` → `read_one`), only while the switch `merge_requests` is on.
   For an open release pull request of DFXswiss/agent it asks GraphQL once per pair of its head and the head of `main`: one query per 100 commits `main` does not have (`PAGES` 40 at most) and one for the names of the migrations and the feature switches at both commits.
   The client's rate guard is asked before each read, every answer carries `rateLimit`, and a failed read is asked again after `RETRY` 60 seconds at the earliest.
@@ -116,6 +118,9 @@ It is a `ScopedReaderApp` over E2 when the settings of the DFX Agent App exist, 
   Once per finished measuring run it reads the heads of develop and of the branch `measuring/results`, the open pull request of that branch, the changed lists (`contents` and `git/blobs`) and the commit of the branch.
   It then sends `POST …/git/trees`, `POST …/git/commits`, `POST …/git/refs` or `PATCH …/git/refs/heads/measuring/results`, and `POST …/pulls` or `PATCH …/pulls/{n}`: at most 12 requests per run.
   A pass that fails is repeated every 30 seconds for at most six hours; the provider's rate guard holds it like every other caller.
+- Amended on 2026-12-27: #3205 adds one caller to E2, the job `measuring.source` (`agent_hub.measuring.sources.SourceReader`), with the role `reader` and the new operation `measuring.source`.
+  For a VM of a measuring run that waits for its source it sends `GET /repos/{o}/{r}/tarball/{sha}`, once per repository the VM needs, and keeps the link of the redirect, which it never follows; no code reaches the hub.
+  VMs that wait at the same time share a link, a failed read is repeated every 5 seconds for at most 20 minutes, and nothing is read while no VM waits; no new exit.
   No new exit.
 - Amended on 2026-12-23 (#2187): package S1c adds to the same job `deliveryledger.compare`, with no new exit:
   - E2, the App's JWT: `DfxAppProvider.hook_redeliver` (`POST /app/hook/deliveries/{id}/attempts`) and `DfxAppProvider.hook_address` (`GET /app/hook/config`, at most once an hour per hook), sent like `hook_page` as requests of the ledger.
@@ -256,6 +261,14 @@ One row per distinct call site: one endpoint in one function.
 | H-102 | src/agent_hub/automerge/rules/migrations.py | `_required` | REST | `GET …/git/blobs/{sha}` | The same build, for the new files of an ID series | Once per blob SHA, ≤ `MAX_NEW` 500, no ETag | Reader, core bucket, always counted (note 1) | The `-- requires:` lines per blob, kept without other content | Immutable |
 | H-103 | src/agent_hub/automerge/rules/migrations.py | `_released` | REST | `GET …/contents/{series directory}/released.txt` at the base | The same build, when the pull renames a migration of the base | 1 per series with a rename | Reader, core bucket, 304 free (note 1) | Whether a repair moves a released file | Minutes |
 | H-104 | src/agent_hub/prflow/cistatus.py | `StatusWriter.post` | REST | `POST /repos/{o}/{r}/statuses/{sha}` | `prflow.ci_status` 15 s, an entry that differs from the last one posted (#2915) | Once per change of the state of a head's light checks, about 4 per head; ≤ `POSTS` 15 per pass | WRITE; DFX Agent App `status.hub` | Status `agent/light-checks` on the head | Not replaceable |
+| H-105 | src/agent_hub/pulls/review_carry.py | `Reads.parents` | REST | `GET …/git/commits/{sha}` | Comparison of a new head with its reviewed head (ADR-2930), in the `pulls.read` pass | One per merge commit after the reviewed head, ≤ `MAX_STEPS` 20 | Reader, core bucket (note 1) | The parents of the branch's own commits | Per commit, immutable |
+| H-106 | src/agent_hub/pulls/review_carry.py | `Reads.compare` | REST | `GET …/compare/{base branch}...{sha}` | The same comparison | One per merged commit and one per head compared | Reader, core bucket (note 1) | The merge base and the pull request's own patches at a head | Per head, fixed once the base branch was taken in |
+| H-107 | src/agent_hub/pulls/review_carry.py | `Reads.text` | REST | `GET …/contents/{path}?ref={sha}` | The same comparison, only for a list of test runs or response times and for a file both sides changed | 4 per list, 2 per such file | Reader, core bucket (note 1) | The rows of a list, or whether a change has one place | Per commit, immutable |
+| H-108 | src/agent_hub/pulls/review_carry.py | `Reads.entries` | GraphQL | `Entries`: `Commit.file(path){mode oid}` of the changed files at four commits | The same comparison | One per 50 files (`FILES_PER_QUERY`) | Reader, GraphQL bucket | The mode and blob of each changed file | Per commit, immutable |
+| H-109 | src/agent_hub/pulls/review_carry.py | `Reads.pull` | REST | `GET …/pulls/{n}` | The same comparison, only outside the core repositories | One per comparison | Reader, core bucket (note 1) | Whether it is open, its head, its base branch and the default branch | Seconds |
+| H-110 | src/agent_hub/pulls/review_carry.py | `Reads.retargeted` | GraphQL | `RETARGETS`: `PullRequest.timelineItems` of the changes, forced pushes and deletions of the base branch | The same comparison, only when everything else proved the review | One per comparison | Reader, GraphQL bucket | Whether the base branch of the pull request was ever changed or rewritten | Until the next change |
+| H-111 | src/agent_hub/workflowruns/sender.py | `send` | REST | `POST …/actions/workflows/{file}/dispatches` | `workflowruns.send` for a stored start | Once per request, never retried | WRITE; `actions.dispatch` | Start a permitted workflow | Not replaceable |
+| H-112 | src/agent_hub/workflowruns/sender.py | `send` | REST | `POST …/actions/runs/{id}/rerun-failed-jobs` or `…/rerun` | `workflowruns.send` for a stored re-run | Once per request, never retried | WRITE; `actions.runs` | Run a finished run again | Not replaceable |
 
 Notes:
 
@@ -320,6 +333,7 @@ Notes:
     Amended on 2026-12-26: #2801 gives `status.hub`, `actions.dispatch` and `actions.runs` a caller behind the switch `hub_pr_live`, the writer `prflow.full_writer` (H-71, H-75 to H-77, H-82), and `pull.lifecycle` the same one (H-73).
     Amended on 2026-12-26: #2889 adds the operation `status.release` with its one caller, the job `release.records` (section 1, callers of E2).
     Amended on 2026-12-27: #3152 adds the operation `measuring.results` with its one caller, the job `measuring.publish` (section 1, callers of E2).
+    Amended on 2026-12-27: #3205 adds the operation `measuring.source` of the role `reader` with its one caller, the job `measuring.source` (section 1, callers of E2).
 15. The read budget of H-97 (#2549): the pass of 1 s takes at most `PER_PASS` 5 rows, so without a further bound it could send 18,000 reads an hour.
     `HOUR_MAX` bounds H-97 to 360 requests in any hour of the hub process, whatever the number of rows; a row that does not fit waits for the next room, the oldest read first.
     The budget is kept in the memory of each process (`Budget`): it bounds the one reader of one hub process and starts empty after a restart, so two hub processes reading with the same installation would each have their own 360.
@@ -490,6 +504,7 @@ Amended on 2026-12-26 (#3054): also the files of its pull are no longer read aga
 | H-101, H-103 | Builds of pulls that change a migration × (2 per series, plus 1 per series with a rename), mostly 304 |
 | H-102 | Once per blob SHA of a new migration |
 | H-104 | About 4 per head of an open pull request: waits, started, runs, ended; ≤ 60 per minute |
+| H-105 to H-110 | Once per head whose clean review names an earlier head; per pass ≤ 5 in and 5 outside the core repositories |
 
 Notes to the formulas:
 
@@ -686,6 +701,14 @@ The packages are those of ADR-2032 section 9; `-` means the row stays unchanged.
 | H-102 | `c-key` | No delivery carries a blob | Once per blob, only its requirements kept | S6 |
 | H-103 | `c-event` | `push` to the base branch that names the path | Once after such a push; the parsed result is kept | S6 |
 | H-104 | `write` | Its own `status` delivery confirms it | The write; it reads no GitHub answer, its runs come from the `workflow_run` deliveries of the mirror (#2915) | - |
+| H-105 | `c-key` | No delivery names a commit's parents for a merge the hub did not write | Once per commit | - |
+| H-106 | `c-key` | No delivery carries a comparison | Once per head, its result kept (ADR-2930) | - |
+| H-107 | `c-key` | No delivery carries a file | Once per head, its result kept (ADR-2930) | - |
+| H-108 | `c-key` | No delivery names a file's mode and blob | Once per head, its result kept (ADR-2930) | - |
+| H-109 | `c-key` | The hub keeps no base branch of a pull request outside the core repositories | Once per comparison, its result kept (ADR-2930) | - |
+| H-110 | `c-key` | The deliveries the hub received name a change of the base branch, but a lost one would be missed, so they prove none | Once per proven comparison, its result kept (ADR-2930) | - |
+| H-111 | `none` | A user's order; its run arrives as `workflow_run` | None; a write confirmed by `workflow_run` | - |
+| H-112 | `none` | A user's order; its attempt arrives as `workflow_run` | None; a write confirmed by `workflow_run` | - |
 
 Notes to the verdicts:
 
@@ -738,7 +761,7 @@ Notes to the verdicts:
 - H-83 to H-96: a person's call or command; each has the verdict of its kind and is not planned, so its package is `-`.
 - Package: H-03, H-08 and H-09 are S5, H-10 and H-11 are S7.
   A row of H-12 to H-63 whose verdict is only `c-key` or `c-event` is S6, every other one S8, except H-31 (`none`), which is `-`.
-  H-100 reads each blob once already, so it is `-`.
+  H-100 reads each blob once already and H-105 to H-110 keep their result, so they are `-`.
   Every other row is `-`.
 
 ### Rows that end with the records
@@ -759,10 +782,10 @@ A row that ends gets no new work in any package; its verdict and package above s
 | `a + c-event` | 2 |
 | `a + c-key` | 1 |
 | `b` | 8 |
-| `c-event` | 7 |
-| `c-key` | 21 |
+| `c-event` | 9 |
+| `c-key` | 28 |
 | `c-content` | 0 |
 | `c-token` | 10 |
-| `write` | 7 |
-| `none` | 12 |
-| Total | 96 |
+| `write` | 13 |
+| `none` | 9 |
+| Total | 108 |

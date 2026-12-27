@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/github-identities-list.response.json",
   "title": "GET /v1/me/github-identities response",
-  "description": "The GitHub identities the caller can open (own records and the company records of every organization the caller is an active member of), the defaults of those organizations and of the workgroups the caller reads and the workgroups each of those company records is enabled for (03-api.md section 4.8, ADR-078, ADR-113; enablement is absent from a hub before ADR-113).",
+  "description": "The GitHub identities the caller can open (own records and the company records of every organization the caller is an active member of), the defaults of those organizations and of the workgroups the caller reads and the workgroups each of those company records is enabled for (03-api.md section 4.8, ADR-078, ADR-113; enablement is absent from a hub before ADR-113). A paged answer adds next_before and total, has the primary record and the defaults first (the order of the request contract), names in defaults and enablement only the identities of its page and has no choices (contracts/changes/LISTS-ACCOUNT.md).",
   "type": "object",
   "properties": {
     "identities": {
@@ -37,12 +37,53 @@
       },
       "minItems": 0,
       "maxItems": 10000
+    },
+    "next_before": {
+      "$ref": "../common.json#/$defs/next_before"
+    },
+    "total": {
+      "type": "integer",
+      "description": "the identities of the list under the owner of the request, counted by the hub in the same statement as the rows, the same on every page; counted up to 10001: 10001 means more than 10000; only in a paged answer (contracts/changes/LISTS-ACCOUNT.md)",
+      "minimum": 0,
+      "maximum": 10001
     }
   },
   "required": [
     "identities",
-    "defaults",
-    "choices"
+    "defaults"
+  ],
+  "anyOf": [
+    {
+      "type": "object",
+      "description": "every identity, with choices; each field is checked by the properties above",
+      "properties": {
+        "identities": {},
+        "defaults": {},
+        "enablement": {},
+        "choices": {}
+      },
+      "required": [
+        "choices"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "one page, without choices",
+      "properties": {
+        "identities": {},
+        "defaults": {},
+        "enablement": {},
+        "next_before": {},
+        "total": {}
+      },
+      "required": [
+        "enablement",
+        "next_before",
+        "total"
+      ],
+      "additionalProperties": false
+    }
   ],
   "additionalProperties": false
 }

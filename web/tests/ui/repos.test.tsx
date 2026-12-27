@@ -5,7 +5,7 @@
 // tasks and the user's own ignore list; the live reload on the frame `pulls`; failures as readable texts.
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { Link, MemoryRouter, Route, Routes } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
 import { createI18n } from '../../src/core/i18n';
 import { HubError } from '../../src/core/net/signedFetch';
@@ -31,11 +31,13 @@ function wrap(t: TaskWorld, children: ReactNode) {
   );
 }
 
-function mount(t: TaskWorld, path: string) {
+/** The pages at `path`, with a link to `next` beside them. */
+function mount(t: TaskWorld, path: string, next?: string) {
   return render(
     wrap(
       t,
       <MemoryRouter initialEntries={[path]}>
+        {next !== undefined && <Link to={next}>next page</Link>}
         <Routes>
           <Route path="/o/:org/repos" element={<ReposScreen />} />
           <Route path="/o/:org/repos/all" element={<AllReposScreen />} />
@@ -509,6 +511,32 @@ describe('a repository', () => {
     expect(screen.getAllByTestId('repos.pull').map((row) => row.dataset.number)).toEqual(['7']);
   });
 
+  it('offers no author of the repository before while another one is read', async () => {
+    const t = await taskWorld();
+    serveSummary(t);
+    const held: { other?: () => void } = {};
+    t.client.on(`GET /v1/orgs/${t.org}/pulls`, async (_body, target) => {
+      const other = new URLSearchParams(target.split('?')[1] ?? '').get('repo') === 'other/repo';
+      if (other) await new Promise<void>((resolve) => (held.other = resolve));
+      return { pulls: [pullRow(1, { author: other ? 'second' : 'first' })], more: false, next: null };
+    });
+    mount(t, `/o/${t.org}/repos/dfxswiss/backend`, `/o/${t.org}/repos/other/repo`);
+    await screen.findByTestId('repos.pull');
+    fireEvent.click(screen.getByTestId('calm.filter.more')); // the authors stand behind "More filters"
+    const names = () => screen.queryAllByRole('option', { hidden: true }).map((option) => option.textContent);
+    expect(names()).toContain('first');
+    fireEvent.click(screen.getByText('next page'));
+    await waitFor(() => expect(held.other).toBeDefined());
+    expect(names()).toContain('without task'); // the filters are still open
+    expect(names()).not.toContain('first');
+    await act(async () => {
+      held.other!();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(names()).toContain('second');
+    expect(names()).not.toContain('first');
+  });
+
   it('keeps the rows while a live frame reads them again, and reads no further page after their old end', async () => {
     const t = await taskWorld();
     serveSummary(t);
@@ -647,7 +675,7 @@ describe('a repository', () => {
     act(() => frames.pulls(t.store, { org_id: t.org }));
     expect(await screen.findByTestId('repos.error')).toHaveAttribute('data-code', 'not_found');
     // the failed read is no read in progress: no loading text stays next to the error
-    expect(screen.queryByText('Reading the overview…')).toBeNull();
+    expect(screen.queryByText('Reading the pull requests…')).toBeNull();
     expect(screen.queryByTestId('repos.repo.empty')).toBeNull();
   });
 

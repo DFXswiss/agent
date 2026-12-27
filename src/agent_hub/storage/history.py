@@ -132,6 +132,13 @@ HUB = (("hub", ""),)
 OWNER = (("owner", "owner_id"),)
 """The owner of a subscription's row: a user or an organization (ADR-1892)."""
 
+_OWN_TEXT_KINDS = (
+    "'orchestrator_instructions', 'orchestrator_mission', 'orchestrator_repositories',"
+    " 'orchestrator_state', 'personal_rules'"
+)
+"""The credential kinds that are the user's own text, no secret: their history keeps the sealed text
+(`credential`)."""
+
 AGENT_SECRETS = ("bundle_ct", "user_ct", "handover_ct", "handover_sig", "claim_hash", "nonce")
 AGENT_WATCHED = (
     "user_id",
@@ -182,6 +189,7 @@ DEVICE_WATCHED = (
     "placement_pause_reason",
     "placement_paused_release",
     "runner_commit",
+    "host_name",
 )
 """Every column of `device` but its key, `updated_at`/`enrolled_at` and `load_score`/`load_measured_at`/`free_milli`/
 `free_binding` (a copy of the newest row of the append-only `device_load`, written with it on every heartbeat: the
@@ -317,14 +325,15 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         ),
         "platform_cred_wrap": (Kept(_user(), ("user_id", "cred_epoch", "platform_epoch"), excluded=("wrap",)),),
         "credential": (
-            # the personal rules are the user's own text and stay complete (sealed); every other kind is a secret.
+            # the personal rules and the mission of the user's orchestrators are the user's own text and stay complete
+            # (sealed); every other kind is a secret.
             # BEFORE: the history row exists before the cascade removes the record's children, which name their
             # owner through it (`github_app`)
             Kept(
                 (("owner", "owner_id"),),
                 ("id",),
                 excluded=("record_digest",),
-                when="OLD.kind = 'personal_rules'",
+                when=f"OLD.kind IN ({_OWN_TEXT_KINDS})",
                 suffix="history_rules",
                 timing="BEFORE",
             ),
@@ -332,7 +341,7 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
                 (("owner", "owner_id"),),
                 ("id",),
                 excluded=("ct", "record_digest"),
-                when="OLD.kind <> 'personal_rules'",
+                when=f"OLD.kind NOT IN ({_OWN_TEXT_KINDS})",
                 timing="BEFORE",
             ),
         ),
@@ -754,6 +763,8 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "merge_freeze": (Kept(ORG, ("org_id",)),),
         # a start of heavy checks as a platform action (20261223180000_ci_start): ended once, never deleted
         "ci_start": (Kept(WG, ("id",)),),
+        # a user's start or re-run of a workflow (20261226100904_workflow_run_request): ended once, never deleted
+        "workflow_run_request": (Kept(ORG, ("id",)),),
         # the merge managers of an organization (ADR-1660 amendment of 2026-12-18, 20261218190121_merge_managers):
         # ended, never deleted
         "merge_manager": (Kept(ORG, ("id",)),),
@@ -799,8 +810,13 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "measuring_run": (Kept(ORG, ("id",)),),
         "measuring_job": (Kept(ORG, ("id",)),),
         "measuring_row": (Kept(ORG, ("run_id", "list", "entry")),),
+        # 20261227073000_measuring_sources: a link opens a private repository for some minutes, so it is never kept
+        "measuring_source": (Kept(ORG, ("job_id", "placement"), excluded=("links",)),),
         # 20261226190000_measuring_placements: the setting is overwritten by an admin's next change
         "measuring_setting": (Kept(ORG, ("org_id",)),),
+        # the notes of tasks about a pull request (ADR-2925, 20261226153000_pull_note): only their delivery to the
+        # responsible task changes them, once, never deleted
+        "pull_note": (Kept(ORG, ("id",)),),
         # the merge constraints the hub keeps of a workgroup (ADR-1316 D-7, 20261219132049_wg_merge_constraints): one
         # row per workgroup, overwritten by the next publication, never deleted
         "wg_merge_constraints": (Kept(WG, ("wg_id",)),),
@@ -1157,6 +1173,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             " derived from hub.central_certificate, the verified platform log and hub.device, which keep every change"
             " (ML-05, 20261223114500_vm_images)",
         ),
+        "milestone_pr_check": (
+            "3c",
+            "the marks of the rows of milestone_pr whose kept state can be wrong, removed by the job"
+            " milestones.evaluate after its last check of them; the state itself is in pr_link and pr_link_watch"
+            " (20261226105659_milestone_pr_state)",
+        ),
         "session_open_count": (
             "3c",
             "the folded number of open sessions per workgroup and VM, summed from session_open_delta by the job"
@@ -1165,9 +1187,9 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "audit_count": (
             "3c",
-            "the number of audit rows per workgroup, organization, ten minutes and UTC day, action and result with"
-            " their seq range, counted by the job audit.counts; every row is in hub.audit"
-            " (20261226113000_audit_counts)",
+            "the number of audit rows per workgroup, organization, action and result in ten minutes, a UTC day"
+            " and seven days with their seq range, counted by the job audit.counts; every row is in hub.audit"
+            " (20261226113000_audit_counts, 20261227042009_count_weeks)",
         ),
         "audit_prefix_count": (
             "3c",
@@ -1192,9 +1214,9 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "operation_count": (
             "3c",
-            "the folded number of operations per workgroup, UTC hour and day, type, state and error code, summed from"
-            " operation_count_delta by the job analysis.operation_counts and removed at 0; every operation is in"
-            " hub.operation (20261226160742_operation_counts)",
+            "the folded number of operations per workgroup, UTC hour, day and seven days, type, state and error code,"
+            " from operation_count_delta by the job analysis.operation_counts and removed at 0; every operation is in"
+            " hub.operation (20261226160742_operation_counts, 20261227042009_count_weeks)",
         ),
         "operation_count_delta": (
             "3c",
@@ -1416,7 +1438,7 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         "audit_count_cursor": (
             "cursor",
             "one row, the last audit row the job audit.counts took into audit_count, seeded by its migration and moved"
-            " by its steps (V54, 20261226113000_audit_counts); not exported, so a restored hub counts its audit again",
+            " by its steps (V54, 20261226113000_audit_counts); not exported, a restore counts its audit again",
         ),
         "topic_move_scan": (
             "cursor",

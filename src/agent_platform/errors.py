@@ -573,6 +573,29 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "The personal rules come as Markdown on stdin: at least one character that is not white space, at most 20000 "
         "characters, no NUL character (`agent-platform rules set < rules.md`)."
     ),
+    ("invalid_argument", "mission_invalid"): (
+        "The content does not fit the document. `mission`: 1-20000 characters; `state`: 1-40000 characters; "
+        "`repositories`: at most 200 `owner/name`, one per line, each once; `instructions`: at most 100, a JSON list "
+        'of {"text": 1-4000 characters, "date": "YYYY-MM-DD"} as `agent-platform mission show --doc instructions` '
+        "prints it. No text is only white space or holds a NUL character."
+    ),
+    ("invalid_argument", "mission_size"): (
+        "The document is larger than one record holds (`max_bytes`, UTF-8): shorten it, for example by the points of "
+        "the state that are done."
+    ),
+    ("invalid_argument", "mission_base_missing"): (
+        "The document is stored already (`version`, `record`): read it (`agent-platform mission show --doc <doc>`), "
+        "carry your change over and name what you read with `--base-version` and `--base-record`."
+    ),
+    ("invalid_argument", "mission_base_stale"): (
+        "Another orchestrator or the user wrote the document meanwhile, or deleted it and created it again (`version` "
+        "and `record` are the present ones; 0: nothing is stored), and nothing was changed: read it again "
+        "(`agent-platform mission show --doc <doc>`), carry your change over and name what you read with "
+        "`--base-version` and `--base-record`."
+    ),
+    ("invalid_argument", "mission_file"): (
+        "`--file` is no readable UTF-8 text file: name another one, or give the content on stdin with `--text -`."
+    ),
     ("invalid_argument", "period_invalid"): (
         "The period of an analysis is `--days` (1-92) or `--since`, with an optional `--until`: ISO-8601 times with a "
         "time zone, `since` before `until`, at most 92 days."
@@ -665,6 +688,11 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "The KAS login belongs to the organization now, so no own KAS login is stored any more. Store the "
         "organization's with this version of the tool (`agent-platform credentials set-kas --login <login> --org "
         "<org_id>`, password on stdin) and move an own one with `agent-platform credentials move-kas --org <org_id>`."
+    ),
+    ("hub_refused", "orchestrator_only"): (
+        "The shared mission belongs to the user's orchestrators: the hub gives it to the user, to the user's own "
+        "agents and to the user's hosted orchestrator, never to the session of a task. Work on with the instruction "
+        "of your task."
     ),
     ("hub_refused", "human_only"): (
         "This step stays with the person. A session makes nobody an admin of an organization where the person cannot "
@@ -916,6 +944,33 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "nothing was sent. It is switched per environment by the platform, not by a setting of yours: a person with "
         "write access starts them with the comment `/agent-ci run <head sha> [<check> ...]` on the pull request, and "
         "run the command again once it is switched on."
+    ),
+    ("hub_refused", "workflow_run_not_kept"): (
+        "None of your organizations keeps this repository at the hub; nothing was sent. Check its name with "
+        "`agent-platform pr list --org <org_id>`, or name the organization with `--org`."
+    ),
+    ("hub_refused", "workflow_run_request_unknown"): (
+        "None of your organizations holds a request with this ID: the answer of `workflow-run start` and `workflow-run "
+        "rerun` names it as `request.id`; `--org` names its organization."
+    ),
+    ("hub_refused", "run_active"): (
+        "One run at a time holds this branch, and `run_id` or `request` names the one in the way; nothing was started. "
+        "Follow it with `agent-platform workflow-run list --repo <owner>/<name> --branch <branch>` or `agent-platform "
+        "workflow-run show <request>`, and ask again once it ended."
+    ),
+    ("hub_refused", "runs_unknown"): (
+        "The hub's copy of this repository's runs is not whole and current now, so it cannot tell whether one is going "
+        "on; nothing was started. Ask again later: `current` of `agent-platform workflow-run list --repo "
+        "<owner>/<name> --branch <branch>` is true once it can, and no unfinished run there lacks its `workflow`."
+    ),
+    ("hub_refused", "inputs_unknown"): (
+        "A re-run keeps the inputs its run was started with, and the hub cannot tell that they are the permitted ones; "
+        "nothing was started. Start the workflow anew with `agent-platform workflow-run start`, which gives it the "
+        "inputs of the hub's reviewed list."
+    ),
+    ("hub_refused", "not_permitted"): (
+        "The hub's reviewed list does not permit this workflow on this branch; nothing was started. `agent-platform "
+        "workflow-run list --repo <owner>/<name>` shows what it permits where."
     ),
     ("hub_refused", "ci_start_not_kept"): (
         "The hub keeps no such pull request of a repository it coordinates for your organizations; nothing was sent. "

@@ -128,13 +128,15 @@ _FINISHED_DRAFTS = _FINISHED_PULLS.replace("NOT p.draft", "p.draft", 1)
 `core_pull_finished_draft`."""
 _REVIEWED_ONCE = _FINISHED_PULLS.replace("NOT p.draft AND ", "", 1).replace(
     hubfacts.FINISHED,
-    "p.review1_on_head AND p.review1_result = 'no_defect' AND p.ci <> 'failure' AND (lower(r.full_name), p.base) IN ("
+    "p.review1_on_head AND p.review1_result = 'no_defect' AND p.ci <> 'failure'"
+    " AND (p.review2_on_head AND p.review2_result = 'defects') IS NOT TRUE AND (lower(r.full_name), p.base) IN ("
     + ", ".join(f"('{repo}', '{base}')" for repo, base in sorted(selfmerge.REVIEW2_AFTER))
     + ")",
     1,
 )
 """The same for the pull requests, drafts or not, whose Review 2 follows the merge (`selfmerge.REVIEW2_AFTER`): a clean
-Review 1 is enough. Read only while the switch `hub_self_merge` is on, through the partial index
+Review 1 is enough, but for a head whose Review 2 has defects: the decision holds it, so it takes no place of another
+one. Read only while the switch `hub_self_merge` is on, through the partial index
 `core_pull_review1_clean`."""
 _LINKS_OF = (
     "SELECT i.wg_id, i.epoch, i.tag, max(d.built) AS built"

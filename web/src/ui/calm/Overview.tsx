@@ -1,10 +1,11 @@
 // The overview of a calm landing page (ADR-796: at most 1.5 screens on a desktop, 3 on a phone, at most 10 items per
 // list): up to six summary figures (label, value, an optional hint and tone), then the first rows of a list as the
 // caller renders them (`OverviewList` or a `ResponsiveTable`), then the link "Show all {n}" to the sub-page when the
-// list has more, and an optional folded line for a remainder group ("12 unused subscriptions") that opens in place or
-// leads to its own page. A list of an overview carries `data-calm-list` and its items `data-calm-item`, so a guard can
-// count them. This is the one preview of a list on a page that shows anything else as well: at most ten entries, and one
-// link with the hub's total to the page of the list, which takes the chosen filters along (`filters`).
+// list has more ("Show all" while nobody knows how many), and an optional folded line for a remainder group ("12 unused
+// subscriptions") that opens in place or leads to its own page. A list of an overview carries `data-calm-list` and its
+// items `data-calm-item`, so a guard can count them. This is the one preview of a list on a page that shows anything
+// else as well: at most ten entries, and one link with the hub's total to the page of the list, which takes the chosen
+// filters along (`filters`).
 import '../../core/i18n/lazy/calm';
 import type { ComponentType, ReactNode } from 'react';
 import { Link } from 'react-router-dom';
@@ -44,9 +45,9 @@ export interface OverviewProps {
   /** The first rows of the list, rendered by the caller. */
   readonly children?: ReactNode;
   /** The size of the whole list as the hub names it, never a number the page counted itself: the link to the sub-page
-   *  (`allTo`) names it and appears when it is above `limit`. Null: the hub's answer has no total, or one past the
-   *  bound of its count, which is no number of the list; the link then names no number and appears while the hub has
-   *  more than it delivered (`more`). */
+   *  (`allTo`) names it and appears when it is above `limit`. Null or absent: the hub's answer has no total, or one past
+   *  the bound of its count, which is no number of the list; the link then stands without a number (C3) and appears
+   *  while the hub has more than the rows shown (`more`). */
   readonly total?: number | null;
   readonly more?: boolean;
   /** The entries the list shows here, at most `OVERVIEW_LIMIT`. */
@@ -67,7 +68,7 @@ export interface OverviewProps {
 const LINK = 'inline-flex min-h-11 items-center self-start text-sm text-blue-800 underline';
 
 export function Overview(props: OverviewProps) {
-  const { figures = [], total = 0, limit = OVERVIEW_LIMIT, allTo, remainder, testId = 'calm.overview' } = props;
+  const { figures = [], total = null, limit = OVERVIEW_LIMIT, allTo, remainder, testId = 'calm.overview' } = props;
   const { t, locale } = useI18n();
   const whole = allTo !== undefined && (total === null ? props.more === true : total > limit);
   return (
@@ -133,7 +134,7 @@ export function Overview(props: OverviewProps) {
               {...(total !== null && { 'data-total': total })}
             >
               {total === null
-                ? t('calm.overview.show-all.unknown')
+                ? t('calm.overview.show-all.more')
                 : t('calm.overview.show-all', { count: formatNumber(total, locale) })}
             </Link>
           )}

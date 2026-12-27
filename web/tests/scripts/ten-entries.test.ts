@@ -193,7 +193,7 @@ describe('what a "more" control says', () => {
       ['b.more', ['Further', 'Mehr laden']],
     ]);
     expect(moreKeys(texts)).toEqual(['a.more', 'b.more']);
-    expect(catalogTexts(WEB_DIR).get('calm.overview.show-all.unknown')).toEqual(['Alle anzeigen', 'Show all']);
+    expect(catalogTexts(WEB_DIR).get('calm.overview.show-all.more')).toEqual(['Alle anzeigen', 'Show all']);
   });
 });
 

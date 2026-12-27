@@ -826,7 +826,7 @@ class SessionManager:
             raise SessionError("request_invalid") from None
         except (unit.UnitError, OSError, ValueError):
             raise SessionError("sandbox_failed") from None
-        return start, text, harness.selected(rules.text, facts.audience, switches)
+        return start, text, harness.rules_text(rules, facts.audience, switches)
 
     def _create(
         self, session_id: str, data: Mapping[str, Any], digest: str, staged: contexts.Staged | None = None

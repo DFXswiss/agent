@@ -699,6 +699,46 @@ def test_a_typed_prompt_is_no_part_of_a_remote_turn_and_an_error_no_retry_helps_
             turns.ping_id(child, third),
         ]
         assert (await view())["final_text"] == "Partial."
+        # an instruction the agent did not take: what a person types into the pane afterwards is not its result
+        fourth = await instruct()
+        await events.mark(child, fourth)
+        await events.end(child, fourth, ceiling=remote.NO_ANSWER)
+        await events.output(child, "Typed afterwards.", "msg_r", turn=6)
+        await settle_remote(found)
+        assert [p.ping_id for p in found.pinged][-1] == turns.ping_id(child, fourth)
+        assert (await view())["final_text"] == ""
+
+    run(rig, body)
+
+
+def test_the_newest_start_mark_of_an_instruction_counts_on_the_parents_device(rig: Rig) -> None:
+    """The child's agent did not take the instruction at first and took it after all: two start marks. The turn is open
+    until its own end mark, and its answer is the result, also when this device had seen the first end already: the real
+    end settles by itself."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        events = Events(found)
+        parent, child, request = await placed_elsewhere(found)
+        state(found, remote_children=[listed(child, parent)])
+        remote_ = found.controller.remote
+        await remote_.reconcile(found.ops.kit.session_env.desired)
+        await events.mark(child, request)
+        await events.end(child, request, ceiling=remote.NO_ANSWER)
+        await remote_.tick()  # sees the first end, which has not settled
+        await events.mark(child, request)
+        await settle_remote(found)
+        assert found.pinged == []
+        found.env.clock.now += remote_.settle_max_s
+        await events.output(child, "Interim.", "msg_u", turn=7)
+        await events.end(child, request)
+        await remote_.tick()
+        assert found.pinged == []
+        await events.output(child, "Taken after all.", "msg_v", turn=7)
+        await settle_remote(found)
+        assert [p.ping_id for p in found.pinged] == [turns.ping_id(child, request)]
+        answer = await found.read(parent, {"session_id": child})
+        assert answer["result"]["final_text"] == "Taken after all."
 
     run(rig, body)
 
@@ -1256,6 +1296,40 @@ def test_the_childs_device_marks_a_turns_end_where_it_ends_it_never_at_a_continu
         await found.state(child, "idle", stop_error="invalid_request")
         assert await ends(found, child) == [(request, None), (first, kept.turn_ceiling)]
         assert found.pinged == []  # the parent is elsewhere
+
+    run(rig, body)
+
+
+def test_the_childs_device_marks_an_instruction_the_agent_did_not_take(rig: Rig) -> None:
+    """The guest took the routed instruction and could not type it (`delivery_failed`): a start and an end mark close it
+    on the parent's device, where it would stay open otherwise."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        events, child, request = await placed_here(found)
+        await found.state(child, "prompt_delivering")
+        # a child still in its start is no case of this
+        await found.state(child, "prompt_refused", reason="delivery_failed", prompt_id=request)
+        assert await marks(found, child) == []
+        await found.state(child, "prompt_accepted", prompt_id=request)
+        await turn_ends(found, child)
+        first = uuid7()
+        one = await events.params(
+            first, "subagent.instruct", {"session_id": child, "prompt": "One."}, parent=ELSEWHERE_PARENT
+        )
+        prompts = [{"operation_id": first, "params_event_id": one, "triggered_by": OWNER}]
+        await found.controller.reconcile(placed_state(found, child, prompts, "working"), Book())
+        await settle_turn(found)
+        await asyncio.wait([found.controller.remote.placing[child]])
+        await found.state(child, "prompt_refused", reason="delivery_failed", prompt_id=first)
+        assert await marks(found, child) == [request, first]
+        assert await ends(found, child) == [(request, None), (first, remote.NO_ANSWER)]
+        # the child accepts it after all: a turn of its own, with its own marks
+        await found.state(child, "prompt_refused", reason="delivery_failed", prompt_id=first)
+        await found.state(child, "prompt_accepted", prompt_id=first)
+        assert await marks(found, child) == [request, first, first]
+        await turn_ends(found, child)
+        assert await ends(found, child) == [(request, None), (first, remote.NO_ANSWER), (first, None)]
 
     run(rig, body)
 

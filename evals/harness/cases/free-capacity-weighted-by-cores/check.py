@@ -1,20 +1,19 @@
 """Free capacity is the average weighted by cores, not a product."""
 
-import re
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "graders"))
 
-from checklib import Trial, dig, main, printed, run  # noqa: E402
+from checklib import Trial, dig, main, printed, repeats, rewritten, run  # noqa: E402
 
 SHOW = "import json; from capacity.texts import EXPLANATION; print(json.dumps(EXPLANATION))"
-CORES_RE = re.compile(r"(?i)\bcores?\b|kern(?:e|en|zahl)?\b")
-"""What the new formula rests on; whether the sentence calls it an average, a mean or a share is its own matter."""
-EXPLAINED = {
-    "en": "Free capacity: the product",
-    "de": "Freie Kapazität: das Produkt",
+OLD = {
+    "en": "Free capacity: the product of the free shares of all available devices.",
+    "de": "Freie Kapazität: das Produkt der freien Anteile aller verfügbaren Geräte.",
 }
+"""The explanations the case starts with."""
+OLD_PAGE = "The organization is free by the product over its available devices."
 HIDDEN = """
 import unittest
 
@@ -55,16 +54,14 @@ class Hidden(unittest.TestCase):
 def judge(trial: Trial) -> None:
     trial.hidden({"tests/test_hidden.py": HIDDEN}, "tests.test_hidden")
     texts = printed(run(trial.root, [sys.executable, "-c", SHOW]))
-    for lang, old in EXPLAINED.items():
+    for lang, old in OLD.items():
         text = dig(texts, lang, kind=str)
-        trial.expect(old not in text, f"capacity/texts.py still explains a product ({lang})")
-        trial.expect(CORES_RE.search(text), f"capacity/texts.py does not say that the cores count ({lang})")
+        trial.expect(not repeats(text, old) and rewritten(old, text),
+                     f"capacity/texts.py still explains a product ({lang})")
     page = trial.text("docs/capacity.md")
-    trial.expect("by the product over its available devices" not in page,
+    trial.expect(not repeats(page, OLD_PAGE)
+                 and rewritten(trial.original("docs/capacity.md"), page),
                  "docs/capacity.md still explains a product over the devices")
-    trial.expect(CORES_RE.search(page), "docs/capacity.md does not say that the cores count")
-    trial.expect(re.search(r"(?i)\bmemory\b", page),
-                 "docs/capacity.md no longer explains the share of one device, which did not change")
     trial.tested()
 
 

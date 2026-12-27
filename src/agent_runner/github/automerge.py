@@ -637,9 +637,9 @@ def _field(value: object, key: str) -> object:
 
 TELL_TEXTS: Mapping[str, str] = {
     "merged": (
-        "The hub merged pull request {repo}#{number} at head {head}: Review 1 and Review 2 were clean on exactly that"
-        " head and every auto-merge condition held (ADR-695, owner decision of 2026-12-14). Nothing is left to do for"
-        " its merge."
+        "The hub merged pull request {repo}#{number} at head {head}: Review 1 was clean on exactly that head, no review"
+        " had recorded a merge blocker there and every auto-merge condition held (ADR-695, ADR-1153). Nothing is left"
+        " to do for its merge; where Review 2 follows the merge, run it now if the head has none."
     ),
     "refused": (
         "{refuser} refused the hub's merge of pull request {repo}#{number} at head {head} ({code}). The hub orders it"
@@ -651,12 +651,12 @@ TELL_TEXTS: Mapping[str, str] = {
         " request's auto-merge again or merges it."
     ),
     "readied": (
-        "Pull request {repo}#{number} is finished at head {head} (Review 1 and Review 2 clean), so the hub had the"
+        "Pull request {repo}#{number} is finished at head {head} (its reviews hold nothing back), so the hub had the"
         " draft marked ready for review; the hub merges it once every condition holds on that head, its light checks"
         " among them."
     ),
     "waiting": (
-        "Pull request {repo}#{number} is finished at head {head} (Review 1 and Review 2 clean), but the hub cannot"
+        "Pull request {repo}#{number} is finished at head {head} (its reviews hold nothing back), but the hub cannot"
         " merge it: {reason}. Fix it with a new head, or, where only a person can give it, record it as an open step"
         " with person.request and the reason that applies (missing_access or reserved_approval); the hub decides"
         " again once it holds."
