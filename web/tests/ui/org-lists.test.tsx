@@ -10,22 +10,17 @@ import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { formatTime } from '../../src/core/encoding/time';
 import { createI18n } from '../../src/core/i18n';
 import { HubError } from '../../src/core/net/signedFetch';
-import type { DeviceRow } from '../../src/core/org/devices';
 import { type Directory, EMPTY_DIRECTORY } from '../../src/core/tasks/directory';
-import type { InviteRow } from '../../src/core/org/invites';
 import type { ListPage } from '../../src/core/org/pages';
 import type { MemberRow } from '../../src/core/org/members';
 import type { WorkgroupRow } from '../../src/core/org/workgroups';
 import type { PlatformInviteRow } from '../../src/core/platform/invites';
-import { DEVICE_MAX_ROWS, DeviceList, deviceListRows } from '../../src/ui/screens/devices/DevicesScreen';
 import { MAX_ROWS, PAGE, sameValue } from '../../src/ui/screens/members/lists';
 import { MEMBER_MAX_ROWS, MemberList } from '../../src/ui/screens/members/MembersScreen';
-import { InviteList } from '../../src/ui/screens/members/OpenInvites';
 import { usePagedList } from '../../src/ui/screens/members/usePagedList';
 import { PlatformInviteRows } from '../../src/ui/screens/platform-invites/PlatformInvitesScreen';
 import { WorkgroupList } from '../../src/ui/screens/workgroups/WorkgroupsScreen';
 import { I18nProvider } from '../../src/ui/i18n';
-import { toEnd } from './reach';
 
 // the default device line of a workgroup row reads the workgroup from the hub (KOR-41): counted, not sent
 const placementReads = vi.hoisted(() => ({ count: 0 }));
@@ -193,68 +188,6 @@ describe('organization lists at volume', () => {
     // only rendered rows read their default device (never one read per workgroup of the org)
     expect(placementReads.count).toBeGreaterThan(0);
     expect(new Set(screen.getAllByTestId('workgroups.item').map((row) => row.dataset.wg)).size).toBe(MAX_ROWS);
-  });
-
-  it('renders at most the window of 600 devices, with bounded workgroup chips', () => {
-    const rows = ids('d').map((id): DeviceRow => ({
-      id,
-      label: null,
-      kind: 'org',
-      platformSeq: null,
-      decertified: false,
-      workgroups: wgs,
-      explicit: wgs,
-      org: false,
-      selfJoined: false,
-      hub: null,
-    }));
-    const context = { admin: false, toOrg: false, names, onOpen: () => undefined };
-    show(<DeviceList items={deviceListRows(rows, context, null)} actions={{ org: 'o', flip: () => undefined }} />);
-    // its cards are heavy rows: a window of one page (`DEVICE_MAX_ROWS`, ADR-086 section 1), not the table's
-    expect(shown('devices.list').rows).toBe(DEVICE_MAX_ROWS);
-    expect(screen.getByTestId('devices.list.older')).toBeInTheDocument();
-    toEnd('devices.list');
-    expect(shown('devices.list').rows).toBe(DEVICE_MAX_ROWS);
-    const first = screen.getAllByTestId('devices.item')[0]!;
-    // the workgroups are one quiet line
-    expect(within(first).getByTestId('devices.item.wgs')).toHaveTextContent('Group 0, Group 1');
-    expect(within(first).getByTestId('devices.item.wgs')).toHaveTextContent('Group 19');
-  });
-
-  it('windows 600 open invitations and asks the loader for the next page', () => {
-    const rows = ids('i').map((id): InviteRow => ({
-      invite_id: id,
-      kind: 'device',
-      state: 'open',
-      status: 'open',
-      accepted_by: null,
-      created_at: formatTime(Date.now()),
-      expires_at: formatTime(Date.now() + 3_600_000),
-      created_by: 'u',
-    }));
-    const loadMore = vi.fn();
-    const onRevoke = vi.fn();
-    const paging = { hasMore: true, loading: false, failed: false, loadMore };
-    const view = show(
-      <InviteList prefix="devices.invites" rows={rows} busy={false} onRevoke={onRevoke} paging={paging} />,
-    );
-    const invites = () => screen.getAllByTestId('devices.invites.item');
-    expect(invites()).toHaveLength(MAX_ROWS);
-    for (let i = 0; i < 20 && screen.queryByTestId('devices.invites.rows.below') !== null; i += 1)
-      fireEvent.click(screen.getByTestId('devices.invites.rows.below'));
-    expect(invites()).toHaveLength(MAX_ROWS);
-    // the window reached the loaded end (the oldest rows dropped at the other end): "Load more" for the next page
-    expect(screen.getByTestId('devices.invites.rows.above')).toBeInTheDocument();
-    expect(screen.getByTestId('devices.invites.rows.load-more')).toBeInTheDocument();
-    view.unmount();
-    show(
-      <InviteList prefix="members.invites" rows={rows.slice(0, 3)} busy={false} onRevoke={onRevoke} paging={paging} />,
-    );
-    fireEvent.click(screen.getByTestId('members.invites.rows.load-more'));
-    expect(loadMore).toHaveBeenCalledTimes(1);
-    fireEvent.click(screen.getAllByTestId('members.invites.menu.more')[0]!);
-    fireEvent.click(screen.getByTestId('members.invites.revoke'));
-    expect(onRevoke).toHaveBeenCalledWith('i0000');
   });
 
   it('windows 600 platform invitations and pages them', () => {

@@ -162,8 +162,8 @@ const VIEWS: Readonly<Record<string, string>> = {
   TaskBoard: 'src/ui/screens/tasks/TaskTable.tsx',
   TaskBoardCard: 'src/ui/screens/tasks/TaskTable.tsx',
   // a device once, as its card on the page "Devices", with its VMs below it (ADR-760); the monitoring page links there
-  DeviceList: 'src/ui/screens/devices/DevicesScreen.tsx',
-  DeviceCard: 'src/ui/screens/devices/DevicesScreen.tsx',
+  // both forms of the detail of one device: the dialog of the page "Devices" and the page of the device
+  DeviceCard: 'src/ui/screens/devices/DeviceDetail.tsx',
   // ADR-1006: the removals the admins of an organization owe for retired org devices, above the device list only
   RetiredNotices: 'src/ui/screens/devices/DevicesScreen.tsx',
   // ADR-1006 C9: the one place of the retirement is the page of one device of the platform overview, at its end, with
@@ -687,6 +687,8 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
   '/o/:org/devices': [
     // the accounts and access of the members count the workspace's devices apart and lead to their details (ADR-1811)
     'src/ui/screens/members/AccessParts.tsx',
+    // the addresses of its own list pages and their way back
+    'src/ui/screens/devices/paths.ts',
     'src/ui/screens/home/Actions.tsx',
     'src/ui/screens/monitoring/MonitoringScreen.tsx',
     'src/ui/shell/AccountMenu.tsx',
@@ -830,6 +832,20 @@ const SUB_PAGES: Readonly<
   '/settings/connections/vault': {
     landing: '/settings/connections',
     module: 'src/ui/settings/sections/vault/VaultView.tsx',
+  },
+  // the list pages of the devices of an organization (06-web.md section 7.3)
+  '/o/:org/devices/all': {
+    landing: '/o/:org/devices',
+    module: 'src/ui/screens/devices/AllDevicesScreen.tsx',
+  },
+  '/o/:org/devices/invites': {
+    landing: '/o/:org/devices',
+    module: 'src/ui/screens/devices/DeviceInvitesScreen.tsx',
+  },
+  // one device with every VM of the reader's workgroups on it
+  '/o/:org/devices/:device': {
+    landing: '/o/:org/devices',
+    module: 'src/ui/screens/devices/DeviceScreen.tsx',
   },
   // the full list of "Who used how much" of the monitoring page, the runner capacity per person (08-monitoring.md
   // section 6.3)

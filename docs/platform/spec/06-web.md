@@ -333,6 +333,15 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 - Route: `/o/:org/devices`
   - Screen: devices (§7.3)
   - Right: org:member (edit: admin / private-org writer)
+- Route: `/o/:org/devices/all`
+  - Screen: every device of the organization, `?state=retired` the retired ones still to remove (§7.3)
+  - Right: org:member (the retired ones: admin)
+- Route: `/o/:org/devices/invites`
+  - Screen: every open device invitation (§7.3)
+  - Right: org:admin
+- Route: `/o/:org/devices/:device`
+  - Screen: one device with every VM of the reader's workgroups on it, `?vm=` one VM with its sessions (§7.3)
+  - Right: org:member
 - Route: `/o/:org/monitoring`
   - Screen: monitoring (§9.1)
   - Right: org:member
@@ -4051,18 +4060,18 @@ Both pages are calm pages (ADR-796): a landing page (the newest ten conversation
   A member who is no admin sees none of it, and the page does not ask the hub for it.
 - Volume (ADR-086 §1): the members, the open invitations and every other list of §7.1–§7.4 on a page that shows anything else as well show their first ten rows, and "Show all {n}" leads to the list page (§12.3c C3).
   The list pages are windowed lists (§12.4: 100 rows at first, 50 more while scrolling, at most 200 rendered) in the order stated here (members: admins first, then by name).
-  The device cards of §7.3 are heavy rows: their list renders at most one page of 50 (`DEVICE_MAX_ROWS`, ADR-086 §1 "Weight, not only rows"), since 100 cards measured 6 103 elements, over the page budget of 6 000 (KOR-35).
   The member rows of §7.1 are heavy rows as well: their list renders at most two pages of 50 (`MEMBER_MAX_ROWS`, ADR-086 §1 "Weight, not only rows"), since 200 rows of an org with 20 workgroups measured 9 000 elements, over the page budget of 6 000 (KOR-35).
   The rows are built once per change of their inputs (log, names, the hub's list) and re-render only
   when their content changed.
   A row's workgroup chips show the first 8 and one link "Show all {n}" to the list page of the row's workgroups.
   Present state: the members come complete with `GET /v1/orgs/{org}` (ADR-086 §2) and are not paged.
   Target (§12.3c C3): a page that shows anything else as well reads at most ten members and the hub's total, and only the list page reads larger pages.
-- Hub paging (ADR-086 §2, `core/org/pages.ts`), present state: the open invitations (§7.1, §7.3), the devices (§7.3), the platform
-  candidates (§7.3) and the platform invitations (§7.4) read the hub's list page by page (`before`/`limit`; 100 rows,
-  devices 200) – the first page, the next one only with the control "Load more" below the list (also when a page holds no
+- Hub paging (ADR-086 §2, `core/org/pages.ts`), present state: the open user invitations (§7.1), the platform
+  candidates (§7.3) and the platform invitations (§7.4) read the hub's list page by page (`before`/`limit`; 100 rows) –
+  the first page, the next one only with the control "Load more" below the list (also when a page holds no
   row the verified log keeps open).
   That control is an open place of the rule of §12.3c and no form of its own: each of these lists stands in the lists of open places (`web/tests/scripts/ten-entries/`), and the control goes when its area is brought to the rule.
+  The devices and the open device invitations (§7.3) stand at the rule: their page asks for ten rows and the total, their list pages read pages of 200 and 100 rows while scrolling.
   Target (§12.3c C3, C4): on a page that shows anything else as well each of these lists asks the hub for at most ten rows and the total; only its list page reads pages of 100 or 200 rows, the next one while scrolling.
   A re-read (log change, creation, revocation, the device presence poll) reads the loaded
   range again: the same number of pages from the newest one.
@@ -4183,7 +4192,10 @@ The measured values open by themselves only for the warnings of the host beside 
   disk bar or the free disk, network, runtime as uptime, reachability as presence and "Unreachable", state as presence
   and a stopped synchronisation, free capacity as the rest of the memory bar, the prepared VMs and the capacity badge;
   the history of each in its charts.
-- List (windowed, §7.1; newest device first): label (decrypted `device.profile`), kind (platform/org), online state,
+- List: the page "Devices" shows the ten newest devices as a card table in the hub's order (`GET /v1/orgs/{org}/devices?retired=none&limit=10`) and "Show all {n}" with the hub's total to `/o/:org/devices/all`, the windowed list of every device with a search and, for admins, the filter "State" (`?state=retired`).
+  The name of a device opens its detail: the card, and of each opened level – VMs, the sessions of a VM, the work VMs of a session – the first ten entries with one link to the page of the device `/o/:org/devices/:device` (`?vm=` for one VM), which lists every one.
+  The numbers of these levels are those of the monitoring overview; while the hub cut its sessions the link names no number.
+  The card shows: label (decrypted `device.profile`), kind (platform/org), online state,
   last seen, agent version, assigned workgroups (chips bounded as in §7.1) or **"Whole organization"**, first the
   device's **load** (rule E-71, ADR-819 §10): its one load score in percent ("Load 63%", the number the hub places new
   sessions by) with its two inputs as two bars of one style, one under the other – the CPU use and the RAM use of the
@@ -4214,13 +4226,13 @@ The measured values open by themselves only for the warnings of the host beside 
   "Sessions (3 of 16)", the limit the hub's `session_limit`, are the drill-down of the card, ADR-760); for a platform device the line "Organizations served: 12" and, when it joined this
   organization by itself, "Joined by itself, without an assignment by an admin" (`serves` of the hub's list, ADR-471;
   its sessions and VMs are not repeated, the details above name them).
-  The rows come from the verified log, the presence from the hub's list (pages of
-  200, newest enrolment first, §7.1): while older pages exist the list ends with the last device the loaded pages
-  name, and scrolling reads the next page; once the hub's list is complete every device of the log is shown (one
+  The rows come from the verified log, the presence from the hub's list (newest enrolment first; the list page reads pages of 200): while older pages exist the list ends with the last device the loaded pages
+  name, and on the list page scrolling reads the next one; once the hub's list is complete every device of the log is shown (one
   the hub did not send with "status unknown") except one whose hub row carries `retired` (ADR-1006: in no list, count
   or choice; its admins see the owed removal instead).
   The presence poll (every 15 s while visible) and a log change read
   the loaded pages again (one request per page) and re-render only rows whose presence changed.
+- **Open device invitations** (admin): the ten newest with the hub's total and "Show all {n}" to `/o/:org/devices/invites`; the hub filters them (`kind=device&state=open`).
 - **Add org device** (admin): choose workgroups → code + instructions block:
   `agent-runner enroll --hub <origin> --code <code>` (copy button), expiry 24 h default; the device appears live when
   it accepts.
@@ -4249,7 +4261,7 @@ The measured values open by themselves only for the warnings of the host beside 
 - **Retired devices** ([ADR-1006](../adr/1006-retiring-a-device-that-will-not-return.md)): a device of the log whose
   row in the hub's list carries `retired` is not in the list, in no count and in no device choice (composer, default
   device, assignment).
-  For an admin, a notice above the list names each retired **org** device that is still a member:
+  For an admin, a notice above the list names the retired **org** devices that are still members, the ten newest with "Show all {n}" to the list page (`?state=retired`; the hub filters, `retired=only`):
   its name, "Retired by the platform operator", the time (relative, the exact time on demand) and the operator's
   reason, with the one action "Remove from the organization" - the "Unpair" above with its confirmation and rotation
   batch.

@@ -356,7 +356,7 @@ describe('monitoring screen', () => {
     expect(session(S3)).toBeUndefined();
     // the table's two devices and the open detail of the first: its card, its two VMs, "no sessions" under vm-2
     expect(screen.getAllByTestId('devices.item').filter((node) => node.dataset.detail === undefined)).toHaveLength(2);
-    expect(screen.getByTestId('devices.list')).toHaveAttribute('data-total', '4');
+    expect(screen.getByTestId('devices.list').querySelectorAll(':scope > li')).toHaveLength(4);
     // the monitoring page has one quiet link with the hub's number of them, and no device
     await act(async () => {
       t.router.navigate(`/o/${t.w.org}/monitoring`);

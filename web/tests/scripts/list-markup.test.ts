@@ -377,6 +377,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'the capacity details of one device (closed list of fields) and its measured facts (network, uptime, prepared ' +
       'VMs: at most three)',
   },
+  'src/ui/screens/devices/DeviceDetail.tsx': {
+    count: 1,
+    reason: 'the card of one device and at most ten entries of each opened level (`Cut`), with a link to every one',
+  },
   'src/ui/browser/BrowserTab.tsx': {
     count: 2,
     reason:

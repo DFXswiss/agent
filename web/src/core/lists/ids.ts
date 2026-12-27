@@ -23,6 +23,8 @@ export const LIST_IDS = [
   'members.invites',
   'devices',
   'devices.invites',
+  // the VMs of the user's workgroups on one device with their sessions and work VMs, the page of the device
+  'devices.vms',
   'workgroups',
   'platform-invites',
   'platform.fleet',

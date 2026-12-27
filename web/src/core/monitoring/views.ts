@@ -30,7 +30,7 @@ export const VIEW_PATTERNS = {
   notifications: ['/notifications'],
   community: ['/community'],
   members: ['/o/:org/members'],
-  devices: ['/o/:org/devices'],
+  devices: ['/o/:org/devices', '/o/:org/devices/all', '/o/:org/devices/invites', '/o/:org/devices/:device'],
   github: ['/o/:org/github'],
   workgroups: ['/o/:org/workgroups'],
   pulls: [
