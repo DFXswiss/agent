@@ -427,12 +427,16 @@ async def fallback_times(conn: AsyncConnection[Any], session_ids: list[str]) -> 
 
 
 async def postponed(conn: AsyncConnection[Any], session_id: str, at: datetime) -> bool:
-    """The session's due checkpoint failed and waits for its next try after `at` (`postpone`)."""
+    """The session's due checkpoint failed and waits for its next try after `at` (`postpone`). The row stays locked
+    until the transaction ends: a failure being recorded meanwhile is seen, and none is recorded between this answer and
+    a request the caller writes with it (`mark_due` ends the wait)."""
     cur = await conn.execute(
-        "SELECT 1 FROM runner.context_session WHERE session_id = %s AND due_at IS NOT NULL AND next_at > %s",
-        (session_id, at),
+        "SELECT due_at IS NOT NULL AND next_at IS NOT NULL AND next_at > %s FROM runner.context_session"
+        " WHERE session_id = %s FOR UPDATE",
+        (at, session_id),
     )
-    return await cur.fetchone() is not None
+    row = await cur.fetchone()
+    return row is not None and bool(row[0])
 
 
 async def postpone(conn: AsyncConnection[Any], session_id: str, *, next_at: datetime) -> None:
