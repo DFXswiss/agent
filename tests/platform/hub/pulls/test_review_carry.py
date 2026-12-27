@@ -44,7 +44,10 @@ LATER_ON = timedelta(minutes=5)
 
 @pytest.fixture
 def scene(writer: psycopg.Connection[Any]) -> Scene:
-    return make_scene(writer)
+    """`make_scene` with the working branch of the repository, from which a stored review reads `counted` again."""
+    found = make_scene(writer)
+    writer.execute("UPDATE hub.core_repo SET default_branch = 'develop' WHERE id = %s", (found.repo,))
+    return found
 
 
 @pytest.fixture(autouse=True)
@@ -369,9 +372,7 @@ def test_a_review_is_carried_into_the_working_branch_alone(
     assert len(review_carry.pending(writer, scene.repo, NUMBER, HEAD)) == wanted
 
 
-def test_a_detour_over_a_side_branch_carries_no_review(
-    writer: psycopg.Connection[Any], scene: Scene, app: App
-) -> None:
+def test_a_detour_over_a_side_branch_carries_no_review(writer: psycopg.Connection[Any], scene: Scene, app: App) -> None:
     """The pull request targets a side branch, takes its unreviewed commits in and targets develop again, all at one
     head: against the side branch nothing is compared or kept, against develop the merge is of another branch."""
     record = reviewed(writer, scene)

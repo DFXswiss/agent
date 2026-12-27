@@ -143,6 +143,7 @@ def test_the_pull_request_names_its_counts_and_the_records_at_its_head(desk: Des
 def test_the_pull_request_names_a_review_carried_over_and_one_that_lapsed(desk: Desk, seed: Seed) -> None:
     """ADR-2930: the hub compared the head with the two heads its reviews name and kept what it found."""
     world = World(desk, seed)
+    seed.branch(str(world.repo), "develop")  # the working branch, from which a stored review reads `counted` again
     seed.pull(str(world.repo), 2, head_sha=SHA_A)
     first, second = world.review(1, head=SHA_B), world.review(2, head=SHA_B, seconds=1)
     found = (review_carry.Judged("lists", None, "1" * 40, "2" * 40), review_carry.Judged(reason="own_change"))
