@@ -11,6 +11,7 @@ from typing import Any
 import httpx
 import pytest
 
+from agent_runner.config import PROGRAM_TOKEN_URL
 from agent_runner.credentials import cache, program_records, subscriptions
 from agent_runner.login.program_login import KIND
 from agent_runner.quota import program_quota
@@ -28,13 +29,16 @@ STATE = desired(ORG_A, api=program_quota.RECORDS_API)
 
 
 class Usage:
-    """The usage endpoint: each access token has its own answers, the last one for good; the documents by default."""
+    """The usage endpoint: each access token has its own answers, the last one for good; the documents by default. The
+    token endpoint, asked after a `401`, renews nothing (`503`)."""
 
     def __init__(self) -> None:
         self.answers: dict[str, list[httpx.Response | Exception]] = {}
         self.asked: list[str] = []
 
     def handler(self, request: httpx.Request) -> httpx.Response:
+        if str(request.url) == PROGRAM_TOKEN_URL:
+            return httpx.Response(503)
         token = request.headers["authorization"].removeprefix("Bearer ")
         self.asked.append(token)
         waiting = self.answers.get(token, [])
