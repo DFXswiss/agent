@@ -169,7 +169,7 @@ CONTROL_SCRIPTS = {
     "scripts/release-ancestry.sh": "4c4beee89914e9cf149ad5b603d83dfab8402876c178db0bc32a364779b54d6c",
     "scripts/heavy_results_check.py": "dac67212cc70c50c06a79a854fcc00395d93f535fcf6ea2ba9608b7d9479e2e9",
     "scripts/heavy_tests.py": "d74b82d9a50aa4b4917fe19ea4145044f6aa40dede17d17a6d3ef361e79f4b77",
-    "scripts/last_test_results.py": "0c0cc2e4d4bc5864ceefc8131da2ae37def01993378fbbf05becef5e8e9313f4",
+    "scripts/last_test_results.py": "a2cc68ea5f1d878bfadb001751a3c13ef23bfdedb8e43b0f57815eab01720e0b",
     "scripts/list_entries.py": "2af739d52257af514aa60af42dbd1c3055983dba34f7cf82ce0f29a9acf11cdb",
     "scripts/measure_response_time.py": "e2b0fea77b1b418610f8cc5fdcec6255e2046bbc77409070cd516ff050ba0a66",
     "scripts/response_times.py": "3c8208ca6b14f65daf486f0e862de90b056ec1ad497676ed5d27e01ed1984c38",

@@ -794,6 +794,18 @@ def test_an_overrun_of_a_red_run_is_ignored_for_30_days_without_a_task(
     assert results.entries.repairs(results.entries.TESTS, results.entries.held(file)) == named
 
 
+def test_another_reason_for_the_same_time_is_written(root: Path) -> None:
+    """Red on the old state: the script named the new reason and wrote nothing."""
+    file = listed(root, {OLD: Run(AT, "1.000", "4", "fail")})
+    for why in (TASK, TASK.replace("01a2", "01a3"), OVER, TASK):
+        assert option(root, "--ignore", OLD, SOON, why) == 0
+        assert results.held(file)[OLD].ignored_until == SOON
+        assert results.entries.repairs(results.entries.TESTS, results.entries.held(file)) == {(OLD, SOON): why}
+    before = results.entries.held(file)
+    assert option(root, "--ignore", OLD, SOON, TASK) == 0
+    assert results.entries.held(file) == before  # the same reason adds nothing
+
+
 @pytest.mark.parametrize(("why", "until"), [(OVER, ""), (TASK, SOON)])
 def test_a_new_failure_takes_the_time_of_an_overrun_back_and_no_other(root: Path, why: str, until: str) -> None:
     """The overrun was the reason of the run before; a functional failure would hide behind it."""

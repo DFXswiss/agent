@@ -46,6 +46,7 @@ It adds a field to the setting of [ADR-1153](1153-a-merge-never-waives-review-2-
    One the base branch has for an overrun holds no newer run, so a new time of such a run is judged although it is earlier.
    The light check reads the reason in the entries of the base branch.
    The hub's rows hold no reason, so it judges every new time of a newer run that names one.
+   It passes over a time that is to the second the one the base branch has; the light check still judges its form.
 4. **The script refuses first.**
    `scripts/last_test_results.py --ignore "<run>" <time> <task ID>` takes no time over 3 days ahead, none without a task ID, and none for a list without a folder of entries, because a line of the CSV file can name no task.
    With `"106.2 ms: <statement or call>"` in place of the task ID it takes a time up to 30 days ahead, but only for a value over 100 ms and a row whose last run is red.
@@ -56,6 +57,7 @@ It adds a field to the setting of [ADR-1153](1153-a-merge-never-waives-review-2-
    The build of a pull request's merge facts reads the entries the pull request changes and judges the time again and the task by the hub's own tables (`agent_hub.automerge.ignores`).
    - A task is one that sets the entry when it opened the pull request, stands in its title or is responsible for it.
      It repairs the row itself when `task.capture` assigned the row to it or to this pull request (`hub.entry_repair`).
+     Of any other task the hub checks only that it is open, not that it repairs this row.
    - A refusal counts as a failed check of the head: nothing merges it, and the coordinator gives it back to its session.
      The merge conditions name each row with its reason: `ignore_unnamed`, `ignore_too_far`, `ignore_task_closed` or `ignore_own_task`.
    - An entry the hub could not read (`ignore_unread`) holds the head until a build reads it.

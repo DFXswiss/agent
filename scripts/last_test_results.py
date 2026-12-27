@@ -739,6 +739,10 @@ def ignore(file: Path, name: str, until: str, now: datetime, task: str = "") -> 
         rows = held(file)
         if name not in rows:
             raise ReportError(f"{file}: no row {name}")
+        if task and rows[name].ignored_until == until:
+            named = entries.repairs(entries.TESTS, entries.held(file)).get((name, until), "")
+            if named != task:  # the row itself stays, so only a time taken back first gets a line with the new reason
+                save(file, rows | {name: rows[name]._replace(ignored_until="")}, now)
         rows[name] = rows[name]._replace(ignored_until=until)
         save(file, rows, now, {name: task})
 
