@@ -99,6 +99,7 @@
   "mode_needs",
   "mode_needs_instruction",
   "mode_not_instructed",
+  "mode_stays_on",
   "model_access_unavailable",
   "model_not_allowed",
   "model_outdated",
