@@ -127,16 +127,14 @@ def of_org(account: Account, org: str, *, sealed: bool = False) -> dict[str, Any
         return answer
     # absent in the answer of a hub before ADR-1882 as amended, which holds no record of either kind
     others = rows_of(answer, "program_records") if "program_records" in answer else []
-    second = [item for item in others if item.get("kind") == PROGRAM_KIND]
+    second = [(item, _second(item, org)) for item in others if item.get("kind") == PROGRAM_KIND]
     listed: dict[str, Any] = {name: value for name, value in answer.items() if name != "program_records"}
-    listed["subscriptions"] = [
-        *(_first(row) for row in rows_of(answer, "subscriptions")),
-        *(_second(item, org) for item in second),
-    ]
+    listed["subscriptions"] = [*map(_first, rows_of(answer, "subscriptions")), *(row for _item, row in second)]
     listed[KAS] = next((item for item in others if item.get("kind") == KAS), None)
     if sealed:
-        named = [{"id": _header(item).get("id", UNKNOWN_ID), "record": item.get("record")} for item in second]
-        listed["records"] = [*(rows_of(answer, "records") if "records" in answer else []), *named]
+        named = [{"id": row["id"], "record": item.get("record")} for item, row in second]
+        records = answer.get("records")  # one out of form names every row as gone (`records_by_id`)
+        listed["records"] = [*(records if isinstance(records, list) else []), *named]
     return listed
 
 
