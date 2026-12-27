@@ -2598,7 +2598,6 @@ Deltas of different subscriptions are not merged.
   The acceptance of a prompt the runner wrote itself (`runner.platform_prompt`: a conflict notice of the watch, a
   continuation, a mode's wake with the cause `mode`, a wake with the cause `wait`) moves the session to `working`
   with the reason `platform_prompt`, which the hub does not count as a delivered prompt of a person.
-  The transition names that prompt (`platform_prompt_id`) to a hub whose device state sends `platform_prompt_reports`.
   A delivery row
   still `pending` is never adopted as `accepted` from the hub's `delivered_prompt_event_ids` (this device never handed
   it over); a hand-over whose row ended meanwhile is logged (`not_handed`).

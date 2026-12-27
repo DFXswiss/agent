@@ -387,11 +387,11 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 
 ### SE-20  Whether a turn counts as a delivered prompt of a person
 - where: `src/agent_runner/sessions/journal.py` `turn_reason`, `platform_prompt`, `_apply_state` (307-413)
-- names: agent_runner.sessions.journal:turn_reason, agent_runner.sessions.journal:platform_prompt, agent_runner.sessions.journal:_apply_state, agent_runner.sessions.journal:PLATFORM_TURN, agent_runner.sessions.journal:TYPED_TURN, agent_runner.sessions.journal:TURN_ENDS, agent_runner.sessions.records:TERMINAL_WAKE, agent_runner.sessions.events:reports_prompts
+- names: agent_runner.sessions.journal:turn_reason, agent_runner.sessions.journal:platform_prompt, agent_runner.sessions.journal:_apply_state, agent_runner.sessions.journal:PLATFORM_TURN, agent_runner.sessions.journal:TYPED_TURN, agent_runner.sessions.journal:TURN_ENDS, agent_runner.sessions.records:TERMINAL_WAKE
 - kind: policy-check, local-state
 - decides: the reason of each `working` transition (`platform_prompt`, `typed_prompt` or none), and that a session woken for a terminal becomes `idle` instead of entering the start chain.
 - inputs: the local tables `runner.platform_prompt`, `runner.prompt_delivery`, `runner.subagent_instruction`, `runner.operation`; `resume_reason` on the row.
-- hub knows today: the reason, and the ID of an accepted platform prompt when it sent `platform_prompt_reports`; it counts only transitions without a reason as delivered prompts (`src/agent_hub/sessions/prompts.py`).
+- hub knows today: the reason; it counts only transitions without it as delivered prompts (`src/agent_hub/sessions/prompts.py`).
 - two devices differ: after a store wipe or a move the local tables are empty, so a delivered prompt is reported as `typed_prompt` and the hub delivers it again, or the other way round.
 - verdict: moves
 - why: the device should report the accepted `prompt_id`; the hub knows which prompts it routed and which the platform wrote and classifies the turn itself.

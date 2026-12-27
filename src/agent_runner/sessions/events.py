@@ -115,16 +115,5 @@ async def fail(
 def reports_restore(env: Any) -> bool:
     """Whether the hub of the last desired state reads `restored_object` of a failed transition: a hub that sends
     `restore_reports: true` does (`agent_hub.contexts.start_failures`); an older hub would refuse the field."""
-    return _announced(env, "restore_reports")
-
-
-def reports_prompts(env: Any) -> bool:
-    """Whether the hub of the last desired state reads `platform_prompt_id` of the transition with which a platform
-    prompt begins a turn (`platform_prompt_reports: true`): it then knows that the session took the prompt, also when
-    the notice's own report is lost."""
-    return _announced(env, "platform_prompt_reports")
-
-
-def _announced(env: Any, name: str) -> bool:
     desired = getattr(env, "desired", None)
-    return isinstance(desired, Mapping) and desired.get(name) is True
+    return isinstance(desired, Mapping) and desired.get("restore_reports") is True

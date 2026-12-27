@@ -3,12 +3,9 @@ does every step the job, the fetch of the notices and the attention record take 
 
 Volume: 1,000 users with a hosted orchestrator and 200 watched tasks each, none of which works; 2,000 tasks that work,
 each watched by another user, which every look reads; 200,000 leads of other users; the measured user with 5,600 watched
-tasks, each with an open event, 5,000 of them led by another orchestrator; 200,000 turns and rests of 2,000 sessions of
-other tasks; 20 earlier sessions of the measured orchestrator with 1,000 turns each, all with a platform prompt.
+tasks, each with an open event, 5,000 of them led by another orchestrator.
 
-The paths beside the routes: the transitions with which the orchestrator's session begins a turn with a platform prompt
-(`delivery.began`) - of the largest pass, which it delivers, and of another prompt while that pass is open - and a write
-of the hosted orchestrator that goes on after both checks of the lead (`gate`).
+Measured beside the routes: a write of the hosted orchestrator that goes on after both checks of the lead (`gate`).
 """
 
 from __future__ import annotations
@@ -22,10 +19,8 @@ from uuid import UUID
 import psycopg
 import pytest
 
-from agent_hub.crypto.ids import uuid7
 from agent_hub.http import limits, timing
-from agent_hub.monitorops import messages
-from agent_hub.orchestration import delivery, events, passes
+from agent_hub.orchestration import events, passes
 from tests.platform.hub.autofix.test_autofix_timing import BOUND_SECONDS, Bench, Timer, figures
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.orchestration.hosted_support import PASSES, Hosted
@@ -59,21 +54,9 @@ INSERT INTO hub.orchestrator_lead (user_id, target, task_id, holder_agent, holde
 SELECT user_id, task_id::text, task_id, user_id, 'release-lead', %(old)s, %(end)s, 'set'
   FROM hub.orchestrator_watch WHERE user_id = %(user)s LIMIT 5000;
 INSERT INTO hub.orchestrator_lead (user_id, target, repo, number, holder_name, since, until, way)
-SELECT {V7}, 'some/repo#' || n, 'some/repo', n, 'hosted', %(old)s, %(end)s, 'set' FROM generate_series(1, 200000) n;
-CREATE TEMP TABLE ran AS SELECT {V7} AS session, task, 100 AS steps FROM works;
-INSERT INTO ran SELECT {V7}, %(task)s, 2000 FROM generate_series(1, 20);
-INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, depth, state, created_at)
-SELECT session, task, %(org)s, %(wg)s, %(user)s, {V7}, 0, 'stopped', %(old)s FROM ran;
-SET agent_hub.restoring = 'on';
-INSERT INTO hub.session_transition (session_id, seq, state, reason, at, received_at)
-SELECT session, n, CASE WHEN mod(n, 2) = 1 THEN 'working' ELSE 'idle' END,
-  CASE WHEN mod(n, 2) = 1 THEN 'platform_prompt' END, %(old)s::timestamptz + n * interval '10 minutes',
-  %(old)s::timestamptz + n * interval '10 minutes' FROM ran, generate_series(1, steps) n
+SELECT {V7}, 'some/repo#' || n, 'some/repo', n, 'hosted', %(old)s, %(end)s, 'set' FROM generate_series(1, 200000) n
 """
-"""`agent_hub.restoring`: the trigger that keeps a session's last activity leaves the seeded transitions alone."""
 SEEDED = (
-    "hub.session",
-    "hub.session_transition",
     "hub.task",
     "hub.hosted_orchestrator_task",
     "hub.orchestrator_passes",
@@ -113,30 +96,6 @@ class Traced:
         return durations
 
 
-OLD = timedelta(days=30)
-"""How long before the test's time the seeded rows begin."""
-
-
-def seed(hosted: Hosted, database: HubDatabase) -> None:
-    """The volume of the module docstring, in a quiet database."""
-    now = hosted.hub.clock()
-    values = {
-        "user": hosted.crew.user,
-        "task": hosted.task,
-        "org": hosted.desk.org,
-        "wg": hosted.desk.wg,
-        "old": now - OLD,
-        "last": now - timedelta(minutes=15),
-        "end": now + timedelta(days=7),
-    }
-    with database.admin() as admin:
-        # the seed is what the routes left over months: the triggers of the other tables (history, counters) have run
-        admin.execute("SET session_replication_role = replica")
-        for statement in SEED.split(";"):
-            admin.execute(statement, values if "%(" in statement else None)
-    quiet(database, *SEEDED)
-
-
 @pytest.mark.timing
 def test_the_passes_stay_below_100_ms(
     crew: Crew, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
@@ -144,7 +103,20 @@ def test_the_passes_stay_below_100_ms(
     for kind in limits.PER_MINUTE:  # the test measures the routes, not the rate limits of one client
         monkeypatch.setitem(limits.PER_MINUTE, kind, 10_000_000)
     hosted, now = Hosted(crew), crew.hub.clock()
-    seed(hosted, migrated_db)
+    values = {
+        "user": crew.user,
+        "org": hosted.desk.org,
+        "wg": hosted.desk.wg,
+        "old": now - timedelta(days=30),
+        "last": now - timedelta(minutes=15),
+        "end": now + timedelta(days=7),
+    }
+    with migrated_db.admin() as admin:
+        # the seed is what the routes left over months: the triggers of the other tables (history, counters) have run
+        admin.execute("SET session_replication_role = replica")
+        for statement in SEED.split(";"):
+            admin.execute(statement, values if "%(" in statement else None)
+    quiet(migrated_db, *SEEDED)
     assert ADDRESSES == (PASSES,)
     timer = Timer(crew.hub.app.middleware_stack)
     monkeypatch.setattr(crew.hub.app, "middleware_stack", timer)
@@ -200,61 +172,11 @@ def test_the_passes_stay_below_100_ms(
         _alone(crew, looked)
     assert len(pages) == 3 * 21  # 1,001 users
     measured["a page of the job's look at the users"] = pages
-    measured |= delivered(hosted, owner, bench, traced)
     measured |= writes(hosted, bench, traced)
     for name, durations in measured.items():
         print("ms max/p99/median", name, [round(value, 1) for value in figures(durations)])
     over = {name: max(durations) for name, durations in measured.items() if max(durations) >= BOUND_SECONDS}
     assert not over, over
-
-
-REOPEN = (
-    "UPDATE hub.orchestrator_passes SET pass_id = %s, cause = %s, ordered_at = %s, event_tasks = %s::uuid[],"
-    " event_kinds = %s::text[], led_tasks = %s::uuid[] WHERE user_id = %s"
-)
-
-
-def begin(hosted: Hosted, prompt: str) -> None:
-    """The resting session begins a turn with a platform prompt, as its device's outbox reports it."""
-    outbox = hosted.crew.checkpoints.outbox
-    seq = outbox.position() + 1
-    item = outbox.transition(seq, hosted.session, "working", "platform_prompt", platform_prompt_id=prompt)
-    [(_seq, _status, error)] = outbox.statuses(item)
-    assert error is None, error
-
-
-def delivered(hosted: Hosted, owner: psycopg.Connection[Any], bench: Bench, traced: Traced) -> dict[str, list[float]]:
-    """The turn of the largest open pass, which it delivers, and that of another platform prompt (module docstring),
-    each call with a pass of its own."""
-    hosted.sweep()
-    row, key = hosted.row(), uuid7()
-    assert len(row.event_tasks) == events.EVENTS_MAX
-
-    def reopen() -> None:
-        nonlocal key
-        key = uuid7()
-        hosted.hub.clock.advance(1)
-        hosted.rest()
-        order = (row.cause, row.ordered_at, list(row.event_tasks), list(row.event_kinds), list(row.led_tasks))
-        owner.execute(REOPEN, (key, *order, hosted.user))
-
-    def turn() -> None:
-        begin(hosted, str(messages.stable_id(delivery.PROMPT_KIND, UUID(key))))
-        found = hosted.row()
-        assert (found.pass_id, found.last_pass) == (None, UUID(key))
-
-    def other() -> None:
-        begin(hosted, uuid7())
-        assert hosted.row().pass_id == UUID(key)
-
-    paths = {"the turn that delivers the largest pass": turn, "the turn of another platform prompt": other}
-    found = {}
-    for path, call in paths.items():
-        name = f"POST /v1/device/outbox: {path}"
-        bench.routes[name], bench.resets[name] = call, reopen
-        found[name] = traced.measure(bench, name)
-    hosted.rest()
-    return found
 
 
 def writes(hosted: Hosted, bench: Bench, traced: Traced) -> dict[str, list[float]]:

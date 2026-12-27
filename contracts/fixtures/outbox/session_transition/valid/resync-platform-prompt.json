@@ -1,9 +1,0 @@
-{
-  "session_id": "01930028-0000-7000-8000-000000000028",
-  "state": "working",
-  "reason": "platform_prompt",
-  "at": "2026-12-04T16:30:00.000Z",
-  "vm_id": "vm-0123abcd",
-  "platform_prompt_id": "01930031-0000-7000-8000-000000000031",
-  "resync": true
-}

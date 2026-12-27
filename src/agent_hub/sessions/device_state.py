@@ -160,8 +160,6 @@
   `triggered_by` and `session.prompt_withdrawn`.
 - `restore_reports: true`, always sent: this hub reads `restored_object` of a failed `session_transition`
   (`agent_hub.contexts.start_failures`).
-- `platform_prompt_reports: true`, always sent: this hub reads `platform_prompt_id` of a `session_transition` to
-  `working` (`agent_hub.orchestration.delivery`).
 - per child whose parent runs on another device (ADR-631 section 7, `agent_hub.operations.remote.placed`):
   `parent_elsewhere: true`, while some are open `child_prompts`, its instructions the device has neither accepted nor
   refused yet while their operation is `accepted` or `executing` (never a `subagent.stop`, at most `LIST_MAX`), and
@@ -193,7 +191,6 @@ from agent_hub.device.state import Section, StateRequest
 from agent_hub.features import WARM_VM_POOL
 from agent_hub.models import access
 from agent_hub.operations import remote
-from agent_hub.orchestration import delivery
 from agent_hub.placement import density
 from agent_hub.scheduler import load
 from agent_hub.sessions import (
@@ -574,7 +571,6 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
             "withdrawn": [event for event in ids if event in withdrawn],
         },
         start_failures.RESTORE_REPORTS: True,
-        delivery.PROMPT_REPORTS: True,
     }
 
 
@@ -601,7 +597,6 @@ SECTION = Section(
         "delivered_prompt_event_ids",
         "prompt_queue",
         start_failures.RESTORE_REPORTS,
-        delivery.PROMPT_REPORTS,
     ),
     provide=provide,
 )

@@ -507,7 +507,6 @@ Only the holder of the claim runs passes: a pass takes or renews the claim for t
 An event of a task another orchestrator leads wakes nobody; the next pass only reports it.
 The prompt is fixed text of the platform with task IDs and event kinds.
 The report that a pass was handed over renews the claim, so a late pass still starts with the whole of it.
-When that report is lost, the transition with which the session begins the turn delivers the pass while it is still open: it names the prompt (`platform_prompt_id`, [03-api.md](03-api.md) §6.1).
 A session the model quota suspended in a pass may go on after the claim expired and another orchestrator took it.
 The pass prompt and the session's topic then have it run `mission claim take` first, which takes a free claim, and end the pass without a further write when another orchestrator holds it; the hub does not enforce that rule (ADR-2807 section 6).
 A lead on a task or a pull request still refuses such a write when the hub sees its target in the clear.

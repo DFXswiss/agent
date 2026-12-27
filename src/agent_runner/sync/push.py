@@ -608,24 +608,12 @@ class Pusher:
         self.log.write(f"runner.alert {text}\n")
         self.log.flush()
 
-    async def _reads_prompts(self) -> bool:
-        """Whether the hub that refused a transition reads `platform_prompt_id` (`platform_prompt_reports` of its device
-        state). It is asked now: after a rollback the last desired state may still be the newer hub's, and the older
-        one would refuse the full state too. A hub that does not answer counts as one that does not read it."""
-        try:
-            state = await self.client.request("GET", STATE_TARGET)
-        except (HubRefusal, HubTransportError):
-            return False
-        return state.get(resync.PROMPT_REPORTS) is True
-
     async def _resync(self, refused: dict[str, dict[str, Any]]) -> bool:
         """Report the full current state of every session with a refused transition (`sync.resync`), each in its own
         transaction after the acknowledgement was committed; True when an item was written. A store failure is
         logged and leaves the push as it is (the next refusal of the session tries again)."""
         written = False
-        for session_id, sent in refused.items():
-            left_out = resync.PROMPT if resync.PROMPT in sent and not await self._reads_prompts() else None
-            body = {name: value for name, value in sent.items() if name != left_out}
+        for session_id, body in refused.items():
             try:
                 async with self.pool.connection() as conn, conn.transaction():
                     found = await resync.body(conn, body, self.wall())

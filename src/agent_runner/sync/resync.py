@@ -12,9 +12,7 @@ stuck. The runner therefore reports the session's **full current state** once mo
   full state itself, for example because it ends the session), and for a session that has ended here (`stopped`,
   `failed`): its final transition is in the outbox already and the hub takes it from every state that has not ended;
 - the refused body itself with `resync` when it still names the session's current state (its reason, wait and model
-  fields stay as reported); otherwise the current state with the device time now and no reason. The pusher takes the
-  platform prompt (`PROMPT`) out of the refused body first when the hub does not announce that it reads it
-  (`PROMPT_REPORTS`): a hub rolled back to an older release would refuse the full state for the same field.
+  fields stay as reported); otherwise the current state with the device time now and no reason.
 
 Several refusals of one session in a push give one report (`Pusher` keeps the sessions of the push).
 """
@@ -30,8 +28,6 @@ from psycopg import AsyncConnection
 SESSION_TRANSITION = "session_transition"
 FINAL = frozenset({"stopped", "failed"})
 MODEL_FIELDS = ("model_access", "model_id")
-PROMPT = "platform_prompt_id"
-PROMPT_REPORTS = "platform_prompt_reports"
 
 
 def time_text(seconds: float) -> str:

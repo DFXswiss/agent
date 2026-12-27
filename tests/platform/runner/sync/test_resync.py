@@ -10,7 +10,6 @@ import psycopg
 import pytest
 
 from agent_runner.sync import push, resync
-from tests.platform.contracts.harness import Contracts
 
 from .conftest import Env, Harness, run, uuid
 from .test_push import METRICS, adopt
@@ -69,54 +68,6 @@ def test_a_refused_transition_is_logged_alerted_counted_and_followed_by_the_full
             assert [item["body"] for item in env.hub.items()] == [refused, {**refused, "vm_id": VM, "resync": True}]
             assert env.sync.pusher.rejected == 1
             assert session_id not in log.split("runner.alert", 1)[1].split("\n", 1)[0]  # the alert names no IDs
-
-    run(body)
-
-
-def test_a_refused_turn_of_a_platform_prompt_still_names_it_as_the_contract_allows(harness: Harness) -> None:
-    """The hub learns from it whose turn runs (`agent_hub.orchestration.delivery`)."""
-
-    async def body() -> None:
-        async with harness.env() as env:
-            await adopt(env)
-            env.hub.device_state = {**env.hub.active_state(), "platform_prompt_reports": True}
-            session_id = await add_session(env, "working", vm_id=VM)
-            refuse_transitions(env, hub_state="suspended")
-            refused = transition(session_id, "working", "platform_prompt", platform_prompt_id=uuid())
-            await env.enqueue("session_transition", refused)
-            await env.sync.pusher.drain()
-            sent = env.hub.items()[-1]["body"]
-            assert sent == {**refused, "vm_id": VM, "resync": True}
-            assert Contracts.load().validator("outbox/session_transition.json").is_valid(sent)
-
-    run(body)
-
-
-@pytest.mark.parametrize("answers", [True, False], ids=["older hub", "no answer"])
-def test_a_hub_rolled_back_to_an_older_release_takes_the_full_state_without_the_prompt(
-    harness: Harness, monkeypatch: pytest.MonkeyPatch, answers: bool
-) -> None:
-    """The older hub refuses every body with the field it does not know, so the full state goes without it; also when
-    the hub does not say what it reads."""
-
-    async def body() -> None:
-        async with harness.env() as env:
-            await adopt(env)
-            session_id = await add_session(env, "working", vm_id=VM)
-            env.hub.reject = lambda item: "request_invalid" if "platform_prompt_id" in item["body"] else None
-            refused = transition(session_id, "working", "platform_prompt", platform_prompt_id=uuid())
-            await env.enqueue("session_transition", refused)
-            if not answers:
-                route = env.hub.route
-
-                def unavailable(method: str, target: str, sent: Any) -> tuple[int, dict[str, Any]]:
-                    return (503, {"error": "unavailable"}) if method == "GET" else route(method, target, sent)
-
-                monkeypatch.setattr(env.hub, "route", unavailable)
-            await env.sync.pusher.drain()
-            del refused["platform_prompt_id"]
-            assert env.hub.items()[-1]["body"] == {**refused, "vm_id": VM, "resync": True}
-            assert env.sync.pusher.rejected == 1
 
     run(body)
 
