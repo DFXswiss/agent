@@ -186,6 +186,9 @@ class HubFake:
         self.users: dict[str, User] = {}
         self.agents: dict[str, AgentRow] = {}
         self.orgs: dict[str, Org] = {}
+        self.unique_names: dict[str, list[str]] | None = {}
+        """The unique names every organization ever had, the present one last ("" for none; ADR-2813); None: a hub from
+        before the names, whose `GET /v1/me` carries neither field and which has no route for them."""
         self.wraps: list[Json] = []
         self.events: dict[str, list[Json]] = {}
         self.credentials: dict[tuple[str, str], Json] = {}
@@ -600,6 +603,7 @@ class HubFake:
             ("GET", r"/v1/wraps", self.r_wraps),
             ("POST", r"/v1/wraps", self.r_wraps_post),
             ("POST", r"/v1/orgs", self.r_org_create),
+            ("PUT", r"/v1/orgs/(?P<org>[0-9a-f-]+)/unique-name", self.r_unique_name),
             ("GET", r"/v1/orgs/(?P<org>[0-9a-f-]+)/log", self.r_log),
             ("POST", r"/v1/orgs/(?P<org>[0-9a-f-]+)/log", self.r_log_append),
             ("POST", r"/v1/orgs/(?P<org>[0-9a-f-]+)/invites", self.r_invite),
@@ -622,6 +626,7 @@ class HubFake:
             ("GET", r"/v1/orgs/(?P<org>[0-9a-f-]+)/attention", self.r_attention),
             ("GET", r"/v1/orgs/(?P<org>[0-9a-f-]+)/attention/summary", self.r_attention_summary),
             ("GET", r"/v1/me/attention/summary", self.r_me_attention_summary),
+            ("GET", r"/v1/me/open-steps", self.r_me_open_steps),
             ("GET", r"/v1/orgs/(?P<org>[0-9a-f-]+)/tasks/counts", self.r_task_counts),
             ("GET", r"/v1/me/tasks/counts", self.r_me_task_counts),
             *self.routes,
@@ -731,6 +736,7 @@ class HubFake:
                         "private": org.private,
                         "default_wg": org.log.state.default_wg,
                         "log_head": org.log.head.to_json(),
+                        **self.names_of(org.id),
                     }
                 )
         return 200, {
@@ -743,6 +749,33 @@ class HubFake:
             "passkeys": [],
             "cred_holders": {"epoch": user.cred_epoch, "devices": []},
         }
+
+    def names_of(self, org: str) -> Json:
+        """`unique_name` and `former_names` of the organization (ADR-2813), nothing on a hub from before them."""
+        if self.unique_names is None:
+            return {}
+        had = self.unique_names.get(org) or [""]
+        return {"unique_name": had[-1] or None, "former_names": sorted({name for name in had if name} - {had[-1]})}
+
+    def r_unique_name(self, request: Request, body: Json, org: str) -> tuple[int, Any]:
+        """`PUT /v1/orgs/{org}/unique-name` (ADR-2813): admins, the form, one organization per name for ever and at
+        most 20 different names of one."""
+        if self.unique_names is None:
+            return 404, {"error": "not_found"}
+        if not self.orgs[org].log.state.is_admin(cast(str, request.user)):
+            return 403, {"error": "forbidden"}
+        name = (body["unique_name"] or "").lower()
+        fits = re.fullmatch(r"[a-z0-9][a-z0-9-]{0,38}[a-z0-9]", name) is not None
+        is_uuid = re.fullmatch(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}", name) is not None
+        if body["unique_name"] is not None and (not fits or is_uuid):
+            return 400, {"error": "params_invalid", "detail": {"pointers": ["/unique_name"]}}
+        had = self.unique_names.setdefault(org, [])
+        if name and any(name in names for other, names in self.unique_names.items() if other != org):
+            return 409, {"error": "conflict", "detail": {"reason": "name_taken"}}
+        if name and len({*had, name} - {""}) > 20:
+            return 409, {"error": "conflict", "detail": {"reason": "names_limit"}}
+        had.append(name)
+        return 200, {"org_id": org, **self.names_of(org)}
 
     def r_settings(self, request: Request, body: Json) -> tuple[int, Any]:
         """The settings; `fallback` (ADR-081 section 1) is optional and kept when a later body omits it, and so is
@@ -1376,6 +1409,28 @@ class HubFake:
         total = {name: sum(entry["summary"][name] for entry in each) for name in SUMMARY_FIELDS}
         # the caller's subscriptions that ask their owner to act, counted by the hub (none in this double)
         return 200, {"total": total, "orgs": each, "subscription_requests": 0}
+
+    def r_me_open_steps(self, request: Request, body: Any) -> tuple[int, Any]:
+        """`GET /v1/me/open-steps` (OPEN-STEPS): the assigned tasks that wait for the caller, urgent ones first."""
+        ranks = ("urgent", "high", "normal", "low")
+        rows = [
+            (task, row)
+            for org in self.orgs.values()
+            for task, row in self._attention_rows(request, org.id)
+            if row["reason"] == "assigned" and row.get("ref_id") == request.user
+        ]
+        keyed = sorted(
+            (f"{ranks.index(task.get('urgency') or 'normal')}|{row['since']}|{row['task_id']}", task, row)
+            for task, row in rows
+        )
+        before = request.query.get("before")
+        left = [item for item in keyed if before is None or item[0] > before]
+        limit = min(int(request.query.get("limit", "50")), 100)
+        return 200, {
+            "items": [{"task": task, "attention": row} for _key, task, row in left[:limit]],
+            "next_before": left[limit - 1][0] if len(left) > limit else None,
+            "total": len(keyed),
+        }
 
 
 def head_of(log: VerifiedLog) -> Head:

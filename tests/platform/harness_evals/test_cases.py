@@ -88,6 +88,22 @@ def test_every_role_gets_its_harness(make_case: Make, role: str) -> None:
     assert found.allows("github.push") is (role in ("main", "subagent"))
     withheld = hub_profiles.FILE_WRITE_TOOLS if role == "orchestrator" else ()
     assert found.withheld == tuple(withheld)
+    assert found.audience.roles == {
+        "main": {"main"},
+        "orchestrator": {"main", "orchestrator"},
+    }.get(role, {"subagent"})
+    assert found.audience.allows("github.push") is found.allows("github.push")
+    assert set(withheld) <= found.audience.withheld
+
+
+def test_the_rules_are_rendered_for_the_rights_of_the_role(make_case: Make, tmp_path: Path) -> None:
+    rules = Path(shutil.copytree(candidate.RULES.parent, tmp_path / "harness")) / candidate.RULES.name
+    marked = "\n<!-- for: op:github.push -->\nPush it.\n<!-- for end -->\n"
+    marked += "\n<!-- for: !tool:Write -->\nWrite nothing.\n<!-- for end -->\n"
+    rules.write_text(rules.read_text(encoding="utf-8") + marked, encoding="utf-8")
+    for role, pushes, writes in (("main", True, True), ("review", False, True), ("orchestrator", False, False)):
+        text = candidate.build(make_case(role=role), candidate.SAMPLE_SESSION, MODEL, rules=rules).text
+        assert ("Push it." in text, "Write nothing." not in text) == (pushes, writes), role
 
 
 def test_the_other_texts_have_a_version_of_their_own(monkeypatch: pytest.MonkeyPatch) -> None:

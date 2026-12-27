@@ -7,8 +7,8 @@ only while the hosted orchestrator holds the claim and the user watches a task. 
 pass and renews the claim, so a pass handed over late still starts with the whole of it; `held` and `refused` leave it
 open.
 
-The text names the cause, the IDs of the tasks and the kinds of their events (`text`). It carries no title and no text of
-a task, of GitHub or of a log.
+The text names the cause, the IDs of the tasks and the kinds of their events (`text`). It carries no title and no text
+of a task, of GitHub or of a log.
 """
 
 from __future__ import annotations

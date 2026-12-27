@@ -466,8 +466,14 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "The provider's token address could not be reached; check the network and `--token-url`, then sign in again."
     ),
     ("invalid_argument", "link_invalid"): (
-        'The handler takes only the links of the button "tmux starten", exactly '
-        "`dfx-agent://open?task=<task_id>&session=<session_id>`; nothing else is opened."
+        'The handler takes only the links of the web\'s buttons: "tmux starten", exactly '
+        '`dfx-agent://open?task=<task_id>&session=<session_id>`, and "Bildschirm übernehmen" '
+        "(`dfx-agent://screen?...`); nothing else is opened."
+    ),
+    ("invalid_argument", "screen_not_opened"): (
+        "The screen was not opened: the link works once and for one minute, and the hub, the session's device and a "
+        'VNC viewer (Screen Sharing on a Mac) must answer. The person presses "Bildschirm übernehmen" on the '
+        "session's page again."
     ),
     ("invalid_argument", "session_not_in_task"): (
         "The session is not one of this task's: `agent-platform task show --task <task_id>` lists its sessions."
@@ -576,9 +582,10 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "command again."
     ),
     ("invalid_argument", "human_only"): (
-        'A check for humans is done by a person: the user clicks into the picture in the web ("Meine Abos") or takes '
-        "the screen over with `agent-platform vnc`, both with this tool signed in as the user; an agent may only give "
-        "the automation up (`subscriptions check --relay`)."
+        "Only a person does this, and this tool acts with an identity of its own. A login's check for humans: the user "
+        'clicks into the picture in the web ("Meine Abos"); an agent may only give the automation up (`subscriptions '
+        "check --relay`). The screen of a platform browser: `agent-platform vnc --session <session_id>` opens its "
+        'page, where the user presses "Bildschirm übernehmen".'
     ),
     ("invalid_argument", "owner_only"): (
         "This command replaces passwords at the mail provider, so only the account's own identity runs it: run it with "
@@ -747,8 +754,22 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "certification or its key): nothing was sealed or sent; run the command again later and tell the operator."
     ),
     ("hub_refused", "hub_outdated"): (
-        "The hub does not support this yet (custom fields, labels, saved views, links or the import of ADR-455); "
-        "nothing was changed. Run the command again once the platform is updated."
+        "The hub does not support this yet (custom fields, labels, saved views, links or the import of ADR-455, or "
+        "the unique name of an organization); nothing was changed. Run the command again once the platform is updated."
+    ),
+    ("invalid_argument", "unique_name_invalid"): (
+        "The hub does not take this as a unique name; nothing was changed. It holds 2 to 40 letters a-z, digits and "
+        "hyphens, no hyphen at either end, and is never an ID: choose another one with `agent-platform org unique-name "
+        "--org <org_id> --set <name>`."
+    ),
+    ("hub_refused", "name_taken"): (
+        "This unique name belongs to another organization or belonged to one, whose old links keep it for ever; "
+        "nothing was changed. Choose another one with `agent-platform org unique-name --org <org_id> --set <name>`."
+    ),
+    ("hub_refused", "names_limit"): (
+        "The organization has had 20 different unique names, the most over time, since links with each of them keep "
+        "working; nothing was changed. Set one of its former names again (`former_names` of `agent-platform org "
+        "unique-name --org <org_id>`) or keep the present one."
     ),
     ("hub_refused", "work_management_off"): (
         "Work management is switched off on this hub (workflows, issue types, boards, sprints, the timeline, the "
