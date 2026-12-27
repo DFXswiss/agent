@@ -101,7 +101,7 @@ hub/crypto and db,2026-12-26T21:21:04Z,242.811,4,pass,
 
 hub/dates and events,2026-12-26T17:32:48Z,464.046,4,pass,
 
-hub/deploy and release,2026-12-26T23:35:27Z,925.518,2,fail,2027-01-24T00:00:00Z
+hub/deploy and release,2026-12-27T00:43:09Z,1055.414,4,pass,
 
 hub/devices,2026-12-26T23:43:05Z,398.620,4,fail,2027-01-10T00:00:00Z
 
@@ -219,7 +219,7 @@ hub/subscriptions,2026-12-27T00:37:22Z,563.458,4,fail,2027-01-20T00:00:00Z
 
 hub/supervision,2026-12-26T15:43:34Z,311.363,4,pass,
 
-hub/tasks,2026-12-26T21:26:37Z,263.006,2,fail,2027-01-09T00:00:00Z
+hub/tasks,2026-12-26T22:32:44Z,268.319,4,pass,
 
 hub/tasks: creation and prompts,2026-12-26T21:29:00Z,184.031,2,pass,
 
