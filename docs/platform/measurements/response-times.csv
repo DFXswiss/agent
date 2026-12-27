@@ -555,7 +555,7 @@ POST /v1/device/sessions/{session}/browser/live,2.1,2026-12-26T11:10:32.219Z,
 
 GET /v1/device/sessions/{session}/orchestrator,3.7,2026-12-26T10:55:07.151Z,
 
-GET /v1/device/state,7.4,2026-12-26T17:26:03.306Z,
+GET /v1/device/state,9.0,2026-12-27T00:23:44.265Z,
 
 GET /v1/device/subscriptions,3.0,2026-12-26T11:03:02.172Z,
 
@@ -725,7 +725,7 @@ DELETE /v1/me/model-credentials/{kind},4.4,2026-12-26T10:59:08.635Z,
 
 PUT /v1/me/model-credentials/{kind},3.0,2026-12-26T09:29:13.062Z,
 
-GET /v1/me/orchestrator,3.6,2026-12-26T10:59:09.068Z,
+GET /v1/me/orchestrator,7.7,2026-12-27T00:23:52.800Z,
 
 GET /v1/me/personal-rules,1.9,2026-12-26T09:25:36.092Z,
 
@@ -831,7 +831,7 @@ POST /v1/orgs/{org}/boards/{board}/unarchive,3.8,2026-12-26T10:21:23.126Z,
 
 GET /v1/orgs/{org}/boards/{board}/view,6.3,2026-12-26T20:04:13.076Z,
 
-GET /v1/orgs/{org}/catch-up,4.7,2026-12-26T11:01:39.015Z,
+GET /v1/orgs/{org}/catch-up,9.6,2026-12-26T22:23:59.700Z,
 
 GET /v1/orgs/{org}/costs,9.6,2026-12-26T09:25:34.203Z,
 
