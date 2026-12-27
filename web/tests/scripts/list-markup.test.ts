@@ -853,8 +853,8 @@ const NATIVE_SELECTS: Readonly<Record<string, Allowed>> = {
   },
   'src/ui/screens/members/MembersScreen.tsx': { count: 1, reason: 'the access of a grant: read, write' },
   'src/ui/screens/merge-rules/MergeRulesScreen.tsx': {
-    count: 2,
-    reason: 'the two times of the merge and the two choices of whose pull requests',
+    count: 3,
+    reason: 'the two times of the merge, the two choices of whose pull requests and the two for ignored test runs',
   },
   'src/ui/screens/milestones/MilestonesScreen.tsx': { count: 1, reason: 'the two orders' },
   'src/ui/screens/offers/Offers.tsx': { count: 1, reason: 'the seven sizes of the memory' },

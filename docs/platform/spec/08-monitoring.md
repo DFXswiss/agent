@@ -442,8 +442,8 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
 - Metric: `agent_ci_github_requests_total` (every GitHub request of the CI controller, by type of work, endpoint and the runner's outcome - `counted`, `not_modified`, `cached`, `fresh`, `coalesced`; one meter for all of the controller's clients and its whole life; the controller's textfile `agent_ci.prom`, ADR-2032 S0)
   - Type: counter
   - Labels: `type`, `endpoint`, `outcome`
-- Metric: `agent_hub_github_deliveries_total` / `agent_hub_github_deliveries_refused_total` (GitHub webhook deliveries the hub stored, by event, and refused, by reason: `headers`, `signature`, `body`, `owner`, `installation`, `replay`; hub textfile) / `agent_hub_github_delivery_lag_seconds_max`, `_sum`, `_count` (the time the payload names to the receipt, deliveries of the last hour)
-  The counters of ADR-798 addendum 1; the reason `installation` since 2026-12-22 (ADR-2032 S2): an `app` hook's delivery without a bound installation.
+- Metric: `agent_hub_github_deliveries_total` / `agent_hub_github_deliveries_refused_total` (GitHub webhook deliveries the hub stored, by event, or refused, by reason: `headers`, `signature`, `body`, `owner`, `owner_unread`, `installation`, `replay`; hub textfile) / `agent_hub_github_delivery_lag_seconds_max`, `_sum`, `_count` (from the time the payload names to the receipt, last hour)
+  The counters of ADR-798 addendum 1; the reason `installation` since 2026-12-22 (ADR-2032 S2): an `app` hook's delivery without a bound installation; the reason `owner_unread` since 2026-12-27: a delivery whose owner cannot be read, refused `400`.
   - Type: counter / gauge
   - Labels: `event` / `reason` / –
 - Metric: `agent_hub_github_handoff_failures_total` (stored GitHub webhook deliveries whose hand-off to the pull reader failed and was rolled back alone, by event; a line per event the hand-off takes, 0 without a failure;
@@ -460,8 +460,9 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
   - Labels: –
 - Metric: `agent_hub_outbox_push_parts` (parts, one transaction each, a push of `POST /v1/device/outbox` stored) / `agent_hub_outbox_pushes_limited_total` (pushes that stored the most parts one push may run, `agent_hub.outbox.process.PARTS`, and still had items left, which the runner sends with its next push);
   kept in the hub process since its start, no statement; hub textfile, `agent_hub.outbox.parts`; every bucket and the counter are written from 0 on
-  - Counted: every push that stored its first part, once, after its last commit; a push of nothing but resends is one part
-  - Not counted: a push whose first part failed or was refused; a push that a later part ended counts with the parts before it and not as limited
+  - Counted: every push that stored an item, once, after its last commit, with the parts that stored one; a push of nothing but resends is one part
+  - Not counted: a push that stored nothing, because its first part failed, was refused, or ended before its first new item (another push holds the item's work VM, or the event asks for a reseal)
+  - A push that a later part ended, by a failure or without storing an item, counts with the parts before it and not as limited
   - Reading: the mean parts of a push are `increase(agent_hub_outbox_push_parts_sum[1d]) / increase(agent_hub_outbox_push_parts_count[1d])`, the share that ended at the limit is `increase(agent_hub_outbox_pushes_limited_total[1d]) / increase(agent_hub_outbox_push_parts_count[1d])`
   - No alert: the figures measure the limit, and items left behind a push are its intended behaviour
   - Type: histogram / counter
@@ -1413,7 +1414,7 @@ Nothing measured is null, never 0: a person without a measured CPU value is not 
 
 ### 6.3a Used device capacity per hour (feature `start_device_capacity`, ADR-1291)
 
-Below the chart "Net free over time" of the devices, on the start page and on the monitoring page, two hourly bar charts show the used device capacity: per UTC hour the measured CPU in core hours, one stacked by person and one by kind - Claude sessions (`session`), Ubuntu VMs (`workvm`) and CI runs (`ci`).
+Below the chart "Net free over time" of the devices, on the start page and on the monitoring page, two hourly bar charts show the used device capacity: per UTC hour the measured CPU in core hours, one stacked by person and one by kind - agent sessions (`session`), Ubuntu VMs (`workvm`) and CI runs (`ci`).
 They belong to the hub switch `start_device_capacity` of `src/agent_hub/features.json`; while it is off, the hub is built without the route `GET /v1/monitoring/runner-hours` (`03-api.md` §4.11), and the web client shows neither chart.
 The ranges are those of §6.3; the bars are the UTC hours the range's window touches, from the hour holding its start to the hour holding its end.
 

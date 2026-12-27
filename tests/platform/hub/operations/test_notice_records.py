@@ -89,16 +89,13 @@ def test_a_close_with_its_notice_is_kept_as_the_session_s_record(ops: Ops) -> No
 
 
 @stored
-def test_a_person_wait_with_its_notice_names_the_login(ops: Ops) -> None:
+def test_no_session_records_a_wait_for_a_person(ops: Ops) -> None:
+    """A runner before `limits.api` 19 still names the login of its label: the hub refuses and stores nothing."""
     task, session = ops.session()
     seed(ops, task)
     body = update(ops, session, WAIT, closes=False, waits_for="owner-login")
-    assert told(ops.register(body).json()) == ACCEPTED
-    assert records(ops) == [("notice", HEAD, session, ["waits_for"], "owner-login")]
-    # a pull request update never closes: facts that say so are refused before anything is stored
-    closing = update(ops, session, WAIT, waits_for="owner-login")
-    assert told(ops.register(closing).json()) == ("rejected", "params_invalid", {"refused": "notice_facts"}, False)
-    assert len(records(ops)) == 1
+    assert told(ops.register(body).json()) == ("rejected", "params_invalid", {"refused": "notice_facts"}, False)
+    assert records(ops) == []
 
 
 @stored
@@ -179,10 +176,9 @@ def test_the_runner_reads_the_answers_of_the_hub(ops: Ops) -> None:
         "notice_record": {"refused": "not_kept", "message": runner_notice.message("not_kept")}
     }
     assert runner_notice.result(runner_notice.kept(None)) == {}
-    labelled = {"repo": REPO, "number": 7, "labels": ["ci", "Waits-For: owner-login"], "notice": {"text": "x"}}
-    assert runner_notice.field(WAIT, labelled, enabled=True)["notice_record"]["waits_for"] == "owner-login"
+    labelled = {"repo": REPO, "number": 7, "labels": ["ci"], "notice": {"text": "x"}}
     body = ops.request(session, WAIT)
-    body.update(runner_notice.field(WAIT, {**labelled, "labels": ["ci"]}, enabled=True))
+    body.update(runner_notice.field(WAIT, labelled, enabled=True))
     refused = parse_decision(ops.register(body).json())
     assert (refused.state, refused.notice_refused) == ("rejected", "notice_facts")
     assert set(runner_notice.REFUSED_SENTENCES) == set(notice_records.REASONS)
@@ -194,7 +190,6 @@ def test_the_runner_reads_the_answers_of_the_hub(ops: Ops) -> None:
     ("op_type", "params", "codes", "login"),
     [
         (CLOSE, {"state": "closed"}, ["closed"], None),
-        (WAIT, {"labels": ["ci", "waits-for:owner-login"]}, ["waits_for"], "owner-login"),
     ],
 )
 def test_the_accepting_path_from_the_session_to_the_page(
@@ -233,20 +228,19 @@ def test_the_accepting_path_from_the_session_to_the_page(
     [
         (CLOSE, {"state": "closed"}, True),
         (CLOSE, {"state": "open"}, False),
-        (CLOSE, {"labels": ["waits-for:owner-login"]}, False),  # the executor writes no label on a pull request
-        (CLOSE, {"state": "closed", "labels": ["waits-for:owner-login"]}, False),
+        (CLOSE, {"labels": ["bug"]}, False),  # the executor writes no label on a pull request
+        (CLOSE, {"state": "closed", "labels": ["bug"]}, False),
         (CLOSE, {"state": "closed", "state_reason": "completed"}, False),
         (CLOSE, {"state": "closed", "title": "Replaced"}, False),
-        (WAIT, {"labels": ["ci", "waits-for:owner-login"]}, True),
-        (WAIT, {"labels": ["ci", "waits-for: "]}, False),
+        (WAIT, {"labels": ["ci"]}, False),
         (WAIT, {"title": "A new title"}, False),
     ],
 )
 def test_the_runner_takes_a_notice_only_with_what_it_records(op_type: str, params: dict[str, Any], valid: bool) -> None:
     """`notice_record.fits`: exactly what the executor carries out - the close alone of `github.update_issue` (on a
-    pull request it writes only the state, `issues.PULL_FIELDS`), the person-wait label of
-    `github.update_pull_request`; the form of `notice` itself is checked by its rule. The formal check refuses every
-    other one with `params_invalid` before anything is registered, never with a `TypeError`."""
+    pull request it writes only the state, `issues.PULL_FIELDS`); the form of `notice` itself is checked by its
+    rule. The formal check refuses every other one with `params_invalid` before anything is registered, never with
+    a `TypeError`."""
     assert runner_notice.fits(op_type, params) is valid
     assert issues.UPDATE_FIELDS is runner_notice.ISSUE_FIELDS
     assert issues.PULL_FIELDS == ["state"]

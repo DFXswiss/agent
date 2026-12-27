@@ -4,16 +4,19 @@
     ["balance_micro_usd", "bigint"],
     ["booked_micro_usd", "bigint"],
     ["updated_at", "timestamp with time zone"],
-    ["refilled_at", "timestamp with time zone"]
+    ["refilled_at", "timestamp with time zone"],
+    ["opened_at", "timestamp with time zone"]
   ],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
   "triggers": [
+    ["credit_account_opened", "A", ["row", "before", "insert"], "credit_account_refilled"],
     ["credit_account_refilled", "A", ["row", "before", "update"], "credit_account_refilled"]
   ],
   "notes": {
     "triggers": [
       "when a balance changed by hand filled used up credit up again (agent_hub.scheduler.delivery._PAID_SINCE,",
-      "migrations 20261227164500_credit_account_refilled and 20261227193500_credit_account_refilled_at)"
+      "migrations 20261227164500_credit_account_refilled and 20261227193500_credit_account_refilled_at), and when an",
+      "account was opened by hand (migration 20261227215838_credit_account_opened_at)"
     ]
   }
 }

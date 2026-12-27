@@ -422,7 +422,7 @@ def test_with_the_switch_on_the_record_names_review_1(
     github = GitHub()
     found = facts(github)
     assert (found.review1, found.records, found.unread, github.paths) == (review1, True, None, [])
-    assert found.registration() == {"requested": True, "present": False, "review1": review1}
+    assert found.registration() == {"requested": True, "present": False, "review1": review1, "person": False}
 
 
 @pytest.mark.parametrize("switch", [True, False], ids=["records", "comments"])
@@ -438,7 +438,7 @@ def test_a_present_ci_keeps_the_hubs_decision_whether_the_records_decide(
     client: Any = github
     reading = label_ci.read_facts(client, REPO, 1, "github.update_pull_request", pull=present, reviews=reviews)
     found = asyncio.run(reading)
-    assert found.registration() == {"requested": True, "present": True, "review1": None}
+    assert found.registration() == {"requested": True, "present": True, "review1": None, "person": False}
     assert (found.records, found.unread, github.paths) == (switch, None, [])
     assert found.detail().get("records") is (True if switch else None)
     assert hub.calls == ([f"GET /v1/device/core-reviews/{REPO}/{HEAD}?number=1"] if switch else [])
