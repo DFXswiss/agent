@@ -48,6 +48,7 @@ The daemon tasks of the runner's registry (`<area>/tasks.py:TASKS`); `src/agent_
 | `vm-idle` | `vm/tasks.py` | execution:VM |
 | `vm-class` | `vm/tasks.py` | execution:VM |
 | `workvm` | `workvm/tasks.py` | execution:VM |
+| `workvm_guard` | `workvm/tasks.py` | execution:VM |
 | `workvm_health` | `workvm/tasks.py` | execution:VM |
 | `workvm_disk` | `workvm/tasks.py` | execution:VM |
 | `workvm_placed` | `workvm/tasks.py` | execution:VM |
