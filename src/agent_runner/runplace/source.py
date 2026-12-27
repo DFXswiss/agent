@@ -8,7 +8,8 @@ follows the answer. One path for every placement, also one on this device itself
    `QUEUE_POLL` seconds, or sooner when the hub names it (`manager.poll_after`). `unplaced` waits (the hub names why);
    `impossible` ends the run with the hub's message; `placed` names the attempt and its target. A cancel of the
    run (its session ended, its task closed, the credit ran out) is told to the hub
-   (`POST /v1/device/run-placements/cancel`) and ends the run `cancelled`.
+   (`POST /v1/device/run-placements/cancel`) and ends the run `cancelled`. This and every other early end closes the
+   ticket (`_leave`), also when the source knows no attempt: the hub may have placed the run since its last answer.
 2. **Transfer** (`_transfer`), once the target accepted the attempt (it holds the VM) and while it waits for it: the
    order and the exported workspace are sealed to the target's certified device key, which this runner reads from its
    own verified logs - never from the hub - and stream over `workspace` in the role `source` (on this daemon's device
@@ -164,9 +165,7 @@ class Source:
         except BaseException as error:
             # whatever ends the run here (a refusal of the hub, an empty export, a broken transfer, a cancel of the
             # daemon) ends its live attempt and its ticket as well, so no target keeps a VM for a run nobody follows
-            if follow.attempt is not None and not follow.attempt.get("duplicate"):
-                await asyncio.shield(asyncio.ensure_future(self._cancel(follow.attempt, "operation_ended")))
-                await asyncio.shield(asyncio.ensure_future(self._close(body)))
+            await self._leave(body, follow, "operation_ended")
             if follow.held is None or not isinstance(error, OperationFailed):
                 raise
             ended = follow.held
@@ -193,17 +192,16 @@ class Source:
         (`queue_seconds`, the runner's `WORKVM_QUEUE_SECONDS`) counts only a wait without any attempt, from the end of
         the last one: how long an attempt may take before its start the hub decides (rule E-76)."""
         deadline = self.clock() + self.queue_seconds
-        attempt: Mapping[str, Any] | None = None
         while True:
             reason = stopped()
             if reason is not None:
-                await self._cancel(attempt, reason)
-                follow.attempt = None
+                await self._leave(body, follow, reason)
                 return _ended("cancelled", reason)
+            follow.asked = True
             answer = await self._ask(body)
             state = str(answer.get("state"))
             if state == "placed":
-                attempt = follow.attempt = answer
+                follow.attempt = answer
                 done = await self._step(run_id, order, exported, answer, body=body, follow=follow, record=record)
                 if done is not None:
                     follow.attempt = None  # the run ended with its attempt: nothing is left to end
@@ -213,8 +211,7 @@ class Source:
             if state == "unplaced":
                 if answer.get("rollout") is True:  # a rollout holds the device closed: the wait counts from its end
                     deadline = self.clock() + self.queue_seconds
-                if self.clock() >= deadline:
-                    await self._close(body)
+                if self.clock() >= deadline:  # `run` closes the ticket, as for every end before the result
                     raise OperationFailed(
                         "timeout",
                         retryable=True,
@@ -317,15 +314,31 @@ class Source:
             if answer.get("state") == "impossible":
                 return answer
 
+    async def _leave(self, body: Mapping[str, Any], follow: _Follow, reason: str) -> None:
+        """End what the hub may still hold for a run that ends early: the attempt this source knows, with its reason,
+        and always the ticket. The hub may have placed the run after its last answer (`agent_hub.capacity.later`), so
+        only the close reaches an attempt this source never heard of. Both go out as one task: a second cancel of the
+        daemon between them loses neither. An attempt of another start (`duplicate`) is that start's to end; a run that
+        never asked has nothing at the hub."""
+        attempt, asked = follow.attempt, follow.asked
+        follow.attempt, follow.asked = None, False
+
+        async def ends() -> None:
+            if attempt is not None and not attempt.get("duplicate"):
+                await self._cancel(attempt, reason)
+            await self._close(body)
+
+        if asked:
+            await asyncio.shield(asyncio.ensure_future(ends()))
+
     async def _close(self, body: Mapping[str, Any]) -> None:
+        """Close the run's ticket; when that fails, the hub's lease of the ticket ends it."""
         try:
             await self.post(WORK_START, {**body, "action": "close"})
         except Exception as error:
             self.log(f"runner.runplace close_failed error={type(error).__name__}")
 
-    async def _cancel(self, attempt: Mapping[str, Any] | None, reason: str) -> None:
-        if attempt is None:
-            return
+    async def _cancel(self, attempt: Mapping[str, Any], reason: str) -> None:
         wire = reason if reason in ("session_ended", "task_closed", "credit_exhausted") else "operation_ended"
         try:
             await self.post(CANCEL, {"placement_id": str(attempt["placement_id"]), "reason": wire})
@@ -506,6 +519,8 @@ class _Follow:
     """What the source knows of the attempts of one run."""
 
     known: set[str] = field(default_factory=set)
+    asked: bool = False
+    """The hub may hold a ticket of the run: true from its first ask until the source ends it (`Source._leave`)."""
     attempt: Mapping[str, Any] | None = None
     """The newest attempt the hub answered while the run goes on (`run` ends it on any failure)."""
     held: dict[str, Any] | None = None
