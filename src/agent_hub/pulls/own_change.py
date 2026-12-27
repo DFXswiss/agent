@@ -48,7 +48,7 @@ import re
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from itertools import zip_longest
 
 HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@")
@@ -411,13 +411,13 @@ def _name(tables: Sequence[Sequence[Row]], most: int | None = None) -> int | Non
 def _time(row: Row, column: int, form: re.Pattern[str] | None = MOMENT) -> datetime | None:
     """The time of a row, `NEVER` for a run that never was, None for one that does not read or has not the `form`."""
     text = row[column] if column < len(row) else ""
-    if text in ("", "0"):
+    if text == "0":
         return NEVER
     if form is not None and not form.fullmatch(text):
         return None
     try:
         found = datetime.fromisoformat(text)
-        return None if found.tzinfo is None else found.astimezone(UTC)
+        return None if found.tzinfo is None else max(found.astimezone(UTC), NEVER + timedelta.resolution)
     except (ValueError, OverflowError):
         return None
 
@@ -445,9 +445,22 @@ def _merged_row(old: Row | None, own: Row | None, new: Row | None, header: Row) 
 
 
 def _times(own: Row, new: Row, header: Row) -> tuple[datetime | None, datetime | None]:
+    """The times of two rows, None for one its script does not read."""
     column = next(header.index(name) for name in TIME_COLUMNS if name in header)
     form = RUN_TIME if "result" in header else MOMENT
-    return _time(own, column, form), _time(new, column, form)
+    mine, theirs = _time(own, column, form), _time(new, column, form)
+    if header[:-1] != TIMES:
+        return mine, theirs
+    return mine if _measured(own, mine) else None, theirs if _measured(new, theirs) else None
+
+
+def _measured(row: Row, at: datetime | None) -> bool:
+    """Whether the duration of a measurement is a number of ms, and `0` for one never made alone."""
+    try:
+        value = float(row[1])
+    except ValueError:
+        return False
+    return math.isfinite(value) and value >= 0 and (row[1] == "0") == (at == NEVER)
 
 
 def _newer(own: Row, new: Row, header: Row) -> Row | None:
@@ -472,13 +485,7 @@ def _of_one_time(own: Row, new: Row, header: Row) -> Row | None:
     if "duration_ms" not in header:
         return None  # of two counts of requests the script asks the list of measurements beside it
     at = header.index("duration_ms")
-    try:
-        mine, theirs = float(own[at]), float(new[at])
-    except ValueError:
-        return None
-    if not (math.isfinite(mine) and math.isfinite(theirs)):
-        return None
-    return own if mine > theirs else new
+    return own if float(own[at]) > float(new[at]) else new  # both are numbers (`_measured`)
 
 
 def _ahead(row: Row, header: Row) -> bool:
@@ -528,7 +535,7 @@ def _written(row: Row) -> Row:
     at = _time(row, 2)
     if at is None or at == NEVER:
         return row
-    return (*row[:2], f"{at:%Y-%m-%dT%H:%M:%S}.{at.microsecond // 1000:03d}Z", *row[3:])
+    return (*row[:2], f"{at.replace(tzinfo=None).isoformat(timespec='milliseconds')}Z", *row[3:])
 
 
 def _dated(header: Row) -> bool:

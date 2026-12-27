@@ -117,11 +117,11 @@ Amended by [ADR-3245](3245-two-branches-never-conflict-in-a-result-list.md) (202
 
 What stays uncovered: a CSV file both sides added under the same path, one that was renamed or got another mode, and one GitHub gives no text of (over 1 MB) get a new review.
 The same holds for some correct resolutions the hub cannot prove:
-- a CSV file whose rows cannot be told apart, because one stands there twice or the first column holds the value: it keeps the reviews only when every changed row of both sides is there;
+- a CSV file whose rows cannot be told apart, because one stands there twice or the first column holds the value: it keeps the reviews only when every changed row of both sides is there, and where both changed how often one row stands, either count may stand;
 - a CSV file, except a list of results, in which both sides took the same row out and put different ones in;
 - a CSV file, except a list of results, in which both sides added a row of the same name with other values: these may be one row or two;
-- a list of results in which both sides changed a row, be it only its `ignored_until`, and one of the two times has another form than its script writes: UTC with a `T` and a `Z`, whole seconds for a run and also milliseconds for a measurement;
-- a list of measurements in which only one side measured a row and set it back: to never measured, to an older time, to a faster value of the same time or to a time ahead of the clock.
+- a list of results in which both sides changed a row, be it only its `ignored_until`, and one of the two times has another form than its script writes: UTC with a `T` and a `Z`, whole seconds for a run and also milliseconds for a measurement; the same holds for a duration of a measurement that is no number;
+- a list of measurements in which only one side measured a row and set it back: to never measured, to an older time, to a faster or differently written value of the same time or to a time ahead of the clock.
   The other side at most changed its `ignored_until` or wrote its time with milliseconds.
   The hub keeps the row set back, as the platform's own merge of the list does ([ADR-3037](3037-the-platform-merges-the-generated-lists-by-their-rows.md)), the script the other one;
 - a CSV file whose first row one side changed, added or moved: nobody can tell a header from a row; only a list of runs or measurements may get or lose its column `ignored_until`;

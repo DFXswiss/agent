@@ -554,6 +554,29 @@ def test_runs_whose_times_are_text_for_their_script_are_not_compared_as_times() 
     assert not any(own_change.rows_kept(old, own, new, head) for head in (own, new))
 
 
+def test_a_run_of_the_first_year_is_a_run_and_an_empty_time_is_none() -> None:
+    """Only `0` says that a run was never made: nothing else lets a run ahead of the clock hide a failure."""
+    from agent_runner.github import merge_lists  # noqa: PLC0415 - the hub does not import the runner
+
+    old, own = rows(run("a", 1)), rows("a,2099-01-01T00:00:00Z,1.000,1,pass,")
+    first, empty = (rows(f"a,{time},1.000,1,fail,") for time in ("0001-01-01T00:00:00Z", ""))
+    merged = merge_lists.merge(old.encode(), own.encode(), first.encode())
+    assert merged is not None
+    assert own_change.rows_kept(old, own, first, merged.decode())
+    for mine, theirs in ((own, first), (first, own)):
+        assert own_change.rows_kept(old, mine, theirs, first)
+        assert not own_change.rows_kept(old, mine, theirs, own)
+    assert not any(own_change.rows_kept(old, own, empty, head) for head in (own, empty))
+
+
+@pytest.mark.parametrize("values", ["nan,2026-12-05", "-1,2026-12-05", "soon,2026-12-05", "0,2026-12-05"])
+def test_of_two_measurements_none_stands_beside_one_the_script_does_not_read(values: str) -> None:
+    duration, day = values.split(",")
+    old, own, new = measured("1", "2026-12-01"), measured("20", "2026-12-04"), measured(duration, day)
+    for mine, theirs in ((own, new), (new, own)):
+        assert not any(own_change.rows_kept(old, mine, theirs, head) for head in (old, own, new))
+
+
 def test_the_form_of_a_run_is_the_one_of_its_script() -> None:
     assert script("last_test_results").TIME_FORM.pattern == own_change.RUN_TIME.pattern
 
