@@ -36,6 +36,7 @@ from tests.platform.hub.orgs.test_vectors import (
     _wraps_for,
     vector_hub,
 )
+from tests.platform.hub.seeding import storing
 
 ROTATION = json.loads(
     (Path(__file__).parents[4] / "contracts" / "vectors" / "log-rotation.json").read_text(encoding="utf-8")
@@ -47,7 +48,7 @@ ONE_APPENDER = {"leave_without_rotation", "wrap_signed_by_other", "owed_rotation
 
 
 def _submit(hub: HubHarness, by: str, entries: list[Json], wraps: list[Json], now: Any = None) -> None:
-    with hub.pool.connection() as connection, connection.transaction():
+    with storing(hub.pool) as connection:
         head = connection.execute("SELECT log_head_seq FROM hub.org").fetchone()
         append_batch(
             connection,
@@ -129,7 +130,7 @@ def test_rotation_batch_vectors(vector_hub: HubHarness, vector: Json) -> None:
     # the support batches name the platform log with the support roster (ADR-096)
     _platform(vector_hub, args.get("platform", {"name": "platform", "count": 11}))
     _seed(vector_hub, args["log"]["count"], private=True, log=ROTATION["logs"][args["log"]["name"]])
-    with vector_hub.pool.connection() as connection, connection.transaction():
+    with storing(vector_hub.pool) as connection:
         # current runners: the devices announced the support release (ADR-096, `log.support`) and the confirmation
         # of an org (ADR-082 section 9.1 as amended, `log.trust`)
         connection.execute("UPDATE hub.device SET features = features || ARRAY['log.support', 'log.trust']")
