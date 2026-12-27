@@ -70,6 +70,22 @@ def login(token: str = TOKEN, refresh: str | None = REFRESH, **extra: Any) -> di
     return body
 
 
+SET_BY_THE_OWNER = {
+    "name": "Mine",
+    "note": "Kept",
+    "use": {"pool": False, "orgs": ["0190f0f0-0000-7000-8000-0000000000a1"]},
+    "own_sessions": True,
+    "mailbox": {
+        "imap_host": "imap.example.com",
+        "imap_port": 993,
+        "imap_user": "own@example.com",
+        "imap_password": "double-mailbox-password",
+        "email": "own@example.com",
+    },
+}
+"""Every field of a subscription its owner sets: a renewal writes the record again with all of them."""
+
+
 def poller(env: Env, double: UsageDouble) -> FurtherPoller:
     return FurtherPoller(context=env.context, url=double.url + USAGE_PATH)
 
@@ -98,7 +114,7 @@ async def pending_rows(env: Env) -> list[tuple[Any, ...]]:
 def test_the_measuring_device_renews_before_the_expiry_and_measures_with_the_new_token(store_dsn: str) -> None:
     async def body(env: Env, hub: SubscriptionHub, double: UsageDouble, auth: AuthPageDouble) -> None:
         grant(auth)
-        record = hub.add(login(), owner=ALICE)
+        record = hub.add(login(**SET_BY_THE_OWNER), owner=ALICE)
         polls = poller(env, double)
         await polls.tick(DESIRED, NOW)
         [item] = await quota_items(env)
@@ -110,7 +126,7 @@ def test_the_measuring_device_renews_before_the_expiry_and_measures_with_the_new
         access, refresh = renewed(1)
         stored = hub.opened(record)
         assert stored == {
-            **login(access, refresh),
+            **login(access, refresh, **SET_BY_THE_OWNER),
             "expires_at": time_text(DUE + LIFETIME),
             "scopes": ["user:inference", "user:profile"],
         }

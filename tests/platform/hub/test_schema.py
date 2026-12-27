@@ -280,6 +280,7 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             # 20261227182400_subscription_own_use): the rule for a form without an ID, what was kept by owner, and the
             # two that serve the previous hub code for one release
             ("credential_own_use",),
+            ("subscription_meant",),
             ("subscription_own_use_mark",),
             ("subscription_records_adopted",),
             ("subscription_unnamed",),
@@ -732,6 +733,7 @@ def test_public_has_no_rights(migrated_db: HubDatabase, owner: psycopg.Connectio
         "session_children_device",
         "merge_obligation_open",  # migration 20261226171500_merge_obligation_open
         "credential_own_use",  # migration 20261227182400_subscription_own_use
+        "subscription_meant",
         "subscription_own_use_mark",
         "subscription_records_adopted",
         "subscription_unnamed",

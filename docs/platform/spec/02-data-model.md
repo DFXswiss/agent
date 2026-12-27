@@ -2824,8 +2824,13 @@ The backup exports none of them: a restored hub projects its audit again.
   - Notes: the function `hub.subscription_unnamed(owner, kind)` names the one record a form without a record ID means: the use held longest, then the lowest ID.
     That is a rule about the use and no rank of the record: it decides neither readings nor limits nor counts.
   - Notes: the migration gave the use to every record that was marked, dated from its creation, and to an organization's other `openai_subscription` records.
-    `hub.subscription_records_adopted` copied the readings, observed limits and open access limits kept by owner to the record; the hub calls it once more at its start for what the previous code wrote meanwhile.
-    For the previous hub code the triggers `subscription_own_use_mark`, `credential_own_use_stored` and `credential_own_use_moved` keep mark and use together; the next release drops them, the function and the marks.
+    `hub.subscription_records_adopted` copied the readings, observed limits and open access limits kept by owner to the record; the hub calls it at its start for what the previous code wrote since the last start (`subscription_adoption`).
+    A row whose owner's own use ended after it was written is copied to no record (`hub.subscription_meant`).
+    For the previous hub code the triggers `subscription_own_use_mark`, `credential_own_use_stored` and `credential_own_use_moved` keep mark and use together; the next release drops them, the functions of the copy, `subscription_adoption` and the marks.
+- Table: `subscription_adoption` (the same migration)
+  - Columns: `id` smallint PRIMARY KEY CHECK `id` = 1, `at`
+  - Notes: up to when the hub copied what the previous code kept by owner (`agent_hub.subscriptions.ownuse.adopt`); no row before the first start, not exported.
+    Each row is looked at once, so a later start neither brings an ended reading or limit back nor copies one to another record.
 - Table: `subscription_limit` (the same migration)
   - Columns: `credential_id` PK → `credential` ON DELETE CASCADE, `owner_id`, `at`, `until` NULL, `readable` bool, `device_id`, `fetched_at`; index (`owner_id`)
   - Notes: the newest limit a measuring device observed on a record, for every record alike.
@@ -3365,6 +3370,7 @@ turns a delete of the previous hub code into nothing; `ui_health_slot` has the s
   - Tables: `event_audit_cover`, `scope_head`, `device_stream`, `task_counter`, `github_budget_word` (each executor's newest word on a GitHub budget; `github_budget_count` keeps each minute's limit and remaining of the word with the most used -
     the lowest remaining while the limit stays -, `20261212160512_github_budgets`), `github_app_word`, `github_owner_word` (each executor's newest word on an App's webhook events and on a hooked owner's open pull requests; same migration),
     `org_member_span_fill` (the cursor of the one-time fill of the membership spans, `20261215074814_org_member_span`),
+    `subscription_adoption` (up to when what the previous code kept by owner is copied, moved by each start of the hub; `20261227182400_subscription_own_use`),
     `github_delivery_relay` (the relay's position in `github_delivery_raw`, only moved forward; `20261221213000_github_delivery_raw`),
     `gh_hook_health` (how far a webhook's list of deliveries was compared, replaced by each pass of the ledger job; the gaps stay in `gh_delivery_gap`, `20261222182000_github_delivery_ledger`),
     `gh_position` (the positions of the mirror's projector and comparison, ADR-2032 S3a; `20261222201947_github_mirror`)

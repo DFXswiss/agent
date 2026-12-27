@@ -931,17 +931,24 @@ What the mark meant became one of three things: an explicit use, a rule for form
    A move ends the use the former owner gave the record; a login of the second program gets it at its new owner.
 6. **The hub's migration** `20261227182400_subscription_own_use` loses no login, reading or use.
    Every marked record gets the use dated from its creation, readings, observed limits and open limits kept by owner are copied to the record, and no sealed record, version or order of a session is written.
+   The hub repeats that copy at its start for what the previous hub code wrote meanwhile, and `hub.subscription_adoption` keeps up to when: each row is looked at once, so a later start neither brings an ended reading or limit back nor replaces a newer one.
+   A row whose owner's own use ended after it was written is copied to no record, because nothing says which record it was about (`hub.subscription_meant`).
    The mark follows the use by triggers for one release, for the previous hub code during the rollout.
 7. **The runner's migration** `20261227183500_subscription_records` puts every record into the cache by ID and every pending renewal into one table by record ID, with their sealed bytes and times, in one transaction.
    A renewal is the only copy of a rotated refresh token, so one that cannot be moved fails the migration and nothing is changed.
    Runner migrations are forward only; a runner of the release before does not find such a renewal, so a rollback of a runner waits until its renewals are confirmed.
 8. **The tool and the web** show and change the own use beside the others and know no primary subscription.
+9. **A login that names no record changes the login alone.**
+   The record it writes may hold what its owner set, as every record may, so every writer without an ID keeps these fields: `name`, `note`, `use`, `own_sessions` and the own `mailbox` with its password for the first program; `name` and `note` for the second, and the address as long as the account is the same.
+   That holds for a login on a device (`agent_runner.credentials.kept`), `claude connect`, `claude sync`, `claude watch`, `claude setup-token` and `credentials set-subscription` of the tool, and the pasted token of the web.
+   When the current record does not open - its key is missing or it is not valid -, nothing is written: the login is refused, because replacing it would lose the fields without a word.
+   The way out is the owner's: remove the record, then log in.
 
 ### Mixed versions
 
 - `subscriptions.api` 11 says that the hub takes every subscription by its ID; towards an older hub the runner uses the forms without an ID for the record they mean.
 - An older runner refuses a login by ID of that record.
-  So the tool and the web start it without an ID when the chosen device does not announce `model.own_records` and the record holds nothing such a login would lose (name, note, use, mailbox, `own_sessions`); otherwise the refusal stays until the device is updated.
+  So the tool and the web start it without an ID when the chosen device does not announce `model.own_records` and the record holds nothing a login without an ID would lose on an older device (name, note, use, mailbox, `own_sessions`); otherwise the refusal stays until the device is updated.
 - An older runner also refuses an own order for a body with a name, note or use, whatever `own_sessions` says.
 - A page or tool from before this change refuses a body with `own_sessions` as unknown and shows the record as not verifiable until it is reloaded or updated; it neither changes nor loses the record.
 - An older client sends `use` without `own`, which changes nothing about the own use.
@@ -972,7 +979,7 @@ The owner's order of 2026-12-27: the subscriptions of both programs are treated 
 
 ### Not built yet
 
-- The next release clears the stored mark `is_primary` of both kinds, drops the triggers and the function that keep it for the previous hub code, and tightens the checks (migration B).
+- The next release clears the stored mark `is_primary` of both kinds, drops the triggers and the functions that keep it for the previous hub code with `hub.subscription_adoption`, and tightens the checks (migration B).
   It cannot be part of this change, because the hub of the release before runs on the same schema during a rollout and finds a record by the mark.
 - The login options, `use` and `mailbox` of the second program follow, and a person's several logins of the second program.
 

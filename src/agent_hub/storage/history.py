@@ -1505,6 +1505,11 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             " each step (subscriptions.fill_steps, 20261224093006_subscription_step_fill); not exported, so a restore"
             " keeps the seeded row and the hub fills again",
         ),
+        "subscription_adoption": (
+            "cursor",
+            "one row, up to when what the previous hub code kept by owner is copied to the subscription records, moved"
+            " by each start of the hub (subscriptions.ownuse.adopt, 20261227182400_subscription_own_use); not exported",
+        ),
         "subscription_usage_hour_fill": (
             "cursor",
             "one row, the mark of the one-time back-fill of subscription_usage_hour, written by the job's first pass"

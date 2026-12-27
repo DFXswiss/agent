@@ -579,6 +579,8 @@ the identity's own SSH signing key (`signing_key`), readable by everyone who can
 Every subscription is an equal record; the body of a `claude_subscription` may hold several uses at once: `use {pool, orgs}` for the sessions of others and `own_sessions` (boolean, optional) for the owner's own.
 The runner trusts the body alone: it refuses an order of the source `own` for a record whose body denies it, so a hub cannot make a subscription serve sessions its owner did not release it for.
 Without `own_sessions` only a body without `name`, `note` and `use` serves the owner's own sessions, as every login stored by a form without a record ID did before the field existed.
+A writer that names no record (a login without an ID, a pasted token) opens the current body and keeps `name`, `note`, `use`, `own_sessions` and `mailbox`; of an `openai_subscription` it keeps `name` and `note`, and `email` while `account_id` is the same.
+It writes nothing when the current record does not open.
 A client that adds one of these three to such a body therefore writes `own_sessions` true with it.
 A client that moves a record to another owner drops the field, and writes it false where the body names none of the three, so no use outlives the ownership it was given under.
 A reader from before the field refuses a body that carries it, because the contract admits no unknown field: an older page or tool shows such a record as not verifiable until it is updated.

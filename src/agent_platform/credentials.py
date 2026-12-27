@@ -27,6 +27,7 @@ from typing import Any
 
 from agent_platform.account import Account, unverified
 from agent_platform.errors import PlatformError
+from agent_runner.credentials.kept import KEPT, kept_fields
 from agent_runner.crypto.credential import new_header, open_credential, seal_credential, verify_credential
 from agent_runner.crypto.encoding import body_json, format_time, parse_json, parse_time
 from agent_runner.crypto.errors import CryptoError
@@ -590,6 +591,30 @@ def read_record(account: Account, kind: str) -> tuple[dict[str, Any] | None, dic
     return record, body if isinstance(body, dict) else None
 
 
+def _with_kept(
+    account: Account, kind: str, body: dict[str, Any], record: dict[str, Any], current: Mapping[str, Any] | None
+) -> dict[str, Any]:
+    """`body`, a new login of a subscription, with what the stored `record` keeps (`kept_fields`): name, note, uses and
+    mailbox. `current` is that record's body as `read_record` gave it; one a device of the user wrote is opened here
+    (`subscriptions.open_own`). A record that does not open is not written over, also not with `--replace`: what the
+    person set on it would be lost with nobody told."""
+    from agent_platform import subscriptions  # noqa: PLC0415 - subscriptions imports this module
+
+    if current is not None:
+        return {**kept_fields(kind, current, body), **body}
+    answer = {"owner_id": account.user_id, "record": record}
+    try:
+        _, previous = subscriptions.open_own(
+            account, str(record["header"].get("id")), answer, account.cred_keys(), kind=kind
+        )
+    except subscriptions.Unverifiable as error:
+        raise unverified(error.code) from None
+    try:
+        return {**kept_fields(kind, previous, body), **body}
+    finally:
+        previous.clear()
+
+
 def _put(
     account: Account,
     kind: str,
@@ -611,6 +636,8 @@ def _put(
     if skipped is not None:
         return skipped
     extra = {} if plain is None else dict(plain())
+    if kind in KEPT and record is not None:
+        body = _with_kept(account, kind, body, record, current)
     header = record.get("header") if record is not None else None
     version = int(header["version"]) if isinstance(header, dict) else 0
     record_id = str(header["id"]) if isinstance(header, dict) else new_id or uuid7()
@@ -652,7 +679,8 @@ def put_record(
     causes that conflict when its version is another one, so the retry writes over it unless `guard` stops it. At the
     same version the hub names the other record (`_another_record`), and the write is refused without a retry, except
     with `judges_record`: the caller's `guard` holds the ID of the stored record against its base or builds `body` from
-    that record's content (`agent_platform.mission`)."""
+    that record's content (`agent_platform.mission`). A login of a subscription keeps what its record holds beside the
+    login (`_with_kept`)."""
     try:
         return _put(account, kind, body, guard, plain, new_id=new_id)
     except PlatformError as error:

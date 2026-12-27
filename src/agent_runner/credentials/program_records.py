@@ -38,7 +38,6 @@ from psycopg import AsyncConnection
 
 from agent_runner.credentials import cache, identities, own_order, subscriptions
 from agent_runner.credentials.cache import CredentialUnavailable, RecordRefused, Sleep
-from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.log.wraps import CRED
 from agent_runner.orgs.book import book_for
 from agent_runner.orgs.db import session
@@ -183,28 +182,14 @@ async def _store_unnamed(
     delays: Sequence[float],
     sleep: Sleep | None,
 ) -> int:
-    """The login of the record the form without an ID means for an organization; with `record_id` only while it is that
-    one."""
+    """The login of the record the form without an ID means for the owner (`subscriptions.login_slot`); with
+    `record_id` only while it is that one."""
 
     async def slot() -> tuple[int, str, Mapping[str, object]]:
-        kept: dict[str, object] = {}
-        try:
-            record = await cache.fetch(context, owner, KIND)
-            if record is None:
-                version, current = 0, uuid7()
-            else:
-                version, current = int(record["header"]["version"]), str(record["header"]["id"])
-                previous = await cache.open_record(context, owner, KIND, record)
-                try:
-                    kept = subscriptions.kept_fields(KIND, previous, fields)
-                finally:
-                    previous.clear()
-        except (CredentialUnavailable, RecordRefused):
-            # it does not verify or open here: the login replaces it, as before (`cache.current_slot`)
-            version, current = await cache.current_slot(context, owner, KIND)
+        version, current, body = await subscriptions.login_slot(context, owner, KIND, fields)
         if record_id is not None and current != record_id:
             raise CredentialUnavailable("refused", "not_found")
-        return version, current, {**kept, **fields}
+        return version, current, body
 
     return await cache.put(context, owner, KIND, fields, request_id, delays=delays, sleep=sleep, slot=slot)
 
@@ -220,7 +205,8 @@ async def store_login(
     sleep: Sleep | None = None,
 ) -> int:
     """Store a login as the owner's record `record_id`; without an ID as the unnamed one (module docstring). The stored
-    version. `name`, `note` and - for the same account - `email` of the record stay unless `fields` names them."""
+    version. `name`, `note` and - for the same account - `email` of the record stay unless `fields` names them; a
+    current record that does not open here is not replaced (`CredentialUnavailable`)."""
     if record_id is not None:
         try:
             return await subscriptions.store_login(
@@ -229,7 +215,4 @@ async def store_login(
         except CredentialUnavailable as unavailable:
             if unavailable.code != subscriptions.UNNAMED:
                 raise
-    elif not await is_org(context, owner):
-        # a person's one record: the write from before, which reads the current record for its version and ID only
-        return await cache.put(context, owner, KIND, fields, request_id, delays=delays, sleep=sleep)
     return await _store_unnamed(context, owner, record_id, fields, request_id=request_id, delays=delays, sleep=sleep)

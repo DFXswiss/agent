@@ -172,7 +172,8 @@ def test_without_the_write_path_the_provider_is_never_asked(store_dsn: str, monk
 
 def test_a_due_login_is_stored_before_it_is_written(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
     async def body(env: Env, endpoint: Endpoint) -> None:
-        base = add(env, login())
+        kept = {"name": "Mine", "note": "Kept", "email": "own@example.com"}  # what a renewal writes again unchanged
+        base = add(env, login(**kept))
         new = jwt({"exp": EXP})
         endpoint.answers.append(tokens(access=new))
         await renewer(env, endpoint).tick(desired(ALICE), NOW)
@@ -187,7 +188,7 @@ def test_a_due_login_is_stored_before_it_is_written(store_dsn: str, monkeypatch:
         assert (put["renewal"], put["expected_version"], "request_id" in put) == (True, 1, False)
         stored = env.hub.records[(ALICE, KIND)]
         assert (stored["header"]["id"], stored["header"]["version"], stored["header"]["epoch"]) == (RECORD_ID, 2, 1)
-        assert hub_body(env) == renewed_body(token=new, expires_at=time_text(EXP))
+        assert hub_body(env) == renewed_body(token=new, expires_at=time_text(EXP), **kept)
         assert stored != base
         assert await rows(env) == []  # written: the row went
         assert [(version, record) for _o, _k, version, record in await env.cache_rows()] == [(2, stored)]

@@ -111,6 +111,20 @@ describe('the second agent program’s subscription login', () => {
     noSecrets();
   });
 
+  it('keeps the name and the note of the login it replaces', async () => {
+    const t = await programWorld();
+    await seed(t, 'openai_subscription', { token: 'former', name: 'Mine', note: 'Kept', email: 'own@example.com' });
+    t.client.on('GET /v1/me/devices', () => ({ devices: [] }));
+    t.client.on('GET /v1/me/model-credentials', () => ({ credentials: [], executors: [] }));
+    setConfig(t.store, { models: {}, defaults: {}, features: { multi_agent: true } } as unknown as PlatformConfig);
+    mount(t, [{ path: '/settings', element: <CredentialsSection /> }], '/settings');
+    fireEvent.change(await screen.findByTestId('openai-subscription.input'), { target: { value: TOKEN } });
+    fireEvent.click(screen.getByTestId('openai-subscription.save'));
+    expect(await screen.findByTestId('openai-subscription.saved')).toBeVisible();
+    // the pasted token names no account, so the address of the former one goes
+    expect(await opened(t, 'openai_subscription')).toEqual({ token: TOKEN, name: 'Mine', note: 'Kept' });
+  });
+
   it('keeps the token and shows the reason when the hub refuses the save', async () => {
     const t = await shown();
     let puts = 0;

@@ -30,6 +30,8 @@ its ID. The hub names one of them for the forms that name no ID (`own_order`, fi
   measures the owner, `login.unattended`); a concurrent write (`version_conflict`) is retried up to
   `cache.PUT_ATTEMPTS` times. A record of the second program the forms without an ID mean is written through that form,
   which hubs of every level take (`UNNAMED`, `program_records.store_login`).
+- `login_slot(...)`: the same for a login without an ID, which `cache.put` writes: what the record keeps stays, and one
+  that does not open is not replaced.
 - `reseal(context, found)`: a subscription under an older epoch than the newest one this device holds is
   sealed again under it (same body, version + 1, without a request; ADR-090 section 1); a concurrent write leaves it
   for the next round.
@@ -67,17 +69,19 @@ from typing import Any, cast
 from psycopg import AsyncConnection
 
 from agent_runner.credentials import cache, own_order
+from agent_runner.credentials import kept as keeping
 from agent_runner.credentials.cache import CredentialUnavailable, RecordRefused, Sleep
 from agent_runner.crypto import credential as credential_format
 from agent_runner.crypto.encoding import parse_json
 from agent_runner.crypto.errors import CryptoError
+from agent_runner.crypto.ids import uuid7
 from agent_runner.orgs import audit
 from agent_runner.orgs.db import session
 from agent_runner.reconcile import wire
 from agent_runner.sync.http import HubRefusal, HubTransportError
 
-KIND = "claude_subscription"
-PROGRAM_KIND = "openai_subscription"
+KIND = keeping.KIND
+PROGRAM_KIND = keeping.PROGRAM_KIND
 """The second agent program's subscription kind (module docstring)."""
 LIST_TARGET = "/v1/device/subscriptions"
 STATE_TARGET = "/v1/device/state"
@@ -91,8 +95,6 @@ UNNAMED = "unnamed"
 docstring)."""
 STORED = "stored"
 UNPROVEN = "unproven"
-KEPT = {KIND: ("name", "note", "use", "own_sessions", "mailbox"), PROGRAM_KIND: ("name", "note")}
-"""Body fields a new login keeps from the record it replaces, by kind (`kept_fields`)."""
 
 
 def every(desired: Mapping[str, Any] | None) -> bool:
@@ -102,14 +104,26 @@ def every(desired: Mapping[str, Any] | None) -> bool:
     return isinstance(version, int) and not isinstance(version, bool) and version >= EVERY_API
 
 
-def kept_fields(kind: str, previous: Mapping[str, object], fields: Mapping[str, object]) -> dict[str, object]:
-    """What a login with `fields` keeps from the body it replaces: `KEPT`, and for the second program the account's
-    address while the login is of the same account."""
-    kept = {name: previous[name] for name in KEPT[kind] if name in previous}
-    account = previous.get("account_id")
-    if kind == PROGRAM_KIND and "email" in previous and account is not None and account == fields.get("account_id"):
-        kept["email"] = previous["email"]
-    return kept
+async def login_slot(
+    context: Any, owner: str, kind: str, fields: Mapping[str, object]
+) -> tuple[int, str, Mapping[str, object]]:
+    """The `slot` of `cache.put` for a login without a record ID: version and ID of the record the owner and the kind
+    mean at the hub now, and `fields` with what that record keeps (`kept_fields`); `(0, new ID, fields)` without one.
+    A record that does not verify or open here is not replaced: `CredentialUnavailable`, as `store_login` by its ID -
+    its name, note, use and mailbox would be lost with nobody told."""
+    try:
+        record = await cache.fetch(context, owner, kind)
+    except RecordRefused:
+        raise CredentialUnavailable("invalid") from None
+    if record is None:
+        return 0, uuid7(), dict(fields)
+    previous = await cache.open_record(context, owner, kind, record)
+    try:
+        kept = keeping.kept_fields(kind, previous, fields)
+    finally:
+        previous.clear()
+    header = cast(Mapping[str, Any], record["header"])
+    return int(header["version"]), str(header["id"]), {**kept, **fields}
 
 
 @dataclass(frozen=True)
@@ -461,7 +475,7 @@ async def store_login(
             if current.unnamed and kind != KIND:
                 raise CredentialUnavailable("refused", UNNAMED)
             async with opened(context, current) as previous:
-                kept = kept_fields(kind, previous, fields)
+                kept = keeping.kept_fields(kind, previous, fields)
             version = current.version
         body = {**kept, **fields}
         try:

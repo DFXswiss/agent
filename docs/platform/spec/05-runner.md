@@ -4642,6 +4642,8 @@ mailbox's).
 With `subscription_id` step 5 reads the current record (`GET /v1/device/subscriptions/{id}`), keeps its
 `name`, `note`, `use` and `own_sessions` unless the request names them, and stores `{token, email, kind:"setup_token", …}` with `PUT
 /v1/device/subscriptions/{id}` (`credentials/subscriptions.py`), whichever uses the record has.
+A login without `subscription_id` keeps the same fields and the `mailbox` of the record it writes (`credentials/kept.py`, `subscriptions.login_slot`), for both programs, a person and an organization.
+A current record that does not open is never replaced: the login ends `upstream_error` and the record stays as it is.
 Towards a hub below `subscriptions.api` 11, which refuses the record a form without an ID means, such a login is
 `upstream_error`; an older runner refuses it for that record as well, so a client sends its login without an ID to a
 device that does not announce `model.own_records`.

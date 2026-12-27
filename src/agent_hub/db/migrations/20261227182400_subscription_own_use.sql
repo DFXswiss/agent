@@ -22,8 +22,9 @@
 -- The previous hub code runs on this schema while a release is rolled out. It finds an owner's record only by the mark, so
 -- the mark stays for one release and follows the use: `subscription_own_use_mark` sets it on exactly the record the rule
 -- names, and `credential_own_use` gives the use to a record the previous code stores or moves. The hub of this release
--- reads and writes no mark of these kinds. It calls `hub.subscription_records_adopted()` once at its start for what the
--- previous code wrote after this migration. The next release clears the marks and drops both triggers and the function.
+-- reads and writes no mark of these kinds. At its start it calls `hub.subscription_records_adopted()` for what the previous
+-- code wrote since the last call (`hub.subscription_adoption`; before the first one since this migration), so no row is
+-- looked at twice. The next release clears the marks and drops both triggers, the functions of the copy and that table.
 
 CREATE TABLE hub.subscription_own_use (
   credential_id uuid        PRIMARY KEY REFERENCES hub.credential (id) ON DELETE CASCADE,
@@ -44,8 +45,15 @@ CREATE TABLE hub.subscription_limit (
 );
 CREATE INDEX subscription_limit_owner ON hub.subscription_limit (owner_id);
 
-REVOKE ALL ON hub.subscription_own_use, hub.subscription_limit FROM PUBLIC;
+-- one row: up to when what the previous hub code kept by owner is copied to the record; none before the first start
+CREATE TABLE hub.subscription_adoption (
+  id smallint    PRIMARY KEY CHECK (id = 1),
+  at timestamptz NOT NULL
+);
+
+REVOKE ALL ON hub.subscription_own_use, hub.subscription_limit, hub.subscription_adoption FROM PUBLIC;
 GRANT SELECT, INSERT, UPDATE, DELETE ON hub.subscription_own_use, hub.subscription_limit TO {writer};
+GRANT SELECT, INSERT, UPDATE ON hub.subscription_adoption TO {writer};
 
 CREATE TRIGGER subscription_own_use_history AFTER UPDATE OR DELETE ON hub.subscription_own_use
   FOR EACH ROW EXECUTE FUNCTION hub.keep_row('owner', 'owner_id', 'credential_id', '', '', '');
@@ -59,6 +67,17 @@ CREATE FUNCTION hub.subscription_unnamed(owner uuid, program text) RETURNS uuid 
 $$;
 REVOKE ALL ON FUNCTION hub.subscription_unnamed(uuid, text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION hub.subscription_unnamed(uuid, text) TO {writer};
+
+-- the record a row the previous hub code kept by owner at `written` belongs to: the one it means now, unless an own use of
+-- the owner ended since then - the row then belongs to another record, or to one that is gone, and is copied to none
+CREATE FUNCTION hub.subscription_meant(owner uuid, program text, written timestamptz) RETURNS uuid LANGUAGE sql STABLE
+AS $$
+  SELECT hub.subscription_unnamed($1, $2) WHERE NOT EXISTS (
+    SELECT 1 FROM hub.row_history h WHERE h.table_name = 'subscription_own_use' AND h.changed_at >= $3
+      AND h.old_values ->> 'owner_id' = $1::text AND h.old_values ->> 'kind' = $2)
+$$;
+REVOKE ALL ON FUNCTION hub.subscription_meant(uuid, text, timestamptz) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION hub.subscription_meant(uuid, text, timestamptz) TO {writer};
 
 -- a person's record of the second program may now be stored without the mark, as every other subscription record; every
 -- stored row passes, since the check only admits more
@@ -81,7 +100,8 @@ INSERT INTO hub.subscription_own_use (credential_id, owner_id, kind, since)
 
 -- What was kept by owner, by record: the readings and observed limits of a person's first-program subscription, and the
 -- limits that still hold under an owner's key, of either program and either kind of owner. Only rows written after
--- `written` are read, so a call at a later start never brings an old reading back. Repeating a call changes nothing: a
+-- `written` are read, so a call at a later start never brings an old reading back, and only while the owner's own uses
+-- are those of then, so none reaches another record (`hub.subscription_meant`). Repeating a call changes nothing: a
 -- newer row of the record always wins. The number of rows written.
 CREATE FUNCTION hub.subscription_records_adopted(written timestamptz) RETURNS bigint LANGUAGE plpgsql AS $$
 DECLARE
@@ -92,7 +112,7 @@ BEGIN
   INSERT INTO hub.subscription_quota AS q (credential_id, owner_id, windows, unreadable, fetched_at, device_id)
     SELECT c.id, c.owner_id, NULL, true, r.since, r.device_id
       FROM hub.quota_unreadable r
-      JOIN hub.credential c ON c.id = hub.subscription_unnamed(r.owner_id, 'claude_subscription')
+      JOIN hub.credential c ON c.id = hub.subscription_meant(r.owner_id, 'claude_subscription', r.since)
       WHERE r.since > written
     ON CONFLICT (credential_id) DO UPDATE SET windows = EXCLUDED.windows, unreadable = EXCLUDED.unreadable,
       fetched_at = EXCLUDED.fetched_at, device_id = EXCLUDED.device_id
@@ -107,7 +127,7 @@ BEGIN
       FROM (SELECT DISTINCT ON (owner_id) owner_id, fetched_at, device_id FROM hub.quota_snapshot
         ORDER BY owner_id, fetched_at DESC, "window") n
       JOIN hub.quota_snapshot s ON s.owner_id = n.owner_id AND s.device_id = n.device_id
-      JOIN hub.credential c ON c.id = hub.subscription_unnamed(n.owner_id, 'claude_subscription')
+      JOIN hub.credential c ON c.id = hub.subscription_meant(n.owner_id, 'claude_subscription', n.fetched_at)
       WHERE n.fetched_at > written
         AND NOT EXISTS (SELECT 1 FROM hub.quota_unreadable r WHERE r.owner_id = n.owner_id)
       GROUP BY c.id, c.owner_id, n.fetched_at, n.device_id
@@ -120,7 +140,7 @@ BEGIN
   INSERT INTO hub.subscription_limit AS l (credential_id, owner_id, at, until, readable, device_id, fetched_at)
     SELECT c.id, c.owner_id, q.at, q.until, q.readable, q.device_id, q.fetched_at
       FROM hub.quota_limit q
-      JOIN hub.credential c ON c.id = hub.subscription_unnamed(q.owner_id, 'claude_subscription')
+      JOIN hub.credential c ON c.id = hub.subscription_meant(q.owner_id, 'claude_subscription', q.fetched_at)
       WHERE GREATEST(q.fetched_at, q.until) > written
     ON CONFLICT (credential_id) DO UPDATE SET at = EXCLUDED.at, until = EXCLUDED.until, readable = EXCLUDED.readable,
       device_id = EXCLUDED.device_id, fetched_at = EXCLUDED.fetched_at
@@ -137,8 +157,8 @@ BEGIN
       FROM (SELECT k.*, string_to_array(k.access_key, ':') AS parts FROM hub.access_limit k
         WHERE k.access_key LIKE 'own:%' AND k.ended_at IS NULL AND (k.until IS NULL OR k.until > now())
           AND k.created_at > written) l
-      JOIN hub.credential c ON c.id = hub.subscription_unnamed(l.parts[cardinality(l.parts)]::uuid,
-        CASE WHEN cardinality(l.parts) = 2 THEN 'claude' ELSE l.parts[2] END || '_subscription')
+      JOIN hub.credential c ON c.id = hub.subscription_meant(l.parts[cardinality(l.parts)]::uuid,
+        CASE WHEN cardinality(l.parts) = 2 THEN 'claude' ELSE l.parts[2] END || '_subscription', l.created_at)
       WHERE NOT EXISTS (SELECT 1 FROM hub.access_limit x WHERE x.access_key = c.id::text AND x.kind = l.kind
         AND x.at = l.at AND x.session_id = l.session_id AND x.model IS NOT DISTINCT FROM l.model);
   GET DIAGNOSTICS part = ROW_COUNT;

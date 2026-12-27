@@ -1,0 +1,13 @@
+{
+  "columns": [
+    ["id", "smallint"],
+    ["at", "timestamp with time zone"]
+  ],
+  "primary_key": ["id"],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "up to when what the previous hub code kept by owner is copied (migration 20261227182400_subscription_own_use)"
+    ]
+  }
+}

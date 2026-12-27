@@ -11,8 +11,8 @@ several records of one owner may have it.
   `subscription_id`, an access order of the source `own` without a key, the lists of an older client;
 - `serves(connection, record)`: whether the record has the use;
 - `give`, `take`: the use begins and ends. A record that has it keeps the time it holds it since;
-- `adopt(connection)`: once at the hub's start what the previous hub code kept by owner after the migration was applied
-  (`hub.subscription_records_adopted`).
+- `adopt(connection)`: at the hub's start what the previous hub code kept by owner since the last start that did this
+  (`hub.subscription_records_adopted`, `hub.subscription_adoption`); each row is looked at once.
 
 This module imports nothing of the subscriptions area, so `agent_hub.models` reads the use through it.
 """
@@ -68,9 +68,21 @@ def take(connection: Connection, record: UUID | str) -> None:
 
 
 def adopt(connection: Connection) -> int:
-    """What the previous hub code wrote by owner since the migration was applied, by record (module docstring); the
-    rows written. A repeat changes nothing."""
-    row = connection.execute(
-        "SELECT hub.subscription_records_adopted(applied_at) FROM hub.schema_version WHERE version = %s", (MIGRATION,)
-    ).fetchone()
+    """What the previous hub code wrote by owner since the last adoption, by record; before the first one since the
+    migration was applied. The rows written. In the caller's transaction, one start after the other.
+
+    A start after which that code never ran again finds nothing: every row it could copy is older than the mark, so a
+    reading or a limit the hub ended or replaced meanwhile does not come back, and none reaches another record after a
+    change of the own use (that also `hub.subscription_meant` sees to, for a row written after the mark). A restored
+    hub holds no mark and starts from its own migration, which is newer than every restored row."""
+    connection.execute(
+        "INSERT INTO hub.subscription_adoption (id, at) SELECT 1, applied_at FROM hub.schema_version WHERE version = %s"
+        " ON CONFLICT (id) DO NOTHING",
+        (MIGRATION,),
+    )
+    last = connection.execute("SELECT at FROM hub.subscription_adoption WHERE id = 1 FOR UPDATE").fetchone()
+    if last is None:
+        return 0
+    row = connection.execute("SELECT hub.subscription_records_adopted(%s)", (last[0],)).fetchone()
+    connection.execute("UPDATE hub.subscription_adoption SET at = GREATEST(at, now()) WHERE id = 1")
     return 0 if row is None else int(row[0])

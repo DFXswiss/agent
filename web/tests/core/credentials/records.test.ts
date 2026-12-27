@@ -426,6 +426,31 @@ describe('putCredential', () => {
 });
 
 describe('deleteCredential', () => {
+  it('keeps what the owner set on a subscription when a login replaces it', async () => {
+    const t = await credWorld();
+    const mailbox = { ...MAILBOX, imap_password: 'double-mailbox-password' };
+    const use = { pool: false, orgs: ['0190f0f0-0000-7000-8000-0000000000a1'] };
+    const own = { name: 'Mine', note: 'Kept', use, own_sessions: true, mailbox };
+    const former = { token: 'double-former', email: null, kind: 'login_token', expires_at: TS };
+    // written by a device: the page opens it with the device's key
+    await seed(t, 'claude_subscription', { ...former, ...own }, { author: t.device });
+    expect(await putCredential(t.context, 'claude_subscription', SUBSCRIPTION)).toBe(2);
+    const keys = await ownKeys(t.context, t.me.id, t.me.identity);
+    const stored = t.hub.records.get('claude_subscription')!.record;
+    expect((await openRecord(t.context, 'claude_subscription', stored, keys)).body).toEqual({
+      ...SUBSCRIPTION,
+      ...own,
+    });
+  });
+
+  it('does not write over a subscription that does not open', async () => {
+    const t = await credWorld();
+    const other = Secret.of(new Uint8Array(32).fill(1));
+    const record = await seed(t, 'claude_subscription', { ...SUBSCRIPTION, name: 'Mine' }, { key: other });
+    expect(await codeOf(() => putCredential(t.context, 'claude_subscription', SUBSCRIPTION))).toBeDefined();
+    expect(t.hub.records.get('claude_subscription')!.record).toEqual(record);
+  });
+
   it('deletes, treats a missing record as done and passes other failures on', async () => {
     const t = await credWorld();
     await seed(t, 'mailbox', MAILBOX);

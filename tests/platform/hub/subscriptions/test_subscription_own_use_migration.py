@@ -13,12 +13,14 @@ from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from uuid import UUID
 
 import psycopg
 import pytest
 
 from agent_hub.db import migrate
 from agent_hub.db.migrate import load_migrations, run_migrate
+from agent_hub.subscriptions import ownuse
 from tests.platform.hub.conftest import HubDatabase
 
 MIGRATIONS = Path(migrate.__file__).with_name("migrations")
@@ -197,6 +199,48 @@ def test_a_repeated_adoption_takes_only_what_is_newer(taken: psycopg.Connection[
     # a newer reading of the record itself is never replaced by the older one of its owner
     taken.execute("UPDATE hub.subscription_quota SET fetched_at = %s, windows = '[]'", (HELD,))
     assert taken.execute(ADOPT, (ALWAYS,)).fetchone() == (0,)
+
+
+def _started(writer: psycopg.Connection[Any]) -> int:
+    """A start of the hub (`agent_hub.app._subscriptions_adopted`); the rows it copied."""
+    with writer.transaction():
+        return ownuse.adopt(writer)
+
+
+def test_a_start_copies_each_row_once(taken: psycopg.Connection[Any]) -> None:
+    """What the previous hub wrote since the last start is copied at the next one; a reading and limits the hub ended
+    or removed meanwhile do not come back with a later start."""
+    assert _started(taken) == 0
+    taken.execute("UPDATE hub.quota_snapshot SET fetched_at = clock_timestamp() WHERE device_id = %s", (DEVICE,))
+    assert _started(taken) == 1
+    taken.execute("DELETE FROM hub.subscription_quota")
+    taken.execute("DELETE FROM hub.subscription_limit")
+    assert [_started(taken), _started(taken)] == [0, 0]
+    assert taken.execute("SELECT count(*) FROM hub.subscription_quota").fetchone() == (0,)
+    assert taken.execute("SELECT count(*) FROM hub.subscription_limit").fetchone() == (0,)
+    assert taken.execute("SELECT count(*), max(id) FROM hub.subscription_adoption").fetchone() == (1, 1)
+
+
+def test_a_start_after_a_change_of_the_own_use_copies_nothing_to_another_record(
+    taken: psycopg.Connection[Any],
+) -> None:
+    """The own use moves from one record to another: neither the rows a start copied before nor one the previous hub
+    wrote for the former record since then reach the other, whatever moment the copy starts from."""
+    assert _started(taken) == 0
+    taken.execute("UPDATE hub.quota_snapshot SET fetched_at = clock_timestamp() WHERE device_id = %s", (DEVICE,))
+    ownuse.give(taken, _id(2), datetime.now(UTC))
+    ownuse.take(taken, _id(1))
+    assert ownuse.unnamed(taken, ANNA, FIRST) == UUID(_id(2))
+    assert _started(taken) == 0
+    assert taken.execute(ADOPT, (ALWAYS,)).fetchone() == (0,)
+    copied = "SELECT count(*) FROM hub.subscription_quota WHERE credential_id = %s"
+    assert taken.execute(copied, (_id(2),)).fetchone() == (0,)
+    assert taken.execute(copied.replace("_quota", "_limit"), (_id(2),)).fetchone() == (0,)
+    assert taken.execute("SELECT count(*) FROM hub.access_limit WHERE access_key = %s", (_id(2),)).fetchone() == (0,)
+    # what the previous hub writes from now on is of the record it finds by the mark now
+    taken.execute("UPDATE hub.quota_snapshot SET fetched_at = clock_timestamp() WHERE device_id = %s", (DEVICE,))
+    assert _started(taken) == 1
+    assert taken.execute(copied, (_id(2),)).fetchone() == (1,)
 
 
 def test_the_mark_follows_the_use(taken: psycopg.Connection[Any]) -> None:

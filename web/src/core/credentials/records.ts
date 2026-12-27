@@ -747,6 +747,31 @@ export async function loadCredentials(context: RequestsContext): Promise<readonl
   return entries;
 }
 
+/** Body fields a new login of a subscription keeps from the record it replaces, by kind (the twin of
+ *  `agent_runner.credentials.kept`): what the person set on it. */
+const KEPT: Readonly<Partial<Record<CredentialKind, readonly string[]>>> = {
+  claude_subscription: ['name', 'note', 'use', 'own_sessions', 'mailbox'],
+  openai_subscription: ['name', 'note'],
+};
+
+/** `body` with what the `stored` record of a subscription keeps (`KEPT`), and for the second program the account's
+ *  address while the login is of the same account. A record that does not open is not written over (the error of
+ *  `openRecord`): what the person set on it would be lost with nobody told. */
+async function withKept(
+  context: RequestsContext,
+  kind: CredentialKind,
+  body: unknown,
+  stored: unknown,
+  keys: readonly OwnKey[],
+): Promise<unknown> {
+  const names = KEPT[kind];
+  if (names === undefined || stored === null || !isRecord(body)) return body;
+  const previous = (await openRecord(context, kind, stored, keys)).body as Fields;
+  const same = previous.account_id !== undefined && previous.account_id === body.account_id;
+  const kept = [...names, ...(kind === 'openai_subscription' && same ? ['email'] : [])];
+  return { ...Object.fromEntries(Object.entries(previous).filter(([name]) => kept.includes(name))), ...body };
+}
+
 async function putOnce(context: RequestsContext, kind: CredentialKind, body: unknown): Promise<number> {
   const { userId, identity } = context.store.getState().me;
   if (userId === null || identity === null) refuse('unauthorized');
@@ -754,7 +779,9 @@ async function putOnce(context: RequestsContext, kind: CredentialKind, body: unk
   const stored = listed === undefined ? null : await fetchRecord(context, kind);
   const storedId = isRecord(stored) && isRecord(stored.header) ? stored.header.id : undefined;
   const expected = stored === null ? 0 : listed!.version;
-  const key = await currentKey(context, userId, identity);
+  const owned = await listOwnKeys(context, userId, identity);
+  const content = await withKept(context, kind, body, stored, owned.opening);
+  const key = sealingKey(context.store, owned);
   const record = await sealRecord({
     id: typeof storedId === 'string' ? storedId : uuid7(context.now()),
     owner: userId,
@@ -764,7 +791,7 @@ async function putOnce(context: RequestsContext, kind: CredentialKind, body: unk
     author: userId,
     ts: formatTime(context.now()),
     key: key.key,
-    body,
+    body: content,
     signer: identity.sig.privateKey,
   });
   const answer = await context.client.request('PUT', `/v1/me/credentials/${kind}`, {
@@ -774,7 +801,8 @@ async function putOnce(context: RequestsContext, kind: CredentialKind, body: unk
   return expected + 1;
 }
 
-/** Stores `body` as the user's `kind` credential (module comment); returns the new version. */
+/** Stores `body` as the user's `kind` credential (module comment), a login of a subscription with what its record keeps
+ *  (`withKept`); returns the new version. */
 export async function putCredential(context: RequestsContext, kind: CredentialKind, body: unknown): Promise<number> {
   if (!validBody(kind, body)) refuse('params_invalid');
   try {

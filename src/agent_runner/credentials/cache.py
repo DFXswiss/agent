@@ -21,15 +21,17 @@ duration of one use (`opened`) and is never written, logged or put into an answe
 - `opened(context, owner, kind)`: the decrypted body for one use; a missing record is fetched first ("on demand").
 - `put(context, owner, kind, body, request_id)`: a record authored by this device while answering a device request
   of the owner (`PUT /v1/device/credentials/{owner}/{kind}`): encrypted under the newest `CK` epoch the device holds,
-  version = current + 1 (`409 version_conflict` re-reads and retries, at most `PUT_ATTEMPTS` times). The current
-  record is only read for its version and ID (`current_slot`), so a record whose author no longer verifies (a removed
-  device) can be replaced by a new connection. With `delays` (KOR-18; the request flows pass `RESPOND_DELAYS`) a read
-  or write that failed with `hub_unreachable` is sent again after each delay: the write with the **same** record bytes,
-  which the hub answers with the stored version when the lost attempt had arrived, so a lost answer never stores a
-  second version. Answers that do not verify and refusals are not repeated. With `slot` the caller reads the current
-  record itself on every attempt and builds the body from it (`slot() -> (version, record ID, body)`): the write is
-  pinned to the version that body was built from, so a field it carries over (the GitHub release `use`, ADR-636)
-  never overwrites a version another device wrote meanwhile - that version conflicts and is read again.
+  version = current + 1 (`409 version_conflict` re-reads and retries, at most `PUT_ATTEMPTS` times). Without `slot` the
+  current record is only read for its version and ID (`current_slot`), so a record whose author no longer verifies (a
+  removed device) can be replaced by a new connection; no login of a subscription is written so
+  (`subscriptions.login_slot`: what the person set on the record stays, and one that does not open is not replaced).
+  With `delays` (KOR-18; the request flows pass `RESPOND_DELAYS`) a read or write that failed with `hub_unreachable` is
+  sent again after each delay: the write with the **same** record bytes, which the hub answers with the stored version
+  when the lost attempt had arrived, so a lost answer never stores a second version. Answers that do not verify and
+  refusals are not repeated. With `slot` the caller reads the current record itself on every attempt and builds the
+  body from it (`slot() -> (version, record ID, body)`): the write is pinned to the version that body was built from,
+  so a field it carries over (the GitHub release `use`, ADR-636) never overwrites a version another device wrote
+  meanwhile - that version conflicts and is read again.
 - `replace(context, owner, kind, record, cached_id)`: a record the caller verified (`verify_record`) under another ID
   than the cached one takes its place in one transaction, only while the cached row, read `FOR UPDATE`, still holds the
   record `cached_id` (compare-and-swap on the cached ID); False and nothing changed otherwise (the Telegram bridge's

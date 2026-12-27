@@ -26,7 +26,7 @@ from agent_runner.sessions.records import time_text
 
 from ..held import no_frame_kept
 from .identity_kit import ORG_A
-from .kit import ALICE, WALL, Env, Stored, kit_env
+from .kit import ALICE, WALL, Env, Stored, kit_env, make_record
 from .subscription_kit import PROGRAM_KIND, SubscriptionHub, subscription_body
 
 Body = Callable[[Env, SubscriptionHub], Awaitable[None]]
@@ -513,6 +513,46 @@ def test_a_persons_record_by_its_id_keeps_its_name(store_dsn: str) -> None:
         assert await program_records.store_login(env.context, ALICE, own, fresh, request) == 2
         assert hub.opened(own) == {**fresh, "name": "Mine", "note": "Kept"}
         assert await by_id(env, ALICE) == []
+
+    run(store_dsn, body)
+
+
+def request_of(env: Env, owner: str) -> str:
+    request_id = uuid7()
+    env.hub.stored_requests[request_id] = Stored({"header": {"id": request_id, "user": owner, "follows": ""}})
+    return request_id
+
+
+@pytest.mark.parametrize("owner", [ALICE, ORG_A])
+def test_a_login_without_an_id_keeps_what_was_set_on_the_record(store_dsn: str, owner: str) -> None:
+    """Name and note stay for a person as for an organization, the address while the login is of the same account."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        kept = {"name": "Mine", "note": "Kept"}
+        before = login("one", email="a@example.com", **kept)
+        first = hub.add(before, owner=owner, kind=PROGRAM_KIND, primary=True)
+        same = login("same", account_id="account-one")
+        assert await program_records.store_login(env.context, owner, None, same, request_of(env, owner)) == 2
+        assert hub.opened(first) == {**same, **kept, "email": "a@example.com"}
+        other = login("other")
+        assert await program_records.store_login(env.context, owner, None, other, request_of(env, owner)) == 3
+        assert hub.opened(first) == {**other, **kept}
+
+    run(store_dsn, body)
+
+
+@pytest.mark.parametrize("owner", [ALICE, ORG_A])
+def test_a_login_without_an_id_never_replaces_a_record_that_does_not_open(store_dsn: str, owner: str) -> None:
+    """Its name and note would be lost with nobody told: the login is refused and the record stays as it is."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        del hub
+        record = make_record(login("one", name="Mine"), owner=owner, kind=PROGRAM_KIND, key=b"\x01" * 32)
+        env.hub.records[(owner, PROGRAM_KIND)] = record
+        with pytest.raises(CredentialUnavailable):
+            await program_records.store_login(env.context, owner, None, login("x"), request_of(env, owner))
+        assert env.hub.records[(owner, PROGRAM_KIND)] == record
+        assert [item for item in env.hub.requests if item.method == "PUT"] == []
 
     run(store_dsn, body)
 

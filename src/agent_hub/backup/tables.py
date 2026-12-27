@@ -1030,6 +1030,11 @@ EXCLUDED: Mapping[str, str] = {
         " restore target holds it at the start and the hub fills again, which writes the step rows the restore holds"
         " already"
     ),
+    "subscription_adoption": (
+        "the hub-wide mark up to when what the previous hub code kept by owner is copied to the subscription records"
+        " (migration 20261227182400_subscription_own_use): no org's data; a restored hub holds the copies already and"
+        " starts from its own migration, which is newer than every restored row"
+    ),
     "org_member_span_fill": (
         "the hub-wide cursor of the one-time fill of the membership spans (migration 20261215074814_org_member_span),"
         " with the IDs of other orgs it could not fill yet: no org's data; on a hub without an org the migration"

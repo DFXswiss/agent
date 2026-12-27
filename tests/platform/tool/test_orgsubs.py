@@ -496,7 +496,9 @@ def test_a_record_that_does_not_open_is_named_and_its_item_ends_failed(account: 
 
 
 def test_the_rotation_seals_every_record_under_the_next_epoch(account: Account) -> None:
-    rid = account.own("d@example.com")
+    use = {"pool": False, "orgs": [account.org]}
+    rid = account.own("d@example.com", name="Mine", note="Kept", use=use)
+    own = _opened(account, rid, account.ck[1])
     args = SimpleNamespace(org=account.org, domain="example.com", dry_run=False, job=None, back=False)
     orgsubs.transfer(account, args, None)  # type: ignore[arg-type]
     # a company GitHub record of the organization, written by its admin under epoch 1
@@ -510,7 +512,9 @@ def test_the_rotation_seals_every_record_under_the_next_epoch(account: Account) 
     assert rotated == {"org_id": account.org, "epoch": 2, "records": 2}
     header = account.hub.records[rid]["header"]
     assert (header["epoch"], header["version"]) == (2, 3)
-    assert _opened(account, rid, account.ok[2])["email"] == "d@example.com"
+    # the move and the rotation keep everything its owner set: name, note, use and the own mailbox with its password
+    assert _opened(account, rid, account.ok[2]) == own
+    assert {"name", "note", "use", "mailbox"} <= set(own)
     sealed = account.hub.company[company]
     assert (sealed["header"]["epoch"], sealed["header"]["version"]) == (2, 2)
     assert json.loads(open_credential(account.ok[2], sealed, account.signer.sig_public())) == {"login": "acme"}

@@ -279,8 +279,8 @@ async def _logs_verified(pool: Pool, config: HubConfig) -> None:
 
 
 def _subscriptions_adopted(pool: Pool) -> None:
-    """What the previous hub code kept by owner since the migration of the subscriptions' own use, by record
-    (`agent_hub.subscriptions.ownuse.adopt`): once, before the hub serves."""
+    """What the previous hub code kept by owner since the last start, by record: each row once, before the hub serves
+    (`agent_hub.subscriptions.ownuse.adopt`)."""
     with pool.connection() as connection, connection.transaction():
         ownuse.adopt(connection)
 

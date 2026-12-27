@@ -669,6 +669,7 @@ commands and options as `agent-platform <group> --help` lists them):
     `mailbox list` names `sign_in` (`password`|`provider`), `mailbox check` refuses such a mailbox (`invalid_argument` `provider_sign_in`)
 - Command: `claude connect`
   - Effect: read the local Claude Code login (§8.5) and store it as `login_token`
+    It changes the login alone: the record keeps the name, note, uses, own sessions and own mailbox its owner set, and one that does not open is refused and not replaced (also with `--replace`; remove it first), the same for `claude sync`, `claude watch`, `claude setup-token` and, with name and note, `credentials set-subscription`.
     The record carries the address of its account (`email`): the one the provider's profile endpoint names for the token, else that of the local login (`oauthAccount.emailAddress` of `.claude.json`) when the endpoint refused the token or names the same account; the result names it (`email`, null when unknown).
 - Command: `claude sync`
   - Effect: store the local token again when it changed; never replaces a `setup_token` record (unless `--replace`); retries a `409 version_conflict` once on the new version

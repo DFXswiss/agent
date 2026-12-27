@@ -13,6 +13,8 @@ from typing import Any
 import pytest
 
 from agent_platform import credentials, credkey
+from agent_platform.account import Account
+from agent_platform.state import Home
 from agent_runner.crypto.credential import new_header, open_credential, seal_credential
 from agent_runner.crypto.encoding import body_json, parse_json
 from agent_runner.crypto.ids import uuid7
@@ -172,6 +174,18 @@ def test_the_second_programs_credentials_are_records_under_ck(tool: Tool, hub: H
     assert set(login) - {"kind", "version", "epoch", "updated_at", "status", "author"} == {"expires_at"}
     assert login["expires_at"] == "2026-12-31T12:00:00.000Z"
     assert STORED_TOKEN not in json.dumps(listing)
+    # the next login keeps the name and the note its owner set on the record
+    kept = {"name": "Mine", "note": "Kept"}
+    opened = Account.open(Home.from_env(tool.env))
+    try:
+        credentials.put_record(opened, "openai_subscription", {**login_body, **kept})
+    finally:
+        opened.close()
+    again = STORED_TOKEN + "b"
+    assert tool.run("credentials", "set-subscription", "--family", "openai", stdin=again)[0] == 0
+    row = hub.credentials[(account.id, "openai_subscription")]
+    stored = parse_json(open_credential(account.cred_keys[1], row["record"], account.identity.sig_public()))
+    assert stored == {"token": again, **kept}
 
     def stored() -> dict[str, str]:
         return {kind: json.dumps(hub.credentials[(account.id, kind)], sort_keys=True) for kind in listed}
@@ -223,16 +237,25 @@ def test_every_replaced_agent_handled_is_kept() -> None:
 
 
 def test_force_rotates_and_reencrypts(tool: Tool, hub: HubFake, account: User) -> None:
-    seal(hub, account, "anthropic_api_key", API_KEY)
-    seal(hub, account, "mailbox", MAILBOX)
+    # the subscriptions of both programs keep everything their owner set
+    named = {"name": "Mine", "note": "Kept"}
+    use = {"use": {"pool": False, "orgs": [uuid7()]}, "own_sessions": True, "mailbox": MAILBOX}
+    records = {
+        "anthropic_api_key": API_KEY,
+        "mailbox": MAILBOX,
+        "claude_subscription": {**SUBSCRIPTION, **named, **use},
+        "openai_subscription": {"token": STORED_TOKEN, **named},
+    }
+    for kind, body in records.items():
+        seal(hub, account, kind, body)
     not_owed = {"ok": True, "status": "not_owed", "lost_devices": [], "vault_resealed": 0}
     assert tool.run("credentials", "rotate")[1] == not_owed
     code, rotated = tool.run("credentials", "rotate", "--force")
     assert code == 0, rotated
-    assert (rotated["status"], rotated["epoch"], rotated["records"], rotated["recipients"]) == ("rotated", 2, 2, 1)
+    assert (rotated["status"], rotated["epoch"], rotated["records"], rotated["recipients"]) == ("rotated", 2, 4, 1)
     assert account.cred_epoch == 2
     key = key_of(hub, account, 2)
-    for kind, body in (("anthropic_api_key", API_KEY), ("mailbox", MAILBOX)):
+    for kind, body in records.items():
         row = hub.credentials[(account.id, kind)]
         assert (row["version"], row["record"]["header"]["epoch"]) == (2, 2)
         assert parse_json(open_credential(key, row["record"], account.identity.sig_public())) == body

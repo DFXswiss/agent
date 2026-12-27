@@ -22,7 +22,8 @@ and stores nothing.
   `{step:"authorize", url}`, wait for the follow-up with the code until shortly before the request expires, type it,
   read the token, store the `claude_subscription` credential `{token, email, kind:"setup_token"}` under the owner's
   `CK` (`credentials.cache.put`, the record the form without an ID means; with `subscription_id`
-  `credentials.subscriptions.store_login`, which keeps the record's name, note and use; a read or write lost in
+  `credentials.subscriptions.store_login`; both keep the record's name, note, uses and own mailbox, and neither
+  replaces a record that does not open: `upstream_error`, without its key `credential_missing`; a read or write lost in
   transport is sent again after `RESPOND_DELAYS`, KOR-18, so a completed login is not discarded for one lost request),
   final `{step:"done"}` to the follow-up.
 - `automatic` (section 11.3): needs `LOGIN_AUTOMATION=on` (config default per device kind) and the owner's `mailbox`
@@ -54,6 +55,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import contextlib
+import functools
 import imaplib
 import re
 import ssl
@@ -444,8 +446,17 @@ async def _store(flow: Flow, login: str | FullLogin, email: str | None, target: 
             finally:
                 fields.clear()
         else:
+            # name, note, uses and mailbox of the record it replaces stay; one that does not open is not replaced
+            slot = functools.partial(subscriptions.login_slot, flow.context, flow.user, subscriptions.KIND, body)
             await put(
-                flow.context, flow.user, "claude_subscription", body, flow.id, delays=RESPOND_DELAYS, sleep=flow.sleep
+                flow.context,
+                flow.user,
+                subscriptions.KIND,
+                body,
+                flow.id,
+                delays=RESPOND_DELAYS,
+                sleep=flow.sleep,
+                slot=slot,
             )
     except CredentialUnavailable as unavailable:
         _line(flow, f"store_failed reason={unavailable.reason} code={unavailable.code}")

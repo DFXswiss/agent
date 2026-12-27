@@ -309,6 +309,7 @@ subscription_quota: metrics | credential_id:uuid owner_id:uuid windows:json unre
   device_id:uuid
 subscription_limit: metrics | credential_id:uuid owner_id:uuid at:time until:time readable:flag device_id:uuid
   fetched_at:time
+subscription_adoption: metrics | id:number at:time
 subscription_own_use: credentials | credential_id:uuid owner_id:uuid kind:code since:time
 subscription_use: credentials | credential_id:uuid owner_id:uuid pool:flag orgs:json set_at:time
 subscription_account: credentials | credential_id:uuid owner_id:uuid account_ref:code seen_at:time source:code
