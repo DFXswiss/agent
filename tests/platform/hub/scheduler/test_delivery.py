@@ -639,15 +639,21 @@ def test_what_follows_a_late_delivery_does_not_hide_it(two: Desk, then: str) -> 
         "lifted before",
         "lifted meanwhile",
         "still held",
+        "still used up",
+        "never any credit",
         "paid meanwhile",
         "paid with credit left",
         "paid without prices",
         "paid before the prices",
     ],
 )
-def test_a_session_resumed_from_a_quota_pause_counts_from_the_end_of_its_hold(two: Desk, hold: str) -> None:
+def test_a_session_resumed_from_a_quota_pause_counts_from_the_end_of_its_hold(
+    two: Desk, monkeypatch: pytest.MonkeyPatch, hold: str
+) -> None:
     """Review 2 of #3212: the reason `model_quota_exhausted` outlives the wait, so no resume from such a pause counted.
-    The resume itself overwrites when the wait was lifted."""
+    The resume itself overwrites when the wait was lifted. Review 1 of #3290: a monitor run wakes the session also
+    while the credit of its organization is used up, which holds its prompt still."""
+    monkeypatch.setattr(binding, "start_credit", lambda: Decimal(0 if hold == "never any credit" else 5))
     task, session = two.started()
     device = placed_on(two, session)
     two.walk(session, *READY, "working", "idle", device=device)
@@ -660,13 +666,13 @@ def test_a_session_resumed_from_a_quota_pause_counts_from_the_end_of_its_hold(tw
             assert moves.wait(connection, UUID(session), None, False, two.hub.clock())
 
     pass_time(two, 60)
-    if hold == "lifted before" or hold.startswith("paid"):
+    if hold not in ("lifted meanwhile", "still held"):
         lift()
     pass_time(two, 60)
     assert two.prompt(two.scene.writer, task).status_code == 200
-    if hold in ("paid meanwhile", "paid with credit left"):
+    if hold in ("paid meanwhile", "paid with credit left", "still used up", "never any credit"):
         priced(two)
-    if hold.startswith("paid"):
+    if hold.startswith("paid") or hold == "still used up":
         balance(two, 10 if hold == "paid with credit left" else 0)
     pass_time(two, 60)
     if hold == "lifted meanwhile":
@@ -678,7 +684,7 @@ def test_a_session_resumed_from_a_quota_pause_counts_from_the_end_of_its_hold(tw
         priced(two)
     pass_time(two, 10)
     two.transition(session, "resuming", device=device)
-    if hold == "still held":
+    if hold in ("still held", "still used up", "never any credit"):
         assert taken(two, began) == {}
     else:
         waited = 14.0 if hold in ("lifted meanwhile", "paid meanwhile") else 74.0

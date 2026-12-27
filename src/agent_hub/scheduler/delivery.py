@@ -106,7 +106,8 @@ partial index `session_device_open`, the primary key of `hub.session_transition`
 READY_SINCE_SQL = (
     "CASE WHEN k.state IN ('working', 'resuming') AND {counted}"
     " AND (s.state = 'prompt_delivering' OR (s.state IN ('idle', 'suspended') AND s.depth = 0))"
-    " AND NOT {holds} AND NOT {waits} AND NOT {moving} AND NOT {interrupted} THEN GREATEST("
+    " AND NOT {holds} AND NOT {waits} AND NOT {moving} AND NOT {interrupted}"
+    " AND NOT ({paused} AND {unpaid}) THEN GREATEST("
     "(SELECT y.received_at FROM hub.session_transition y WHERE y.session_id = s.id ORDER BY y.seq DESC LIMIT 1),"
     " s.wait_at, s.release_closed_at,"
     " (SELECT o.decided_at FROM hub.session_access o WHERE o.session_id = s.id),"
@@ -116,7 +117,9 @@ READY_SINCE_SQL = (
 """SQL over a step `k` (`state`, `reason`) and the row `s` of its session as it was before it: since when the session
 could have taken the prompt with which this step may begin (`hub.session_transition.ready_since`), NULL for a step that
 begins with none: another state, a turn no prompt began (`prompts.UNCOUNTED_TURNS`), a session that held its prompts
-until then. The hub stores it with the step (`agent_hub.sessions.transitions`), since the step or a later one overwrites
+until then, one suspended for model quota also while the credit of its organization is used up at the step (a
+monitor run wakes it all the same).
+The hub stores it with the step (`agent_hub.sessions.transitions`), since the step or a later one overwrites
 what it is made of: a session that ends or is paused again takes the end of its last hold with it (Review 2 of
 #3212)."""
 TAKEN_SQL = (
@@ -134,9 +137,16 @@ session took a prompt says `_taken_up`. Its cost follows the steps of these seco
 history (the partial index `session_transition_ready`)."""
 
 
-@functools.cache
 def ready_since_sql() -> str:
-    """`READY_SINCE_SQL` with its conditions, those of `READY_SQL`."""
+    """`READY_SINCE_SQL` with its conditions, those of `READY_SQL` and the used up credit `measure` asks."""
+    from agent_hub.billing import credit  # noqa: PLC0415 - as in `measure`
+
+    return _ready_since_sql(credit.start_micro())
+
+
+@functools.cache
+def _ready_since_sql(start: int) -> str:
+    from agent_hub.billing import credit  # noqa: PLC0415 - as in `measure`
     from agent_hub.failover import watchdog  # noqa: PLC0415 - the failover area imports the scheduler
     from agent_hub.sessions import prompts  # noqa: PLC0415 - the sessions area imports the scheduler
 
@@ -147,6 +157,7 @@ def ready_since_sql() -> str:
         moving=prompts.HELD_FOR_MOVE,
         interrupted=INTERRUPTED_SQL,
         paused=watchdog.QUOTA_PAUSED,
+        unpaid=credit.exhausted_sql("s.org_id", "k.received_at", start),
     )
 
 

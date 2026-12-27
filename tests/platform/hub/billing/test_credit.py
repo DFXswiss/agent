@@ -256,6 +256,20 @@ def test_the_first_credit_of_an_organization_without_any_fills_it_up(bill: Bill)
     assert _refilled(bill) == bill.hub.clock()
 
 
+def test_a_balance_changed_late_in_its_transaction_keeps_the_time_of_the_change(bill: Bill) -> None:
+    """Review 2 of #3290: the trigger wrote the start of the transaction, before the credit was there."""
+    bill.add_prices()
+    with _connection(bill) as connection, connection.transaction():
+        credit.set_balance(connection, bill.org, Decimal(0), "test", bill.hub.clock())
+    with _connection(bill) as connection, connection.transaction():
+        connection.execute("SELECT pg_sleep(0.05)")
+        [(after,)] = connection.execute(
+            "UPDATE hub.credit_account SET balance_micro_usd = 5000 WHERE org_id = %s RETURNING refilled_at - now()",
+            (bill.org,),
+        ).fetchall()
+    assert timedelta(milliseconds=50) <= after < timedelta(minutes=5)
+
+
 def test_a_balance_changed_by_hand_fills_up_at_the_change(bill: Bill) -> None:
     """Review 2 of #3290: the settle finds the change later, so the database keeps its time, less what still waits for
     its booking."""
