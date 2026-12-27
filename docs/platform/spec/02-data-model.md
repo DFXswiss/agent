@@ -225,7 +225,7 @@ The community tables (`community_*`, migration 0014) are specified in `14-commun
   - Notes: the first access of a support person under a release (the notification `support.access` once, written by the job from `support_access_due`)
 - Table: `support_access_due` **(new, ADR-096 §5, ADR-1191)**
   - Columns: `id` PK, `org_id`, `user_id`, `wg_ids` uuid[] (at least one), `at` (the `first_at` of these accesses)
-  - Notes: since hub migration `20261226171500_support_access_due`: the first accesses whose notification is still to be written, one row per request and organization, written with the rows of `support_access`.
+  - Notes: since hub migration `20261227101518_support_access_due`: the first accesses whose notification is still to be written, one row per request and organization, written with the rows of `support_access`.
     The job `support.tell_access` (every 5 s) writes the notifications of at most 200 workgroups per transaction, takes these off the row and removes it with the last ones.
 - Table: `platform_policy` [P]
   - Columns: `name` PK (`open_platform_access`, `open_platform_invites`), `on` bool, `seq`

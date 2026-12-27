@@ -60,7 +60,7 @@ A new commit voids it until a Review 1 comment names the new head.
 Apart from the release pull requests, the only runs before Review 1 are the jobs of the gate and of the guard for A38
 review and local-report comments (`<!-- A38-REVIEW:v1 -->`, `<!-- DFX-LOCAL-CI:v1 -->`): they are part of the review process, read the comment and the
 pull request through the API, check out no code of it and build or test nothing.
-The only exception to the Review 1 hold: the bot-opened release pull requests (`develop` -> `staging`, `staging` -> `main`, head repository
+The first exception to the Review 1 hold: the bot-opened release pull requests (`develop` -> `staging`, `staging` -> `main`, head repository
 = the repository), which by the repository's rule get no review comments; they keep only light checks automatically.
 Since [ADR-2852](2852-the-hub-measures-develop-every-night.md) the head a measuring run wrote is a second exception, on the owner's order of 2026-12-26: it changes values of the two lists alone, no model may take part in it, and the hub dispatches its light checks itself.
 A task in the working mode `coordinator` is no second exception (ADR-1478, amendment "the light checks start only after Review 1").
