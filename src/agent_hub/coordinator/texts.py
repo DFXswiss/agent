@@ -53,8 +53,7 @@ IGNORED_ROWS = (
     " merge blocker, with the harm regression. That the pull request's text does not name an ignored row's evidence or"
     " who repairs it is a to-do."
 )
-"""How a review reads an ignored row (ADR-2777; the rule: images/harness/RULES.md, "What a pull request tests and
-measures"); a part of `CLASSES_PROMPT`."""
+"""How a review reads an ignored row (ADR-2777; the rule: images/harness/topics/tests.md); part of `CLASSES_PROMPT`."""
 CLASSES_PROMPT = (
     ' Finding classes (REVIEW.md, "Three classes of finding"): first read the task\'s to-do list with task.todo_list;'
     " what stands there as open is known and is not reported again. Check every to-do the pull request claims as done;"
@@ -132,14 +131,6 @@ BASE_MOVED = (
 )
 FINDINGS = " Check that the findings of the earlier review comments {comments} are fixed."
 SCOPE_RECORD_OF = "its Review 1 comment {comment}"
-SCOPE_RECORD_BY = "its Review 1 record {record}"
-"""The part of `SCOPE_PROMPT` that names the reviewed head's Review 1 while the record decides (`Scope.record_id`):
-the record, never a comment (docs/platform/pull-request-records.md, "What follows a record instead of a comment")."""
-RECORD_FINDINGS = " Check that the merge blockers of the earlier review records are fixed: {records}."
-RECORD_FOUND = "record {record} (Review {run} of head {head}, {blockers} merge blockers)"
-"""The findings of a scope while the record decides (`Scope.records`): each earlier review record with merge blockers,
-Review 2 included, by its ID with its run, head and count - the clear facts; the session reads the findings themselves
-through the platform, the hub never opens their sealed text."""
 RECORD_FIRST_STEP = (
     "0. Records decide the reviews of this pull request, and no reduced review applies to this head (docs/a38.md,"
     " Review records): run no agent a38 review-scope and give the subagent the prompt below."
@@ -148,15 +139,17 @@ RECORD_FIRST_STEP = (
 of the run (`Order.reviewed`): no reduced review."""
 RECORD_REDUCED_STEP = (
     "{step}. The last head with a clean Review {run} record is {reviewed} (record {record}). If this head only merged"
-    " the base branch since, the review reads the conflict resolution only (docs/a38.md, Review records; ADR-3099): in"
-    " a clone of github.bundle with this head, that head and the base run agent a38 review-scope --repo <clone>"
-    " --reviewed {reviewed} --reviewed-base {started} --head {head} --base-sha <newest commit of the base branch in"
-    " the clone> --pr {number} --records --run {run}{classes} --prompt <file>. {started} is the commit of the base"
-    " GitHub named when that head came; pass it unchanged, never one computed now: the command proves that the base"
-    " still holds it. The hub names that head only while the pull request's base is the one it was reviewed against"
-    " and was not rewritten since. When the command prints the class merge, give the subagent the text of that file"
-    " instead of the prompt below; for every other class, or when the command fails, the prompt below, which is the"
-    " full review of the whole diff."
+    " the base branch since, the review reads the conflict resolution only (docs/a38.md, Review records; ADR-3099)."
+    " Check with github.get_pull_request that its base branch is still {base}; then, in a new clone of a new"
+    " github.bundle with this head as ref and the branch {base} as base, run agent a38 review-scope --repo <clone>"
+    " --reviewed {reviewed} --reviewed-base {started} --base-tip {tip} --head {head} --base-sha <the commit of"
+    " refs/remotes/origin/base in the clone> --pr {number} --records --run {run}{classes} --prompt <file>. {started} is"
+    " the commit of the base GitHub named when that head came, {tip} the newest one the hub has proved since; pass both"
+    " unchanged, never one computed now: the command proves that the base still holds them. The hub names that head"
+    " only while the pull request's base is the one it was reviewed against and was not rewritten since. When the"
+    " command prints the class merge, give the subagent the text of that file instead of the prompt below; for another"
+    " base branch, for every other class, or when the command fails, the prompt below, which is the full review of the"
+    " whole diff."
 )
 """The step of a review job of either run while the record decides and an earlier head has a clean record of the run
 (`Order.reviewed`, ADR-3099): the commits alone decide, with the one classifier `agent_cli.a38_head_class`."""
@@ -164,8 +157,6 @@ SCOPE_RECORD = (
     " Your A38 comment names the full head {head} and counts as Review 1 of this head, as always; its record carries"
     " the line `{line}` right after the `Runs` line."
 )
-RECORD_SCOPE = " Your review record names the full head {head} and counts as Review 1 of this head, as always."
-"""The end of the scope paragraph while the record decides (`Order.records`): the record has no `Runs` line."""
 REASON_TEXT = {
     machine.ROUNDS_REASON: f"it took {machine.ROUNDS} rounds of fixes (review findings, red checks, conflicts)"
     " without finishing",
@@ -254,7 +245,7 @@ HAND_BACK_OUTSIDE = (
 )
 """The step a hand-back adds while the hub keeps pull requests outside the core repositories
 (`agent_hub.records.outside.on`, docs/platform/pull-request-records.md, "Light checks, Ready and the prompts outside
-the core repositories"); the session's rules say the same (images/harness/RULES.md, the block of
+the core repositories"); the session's rules say the same (images/harness/topics/, the blocks of
 `pull_records_all_repositories`)."""
 HAND_BACK_STEP_OUTSIDE_HUB = (
     "2. Run its process yourself, as without the working mode coordinator: the repository's rules (CONTRIBUTING.md and"
@@ -303,7 +294,7 @@ HAND_BACK_OUTSIDE_HUB = (
 """The step a hand-back adds in place of `HAND_BACK_OUTSIDE` while the hub also acts outside the core repositories
 (`agent_hub.records.outside_read.acting`, switch `pull_records_outside_hub`; docs/platform/pull-request-records.md, "The
 hub acts outside the core repositories"): the hub starts the light checks, decides Ready and asks for the merge; the
-session's rules say the same (images/harness/RULES.md, the block of `pull_records_outside_hub`)."""
+session's rules say the same (images/harness/topics/, the blocks of `pull_records_outside_hub`)."""
 ROLES_SHOWN = 6
 """The involvement rows a hand-back names at most: the first row of each working role, of which there are six."""
 
@@ -341,6 +332,12 @@ FIX_REVIEW_STEPS = (
     " head: run the review of this head once more as its review job says (subagent.request with the same model and"
     " prompt), so the hub reads its new result.",
 )
+NO_SUITE = (
+    "Run no whole suite for a local CI report without a person's order; when no waiver of the repository applies, name"
+    " the missing report as a remaining point of your answer."
+)
+"""What a job says of the local CI report of a private repository (images/harness/topics/tests.md): no job asks a
+session for a whole suite."""
 BASE_STEP = (
     "1b. Before you change anything, compare with the base branch: read its checks with github.get_checks (ref the"
     " base branch). When the same check is red there too, the failure is not this change's: fix nothing of it here;"
@@ -358,7 +355,7 @@ FIX_CHECKS_STEPS = (
     BASE_STEP,
     "2. Fix the cause on the pull request's branch, run the targeted tests, commit and push to the same branch.",
     "3. A failure the change did not cause: re-run its run with github.rerun. A red approval gate that waits for the"
-    " local CI report of a private repository: post that report of this head.",
+    f" local CI report of a private repository: {NO_SUITE}",
 )
 STOP_REVIEW = (
     "0. Review 1 of this head may still be running in your review subagent: stop waiting for it and end it with"
@@ -627,36 +624,24 @@ def _closing(order: Order, repo: str, number: int, classes: bool = False) -> lis
     return [WRITE_BACK_CLOSING.format(outcome=outcome), closing_comment(closing, repo, number)]
 
 
-def _found(item: machine.Found) -> str:
-    """An earlier review record with merge blockers in a scope's prompt (`RECORD_FOUND`)."""
-    return RECORD_FOUND.format(record=item.record_id, run=item.run, head=_short(item.head), blockers=item.blockers)
-
-
 def review_prompt(order: Order, repo: str, number: int, *, classes: bool = False) -> str:
     """The fixed prompt of the review run of `order` (with `CLASSES_PROMPT` while `classes`); for a scoped Review 1
     the fixed prompt with the hub's scope (`SCOPE_PROMPT`, the moved merge base, the earlier findings, the record line
-    and the touched files, one a line)."""
+    and the touched files, one a line). While the records decide every job's own prompt is the full review, also one
+    kept with a scope from before (ADR-3099)."""
     run = cast(int, order.run)
     prompt = run_prompt(run, repo, number, order.head, order.base, classes=classes, records=order.records)
     scope = order.scope
-    if scope is None or order.reviewed is not None:  # the fallback of a reduced review is the full one (ADR-3099)
+    if scope is None or order.records:
         return prompt
-    if scope.record_id is None:
-        named = SCOPE_RECORD_OF.format(comment=scope.comment_id)
-    else:
-        named = SCOPE_RECORD_BY.format(record=scope.record_id)
+    named = SCOPE_RECORD_OF.format(comment=scope.comment_id)
     text = SCOPE_PROMPT.format(reviewed=scope.reviewed, named=named, head=order.head)
     if scope.base_from is not None and scope.base_to is not None and scope.base_from != scope.base_to:
         text += BASE_MOVED.format(base_from=scope.base_from, base_to=scope.base_to)
     if scope.findings:
         text += FINDINGS.format(comments=", ".join(str(comment) for comment in scope.findings))
-    if scope.records:
-        text += RECORD_FINDINGS.format(records="; ".join(_found(item) for item in scope.records))
-    if order.records:
-        text += RECORD_SCOPE.format(head=order.head)
-    else:
-        line = SCOPE_LINE.format(reviewed=_short(scope.reviewed), head=_short(order.head), files=len(scope.files))
-        text += SCOPE_RECORD.format(head=order.head, line=line)
+    line = SCOPE_LINE.format(reviewed=_short(scope.reviewed), head=_short(order.head), files=len(scope.files))
+    text += SCOPE_RECORD.format(head=order.head, line=line)
     touched = [f"- {path}" for path in scope.files] or ["- (none: no file of the pull request changed since then)"]
     return "\n".join((prompt, text, "Touched files:", *touched))
 
@@ -726,13 +711,15 @@ def review2_model(repo: str, base: str | None) -> str | None:
 
 def _reduced_step(order: Order, number: int, step: str, classes: bool) -> str:
     """The step that offers the reduced review of a conflict resolution (`RECORD_REDUCED_STEP`) as step `step`."""
-    reviewed, record, started = cast(machine.Reviewed, order.reviewed)
+    reviewed, record, started, tip = cast(machine.Reviewed, order.reviewed)
     return RECORD_REDUCED_STEP.format(
         step=step,
         run=order.run,
+        base=order.base,
         reviewed=reviewed,
         record=record,
         started=started,
+        tip=tip,
         head=order.head,
         number=number,
         classes=" --classes" if classes else "",
@@ -741,19 +728,19 @@ def _reduced_step(order: Order, number: int, step: str, classes: bool) -> str:
 
 def _first_step(order: Order, number: int, classes: bool = False) -> str:
     """Step 0 of a Review 1 job: the reduced review of a conflict resolution while the record decides and an earlier
-    head has a clean Review 1 record (ADR-3099; for any other class the prompt below, the full review: such a job
-    carries no scope, `machine._review_facts`), else the scoped round (ADR-1476), else no reduced review while the
-    record decides (`RECORD_FIRST_STEP`), else the reduced review of a later head, with the finding classes while the
-    switch `finding_classes` is on (ADR-2294)."""
+    head has a clean Review 1 record (ADR-3099; for any other class the prompt below, the full review), else no reduced
+    review while the record decides (`RECORD_FIRST_STEP`; a scope in a job kept from before counts nothing then), else
+    the scoped round (ADR-1476), else the reduced review of a later head, with the finding classes while the switch
+    `finding_classes` is on (ADR-2294)."""
     if order.reviewed is not None:
         return _reduced_step(order, number, "0", classes)
+    if order.records:  # a record counts only for its own head, so no reduced review carries an earlier one over
+        return RECORD_FIRST_STEP
     if order.scope is not None:
         return (
             f"0. A later round: the hub scoped this Review 1 to the interdiff since head {_short(order.scope.reviewed)}"
             " (ADR-1476); give the subagent the prompt below and run no agent a38 review-scope."
         )
-    if order.records:  # a record counts only for its own head, so no reduced review carries an earlier one over
-        return RECORD_FIRST_STEP
     if classes:  # ADR-2294: the reduced prompt carries the finding classes too
         return (
             "0. If the pull request has a Review 2 without defects of an earlier head, first run agent a38"
@@ -795,10 +782,7 @@ def _review(order: Order, repo: str, number: int, classes: bool = False) -> list
         elif order.hub:
             steps.append(HUB_LABEL)
         if order.report:
-            steps.append(
-                "0b. Run the full suite of this head and post its local CI report as your rules say (agent a38 run on"
-                " a clone of github.bundle)."
-            )
+            steps.append(f"0b. {NO_SUITE}")
         steps += [_reduced_step(order, number, "0c", classes)] if order.reviewed is not None else []  # ADR-3099
     # ADR-1882: the model of Review 2 only where the central policy governs Review 2 of the base. The profile `review`
     # and the session's posting for Review 1 (amendment of 2026-12-23) and for such a Review 2; a Review 2 outside the

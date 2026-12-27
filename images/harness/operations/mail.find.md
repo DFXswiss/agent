@@ -5,5 +5,5 @@
   Never read a mailbox in a work VM and never
   ask for a mailbox password.
   A mailbox that signs in at its provider is read the same way; when the answer says that
-  its owner signs in again, tell the person that command and never try a sign-in yourself:
+  its owner signs in again, name that command in your answer and never try a sign-in yourself:
   `{"type": "mail.find", "params": {"mailbox": "signup", "from": "noreply@example.com", "wait_seconds": 300, "body": true}}`

@@ -41,6 +41,7 @@
   "repo.search": "Pull Request suchen",
   "repo.release": "Release-Pull-Requests",
   "repo.show-ignored": "Ignorierte zeigen",
+  "repo.loading": "Pull Requests werden gelesen…",
   "repo.empty": "Kein Pull Request passt.",
   "filter.class": "Klasse",
   "filter.author": "Autor",
