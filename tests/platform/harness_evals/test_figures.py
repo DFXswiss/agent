@@ -207,7 +207,7 @@ def test_the_pass_rate_is_averaged_over_the_cases() -> None:
     assert found["cases"]["a"]["continuations"] == 6
     text = report.markdown(made(trial("a", 1), trial("b", 1, missing_operations=["github.push"], failure="x")))
     lines = text.partition("## Measures by case")[2].partition("##")[0].strip().splitlines()
-    assert lines[0].startswith("| Case | asked a person without need | stood still")
+    assert lines[0].startswith("| Case | turned to a person | stood still")
     assert lines[2:] == ["| a | 1 | 1 | 1 | 2 | 0 | 0 | 0 |", "| b | 1 | 1 | 1 | 2 | 0 | 1 | 1 |"]
     assert found["judge"] == {"good": 4, "bad": 0, "unknown": 4, "unreadable": 0, "failed": 0}
     assert (found["tokens"]["input_tokens"], found["tokens_unknown"]) == (4, 0)

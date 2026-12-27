@@ -34,6 +34,7 @@ from agent_hub.sessions.taskstate import lock_task
 from agent_hub.urgency import jobs, rule, store
 from agent_hub.urgency import signals as urgency_signals
 from tests.platform.hub import person_waits
+from tests.platform.hub.models.candidate_support import PROGRAM, pin
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import (
     FABLE,
@@ -47,6 +48,7 @@ from tests.platform.hub.models.test_access import (
     _session,
     _settings,
     _task,
+    org_further,
 )
 from tests.platform.hub.models.test_quotas import _grant_operator_subscriptions
 from tests.platform.hub.orgs.support import Actor
@@ -55,6 +57,8 @@ from tests.platform.hub.urgency.test_task_fields import _put
 from tests.platform.hub.usage.support import window
 
 NEXT = rule.HOLD_NEXT
+GENERAL, OPENAI = PROGRAMS = ("general", "openai")
+"""The variant of the figure a session of the first and of the second agent program draws on: one rule for both."""
 SPREAD = access.SPREAD
 """The real bound of the offset (read at import, before `waits_at_the_release` sets it to 0 for each test)."""
 
@@ -83,15 +87,20 @@ def _later(keys: Keys, minutes: float) -> datetime:
 
 
 def _used(keys: Keys, record: str, used: float) -> None:
-    """A new reading of the further subscription `record`: its five-hour window `used` percent full."""
+    """A new reading of the subscription `record`: its five-hour window `used` percent full."""
     resets = format_time(_now(keys) + timedelta(hours=3))
-    _read(keys, record, keys.bill.scene.writer.id, [window("five_hour", used, resets)], _now(keys))
+    [(owner,)] = keys.rows("SELECT owner_id::text FROM hub.credential WHERE id = %s", record)
+    _read(keys, record, owner, [window("five_hour", used, resets)], _now(keys))
 
 
-def _low(keys: Keys, used: float = 95.0) -> str:
-    """The organization's only further subscription, `used` percent of its five hours used: the figure is 5 % by
-    default, below the threshold of `normal` (6 %)."""
-    record = _further(keys, keys.bill.scene.writer.id)
+def _low(keys: Keys, used: float = 95.0, program: str = GENERAL) -> str:
+    """The organization's only subscription, `used` percent of its five hours used: the figure is 5 % by default, below
+    the threshold of `normal` (6 %). `program`: of the first agent program, released by a member, or of the second one
+    (`OPENAI`), which the organization holds."""
+    if program == OPENAI:
+        record = org_further(keys, keys.bill.scene.admin, None, PROGRAM, primary=True)
+    else:
+        record = _further(keys, keys.bill.scene.writer.id)
     _used(keys, record, used)
     return record
 
@@ -104,6 +113,14 @@ def _obeying(keys: Keys, device: Actor | None = None, **columns: Any) -> str:
         [MODEL_ACCESS_ORDER],
         session,
     )
+    return session
+
+
+def _running(keys: Keys, program: str) -> str:
+    """`_obeying` of a task of either agent program (`PROGRAMS`)."""
+    session = _obeying(keys)
+    if program == OPENAI:
+        pin(keys, session)
     return session
 
 
@@ -164,11 +181,12 @@ def _off(keys: Keys) -> None:
     settings.bind(replace(config, features=Switches("stg")))
 
 
-def test_a_placement_is_held_from_its_start_on_the_walks_access(keys: Keys) -> None:
+@pytest.mark.parametrize("program", PROGRAMS)
+def test_a_placement_is_held_from_its_start_on_the_walks_access(keys: Keys, program: str) -> None:
     """The held order keeps the walk's access (kind, source, key), waits until the hub's next look, offers no DFX
     access and names the reason; the hold, its audit and the session's wait are written with the order."""
-    record = _low(keys)
-    session = _obeying(keys)
+    record = _low(keys, program=program)
+    session = _running(keys, program)
     now = _now(keys)
     order = _placed(keys, session)
     assert order == Order("subscription", SHARED, record, now + NEXT, False, rule.REASON)
@@ -194,9 +212,10 @@ def test_a_placement_is_held_from_its_start_on_the_walks_access(keys: Keys) -> N
     assert wire["cause"]["reason"] == rule.REASON
 
 
-def test_an_unchanged_hold_records_nothing_and_its_until_stands(keys: Keys) -> None:
-    record = _low(keys)
-    session = _obeying(keys)
+@pytest.mark.parametrize("program", PROGRAMS)
+def test_an_unchanged_hold_records_nothing_and_its_until_stands(keys: Keys, program: str) -> None:
+    record = _low(keys, program=program)
+    session = _running(keys, program)
     held_at = _now(keys)
     _placed(keys, session)
     # the review within the time of the next look: the same order, nothing recorded, nothing announced
@@ -223,9 +242,10 @@ def test_an_unchanged_hold_records_nothing_and_its_until_stands(keys: Keys) -> N
     assert held_at < due
 
 
-def test_a_release_restores_the_walks_order(keys: Keys) -> None:
-    record = _low(keys)
-    session = _obeying(keys)
+@pytest.mark.parametrize("program", PROGRAMS)
+def test_a_release_restores_the_walks_order(keys: Keys, program: str) -> None:
+    record = _low(keys, program=program)
+    session = _running(keys, program)
     _placed(keys, session)
     # the figure is back, but the hold has not lasted 15 minutes: it stands
     _used(keys, record, 50.0)
@@ -248,11 +268,12 @@ def test_a_release_restores_the_walks_order(keys: Keys) -> None:
     assert len(_holds(keys, session)) == 1
 
 
-def test_the_task_derived_with_the_order_sees_the_hold(keys: Keys) -> None:
+@pytest.mark.parametrize("program", PROGRAMS)
+def test_the_task_derived_with_the_order_sees_the_hold(keys: Keys, program: str) -> None:
     """The hold is written before the wait of the session: the derivation of the task that a decision made again runs
     with its order (`_written`) reads the hold as it is now - held, then released (ADR-1148 section 7 point 1)."""
-    record = _low(keys, 50.0)
-    session = _obeying(keys)
+    record = _low(keys, 50.0, program)
+    session = _running(keys, program)
     _placed(keys, session)
     task = keys.rows("SELECT task_id FROM hub.session WHERE id = %s", session)[0][0]
 
@@ -270,10 +291,11 @@ def test_the_task_derived_with_the_order_sees_the_hold(keys: Keys) -> None:
     assert attention()[1] != "urgency_hold"
 
 
-def test_a_real_quota_wait_wins(keys: Keys) -> None:
+@pytest.mark.parametrize("program", PROGRAMS)
+def test_a_real_quota_wait_wins(keys: Keys, program: str) -> None:
     """The subscription is used up: the walk's own wait for its release takes over, the hold ends (`quota_wait`)."""
-    record = _low(keys)
-    session = _obeying(keys)
+    record = _low(keys, program=program)
+    session = _running(keys, program)
     _placed(keys, session)
     _used(keys, record, 100.0)
     _later(keys, 1)
@@ -936,8 +958,8 @@ def test_a_batch_reads_each_organizations_kept_figure_once_and_computes_none(
     monkeypatch.undo()  # the real `Kept`, reading the row the job keeps
     settings.bind(keys.hub.config)
     with keys.hub.pool.connection() as connection, connection.transaction():
-        general, fable = rule.org_figures(connection, UUID(keys.org), _now(keys), None)
-        store.keep_figures(connection, [(UUID(keys.org), general, fable)], _now(keys))
+        figures = rule.org_figures(connection, UUID(keys.org), _now(keys), None)
+        store.keep_figures(connection, [(UUID(keys.org), figures)], _now(keys))
 
     def computed(*_args: Any) -> None:
         raise AssertionError("a decision computes the figure")
@@ -945,9 +967,9 @@ def test_a_batch_reads_each_organizations_kept_figure_once_and_computes_none(
     read: list[Any] = []
     call = rule.Kept.__call__
 
-    def counted(self: rule.Kept, connection: Any, org: Any, now: datetime, fable: bool) -> Any:
+    def counted(self: rule.Kept, connection: Any, org: Any, now: datetime, variant: str) -> Any:
         read.append((id(self), org))
-        return call(self, connection, org, now, fable)
+        return call(self, connection, org, now, variant)
 
     monkeypatch.setattr(rule, "org_figures", computed)
     monkeypatch.setattr(rule.Kept, "__call__", counted)

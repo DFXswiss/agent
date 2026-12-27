@@ -422,6 +422,7 @@ The sub-pages built here:
 - Landing page: `/subscriptions/manage`
   - Sub-page: `/subscriptions/manage/all`
   - What it is: the full list of the user's subscriptions (search, order, filters by use and state)
+    Amended 2026-12-27: it holds the subscriptions of both providers, with a third filter by provider
 - Landing page: `/platform/fleet`
   - Sub-page: `/platform/fleet/all`
   - What it is: the full list of the devices (search, order, filters by state, kind and "needs attention")

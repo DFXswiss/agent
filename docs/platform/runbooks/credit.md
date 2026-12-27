@@ -55,7 +55,8 @@ INSERT INTO hub.credit_account (org_id, balance_micro_usd) VALUES ('<org-id>', 5
 To add instead of set: `UPDATE hub.credit_account SET balance_micro_usd = balance_micro_usd + 50 * 1000000 WHERE
 org_id = '<org-id>';` (reading a value and writing it back would lose the charges booked in between).
 
-What happens: only `balance_micro_usd` changes.
+What happens: of the amounts only `balance_micro_usd` changes.
+While a price list is in force, the database also keeps when the change filled used up credit up again (`refilled_at`) or opened the account with credit on it (`opened_at`, [12-billing.md](../spec/12-billing.md) section 3).
 Within 5 s the hub's settle job sees that it differs from
 `booked_micro_usd`, records the difference in the history (`manual`, actor `database`), writes the audit row and aligns
 the columns.
