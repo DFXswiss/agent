@@ -155,9 +155,10 @@ def _indent(line: bytes) -> int:
 def _script(text: bytes) -> bytes:
     """JavaScript with its comments as spaces and the text of its template literals as NUL."""
     code = bytearray(text)
-    at = after_regex = no_regex = no_comment = 0  # `no_…`: up to there none has an end
+    at = after_regex = 0
+    no_regex = line = 0  # the ends of lines: of one whose rest has no regular expression, of the last one looked up
     before = b""  # the end of the code so far, a value as `)` and a comment as a space
-    comments = templates = True  # False once one has no end
+    comments = templates = inline = True  # False once one has no end, `inline` a comment in this `line`
     braces: list[int] = []  # the open ones in each `${` around this place
 
     while (match := _SCRIPT_TOKEN.search(text, at)) is not None:
@@ -167,9 +168,10 @@ def _script(text: bytes) -> bytes:
         if token[:2] in (b"//", b"/*"):
             if token == b"/*":
                 if start != after_regex and _PATH.match(text, start - 1) is not None:
-                    line = at if start < no_comment else text.find(b"\n", at) % (len(text) + 1)
-                    end = text.find(b"*/", at, line)
-                    no_comment = max(no_comment, line) if end < 0 else no_comment
+                    if at > line:
+                        line, inline = text.find(b"\n", at) % (len(text) + 1), True
+                    end = text.find(b"*/", at, line) if inline else -1
+                    inline = end >= 0
                 else:
                     end = text.find(b"*/", at) if comments else -1
                     comments = end >= 0
