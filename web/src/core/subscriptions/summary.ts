@@ -184,6 +184,12 @@ export interface Totals {
   readonly unverifiable: number;
   readonly usable: number;
   readonly nextRelease: number | null;
+  /** How many subscriptions it holds, as the hub counts them (SUB-OVERVIEW-COUNTS); null from an older hub. */
+  readonly total: number | null;
+  /** How many of them ask the user to act, by the hub's rule of `owner_requests`; null from an older hub. */
+  readonly asking: number | null;
+  /** How many of them the headline leaves out, per reason; null from an older hub. */
+  readonly leftOut: Readonly<Record<LeftOut, number>> | null;
   /** Every subscription it holds with its part in the headline, in the hub's order. */
   readonly parts: readonly Part[];
 }
@@ -241,6 +247,8 @@ export interface Orders {
 
 /** Every figure with the switch "Fable" off or on. */
 export interface Variant {
+  /** How many subscriptions it holds, as the hub counts them (SUB-OVERVIEW-COUNTS); null from an older hub. */
+  readonly total: number | null;
   readonly accounts: readonly Account[];
   readonly orders: Orders;
   readonly sections: readonly Section[];
@@ -261,6 +269,8 @@ export interface Summary {
    *  variants and in an answer of one variant); null from an older hub, which names none, or for a malformed
    *  `owner_requests`. */
   readonly asking: readonly string[] | null;
+  /** How many they are, the hub's `count` of `owner_requests`; null whenever `asking` is. */
+  readonly requests: number | null;
   /** Null only when the read asked for the other variant (`VariantName`, SUB-VARIANT). */
   readonly general: Variant | null;
   readonly fable: Variant | null;
@@ -561,6 +571,15 @@ function headline(value: unknown): Headline | null | undefined {
   return measuredAt === null ? undefined : { freePercent: value.free_percent, accounts: value.accounts, measuredAt };
 }
 
+/** The counts of `left_out` per reason: null when it is absent (an older hub) or malformed. */
+function leftOut(value: unknown): Record<LeftOut, number> | null {
+  if (!isRecord(value) || !LEFT_OUT.every((reason) => isCount(value[reason]))) return null;
+  return Object.fromEntries(LEFT_OUT.map((reason) => [reason, value[reason]])) as Record<LeftOut, number>;
+}
+
+/** A count an older hub does not send: null then, and when it is malformed. */
+const optionalCount = (value: unknown): number | null => (isCount(value) ? value : null);
+
 /** The totals of a group or a section, null when they are malformed. */
 export function parseTotals(value: unknown): Totals | null {
   if (!isRecord(value) || !Array.isArray(value.subscriptions)) return null;
@@ -577,6 +596,9 @@ export function parseTotals(value: unknown): Totals | null {
     unverifiable: notVerifiable!,
     usable: usable!,
     nextRelease,
+    total: optionalCount(value.total),
+    asking: optionalCount(value.asking),
+    leftOut: leftOut(value.left_out),
     parts: each(value.subscriptions, part),
   };
 }
@@ -682,6 +704,7 @@ function course(value: unknown): ChartData | null {
 function variant(value: unknown, page: CoursePage | null): Variant {
   if (!isRecord(value) || !isRecord(value.orders)) return unavailable();
   return {
+    total: optionalCount(value.total),
     accounts: each(value.subscriptions, parseAccount),
     orders: { leastFree: ranks(value.orders.least_free), usableAgain: ranks(value.orders.usable_again) },
     sections: each(value.sections, section),
@@ -724,9 +747,11 @@ export function parseSummary(body: unknown): Summary {
   const at = isRecord(body) ? time(body.at) : null;
   if (!isRecord(body) || at === null) return unavailable();
   const page = coursePage(body.history_page);
+  const keys = asking(body.owner_requests);
   return {
     at,
-    asking: asking(body.owner_requests),
+    asking: keys,
+    requests: keys === null ? null : (body.owner_requests as { readonly count: number }).count,
     general: body.general === null ? null : variant(body.general, page),
     fable: body.fable === null ? null : variant(body.fable, page),
     urgencyHolds: urgencyHolds(body.urgency_holds),

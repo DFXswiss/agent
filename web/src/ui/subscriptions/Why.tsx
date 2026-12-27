@@ -12,6 +12,7 @@ import {
   type Entry,
   type Factor,
   type Figure,
+  type Headline,
   LEFT_OUT,
   type Totals,
 } from '../../core/subscriptions/summary';
@@ -230,8 +231,9 @@ export function WhyWindow({
 
 /**
  * The (i) of "net x% free" of a total – a category of the page or a provider: the mean of the figures of the
- * subscriptions it counts, each weighted equally, with every figure, the sum and the count, and how many subscriptions
- * are left out and why (`parts` of the hub's totals). It names no subscription: the totals stand on the overview, which
+ * subscriptions it counts, each weighted equally, with every figure (`parts` of the hub's totals), the sum and the
+ * count, and how many subscriptions are left out and why: the hub's counts (`leftOut`), none named while an older hub
+ * sends none. It names no subscription: the totals stand on the overview, which
  * lists none; each one's own row on `/subscriptions/all` says its figure or why it has none. `view`: the total of the
  * subscriptions only to look at.
  */
@@ -239,7 +241,7 @@ export function WhyTotal({
   name,
   totals,
   found,
-  free,
+  headline,
   view,
   fable,
   testId,
@@ -248,24 +250,21 @@ export function WhyTotal({
   readonly totals: Totals;
   /** The subscriptions of the page with the hub's figures by key. */
   readonly found: ReadonlyMap<string, Account>;
-  /** The total as the line shows it. */
-  readonly free: number;
+  /** The total as the line shows it, with the number of subscriptions it counts. */
+  readonly headline: Headline;
   readonly view: boolean;
   /** The switch "Fable": which windows every figure combines. */
   readonly fable: boolean;
   readonly testId: string;
 }) {
   const { t, netText, percent } = useTexts();
-  const parts = totals.parts.filter((part) => found.has(part.key));
-  const counted = parts.filter((part) => part.left === null);
-  const left = LEFT_OUT.map((reason) => ({ reason, n: parts.filter((part) => part.left === reason).length })).filter(
-    ({ n }) => n > 0,
-  );
-  const shown = netText(free);
+  const counted = totals.parts.filter((part) => part.left === null);
+  const left = LEFT_OUT.map((reason) => ({ reason, n: totals.leftOut?.[reason] ?? 0 })).filter(({ n }) => n > 0);
+  const shown = netText(headline.freePercent);
   // which windows the figures combine: a reading's figure is a product, a token file's its one fullest window – each
   // rule named only for the figures it made (a total stands only when it counts a figure)
-  const files = counted.some((part) => found.get(part.key)!.byFile);
-  const readings = counted.some((part) => !found.get(part.key)!.byFile);
+  const files = counted.some((part) => found.get(part.key)?.byFile === true);
+  const readings = counted.some((part) => found.get(part.key)?.byFile === false);
   return (
     <Explain figure={shown} title={t('subscriptions.why.title', { figure: shown, name })} testId={testId}>
       {readings && (
@@ -282,8 +281,8 @@ export function WhyTotal({
       <p className="font-semibold tabular-nums [overflow-wrap:anywhere]" data-testid="subscriptions.why.sum">
         {t('subscriptions.why.sum', {
           terms: counted.map((part) => percent(part.freePercent!)).join(' + '),
-          n: counted.length,
-          p: percent(free),
+          n: headline.accounts,
+          p: percent(headline.freePercent),
         })}
       </p>
       {left.length > 0 && (

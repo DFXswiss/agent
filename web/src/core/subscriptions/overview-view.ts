@@ -64,60 +64,29 @@ export function rowAction(row: SubscriptionRow): 'login' | 'check' | null {
   return row.status === 'not_logged_in' && !row.primary ? 'login' : null;
 }
 
-/** The figures the page opens with. */
-export interface OverviewCounts {
-  /** Every subscription the page lists. */
-  readonly all: number;
-  /** The total of "DFX Workspace" (the subscriptions sessions may use), null when the page has none. */
-  readonly workspace: Section | null;
-  /** How many subscriptions are only to look at. */
-  readonly view: number;
-  /** How many ask their owner to act (a login or a check for humans): the entries of `waiting`. */
-  readonly asking: number;
+/** The hub's totals of "DFX Workspace" (the subscriptions sessions may use), null when the user has none. */
+export const workspaceOf = (variant: Variant): Section | null =>
+  variant.sections.find((section) => section.category === 'workspace') ?? null;
+
+/** How many subscriptions wait for the reader, each number the hub's own and none derived from another one: `own` the
+ *  reader's (the `count` of `owner_requests` of the summary, `Summary.requests`; their place is `/subscriptions/all`),
+ *  `orgs` those of the organizations the reader is an admin of (`org_subscription_requests` of `GET
+ *  /v1/me/attention/summary`; their place is `/subscriptions/orgs`). Null: not known - not read (yet), the read failed or
+ *  an older hub names none. Then no page names a number or a warning, and the way there is a plain link. */
+export interface WaitingPlaces {
+  readonly own: number | null;
+  readonly orgs: number | null;
 }
 
 /** Whether the figures carry a warning the page already shows in red: no subscription of "DFX Workspace" usable now,
- *  or one that asks its owner to act (the tone `bad` of "Usable now" and "Action needed"; no threshold of its own). It
+ *  or one that waits for the reader (the tone `bad` of "Usable now" and "Action needed"; no threshold of its own). It
  *  opens the collapsible sections of the subscriptions by themselves (`core/calm/collapse.ts`). */
-export function countsNeedAttention(counts: OverviewCounts): boolean {
-  const { workspace } = counts;
-  return (workspace !== null && workspace.counted > 0 && workspace.usable === 0) || counts.asking > 0;
-}
-
-/** The figures of the overview `/subscriptions`, which reads no list: from the hub's summary alone, whose
- *  `subscriptions` and totals name every subscription and are never cut. `requests`: the hub's number of the ones that
- *  wait for the reader (`useOverviewRead`). */
-export const hubCounts = (variant: Variant, requests: number): OverviewCounts => ({
-  all: variant.accounts.length,
-  workspace: variant.sections.find((section) => section.category === 'workspace') ?? null,
-  view: variant.sections.find((section) => section.category === 'view')?.parts.length ?? 0,
-  asking: requests,
-});
-
-/** Where the ones that wait for the reader stand: `own` on the list `/subscriptions/all`, `orgs`: some on the page of
- *  the organizations (`/subscriptions/orgs`). */
-export interface WaitingPlaces {
-  readonly own: number;
-  readonly orgs: boolean;
-}
-
-/**
- * Where the subscriptions that wait for the reader stand, from the hub's figures alone: `total`, its
- * `subscription_requests` (the own ones and, for an admin, those of the organizations), and `asking`, the own ones of
- * its summary (`owner_requests`; null while it is not read or names none). For an `admin` a total beyond the own ones
- * says that an organization's wait. Before the summary is read (`settled` false) nothing is said of them; when it
- * failed, both places are named, so nothing that waits goes unseen. For everybody else every waiting one is an own one:
- * the total, or the summary's while the total is not read or names none (the two are read at different moments).
- */
-export function waitingPlaces(
-  total: number,
-  asking: readonly string[] | null,
-  admin: boolean,
-  settled: boolean,
-): WaitingPlaces {
-  if (!admin) return { own: total > 0 ? total : (asking?.length ?? 0), orgs: false };
-  if (asking !== null) return { own: asking.length, orgs: total > asking.length };
-  return settled ? { own: total, orgs: total > 0 } : { own: 0, orgs: false };
+export function countsNeedAttention(
+  workspace: Pick<Section, 'counted' | 'usable'> | null,
+  { own, orgs }: WaitingPlaces,
+): boolean {
+  const none = workspace !== null && workspace.counted > 0 && workspace.usable === 0;
+  return none || (own ?? 0) > 0 || (orgs ?? 0) > 0;
 }
 
 /** The keys of the address that named something of the list while it stood on `/subscriptions`: a login to open, the
@@ -189,19 +158,4 @@ export function inOrder(
     const [left, right] = [owner(a), owner(b)];
     return left === right ? compare[order](a, b) : left < right ? -1 : 1;
   });
-}
-
-export function overviewCounts(
-  entries: ReadonlyMap<string, Entry>,
-  variant: Variant,
-  asking: readonly string[] | null,
-): OverviewCounts {
-  const listed = (section: Section) => section.parts.filter((part) => entries.has(part.key)).length;
-  const view = variant.sections.find((section) => section.category === 'view');
-  return {
-    all: entries.size,
-    workspace: variant.sections.find((section) => section.category === 'workspace') ?? null,
-    view: view === undefined ? 0 : listed(view),
-    asking: waiting(entries, variant, asking).length,
-  };
 }

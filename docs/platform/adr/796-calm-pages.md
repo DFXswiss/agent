@@ -292,6 +292,7 @@ platform work leaves legacy files alone names it as a file that may change (`ORD
   and, from an older hub, from an unreadable reading of a record holding a token) – never a threshold, a
   level or a sum the client makes up; sorting by a value of the hub is presentation.
   From a hub that sends `owner_requests` with its summary that figure is the number of the page's rows whose key the hub names in `owner_requests`.
+  Since section 13 `/subscriptions` lists no rows: the figure is the hub's own `count` of `owner_requests`, and from a hub without it there is none.
   *Reason:* that 21 of 61
   subscriptions were full could only be found by counting; the figure a person came for belongs at the top.
 - **C15 – Explanations behind the i symbol.**
@@ -643,9 +644,11 @@ The single subscriptions stand on a page of their own, not on `/subscriptions`.
 1. `/subscriptions` holds no list any more: neither the table of the least free ones nor the ones waiting for a login or a check (section 8 points 2 and 3 no longer hold).
    It keeps the figures, the totals per category and provider and the two charts (section 8 points 1, 4 and 6 stay).
 2. One link "Show all {n} subscriptions" leads to `/subscriptions/all`.
-   While subscriptions wait for the reader, "Waiting for you: {n}" below the heading leads straight to exactly them (`/subscriptions/all?waiting=1`), so no expired login goes unseen.
+   While subscriptions wait for the reader, "Action needed: {n}" below the heading leads straight to exactly them (`/subscriptions/all?waiting=1`), so no expired login goes unseen.
    When some of what waits is an organization's ([ADR-1892](1892-subscriptions-owned-by-an-organization.md)), a second red link beside it leads its admin to `/subscriptions/orgs`.
-   Both follow from figures the page reads anyway: the hub's number of everything that waits and the own keys its summary names.
+   Both numbers are the hub's own counters (rule E-58): `count` of `owner_requests` for the reader's own ones, `org_subscription_requests` for those of the organizations; the page counts and compares nothing.
+   A number that is not known gives a plain link without a number and no warning.
+   While the figures failed, the ways to the list and to the organizations' subscriptions and "Add subscription" stay.
    An active admin always has the way to that page, in the state without a subscription of their own as well, and there also the link to the list, without a number.
 3. `/subscriptions/all` is the one list: one windowed list that loads while the reader scrolls, without "show more" and without numbered pages, with everything the table and the former three levels offered: search, "Sort by", the filters "Action needed", category and provider, "Add subscription", the row menu, and in every row its windows and facts on a click.
    It holds this list with its search, filters, order and actions and nothing else (criterion C3, [06-web.md §12.3c](../spec/06-web.md#123c-calm-pages)).

@@ -31,7 +31,7 @@ import { FIRST_TILE, isTile, type Tile, tileList } from '../../../core/attention
 import { selectNoTask } from '../../../core/attention/view';
 import { formatNumber } from '../../../core/i18n';
 import { adminOrgIds } from '../../../core/subscriptions/orgs';
-import { type WaitingPlaces, waitingPlaces } from '../../../core/subscriptions/overview-view';
+import type { WaitingPlaces } from '../../../core/subscriptions/overview-view';
 import { ownerRequests } from '../../../core/subscriptions/subscriptions';
 import { withFiles } from '../../../core/subscriptions/summary';
 import { writableWorkgroups } from '../../../core/tasks/send';
@@ -282,23 +282,34 @@ export function HomeScreen() {
  * of the situation's tasks here (nothing while the counters are unknown). The other organizations with tasks of it
  * stand in the overview's own list (`ElsewhereList`). For "Needs a decision" the link to the user's subscriptions that
  * need their owner with the hub's number of them, and the one to those of the organizations that need the user as their
- * admin.
+ * admin (`waiting`, each number the hub's own). While one of the two is not known (its read failed, or an older hub
+ * names none) and the tile counts some (`requests`), the plain way there stands without a number.
  */
 function SituationScope({
   org,
   show,
   waiting,
+  requests,
+  admin,
+  settled,
 }: {
   readonly org: string;
   readonly show: Tile;
-  /** Where the subscriptions that wait for the user stand (`waitingPlaces`). */
+  /** How many subscriptions wait for the user, per place. */
   readonly waiting: WaitingPlaces;
+  /** The hub's number of all of them, the one the tile adds. */
+  readonly requests: number;
+  /** The user is an active admin of an organization with subscriptions. */
+  readonly admin: boolean;
+  /** The read of the own ones has ended. */
+  readonly settled: boolean;
 }) {
   const { t, locale } = useI18n();
   const across = useAcross();
   const { line, here } = tileScope(t, locale, show, org, across, true);
   const text = line ?? (here === null ? null : t('mainagent.situation.here', { count: formatNumber(here, locale) }));
-  const { own, orgs } = show === 'decision' ? waiting : { own: 0, orgs: false };
+  const { own, orgs } = show === 'decision' ? waiting : { own: 0, orgs: 0 };
+  const some = requests > 0;
   return (
     <>
       {text !== null && (
@@ -308,7 +319,7 @@ function SituationScope({
       )}
       {/* "Needs a decision" also counts the user's subscriptions that need their owner and those of the organizations that
           need an admin: the way to all of them at their one place (rule E-61), the own ones with the hub's number */}
-      {own > 0 && (
+      {own !== null && own > 0 && (
         <Link
           className="flex min-h-11 items-center self-start text-sm text-blue-800 underline"
           to="/subscriptions/all?waiting=1"
@@ -318,13 +329,22 @@ function SituationScope({
           {t('attention.subscriptions.all', { count: formatNumber(own, locale) })}
         </Link>
       )}
-      {orgs && (
+      {own === null && settled && some && (
+        <Link
+          className="flex min-h-11 items-center self-start text-sm text-blue-800 underline"
+          to="/subscriptions/all"
+          data-testid="home.situation.subscriptions"
+        >
+          {t('subscriptions.all.link.none')}
+        </Link>
+      )}
+      {(orgs === null ? admin && some : orgs > 0) && (
         <Link
           className="flex min-h-11 items-center self-start text-sm text-blue-800 underline"
           to="/subscriptions/orgs"
           data-testid="home.situation.subscriptions.orgs"
         >
-          {t('attention.subscriptions.orgs')}
+          {t(orgs === null ? 'subscriptions.orgs.link' : 'attention.subscriptions.orgs')}
         </Link>
       )}
     </>
@@ -417,7 +437,17 @@ function SituationPage({ org }: { readonly org: string }) {
             requests={requests}
             open
           />
-          <SituationScope org={org} show={show} waiting={waitingPlaces(requests, named, admin, settled)} />
+          <SituationScope
+            org={org}
+            show={show}
+            waiting={{
+              own: summary.summary?.requests ?? null,
+              orgs: across?.org_subscription_requests ?? null,
+            }}
+            requests={requests}
+            admin={admin}
+            settled={settled}
+          />
         </>
       }
       search

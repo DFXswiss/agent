@@ -234,5 +234,5 @@
   "free.head": "{p} frei",
   "usable.line": "{n} von {total} Abos nutzbar",
   "release.line": "Nächste Freigabe",
-  "waiting.link": "Wartet auf dich: {n}"
+  "waiting.link": "Handlung nötig: {n}"
 }

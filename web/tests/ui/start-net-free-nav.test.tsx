@@ -11,6 +11,7 @@ import { createMemoryRouter, MemoryRouter, RouterProvider } from 'react-router-d
 import { describe, expect, it } from 'vitest';
 import { TILES } from '../../src/core/attention/tiles';
 import { createI18n } from '../../src/core/i18n';
+import { HubError } from '../../src/core/net/signedFetch';
 import { putSummary } from '../../src/core/store/slices/attention';
 import { putEvents, type EventEntry } from '../../src/core/store/slices/events';
 import { EMPTY_DIRECTORY } from '../../src/core/tasks/directory';
@@ -32,6 +33,7 @@ import { OverviewScreen } from '../../src/ui/screens/tasks/OverviewScreen';
 import { TaskListScreen } from '../../src/ui/screens/tasks/TaskListScreen';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { Nav } from '../../src/ui/shell/Nav';
+import { account, asked, SUMMARY as FIGURES, variant } from '../core/subscriptions/answer';
 import { type TaskWorld, taskWorld } from '../core/tasks/world';
 import { appStandIn } from './app-stand-in';
 import { explained, infoTexts } from './explained';
@@ -156,6 +158,7 @@ async function world(on: boolean, options: { member?: boolean; unnamed?: boolean
       { org_id: OTHER, summary: { ...SUMMARY, closed_since: 5 } },
     ],
     subscription_requests: 2,
+    org_subscription_requests: 0,
   }));
   for (const scope of [t.org, t.wg])
     t.client.on(`GET /v1/scopes/${scope}/events`, () => ({ events: [], next_after: null, head: 0 }));
@@ -502,6 +505,22 @@ describe('the full list of the tasks without a task', () => {
   });
 });
 
+/** The hub's figures name the user's own subscriptions that ask for them (`owner_requests`). */
+const own = (t: TaskWorld, count: number) => {
+  const at = Date.parse('2026-11-21T12:00:00.000Z');
+  const keys = Array.from({ length: count }, (_, index) => `0190f000-0000-7000-8000-0000000007b${index}`);
+  t.client.on(FIGURES, () =>
+    asked(
+      at,
+      keys,
+      variant(
+        at,
+        keys.map((key) => account(key)),
+      ),
+    ),
+  );
+};
+
 describe('the numbers of a situation on its sub-page', () => {
   it('split the number into here and the other organizations without naming a tile, which the page has not', async () => {
     const t = await world(true);
@@ -519,6 +538,7 @@ describe('the numbers of a situation on its sub-page', () => {
 
   it('account for the subscriptions that "Needs a decision" counts on the start page with the link to them, in German too', async () => {
     const t = await world(true);
+    own(t, 2);
     const { situations } = await start(t);
     fireEvent.click(situations);
     await waitFor(() => expect(tileSwitch('decision')).toHaveAttribute('data-count', '6'));
@@ -551,15 +571,49 @@ describe('the numbers of a situation on its sub-page', () => {
       config: { ...config.config, features: { [START_NET_FREE]: true, org_subscriptions: true } } as never,
     }));
     setProfile(t.store, { orgs: [{ org_id: t.org, role: 'admin', private: true, default_wg: t.wg }] });
+    own(t, 1);
+    const served = t.client.routes.get('GET /v1/me/attention/summary')!;
+    const counted = (orgs: number | undefined) =>
+      t.client.on('GET /v1/me/attention/summary', async (body, target) => ({
+        ...((await served(body, target)) as object),
+        org_subscription_requests: orgs,
+      }));
+    counted(1);
     mount(t, `/o/${t.org}/situation?show=decision`);
-    // both of the hub's number may be an organization's while the own ones are not known: both ways
     const orgs = await screen.findByTestId('home.situation.subscriptions.orgs');
     expect(orgs).toHaveAttribute('href', '/subscriptions/orgs');
     expect(orgs).toHaveTextContent(/^Show the subscriptions of your organizations that need an admin$/);
+    expect(await screen.findByTestId('home.situation.subscriptions')).toHaveAttribute('data-total', '1');
+    cleanup();
+    // an older hub does not count them: the plain way there, no word that one waits
+    counted(undefined);
+    mount(t, `/o/${t.org}/situation?show=decision`);
+    expect(await screen.findByTestId('home.situation.subscriptions.orgs')).toHaveTextContent(
+      /^Subscriptions of your organizations$/,
+    );
+    cleanup();
+    // the hub counts none of them, whatever the tile's number is: no way there
+    counted(0);
+    mount(t, `/o/${t.org}/situation?show=decision`);
+    await screen.findByTestId('home.situation.subscriptions');
+    await waitFor(() => expect(screen.queryByTestId('home.situation.subscriptions.orgs')).toBeNull());
     cleanup();
     mount(t, `/o/${t.org}/situation?show=answer`);
     await screen.findByTestId('home.situation.scope');
     expect(screen.queryByTestId('home.situation.subscriptions.orgs')).toBeNull();
+  });
+
+  it('lead to the list without a number while the own ones are not known', async () => {
+    const t = await world(true);
+    // the figures cannot be read: the tile's number is not taken for the own ones
+    t.client.on(FIGURES, () => {
+      throw new HubError('unavailable', 503);
+    });
+    mount(t, `/o/${t.org}/situation?show=decision`);
+    const link = await screen.findByTestId('home.situation.subscriptions');
+    expect(link).toHaveTextContent(/^Go to the list of subscriptions$/);
+    expect(link).toHaveAttribute('href', '/subscriptions/all');
+    expect(link).not.toHaveAttribute('data-total');
   });
 
   it('name no subscription where none needs its owner', async () => {

@@ -13,9 +13,11 @@
 //   hour on the same time axis (ADR-1189 §11; `TokenUseChart`: the whole workspace with `workspace_usage`, ADR-896 section 8; else `HoursChart`, SUB-HOURS), both
 //   in one collapsible monitoring section with its lock (`calm/Disclosure.tsx`), opened again by itself while the
 //   figures need attention (`countsNeedAttention`). `?charts=1` of older links is ignored.
-// - "Waiting for you: {n}" below the heading while own subscriptions wait for the reader's login or check: the hub's
+// - "Action needed: {n}" below the heading while own subscriptions wait for the reader's login or check: the hub's
 //   number, straight to exactly them (`/subscriptions/all?waiting=1`). Beside it, while some of an organization wait for
-//   the reader as its admin (ADR-1892), the way to those (`/subscriptions/orgs`, `waitingPlaces`).
+//   the reader as its admin (ADR-1892), the way to those (`/subscriptions/orgs`). Both numbers are the hub's own
+//   (`WaitingPlaces`); one that is not known gives no hint, only the plain way to the list.
+// - While the figures cannot be read, both ways and "Add subscription" stand all the same, without a number.
 // - Without a listed subscription no card; an admin of an organization finds both ways here too: what concerns the
 //   organization's subscriptions as a whole stands on their page also while none of them waits (`OrgNotices`).
 // - An address that named something of the list while it stood here (`?login=`, `?waiting=`, `?sort=`, `?list=`) leads to
@@ -32,7 +34,7 @@ import { type ReactNode, useState } from 'react';
 import { Link, Navigate, useSearchParams } from 'react-router-dom';
 import { formatNumber } from '../../../core/i18n';
 import { formatPercent } from '../../../core/monitoring/units';
-import { countsNeedAttention, hubCounts, movedToList } from '../../../core/subscriptions/overview-view';
+import { countsNeedAttention, movedToList, workspaceOf } from '../../../core/subscriptions/overview-view';
 import { DEFAULT_HISTORY_RANGE, historyRange, type Variant } from '../../../core/subscriptions/summary';
 import { Card } from '../../calm/Card';
 import { Disclosure } from '../../calm/Disclosure';
@@ -55,7 +57,7 @@ type PageState = OverviewState;
 /** The figures of the page (ADR-796 C14): the summary it opens with, above the charts. */
 function Figures({ state, variant }: { readonly state: PageState; readonly variant: Variant }) {
   const { t, locale } = useTexts();
-  const { workspace } = hubCounts(variant, state.requests);
+  const workspace = workspaceOf(variant);
   const release = workspace?.nextRelease ?? null;
   const headline = workspace?.headline ?? null;
   const count = (value: number) => formatNumber(value, locale);
@@ -99,18 +101,18 @@ function Figures({ state, variant }: { readonly state: PageState; readonly varia
   );
 }
 
-/** The one way to the list with every subscription, named by the hub's number of them (without one, for an admin, by the
- *  list alone); it keeps the switch "Fable". */
-function AllLink({ total, fable }: { readonly total: number; readonly fable: boolean }) {
+/** The one way to the list with every subscription, named by the hub's number of them (`total`), by the list alone
+ *  without one or while the number is not known (null: no figures, or an older hub); it keeps the switch "Fable". */
+function AllLink({ total, fable }: { readonly total: number | null; readonly fable: boolean }) {
   const { t, locale } = useTexts();
   return (
     <Link
       className={`${LINK} self-start`}
       to={`/subscriptions/all${fable ? `?${FABLE_KEY}=1` : ''}`}
       data-testid="subscriptions.all.link"
-      data-total={total}
+      data-total={total ?? undefined}
     >
-      {total === 0
+      {total === null || total === 0
         ? t('subscriptions.all.link.none')
         : total === 1
           ? t('subscriptions.all.link.one')
@@ -121,12 +123,12 @@ function AllLink({ total, fable }: { readonly total: number; readonly fable: boo
 
 /** The ways of the page to the subscriptions: the list and, for an admin, those of the organizations - while some of
  *  them wait, the hint in red above leads there (`WaitingLinks`), so the plain link does not stand twice. */
-function Ways({ state, total }: { readonly state: PageState; readonly total: number }) {
+function Ways({ state, total }: { readonly state: PageState; readonly total: number | null }) {
   const { t } = useTexts();
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-x-6">
       <AllLink total={total} fable={state.fable} />
-      {state.admin && !state.waiting.orgs && (
+      {state.admin && (state.waiting.orgs ?? 0) === 0 && (
         <Link className={LINK} to="/subscriptions/orgs" data-testid="subscriptions.orgs.link">
           {t('subscriptions.orgs.link')}
         </Link>
@@ -141,20 +143,22 @@ const WAITING = 'inline-flex min-h-11 items-center text-sm font-semibold text-re
  *  way to those of the organizations. */
 function WaitingLinks({ waiting, fable }: { readonly waiting: PageState['waiting']; readonly fable: boolean }) {
   const { t, locale } = useTexts();
-  if (waiting.own === 0 && !waiting.orgs) return null;
+  const own = waiting.own ?? 0;
+  const orgs = (waiting.orgs ?? 0) > 0;
+  if (own === 0 && !orgs) return null;
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-x-6" data-testid="subscriptions.waiting">
-      {waiting.own > 0 && (
+      {own > 0 && (
         <Link
           className={WAITING}
           to={`/subscriptions/all?${WAITING_KEY}=1${fable ? `&${FABLE_KEY}=1` : ''}`}
           data-testid="subscriptions.waiting.link"
-          data-total={waiting.own}
+          data-total={own}
         >
-          {t('subscriptions.waiting.link', { n: formatNumber(waiting.own, locale) })}
+          {t('subscriptions.waiting.link', { n: formatNumber(own, locale) })}
         </Link>
       )}
-      {waiting.orgs && (
+      {orgs && (
         <Link className={WAITING} to="/subscriptions/orgs" data-testid="subscriptions.waiting.orgs">
           {t('subscriptions.orgs.waiting.link')}
         </Link>
@@ -198,8 +202,8 @@ function Availability({
         <Figures state={state} variant={variant} />
         {/* how many tasks the pause by urgency holds now, per organization, and its thresholds (ADR-1148 7.3) */}
         <UrgencyHoldsLine holds={state.read.summary?.urgencyHolds ?? null} />
-        <CategoryTotals sections={variant.sections} found={state.found} asking={state.asking} now={now} fable={fable} />
-        <Ways state={state} total={variant.accounts.length} />
+        <CategoryTotals sections={variant.sections} found={state.found} now={now} fable={fable} />
+        <Ways state={state} total={variant.total} />
         {children}
       </div>
     </Card>
@@ -305,6 +309,13 @@ function OverviewPage() {
           admin's organization, ADR-1892) */}
       <WaitingLinks waiting={state.waiting} fable={fable} />
       <SubscriptionsLoadState {...state.load} />
+      {/* the figures failed: what needs none of them stays, the ways without a number */}
+      {variant === null && state.load.error !== null && (
+        <>
+          <AddLink />
+          <Ways state={state} total={null} />
+        </>
+      )}
       {variant !== null && !card && (
         <>
           <p className="text-gray-700" data-testid="subscriptions.empty">
@@ -329,7 +340,7 @@ function OverviewPage() {
             use={use}
             foresee={foresee}
             onForesee={setForesee}
-            attention={countsNeedAttention(hubCounts(variant, state.requests))}
+            attention={countsNeedAttention(workspaceOf(variant), state.waiting)}
           />
         </Availability>
       )}

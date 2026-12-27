@@ -754,6 +754,10 @@ describe('situation view', () => {
           need: { cause: 'token_expired', blocker: 'human_check', since: at(ids.indexOf(id) + 1) },
         })),
       }));
+      // the figures of the hub name every one of them as asking (`owner_requests`), in the order of the list
+      const listed = [...ids].reverse();
+      const rows = listed.map((id) => hubRow(id, { measured_at: at(1), unreadable: true }));
+      w.client.on(HUB_SUMMARY, () => asked(T0, listed, variant(T0, rows)));
       for (const id of ids) {
         const sealed = await storedRecord(
           w as unknown as CredWorld,

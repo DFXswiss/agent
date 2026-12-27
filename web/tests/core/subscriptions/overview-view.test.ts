@@ -4,17 +4,15 @@
 // who asks the owner to act (`owner_requests`).
 import { describe, expect, it } from 'vitest';
 import {
-  hubCounts,
   inOrder,
   leastFreeFirst,
   LIST_ORDERS,
   movedToList,
-  overviewCounts,
   rowAction,
   rowState,
   waiting,
   WAITING_ORDERS,
-  waitingPlaces,
+  workspaceOf,
 } from '../../../src/core/subscriptions/overview-view';
 import type { Status, SubscriptionRow } from '../../../src/core/subscriptions/subscriptions';
 import { entries, parseSummary } from '../../../src/core/subscriptions/summary';
@@ -152,7 +150,12 @@ function page() {
       }),
     ),
   );
-  return { found: entries(rows, summary.general!), variant: summary.general!, asking: summary.asking };
+  return {
+    found: entries(rows, summary.general!),
+    variant: summary.general!,
+    asking: summary.asking,
+    requests: summary.requests,
+  };
 }
 
 describe('the rows of the overview', () => {
@@ -247,73 +250,27 @@ describe('the subscriptions waiting for their owner', () => {
   });
 });
 
-describe('the places of what waits for the reader', () => {
-  it("is the hub's number for everybody but an admin", () => {
-    expect(waitingPlaces(3, ['a'], false, true)).toEqual({ own: 3, orgs: false });
-    // before the number is read: the keys of the figures
-    expect(waitingPlaces(0, ['a', 'b'], false, false)).toEqual({ own: 2, orgs: false });
-    expect(waitingPlaces(0, null, false, true)).toEqual({ own: 0, orgs: false });
-  });
-
-  it("splits it for an admin: the keys of the figures are the own ones, more than them are an organization's", () => {
-    expect(waitingPlaces(3, ['a', 'b'], true, true)).toEqual({ own: 2, orgs: true });
-    expect(waitingPlaces(2, ['a', 'b'], true, true)).toEqual({ own: 2, orgs: false });
-    expect(waitingPlaces(1, [], true, true)).toEqual({ own: 0, orgs: true });
-    expect(waitingPlaces(0, ['a'], true, true)).toEqual({ own: 1, orgs: false });
-  });
-
-  it('names both places to an admin while the figures name none, and nothing before they were read', () => {
-    expect(waitingPlaces(2, null, true, true)).toEqual({ own: 2, orgs: true });
-    expect(waitingPlaces(0, null, true, true)).toEqual({ own: 0, orgs: false });
-    expect(waitingPlaces(2, null, true, false)).toEqual({ own: 0, orgs: false });
-  });
-});
-
 describe('the figures of the overview', () => {
-  it("are the hub's totals of DFX Workspace, the listed subscriptions and who asks the owner to act", () => {
-    const { found, variant: general, asking } = page();
-    const counts = overviewCounts(found, general, asking);
-    expect(counts.all).toBe(12);
-    expect(counts.workspace).toMatchObject({ counted: 10, usable: 4, headline: { freePercent: 35 } });
-    // one only to look at is listed; the one the browser has not listed yet is not counted
-    expect(counts.view).toBe(1);
-    // "Action needed" is the number of the waiting list's entries, whatever the hub names
-    expect(counts.asking).toBe(4);
-    for (const keys of [asking, ['usable'], [], null]) {
-      expect(overviewCounts(found, general, keys).asking).toBe(waiting(found, general, keys).length);
-    }
-    expect(overviewCounts(found, general, ['usable']).asking).toBe(1);
+  it("are the hub's counts, also of one the browser has not listed", () => {
+    const { found, variant: general, requests } = page();
+    expect(workspaceOf(general)).toMatchObject({
+      total: 11,
+      counted: 10,
+      usable: 4,
+      asking: 4,
+      headline: { freePercent: 35, accounts: 4 },
+      leftOut: { unverifiable: 1, unmeasured: 5, unreadable: 0, 'no-figure': 1 },
+    });
+    expect(general.total).toBe(13);
+    expect(found.size).toBe(12);
+    expect(requests).toBe(5);
   });
 
-  it('has neither a total nor a count without the sections', () => {
+  it('have no "DFX Workspace" without its section', () => {
     // robustness only, no answer the hub sends (`sections` gives a section for every category of the rows): the page
     // must stand without one all the same
     const summary = parseSummary(unchecked(NOW, variant(NOW, [account('a')], { sections: [] })));
-    const found = entries([row('a')], summary.general!);
-    expect(overviewCounts(found, summary.general!, summary.asking)).toEqual({
-      all: 1,
-      workspace: null,
-      view: 0,
-      asking: 0,
-    });
-  });
-});
-
-describe('the figures of the overview from the summary alone', () => {
-  it("are the hub's: every subscription it names, its totals and its number of the waiting ones", () => {
-    const { variant: general } = page();
-    const counts = hubCounts(general, 7);
-    // also the one the browser has not listed: the page reads no list and leaves none out
-    expect(counts.all).toBe(general.accounts.length);
-    expect(counts.all).toBe(13);
-    expect(counts.workspace).toMatchObject({ counted: 10, usable: 4, headline: { freePercent: 35 } });
-    expect(counts.view).toBe(2);
-    expect(counts.asking).toBe(7);
-  });
-
-  it('stand without the sections', () => {
-    const summary = parseSummary(unchecked(NOW, variant(NOW, [account('a')], { sections: [] })));
-    expect(hubCounts(summary.general!, 0)).toEqual({ all: 1, workspace: null, view: 0, asking: 0 });
+    expect(workspaceOf(summary.general!)).toBeNull();
   });
 });
 

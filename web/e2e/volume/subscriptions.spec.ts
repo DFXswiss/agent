@@ -14,6 +14,8 @@ export const COVERS = [
   'route:/subscriptions/orgs',
   'route:/subscriptions/usage',
   'list:subscriptions.all',
+  // seeded by no data set yet (gaps.ts UNSEEDABLE): the waiting subscriptions of an organization (ADR-1892)
+  'list:subscriptions.org-waiting',
 ];
 
 test('route:/subscriptions', async ({ volume }, info) => {

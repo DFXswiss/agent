@@ -32,10 +32,12 @@ import {
   part,
   preview,
   ranked,
+  requests as named,
   section,
   SUMMARY,
   unchecked,
   variant,
+  withoutCounts,
 } from '../core/subscriptions/answer';
 import { sealedAddress } from './addresses-world';
 import { mount } from './chat-world';
@@ -144,7 +146,8 @@ async function manyWorld(): Promise<CredWorld> {
 const TEAM_GPT = 'team-gpt@example.com';
 
 /** The hub's counters over every organization, with its number of the subscriptions that wait for the reader: the own
- *  ones and, for an admin, those of the organizations (`subscription_requests`, ADR-1892). */
+ *  ones and, for an admin, those of the organizations (`subscription_requests`, ADR-1892), and the latter alone
+ *  (`org_subscription_requests`; undefined: an older hub, which sends no such field). */
 const COUNTERS = {
   needs_decision: 0,
   needs_decision_mine: 0,
@@ -166,12 +169,25 @@ const COUNTERS = {
   open_todo: 0,
   open_total: 0,
 };
-const across = (t: CredWorld, requests: number) =>
+const across = (t: CredWorld, requests: number, orgs: number | undefined = 0) =>
   t.client.on(ACROSS, () => ({
     total: COUNTERS,
     orgs: [{ org_id: t.org, summary: COUNTERS }],
     subscription_requests: requests,
+    ...(orgs !== undefined && { org_subscription_requests: orgs }),
   }));
+
+/** `count` own subscriptions wait for the reader: the summary the world serves names them (`owner_requests`), and the
+ *  hub's counters hold them. */
+const asking = (t: CredWorld, count: number) => {
+  across(t, count);
+  const served = t.client.routes.get(SUMMARY)!;
+  const keys = Array.from({ length: count }, (_, index) => id(index + 1));
+  t.client.on(SUMMARY, async (body: unknown, target: string) => ({
+    ...((await served(body, target)) as object),
+    owner_requests: named(keys),
+  }));
+};
 
 /** The reads of the list and of its records: none may come from the overview. */
 const listReads = (t: CredWorld) => [
@@ -354,15 +370,18 @@ describe('My subscriptions: the overview', () => {
 
   it('names how many wait for the reader and leads straight to exactly them', async () => {
     const t = await manyWorld();
-    // the hub's number, which the figures' own keys do not change
-    across(t, 4);
+    asking(t, 4);
+    // the number of the tile counts by a rule of its own (a token file the page folds into its record): it changes
+    // neither the number of the hint nor whether an organization's subscription waits
+    across(t, 5);
     const { router } = mount(t, PAGES, '/subscriptions');
     const link = await screen.findByTestId('subscriptions.waiting.link');
-    expect(link).toHaveTextContent(/^Waiting for you: 4$/);
+    expect(link).toHaveTextContent(/^Action needed: 4$/);
     expect(link).toHaveAttribute('data-total', '4');
     expect(link).toHaveAttribute('href', '/subscriptions/all?waiting=1');
     // directly below the heading, before the card, in red
     expect(link).toHaveClass('text-red-800');
+    expect(screen.queryByTestId('subscriptions.waiting.orgs')).toBeNull();
     expect(
       inOrder(screen.getByTestId('subscriptions.head'), link, await screen.findByTestId('subscriptions.availability')),
     ).toBe(true);
@@ -373,7 +392,7 @@ describe('My subscriptions: the overview', () => {
 
   it('names nobody waiting while the hub counts none', async () => {
     const t = await manyWorld();
-    across(t, 0);
+    asking(t, 0);
     mount(t, PAGES, '/subscriptions');
     await screen.findByTestId('subscriptions.overview.figures');
     await waitFor(() => expect(t.client.of(ACROSS).length).toBeGreaterThan(0));
@@ -381,15 +400,16 @@ describe('My subscriptions: the overview', () => {
     expect(screen.queryByTestId('subscriptions.waiting.link')).toBeNull();
   });
 
-  it('asks the hub for that number once when shown, and again when a subscription starts asking', async () => {
+  it('asks the hub for the numbers once when shown, and again when a subscription starts asking', async () => {
     const t = await manyWorld();
-    across(t, 0);
+    asking(t, 0);
     mount(t, PAGES, '/subscriptions');
     await screen.findByTestId('subscriptions.overview.figures');
     // longer than the throttle of the counters (`SUMMARY_MS`), behind which a second read would follow
     await act(() => new Promise<void>((done) => setTimeout(done, 1200)));
     expect(t.client.of(ACROSS)).toHaveLength(1);
-    across(t, 1);
+    asking(t, 1);
+    across(t, 2, 1);
     act(() =>
       t.store.update('notifications', (notifications) => ({
         ...notifications,
@@ -406,45 +426,107 @@ describe('My subscriptions: the overview', () => {
     await waitFor(() => expect(screen.getByTestId('subscriptions.waiting.link')).toHaveAttribute('data-total', '1'), {
       timeout: 3000,
     });
+    expect(await screen.findByTestId('subscriptions.waiting.orgs', {}, { timeout: 3000 })).toBeVisible();
     expect(t.client.of(ACROSS)).toHaveLength(2);
   });
 
-  it("names the waiting ones also while the figures failed, and without a subscription of one's own", async () => {
-    const t = await manyWorld();
-    across(t, 2);
+  /** The summary fails; the counters of the tile say that `requests` wait, `orgs` of them an organization's. */
+  const failing = (t: CredWorld, requests: number, orgs?: number) => {
+    across(t, requests, orgs);
     const good = t.client.routes.get(SUMMARY)!;
     t.client.on(SUMMARY, () => {
       throw new HubError('unavailable', 503);
     });
-    mount(t, PAGES, '/subscriptions');
+    return () => t.client.on(SUMMARY, good);
+  };
+  /** What stands while the figures failed: the reason, the way to the list without a number, the way to add one. */
+  const withoutFigures = async () => {
     const failed = await screen.findByTestId('subscriptions.load-failed');
     expect(failed).toHaveAttribute('data-code', 'unavailable');
     expect(failed).toHaveTextContent('The subscriptions could not be loaded');
-    expect(await screen.findByTestId('subscriptions.waiting.link')).toHaveAttribute('data-total', '2');
+    const link = screen.getByTestId('subscriptions.all.link');
+    expect(link).toHaveTextContent(/^Go to the list of subscriptions$/);
+    expect(link).toHaveAttribute('href', '/subscriptions/all');
+    expect(link).not.toHaveAttribute('data-total');
+    expect(screen.getByTestId('subscriptions.add')).toBeVisible();
     expect(screen.queryByTestId('subscriptions.availability')).toBeNull();
-    t.client.on(SUMMARY, good);
+    // the own ones are not known: neither a number nor a warning, whatever the tile counts
+    expect(screen.queryByTestId('subscriptions.waiting.link')).toBeNull();
+  };
+
+  it('keeps the way to the list and to add one while the figures failed, without a number and a warning', async () => {
+    const t = await manyWorld();
+    const repair = failing(t, 2, 0);
+    mount(t, PAGES, '/subscriptions');
+    await withoutFigures();
+    await waitFor(() => expect(t.client.of(ACROSS).length).toBeGreaterThan(0));
+    await act(() => new Promise<void>((done) => setTimeout(done, 20)));
+    expect(screen.queryByTestId('subscriptions.waiting')).toBeNull();
+    expect(screen.queryByTestId('subscriptions.orgs.link')).toBeNull();
+    repair();
     fireEvent.click(screen.getByTestId('subscriptions.reload'));
     expect(await screen.findByTestId('subscriptions.availability')).toBeVisible();
     expect(screen.queryByTestId('subscriptions.load-failed')).toBeNull();
-    cleanup();
-    t.client.on(SUMMARY, () => answer(NOW, variant(NOW, [])));
-    mount(t, PAGES, '/subscriptions');
-    expect(await screen.findByTestId('subscriptions.empty')).toBeVisible();
-    expect(await screen.findByTestId('subscriptions.waiting.link')).toHaveAttribute(
-      'href',
-      '/subscriptions/all?waiting=1',
-    );
+    // each way stands once again, with the hub's number
+    expect(screen.getByTestId('subscriptions.all.link')).toHaveAttribute('data-total', '13');
+    expect(screen.queryByTestId('subscriptions.add')).toBeNull();
   });
 
   it.each([
-    ['only an own one', 1, ['own'], '1', false],
-    ['an own one and one of the organization', 2, ['own'], '1', true],
-    ['only one of the organization', 1, [], null, true],
-    ['the hub names no keys', 1, null, '1', true],
-  ])('leads an admin to everything that waits: %s', async (_, total, own, shown, orgs) => {
+    ['nothing waits', 0, 0, false],
+    ["an organization's waits", 3, 1, true],
+    ['an older hub names no number of them', 3, undefined, false],
+  ])('keeps the way of an admin to the organizations while the figures failed: %s', async (_, total, orgs, red) => {
     const { t } = await adminWorld();
     setPhase(t.store, 'unlocked');
-    across(t as CredWorld, total);
+    t.client.on(SUMMARY, () => answer(NOW, variant(NOW, [])));
+    failing(t as CredWorld, total, orgs);
+    mount(t, PAGES, '/subscriptions');
+    await withoutFigures();
+    const way = await screen.findByTestId(red ? 'subscriptions.waiting.orgs' : 'subscriptions.orgs.link');
+    expect(way).toHaveAttribute('href', '/subscriptions/orgs');
+    expect(way.classList.contains('text-red-800')).toBe(red);
+    await waitFor(() => expect(t.client.of(ACROSS).length).toBeGreaterThan(0));
+    await act(() => new Promise<void>((done) => setTimeout(done, 20)));
+    expect(screen.queryByTestId(red ? 'subscriptions.orgs.link' : 'subscriptions.waiting.orgs')).toBeNull();
+  });
+
+  it('names no number an older hub does not count: plain links, no count of the rows in its place', async () => {
+    const t = await manyWorld();
+    const served = t.client.routes.get(SUMMARY)!;
+    t.client.on(SUMMARY, async (body: unknown, target: string) =>
+      withoutCounts((await served(body, target)) as Record<string, unknown>),
+    );
+    across(t, 4, undefined);
+    mount(t, PAGES, '/subscriptions');
+    await screen.findByTestId('subscriptions.overview.figures');
+    const link = screen.getByTestId('subscriptions.all.link');
+    expect(link).toHaveTextContent(/^Go to the list of subscriptions$/);
+    expect(link).not.toHaveAttribute('data-total');
+    expect(screen.queryByTestId('subscriptions.section.total')).toBeNull();
+    expect(screen.queryByTestId('subscriptions.section.asking')).toBeNull();
+    // what that hub does count stays
+    expect(screen.getByTestId('subscriptions.section.usable')).toHaveTextContent('usable now: 12 of 13');
+    const why = screen.getByTestId('subscriptions.section.why');
+    fireEvent.click(why);
+    expect(screen.queryByTestId('subscriptions.why.left')).toBeNull();
+    await waitFor(() => expect(t.client.of(ACROSS).length).toBeGreaterThan(0));
+    await act(() => new Promise<void>((done) => setTimeout(done, 20)));
+    expect(screen.queryByTestId('subscriptions.waiting')).toBeNull();
+  });
+
+  it.each([
+    ['only an own one', 1, ['own'], 0, '1', false],
+    ['an own one and one of the organization', 2, ['own'], 1, '1', true],
+    ['only one of the organization', 1, [], 1, null, true],
+    // the tile counts a token file apart that the page folds into the record of its name: no organization's waits
+    ['an own one the tile counts twice', 2, ['own'], 0, '1', false],
+    ['an own one, from a hub that does not count those of the organizations', 5, ['own'], undefined, '1', false],
+    ['one of the organization, from a hub whose summary names no keys', 1, null, 1, null, true],
+  ])('leads an admin to everything that waits: %s', async (_, total, own, orgsCount, shown, orgs) => {
+    const { t } = await adminWorld();
+    setPhase(t.store, 'unlocked');
+    across(t as CredWorld, total, orgsCount);
     t.client.on(SUMMARY, () => {
       const found = variant(NOW, [sub(id(1)), sub(id(2))]);
       return own === null ? answer(NOW, found) : asked(NOW, own.length === 0 ? [] : [id(1)], found);
@@ -452,6 +534,7 @@ describe('My subscriptions: the overview', () => {
     const { router } = mount(t, PAGES, '/subscriptions');
     const hint = await screen.findByTestId('subscriptions.waiting');
     await screen.findByTestId('subscriptions.overview.figures');
+    await waitFor(() => expect(t.client.of(ACROSS).length).toBeGreaterThan(0));
     await waitFor(() => expect(within(hint).queryByTestId('subscriptions.waiting.orgs') !== null).toBe(orgs));
     const link = within(hint).queryByTestId('subscriptions.waiting.link');
     if (shown === null) expect(link).toBeNull();
@@ -555,7 +638,7 @@ describe('My subscriptions: the overview', () => {
 
   it('"Fable" switches every figure to the variant, in the address, and the way to the list keeps it', async () => {
     const t = await manyWorld();
-    across(t, 1);
+    asking(t, 1);
     const { router } = mount(t, PAGES, '/subscriptions');
     await screen.findByTestId('subscriptions.overview.figures');
     const fable = screen.getByTestId('subscriptions.fable');
@@ -612,7 +695,7 @@ describe('My subscriptions: the overview', () => {
 
   it('speaks German, with the percentages of the locale and one name for the page', async () => {
     const t = await manyWorld();
-    across(t, 3);
+    asking(t, 3);
     mount(t, PAGES, '/subscriptions', 'de');
     await screen.findByTestId('subscriptions.overview.figures');
     expect(screen.getByTestId('subscriptions.charts')).toHaveAttribute(
@@ -623,7 +706,7 @@ describe('My subscriptions: the overview', () => {
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Meine Abos');
     expect(figureOf('free')).toHaveTextContent(/48,8\s% frei$/);
     expect(figureOf('usable')).toHaveTextContent('12 von 13 Abos nutzbar');
-    expect(await screen.findByTestId('subscriptions.waiting.link')).toHaveTextContent(/^Wartet auf dich: 3$/);
+    expect(await screen.findByTestId('subscriptions.waiting.link')).toHaveTextContent(/^Handlung nötig: 3$/);
     expect(screen.getByTestId('subscriptions.all.link')).toHaveTextContent(/^Alle 13 Abos anzeigen$/);
     expect(screen.getByTestId('subscriptions.usage.link')).toHaveTextContent('Wer hat wie viel genutzt');
     fireEvent.click(screen.getByTestId('subscriptions.all.link'));
@@ -815,7 +898,7 @@ describe('All subscriptions: the rows of the list', () => {
     expect(within(flow).getByRole('heading', { level: 2 })).toHaveTextContent('Night');
   });
 
-  it('shows exactly the ones that need an action behind "Waiting for you", each with its login', async () => {
+  it('shows exactly the ones that need an action behind "Action needed", each with its login', async () => {
     const t = await world();
     const numbers = [1, 2, 3, 4, 5];
     // five subscriptions whose login expired without a mailbox: each asks its owner, "Log in now"

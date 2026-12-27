@@ -10,9 +10,9 @@
 //   windows, its reading and its facts. Its menu holds the login or check it asks for and "Copy ID".
 // - The search over the names (in the state of the page only, never in the address: the names are e-mail addresses),
 //   "Sort by" (`?sort=`, `LIST_ORDERS`) and the filters: the waiting ones (`?waiting=1`), the category (`?category=`)
-//   and the provider (`?provider=`), the last two while there is more than one.
+//   and the provider (`?provider=`), the last two while there is more than one or one is chosen.
 // - `?waiting=1`: the same list with exactly the ones that ask for a login or a check (the hub's `owner_requests`), the
-//   least free first without a choice. The overview's "Waiting for you" and the home page's "Needs a decision" lead here.
+//   least free first without a choice. The overview's "Action needed" and the home page's "Needs a decision" lead here.
 // - `?login=<id>` (a notification, "Needs a decision") opens that login at once and is removed from the address; the own
 //   subscription's opens on "Model access".
 //
@@ -24,6 +24,7 @@ import { searchMatches } from '../../../core/calm/query';
 import { formatNumber } from '../../../core/i18n';
 import { adminOrgIds } from '../../../core/subscriptions/orgs';
 import { inOrder, LIST_ORDERS, type ListOrder, WAITING_ORDERS } from '../../../core/subscriptions/overview-view';
+import { CATEGORIES } from '../../../core/subscriptions/summary';
 import {
   LOGIN_PARAM,
   opening,
@@ -295,11 +296,20 @@ export function SubscriptionsAllScreen() {
     () => (only ? WAITING_ORDERS : LIST_ORDERS).map((id: ListOrder) => ({ id, label: t(`subscriptions.sort.${id}`) })),
     [t, only],
   );
+  const [category] = useQueryParam(CATEGORY_KEY);
+  const [provider] = useQueryParam(PROVIDER_KEY);
   const sections = page?.variant.sections ?? null;
   const filters = useMemo<readonly FilterDef[]>(() => {
-    const categories = (sections ?? []).map((section) => section.category);
+    // a chosen one stays an option, and its filter stands, also when the list no longer holds another one or none of
+    // it: what the address filters is always shown and can be reset
+    const held = (sections ?? []).map((section) => section.category);
+    const chosen = CATEGORIES.some((value) => value === category);
+    const categories = CATEGORIES.filter((value) => held.includes(value) || value === category);
     const providers = [
-      ...new Set((sections ?? []).flatMap((section) => section.groups.map((group) => group.provider))),
+      ...new Set([
+        ...(sections ?? []).flatMap((section) => section.groups.map((group) => group.provider)),
+        ...(provider ? [provider] : []),
+      ]),
     ];
     return [
       {
@@ -307,7 +317,7 @@ export function SubscriptionsAllScreen() {
         label: t('subscriptions.figure.asking'),
         options: [{ value: '1', label: t('subscriptions.acting') }],
       },
-      ...(categories.length > 1
+      ...(categories.length > 1 || chosen
         ? [
             {
               key: CATEGORY_KEY,
@@ -316,7 +326,7 @@ export function SubscriptionsAllScreen() {
             },
           ]
         : []),
-      ...(providers.length > 1
+      ...(providers.length > 1 || provider
         ? [
             {
               key: PROVIDER_KEY,
@@ -326,7 +336,7 @@ export function SubscriptionsAllScreen() {
           ]
         : []),
     ];
-  }, [t, sections]);
+  }, [t, sections, category, provider]);
   if (state.locked !== null) return <Navigate to={state.locked} replace />;
   return (
     // each own record's row says why its address was not stored for the members (`AddressNote`)

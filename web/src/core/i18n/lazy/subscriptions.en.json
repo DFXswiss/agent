@@ -234,5 +234,5 @@
   "free.head": "{p} free",
   "usable.line": "{n} of {total} subscriptions usable",
   "release.line": "Next release",
-  "waiting.link": "Waiting for you: {n}"
+  "waiting.link": "Action needed: {n}"
 }

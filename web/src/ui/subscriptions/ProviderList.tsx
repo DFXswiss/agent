@@ -527,9 +527,6 @@ export function Account({
 interface TotalsView {
   /** The subscriptions of the page with the hub's figures by key. */
   readonly found: ReadonlyMap<string, Figures>;
-  /** The hub's keys of the subscriptions that ask their owner to act (`Summary.asking`, its `owner_requests`; null from
-   *  an older hub): the number "action needed" of a total counts its subscriptions among them. */
-  readonly asking: readonly string[] | null;
   readonly now: number;
   /** The switch "Fable" of the variant the totals come from (their (i) names the windows every figure combines). */
   readonly fable: boolean;
@@ -565,14 +562,18 @@ function TotalLine({
 }) {
   const { t, age, release, netText } = useTexts();
   const { now } = view;
-  // the subscriptions of the total that the page lists (a key the browser has not listed yet is left out)
-  const held = totals.parts.flatMap((part) => view.found.get(part.key) ?? []);
-  const measured = held.some((account) => account.measuredAt !== null);
-  // how many of them ask their owner to act (a login or a check for humans): those the hub names (`asking`)
-  const asking = held.filter((account) => view.asking?.includes(account.key) ?? false).length;
+  const measured = totals.parts.some((part) => (view.found.get(part.key)?.measuredAt ?? null) !== null);
+  // how many of them ask their owner to act (a login or a check for humans), and below how many it holds: the hub's
+  // numbers (SUB-OVERVIEW-COUNTS), none named while an older hub sends none
+  const asking = totals.asking ?? 0;
   const headlineAt = totals.headline?.measuredAt ?? null;
   // the line stands for every subscription it holds, never for one of them (one may carry its name)
-  const total = held.length === 1 ? t('subscriptions.total.one') : t('subscriptions.total.many', { n: held.length });
+  const total =
+    totals.total === null
+      ? null
+      : totals.total === 1
+        ? t('subscriptions.total.one')
+        : t('subscriptions.total.many', { n: totals.total });
   return (
     <div className="border-b border-gray-200 last:border-b-0" data-testid={prefix} {...attributes}>
       <div className={`${GRID} py-2`} data-testid={`${prefix}.summary`}>
@@ -585,9 +586,11 @@ function TotalLine({
           ) : (
             <span className="font-semibold [overflow-wrap:anywhere]">{title}</span>
           )}
-          <span className="shrink-0 text-sm text-gray-700" data-testid={`${prefix}.total`}>
-            {total}
-          </span>
+          {total !== null && (
+            <span className="shrink-0 text-sm text-gray-700" data-testid={`${prefix}.total`}>
+              {total}
+            </span>
+          )}
           {/* subscriptions only to look at are never "usable": they count neither in X nor in N */}
           {totals.counted > 0 && (
             <span
@@ -630,14 +633,18 @@ function TotalLine({
           </span>
         ) : (
           <>
-            <Bar free={totals.headline.freePercent} label={`${label} – ${total}`} testId={`${prefix}.bar`} />
+            <Bar
+              free={totals.headline.freePercent}
+              label={total === null ? label : `${label} – ${total}`}
+              testId={`${prefix}.bar`}
+            />
             <span className={`${FREE} font-semibold`}>
               <span data-testid={`${prefix}.free`}>{netText(totals.headline.freePercent)}</span>
               <WhyTotal
                 name={label}
                 totals={totals}
                 found={view.found}
-                free={totals.headline.freePercent}
+                headline={totals.headline}
                 view={only}
                 fable={view.fable}
                 testId={`${prefix}.why`}

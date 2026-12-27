@@ -1,5 +1,5 @@
 // What the overview `/subscriptions` reads: the hub's figures alone (`useSummary`) and the hub's number of the
-// subscriptions that wait for the reader. Neither the list of the subscriptions (`GET /v1/me/subscriptions`) nor any
+// subscriptions of the organizations that wait for the reader as their admin. Neither the list of the subscriptions (`GET /v1/me/subscriptions`) nor any
 // record is read or opened: those belong to the list, `/subscriptions/all` (`useSubscriptionsRead`).
 //
 // One exception: for the holder of the role `operator` with a granted organization the hub matches a token file to the
@@ -11,7 +11,7 @@ import { useLocation } from 'react-router-dom';
 import { refreshAcross } from '../../core/attention/load';
 import { selectSubscriptionSignal } from '../../core/store/slices/notifications';
 import { adminOrgIds } from '../../core/subscriptions/orgs';
-import { waitingPlaces } from '../../core/subscriptions/overview-view';
+import type { WaitingPlaces } from '../../core/subscriptions/overview-view';
 import { useNow } from '../countdown/useNow';
 import { useAcross } from '../hooks/useAcross';
 import { useStore } from '../hooks/useStore';
@@ -20,10 +20,9 @@ import { loginTarget } from '../shell/guard';
 import { TICK_MS } from './texts';
 import { useNamedSummary, useSubscriptions, useSummary } from './useSubscriptions';
 
-/** The hub's number of the subscriptions that wait for the reader's login or check: `subscription_requests` of `GET
- *  /v1/me/attention/summary`, the number of the tile "Needs a decision" - the own ones and, for an admin, those of the
- *  organizations (ADR-1892). 0 while it is not read. */
-function useRequests(): number {
+/** The hub's number of the organizations' subscriptions that wait for the reader as an admin (ADR-1892):
+ *  `org_subscription_requests` of `GET /v1/me/attention/summary`. Null while it is not read and from an older hub. */
+function useOrgRequests(): number | null {
   const { app } = useAppEnv();
   const across = useAcross();
   // a subscription just started or stopped asking: the number follows at once, as the figures do. Only a new signal
@@ -35,7 +34,7 @@ function useRequests(): number {
     answered.current = signal;
     refreshAcross(app.tasks);
   }, [app, signal]);
-  return across?.subscription_requests ?? 0;
+  return across?.org_subscription_requests ?? null;
 }
 
 /** The figures of the overview in the variant `fable`, read with the window of the charts' range `rangeId`. */
@@ -51,12 +50,13 @@ export function useOverviewRead(rangeId: string, fable: boolean) {
   const variant = (fable ? summary?.fable : summary?.general) ?? null;
   // while a variant just switched to is read, the page holds the other one: it lists subscriptions all the same
   const held = variant ?? (fable ? summary?.general : summary?.fable) ?? null;
-  const asking = summary?.asking ?? null;
-  const total = useRequests();
+  // each number is the hub's own: none is derived from another one, and one that is not known stays unknown
+  const own = summary?.requests ?? null;
+  const orgs = useOrgRequests();
+  const waiting = useMemo<WaitingPlaces>(() => ({ own, orgs }), [own, orgs]);
   // an active admin of an organization while the hub has its subscriptions on (ADR-1892)
   const admin = useStore((state) => adminOrgIds(state).length > 0, app.store);
   const failure = error ?? read.error;
-  const waiting = waitingPlaces(total, asking, admin, summary !== null || failure !== null);
   const found = useMemo(() => new Map((variant?.accounts ?? []).map((account) => [account.key, account])), [variant]);
   return {
     /** Where a locked session signs in again (null while it is unlocked). */
@@ -68,13 +68,9 @@ export function useOverviewRead(rangeId: string, fable: boolean) {
     variant,
     /** The subscriptions of the shown variant by key: the hub's figures, no name. */
     found,
-    /** The hub's keys of the own ones that ask their owner (the counts of the categories). */
-    asking,
     admin,
-    /** Where the ones that wait for the reader stand (`waitingPlaces`). */
+    /** How many wait for the reader, per place (`WaitingPlaces`). */
     waiting,
-    /** The hub's number of all of them, never less than the own ones. */
-    requests: Math.max(total, waiting.own),
     listed: held !== null && held.accounts.length > 0,
     load: {
       rows: variant === null ? null : [],

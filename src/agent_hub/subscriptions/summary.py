@@ -50,7 +50,10 @@ is usable again (the release) or its tightest counted window resets.
 **Totals** (`totals`) per category (`sections`) and per category and provider (`groups`): the headline is the mean of
 the figures of the subscriptions of the category (unreadable ones, ones without a reading and ones without a figure left
 out, `subscriptions` says why), `usable` of `counted` ("usable now: x of y", never one only to look at or one that does
-not verify), `unreadable`, `view_only`, `unverifiable` and the next release.
+not verify), `unreadable`, `view_only`, `unverifiable` and the next release; and, so that no client counts the rows
+itself (SUB-OVERVIEW-COUNTS), how many subscriptions it holds (`total`), how many of them ask the caller to act
+(`asking`) and how many its headline leaves out per reason (`left_out`). A variant names how many subscriptions it
+holds as well (`total`).
 
 **Orders** (`orders`, "Sorted by", 2026-12-04): the rank of every subscription by the figure ascending and by when it
 is usable again; subscriptions of one rank and the order by name are the client's (the names are sealed).
@@ -641,6 +644,10 @@ def reading_free(
     return product if state == "usable" else 0.0
 
 
+LEFT_OUT = ("unverifiable", "unmeasured", "unreadable", "no-figure")
+"""Why a headline leaves a subscription out (`_part`)."""
+
+
 def totals(members: Sequence[Row], now: int) -> dict[str, Any]:
     """The totals of a set of subscriptions of one category (module docstring)."""
     counted = [row for row in members if not is_view(row) and not unverifiable(row)]
@@ -670,6 +677,9 @@ def totals(members: Sequence[Row], now: int) -> dict[str, Any]:
         "unverifiable": sum(1 for row in members if unverifiable(row)),
         "usable": sum(1 for row in counted if row.usage is not None and row.usage.state == "usable"),
         "next_release": when(min(releases)) if releases else None,
+        "total": len(members),
+        "asking": len(owner_keys(members)),
+        "left_out": {reason: sum(1 for _row, left, _free, _at in parts if left == reason) for reason in LEFT_OUT},
         "subscriptions": [{"key": row.key, "free_percent": free, "left": left} for row, left, free, _at in parts],
     }
 
@@ -1389,6 +1399,7 @@ def variant(
     shown = for_fable(rows, fable)
     lines = lines_of(rows)
     return {
+        "total": len(shown),
         "subscriptions": [subscription(row, now) for row in shown],
         "orders": orders(shown, now),
         "sections": sections(shown, now),

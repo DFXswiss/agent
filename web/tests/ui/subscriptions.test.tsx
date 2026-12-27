@@ -1134,6 +1134,32 @@ describe('the page', () => {
     expect(shownKeys()).toEqual([id(6), id(3)]);
   });
 
+  it('keeps a chosen category or provider applied, shown and resettable while the list holds no other', async () => {
+    const t = await threeWorld();
+    // every one of the three is of "DFX Workspace" and of one provider: without a choice neither filter stands
+    mount(t, ALL, '/subscriptions/all');
+    await openedRows();
+    expect(screen.queryByRole('combobox', { name: 'Category' })).toBeNull();
+    expect(screen.queryByRole('combobox', { name: 'Provider' })).toBeNull();
+    for (const [name, search, label, count] of [
+      ['Category', '?category=workspace', 'DFX Workspace', 3],
+      ['Category', '?category=view', 'View only', 0],
+      ['Provider', '?provider=claude', 'Claude', 3],
+      ['Provider', '?provider=other', 'other', 0],
+    ] as const) {
+      cleanup();
+      const { router } = mount(t, ALL, `/subscriptions/all${search}`);
+      await openedRows();
+      expect(filter(name)).toHaveValue(search.split('=')[1]);
+      expect(shownKeys()).toHaveLength(count);
+      expect(screen.getByTestId('calm.filter.chip')).toHaveTextContent(`${name}: ${label}`);
+      fireEvent.click(screen.getByTestId('calm.filter.reset'));
+      expect(router.state.location.search).toBe('');
+      expect(shownKeys()).toHaveLength(3);
+      expect(screen.queryByRole('combobox', { name })).toBeNull();
+    }
+  });
+
   it('names the use of a subscription shared with several organizations by their number', async () => {
     const t = await fullWorld();
     await serveRecord(t, 5, { ...SUBSCRIPTION, name: 'Gamma', use: { pool: true, orgs: [t.org, id(90)] } });
@@ -2098,10 +2124,10 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
       'check_needed',
       'unverifiable',
     ]);
-    // the total counts the hub's three, as the overview's "Waiting for you" does
+    // the total counts the hub's three, as the overview's "Action needed" does
     const [total] = await openedTotals(t);
     expect(within(total!).getByTestId('subscriptions.section.asking')).toHaveTextContent(/^action needed: 3$/);
-    expect(await screen.findByTestId('subscriptions.waiting.link')).toHaveTextContent('Waiting for you: 3');
+    expect(await screen.findByTestId('subscriptions.waiting.link')).toHaveTextContent('Action needed: 3');
   });
 
   it('counts no "action needed" of a category from a hub that names none: the overview has no statuses', async () => {
@@ -2338,7 +2364,7 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
     const all = [id(1), id(2), id(4), ...Array.from({ length: 13 }, (_, index) => id(index + 5))];
     const { router } = mount(t, ALL, '/subscriptions');
     const link = await screen.findByTestId('subscriptions.waiting.link');
-    expect(link).toHaveTextContent('Waiting for you: 16');
+    expect(link).toHaveTextContent('Action needed: 16');
     expect(link).toHaveAttribute('href', '/subscriptions/all?waiting=1');
     fireEvent.click(link);
     // exactly the 16 the way counts, each with its action, and its number
@@ -2481,7 +2507,7 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
   it('says so in German as well', async () => {
     const t = await refusedWorld();
     mount(t, ALL, '/subscriptions', 'de');
-    expect(await screen.findByTestId('subscriptions.waiting.link')).toHaveTextContent('Wartet auf dich: 3');
+    expect(await screen.findByTestId('subscriptions.waiting.link')).toHaveTextContent('Handlung nötig: 3');
     cleanup();
     mount(t, ALL, '/subscriptions/all', 'de');
     await openedRows();

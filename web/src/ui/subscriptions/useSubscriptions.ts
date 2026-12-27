@@ -132,6 +132,7 @@ export interface SummaryState {
 const merged = (shown: Summary, other: Summary): Summary => ({
   at: shown.at,
   asking: shown.asking,
+  requests: shown.requests,
   general: shown.general ?? other.general,
   fable: shown.fable ?? other.fable,
   urgencyHolds: shown.urgencyHolds ?? other.urgencyHolds,

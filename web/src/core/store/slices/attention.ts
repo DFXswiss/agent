@@ -256,6 +256,9 @@ export interface AttentionAcross {
   /** How many of the user's subscriptions ask their owner to act, counted by the hub (owner rule 2026-12-10); absent
    *  from an older hub. */
   readonly subscription_requests?: number;
+  /** The part of `subscription_requests` that belongs to the organizations the user is an admin of (ADR-1892), as the
+   *  hub counts it (SUB-OVERVIEW-COUNTS); absent from an older hub: then it is not known, and nothing derives it. */
+  readonly org_subscription_requests?: number;
 }
 
 export type GroupStatus = 'idle' | 'loading' | 'ready' | 'error';
@@ -389,7 +392,8 @@ export function isAcross(value: unknown): value is AttentionAcross {
     isSummary(value.total) &&
     Array.isArray(value.orgs) &&
     value.orgs.every(isAcrossEntry) &&
-    (value.subscription_requests === undefined || isCount(value.subscription_requests))
+    (value.subscription_requests === undefined || isCount(value.subscription_requests)) &&
+    (value.org_subscription_requests === undefined || isCount(value.org_subscription_requests))
   );
 }
 

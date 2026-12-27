@@ -230,7 +230,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
     the owner's own subscription or API key, DFX platform access and "Waits for model quota until <time>" with their own sentences - a session that waits on its owner's own subscription or on DFX access says why it waits on that access, never that it runs on it:
     DFX access is used up, and the own subscription "is used up or does not cover its model right now" ("The owner's own subscription, which it waits on, is used up or does not cover its model right now" - the hub orders that wait for both, and its decision names no cause for an own access, so the sentence never says "used up" alone);
     a session without an access says the text of the error catalog for the hub's reason (the `body` of `model_access_unavailable` or `model_quota_exhausted`, §2.5 - no second wording), for a reason the catalog does not know "No model access: no subscription was eligible";
-    then how many other subscriptions it may use are usable and not usable, a note when the session's device does not carry out the hub's choice yet, when it was chosen, and the link "Go to your AI subscriptions" (`shell.link.subscriptions`, the link the home screen and the settings section of the model quotas have - no second wording).
+    then how many other subscriptions it may use are usable and not usable, a note when the session's device does not carry out the hub's choice yet, when it was chosen, and the link "Go to your AI subscriptions" to that list, `/subscriptions/all` (`shell.link.subscriptions`, the link the home screen and the settings section of the model quotas have - no second wording).
     The other subscriptions are counted, never listed: their list is `/subscriptions/all` (E-61; `one-place.test.tsx` holds the link).
     The chosen one is named as the reader may read it - a token file by its label, a record as "My subscriptions" names it, one the hub sent without a name as "a subscription of the organization".
     The client computes and compares no figure (E-58).
@@ -948,14 +948,16 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   heading have one name, "My subscriptions" ("Meine Abos"; the entry said "Overview" before).
   The overview `/subscriptions` holds no list; every single subscription stands on `/subscriptions/all` (ADR-796 §13).
   The overview is the card "Model availability": the "net free" of "DFX Workspace", how many of its subscriptions are usable now and the next release, then the totals of every category with those of its providers (level 1 below), then one link "Show all {n} subscriptions" (`subscriptions.all.link`) to `/subscriptions/all`, then the charts.
-  Its {n} is the number of the subscriptions the hub's summary names (`subscriptions` of a variant, complete and never cut).
+  Its {n} is the hub's `total` of the shown variant (SUB-OVERVIEW-COUNTS).
+  A number the page does not know - from an older hub, or while the summary failed - is left out, never counted from rows: the link then reads "Go to the list of subscriptions".
   Beside it an active admin of an organization, while the hub has `org_subscriptions` on, has the plain link "Subscriptions of your organizations" (`subscriptions.orgs.link`) to `/subscriptions/orgs`, also while none of them waits, because the notices of the organizations stand there.
   Without a listed subscription there is no card; such an admin then gets both links as well, the one to the list without a number, "Go to the list of subscriptions".
-  While subscriptions wait for the user's login or check, "Waiting for you: {n}" (`subscriptions.waiting.link`) stands right below the heading, outside the card, so also while the figures load or failed and for a user without a subscription, and leads straight to exactly them (`/subscriptions/all?waiting=1`); none waits, no line.
-  Its number is the hub's `subscription_requests` of `GET /v1/me/attention/summary`, the number of the tile "Needs a decision"; while that is not read or names none, the number of `owner_requests` of the page's summary.
-  For an admin the hub's number holds the organizations' ones too (ADR-1892), which are no rows of that list (`waitingPlaces` of `core/subscriptions/overview-view.ts`).
-  So "Waiting for you: {n}" then counts the own ones, the keys of `owner_requests` of the summary; when the hub's number is larger, "Subscriptions of your organizations need action" (`subscriptions.waiting.orgs`) stands beside it in the same red and leads to `/subscriptions/orgs`, in place of the plain link.
-  While the summary failed or names no keys, both hints show, the first with the hub's number, so nothing that waits goes unseen.
+  While the summary failed there is no card either; below the reason and "Reload" stand the link to the list without a number, for such an admin the one to the organizations' subscriptions, and "Add subscription" (`subscriptions.add`).
+  While subscriptions wait for the user's login or check, "Action needed: {n}" (`subscriptions.waiting.link`) stands right below the heading, outside the card, and leads straight to exactly them (`/subscriptions/all?waiting=1`); none waits, no line.
+  Its number is the hub's `count` of `owner_requests` of the page's summary: the own ones, which are the rows of that list.
+  While an organization's subscription waits for its admin (ADR-1892), "Subscriptions of your organizations need action" (`subscriptions.waiting.orgs`) stands in the same red and leads to `/subscriptions/orgs`, in place of the plain link, also while the figures load or failed.
+  Whether one waits says the hub's `org_subscription_requests` of `GET /v1/me/attention/summary` alone; the page compares no two counters.
+  A number that is not known (the read failed, an older hub) warns of nothing: that hint is absent, and the plain links stay.
   The overview reads the hub's summary and no list: neither `GET /v1/me/subscriptions` nor a record, and it stores no address.
   One exception: for the holder of the role `operator` with a granted organization the hub matches a token file to the record of its name by the keys of the sealed names, so for that holder the overview reads and opens the list as well (`useNamedSummary`); otherwise its totals would differ from those of the list.
   Directly
@@ -1022,7 +1024,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   A subscription of the second agent program is logged in with its link and code, as on "Manage subscriptions" (`OrgProgramLogin`).
   A key whose rotation is due says so in words, with the command that rotates it only behind a copy control (C9); the logins go on meanwhile.
   A plain member and another organization show nothing of it, and with the switch off the address is the not-found page.
-  The number "action needed: {n}" in the line of every category and provider of the overview counts the subscriptions of that line whose key the hub names in `owner_requests`; an older hub names none, so the line then has no such number.
+  The number "action needed: {n}" in the line of every category and provider of the overview is the hub's `asking` of that line (SUB-OVERVIEW-COUNTS): its subscriptions whose key `owner_requests` names; an older hub sends none, so the line then has no such number.
   "Fable" is on both pages and in the address (`?fable=1`); the links between them keep it.
   Both pages read the figures of the variant the switch shows first (`variant`, SUB-VARIANT) and the other variant right after it, with every read, so the switch shows it without waiting; both variants a page holds are of one read, and when the other one of the newest read is not there (on its way or failed) the switch waits for its own read instead of showing an older one.
   A change of the switch reads the variant it shows again, and while that answer is on its way the switch, the search, the order, the range and the preview of the charts and a login running on the page stay; the figures, the charts and the list of the variant show again with its answer, the rows of the list closed and the data tables of the charts hidden.
@@ -1089,8 +1091,8 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
      (`shared`, ADR-703: the operator's pool, an organization's share), one shared with an organization named
      "Subscription of <owner>" with the owner's member name of that organization (ADR-754, `owner_id`), one of the pool
      by a sentence ("Shared subscription"), each with its ID behind a copy control ("Copy ID" of the row menu,
-     ADR-796 C9: until then a small second line, ADR-073 `NoName`; the (i) texts name it by the sentence as well, the
-     (i) of a total with a copy control per shared subscription; the accessible name of its bars keeps the ID, so a
+     ADR-796 C9: until then a small second line, ADR-073 `NoName`; the (i) texts name it by the sentence as well;
+     the accessible name of its bars keeps the ID, so a
      screen reader tells several apart), counted once in
      the totals of "DFX Workspace" and listed as a row of the one list, which says through which organization they are
      usable ("Shared with the organization <name>", the first organization their use names, by organization ID) or that
@@ -1226,8 +1228,8 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
      and since when (`NeedLine`) – "Login needed – log in now · for 13 h", "Check needed – pass the check now", or "Login
      being renewed" while the platform logs it in by itself (no button) – and below why (the cause and what stops the
      platform; the hub's `need` of `GET /v1/me/subscriptions`; an unreadable reading without one, from an older hub, asks
-     for a login); the provider line names how many of them ask their owner ("action needed: 2", the ones the hub names
-     in `owner_requests`, by the rule of this section above) instead of "n not readable", and such a line is never marked old.
+     for a login); the provider line names how many of them ask their owner ("action needed: 2", the hub's `asking`
+     of that line, by the rule of this section above) instead of "n not readable", and such a line is never marked old.
      The button opens the login on the page of the list (`/subscriptions/all`): automatic for a subscription with its own mailbox, so the
      provider's check for humans is shown right there (`HumanCheck`), else link and code; the own subscription's login is
      in its credentials on the page "Model access" (§8.2, `/subscriptions/access#settings-credentials`).
@@ -1237,7 +1239,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
      subscriptions that ask for a login or a check stand at the top of the list of the tile "Needs a decision" on the
      sub-page of the situations (§4.0; the longest waiting first, counted in the number of that tile but not in the sum of the open tasks,
      they are no task; at most three of them there, and above the list the link "Show all {n} subscriptions that need you" to
-     exactly them (`/subscriptions/all?waiting=1`) with the hub's number, `home.situation.subscriptions`, beside it for an
+     exactly them (`/subscriptions/all?waiting=1`) with the hub's `count` of `owner_requests`, `home.situation.subscriptions`, beside it for an
      admin the link to the organizations' ones, `home.situation.subscriptions.orgs`) as long as the hub names the need; a `subscription.attention`
      notification arriving live (the stream is opened with `account=1`) loads them again at once.
      The list holds the rows whose key the hub names in `owner_requests` of its summary (`ownerAsks`); only while the hub names none (an older hub, or its summary not read) the rows whose status asks.
@@ -1536,7 +1538,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   - the name of the organization of the composer's context line (`home.org`): the organization switcher of the header (`org-switcher.current`);
   - "In other organizations" above the list of the sub-page `/o/:org/situation?show=<tile>`: every other organization with tasks of that situation, with the hub's number of it, as a link to the same sub-page there;
   - "New task" with the suggestions on each workgroup page (§5.1), and "Optimize processes" of the organization on "Tasks" (§4.0b);
-  - the subscriptions that wait for a login: "Waiting for you: {n}" on "My subscriptions", and the milestones on their navigation entry "Milestones".
+  - the subscriptions that wait for a login: "Action needed: {n}" on "My subscriptions", and the milestones on their navigation entry "Milestones".
     The badge of `needs_decision_mine` stands on the navigation entry "Tasks" (§12.1).
 
 ### 4.0a Main agents, their people and their names (KOR-52, [ADR-095](../adr/095-main-agents-with-names.md))
@@ -1858,8 +1860,8 @@ While that feature is on, the pages around it also keep what the start page offe
 - the sub-page `/o/:org/situation?show=<tile>` names below the name of the situation the split line of the situation view's list (`tileScope`) where other organizations have tasks of the situation (`home.situation.scope`, `data-count`);
 - that split line names no tile, which the sub-page has not, in the words of the start page's line without its end: "{here} here, {other} in other organizations – {total} together" (`attention.overview.list.split`), while the start page keeps "…, as in the tile";
 - where none has, it names there the hub's number of the situation's tasks in this organization, which "Show all {n}" named ("{n} in this organization", `mainagent.situation.here`), and nothing while the counters are unknown;
-- on the sub-page of "Needs a decision", below its numbers, "Show all {n} subscriptions that need you" (`attention.subscriptions.all`, `home.situation.subscriptions`, `data-total`) leads to `/subscriptions/all?waiting=1` with the hub's `subscription_requests`, while there is one: the figure "Needs a decision" of the start page counts these subscriptions beside the tasks;
-- for an admin that link names the own ones, and beside it "Show the subscriptions of your organizations that need an admin" (`home.situation.subscriptions.orgs`) leads to `/subscriptions/orgs` while more wait (`waitingPlaces`, as on the overview);
+- on the sub-page of "Needs a decision", below its numbers, "Show all {n} subscriptions that need you" (`attention.subscriptions.all`, `home.situation.subscriptions`, `data-total`) leads to `/subscriptions/all?waiting=1` with the hub's `count` of `owner_requests`, the own ones, while there is one; while that is not known and the tile counts one, the link is "Go to the list of subscriptions" to `/subscriptions/all`, without a number: the figure "Needs a decision" of the start page counts these subscriptions beside the tasks;
+- for an admin beside it "Show the subscriptions of your organizations that need an admin" (`home.situation.subscriptions.orgs`) leads to `/subscriptions/orgs` while the hub's `org_subscription_requests` names one; from an older hub without that number the link is the plain "Subscriptions of your organizations" while the tile counts a subscription;
 - the sub-page `/o/:org/people` names above its list the other organizations with open tasks and the hub's `open_total` of each (`overview.elsewhere`), each a link to `/o/<other>/people`, as the view "By person" of the situation view did.
 
 The link of "Finished today" to the tasks of the default workgroup has no replacement on this page.
@@ -4679,11 +4681,11 @@ German addresses the person as "du" and says "Session".
   no `fallback` (an older release).
 - **Model access of the organization** (section `model-quotas`, ADR-081 §6; titled "Model access and quotas" before
   KOR-68): `GET /v1/orgs/{org}/quotas` of the
-  active organization, named and chosen in place (below) – first the link "Go to your AI subscriptions" to the page
-  "My subscriptions", the one place of the subscriptions with what is left, the own one included (ADR-642: the card
+  active organization, named and chosen in place (below) – first the link "Go to your AI subscriptions" to the list
+  `/subscriptions/all`, the one place of the single subscriptions with what is left, the own one included (ADR-642: the card
   and the own subscription's windows that stood here are gone; the answer has no count of its own), then "Your
   subscription" with the own subscription's last observed limit when there is one (shown here only; its windows are
-  on "My subscriptions"), then "The organization's subscriptions" (the operator's pool) when the organization may use them (label, state, what is left
+  on that list), then "The organization's subscriptions" (the operator's pool) when the organization may use them (label, state, what is left
   of the binding window or "quota not readable", release or "used up until", last observed limit) and whether DFX
   access over OpenRouter is available.
   Shares and the time named are the hub's (`free_percent`, `release_at` of each
