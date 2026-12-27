@@ -33,7 +33,12 @@
     },
     "prepared": {
       "type": "boolean",
-      "description": "only in the answer to `partial=true`: false while the hub still sums hours of the span, so that tokens of older hours may be missing in every figure (SUB-HOURS-PREPARED, ADR-2880); an answer without it misses none"
+      "description": "only in the answer to `partial=true`: false while the hub still sums hours of the span, so that tokens of older hours may be missing in every figure (SUB-HOURS-PREPARED, ADR-2880), or while `unchecked` is there; an answer without it misses none"
+    },
+    "unchecked": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "PR-3381: how many of the caller's own subscription records the hub has not checked the signature of yet; only sent when there are any. Their tokens are in every hour and count in the line `workspace`, as those of a record that does not verify; the hub makes the checks right after this answer, so a later read may have them in `view`"
     }
   },
   "required": ["since", "until", "minute", "hours", "lines"],

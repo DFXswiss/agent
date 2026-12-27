@@ -11,7 +11,9 @@ subscriptions by the sessions of the user's organizations, and the user's own us
 lists every hour, also one without use, and `lines`: the same tokens per line of the chart (`category` `workspace` or
 `view`, the lines of `subscriptions summary`, and `other`, the user's own use of subscriptions the page does not list;
 `provider`), one value per hour. The answer is the hub's with the range, `total` (the sum of the hours) and per line its
-`total`; an older hub sends no lines (none are given). A malformed answer of the hub is `response_invalid`.
+`total`; an older hub sends no lines (none are given). `unchecked`, only while there are any, is the number of own
+subscriptions whose signature the hub has not checked yet: they count in `workspace` until it has, right after the
+answer (PR-3381). A malformed answer of the hub is `response_invalid`.
 
 `subscriptions workspace-hours --org <org> [--range] [--minute]` (WS-HOURS, ADR-896 section 8; twin of
 `web/src/core/subscriptions/workspace-hours.ts` and the chart of a workspace on "My subscriptions") reads `GET
@@ -112,6 +114,7 @@ def hours(account: Account, range_id: str, minute: int | None) -> dict[str, Any]
         "total": sum(item["tokens"] for item in found),
         "hours": found,
         "lines": [_line(item, len(found)) for item in lines],
+        **({"unchecked": _count(answer["unchecked"])} if "unchecked" in answer else {}),
     }
 
 

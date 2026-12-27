@@ -38,6 +38,11 @@
       "type": "integer",
       "minimum": 0,
       "description": "SUB-OVERVIEW-COUNTS: the part of subscription_requests that belongs to the organizations the caller is an admin of (ADR-1892), 0 while the switch org_subscriptions is off. A client takes it from here and derives it from no other count; an older hub sends none, and a client then names no number and no warning for them."
+    },
+    "unchecked": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "PR-3381: how many of these subscription records the hub has not checked the signature of yet; only sent when there are any. They are not in subscription_requests: whether one asks is known once its check is made, which the hub does right after this answer, so a later read has none of them."
     }
   },
   "required": [

@@ -33,6 +33,11 @@ five-minute rows at every moment. With `partial` (`true`, SUB-HOURS-PREPARED) th
 whatever it has still to sum, and the answer says with `prepared` whether it holds every hour: false means that tokens
 may be missing. Without `partial` the answer has no `prepared` and misses nothing.
 
+The request checks no signature (ADR-1191, PR-3381): an own record whose check is not made yet
+(`verdict_rule.UNCHECKED`) counts in `workspace`, where one that does not verify counts, and `unchecked` says how many
+there are; with `partial`, `prepared` is then false as well, since a line can still change. The hub makes the checks
+right after the answer (`agent_hub.subscriptions.checks`), so the next read has none.
+
 Numbers only: no person, no session, no subscription.
 """
 
@@ -187,6 +192,8 @@ class Listed:
 
     own: dict[UUID, str]
     shared: dict[UUID, list[str]]
+    unchecked: tuple[UUID, ...] = ()
+    """The caller's records whose signature check is not made yet (module docstring)."""
 
     def categories(self) -> list[str]:
         """The categories that hold a listed subscription, in the order of the lines."""
@@ -194,12 +201,13 @@ class Listed:
         return [category for category in CATEGORIES if category in held]
 
 
-def listed(connection: Connection, caller: UUID, platform: PlatformState | None) -> Listed:
-    """The subscriptions the page lists for the caller (module docstring)."""
+def listed(connection: Connection, caller: UUID, platform: PlatformState | None, *, check: bool = True) -> Listed:
+    """The subscriptions the page lists for the caller (module docstring); with `check` off no signature is checked, and
+    `unchecked` names the records whose check is missing."""
     released = {row[0] for row in connection.execute(RELEASED, (caller,)).fetchall()}
     stored = owner_records(connection, caller)
     # the hub's own verdict of every record, as `summary._records` judges it (`verdict_rule`)
-    verdicts = verdict_rule.verdicts(connection, caller, stored, platform)
+    verdicts = verdict_rule.verdicts(connection, caller, stored, platform, check=check)
     own = {
         identity.id: WORKSPACE
         if identity.primary or identity.id in released or verdicts.get(identity.id) != verdict_rule.VERIFIED
@@ -209,13 +217,22 @@ def listed(connection: Connection, caller: UUID, platform: PlatformState | None)
     # the caller's own subscription of a further agent program serves the caller's sessions without a release
     own.update((record.identity.id, WORKSPACE) for record in family_records(connection, caller))
     shared = {item.id: item.workspace() for item in usable_by(connection, caller, platform)}
-    return Listed(own, shared)
+    missing = tuple(record for record, verdict in verdicts.items() if verdict == verdict_rule.UNCHECKED)
+    return Listed(own, shared, missing)
 
 
-def answer(connection: Connection, caller: UUID, query: Query, platform: PlatformState | None = None) -> dict[str, Any]:
+def answer(
+    connection: Connection,
+    caller: UUID,
+    query: Query,
+    platform: PlatformState | None = None,
+    *,
+    found: Listed | None = None,
+) -> dict[str, Any]:
     """`GET /v1/me/subscriptions/usage/hours` (module docstring); `platform` the verified platform state (the
-    operator's pool counts for the caller's workspace only with it)."""
-    found = listed(connection, caller, platform)
+    operator's pool counts for the caller's workspace only with it); `found`: `listed`, when the caller read it
+    already."""
+    found = listed(connection, caller, platform) if found is None else found
     pairs = [(record, org) for record, orgs in found.shared.items() for org in orgs]
     span = usagedays.span_of(query.since, query.until, query.minute, query.now)
     params = {
@@ -246,5 +263,6 @@ def answer(connection: Connection, caller: UUID, query: Query, platform: Platfor
             for start, *values in zip(starts(query, span.count), *used.values(), strict=True)
         ],
         "lines": [{"category": category, "provider": PROVIDER, "tokens": used[category]} for category in categories],
-        **({"prepared": prepared} if query.partial else {}),
+        **({"prepared": prepared and not found.unchecked} if query.partial else {}),
+        **({"unchecked": len(found.unchecked)} if found.unchecked else {}),
     }

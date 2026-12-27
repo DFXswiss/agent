@@ -42,7 +42,7 @@
         "$ref": "objects.json#/$defs/own_subscription_address"
       },
       "minItems": 0,
-      "maxItems": 201
+      "maxItems": 401
     }
   },
   "required": [

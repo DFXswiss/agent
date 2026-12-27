@@ -105,7 +105,7 @@ import hashlib
 import re
 from bisect import bisect_left
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache
 from typing import Any
@@ -1149,6 +1149,7 @@ def program_rows(
     *,
     found: list[FamilyRecord] | None = None,
     active: Mapping[str, list[limits.Limit]] | None = None,
+    check: bool = True,
 ) -> list[Row]:
     """The rows of the caller's own subscription logins of the second agent program, while the switch `multi_agent`
     is on (the caller of `read` decides; module docstring): one per family (`store.family_records`, its record and
@@ -1167,7 +1168,7 @@ def program_rows(
     found = family_records(connection, user) if found is None else found
     if not found:
         return []
-    verdicts = verdict_rule.verdicts(connection, user, [item.identity for item in found], platform)
+    verdicts = verdict_rule.verdicts(connection, user, [item.identity for item in found], platform, check=check)
     keys = {item.family: limits.own_key(user, item.family) for item in found}
     active = limits.active(connection, list(keys.values()), now) if active is None else active
     rows = []
@@ -1482,31 +1483,39 @@ def owner_keys(rows: Sequence[Row]) -> list[str]:
     return [row.key for row in rows if row.asks]
 
 
+def _unchecked(rows: Sequence[Row]) -> list[str]:
+    """The keys of the records whose signature check is not made yet (`verdict_rule.UNCHECKED`), in their order."""
+    return [row.key for row in rows if row.verdict == verdict_rule.UNCHECKED]
+
+
+@dataclass(frozen=True)
+class Requests:
+    """How many subscriptions ask to act (`owner_requests`, `org_requests`) and, by owner, the records whose signature
+    check is not made yet: they are not among the counted ones, and the request that counted hands them over
+    (`agent_hub.subscriptions.checks`)."""
+
+    count: int
+    unchecked: dict[UUID, list[UUID]] = field(default_factory=dict)
+
+
 def owner_requests(
     connection: Connection, user: UUID, platform: PlatformState | None, now: datetime, *, programs: bool = False
-) -> int:
+) -> Requests:
     """How many of the caller's subscriptions ask their owner to act (`subscription_requests` of `GET
     /v1/me/attention/summary`, the tile "Needs a decision"), from the database (owner rule 2026-12-10): `owner_keys`
     of the caller's records, with `programs` (the switch `multi_agent` on) of the caller's own subscription logins of
     the second agent program (`program_rows`) and, for the holder of the role `operator`, the token files of the
     granted organizations. Without the keys of the sealed names no token file is matched to a record - an unreadable
     token file named like one of the caller's records counts on its own here, while the page folds it into that record
-    (`owner_keys`) - and the subscriptions of other owners are not read: they never ask the caller."""
-    records = _records(connection, user, Query({}, None), now, platform)
+    (`owner_keys`) - and the subscriptions of other owners are not read: they never ask the caller. The tile's
+    request makes no signature check (ADR-1191: a person's 401 records of both providers would take most of its 100 ms
+    where none is kept); it names the missing ones (`Requests.unchecked`)."""
+    records = _records(connection, user, Query({}, None), now, platform, check=False)
     files = _files(connection, _granted(connection, user, platform), now)
-    own = program_rows(connection, user, now, platform) if programs else ()
-    return len(owner_keys(subscription_rows(records, files, programs=own)))
-
-
-def org_owner_keys(
-    connection: Connection, org: UUID, platform: PlatformState | None, now: datetime, *, programs: bool = False
-) -> list[str]:
-    """The keys of the organization's subscriptions that ask its admins to act (ADR-1892): `owner_keys` over the
-    organization's records (`_records` with the organization as owner), with `programs` (the switch `multi_agent` on)
-    those of the second agent program alike (`orgowned.asked_records`) - the rule of the tile (`org_requests`) and of
-    `owner_requests` of `GET /v1/orgs/{org}/subscriptions`, which the page `/subscriptions/orgs` lists to every admin
-    (`org_asking`)."""
-    return owner_keys(_org_records(connection, org, platform, now, programs=programs))
+    own = program_rows(connection, user, now, platform, check=False) if programs else []
+    missing = [UUID(key) for key in _unchecked([*records, *own])]
+    count = len(owner_keys(subscription_rows(records, files, programs=own)))
+    return Requests(count, {user: missing} if missing else {})
 
 
 def org_asking(
@@ -1518,13 +1527,16 @@ def org_asking(
     programs: bool = False,
     found: onelist.Read | None = None,
 ) -> tuple[list[str], list[str]]:
-    """`org_owner_keys` for the organization's list, which checks no signature in its request (ADR-1882, "Built: a limit
-    per program" point 7): beside the keys of the subscriptions that ask, the keys of those whose signature check is
-    not made yet (`verdict_rule.UNCHECKED`). One of the latter is never among the former: whether it asks is known once
-    its check is made. `found`: the organization's records with their rows, when the caller read them already
-    (`onelist.read`), so neither is read a second time."""
-    rows = _org_records(connection, org, platform, now, programs=programs, check=False, found=found)
-    return owner_keys(rows), [row.key for row in rows if row.verdict == verdict_rule.UNCHECKED]
+    """The keys of the organization's subscriptions that ask its admins to act (ADR-1892): `owner_keys` over the
+    organization's records (`_records` with the organization as owner), with `programs` (the switch `multi_agent` on)
+    those of the second agent program alike (`orgowned.asked_records`) - the rule of the tile (`org_requests`) and of
+    `owner_requests` of `GET /v1/orgs/{org}/subscriptions`, which the page `/subscriptions/orgs` lists to every admin.
+    Neither checks a signature in its request (ADR-1882, "Built: a limit per program" point 7): beside these keys stand
+    those of the records whose check is not made yet. One of the latter is never among the former: whether it asks is
+    known once its check is made. `found`: the organization's records with their rows, when the caller read them
+    already (`onelist.read`), so neither is read a second time."""
+    rows = _org_records(connection, org, platform, now, programs=programs, found=found)
+    return owner_keys(rows), _unchecked(rows)
 
 
 def _org_records(
@@ -1534,30 +1546,35 @@ def _org_records(
     now: datetime,
     *,
     programs: bool,
-    check: bool = True,
     found: onelist.Read | None = None,
 ) -> list[Row]:
-    """The rows of the organization's own records (`org_owner_keys`), of `found` (`org_asking`) when it is given."""
+    """The rows of the organization's own records without a check of a signature (`org_asking`), of `found` when it is
+    given."""
     query = Query({}, None)
     if found is None:
         stored = orgowned.asked_records(connection, org, programs=programs)
-        return subscription_rows(_records(connection, org, query, now, platform, stored=stored, check=check), [])
+        return subscription_rows(_records(connection, org, query, now, platform, stored=stored, check=False), [])
     stored = [identity for identity in found.identities if programs or identity.kind == SUBSCRIPTION]
     asked = {str(identity.id) for identity in stored}
     listed = [row for row in found.rows if row["id"] in asked]
     rows = _records(
-        connection, org, query, now, platform, stored=stored, active=found.active, listed=listed, check=check
+        connection, org, query, now, platform, stored=stored, active=found.active, listed=listed, check=False
     )
     return subscription_rows(rows, [])
 
 
 def org_requests(
     connection: Connection, user: UUID, platform: PlatformState | None, now: datetime, *, programs: bool = False
-) -> int:
+) -> Requests:
     """How many subscriptions of the organizations the caller is an active admin of ask their owner to act (ADR-1892):
-    every admin sees the cases of the organization's subscriptions waiting for a login or check (`org_owner_keys`)."""
-    orgs = orgowned.admin_orgs(connection, user)
-    return sum(len(org_owner_keys(connection, org, platform, now, programs=programs)) for org in orgs)
+    every admin sees the cases of the organization's subscriptions waiting for a login or check (`org_asking`)."""
+    count, missing = 0, dict[UUID, list[UUID]]()
+    for org in orgowned.admin_orgs(connection, user):
+        asking, unchecked = org_asking(connection, org, platform, now, programs=programs)
+        count += len(asking)
+        if unchecked:
+            missing[org] = [UUID(key) for key in unchecked]
+    return Requests(count, missing)
 
 
 @dataclass(frozen=True)

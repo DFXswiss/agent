@@ -2,8 +2,10 @@
 `GET /v1/orgs/{org}/attention/summary` and `GET /v1/me/attention/summary` (the counters of every org of the caller and
 their sums, right `user`; rule E-58; with `subscription_requests`, the caller's subscriptions that ask their owner to
 act, `agent_hub.subscriptions.summary.owner_requests`, and those of the organizations they are an admin of, which
-`org_subscription_requests` names alone as well, `org_requests`), and `GET /v1/me/open-steps` (the steps that wait
-for the caller across all their organizations, right `user`, ADR-2911, `agent_hub.attention.steps`).
+`org_subscription_requests` names alone as well, `org_requests`; the request checks no signature: `unchecked` says how
+many records wait for that check, which the hub makes right after the answer, `agent_hub.subscriptions.checks`), and
+`GET /v1/me/open-steps` (the steps that wait for the caller across all their organizations, right `user`, ADR-2911,
+`agent_hub.attention.steps`).
 
 The two routes of an org need `org:member` (`404 not_found` for an unknown org, a malformed ID and a non-member
 alike); all four answer only records of the workgroups the caller reads (`agent_hub.attention.read`). Query values
@@ -22,6 +24,9 @@ from datetime import datetime
 from typing import Any, cast
 from uuid import UUID
 
+from fastapi.responses import JSONResponse, Response
+from starlette.background import BackgroundTask
+
 from agent_hub.attention import read, steps
 from agent_hub.attention.derive import CATEGORIES, OVERVIEW
 from agent_hub.crypto.encoding import parse_time
@@ -33,7 +38,8 @@ from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.orgs import rights
 from agent_hub.orgs.logs import platform_state
-from agent_hub.subscriptions.summary import org_requests, owner_requests
+from agent_hub.subscriptions import checks
+from agent_hub.subscriptions.summary import Requests, org_requests, owner_requests
 from agent_hub.workgroups.routes import path_id
 
 router = HubRouter()
@@ -130,7 +136,10 @@ async def attention_summary(
     return await asyncio.to_thread(_summary, context, user, path_id(org), parse_since(since))
 
 
-def _summary_across(context: HubContext, user: UUID, since: datetime | None) -> dict[str, Any]:
+def _summary_across(
+    context: HubContext, user: UUID, since: datetime | None
+) -> tuple[dict[str, Any], dict[UUID, list[UUID]]]:
+    """The counters and, by owner, the subscription records whose signature check is not made yet."""
     now = context.clock()
     with context.pool.connection() as connection:
         found = read.summary_across(connection, user, since, now)
@@ -142,18 +151,23 @@ def _summary_across(context: HubContext, user: UUID, since: datetime | None) -> 
         # with the switch `org_subscriptions` on also those of the organizations the caller is an admin of (ADR-1892),
         # of both programs by the same switch
         switched = context.config.features.enabled(ORG_SUBSCRIPTIONS)
-        orgs = org_requests(connection, user, platform, now, programs=programs) if switched else 0
+        orgs = org_requests(connection, user, platform, now, programs=programs) if switched else Requests(0)
         # the part of the organizations by itself (SUB-OVERVIEW-COUNTS): no client derives it from two counts
-        return {**found, "subscription_requests": own + orgs, "org_subscription_requests": orgs}
+        counted = {"subscription_requests": own.count + orgs.count, "org_subscription_requests": orgs.count}
+        missing = {**own.unchecked, **orgs.unchecked}
+        waiting = sum(map(len, missing.values()))
+        return {**found, **counted, **({"unchecked": waiting} if waiting else {})}, missing
 
 
 @router.get("/v1/me/attention/summary", auth="browser", right="user", read_resource="me.attention.summary")
 async def attention_summary_across(
     context: Context, principal: CurrentPrincipal, *, since: str | None = None
-) -> dict[str, Any]:
+) -> Response:
     """The counters of every org of the caller and their sums (`agent_hub.attention.read.summary_across`, E-58)."""
     user = cast(UUID, principal.principal_id)
-    return await asyncio.to_thread(_summary_across, context, user, parse_since(since))
+    body, missing = await asyncio.to_thread(_summary_across, context, user, parse_since(since))
+    # the missing signature checks are made once the last byte of the answer is sent
+    return JSONResponse(body, background=BackgroundTask(checks.answered, context, missing))
 
 
 def _steps(context: HubContext, user: UUID, before: str | None, limit: int) -> dict[str, Any]:
