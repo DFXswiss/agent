@@ -29,7 +29,7 @@ const UNCOUNTED: readonly (readonly [file: string, marker: string, why: string])
   ['src/ui/screens/session/SessionGraph.tsx', 'testId="session.graph"', 'the link names the number of the hub'],
   ['src/ui/task-tabs/sessions/SessionsTab.tsx', 'testId="sessions"', 'the link names the number of the hub'],
   ['src/ui/task-tabs/consumption/ConsumptionTab.tsx', "title={t('consumption.machines-breakdown')}", 'truncated'],
-  ['src/ui/task-tabs/participants/PeopleTab.tsx', "label={t('task.people.label')}", 'from at most 100 sessions'],
+  ['src/ui/task-tabs/participants/PeopleTab.tsx', "title={t('task.tab.people')}", 'the link names the number of the hub'],
   ['src/ui/screens/milestones/MilestonesScreen.tsx', 'testId="milestones.open"', 'narrowed by the tile and search'],
 ];
 

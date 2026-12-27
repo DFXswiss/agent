@@ -104,6 +104,7 @@ export const LIST_IDS = [
   'deploy.keys',
   // the history of a task (ADR-455 section 1)
   'task.history',
+  'task.people',
   // the links of a task (ADR-455 section 4, at most 1000)
   'task.links',
   // the runs of the own CI of the platform for a task, one per pull request head (ADR-691)

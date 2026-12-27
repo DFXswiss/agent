@@ -65,3 +65,12 @@ The pull request that brings them to the hub moves each part into `spec/03-api.m
 - New with `events=true`: each row of `entries` carries `events`, the stored events `{scope_seq, received_at, event}` that say what the entry is now.
   These are its creating `whiteboard.entry`, its newest `whiteboard.edit` and its `whiteboard.delete`, ascending, one to three of them.
 - The board then needs no read of the scope's events: at most ten rows and their events for the ten entries it shows.
+
+## 6. The people of a task
+
+- New route: `GET /v1/tasks/{task}/people?before&limit`
+- Right: task:read
+- Answer: `{people: [{user_id, roles}], next_before, total}`, each person once.
+- `roles` holds one to three of `owner` (created the task: `owner_id`), `person` (`assignee_id`) and `starter` (`triggered_by` of at least one session of the task).
+- Order: the owner, then the person, then the starters by `user_id`.
+- The web answers this today from the sessions it holds, at most 100 of a task, so it misses starters of a larger task.

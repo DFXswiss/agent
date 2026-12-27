@@ -37,6 +37,8 @@ export const COVERS = [
   'tab:ci',
   'list:task.ci',
   'tab:participants',
+  'route:/o/:org/t/:task/people',
+  'list:task.people',
 ];
 
 const tab = (task: string, id: string) => `${task}?tab=${id}`;
@@ -279,5 +281,16 @@ test('tab:participants', async ({ volume }, info) => {
     path: tab(orgPath(volume.data, `/t/${volume.data.big_task}`), 'people'),
     ready: (page) => page.getByTestId('task.people.card'),
     primary: (page) => page.getByTestId('task.tabs.people'),
+  });
+});
+
+// every person of the volume task: the list page behind "Show all {n}" of the ten of the tab
+test('route:/o/:org/t/:task/people', async ({ volume }, info) => {
+  await openView(volume, info, {
+    id: 'route:/o/:org/t/:task/people',
+    path: orgPath(volume.data, `/t/${volume.data.big_task}/people`),
+    ready: (page) => page.getByTestId('task.people.page.rows'),
+    primary: (page) => page.getByTestId('task.people.page.back'),
+    also: ['list:task.people'],
   });
 });

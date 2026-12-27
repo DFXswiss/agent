@@ -237,6 +237,9 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 - Route: `/o/:org/t/:task/sessions/:session/record`
   - Screen: the full action record of the session's platform browser (§5.4b, ADR-796)
   - Right: task:read
+- Route: `/o/:org/t/:task/people`
+  - Screen: the full list of the people of the task (§5.2, ADR-796)
+  - Right: task:read
 - Route: `/o/:org/t/:task/history`
   - Screen: the full list of the history of the task (§5.2d, ADR-796)
   - Right: task:read
@@ -2777,9 +2780,9 @@ The task list links here
   `todos.no_write`, `todos.done.dialog`, `todos.done.text`, `todos.done.pull`, `todos.done.info`, `todos.drop.dialog`,
   `todos.drop.question`, `todos.reopen`, `todos.reopen.dialog`, `todos.reopen.question`; on the sub-page `task.todos.page` (`.back`, `.title`, `.intro`, `.count`, `.sort`, `.rows`,
   `.none`, `.empty`, `.failed`, `.more-failed`, `.loading`, `.error`).
-- **People** (tab `people`, `ui/task-tabs/participants/`): the people of the task from what the page holds - who
-  created it, its person and who started its sessions - one row each with Name and Role, without a count of sessions
-  per person (rule E-58: the hub sends none); the consumption per person is the tab "Costs".
+- **People** (tab `people`, `ui/task-tabs/participants/`): the people of the task as the hub answers them (`GET /v1/tasks/{task}/people`, `docs/platform/lists-hub-parts.md`) - who created it, its person and who started its sessions - one row each with Name and Role.
+  No sessions are counted per person (rule E-58); the consumption per person is the tab "Costs".
+  The tab reads and shows the first ten, and "Show all {n}" with the hub's number leads to `/o/:org/t/:task/people`, every one, read 100 at a time while scrolling (§12.3c C3).
 - **Model** (`task.model`, [ADR-641](../adr/641-choose-the-model-of-every-task.md) §§1, 3, 7): the model chosen for the
   task (`task_row.model_id`; when none is chosen the default entry of §4.1 - with `task_handling` on "Default"; the
   (i) beside the select names what it runs on, never a sentence under the card's value: for a to-do the organization's model of its handling, which its first agent takes, for a task whose agent has
