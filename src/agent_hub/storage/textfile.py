@@ -22,8 +22,8 @@ collector ignores, the complete body in one write, mode 0644, `rename`).
 | `agent_hub_github_handoff_failures_total` | counter | `event` (failed hand-offs to the pull reader, ADR-1137) |
 | `agent_hub_github_handoff_skipped_total` | counter | `reason` (`app_hook`: left out on purpose, ADR-2032 S2) |
 | `agent_hub_device_start_failures` | gauge | `device` (failed starts there in the window, `scheduler.health`) |
-| `agent_hub_device_prompts_waiting` | gauge | `device` (prompts waiting over 10 s, `scheduler.delivery`) |
-| `agent_hub_device_prompt_wait_seconds` | gauge | `device` (how long the oldest of them waits) |
+| `agent_hub_device_prompts_waiting` | gauge | `device` (prompts waiting over 10 s, worst of 4 min) |
+| `agent_hub_device_prompt_wait_seconds` | gauge | `device` (how long the oldest of them waited) |
 | `agent_hub_github_budget_limit`, `_remaining` | gauge | `identity`, `resource` (the view of ADR-1051) |
 | `agent_hub_github_budget_reset_timestamp_seconds` | gauge | `identity`, `resource` |
 | `agent_hub_github_budget_floor` | gauge | `identity`, `resource`, `lane` (`read`, `background`: it waits below) |
@@ -134,9 +134,10 @@ The alert rule `agent-hub-device-start-failing` fires while a device has `health
 failures in the window: it takes no new work then while another device can (rule E-78 point 6), and the operator looks
 at it.
 
-The alert rule `agent-hub-device-prompts-late` fires while a prompt waits longer than 10 seconds for its delivery on a
-device for 2 minutes: the runner there is delayed, whatever the load of the machine. The two lines come from the
-memory of the process (`agent_hub.scheduler.delivery.STATE`, no statement), none without a fresh measurement.
+The alert rule `agent-hub-device-prompts-late` fires after a prompt waited longer than 10 seconds for its delivery on a
+device: the runner there is delayed, whatever the load of the machine. The two lines come from the memory of the
+process (`agent_hub.scheduler.delivery.STATE`, no statement) and name the worst of the last 4 minutes, so a delay
+between two writes of this file still reaches the rule, which needs two minutes.
 
 The alert rule `agent-hub-database-per-task` (`deploy/monitoring/alerting/agent-platform.yaml`) fires while
 `agent_hub_database_bytes_per_active_task` stays above 50 MiB for 30 minutes: what a task really needs - its
@@ -504,7 +505,7 @@ def write(
             webhook_measure(connection, now),
             data=volume(data_dir),
             start_failures=health.failures(connection, now),
-            prompt_waits=delivery.STATE.waits(now),
+            prompt_waits=delivery.STATE.worst(now),
             budgets=budgets,
             quota_waits=defects.totals(
                 connection, [*((item.identity, item.resource) for item in budgets), *hub_meter.METER.known()]

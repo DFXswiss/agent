@@ -1043,7 +1043,7 @@ agent-platform task prompt --task <task_id> --cancel <event_id>  # withdraw your
 agent-platform session show --session <session_id>             # also which Claude subscriptions served it (subscriptions) and why it runs on its subscription (subscriptions.decision: quote its text and figures, never compute one)
 agent-platform session interrupt --session <session_id>        # stop the current turn
 agent-platform session stop --session <session_id>
-agent-platform session workvm --session <session_id>          # its work VM: state, size, runtime, command runs
+agent-platform session workvm --session <session_id>          # its work VMs as measured: start, runtime, CPU, memory
 agent-platform session mac --session <session_id>             # its dedicated Macs: waiting, assigned (box), released
 agent-platform wg mac-booking --wg <wg_id>                    # the workgroup's booked Mac (24 h minimum); --book, --assign, --end
 agent-platform wg mac-booking --wg <wg_id> --book <session_id> --hours 48  # a member books it for an agent, 24 to 168 hours
@@ -1265,13 +1265,13 @@ timeline (`memory`: every 5 s the job's bytes and CPU time, the VM's available b
 `summary` of points, missed points, the largest job bytes, the smallest available bytes, the largest pressure, the most
 cores, the peak and whether the OOM killer ended it; null while the hub has none).
 `test show j-…` shows a work VM
-command (`job`, from `session workvm`) or the job of a CI check (named by its audit row `ci.job`) with its timeline the
+command (`job`; only one stored before work VMs stopped being logged, ADR-3022) or the job of a CI check (named by its audit row `ci.job`) with its timeline the
 same way.
 `test log` decrypts the complete output:
 a window of `--limit` bytes from `--offset` (`next_offset` goes on; `truncated` means only the last `stored_bytes` of
 `bytes` were kept), or with `--output FILE` the whole kept log.
-It also reads the full output of a long work VM command
-(its `j-…` job id from `session workvm`).
+It also reads the full output of a long work VM command (`j-…`) of before 2026-12-12.
+A work VM writes no record of its commands (ADR-3022), so nothing lists newer ones.
 A log that does not match its run is refused (`hub_refused`).
 
 A session that needs real Apple hardware orders a **dedicated Mac** (operation `mac.request`, ADR-325): a whole Mac mini
@@ -1280,8 +1280,7 @@ of the device's stock, only for its task, erased completely before another task 
 session's dedicated Macs (`mac_id` `mac-…`, `state` `waiting` with `position` and `reason`, `assigned` with `box`,
 `model`, `chip` and `until`, or `released` with `reason` and `runtime_ms`) and the runtime of the session's and the
 task's Macs.
-Commands on the Mac appear in `session workvm` and `test log` like work VM commands (`workvm_id` is the
-`mac_id`).
+Commands on the Mac are not recorded, like those in a work VM (ADR-3022).
 Where the platform books Macs per workgroup (ADR-1106; the hub switch `mac_booking`), the Mac belongs to the
 workgroup's booking: at least 24 hours (Apple's macOS licence, section 3A(ii)), charged for at least 24 hours to the
 organization, held by one agent of the workgroup at a time.
@@ -2635,7 +2634,9 @@ The two charts of the monitoring page take the ranges `1h`, `5h`, `24h`, `7d`, `
 the hub has them switched on: `monitoring --capacity` gives the free device capacity in percent per step (`points`),
 the devices counted per step (`available`) and per device its own free percent (`devices`, `devices_truncated` when the
 hub cut its device list, `device_points` false when more devices are listed than the chart draws lines for, each
-device's `points` then empty); `monitoring --runner-usage` gives per person the measured CPU in core-seconds of sessions and
+device's `points` then empty, `total_missing` null or why a total is missing: the steps without one, `all` when no step
+has one, and up to 10 devices without a figure with their reason `no_cores` or `no_measurement`; the central executor's
+host is never a device of this chart); `monitoring --runner-usage` gives per person the measured CPU in core-seconds of sessions and
 work VMs with the mean cores and the share (`people`, most first) and the `total`, null where nothing was measured.
 While the hub's rollup pass lags more than an hour, `pending` names the span (`from`, `to`) it has not computed yet:
 the use of that span is in no figure of the answer; `pending` is null when the figures count the whole range.

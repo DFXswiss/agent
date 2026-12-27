@@ -24,6 +24,7 @@
 - `src/agent_guest/harness.py` | GU-01, GU-03, GU-24
 - `src/agent_guest/hook_summary.py` | GU-26
 - `src/agent_guest/hooks.py` | GU-14, GU-19
+- `src/agent_guest/hublink.py` | none - signs in with the hub's single-use code and reports the VM's health at the period the hub names; the hub decides the link's state and its bounds (transport, crypto)
 - `src/agent_guest/journal.py` | GU-21
 - `src/agent_guest/limits.py` | GU-26
 - `src/agent_guest/mcp.py` | AG-01, AG-02, GU-07
@@ -66,6 +67,7 @@
 - `src/agent_guest/control_routes/health.py` | none - reports state
 - `src/agent_guest/control_routes/hook_summary.py` | GU-26
 - `src/agent_guest/control_routes/hooks.py` | GU-02, GU-03, GU-05
+- `src/agent_guest/control_routes/hub_link.py` | none - takes the runner's single-use code of the VM's link to the hub and hands it to the guest's own link; nothing is chosen
 - `src/agent_guest/control_routes/journal.py` | none - journal transport
 - `src/agent_guest/control_routes/journal_checkpoint.py` | AG-03
 - `src/agent_guest/control_routes/metrics.py` | none - reports metrics
