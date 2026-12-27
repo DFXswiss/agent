@@ -3,10 +3,9 @@ ADR-092 section 2, ADR-538 section 6 step P2).
 
 Two writes of a subscription login a device makes without a request, with rules of different reach:
 
-- The further subscriptions - the first program's, and an organization's of the second program (ADR-1882 amendment of
-  2026-12-24) - (`PUT /v1/device/subscriptions/{id}`, `agent_hub.subscriptions.routes`, `may_renew`): a device may
-  re-seal or renew the stored record of the owner when
-
+- The further subscriptions of both programs (ADR-1882 amendments of 2026-12-24 and 2026-12-27) (`PUT
+  /v1/device/subscriptions/{id}`, `agent_hub.subscriptions.routes`, `may_renew`): a device may re-seal or renew the
+  stored record of the owner when
   1. the record lies under an older epoch than the owner's current `CK` epoch (a re-seal), or
   2. the device is the one that measures the owner now (`agent_hub.usage.polling.polls_for`, the rule of the `quota`
      items: one renewing party, because the provider rotates the refresh token with every renewal), or
