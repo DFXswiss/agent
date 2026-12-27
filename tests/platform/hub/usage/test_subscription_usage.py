@@ -573,8 +573,8 @@ def test_the_use_per_person_across_subscriptions(meter: Meter) -> None:
     ]
     # the detail: the subscriptions of a person, the largest estimated share first (a tie: the most tokens)
     assert people[0]["subscriptions"] == [
-        {"subscription_id": sub, "provider": "claude", "tokens": tokens, "token_share": share, "estimated_percent": 30.0}
-        for sub, tokens, share in ((primary, 300, 0.75), (shared, 100, 0.5))
+        {"subscription_id": key, "provider": "claude", "tokens": count, "token_share": share, "estimated_percent": 30.0}
+        for key, count, share in ((primary, 300, 0.75), (shared, 100, 0.5))
     ]
     assert [s["subscription_id"] for s in people[2]["subscriptions"]] == [primary]
     total = answer["people_total"]

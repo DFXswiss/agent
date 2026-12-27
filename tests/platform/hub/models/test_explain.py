@@ -317,7 +317,11 @@ def test_every_candidate_names_its_provider_and_a_record_that_is_gone_none(keys:
         {**access.Candidate(uuid7(), SHARED, None, 30.0, T0).as_json(), "key": str(writer.id), "source": "own"},
     ]
     keys.execute(
-        "UPDATE hub.access_decision SET candidates = candidates || %s::jsonb WHERE session_id = %s",
+        "INSERT INTO hub.access_decision (id, session_id, seq, org_id, device_id, trigger, kind, source, chosen, wait,"
+        " reason, candidates, applied, decided_at) SELECT %s, session_id, 2, org_id, device_id, trigger, kind, source,"
+        " chosen, wait, reason, candidates || %s::jsonb, applied, decided_at FROM hub.access_decision"
+        " WHERE session_id = %s",
+        uuid7(),
         json.dumps(others),
         session,
     )

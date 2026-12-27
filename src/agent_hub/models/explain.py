@@ -34,12 +34,12 @@ is the one the decision was made with and logged.
 A subscription is `{source, provider, subscription_id | label, eligible, reason, free_percent, measured_at,
 placements, rank, until}`: `provider` is its provider family as every list of subscriptions names it (ADR-1882 as
 amended on 2026-12-27), also of one listed without a name, null for a record that no longer exists (a token file and
-the own subscription are the first program's: only its step compares them); `free_percent` is its selection figure at the decision - the share left of its 5-hour window times the share
-left of its week, in percent and unrounded (`agent_hub.models.access.product`, the tighter week of Fable for a Fable
-session, a window the reading does not report whole; null only without a reading or when the reading reports neither
-the 5-hour window nor the week) -, `measured_at` the time of the reading behind it, `placements` the sessions the hub
-had placed on it since that reading (a tie breaker only), `rank` the same figure the choice compares, `reason` why it
-was excluded (null: eligible) and `until` the release of a used-up one.
+the own subscription are the first program's: only its step compares them); `free_percent` is its selection figure at
+the decision - the share left of its 5-hour window times the share left of its week, in percent and unrounded
+(`agent_hub.models.access.product`, the tighter week of Fable for a Fable session, a window the reading
+does not report whole; null only without a reading or when the reading reports neither the 5-hour
+window nor the week) -, `measured_at` the time of the reading behind it, `placements` the sessions the hub had placed
+on it since that reading (a tie breaker only), `rank` the same figure the choice compares, `reason` why it was excluded (null: eligible) and `until` the release of a used-up one.
 
 **What a reader may see by name** (ADR-703, ADR-788; ADR-081 section 6). The names are what the pages already show
 the reader, never more: a further subscription carries its `subscription_id` when it is the reader's own record or the
@@ -48,8 +48,8 @@ a token file carries its `label` when the reader is an active member of the sess
 platform log grants the operator's subscriptions to that organization or, for an admin's private organization while
 the switch `admin_private_accesses` is on, to an organization it is served for (`shared.serving`; the labels
 `GET /v1/orgs/{org}/quotas` shows its members). Any other subscription is listed without a name - its source, its
-provider and its figures only - so the reader still sees how many there were and why the chosen one won. Never an owner, a sealed
-name, a token or a credential.
+provider and its figures only - so the reader still sees how many there were and why the chosen one won. Never an
+owner, a sealed name, a token or a credential.
 """
 
 from __future__ import annotations
