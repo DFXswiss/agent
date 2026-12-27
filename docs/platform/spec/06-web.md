@@ -5206,6 +5206,7 @@ The core is
   "Details" names the first ten workgroups of the policy; "Show all" leads to
   `/settings/connections/vault/workgroups?item=<id>`, the list of all of them, with a search and two orders in the address (`?sort=`): the policy's (the default) and by name.
   There an item that does not open says "not verifiable" with its code above its workgroups, and is read again once the log or the keys of its organization arrive.
+  Its way back leads to the full list of the item's collection, and to the vault's page while the item is not known.
   The volume gate measures the section and the full list with the 24 items of the volume
   user's personal collection (`counts.vault_items`).
 - **Actions** (where the user writes the collection; one primary action, the others in the card's menu, "Revoke" apart

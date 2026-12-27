@@ -37,15 +37,13 @@ import { useAppEnv } from '../../../shell/context';
 import { BUTTON } from '../credentials/DevicePicker';
 import { CARD, CARD_BODY, CARD_HEAD, CARD_TITLE, COUNT, TOOLS } from '../../../screens/task/look';
 import { useReason } from '../github/reason';
-import { ALL_PATH } from './paths';
+import { ALL_PATH, COLLECTION_KEY, collectionPath } from './paths';
 import { VaultForm } from './VaultForm';
 import { VaultItem } from './VaultItem';
 
 /** The items the landing page shows: the first rows of the design's vault table (ADR-796 C2/C3, the calm overview's
  *  ten); every item is on the sub-page. */
 export const LANDING = 10;
-/** The address key of the collection on the sub-page. */
-export const COLLECTION_KEY = 'collection';
 
 /** A row of the lists: the item and what its card needs of the view. */
 interface Row {
@@ -282,12 +280,7 @@ export function VaultSection() {
             </p>
           )}
           {counts !== null && rows.length > 0 && (
-            <Overview
-              total={counts.items}
-              limit={LANDING}
-              allTo={`${ALL_PATH}?${COLLECTION_KEY}=${encodeURIComponent(key)}`}
-              testId="vault.overview"
-            >
+            <Overview total={counts.items} limit={LANDING} allTo={collectionPath(current)} testId="vault.overview">
               {/* the design's card table: the head of its columns from `md`, the rows across the card's width */}
               <div className="-mx-4 min-w-0 border-t border-gray-200" data-testid="vault.table">
                 <div

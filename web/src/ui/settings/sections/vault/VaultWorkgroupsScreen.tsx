@@ -1,7 +1,8 @@
 // Every workgroup that may use one item of the agent vault, the list page
 // `/settings/connections/vault/workgroups?item=<id>` (06-web.md section 8.5): the workgroups of the item's policy by
 // name, in the policy's order or by name, with a search over them. The policy is the hub's, so an item that does not open
-// has its workgroups as well, below "not verifiable" with its code.
+// has its workgroups as well, below "not verifiable" with its code. The way back leads to the item's collection, or to the
+// vault's page while the item is not known.
 import { useEffect, useMemo, useState } from 'react';
 import '../../../../core/i18n/lazy/vault-view';
 import { requestErrorCode } from '../../../../core/requests/client';
@@ -14,7 +15,7 @@ import { useAppEnv } from '../../../shell/context';
 import { useWorkgroupNames } from '../../ReleaseChoice';
 import { BUTTON } from '../credentials/DevicePicker';
 import { useReason } from '../github/reason';
-import { ALL_PATH } from './paths';
+import { ALL_PATH, collectionPath } from './paths';
 import { Unverifiable } from './Unverifiable';
 import { useOrgOf, useWorkgroupTexts } from './VaultPolicy';
 
@@ -106,7 +107,7 @@ export function VaultWorkgroupsScreen() {
     <FullListPage<Item>
       listId="settings.vault.workgroups"
       title={t('vault-view.policy.wgs.label')}
-      back={{ to: ALL_PATH, label: t('vault.title') }}
+      back={{ to: entry === null ? ALL_PATH : collectionPath(entry.meta), label: t('vault.title') }}
       {...(code !== null && {
         intro: (
           <div className="flex flex-wrap items-center gap-x-3 gap-y-2">

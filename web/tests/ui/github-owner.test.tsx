@@ -290,6 +290,34 @@ describe('the overview', () => {
       }
     });
 
+    it('waits for the profile when it is opened before that, then asks for the organization of the address', async () => {
+      const t = await taskWorld();
+      const other = '0190f000-0000-7000-8000-0000000000d2';
+      const asked: string[] = [];
+      for (const org of [t.org, other])
+        t.client.on(`GET /v1/orgs/${org}/github/invented`, () => {
+          asked.push(org);
+          return many(11);
+        });
+      for (const [query, orgs] of [
+        [`?org=${other}`, [other]],
+        ['', [t.org, other]],
+      ] as const) {
+        act(() => t.store.update('me', (me) => ({ ...me, profile: null })));
+        asked.length = 0;
+        mount(t, SCREEN, `${LIST}${query}`);
+        // neither "unknown owner" nor a failure, and no organization asked yet
+        expect(screen.getByTestId('github-owner.loading')).toBeInTheDocument();
+        expect(screen.queryByTestId('github-owner.none')).toBeNull();
+        expect(asked).toEqual([]);
+        profile(t, [t.org, other]);
+        await waitFor(() => expect(listed()).toHaveLength(11));
+        expect(asked).toEqual(orgs);
+        expect(screen.queryByTestId('github-owner.loading')).toBeNull();
+        cleanup();
+      }
+    });
+
     it('says a failed read and reads again, and shows no list for an unknown owner', async () => {
       const t = await world();
       let failing = true;
