@@ -1,7 +1,7 @@
 // The two reads of a GitHub owner's overview page (ADR-2895, `core/github/owner.ts`): every field of an answer, the
 // organizations asked and what of them is shown, the query, and a refused answer out of form.
 import { describe, expect, it } from 'vitest';
-import { entryParams, findOwner, loadEntries, loadOwner, OwnerError } from '../../../src/core/github/owner';
+import { entryParams, loadEntries, loadOwner, OwnerError, readOwner } from '../../../src/core/github/owner';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { taskWorld } from '../tasks/world';
 import { counts, entries, entry, file, type Json, page, repo } from './answers';
@@ -65,51 +65,9 @@ describe('the page', () => {
         throw new HubError('unavailable', 503);
       })
       .on(`GET /v1/orgs/${t.org}/github/invented`, () => page());
-    const found = await findOwner(t.context, [OTHER, third, t.org], 'invented');
-    expect(found.pages.map((item) => item.org)).toEqual([t.org]);
-    expect(found.failed).toEqual([{ org: third, code: 'unavailable' }]);
-  });
-
-  it('keeps the order of the organizations, whichever answers first', async () => {
-    const t = await taskWorld();
-    const [late, first, second] = [
-      OTHER,
-      '0190f000-0000-7000-8000-00000000beef',
-      '0190f000-0000-7000-8000-00000000feed',
-    ];
-    const answers: string[] = [];
-    const refuse = (): never => {
-      throw new HubError('unavailable', 503);
-    };
-    let release = () => {};
-    const waiting = new Promise<void>((resolve) => (release = resolve));
-    let refused = () => {};
-    const after = new Promise<void>((resolve) => (refused = resolve));
-    t.client
-      .on(`GET /v1/orgs/${late}/github/invented`, async () => {
-        await waiting;
-        answers.push(late);
-        return page();
-      })
-      .on(`GET /v1/orgs/${t.org}/github/invented`, () => {
-        answers.push(t.org);
-        release();
-        return page();
-      })
-      .on(`GET /v1/orgs/${first}/github/invented`, async () => {
-        await after;
-        // the refusal of the second organization has settled
-        await new Promise((resolve) => setTimeout(resolve, 0));
-        refuse();
-      })
-      .on(`GET /v1/orgs/${second}/github/invented`, () => {
-        refused();
-        refuse();
-      });
-    const found = await findOwner(t.context, [late, t.org, first, second], 'invented');
-    expect(answers).toEqual([t.org, late]);
-    expect(found.pages.map((item) => item.org)).toEqual([late, t.org]);
-    expect(found.failed.map((item) => item.org)).toEqual([first, second]);
+    expect(await readOwner(t.context, OTHER, 'invented')).toEqual({ page: null });
+    expect(await readOwner(t.context, third, 'invented')).toEqual({ code: 'unavailable' });
+    expect(await readOwner(t.context, t.org, 'invented')).toMatchObject({ page: { org: t.org } });
   });
 
   it.each<[string, Json]>([
