@@ -44,7 +44,9 @@ workspace's in the order of `shared` (newest change first), then the others by o
 (descending), then user ID.
 
 With `limit` (1 to 200) at most that many rows of each list, with `part` (`subscriptions`, `people`) one page of that
-list (`answer`); every figure stays the one of the whole answer.
+list (`answer`); every figure stays the one of the whole answer. `subscription` narrows a page of `people` to the use of
+one subscription, so its figures and `people_total` are those of this subscription alone; `part=sessions` with
+`subscription` and `user` is the whole `by_session` of a person page by page (`Asked`).
 
 Per person across every subscription of the answer (`people` and `people_total`, `people_of`; the owner's decision of
 2026-12-11: "ich will wissen welcher mitarbeiter wieviel kontigent verbraucht hat, von welchem abo er es verbraucht hat
@@ -134,6 +136,23 @@ ROWS = (
 """The use of the records `ids`, each from its own start `sinces` to `until`: one row per person, organization and
 session with the first and the last slot and the sums. Every figure of the answer comes from these rows, so an answer
 reads the use of all of its subscriptions in one statement and one snapshot."""
+OF_PERSON = (
+    "WITH u AS MATERIALIZED (SELECT r.session_id, min(r.slot) AS first, max(r.slot) AS last, "
+    + ", ".join(f"sum(r.{name})::bigint AS {name}" for name in COUNTS)
+    + " FROM hub.subscription_usage r WHERE r.credential_id = %(record)s AND r.user_id = %(user)s"
+    " AND r.slot >= %(since)s AND r.slot < %(until)s AND (%(every)s OR r.org_id = ANY(%(orgs)s::uuid[]))"
+    " GROUP BY r.session_id)"
+    " SELECT n.total, p.session_id, p.first, p.last, "
+    + ", ".join(f"p.{name}" for name in COUNTS)
+    + " FROM (SELECT count(*) AS total FROM u) n LEFT JOIN LATERAL"
+    " (SELECT u.session_id, u.first, u.last, "
+    + ", ".join(f"u.{name}" for name in COUNTS)
+    + " FROM u WHERE %(last)s::timestamptz IS NULL OR u.last < %(last)s::timestamptz"
+    " OR (u.last = %(last)s::timestamptz AND u.session_id > %(session)s::uuid)"
+    " ORDER BY u.last DESC, u.session_id LIMIT %(limit)s) p ON true ORDER BY p.last DESC, p.session_id"
+)
+"""The sessions of one person on one record in its span, the latest use first, from a place on, and in every row their
+whole number - also in the one empty row of a page without a session."""
 PLACES = "SELECT id, task_id, wg_id, org_id FROM hub.session WHERE id = ANY(%s::uuid[])"
 READABLE = (
     "SELECT a.wg_id FROM hub.wg_access a JOIN hub.wg w ON w.id = a.wg_id"
@@ -208,6 +227,40 @@ def narrowed(session: str | None, task: str | None) -> Narrow:
         except ValueError:
             raise HubError("request_invalid", detail={"pointers": [f"/{name}"]}) from None
     return Narrow(**found)
+
+
+@dataclass(frozen=True)
+class Asked:
+    """What a page of `people` or `sessions` is about: the use of one subscription only, of one person on it, and the
+    order of the people."""
+
+    subscription: UUID | None = None
+    user: UUID | None = None
+    sort: str | None = None
+
+
+ALL_USE = Asked()
+SHARE, BY_TOKENS = "share", "tokens"
+"""The values of `sort` of `people`: by the share of the quota (`_consumed`, the list's own order), or by the tokens."""
+
+
+def asked(part: str | None, narrow: Narrow, *, subscription: str | None, user: str | None, sort: str | None) -> Asked:
+    """`subscription`, `user` and `sort` of a request; `400 request_invalid` with the pointer of the first one that is
+    malformed, missing (`part=sessions` needs the first two) or no matter of the list `part`, as the filter `narrow` is
+    none of `part=sessions`."""
+    found: dict[str, UUID | None] = {}
+    for name, value, parts in (("subscription", subscription, ("people", "sessions")), ("user", user, ("sessions",))):
+        try:
+            found[name] = parse_uuid(value)
+        except ValueError:
+            raise HubError("request_invalid", detail={"pointers": [f"/{name}"]}) from None
+        if (value is None and part == "sessions") or (value is not None and part not in parts):
+            raise HubError("request_invalid", detail={"pointers": [f"/{name}"]})
+    if part == "sessions" and narrow.on:
+        raise HubError("request_invalid", detail={"pointers": ["/session" if narrow.session is not None else "/task"]})
+    if sort is not None and (part != "people" or sort not in (SHARE, BY_TOKENS)):
+        raise HubError("request_invalid", detail={"pointers": ["/sort"]})
+    return Asked(found["subscription"], found["user"], sort)
 
 
 def window_span(name: str, reading: Mapping[str, Any] | None, now: datetime) -> Span:
@@ -456,11 +509,20 @@ def answer(
     narrow: Narrow = Narrow(),
     platform: PlatformState | None = None,
     wanted: ordered.Wanted | None = None,
+    about: Asked = ALL_USE,
 ) -> dict[str, Any]:
     """`GET /v1/me/subscriptions/usage` (module docstring); `platform` the verified platform state (the operator's pool
     counts for the caller's workspace only with it); `wanted` the request of `limit`, `part` and `before`
-    (module docstring)."""
+    (module docstring), `about` what its page is about: a subscription the answer does not list for the caller has no
+    use here, as one nobody used."""
     listed = _listed(connection, caller, name, fixed, now, platform)
+    if about.subscription is not None:
+        listed = [item for item in listed if item.record == about.subscription]
+    result: dict[str, Any] = {"period": name}
+    if fixed is not None:
+        result.update(since=format_time(fixed.since), until=format_time(fixed.until))
+    if wanted is not None and wanted.part == "sessions":
+        return {**result, "part": wanted.part, **_sessions(connection, caller, listed, about.user, wanted)}
     unread: list[Listed] = []
     if wanted is not None and wanted.part == "subscriptions" and not narrow.on:
         # an own subscription is listed with and without use: only those of the page are read
@@ -486,9 +548,6 @@ def answer(
     if len(found) + len(unread) > MAX_ANSWER:
         count = len(found) + len(unread)
         LOG.warning("subscriptions_usage_over_answer user=%s count=%d bound=%d", caller, count, MAX_ANSWER)
-    result: dict[str, Any] = {"period": name}
-    if fixed is not None:
-        result.update(since=format_time(fixed.since), until=format_time(fixed.until))
     people, people_total = people_of([entry for _, entry, _ in found], pairs)
     if wanted is None:
         for _, entry, kept in found:
@@ -504,11 +563,11 @@ def answer(
         body["subscriptions"] = _shown(connection, caller, [rows[item.record] for item in page.rows], wanted.limit)
         body |= {"subscriptions_total": page.total} if wanted.part is None else page.extra()
     if wanted.part in (None, "people"):
-        body |= _people(people, people_total, wanted)
+        body |= _people(people, people_total, wanted, about.sort)
     return {**result, **body}
 
 
-PARTS = ("subscriptions", "people")
+PARTS = ("subscriptions", "people", "sessions")
 """The lists of the answer a request with `part` reads page by page."""
 OWN, WORKSPACE, OTHER = range(3)
 """The groups of `subscriptions` in the order of a page: the own ones as in the whole list, then the workspace's, then
@@ -554,10 +613,55 @@ def _shown(
     ]
 
 
-def _people(people: list[dict[str, Any]], people_total: dict[str, Any], wanted: ordered.Wanted) -> dict[str, Any]:
+def _sessions(
+    connection: Connection, caller: UUID, listed: Sequence[Listed], user: UUID | None, wanted: ordered.Wanted
+) -> dict[str, Any]:
+    """A page of the sessions of the person `user` on one subscription (`listed`: at most one), the latest use first,
+    then the session ID, as `by_session` lists them. The database orders and cuts them (`OF_PERSON`), whatever number of
+    sessions a person has; only those of the page are placed."""
+    after = None if wanted.before is None else ordered.parsed(wanted.before, (int, str))
+    if after is not None:
+        try:
+            after = (_EPOCH + timedelta(microseconds=-int(after[0])), str(UUID(str(after[1]))))
+        except (ValueError, OverflowError):
+            raise HubError("request_invalid", detail={"pointers": ["/before"]}) from None
+    rows: list[tuple[UUID, Use]] = []
+    total = 0
+    for item in listed:
+        params = {
+            "record": item.record,
+            "user": user,
+            "since": slot_of(item.span.since),
+            "until": item.span.until,
+            "every": caller in (item.owner, user),
+            "orgs": item.workspace or [],
+            "last": None if after is None else after[0],
+            "session": None if after is None else after[1],
+            "limit": wanted.limit + 1,
+        }
+        for count, session, first, last, *sums in connection.execute(OF_PERSON, params).fetchall():
+            total = count
+            if session is not None:
+                rows.append((session, Use(first, last, tuple(sums))))
+    kept, more = ordered.paging.cut(rows, wanted.limit)
+    places = places_of(connection, {session for session, _ in kept}, caller)
+    cursor = None
+    if more:
+        session, use = kept[-1]
+        cursor = ordered.cursor((-((use.last - _EPOCH) // timedelta(microseconds=1)), str(session)))
+    return {"sessions": _by_session(dict(kept), places), "next_before": cursor, "total": total}
+
+
+_EPOCH = ordered.paging.EPOCH
+
+
+def _people(
+    people: list[dict[str, Any]], people_total: dict[str, Any], wanted: ordered.Wanted, sort: str | None
+) -> dict[str, Any]:
     """`people` with `limit`: at most that many people, each with at most as many `subscriptions` and their number
-    (`subscriptions_count`); with `part` a page of them."""
-    page = ordered.page(people, _consumed, (int, float, int, str), before=wanted.before, limit=wanted.limit)
+    (`subscriptions_count`); with `part` a page of them in the order `sort`. `people_total` is of all of them."""
+    place = _most_tokens if sort == BY_TOKENS else _consumed
+    page = ordered.page(people, place, (int, float, int, str), before=wanted.before, limit=wanted.limit)
     rows = [
         {
             **person,
@@ -566,7 +670,12 @@ def _people(people: list[dict[str, Any]], people_total: dict[str, Any], wanted: 
         }
         for person in page.rows
     ]
-    return {"people": rows, **({"people_total": people_total} if wanted.part is None else page.extra())}
+    return {"people": rows, "people_total": people_total, **({} if wanted.part is None else page.extra())}
+
+
+def _most_tokens(person: Mapping[str, Any]) -> tuple[int, float, int, str]:
+    """The order `tokens` of `people`: the most tokens, the user ID, in the form of `_consumed`."""
+    return (0, 0.0, -person["tokens"], person["user_id"])
 
 
 def _fullest(item: Mapping[str, Any]) -> tuple[bool, float, int, str]:

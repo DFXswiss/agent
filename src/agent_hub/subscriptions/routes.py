@@ -347,17 +347,23 @@ async def get_subscriptions_usage(
     session: str | None = None,
     task: str | None = None,
     part: str | None = None,
+    subscription: str | None = None,
+    user: str | None = None,
+    sort: str | None = None,
     before: str | None = None,
     limit: str | None = None,
 ) -> dict[str, Any]:
-    user, now = user_id(principal), context.clock()
+    caller, now = user_id(principal), context.clock()
     name, fixed = usage.checked(period, since, until, now)
     narrow = usage.narrowed(session, task)
     wanted = ordered.asked(usage.PARTS, part=part, before=before, limit=limit)
+    about = usage.asked(part, narrow, subscription=subscription, user=user, sort=sort)
 
     def work(connection: Any) -> dict[str, Any]:
         platform = platform_state(connection, context.config.platform_root_key)
-        return usage.answer(connection, user, name, fixed, now, narrow=narrow, platform=platform, wanted=wanted)
+        return usage.answer(
+            connection, caller, name, fixed, now, narrow=narrow, platform=platform, wanted=wanted, about=about
+        )
 
     return await _in_transaction(context, work)
 

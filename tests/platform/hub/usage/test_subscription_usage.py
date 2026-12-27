@@ -605,6 +605,66 @@ def test_the_use_is_read_by_pages(meter: Meter) -> None:
         )
         [person_row] = cut["people"]
         assert (person_row["user_id"], len(person_row["subscriptions"])) == (people[0]["user_id"], 1)
-    assert refused(browser, path, period="week", part="sessions") == ["/part"]
+    assert refused(browser, path, period="week", part="hours") == ["/part"]
     assert refused(browser, path, period="week", before="x") == ["/before"]
     assert refused(browser, path, period="week", part="people", before="x") == ["/before"]
+
+
+def test_the_people_and_the_sessions_of_one_subscription_are_read_by_pages(meter: Meter) -> None:
+    """The use of one subscription per person, and every session of a person on it: what the caller sees in the whole
+    answer and nothing more - the owner everything, a member the use by the shared organization, on another owner's own
+    subscription the caller's sessions alone, and somebody else nothing."""
+    writer, reader, stranger = meter.scene.writer, meter.scene.reader, meter.scene.stranger
+    private, further = _record(meter, writer, primary=True), _record(meter, writer, primary=False)
+    _use(meter, further, writer, orgs=[meter.desk.org])
+    for _ in range(3):
+        task, session = meter.session("subscription")
+        _prompts(meter, task, writer, reader)
+        for record in (private, further):
+            for person in (writer, reader):
+                assert _push(meter, session, record, triggered_by=person.id) == ("ok", None)
+    path, week = "/v1/me/subscriptions/usage", {"period": "week"}
+
+    def sessions(caller: Actor, record: str, person: Actor, limit: int = 2) -> list[dict[str, Any]]:
+        about = {"part": "sessions", "subscription": record, "user": person.id}
+        rows, totals = walk(caller.browser, path, "sessions", limit=limit, **week, **about)
+        assert totals == {len(rows)}
+        return rows
+
+    for caller in (writer, reader):
+        whole = {entry["subscription_id"]: entry for entry in _usage(caller, "period=week")["subscriptions"]}
+        for record in (private, further):
+            listed = {person["user_id"]: person["by_session"] for person in whole[record]["people"]}
+            assert set(listed) == ({reader.id} if (caller, record) == (reader, private) else {writer.id, reader.id})
+            for person in (writer, reader):
+                for limit in (1, 2, 3):
+                    assert sessions(caller, record, person, limit) == listed.get(person.id, [])
+            for sort in ("share", "tokens"):
+                about = {"part": "people", "subscription": record, "sort": sort}
+                rows, totals = walk(caller.browser, path, "people", limit=1, **week, **about)
+                assert totals == {len(listed)}
+                assert {row["user_id"]: row["tokens"] for row in rows} == {
+                    person["user_id"]: person["tokens"] for person in whole[record]["people"]
+                }
+                assert all([item["subscription_id"] for item in row["subscriptions"]] == [record] for row in rows)
+    page = writer.browser.get(path, params={**week, "part": "people", "subscription": further, "limit": "1"}).json()
+    assert (page["people_total"]["people"], page["people_total"]["sessions"]) == (2, 3)
+    assert sessions(stranger, further, writer) == sessions(stranger, private, writer) == []
+    assert sessions(writer, new_id(), writer) == []
+
+
+def test_a_page_of_the_use_names_its_wrong_parameter(meter: Meter) -> None:
+    browser, path, one = meter.scene.writer.browser, "/v1/me/subscriptions/usage", new_id()
+    for asked, pointer in (
+        ({"part": "sessions"}, "/subscription"),
+        ({"part": "sessions", "subscription": one}, "/user"),
+        ({"part": "sessions", "subscription": one, "user": one, "task": one}, "/task"),
+        ({"part": "sessions", "subscription": one, "user": one, "session": one}, "/session"),
+        ({"part": "sessions", "subscription": one, "user": one, "sort": "share"}, "/sort"),
+        ({"part": "sessions", "subscription": one, "user": one, "before": "x"}, "/before"),
+        ({"part": "subscriptions", "subscription": one}, "/subscription"),
+        ({"part": "people", "user": one}, "/user"),
+        ({"part": "people", "sort": "name"}, "/sort"),
+        ({"part": "people", "subscription": "x"}, "/subscription"),
+    ):
+        assert refused(browser, path, period="week", **asked) == [pointer], asked

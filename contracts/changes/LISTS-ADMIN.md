@@ -19,6 +19,8 @@ A request without the new parameters gets the answer of before; only the monitor
 - `api/org-subscriptions.request.json`: optional `limit`, `part` (`subscriptions`, `program_records`), `before`, `need`, `state` and `sort` (`attention`, `waiting`); the response: `subscriptions_total` and `program_records_total`, or the page of the part, with `records=sealed` the `records` and `addresses` of its rows.
 - `api/subscriptions-list.request.json`: optional `limit`, `part` (`subscriptions`, `shared`), `before`, `provider`, `need`, `state`, `sort` (`attention`, `created`) and `via`; the response: `subscriptions_total`, `shared_total` and `groups`, or the page of the part, with the `own_addresses` of its rows or with `groups`.
 - `api/subscriptions-usage.request.json`: optional `limit`, `part` (`subscriptions`, `people`) and `before`; the response: `subscriptions_total`, `people_count` of a subscription, `by_session_count` of a person in it and `subscriptions_count` of a person, or the page of the part.
+  A page of `people` also names `people_total`, takes `sort` (`share`, `tokens`) and with `subscription` counts the use of that subscription alone.
+  `part=sessions` with `subscription` and `user` is one page of all sessions of that person on that subscription.
 - `api/subscriptions-summary.request.json`: optional `limit`, `sort` (`least_free`, `usable_again`) and, with `variant`, `before`; the response: `subscriptions_total` and `next_before` of a variant, `subscriptions_total` of each total of `sections` and `orgs_total` of the urgency holds.
   With `part` (`owner_requests`, `urgency_holds`, `parts`, `subscriptions`), `section` and `provider` the answer is one page of that list: `part`, `entries`, `next_before` and `total`, both variants null; it is ordered and fetched as every summary is (`order`).
 - `api/subscription-limits.request.json`: optional `limit`; the response: with it `total`.
@@ -36,7 +38,7 @@ A request without the new parameters gets the answer of before; only the monitor
 - A name the clients seal is unknown to the hub, so no list is ordered or searched by it; only the names of the support people are the hub's own.
 - With `limit` the owner requests come with the longest waiting first and the parts of a total with the least free first, as on their pages; without it both keep the order of before.
 - `least_free` and `usable_again` read the limits of now: a subscription can change its place between two pages.
-- The lists inside a row of the usage end at `limit`, and their numbers say how many there are; they have no pages of their own.
+- The lists inside a row of the usage end at `limit`, and their numbers say how many there are; the people of a subscription and the sessions of a person on it have pages of their own (`subscription`, `user`).
 
 - `need`, `state`, `sort`, `provider` and `via` go with `limit` or `part` only, and a total counts the rows they leave.
 - A page of subscriptions by `attention` or `waiting` follows the need of now: a row can change its place between two pages.
