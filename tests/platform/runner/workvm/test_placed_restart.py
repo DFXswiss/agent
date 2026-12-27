@@ -28,7 +28,7 @@ from agent_runner.runplace.source import CANCEL, GONE, WORK_START, Source
 from agent_runner.runplace.target import CUT_OFF, Target
 from agent_runner.runplace.wiring import TARGET_ATTRIBUTE
 from agent_runner.sync.http import HubTransportError
-from agent_runner.workvm import lifetime, runkeep, service, testrun
+from agent_runner.workvm import lifetime, resultfiles, runkeep, service, testrun
 from agent_runner.workvm.jobs import ShellResult
 from agent_runner.workvm.manager import WorkVms
 from agent_runner.workvm.testrun import TestRuns as Runs
@@ -888,15 +888,12 @@ def test_a_result_the_runner_before_kept_is_never_settled_or_offered_again(
     cannot be removed. Red before: it took the run up again and settled it a second time, and so did a runner after one
     more restart."""
     monkeypatch.setattr(placed_target, "STOP_S", 0.05)
-    remove_parts = placed_target._remove_parts
 
-    def left(root: Any, placement: str | None, *kept: Any) -> None:
-        if placement is None:
-            raise OSError("read-only")
-        remove_parts(root, placement, *kept)
+    def left(*_args: Any) -> None:
+        raise OSError("read-only")
 
     if looked == "files left":
-        monkeypatch.setattr(placed_target, "_remove_parts", left)
+        monkeypatch.setattr(placed_target, "_sweep_parts", left)
     hub = FakeHub(choose=lambda refused: DEVICE_B)
     forgetting = asyncio.Event()
 
@@ -940,7 +937,9 @@ def test_a_result_the_runner_before_kept_is_never_settled_or_offered_again(
         return result or {}
 
     assert carried(scene, hub, then, prepare=prepare).get("state") == (None if looked == "late" else "passed")
-    assert sum("runplace ran " in line for line in scene[DEVICE_B].world.logs) == 1
+    logs = scene[DEVICE_B].world.logs
+    assert sum("runplace ran " in line for line in logs) == 1
+    assert any("runplace files_left" in line for line in logs) == (looked == "files left")
 
 
 @pytest.mark.parametrize("fails", ["removal", "listing", "stalled"])
@@ -1000,41 +999,74 @@ def test_a_result_whose_record_cannot_be_removed_goes_with_it_after_the_next_res
     assert any("record_left" in line for line in logs) == (fails != "stalled")
 
 
-@pytest.mark.parametrize("other", ["old result", "lost record"])
-def test_the_record_of_another_run_never_holds_the_lease_of_a_run_that_goes_on(
+OLD = "0193002d-0000-7000-8000-0000000000f1"
+"""An attempt from before that nobody goes on with."""
+
+
+class Stalled:
+    """A disk that does not answer while it removes what is left of `OLD`, until `goes`."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.removing, self.goes = threading.Event(), threading.Event()
+        remove, sweep = runkeep._remove, placed_target._sweep_parts
+
+        def slow(root: Any, names: Any) -> None:
+            if any(OLD in name for name in names):
+                self.wait()
+            remove(root, names)
+
+        def slow_sweep(root: Any, needed: Any) -> None:
+            if list(root.glob(f"{OLD}.*.parts")):
+                self.wait()
+            sweep(root, needed)
+
+        monkeypatch.setattr(runkeep, "_remove", slow)
+        monkeypatch.setattr(placed_target, "_sweep_parts", slow_sweep)
+
+    def wait(self) -> None:
+        self.removing.set()
+        assert self.goes.wait(30)
+
+
+async def leave(first: Target, other: str) -> str:
+    """Put `other` of the attempt `OLD` beside the one run of `first`; the attempt of that run."""
+    keep = first.runs.keep
+    assert keep is not None
+    ((task, placement),) = await keep.placed()
+    if other == "left files":
+        root = resultfiles.directory(first.scratch)
+        root.mkdir(parents=True, exist_ok=True)
+        (root / f"{OLD}.{task}.parts").write_bytes(b"x")
+        return placement
+    begun = await keep.get(runkeep.PLACED, task, placement)
+    assert begun is not None
+    assert await keep.put(runkeep.PLACED, task, OLD, begun if other == "old result" else {})
+    if other == "old result":
+        ended = START - timedelta(days=1)
+        async with first.runs.store.db.connection() as conn:
+            await conn.execute(
+                "INSERT INTO runner.placed_result (placement_id, operation_id, session_id, source, sealed, sig,"
+                " outcome, kept_at, keep_until) VALUES (%s, %s, %s, %s, %s, %s, 'passed', %s, %s)",
+                (OLD, OP, SESSION, DEVICE_A, bytes(48), "A" * 86, ended, ended),
+            )
+    return placement
+
+
+@pytest.mark.parametrize("other", ["old result", "lost record", "left files"])
+def test_what_is_left_of_another_run_never_holds_the_lease_of_a_run_that_goes_on(
     scene: dict[str, Device], monkeypatch: pytest.MonkeyPatch, other: str
 ) -> None:
-    """Red before: the run was taken up only once the record of an old result, or one nobody can go on with, was
-    removed, however long that took."""
+    """Red before: the run was taken up only once the record of an old result, one nobody can go on with or left result
+    files were removed, however long that took."""
     hub = FakeHub(choose=lambda refused: DEVICE_B)
     runs_on(scene)
-    old, remove = "0193002d-0000-7000-8000-0000000000f1", runkeep._remove
-    removing, goes, alive = threading.Event(), threading.Event(), asyncio.Event()
-
-    def slow(root: Any, names: Any) -> None:
-        if any(old in name for name in names):
-            removing.set()
-            assert goes.wait(30)
-        remove(root, names)
+    alive = asyncio.Event()
 
     async def then(first: Target, following: Callable[[], Target], run: asyncio.Task[dict[str, Any]]) -> dict[str, Any]:
         await follows(scene)
         await stop(first)
-        keep = first.runs.keep
-        assert keep is not None
-        ((task, placement),) = await keep.placed()
-        begun = await keep.get(runkeep.PLACED, task, placement)
-        assert begun is not None
-        assert await keep.put(runkeep.PLACED, task, old, begun if other == "old result" else {})
-        if other == "old result":
-            ended = START - timedelta(days=1)
-            async with first.runs.store.db.connection() as conn:
-                await conn.execute(
-                    "INSERT INTO runner.placed_result (placement_id, operation_id, session_id, source, sealed, sig,"
-                    " outcome, kept_at, keep_until) VALUES (%s, %s, %s, %s, %s, %s, 'passed', %s, %s)",
-                    (old, OP, SESSION, DEVICE_A, bytes(48), "A" * 86, ended, ended),
-                )
-        monkeypatch.setattr(runkeep, "_remove", slow)
+        placement = await leave(first, other)
+        disk = Stalled(monkeypatch)
         second = following()
         post = second.post
 
@@ -1045,23 +1077,23 @@ def test_the_record_of_another_run_never_holds_the_lease_of_a_run_that_goes_on(
             return await post(path, body)
 
         second.post = noted
-        judging = asyncio.create_task(judged(second))
         try:
-            await until(removing.is_set)
+            await judged(second)
+            await until(disk.removing.is_set)
             await asyncio.wait_for(alive.wait(), 20)
             await ends(scene)
             result = await run
-            assert not goes.is_set()
         finally:
-            goes.set()
-        await judging
+            disk.goes.set()
         await until(lambda: all(task.done() for task in (*second.tasks.values(), second.taking) if task))
+        await until(lambda: second.sweeping is not None and second.sweeping.done() and not second.runs.forgetting)
         assert await second.runs.keep.placed() == []
+        assert list(resultfiles.directory(second.scratch).glob("*.parts")) == []
         assert rows(scene[DEVICE_B], "SELECT count(*) FROM runner.placed_result") == [(0,)]
         return result
 
     assert carried(scene, hub, then)["state"] == "passed"
-    lost = f"runner.testrun attempt_lost placement_id={old}"
+    lost = f"runner.testrun attempt_lost placement_id={OLD}"
     assert (lost in scene[DEVICE_B].world.logs) == (other == "lost record")
 
 
@@ -1174,13 +1206,13 @@ def test_a_placed_run_its_device_cannot_go_on_with_leaves_nothing_there(scene: d
     assert rows(scene[DEVICE_B], "SELECT count(*) FROM runner.placed_result") == [(0,)]
 
 
-@pytest.mark.parametrize("case", ["command", "lifetime", "record"])
+@pytest.mark.parametrize("case", ["command", "lifetime", "record", "stalled"])
 def test_a_run_no_target_takes_up_keeps_its_vm_only_as_long_as_its_command_may_run(
-    scene: dict[str, Device], case: str
+    scene: dict[str, Device], monkeypatch: pytest.MonkeyPatch, case: str
 ) -> None:
     """The hub stopped placing runs on the device, so the reconcile step asks no target to follow any. With a lifetime
     the VM goes from the end of the work on, so a look that comes a round later is still in time (red before: such a
-    look came after the lifetime)."""
+    look came after the lifetime). The record of another run that a disk does not let go of holds none of it."""
     policy = lifetime.Policy(limit=testrun.DEFAULT_TIMEOUT + 100, finalize=60, teardown=60)
     over = testrun.DEFAULT_TIMEOUT + testrun.LOST_SECONDS
     if case == "lifetime":
@@ -1192,6 +1224,9 @@ def test_a_run_no_target_takes_up_keeps_its_vm_only_as_long_as_its_command_may_r
         await follows(scene)
         await stop(first)
         first.follow = lambda orders: None  # type: ignore[method-assign]
+        if case == "stalled":
+            await leave(first, "lost record")
+        disk = Stalled(monkeypatch)
         runs = carrier(scene, hub).runs
         await runs.reconcile()
         await runs.workvms.reconcile()
@@ -1216,7 +1251,10 @@ def test_a_run_no_target_takes_up_keeps_its_vm_only_as_long_as_its_command_may_r
         assert rows(scene[DEVICE_B], VMS) == [("running", None)]
         runs.workvms.volume_away = looked
         await runs.files_pass()
+        assert rows(scene[DEVICE_B], VMS) == [("deleted", "restart")]
+        assert disk.removing.is_set() == (case == "stalled")
+        disk.goes.set()
+        await until(lambda: not runs.forgetting)
         assert (runs.placed_here, await runs.keep.placed()) == ({}, [])
 
     carried(scene, hub, then, lifetimes={DEVICE_B: lambda: policy} if case == "lifetime" else None)
-    assert rows(scene[DEVICE_B], VMS) == [("deleted", "restart")]

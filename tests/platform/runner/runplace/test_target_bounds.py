@@ -756,7 +756,7 @@ def test_a_start_removes_the_files_of_results_it_no_longer_keeps(tmp_path: Path)
     kept, gone = (tmp_path / f"{placement}.{TASK}.parts" for placement in (PLACEMENT, OPERATION))
     for path in (kept, gone):
         path.write_bytes(b"x")
-    target._remove_parts(tmp_path, None, {PLACEMENT})
+    target._sweep_parts(tmp_path, {PLACEMENT}.__contains__)
     assert (kept.exists(), gone.exists()) == (True, False)
 
 

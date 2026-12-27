@@ -60,7 +60,6 @@ import contextlib
 import secrets
 import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -147,6 +146,8 @@ class Target:
     resumed: asyncio.Future[None] | None = None
     taking: asyncio.Future[None] | None = None
     """The one task that takes up the runs of the daemon before this one (`_take_up`)."""
+    sweeping: asyncio.Future[None] | None = None
+    """The one task that removes the result files the daemon before this one left (`_sweep`)."""
     left: set[str] = field(default_factory=set)
     """The attempts this daemon stopped with a record of their job: their VM is the next daemon's."""
     stopped: bool = False
@@ -158,7 +159,8 @@ class Target:
         """The daemon stops (module docstring): leave every attempt to the next one, or bring it to its result, within
         `STOP_S`. What is not done by then ends with the daemon's other tasks (`lifecycle`)."""
         self.stopped = True
-        going = {task for task in (*self.tasks.values(), self.taking, self.resumed) if task and not task.done()}
+        started = (*self.tasks.values(), self.taking, self.resumed, self.sweeping)
+        going = {task for task in started if task and not task.done()}
         for task in going:
             task.cancel()
         if going and (late := (await asyncio.wait(going, timeout=STOP_S))[1]):
@@ -209,9 +211,24 @@ class Target:
             if placement not in self.before:
                 work = self._guarded(placement, here.task_id, self._carry_on(placement, here))
                 self.tasks[placement] = asyncio.ensure_future(work)
+        if not resumed.cancelled() and resumed.exception() is None:  # else the kept results are unknown
+            self.sweeping = asyncio.ensure_future(self._sweep())
         for placement, here in found.items():
             if placement in self.before:
                 await self._forget(here.task_id, placement)
+
+    async def _sweep(self) -> None:
+        """Remove the result files of attempts this device neither keeps a result of nor carries, in a task of its own:
+        no lease waits for the disk. Every attempt of the daemon before this one is known by then (`_take_up`), and a
+        new one is in `tasks` before it writes a file."""
+
+        def needed(placement: str) -> bool:
+            return placement in self.tasks or placement in self.kept
+
+        try:
+            await bulkio.run(_sweep_parts, resultfiles.directory(self.scratch), needed)
+        except OSError as error:  # files nobody asks for: the next start tries again
+            self.log(f"runner.runplace files_left error={type(error).__name__}")
 
     # -- one attempt ---------------------------------------------------------------------------------------------
 
@@ -791,10 +808,6 @@ class Target:
             self.before.add(placement)
             work = self._drop(placement) if passed else self._resumed(placement, bytes(sealed), sig, outcome)
             self.tasks[placement] = asyncio.ensure_future(work)
-        try:
-            await bulkio.run(_remove_parts, resultfiles.directory(self.scratch), None, {str(row[0]) for row in rows})
-        except OSError as error:  # files nobody asks for: the next start tries again
-            self.log(f"runner.runplace files_left error={type(error).__name__}")
 
     async def _resumed(self, placement: str, sealed: bytes, sig: str, outcome: str) -> None:
         ended = await self._report(placement, "ended", outcome=outcome)
@@ -874,10 +887,15 @@ def _parts_of(root: Path, placement: str) -> list[Path]:
     return sorted(root.glob(f"{placement}.*.parts"))
 
 
-def _remove_parts(root: Path, placement: str | None, kept: AbstractSet[str] = frozenset()) -> None:
-    """Remove the parts of `placement`; with None those of every placement that is not in `kept`."""
-    for path in root.glob("*.parts") if placement is None else _parts_of(root, placement):
-        if path.name.split(".")[0] not in kept:
+def _remove_parts(root: Path, placement: str) -> None:
+    for path in _parts_of(root, placement):
+        path.unlink(missing_ok=True)
+
+
+def _sweep_parts(root: Path, needed: Callable[[str], bool]) -> None:
+    """Remove the parts of every placement that is not `needed`, asked right before each removal."""
+    for path in root.glob("*.parts"):
+        if not needed(path.name.split(".")[0]):
             path.unlink(missing_ok=True)
 
 

@@ -525,6 +525,8 @@ class TestRuns:
     placed_known: asyncio.Event = field(default_factory=asyncio.Event)
     """`reconcile` looked at the attempts of the runner before this one (`placed_here`): the target takes them up at
     once, since their leases go on while the device's own runs are still judged."""
+    forgetting: dict[str, asyncio.Task[bool]] = field(default_factory=dict)
+    """Per attempt nobody can go on with the removal of its record (`_forget_aside`)."""
     settled: asyncio.Event = field(default_factory=asyncio.Event)
     """`reconcile` judged every run of the runner before this one."""
     resumed: set[str] = field(default_factory=set)
@@ -2058,10 +2060,9 @@ class TestRuns:
         still runs, or whose end was kept (`_keep_end`), waits in `placed_here` for the target to take it up
         (`agent_runner.runplace.target`). One whose VM is gone before that waits there as well, with the end `vm_lost`
         and the last output that was kept, so its session hears of it at once. Without a record that can be read it
-        goes, once the others are known, and the hub's lease ends the attempt."""
-        lost: list[tuple[str, str]] = []
+        goes (`_forget_aside`), and the hub's lease ends the attempt."""
         for task_id, placement in [] if self.keep is None else await self.keep.placed():
-            if placement in self.placed_here or placement in self.carrying:
+            if placement in self.placed_here or placement in self.carrying or placement in self.forgetting:
                 continue
             assert self.keep is not None
             begun = await self.keep.get(runkeep.PLACED, task_id, placement)
@@ -2073,15 +2074,19 @@ class TestRuns:
                 begun = begun if begun.get("ended") is not None else {**begun, "ended": _gone(begun.get("saved"))}
             if begun is None or vm is None:
                 self.store.log(f"runner.testrun attempt_lost placement_id={placement}")
-                lost.append((task_id, placement))
+                self._forget_aside(task_id, placement)
                 continue
             self.placed_here[placement] = PlacedHere(task_id, vm, begun)
             state = "survived" if survived else "attempt_ended"
             self.store.log(f"runner.testrun {state} placement_id={placement} workvm_id={vm.id}")
         self.placed_known.set()
-        for task_id, placement in lost:
-            assert self.keep is not None
-            await self.keep.forget(task_id, placement)
+
+    def _forget_aside(self, task_id: str, placement: str) -> None:
+        """Remove the record of an attempt nobody can go on with, in a task of its own: a disk that does not answer
+        never holds the look at the other attempts nor the passes that delete VMs in time."""
+        if self.keep is not None and placement not in self.forgetting:
+            self.forgetting[placement] = task = asyncio.create_task(self.keep.forget(task_id, placement))
+            task.add_done_callback(lambda _done: self.forgetting.pop(placement, None))
 
     async def _placed_pass(self) -> None:
         """Delete the VM of an attempt in `placed_here` whose command's time is over: the hub names no attempts to this
@@ -2107,8 +2112,7 @@ class TestRuns:
                 continue
             self.store.log(f"runner.testrun attempt_untaken placement_id={placement}")
             await self.workvms.delete(here.vm, reason="restart")
-            if self.keep is not None:
-                await self.keep.forget(here.task_id, placement)
+            self._forget_aside(here.task_id, placement)
 
     async def _cancel_placement(self, run_id: str, placement: str) -> None:
         """A placed run that ended in a restart: its VM is the target's; the hub ends the attempt, so nothing runs on
