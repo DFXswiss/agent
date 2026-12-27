@@ -997,7 +997,8 @@ def test_the_hub_takes_the_facts_only_from_limits_api_2() -> None:
 
 # --- a label that names who waits for whom (#3317) ----------------------------------------------------------------
 
-GRAPHQL_REPO = "https://api.github.com/repos/octo-org/graphql-client"
+API = "https://api.github.com"
+GRAPHQL_REPO = f"{API}/repos/octo-org/graphql-client"
 WAIT_SPELLINGS = ("waits-for:owner-login", "Waits-For:dev-one", " waits-for:dev-one ", "waits-for:")
 
 
@@ -1060,6 +1061,12 @@ def test_a_label_that_names_a_person_is_named_for_the_hub(store_dsn: str, name: 
         ({"url": f"{GRAPHQL_REPO}/issues/5", "method": "PATCH", "body": '{"labels":["waits-for:dev-one"]}'}, True),
         ({"url": f"{GRAPHQL_REPO}/issues/5/labels", "method": "POST", "body": '["bug"]'}, False),
         ({"url": f"{GRAPHQL_REPO}/issues/5/comments", "method": "POST", "body": '{"body":"waits-for:a"}'}, False),
+        # a repository whose name holds the words of a label route is no label route by itself
+        ({"url": f"{GRAPHQL_REPO}-issues/releases", "method": "POST", "body": '{"name":"waits-for:dev-one"}'}, False),
+        ({"url": f"{GRAPHQL_REPO}-issues", "method": "PATCH", "body": '{"name":"waits-for:dev-one"}'}, False),
+        ({"url": f"{API}/repos/octo-org/labels/releases", "method": "POST", "body": '{"name":"waits-for:a"}'}, False),
+        ({"url": f"{GRAPHQL_REPO}-issues/labels", "method": "POST", "body": '{"name":"waits-for:dev-one"}'}, True),
+        ({"url": f"{API}/repositories/7/issues/5/labels", "method": "POST", "body": '["waits-for:dev-one"]'}, True),
     ],
 )
 def test_a_web_request_that_writes_such_a_label_is_named(params: dict[str, Any], person: bool) -> None:

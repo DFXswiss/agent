@@ -51,6 +51,8 @@ DECODE_ROUNDS = 8
 _TARGETS = re.compile(r"issues|labels", re.IGNORECASE)
 """Every route that puts a label on an issue or pull request names one of them (under `/repos/{o}/{r}` and
 `/repositories/{id}` alike)."""
+_REPOSITORY = re.compile(r"^.*?\b(?:repos(?:/+[^/]+){2}|repositories/+[^/]+)(?:/+|$)", re.IGNORECASE | re.DOTALL)
+"""The start of a REST path up to the name of its repository, which may hold the words of `_TARGETS` itself."""
 GRAPHQL = re.compile(r"graphql", re.IGNORECASE)
 """A path that names GraphQL in any reading (`readings`): the GraphQL endpoint (also of `review_once.web_facts`)."""
 _MUTATION = re.compile(r"mutation", re.IGNORECASE)
@@ -347,4 +349,6 @@ def person_text(method: str, path: str, text: str, query: str = "") -> bool:
     # a REST path may name GraphQL as well, in the name of its owner or repository: then both readings count
     if any(GRAPHQL.search(reading) for reading in paths) and _person_graphql(text, query):
         return True
-    return any(_TARGETS.search(reading) for reading in paths) and (_person_pairs(query) or _person_body(text))
+    # the names of the owner and the repository say nothing about the route
+    routes = [_REPOSITORY.sub("", reading, count=1) for reading in paths]
+    return any(_TARGETS.search(route) for route in routes) and (_person_pairs(query) or _person_body(text))
