@@ -15,12 +15,14 @@ from typing import Any
 from uuid import UUID
 
 import httpx
+import pytest
 
 from agent_hub.audit.chain import AuditRow, append_audit
 from tests.platform.contracts.audit_details import valid_detail
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.events.support import Scene
 from tests.platform.hub.orgs.support import Actor, World, new_id
+from tests.platform.hub.scheduler.test_runner_version_timing import HubTime
 
 NOT_CONTRACT = {"contract": False}
 
@@ -209,6 +211,21 @@ class Reads:
         response = self.get(resource, **query)
         assert response.status_code == 200, response.text
         return dict(response.json())
+
+    def timed(self, monkeypatch: pytest.MonkeyPatch) -> Callable[..., tuple[float, dict[str, Any]]]:
+        """`ok` with the time of its one request at the hub in ms (ADR-1191 section 2, `HubTime`): from the request
+        handed to the application to the last byte of its answer. The check of the contract, which the test client makes
+        around each call and loads on its first one, is no part of it."""
+        hub_time = HubTime(self.hub.app.middleware_stack)
+        monkeypatch.setattr(self.hub.app, "middleware_stack", hub_time)
+
+        def ask(resource: str, **query: Any) -> tuple[float, dict[str, Any]]:
+            before = len(hub_time.seconds)
+            body = self.ok(resource, **query)
+            assert len(hub_time.seconds) == before + 1, "a measured call makes exactly one request"
+            return hub_time.seconds[-1] * 1000, body
+
+        return ask
 
     def refused(self, resource: str, wg: str | None = None, **query: Any) -> tuple[int, dict[str, Any]]:
         client = self.fleet.client(self.scene.device)
