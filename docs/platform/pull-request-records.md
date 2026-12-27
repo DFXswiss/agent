@@ -386,6 +386,7 @@ This part is built and active without a switch.
 - The page shows the notes in a card of their own (`ui/records/PullNotes.tsx`), the newest five and a link to the list page of all (`ui/records/PullNotesAll.tsx`), and a session reads them with `pull.note_list`.
 - A `github.comment` that is a note and nothing else is refused on a pull request of a listed, coordinated core repository (`note_instead`).
   Comments that another part of the platform or a check reads keep their own rules: review comments, local CI reports, visual review comments, release records and the commands of the CI controller.
+  So does the coordinator's closing comment, which a session posts unchanged while the hub does not keep the closing as a record; the runner knows it by its last fact line.
 - Comments posted before stay on GitHub.
 
 ### What follows a record instead of a comment

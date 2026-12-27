@@ -521,13 +521,15 @@ A credential is in one of the two tables only, and "active approval key" means e
 
 - Endpoint: `GET /v1/me/approval-passkeys`
   - Right: user
-  - Request → Response: `?limit=&after=&first=` (all optional) → `{rp_id,approval_passkeys:[{credential_id,public_key,created_at}],sign_in_passkeys:[{credential_id,public_key,created_at}],sign_in_unusable,total,next_after}`
+  - Request → Response: `?limit=&after=&first=` (all optional) → `{rp_id,approval_passkeys:[{credential_id,public_key,created_at}],sign_in_passkeys:[{credential_id,public_key,created_at}],sign_in_unusable,next_after}`
     One page of the caller's active approval keys in one order over both kinds: the sign-in passkeys, then the dedicated ones; `limit` (1 to 100, default 100) is the most keys of both lists together.
     `after` is the `next_after` of the page before (null at the end; opaque, any other text `400 request_invalid`), so every active key is reached; a sign-in passkey used while the pages are read may move before them.
     `first` is the credential ID of a key to put at the front: an active usable key of the caller comes first on the first page and is left out of every later page that names it too; any other credential ID is ignored without a hint, a text that is none is `400 request_invalid`.
     `approval_passkeys` are the active dedicated ones, oldest first; `public_key` is the 65-byte point (b64u), from which the browser builds the allowed-signers line and the fingerprint.
     `sign_in_passkeys` are the caller's active sign-in passkeys, the most recently used first (`last_used_at`, then `credential_id`).
-    `sign_in_unusable` counts those this page left out because their stored key is no point of P-256; `total` is the number of the caller's active keys of both kinds without those.
+    A key whose stored key is no point of P-256 cannot approve and is on no page.
+    `sign_in_unusable` is the number of sign-in passkeys the page left out for that reason; a client adds it up over the pages it reads.
+    A page reads and checks its own rows and one more, and the answer names no number of all keys: only the point of each key tells whether it counts, so that number would cost work that grows with the person's keys on every page.
 - Endpoint: `POST /v1/me/approval-passkeys/register/begin`
   - Right: user
   - Request → Response: `{assertion}` (a fresh assertion of an active sign-in passkey over the challenge of `POST /v1/me/recovery/begin`, as for `passkeys/register/begin {add:true}`) → `{ceremony_id,options}`
@@ -745,6 +747,29 @@ The platform never writes an allowed-signers list: the line of a retired approva
     `state` is `open`, `taken` or `refused` (with the controller's one `reason` `unknown_check`).
     While the row stays open, a read derives from the kept pull request `not_open` (the pull request closed), `not_the_head` (its head was pushed over) or `expired` (older than one hour).
     Audit `pr.ci_start {event, state, reason, checks}`; read audit `read.workgroup.ci_starts`; while the switch is off the routes do not exist (`404`)
+- Endpoint: `POST /v1/orgs/{org}/workflow-run-requests` **(contracts/changes/WORKFLOW-RUNS.md)**
+  - Right: org:member, and the target's: org:admin for develop, staging and main (`403 forbidden` reason `org_admin`); for the branch of an open pull request org:admin, or wg:write in a workgroup of a task it is linked to (reason `wg_write`)
+  - Request → Response: `{action:"start", repo, workflow, branch, idempotency_key}` / `{action:"rerun", repo, run_id, all?, idempotency_key}` → the request `{id, repo, action, workflow, branch, number, head_sha, run_id, failed_only, actor_id, state, reason, created_at, ended_at, run}`, `state` `queued`.
+    The user in person, a local agent and the hosted orchestrator ask alike; the agent of a session is refused (`403 mode_needs_instruction`) and keeps its operations of ADR-1259.
+    What may run where is the reviewed list `agent_hub.workflowruns.catalog`; its hard deny (deploy, release, prd, prod, production, publish in the file name) is an assertion of its own that no entry lifts, and a re-run follows the same list.
+    At most one heavy run at a time holds the slot of a branch, whoever started it: an unfinished kept run (`hub.gh_workflow_run`) or a request that waits, is being sent or whose run the hub does not see yet (at most ten minutes).
+    Refusals `409 conflict`, each audited `denied`, by the target: `not_permitted`, `branch_unknown`, `no_open_pull`, `several_pulls`, `fork_head`,
+    `head_unknown` (the hub does not know the repository of the head yet, its reader or its mirror of the pull request is not current,
+    or a push of the branch to another commit arrived and no read of the reader that began more than five minutes after it names the reviewed head), `not_the_head` (reader and mirror name different heads) and `review1_missing` (any workflow on the branch of a pull request without a clean Review 1 of its head, because GitHub runs the branch's own workflow file).
+    By the run: `run_unknown` (not kept, or the hub does not know its branch or the repository of that branch), `fork_head` (a run of a fork), `run_held` (it waits for an approval), `nothing_failed`, `not_the_head`,
+    `inputs_unknown` (a re-run keeps its run's inputs: a run somebody else dispatched of a workflow that takes inputs),
+    `run_active` with `run_id` or `request` (what holds the slot) and `runs_unknown` (the hub's copy of the runs is not whole and current, a delivery of a run that may be the branch's could not be applied, or an unfinished run of it has a workflow file the hub does not know).
+    Before all of them, as for every write on a pull request: `led_by_other` while another orchestrator of the user leads the pull request of the branch or of the run (ADR-2807, `agent_hub.orchestration.gate`).
+    The same user's same `idempotency_key` answers the first request again, with other fields `409 conflict` reason `idempotency_mismatch`.
+    The job `workflowruns.send` (every 5 seconds) judges the request again, commits its claim and sends it once: `sent`, `refused` (also `expired` after one hour without a writer, `rights_lost`, `run_changed`, `no_open_pull` when the branch has another pull request by then, `led_by_other`, or GitHub's answer `http_<status>`) or `unsettled` (GitHub may have taken it; never sent again).
+    Right before the call, when it holds its token, it judges the claimed request once more as a whole - right, repository, pull request, slot and the attempt of a re-run - and ends it `refused` with that reason when it no longer applies (`base_mismatch` when the pull request got another base since the claim).
+    Audit `pr.workflow_run {event, action, reason}` with the acting agent
+- Endpoint: `GET /v1/orgs/{org}/workflow-run-requests/{request}` / `GET /v1/orgs/{org}/workflow-runs?repo=&branch=` **(contracts/changes/WORKFLOW-RUNS.md)**
+  - Right: org:member / org:member
+  - Request → Response: → the request, with `run` `{id, attempt, status, conclusion}` once the hub keeps the run GitHub named for it (without such an answer the only run it can be), else null / → `{repo, workflows:[{workflow, kind, start, rerun}], runs:[{id, attempt, workflow, kind, branch, head_sha, status, conclusion, created_at}], current, cut}`.
+    `workflows` are the permitted ones with the places they start and re-run at (`develop`, `staging`, `main`, `pull` for the branch of an open pull request); `runs` the newest 30 kept runs of the repository or of its own `branch`, each at its newest attempt; a run of a fork names its branch as `<repository ID>:<branch>`, and `branch` is null while the hub does not know it.
+    `current` is false while the hub's copy of the runs - with `branch` those of that branch - may miss some; nothing is read at GitHub.
+    `404 not_found` for a request or a repository the organization does not hold; read audit `read.org.workflow_run_request` / `read.org.workflow_runs`
 - Endpoint: `GET /v1/workgroups/{wg}/release-approvals?repo=&number=` / `POST …/release-approvals` **(ADR-1821, only while the switch `merge_requests` is on)**
   - Right: wg:read / wg:write, a person in the browser only (no agent, `agents.scope.EXCEPTIONS`; a session `403 mode_needs_instruction`)
   - Request → Response: → `{requests:[release_approval_request], target}` / `{target, seq, text, proposal_sig, credential_id, signature, exception?, review?}` → `release_approval_request`: one approval of the release text `dfx-agent-release-v1` the device of deploy target `target` proposed as mailbox entry `seq` (`hub.release_request`, `hub.release_approval`).
@@ -7414,6 +7439,7 @@ A `github.comment` whose text is a visual review comment names `visual_comment:{
 While the visual record decides, on a listed coordinated core repository such a comment is `rejected` with `params_invalid` and answers `review_record:{refused:"visual_recorded"}`, so no visual review comment is posted; otherwise it is decided as without the field and answers none.
 A `github.comment` that is a note and nothing else names `plain_comment:{repo,number}` ([ADR-2925](../adr/2925-notes-about-a-pull-request-stay-on-the-platform.md)), only to a hub with `limits.api` 15 (the device state's `limits.api` is 15 since this change).
 Not such a note are an A38 review comment, a local CI report, a visual review comment, a comment with `release_record` or a release record's marker and a command of the CI controller (`/agent-ci run`); the runner leaves the field out for them.
+Neither is the closing comment of the coordinator, which a session posts unchanged while the hub does not keep the closing as a record (`agent_hub.coordinator.texts.closing_comment`): the runner knows it by its last fact line.
 On a pull request of a listed coordinated core repository such a comment is `rejected` with `params_invalid` and answers `review_record:{refused:"note_instead"}`, and nothing is posted; its message sends the session to `pull.note`.
 On an issue and in every other repository it is decided as without the field; the rule has no switch.
 H3h, the notice record of a `github.update_issue` that closes a pull request or a `github.update_pull_request` that sets `waits-for:<login>` (docs/platform/pull-request-records.md, "Closing and notice records"; `agent_hub.operations.notice_records`), is decided only while the switches `pull_records` and `pull_records_notice` are on.

@@ -31,8 +31,8 @@ Agent (the owner's decision of 2026-12-19, superseding a separate merge App of A
   of another organization or outside the scope is refused `not_found` before any token is asked.
 
 - **The hub's meter** (`agent_hub.github_budgets.hub_meter`, ADR-1914 section 2a): every request names the
-  installation whose token serves its repository (`meter_identity_on` of the token source, ADR-2842; `meter_identity` of
-  a source with one installation), so ADR-2032 S0's counter counts it under that credential and the exit
+  installation its token was minted for (`metered_token` of the token source, ADR-2842; `meter_identity` of a source
+  with one installation), so ADR-2032 S0's counter counts it under that credential and the exit
   `merge_writer`, the lane `write` (`hub_meter.LANE_OF_EXIT`); the meter takes every answer's rate headers, GitHub's
   word, and an answer of GitHub's rate limit (a `403` or `429` naming it, a GraphQL `RATE_LIMITED`) as a held write, so
   the writer's credential appears in the capacity view and each such wait is a recorded defect.
@@ -82,7 +82,7 @@ _DEQUEUE = "mutation($id: ID!) { dequeuePullRequest(input: {id: $id}) { mergeQue
 SCOPE_REFUSED = "not_found"
 """The code of a request outside the organization's known scope (`AppWriter.access`, ADR-1778): ended for good."""
 SCOPE_UNKNOWN = "scope_unknown"
-"""The code of a request outside the scope while the scope is not known yet (`AppWriter.known`): put back, never
+"""The code of a request on whose repository the scope does not decide yet (`AppWriter.access`): put back, never
 ended."""
 
 assert TIMEOUT_SECONDS < ANSWER_SECONDS
@@ -104,22 +104,19 @@ class AppWriter:
         self,
         tokens: TokenSource,
         *,
-        access: Callable[[str, str], bool],
-        known: Callable[[str], bool] = lambda repo: True,
+        access: Callable[[str, str], bool | None],
         transport: httpx.BaseTransport | None = None,
         api_url: str = API_URL,
     ) -> None:
         self._tokens = tokens
         self._access = access
         """Whether organization `org` may have repository `repo` written through the installation the provider holds
-        (`agent_hub.github_access.Scope.permits`, ADR-1778): a request outside it is refused `not_found` before a
+        (`agent_hub.github_access.Scope.permission`, ADR-1778): a request outside it is refused `not_found` before a
         token is asked - its merge `refused`, its reads `WriterError` - so another organization's repository and one
-        outside the scope look alike."""
-        self._known = known
-        """Whether the scope decides on a repository (`Scope.decides`): GitHub has answered what the installation of its
-        account reaches.
-        Before that a request outside `access` is no refusal: its merge and its reads raise `WriterError`
-        `scope_unknown`, so the executor puts it back and asks again, and ends nothing for good."""
+        outside the scope look alike. None while the scope does not decide on the repository yet (`Scope.decides`,
+        GitHub has not answered what the installation of its account reaches), which is no refusal: the merge and the
+        reads raise `WriterError` `scope_unknown`, so the executor puts the request back and asks again, and ends
+        nothing for good. One question with one answer: another thread refreshes the scope meanwhile."""
         from agent_hub import github_calls  # noqa: PLC0415 - here, so the module's imports stay as they are
 
         self._client = github_calls.counted(  # every request counted (ADR-2032 S0); the client is as before
@@ -160,48 +157,56 @@ class AppWriter:
 
     # --- the token -------------------------------------------------------------------------------------------------
 
-    def _token(self, request: Pinned, scope: Mapping[str, str]) -> str:
+    def _token(self, request: Pinned, scope: Mapping[str, str]) -> tuple[str, str | None]:
         """A token of exactly the request's repository and `scope` from the shared provider, for the organization that
-        asked (`request.org`, module docstring)."""
+        asked (`request.org`, module docstring), and the installation it was minted for as the hub's meter names it
+        (None for a source without one): the credential of this very token, whatever installation serves the repository
+        when GitHub answers."""
+        named = getattr(self._tokens, "metered_token", None)
         try:
-            return self._tokens.token(request.repo, scope, org=request.org)
+            if callable(named):
+                token, identity = named(request.repo, scope, org=request.org)
+                return str(token), identity
+            token = self._tokens.token(request.repo, scope, org=request.org)
         except TokenUnavailable as refused:
             raise WriterError(f"token_{refused.code}") from None
+        return token, getattr(self._tokens, "meter_identity", None)
 
     def _call(
         self, method: str, path: str, request: Pinned, scope: Mapping[str, str], **options: Any
     ) -> httpx.Response:
         """One call with a token of the request's repository and `scope`; a 401 drops that token at the provider and
         asks once more."""
-        from agent_hub import github_calls  # noqa: PLC0415 - as in `__init__`, so the module's imports stay as they are
-
-        token = self._token(request, scope)
-        named = github_calls.identified(self._identity(request.repo))  # S0 counts it under its credential
-        answer = self._client.request(
-            method, path, headers={"Authorization": f"token {token}"}, extensions=named, **options
-        )
-        self._measure(path, answer, request.repo)
+        token, identity = self._token(request, scope)
+        answer = self._sent(method, path, token, identity, options)
         if answer.status_code == 401:
             self._tokens.drop(request.repo, scope, token, org=request.org)
-            token = self._token(request, scope)
-            answer = self._client.request(
-                method, path, headers={"Authorization": f"token {token}"}, extensions=named, **options
-            )
-            self._measure(path, answer, request.repo)
+            token, identity = self._token(request, scope)  # perhaps of another installation: its own identity
+            answer = self._sent(method, path, token, identity, options)
         return answer
 
-    def _identity(self, repo: str) -> str | None:
-        """The installation of `repo` as the hub's meter names it (module docstring); None for a source without one."""
-        of_repo = getattr(self._tokens, "meter_identity_on", None)
-        return of_repo(repo) if callable(of_repo) else getattr(self._tokens, "meter_identity", None)
+    def _sent(
+        self, method: str, path: str, token: str, identity: str | None, options: Mapping[str, Any]
+    ) -> httpx.Response:
+        """One request with `token`, counted (S0) and measured under the credential that token is (`identity`)."""
+        from agent_hub import github_calls  # noqa: PLC0415 - as in `__init__`, so the module's imports stay as they are
 
-    def _measure(self, path: str, answer: httpx.Response, repo: str) -> None:
+        answer = self._client.request(
+            method,
+            path,
+            headers={"Authorization": f"token {token}"},
+            extensions=github_calls.identified(identity),
+            **options,
+        )
+        self._measure(path, answer, identity)
+        return answer
+
+    def _measure(self, path: str, answer: httpx.Response, identity: str | None) -> None:
         """The answer in the hub's meter (`hub_meter`, lane `write`, ADR-1914 section 2a): GitHub's rate headers, and a
         held request when GitHub refused it for its rate limit; the request itself ADR-2032 S0 counts (`_call`)."""
         resource = hub_meter.GRAPHQL if path == "/graphql" else hub_meter.CORE
-        identity, now = self._identity(repo), time.time()
         hub_meter.measure(
-            identity, answer.status_code, answer.headers, lane=hub_meter.WRITE, resource=resource, now=now
+            identity, answer.status_code, answer.headers, lane=hub_meter.WRITE, resource=resource, now=time.time()
         )
 
     def _read(self, method: str, path: str, request: Pinned) -> httpx.Response:
@@ -218,14 +223,12 @@ class AppWriter:
 
     # --- the reads -------------------------------------------------------------------------------------------------
 
-    def _permitted(self, request: Pinned) -> bool:
-        return self._access(request.org, request.repo)
-
     def _scoped(self, request: Pinned) -> None:
-        """`WriterError` for a request outside the organization's scope (`access`): `not_found` once the scope is
-        known, `scope_unknown` before (`known`)."""
-        if not self._permitted(request):
-            raise WriterError(SCOPE_REFUSED if self._known(request.repo) else SCOPE_UNKNOWN)
+        """`WriterError` for a request outside the organization's scope (`access`): `not_found` once the scope decides
+        on its repository, `scope_unknown` before."""
+        permitted = self._access(request.org, request.repo)
+        if not permitted:
+            raise WriterError(SCOPE_UNKNOWN if permitted is None else SCOPE_REFUSED)
 
     def merged_at(self, request: Pinned) -> str | None:
         self._scoped(request)
@@ -253,8 +256,10 @@ class AppWriter:
         if isinstance(errors, list) and any(
             isinstance(item, dict) and item.get("type") == RATE_LIMITED for item in errors
         ):
+            from agent_hub import github_calls  # noqa: PLC0415 - as in `__init__`
+
             wait = hub_meter.wait_of(answer.headers, time.time())
-            identity = self._identity(request.repo)
+            identity = answer.request.extensions.get(github_calls.IDENTITY)  # the credential it spent (`_call`)
             hub_meter.METER.held(identity, hub_meter.GRAPHQL, lane=hub_meter.WRITE, seconds=wait)
             raise WriterError("rate_limited")
         return found
@@ -299,10 +304,13 @@ class AppWriter:
         did), False when that is not known (the executor then keeps the request alive) - also while the scope is not
         known. A request outside a known scope raises `WriterError` `not_found`: the hub cannot take it out, and the
         executor settles it (`executor._out_of_queue`)."""
-        if not self._permitted(request) and self._known(request.repo):
-            raise WriterError(SCOPE_REFUSED)
         try:
             self._scoped(request)
+        except WriterError as refused:
+            if refused.code == SCOPE_REFUSED:
+                raise
+            return False
+        try:
             pull = self._pull(request)
             if pull is None or pull[1] is None:
                 return True
@@ -317,9 +325,10 @@ class AppWriter:
     # --- the write -------------------------------------------------------------------------------------------------
 
     def merge(self, request: Pinned, method: str) -> Written:
-        if not self._permitted(request):  # outside the organization's scope: nothing asked (ADR-1778)
-            if not self._known(request.repo):  # not known yet: no refusal, the executor puts it back unwritten
-                raise WriterError(SCOPE_UNKNOWN)
+        permitted = self._access(request.org, request.repo)
+        if permitted is None:  # not decided yet: no refusal, the executor puts it back unwritten
+            raise WriterError(SCOPE_UNKNOWN)
+        if not permitted:  # outside the organization's scope: nothing asked (ADR-1778)
             return Written("refused", code=SCOPE_REFUSED)
         return self._merge(request, method)
 

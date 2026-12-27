@@ -4,7 +4,7 @@ This document is part of [ADR-2032](../adr/2032-webhook-deliveries-replace-githu
 It was read from the code at commit `a3896471`.
 
 It lists every request that `src/agent_hub`, `src/agent_platform` and `src/agent_core` send to GitHub, without tests and without `src/agent_doubles`.
-The IDs H-01 to H-100 are stable; H-67 to H-70 are not used.
+The IDs H-01 to H-112 are stable; H-67 to H-70 are not used.
 
 Three findings shape the plan:
 
@@ -84,8 +84,8 @@ It is a `ScopedReaderApp` over E2 when the settings of the DFX Agent App exist, 
   - Job `centralbuilds.loop` → `run` → `Heads.read` → `_one`.
 - **E2, the other paths:**
   - Job `dfx_app.verify` → `verify` and `verify_head_read`.
-  - `HubTokens.token` → `writer_token` → `_token`, called by E4 and E5.
-  - `installed_repositories` ← `Scope.refresh_installed` ← the passes of the reader, `glance.stages`, `centralbuilds.loop` and `merging.execute`.
+  - `HubTokens.metered_token` (`token`) → `writer_token` → `_token`, called by E4 and E5.
+  - `DfxAppProvider.reach` (whose repositories are `installed_repositories`) ← `Scope.refresh_installed` ← the passes of the reader, `glance.stages`, `centralbuilds.loop` and `merging.execute`.
 - **E3:** `Scope.refresh_installed` (the same four jobs) and `InstallationTokens.token` ← `AppWriter._token`, only with a provisioning record `writer=yes`.
 - Amended on 2026-12-22: package S1a (#2090) adds one caller to E2 and E3 each, the job `deliveryledger.compare`: `DfxAppProvider.hook_page` (E2) and `AppHookDeliveries.page`, a subclass of `_AppHttp` (E3), list the deliveries of the App's own webhook with its JWT (`GET /app/hook/deliveries`); no new exit.
   The redelivery (`POST /app/hook/deliveries/{id}/attempts`) comes with S1c.
@@ -103,6 +103,8 @@ It is a `ScopedReaderApp` over E2 when the settings of the DFX Agent App exist, 
 - Amended on 2026-12-24: #2549 adds one caller to E2, the job `records.outside_light` (`agent_hub.records.outside_light.Dispatches`, role `coordinator`, operation `actions.dispatch`), only while the switch `pull_records_outside_hub` acts; it sends H-77 for a pull request outside the core list.
   With the role `coordinator` and the existing operation `actions.dispatch` it sends H-77, `POST /repos/{o}/{r}/actions/workflows/{file}/dispatches`, once per light workflow of a marked intent `ci_dispatch` or `ci_recover`, and nothing else (`Dispatcher._call`); it reads nothing at GitHub.
   Each marked intent is sent at most once (`prflow.live` leaves it out), at most `LIMIT` 100 per page and `PAGES` 10 pages per pass every 30 s; no new exit.
+- Amended on 2026-12-26: #2810 adds one caller to E2, the job `workflowruns.send` (`agent_hub.workflowruns.sender.Sender`, role `coordinator`, operations `actions.dispatch` and `actions.runs`).
+  It sends H-111 or H-112 once per request a user's agent stored (contracts/changes/WORKFLOW-RUNS.md), at most `LIMIT` 20 per pass every 5 s, and reads nothing at GitHub; no new exit.
 - Amended on 2026-12-24: #2490 adds one caller to the reader client (E1 and E2), the job `release.overview` (`agent_hub.release.overview.run_pass` → `read_one`), only while the switch `merge_requests` is on.
   For an open release pull request of DFXswiss/agent it asks GraphQL once per pair of its head and the head of `main`: one query per 100 commits `main` does not have (`PAGES` 40 at most) and one for the names of the migrations and the feature switches at both commits.
   The client's rate guard is asked before each read, every answer carries `rateLimit`, and a failed read is asked again after `RETRY` 60 seconds at the earliest.
@@ -265,6 +267,8 @@ One row per distinct call site: one endpoint in one function.
 | H-108 | src/agent_hub/pulls/review_carry.py | `Reads.entries` | GraphQL | `Entries`: `Commit.file(path){mode oid}` of the changed files at four commits | The same comparison | One per 50 files (`FILES_PER_QUERY`) | Reader, GraphQL bucket | The mode and blob of each changed file | Per commit, immutable |
 | H-109 | src/agent_hub/pulls/review_carry.py | `Reads.pull` | REST | `GET …/pulls/{n}` | The same comparison, only outside the core repositories | One per comparison | Reader, core bucket (note 1) | Whether it is open, its head, its base branch and the default branch | Seconds |
 | H-110 | src/agent_hub/pulls/review_carry.py | `Reads.retargeted` | GraphQL | `RETARGETS`: `PullRequest.timelineItems` of the changes, forced pushes and deletions of the base branch | The same comparison, only when everything else proved the review | One per comparison | Reader, GraphQL bucket | Whether the base branch of the pull request was ever changed or rewritten | Until the next change |
+| H-111 | src/agent_hub/workflowruns/sender.py | `send` | REST | `POST …/actions/workflows/{file}/dispatches` | `workflowruns.send` for a stored start | Once per request, never retried | WRITE; `actions.dispatch` | Start a permitted workflow | Not replaceable |
+| H-112 | src/agent_hub/workflowruns/sender.py | `send` | REST | `POST …/actions/runs/{id}/rerun-failed-jobs` or `…/rerun` | `workflowruns.send` for a stored re-run | Once per request, never retried | WRITE; `actions.runs` | Run a finished run again | Not replaceable |
 
 Notes:
 
@@ -703,6 +707,8 @@ The packages are those of ADR-2032 section 9; `-` means the row stays unchanged.
 | H-108 | `c-key` | No delivery names a file's mode and blob | Once per head, its result kept (ADR-2930) | - |
 | H-109 | `c-key` | The hub keeps no base branch of a pull request outside the core repositories | Once per comparison, its result kept (ADR-2930) | - |
 | H-110 | `c-key` | The deliveries the hub received name a change of the base branch, but a lost one would be missed, so they prove none | Once per proven comparison, its result kept (ADR-2930) | - |
+| H-111 | `none` | A user's order; its run arrives as `workflow_run` | None; a write confirmed by `workflow_run` | - |
+| H-112 | `none` | A user's order; its attempt arrives as `workflow_run` | None; a write confirmed by `workflow_run` | - |
 
 Notes to the verdicts:
 
@@ -781,5 +787,5 @@ A row that ends gets no new work in any package; its verdict and package above s
 | `c-content` | 0 |
 | `c-token` | 10 |
 | `write` | 13 |
-| `none` | 7 |
-| Total | 106 |
+| `none` | 9 |
+| Total | 108 |
