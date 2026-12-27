@@ -240,6 +240,53 @@ def test_a_record_that_needs_a_login_is_passed_over_for_the_other(
     assert _reasons(keys) == []
 
 
+@pytest.mark.parametrize("forged", [False, True], ids=["writer-no-admin", "forged"])
+def test_a_primary_record_the_verdict_refuses_is_passed_over_for_the_further_one(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, forged: bool
+) -> None:
+    """The reviewer's request asks the verdict of the walk (`review_child._verified`). A primary record whose writer is
+    no active admin of the organization - it left, or never was one -, or whose signature a stranger made, serves no
+    session: alone it falls back with `credential`, as if the organization held none. Beside a valid further one the
+    reviewer runs on that one and needs the device feature, with and without a clock."""
+    _accepted(monkeypatch, accepted=True)
+    task, session, ops = _main(keys)
+    scene, org = keys.bill.scene, _desk(keys).org
+    org_credential(keys, org, KIND, primary=True, author=scene.admin if forged else scene.reader, forged=forged)
+    _holds_key(keys)
+    _announce(keys, keys.issuer)
+
+    def decided(now: datetime | None) -> Any:
+        with keys.hub.pool.connection() as connection:
+            return review_child.decide(
+                connection,
+                task_id=UUID(str(task)),
+                owner=UUID(scene.writer.id),
+                held=None,
+                profile=review_child.PROFILE,
+                model=ASTRA,
+                features=keys.hub.config.features,
+                org=UUID(org),
+                now=now,
+            )
+
+    now = keys.hub.clock()
+    for at in (now, None):
+        refused = decided(at)
+        assert isinstance(refused, review2_fallback.Fallback)
+        assert refused.reason == review2_fallback.CREDENTIAL
+    assert _model(keys, _child(keys, ops, session)) == (None, FABLE)
+    assert _reasons(keys) == [review2_fallback.CREDENTIAL]
+    further = _further(keys)
+    for at in (now, None):
+        found = decided(at)
+        assert isinstance(found, combinations.Combination)
+        assert found.needs == PROGRAM_RECORDS
+    child = _child(keys, ops, session)
+    assert _model(keys, child) == (CODEX, ASTRA)
+    assert _order(keys, child)[:3] == ("subscription", "shared", further)
+    assert _reasons(keys) == [review2_fallback.CREDENTIAL]
+
+
 def test_every_record_needing_a_login_falls_back_with_credential(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
     """No subscription is there to wait for, so the reason is the one of a missing record; as soon as one of them is
     only used up, it is `quota`."""

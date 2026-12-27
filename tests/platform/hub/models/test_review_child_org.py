@@ -17,6 +17,7 @@ combination, its access order and the device state are the hub's own code agains
 from __future__ import annotations
 
 import dataclasses
+import json
 from datetime import timedelta
 from importlib.resources import files
 from typing import Any
@@ -27,9 +28,20 @@ import pytest
 from agent_hub.agents import combinations, relay, review_child
 from agent_hub.central import relay as central_relay
 from agent_hub.models import access
+from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR
 from tests.platform.hub.models import programs
 from tests.platform.hub.models.support import Keys
-from tests.platform.hub.models.test_access import T0, _current, _log, _settings, org_credential
+from tests.platform.hub.models.test_access import (
+    T0,
+    _current,
+    _decide,
+    _log,
+    _private_org,
+    _session,
+    _settings,
+    _task,
+    org_credential,
+)
 from tests.platform.hub.models.test_pinned import CODEX_LOGIN, _desk, _order, _put, _record
 from tests.platform.hub.models.test_review_child import ASTRA, CODEX, FABLE, _accepted, _instructed, _main, _review
 from tests.platform.hub.orgs.support import new_id
@@ -243,29 +255,50 @@ def test_an_organization_serves_a_session_of_the_family_only_with_a_record_its_d
 
 
 @pytest.mark.parametrize("kind", [combinations.SUBSCRIPTION, combinations.API_KEY])
-def test_the_hosted_orchestrator_runs_on_the_organizations_subscription_of_its_family(
-    keys: Keys, monkeypatch: pytest.MonkeyPatch, kind: str
+def test_a_hosted_orchestrator_pinned_to_the_family_runs_on_the_subscription_of_an_organization_of_its_owner(
+    keys: Keys, kind: str
 ) -> None:
-    """`access.pooled` for the second program: a hosted orchestrator takes the organization's subscription whatever its
-    owner holds or allows, and never the owner's own record; with the organization's used up it waits for it. So it
-    does with its task pinned to the API key, as the first program's with the preference for its own key."""
-    _session, record = _pinned_main(keys)
-    _record(keys, keys.bill.scene.writer.id, f"openai_{kind}")
-    monkeypatch.setattr(access, "pool_org", lambda _connection, facts: facts.org)
-    assert _put(keys, {**CODEX_LOGIN, "access_kind": kind}).status_code == 200  # the default a new task is pinned to
-    _task, session = _desk(keys).started()
-    assert _facts(keys, session).pinned == combinations.find(CODEX, "openai", kind)
-    assert _order(keys, session)[:3] == ("subscription", "shared", record)
+    """`access.pool_org` and `access.pooled` for the second program, as `test_access.py::
+    test_the_hosted_orchestrator_runs_on_the_subscriptions_of_an_organization_of_its_owner` for the first: in its
+    owner's private organization it takes the subscription of another organization the owner is only a member of - no
+    admin, so ADR-1907 serves nothing here -, whatever kind its task is pinned to and never the owner's own record;
+    with that subscription used up it waits for it. Any other session of the private organization gets the owner's own
+    record. No route pins a hosted orchestrator today (ADR-1027 section 13), so the test writes the pin itself: it
+    holds the rule the hub and the session's device (`agent_runner.model.ordered._served_opened`) share for one."""
+    _session_id, record = _pinned_main(keys)
+    org, writer = _desk(keys).org, keys.bill.scene.writer.id
+    assert keys.rows("SELECT role FROM hub.org_member WHERE org_id = %s AND principal_id = %s", org, writer) == [
+        ("member",)
+    ]
+    private = _private_org(keys, keys.device)
+    _record(keys, writer, f"openai_{kind}")
+    session = _session(keys, keys.device, org_id=private)
+    _task(keys, session, org_id=private)
+    keys.execute(
+        "INSERT INTO hub.task_combination (task_id, agent_program, provider_family, access_kind, created_at)"
+        " SELECT task_id, %s, 'openai', %s, %s FROM hub.session WHERE id = %s",
+        CODEX, kind, T0, session,
+    )  # fmt: skip
     now = keys.hub.clock()
+    ordinary = _decide(keys, session, now)
+    assert ordinary is not None
+    assert (ordinary.kind, ordinary.source, ordinary.key) == (kind, "own", None)
+    _task(keys, session, agent_profile=json.dumps(BUILTIN[ORCHESTRATOR].as_json()))
+    facts = _facts(keys, session)
+    assert facts.pinned == combinations.find(CODEX, "openai", kind)
+    with keys.hub.pool.connection() as connection:
+        assert access.admin_served(connection, facts) == ()
+        assert access.pool_org(connection, facts) == UUID(org)
+    assert _decide(keys, session, now) == access.Order("subscription", access.SHARED, record)
     keys.execute(
         "INSERT INTO hub.access_limit (id, access_key, kind, at, until, org_id, session_id, device_id, created_at)"
         " VALUES (%s, %s, 'exhausted', %s, %s, %s, %s, %s, %s)",
-        new_id(), record, now - timedelta(minutes=1), now + timedelta(hours=1), _desk(keys).org, session,
-        keys.device.id, now,
+        new_id(), record, now - timedelta(minutes=1), now + timedelta(hours=1), private, session, keys.device.id, now,
     )  # fmt: skip
-    _again(keys, session)
-    assert _current(keys, session)[1:4] == ("subscription", "shared", record)
-    assert _current(keys, session)[4] is not None
+    waiting = _decide(keys, session, now)
+    assert waiting is not None
+    assert (waiting.kind, waiting.source, waiting.key) == ("subscription", access.SHARED, record)
+    assert waiting.wait_until is not None
 
 
 def _mark_crossed(keys: Keys, session: str) -> None:

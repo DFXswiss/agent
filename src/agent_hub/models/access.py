@@ -1922,7 +1922,9 @@ def _served(connection: Connection, facts: Facts, org: UUID) -> bool:
     or a further subscription released for it that the device may open. For a session of the second agent program a
     record of its family that the device may open (`_program_reads` reads the same ones). The access kind the task is
     pinned to is not asked, for either program: the hosted orchestrator runs on the organization's subscriptions
-    (`pooled`), and on its owner's own access only where no organization serves it."""
+    (`pooled`), and on its owner's own access only where no organization serves it. The session's device opens the
+    record for the same organizations (`agent_runner.model.ordered._served_opened`): an active user membership of the
+    owner is enough, for either program."""
     program = _program(facts)
     if program is not None:
         kind = FAMILY_KINDS[program.family]

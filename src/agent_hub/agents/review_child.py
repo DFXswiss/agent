@@ -53,7 +53,7 @@ the parent's family and copies no credential: its access is the one the walk of 
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime
 from functools import cache
@@ -243,8 +243,9 @@ def _access(
     A further record counts while a device of the organization can run a session on it (`shared.takes_further`,
     ADR-1882), which is read once, and only when `org` holds a further record or is served for another organization.
     The records of one organization are judged at once (`review2_fallback.judged`): one that is used up or needs a login
-    is passed over for another. The combination names the device feature (`needs`) when the one every runner opens is
-    not usable, so the reviewer goes only to a device that opens the further one."""
+    is passed over for another. So is one the hub's verdict does not verify, by the rule of the walk (`_verified`): its
+    writer left the organization or is no admin any more. The combination names the device feature (`needs`) when the
+    one every runner opens is not usable, so the reviewer goes only to a device that opens the further one."""
     from agent_hub.models import access, limits  # noqa: PLC0415 - the access module imports this package
     from agent_hub.subscriptions import shared  # noqa: PLC0415 - its imports reach this package
 
@@ -272,25 +273,28 @@ def _access(
     def takes() -> bool:
         return org is not None and shared.takes_further(connection, org)
 
-    def holders() -> Iterator[tuple[UUID, UUID | None, tuple[UUID, ...]]]:
+    def holders() -> Iterator[tuple[UUID, UUID | None, list[UUID]]]:
         """The organizations whose subscriptions of the family serve the reviewer, lazily, each with the record every
-        runner opens and its further ones (while `takes`): the task's own, then - for an admin's private organization,
-        while `admin_on` - each it is served for, read only when the own ones are missing or not usable."""
+        runner opens and its verified ones among that and the further ones (while `takes`): the task's own, then - for
+        an admin's private organization, while `admin_on` - each it is served for, read only when the own ones are
+        missing or not usable."""
         if org is None or barred:
             return
         primary = access.org_record(connection, org, kind)
         further = shared.org_further(connection, org, kind)
-        yield org, primary, further if further and takes() else ()
+        held = {org: _records(primary, further if further and takes() else ())}
+        yield org, primary, _verified(connection, held, kind)[org]
         admin = shared.admin_orgs(connection, org, owner, on=admin_on)  # no statement while it is off
         if admin:
             # the records and the volume bound from one statement, failing closed (ADR-1907 section 7a)
             records = shared.admin_records(connection, org, admin, kind)
             others = shared.admin_further(connection, org, admin, kind) if takes() else {}
+            held = {UUID(served): _records(records.get(served), others.get(served, ())) for served in admin}
+            verified = _verified(connection, held, kind)
             for served in admin:
-                yield UUID(served), records.get(served), others.get(served, ())
+                yield UUID(served), records.get(served), verified[UUID(served)]
 
-    for holder, primary, further in holders():
-        found = [*(() if primary is None else (primary,)), *further]
+    for holder, primary, found in holders():
         if not found:
             continue
         free = set(found)
@@ -304,6 +308,29 @@ def _access(
     if access.has_record(connection, owner, api_key.credential_kind):
         return api_key, None
     return None, review2_fallback.QUOTA if quota else review2_fallback.CREDENTIAL
+
+
+def _records(primary: UUID | None, further: Iterable[UUID]) -> list[UUID]:
+    """The records of one organization: the one every runner opens, if it holds one, then its further ones."""
+    return [*(() if primary is None else (primary,)), *further]
+
+
+def _verified(connection: Connection, held: Mapping[UUID, list[UUID]], kind: str) -> dict[UUID, list[UUID]]:
+    """The records of `held` (by organization, of the credential kind `kind`) the hub's verdict verifies, each
+    organization's in its order: the verdict of the walk (`access._program_reads`), so the request counts no record the
+    reviewer's access decision would refuse. It is asked once for the records of all of them; without a record no
+    statement runs."""
+    from agent_hub.orgs.logs import platform_state  # noqa: PLC0415 - as in `_access`
+    from agent_hub.scheduler import settings  # noqa: PLC0415 - the same
+    from agent_hub.subscriptions import verdict  # noqa: PLC0415 - the same
+
+    owners = [(record, org) for org, records in held.items() for record in records]
+    if not owners:
+        return dict(held)
+    known = settings.access()
+    platform = None if known is None else platform_state(connection, known.root_key)
+    found = verdict.of_records(connection, owners, platform, kinds=(kind,))
+    return {org: [record for record in records if found[record] == verdict.VERIFIED] for org, records in held.items()}
 
 
 def pin(connection: Connection, session: UUID, combination: Combination, model: str, now: datetime) -> None:

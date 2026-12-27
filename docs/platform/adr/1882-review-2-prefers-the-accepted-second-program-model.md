@@ -528,6 +528,7 @@ It supersedes the sentence "one record per organization, not a list" of the amen
    Limits, readings, needs, probation and `429` marks are one statement each for all records and the placements two - the live ones and those since each reading (`access.PLACED`, `access.PLACED_SINCE`) -, never one per record (ADR-1191).
 4. **The fallback of Review 2** (`review_child._access`, `review2_fallback.judged`).
    The preferred model stays while one record is usable; the reason is `quota` when none is and at least one is used up, and `credential` when every one needs a login.
+   A record the hub's verdict does not verify, for example because its writer is no admin of the organization any more, counts as not held (`review_child._verified`, amended on 2026-12-27).
    When only a further record is usable, the reviewer is placed only on a device that announced the feature (`Combination.needs`, `placement.device_for`); where no other device that announced it could ever start the reviewer, the reason is `no_device`.
    The next attempt of a reviewer a device refused for lack of capacity is judged again at that moment by the same rule (`child_retry.usable`), for an organization with one record too.
    When no access is usable it falls back at once with that reason, `quota` or `credential`; when only a further record is and no other device that opens it could ever start the attempt, with `no_device`.

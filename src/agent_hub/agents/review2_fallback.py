@@ -169,10 +169,11 @@ def judged(
     model: str,
     now: datetime,
 ) -> tuple[set[UUID], bool]:
-    """The usable ones among the records `records` of one organization (ADR-1882), and whether
-    another one is used up: each by `quota_used_up`'s rule over its own limits - the `primary` one also over those of
-    the family's key `primary_key` - and its own newest reading. One that needs a login (`access.NEEDS_LOGIN`) is
-    neither usable nor used up. Three statements for all of them, never one per record (ADR-1191)."""
+    """The usable ones among the verified records `records` of one organization (ADR-1882,
+    `review_child._verified`), and whether another one is used up: each by `quota_used_up`'s rule over its own limits -
+    the `primary` one also over those of the family's key `primary_key` - and its own newest reading. One that needs a
+    login (`access.NEEDS_LOGIN`) is neither usable nor used up. Three statements for all of them, never one per record
+    (ADR-1191)."""
     from agent_hub.models import access, limits, quotas  # noqa: PLC0415 - as in `quota_used_up`
     from agent_hub.subscriptions.store import readings_of  # noqa: PLC0415 - the same
 
@@ -296,8 +297,10 @@ def _unstartable(connection: Connection, rows: Iterable[tuple[Any, str, bool]]) 
     """The items among `rows` that cannot start the preferred model - `(item, organization, whether that one holds a
     further record)`, each without a primary and an own record (`NO_ACCESS`): a further record serves only while a
     device of its organization opens it, by the rule of the reviewer's access walk (`shared.taking_further`,
-    `review_child._access`), so what the hub names before a reviewer is asked for is what the request then decides. One
-    statement for the organizations of all of them, none while none holds a further record."""
+    `review_child._access`), so what the hub names before a reviewer is asked for is what the request then decides. The
+    one exception is a record the hub's verdict does not verify: it counts as held here, and the request, which asks the
+    verdict (`review_child._verified`), then falls back with `credential`. One statement for the organizations of all of
+    them, none while none holds a further record."""
     from agent_hub.subscriptions import shared  # noqa: PLC0415 - its imports reach this package
 
     found = list(rows)

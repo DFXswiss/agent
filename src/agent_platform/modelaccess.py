@@ -37,9 +37,10 @@ The task's model (ADR-641; twin of the web's model picker):
   source: the tool holds no list of models. Each model shows its provider family (`provider_family`, ADR-1027: named
   by a hub with the feature `multi_agent` on, which then also lists the models of the relayed families `openai` and
   `google` - only a task pinned to such a family takes one; null from a hub that names none); the own subscription and
-  API key of a model of another family than the first program's are named as that family's (`access_text`), never
-  as the Claude subscription or the Anthropic API key. Rows that do not have the
-  contract's form are left out; an answer without the default or the two lists is `response_invalid`.
+  API key and the organization's subscriptions of a model of another family than the first program's are named as that
+  family's (`access_text`), never as the Claude subscription, the Anthropic API key or the DFX subscriptions. Rows
+  that do not have the contract's form are left out; an answer without the default or the two lists is
+  `response_invalid`.
 - `task model --task --model <model_id|default>`: `PUT /v1/tasks/{task}/model`, by the task's owner only (the task
   runs on its owner's accesses; the hub's `403 forbidden` for everyone else, also every other writer of its workgroup,
   is shown with the reason `task_owner_only`); `default` clears it (null: the person's default). The task's next main
@@ -245,14 +246,18 @@ ACCESS_TEXT = {
 """The accesses of a model of the first program (provider family `claude` or `openrouter`, or none named)."""
 FIRST_FAMILIES = ("claude", "openrouter")
 """The provider families of the first program, whose own accesses are the Claude subscription and the Anthropic API
-key (`ACCESS_TEXT`); a model of any other family the hub names (ADR-1027) has its own accesses of that family."""
+key and whose pool also has the DFX subscriptions (`ACCESS_TEXT`); a model of any other family the hub names (ADR-1027)
+has accesses of that family, and the organization's are the records the organization holds itself."""
 
 
 def access_text(kind: str, family: str | None) -> str:
     """How `models` names the access `kind` of a model of `family`: the first program's words for its families (and
-    for a hub that names none), the family's own subscription and API key for another family."""
-    if family is None or family in FIRST_FAMILIES or kind not in ("subscription", "api_key"):
+    for a hub that names none), the family's own subscription and API key and the organization's own subscriptions of
+    the family for another family. DFX access is the same for every family."""
+    if family is None or family in FIRST_FAMILIES or kind == "platform":
         return ACCESS_TEXT[kind]
+    if kind == "operator":
+        return f"the organization's own subscriptions of the family {family}"
     return f"your own {'subscription' if kind == 'subscription' else 'API key'} of the family {family}"
 
 

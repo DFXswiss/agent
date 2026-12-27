@@ -196,6 +196,7 @@ They read the session's own organization; for a session of P they also read the 
   The picker of P adds `ADMIN_RECORDS` once, and `ADMIN_FURTHER` once while a device of P opens further records.
   A Review 2 reviewer's access of a task of P (`review_child._access`) follows the walk's order: the owner's own record first, then, only when that does not serve and the crossing rules allow it, P's records.
   Only when P holds none or none of them is usable, it reads the organizations X (`ADMIN_ORGS` without a device) and their records (one `ADMIN_RECORDS`).
+  Only records the hub's verdict verifies count, those of P asked once and those of all organizations X once (`review_child._verified`).
   The records of one organization are judged together (`review2_fallback.judged`), one organization after the other up to the first with a usable one, before an API key or the base model.
   Figures: `test_the_second_programs_decision_of_the_private_organization_answers_within_100_ms` of the timing test below, 3 organizations X each holding a record, one-core work VM, one run under the `timing` job's command on 2026-12-23.
   The release is real, no stub: the session's device holds each X's key, so the decision reads `released_owners` itself (no relay takes part).

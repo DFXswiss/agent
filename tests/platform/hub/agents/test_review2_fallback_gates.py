@@ -300,6 +300,7 @@ def test_the_reviewers_access_follows_the_access_walk(  # noqa: PLR0917 - the pa
 
     monkeypatch.setattr(limits, "active", lambda *_: {})
     monkeypatch.setattr(shared, "org_further", lambda *_: ())
+    monkeypatch.setattr(review_child, "_verified", lambda _connection, held, _kind: held)
     monkeypatch.setattr(review2_fallback, "judged", judged)
     monkeypatch.setattr(review2_fallback, "quota_used_up", lambda *_, **_named: "own" in used_up.split())
     monkeypatch.setattr(access, "org_record", lambda *_: record if "org" in holds.split() else None)
