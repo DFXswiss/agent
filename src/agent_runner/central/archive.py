@@ -377,6 +377,11 @@ class Channel:
             ed25519_verify_b64u(keys.sig, sig, text)
         except CryptoError:
             raise builds.Refused(SIGNATURE_INVALID) from None
+        return self._placed(build_id=build_id, device=device, placement=placement, kind=kind)
+
+    def _placed(self, *, build_id: str, device: str, placement: int, kind: str) -> Mapping[str, Any]:
+        """The build's placement (module docstring): the order, or for `vm_image` the entry of `vm_images.stores`
+        (`admitted`); else `Refused` with `not_placed`. The caller holds the lock."""
         if kind == VM_IMAGE:
             return admitted(self.stores, build_id, device, placement)
         order = builds.placed(self.orders, build_id, device, kind)
@@ -515,6 +520,8 @@ class Channel:
             raise
         partial = self._image_store().partial(build_id) if kind == VM_IMAGE else self.spool.partial(build_id)
         with self.lock:  # the older upload ends before its file is cut, never while its last part is renamed
+            # placed still: an attempt the hub replaced since the check above never cuts or holds the build's file
+            self._placed(build_id=build_id, device=device, placement=placement, kind=kind)
             uploads = self._uploads(kind)
             older = uploads.pop((build_id, placement), None)
             if older is not None:

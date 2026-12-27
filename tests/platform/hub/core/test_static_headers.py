@@ -314,12 +314,17 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
     # requests waiting for the reader (ADR-849 section 7); and the full to-do list of a task and the full list of the
     # organizations' KAS logins (ADR-418): a direct load of either was answered 404; and the backlog of a topic, a view
     # of the topic shell, with the full lists of one sprint and of the backlog proper (WM-21), routes of work management
-    # too; and the full list of the notes of tasks about a pull request (ADR-2925); and the overview page of a GitHub
-    # owner with the three lists behind its figures (ADR-2895); and the full list of the person's approval keys below a
-    # workgroup's pull requests page (ADR-1821); and the organization's setting of when the hub merges with its full
-    # list (ADR-1153, amendment of 2026-12-26)
-    assert len(SPA_ROUTES) == 144
-    assert "/o/{org}/w/{wg}/pulls/release-keys" in SPA_ROUTES
+    # too; and the list of the organizations' subscriptions that wait for an admin (ADR-796 section 13, ADR-1892);
+    # and the full list of the notes of tasks about a pull request (ADR-2925); and the overview page of a GitHub
+    # owner with the three lists behind its figures (ADR-2895); and the full list of the person's approval keys below
+    # a workgroup's pull requests page (ADR-1821); and the organization's setting of when the hub merges with its
+    # full list (ADR-1153, amendment of 2026-12-26); and the measuring runs of develop with their full list (ADR-2852)
+    assert len(SPA_ROUTES) == 147
+    assert {
+        "/o/{org}/repos/measuring",
+        "/o/{org}/repos/measuring/runs/all",
+        "/o/{org}/w/{wg}/pulls/release-keys",
+    } <= set(SPA_ROUTES)
     assert {"/o/{org}/t/{task}/todos", "/subscriptions/access/kas"} <= set(SPA_ROUTES)
     assert {
         "/o/{org}/topics/{topic}/board",
@@ -406,7 +411,7 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
         "/subscriptions/usage/all",
         "/subscriptions/usage/{subscription}",
     } <= set(SPA_ROUTES)
-    assert {"/subscriptions/manage/all", "/subscriptions/all"} <= set(SPA_ROUTES)
+    assert {"/subscriptions/manage/all", "/subscriptions/all", "/subscriptions/orgs"} <= set(SPA_ROUTES)
     assert {"/platform/fleet/all", "/platform/fleet/{device}"} <= set(SPA_ROUTES)
     assert {"/settings/preferences", "/settings/connections", "/subscriptions/manage", "/subscriptions/access"} <= set(
         SPA_ROUTES
@@ -582,10 +587,12 @@ PULL_REPO_PAGES = (
     "/o/0193002d-0000-7000-8000-000000000001/pulls/repos",
     "/o/0193002d-0000-7000-8000-000000000001/pulls/repos/DFXswiss/agent",
     "/o/0193002d-0000-7000-8000-000000000001/w/0193002d-0000-7000-8000-000000000002/pulls/release-keys",
+    "/o/0193002d-0000-7000-8000-000000000001/repos/measuring",
+    "/o/0193002d-0000-7000-8000-000000000001/repos/measuring/runs/all",
 )
 """The pages of the one entry "Pull Requests" that #1828 added to `SPA_ROUTES` (ADR-1516 section 5): every repository
 of the overview and one repository's open pull requests; and the page of the person's approval keys that #2849 added
-below a workgroup's pull requests (ADR-1821 section 2)."""
+below a workgroup's pull requests (ADR-1821 section 2); and the measuring runs with their full list (ADR-2852)."""
 
 
 @pytest.mark.timing
@@ -594,7 +601,7 @@ def test_the_pages_of_the_repositories_of_pull_requests_answer_within_100_ms(
 ) -> None:
     """ADR-1191 sections 1, 2 and 6: every request of these pages, measured at the hub from the hand-over of the request
     to the app to the hand-over of its last byte, stays below 100 ms; `WARM` requests of each path first, then `CALLS`
-    measured ones; the figures are printed for the inventory (M62, M-PR2849)."""
+    measured ones; the figures are printed for the inventory (M62, M-PR2849, M-PR3213)."""
     timer = Timer(web.app.middleware_stack)
     monkeypatch.setattr(web.app, "middleware_stack", timer)
     for path in PULL_REPO_PAGES:
