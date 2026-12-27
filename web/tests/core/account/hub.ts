@@ -24,6 +24,7 @@ import { entryHash } from '../../../src/core/log/entries';
 import { requestText, responseText, sha256Hex } from '../../../src/core/net/responseCheck';
 import { sessionKeyId } from '../../../src/core/passkey/statement';
 import fixture from '../../fixtures/net/signing.json';
+import { keysAnswer } from '../release/key-pages';
 
 export const ORIGIN = 'https://hub.example:8443';
 export const HOST = 'hub.example:8443';
@@ -268,12 +269,16 @@ export class SimHub {
         public_key: key.point,
         created_at: formatTime(T0),
       });
-      return (_b, user) => ({
-        rp_id: 'hub.example',
-        approval_passkeys: (user!.approvalKeys ?? []).map(listed),
-        sign_in_passkeys: (user!.signInKeys ?? []).map(listed),
-        sign_in_unusable: user!.signInUnusable ?? 0,
-      });
+      return (_b, user, target) =>
+        keysAnswer(
+          {
+            rpId: 'hub.example',
+            signIn: (user!.signInKeys ?? []).map(listed),
+            dedicated: (user!.approvalKeys ?? []).map(listed),
+            unusable: user!.signInUnusable ?? 0,
+          },
+          target,
+        );
     }
     if (method === 'POST' && path === '/v1/me/approval-passkeys/register/begin') {
       return (body, user) => this.#approvalBegin(body as Record<string, unknown>, user!);

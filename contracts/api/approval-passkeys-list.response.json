@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/approval-passkeys-list.response.json",
   "title": "GET /v1/me/approval-passkeys response",
-  "description": "Body of a successful response to GET /v1/me/approval-passkeys (03-api.md section 4.1b, ADR-849 section 5): the caller's active approval keys with the 65-byte public point and the RP ID from which the browser builds each allowed-signers line and fingerprint - approval_passkeys the dedicated approval passkeys, oldest first; sign_in_passkeys the usable ones of the caller's 20 most recently used active sign-in passkeys, most recently used first; sign_in_unusable how many of these 20 are not usable, because the stored key is no point of P-256.",
+  "description": "Body of a successful response to GET /v1/me/approval-passkeys (03-api.md section 4.1b, ADR-849 section 5): one page of the caller's active approval keys with the 65-byte public point and the RP ID from which the browser builds each allowed-signers line and fingerprint, at most limit keys in both lists together. The order runs over both kinds: sign_in_passkeys, the usable sign-in passkeys, most recently used first, then approval_passkeys, the dedicated approval passkeys, oldest first; the key named by first comes before all others. sign_in_unusable says how many sign-in passkeys this page left out, because the stored key is no point of P-256; total is the number of the caller's active keys without those; next_after is the cursor of the next page, null at the end.",
   "type": "object",
   "properties": {
     "rp_id": {
@@ -12,14 +12,14 @@
     },
     "approval_passkeys": {
       "type": "array",
-      "maxItems": 20,
+      "maxItems": 100,
       "items": {
         "$ref": "#/$defs/key"
       }
     },
     "sign_in_passkeys": {
       "type": "array",
-      "maxItems": 20,
+      "maxItems": 100,
       "items": {
         "$ref": "#/$defs/key"
       }
@@ -27,13 +27,31 @@
     "sign_in_unusable": {
       "type": "integer",
       "minimum": 0
+    },
+    "total": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "next_after": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]+$",
+          "maxLength": 2048
+        },
+        {
+          "type": "null"
+        }
+      ]
     }
   },
   "required": [
     "rp_id",
     "approval_passkeys",
     "sign_in_passkeys",
-    "sign_in_unusable"
+    "sign_in_unusable",
+    "total",
+    "next_after"
   ],
   "additionalProperties": false,
   "$defs": {

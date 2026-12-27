@@ -272,7 +272,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Screen: the merged pull requests of the workgroup whose reviews or fixes are pending, with search (§5.6, ADR-1153 decision 8)
   - Right: wg:read (fix: wg:write)
 - Route: `/o/:org/w/:wg/pulls/release-keys`
-  - Screen: every key the person can approve a production release with, the sign-in passkeys first, each with its kind, fingerprint and allowed-signers line, with search (§5.6, ADR-1821 section 2); it lists only
+  - Screen: every key the person can approve a production release with, the sign-in passkeys first, each with its kind, fingerprint and allowed-signers line, with search (§5.6, ADR-1821 section 2); "Use key {n} for approvals" chooses the key the approval pages offer first
   - Right: wg:read (the keys are the person's own, `GET /v1/me/approval-passkeys`)
 - Route: `/o/:org/pulls/all`, `/o/:org/pulls/people` and `/o/:org/pulls/obligations`
   - Screen: none: the default workgroup's addresses of before are replaced by the same page of the default workgroup (`/o/:org/w/:wg/pulls/all`, `/people`, `/obligations`), query and fragment kept (ADR-1516 section 6)
@@ -3619,9 +3619,11 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
   The rows stand in the order "needs action first": a kept conflict, then past the bound, a stopped auto-merge, a link without a known state, the clean ones and the ended ones, the hub's order (newest first) within each; the order reads only the hub's fields, so it never moves while the rows read their state.
   "Merged, reviews or fixes pending" stands below the list and leads to the sub-page `.../pulls/obligations` (ADR-1153 decision 8): a merged pull request is no open one, so the open list never holds it, and that sub-page reads the hub's own list of the links whose merge obligation is open (`GET …/pr-links?state=obligation`).
   That sub-page shows each row with its words "Merged, review pending" or "Merged, fix pending" and a search over `owner/name#n`; further pages come while scrolling.
-  The approval keys of a production release stand in the dialog of the card "Production release" and in the release pull request (ADR-1821 section 2): "Details for an operator" shows the first ten, the sign-in passkeys first.
-  With more than ten keys, "Show all {n}" leads to the sub-page `.../pulls/release-keys` (`ReleaseKeysScreen`, list `release.keys`, C3/C4) with every key and a search over number and fingerprint.
-  On the approval page of a deploy request the same link leads to that page's own sub-page `/deploy/:target/:request/keys`, which shows the allowed-signers line of every key as well.
+  The approval keys of a production release stand in the dialog of the card "Production release" and in the release pull request (ADR-1821 section 2): "Details for an operator" shows the first ten, the sign-in passkeys first; these pages and the approval page of a deploy request read no more than ten (`limit=10`) and take the number of all from the hub's `total`.
+  With more than ten keys, "Show all {n}" leads to the sub-page `.../pulls/release-keys` (`ReleaseKeysScreen`, list `release.keys`, C3/C4) with every key, read page by page, and a search over number and fingerprint.
+  Its quiet button "Use key {n} for approvals" on each row chooses that key: the release section and the approval page of a deploy request then read with `first=<credential ID>` and offer it before the others, so a key beyond the first ten approves as well.
+  The choice and the key's number in the full list are kept in the memory of the tab only and end with a reload or the sign-out (`core/store/slices/approvalKey.ts`); the way back leads to the page the person came from when the link carried it.
+  On the approval page of a deploy request the same link leads to that page's own sub-page `/deploy/:target/:request/keys`, which shows the allowed-signers line of every key as well and signs with any of them; a key that signs there is the chosen one from then on.
   "Who worked on a pull request?" stands below the list, closed until asked for (C6).
   While the workgroup is being unlocked for the user (ADR-058 §2) both pages show that line in place of the list and offer no "Link a pull request", because a link is sealed with the key of the current epoch.
   The full list `.../pulls/all` is the sub-page shell (`FullListPage`) with the same rows, a search over `owner/name#n`, four filters and three orders; further pages come while scrolling.

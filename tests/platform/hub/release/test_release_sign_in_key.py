@@ -17,6 +17,7 @@ from typing import Any
 import pytest
 
 from agent_core.passkey.certificate import build_statement, statement_challenge
+from agent_core.signing import b64url_encode
 from agent_hub.merging import requests
 from agent_hub.release import gate
 from tests.platform.hub.auth.authenticator import Account, FakeBrowser, FakeCredential
@@ -99,6 +100,26 @@ def test_the_sign_in_passkey_alone_orders_the_merge(checkpoints: Checkpoints) ->
     again = approve(checkpoints, writer, device, key, release, seq=seq, proposal_sig=signed, signature=signature)
     assert again == (200, body)
     assert _counts(checkpoints, "release_approval", "merge_request") == [1, 1]
+
+
+def test_a_passkey_used_long_ago_is_reached_named_and_approves(checkpoints: Checkpoints) -> None:
+    """The allowlisted passkey may be the one used longest ago of more than 20: the list reaches it, `first` puts it in
+    front of the ten a page of the web client reads, and it approves."""
+    writer, device, release = _ready(checkpoints)
+    old = sign_in_key(checkpoints, writer.id)
+    checkpoints.outbox.desk.execute("UPDATE hub.passkey SET last_used_at = last_used_at - interval '1 year'")
+    for _ in range(24):
+        sign_in_key(checkpoints, writer.id, allowlisted=False)
+    name, route = b64url_encode(old.credential), "/v1/me/approval-passkeys"
+    listed = [str(key["credential_id"]) for key in writer.browser.get(route).json()["sign_in_passkeys"]]
+    assert (len(listed), listed[-1]) == (25, name)
+    ten = writer.browser.get(f"{route}?limit=10").json()
+    assert (len(ten["sign_in_passkeys"]), ten["total"]) == (10, 25)
+    assert name not in [key["credential_id"] for key in ten["sign_in_passkeys"]]
+    chosen = writer.browser.get(f"{route}?limit=10&first={name}").json()["sign_in_passkeys"]
+    assert (len(chosen), chosen[0]["credential_id"]) == (10, name)
+    assert approve(checkpoints, writer, device, old, release)[1]["state"] == "ordered"
+    assert _refusal(checkpoints) is None
 
 
 def test_the_sign_in_with_the_same_credential_goes_on_after_the_approval(checkpoints: Checkpoints) -> None:

@@ -390,7 +390,7 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
     ],
     reason:
       "the approval keys of the one-step release (no page to manage keys, the owner's order; the page of every key " +
-      '`/o/:org/w/:wg/pulls/release-keys` only lists them): in the dialog of the ' +
+      '`/o/:org/w/:wg/pulls/release-keys` lists them and chooses the one offered first): in the dialog of the ' +
       "card on the workgroup's pull request page while no release pull request is open, and inline in the release " +
       'action of the release pull request, open without a usable key and closed otherwise - one component, the ' +
       'same read of `GET /v1/me/approval-passkeys`, never both on one page; and in the same way on the approval ' +

@@ -5,6 +5,7 @@
 // every reason no approval is offered or stored, in words.
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { PlatformConfig } from '../../src/core/config/check';
 import { prepareTarget, sealTarget, storeTarget } from '../../src/core/deploy/targets';
@@ -13,6 +14,7 @@ import { b64uDecode, b64uEncode } from '../../src/core/encoding/b64u';
 import { createI18n } from '../../src/core/i18n';
 import { enrollApprovalKey } from '../../src/core/release/approvalKeys';
 import { HubError } from '../../src/core/net/signedFetch';
+import { chooseApprovalKey } from '../../src/core/store/slices/approvalKey';
 import { setConfig } from '../../src/core/store/slices/config';
 import { setLog } from '../../src/core/store/slices/orgs';
 import { I18nProvider } from '../../src/ui/i18n';
@@ -21,6 +23,7 @@ import { AppEnvProvider } from '../../src/ui/shell/context';
 import { releaseOverview, TargetsHub } from '../core/deploy/targets-hub';
 import { approvalAuthenticator, device, NOW, proposal, releaseText, requestIdOf } from '../core/deploy/world';
 import { actor, T0 } from '../core/log/world';
+import { keysAnswer } from '../core/release/key-pages';
 import { sessionRow, taskRow, taskWorld, type TaskWorld } from '../core/tasks/world';
 import { appStandIn } from './app-stand-in';
 
@@ -59,19 +62,15 @@ async function setup(options: { keys?: number; signIn?: number; unusable?: numbe
   const keys: { id: string; point: string; signsIn: boolean }[] = [];
   for (let index = 0; index < (options.keys ?? 2); index += 1)
     keys.push({ ...(await auth.add(new Uint8Array([index + 1, 7]))), signsIn: index < (options.signIn ?? 0) });
-  const keyList = (list = keys) => {
+  const keyList = (list = keys, target = '') => {
     const listed = (signsIn: boolean) =>
       list
         .filter((key) => key.signsIn === signsIn)
         .map((key) => ({ credential_id: key.id, public_key: key.point, created_at: '2026-12-19T08:00:00.000Z' }));
-    return {
-      rp_id: RP,
-      approval_passkeys: listed(false),
-      sign_in_passkeys: listed(true),
-      sign_in_unusable: options.unusable ?? 0,
-    };
+    const held = { rpId: RP, signIn: listed(true), dedicated: listed(false), unusable: options.unusable ?? 0 };
+    return keysAnswer(held, target);
   };
-  t.client.on('GET /v1/me/approval-passkeys', () => keyList());
+  t.client.on('GET /v1/me/approval-passkeys', (_body, target) => keyList(keys, target));
   t.client.on(`GET /v1/workgroups/${t.wg}/merge-grants`, () => ({
     grants: [
       {
@@ -113,8 +112,10 @@ function inApp(t: TaskWorld, credentials: unknown, children: ReactNode, hits = [
   return render(
     <AppEnvProvider value={{ app, credentials: credentials as never, origin: ORIGIN }}>
       <I18nProvider value={createI18n('en')}>
-        <ReleaseSections pull={PULL} hits={hits as never} />
-        {children}
+        <MemoryRouter>
+          <ReleaseSections pull={PULL} hits={hits as never} />
+          {children}
+        </MemoryRouter>
       </I18nProvider>
     </AppEnvProvider>,
   );
@@ -695,6 +696,30 @@ describe('the release action', () => {
       expect(named()).toHaveTextContent(words);
       await waitFor(() => expect(give()).toBeEnabled());
     }
+  });
+
+  it('offers a passkey chosen beyond the first ten before the others, with its number, and approves with it', async () => {
+    const made = await setup({ keys: 23, signIn: 23 });
+    await made.propose();
+    const chosen = made.keys[22]!.id;
+    chooseApprovalKey(made.t.store, { credentialId: chosen, n: 23 });
+    inApp(made.t, made.auth.credentials, null);
+    await waitFor(() => expect(flow()).toHaveAttribute('data-view', 'ready'));
+    const reads = () => made.t.client.of('GET /v1/me/approval-passkeys').map((call) => call.target.split('?')[1]);
+    expect(new Set(reads())).toEqual(new Set([`limit=10&first=${chosen}`]));
+    const give = () => screen.getByTestId('release.approve.give');
+    expect(give()).toHaveAttribute('data-credential', chosen);
+    expect(screen.getByTestId('release.approve.key')).toHaveTextContent('Key 23: sign-in passkey');
+    // without a choice the page reads the first ten again, which begin with key 1
+    act(() => chooseApprovalKey(made.t.store, null));
+    await waitFor(() => expect(give()).toHaveAttribute('data-credential', made.keys[0]!.id));
+    expect(reads().at(-1)).toBe('limit=10');
+    act(() => chooseApprovalKey(made.t.store, { credentialId: chosen, n: 23 }));
+    await waitFor(() => expect(give()).toHaveAttribute('data-credential', chosen));
+    fireEvent.click(give());
+    await waitFor(() => expect(made.auth.state.gestures).toBe(1));
+    const [asked] = made.auth.state.lastGet!.allowCredentials!;
+    expect(b64uEncode(new Uint8Array(asked!.id as ArrayBuffer))).toBe(chosen);
   });
 
   it('shows nothing and reads no key for a person without a release grant', async () => {

@@ -9,5 +9,7 @@
     }
   ],
   "sign_in_passkeys": [],
-  "sign_in_unusable": 0
+  "sign_in_unusable": 0,
+  "total": 1,
+  "next_after": null
 }

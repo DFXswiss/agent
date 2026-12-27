@@ -23,12 +23,14 @@ import {
   enrollApprovalKey,
   keyPlaceOptions,
   loadApprovalKeys,
+  loadEveryKey,
   opensReleaseFlow,
   REQUIRED_KEYS,
 } from '../../../src/core/release/approvalKeys';
 import { createStore } from '../../../src/core/store';
 import { FakeAuthenticator } from '../account/authenticator';
 import { CONFIG, HubFailure, ORIGIN, SimHub, T0 } from '../account/hub';
+import { keysAnswer } from './key-pages';
 
 const RP = 'hub.example';
 const BEGIN = 'POST /v1/me/approval-passkeys/register/begin';
@@ -85,7 +87,7 @@ describe('enrollment from zero', () => {
   it('enrolls two distinct keys on one account, each after a confirmation with a sign-in passkey', async () => {
     const { hub, auth, request, login, user } = await signedIn();
     const empty = await loadApprovalKeys(request);
-    expect(empty).toEqual({ rpId: RP, keys: [], signInUnusable: 0 });
+    expect(empty).toEqual({ rpId: RP, keys: [], signInUnusable: 0, total: 0 });
     expect(REQUIRED_KEYS).toBe(1);
 
     const sent = hub.log.length;
@@ -265,7 +267,8 @@ describe('the key list', () => {
     const pair = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign']);
     const point = b64uEncode(new Uint8Array(await crypto.subtle.exportKey('raw', pair.publicKey)));
     const key = { credential_id: 'a2V5', public_key: point, created_at: '2026-12-19T10:00:00.000Z' };
-    const empty = { rp_id: RP, approval_passkeys: [], sign_in_passkeys: [], sign_in_unusable: 0 };
+    const lists = { rp_id: RP, approval_passkeys: [], sign_in_passkeys: [], sign_in_unusable: 0 };
+    const empty = { ...lists, total: 200, next_after: null };
     const many = (count: number) =>
       Array.from({ length: count }, (_, index) => ({ ...key, credential_id: b64uEncode(new Uint8Array([index])) }));
     const bad: unknown[] = [
@@ -282,6 +285,18 @@ describe('the key list', () => {
       { ...empty, sign_in_unusable: 0.5 },
       { ...empty, sign_in_unusable: '1' },
       { ...empty, sign_in_unusable: null },
+      // without the total or the cursor of the next page, or with one that is none
+      lists,
+      { ...lists, total: 0 },
+      { ...lists, next_after: null },
+      { ...empty, total: -1 },
+      { ...empty, total: '1' },
+      { ...empty, approval_passkeys: [key], total: 0 },
+      { ...empty, next_after: '' },
+      { ...empty, next_after: 'a b' },
+      { ...empty, next_after: 7 },
+      // more than one page over both lists together
+      { ...empty, approval_passkeys: many(60), sign_in_passkeys: many(101).slice(60) },
       // a credential has exactly one kind
       { ...empty, approval_passkeys: [key], sign_in_passkeys: [key] },
     ];
@@ -289,14 +304,15 @@ describe('the key list', () => {
     for (const list of ['approval_passkeys', 'sign_in_passkeys']) {
       const good = await approvalKeysOf({ ...empty, [list]: [key] });
       expect(good.keys[0]!.createdAt).toBe(Date.UTC(2026, 11, 19, 10));
-      expect((await approvalKeysOf({ ...empty, [list]: many(20) })).keys).toHaveLength(20);
+      expect((await approvalKeysOf({ ...empty, [list]: many(100) })).keys).toHaveLength(100);
+      expect(await codeOf(() => approvalKeysOf({ ...empty, [list]: many(11) }, 10))).toBe('header_invalid');
       bad.push(
         { ...empty, [list]: [key, key] },
         { ...empty, [list]: [{ ...key, public_key: b64uEncode(new Uint8Array(64)) }] },
         { ...empty, [list]: [{ ...key, public_key: b64uEncode(new Uint8Array(65)) }] },
         { ...empty, [list]: [{ ...key, created_at: 'today' }] },
         { ...empty, [list]: [{ ...key, name: 'mine' }] },
-        { ...empty, [list]: many(21) },
+        { ...empty, [list]: many(101) },
         { ...empty, [list]: 'none' },
         { ...empty, [list]: [{ ...key, credential_id: '' }] },
         { ...empty, [list]: [{ ...key, credential_id: b64uEncode(new Uint8Array(1024)) }] },
@@ -337,6 +353,63 @@ describe('the key list', () => {
     const own = b64uDecode(user.signInKeys[0]!.point);
     expect(found.keys[0]!.fingerprint).toBe(await fingerprint(skKeyBlob(own, RP)));
     expect(found.keys[0]!.line).toBe(allowedSignersLine(own, RP));
+  });
+
+  it('reads ten keys with the chosen one in front, and every page of the full list', async () => {
+    const pair = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign']);
+    const public_key = b64uEncode(new Uint8Array(await crypto.subtle.exportKey('raw', pair.publicKey)));
+    const keys = (kind: number, count: number) =>
+      Array.from({ length: count }, (_, index) => ({
+        credential_id: b64uEncode(new Uint8Array([kind, index])),
+        public_key,
+        created_at: '2026-12-19T10:00:00.000Z',
+      }));
+    const held = { rpId: RP, signIn: keys(1, 190), dedicated: keys(2, 20), unusable: 0 };
+    const sent: string[] = [];
+    const request = async (_method: string, target: string) => {
+      sent.push(target.split('?')[1]!);
+      return keysAnswer(held, target);
+    };
+    const ids = (found: { keys: readonly { credentialId: string }[] }) => found.keys.map((key) => key.credentialId);
+    const all = [...held.signIn, ...held.dedicated].map((key) => key.credential_id);
+    const ten = await loadApprovalKeys(request);
+    expect(ids(ten)).toEqual(all.slice(0, 10));
+    expect(ten.total).toBe(210);
+    // a dedicated key too stands before the sign-in passkeys once it is chosen; an unknown one changes nothing
+    expect(ids(await loadApprovalKeys(request, all[205]))).toEqual([all[205], ...all.slice(0, 9)]);
+    expect(ids(await loadApprovalKeys(request, 'dW5rbm93bg'))).toEqual(all.slice(0, 10));
+    expect(ids(await loadApprovalKeys(request, all[150], 1))).toEqual([all[150]]);
+    expect(sent).toEqual([
+      'limit=10',
+      `limit=10&first=${all[205]}`,
+      'limit=10&first=dW5rbm93bg',
+      `limit=1&first=${all[150]}`,
+    ]);
+    sent.length = 0;
+    const every = await loadEveryKey(request);
+    expect(ids(every)).toEqual(all);
+    expect(every.total).toBe(210);
+    expect(sent).toEqual(['limit=100', 'limit=100&after=k100', 'limit=100&after=k200']);
+
+    // a page of nothing but passkeys that cannot approve is read past, and all of them are counted
+    const page = (answer: Record<string, unknown>) => ({
+      ...keysAnswer({ ...held, signIn: [], dedicated: [] }),
+      ...answer,
+    });
+    const past = async (_method: string, target: string) =>
+      target.includes('after=')
+        ? page({ sign_in_passkeys: keys(1, 1), sign_in_unusable: 1, total: 1 })
+        : page({ sign_in_unusable: 10, total: 1, next_after: 'k10' });
+    for (const found of [await loadApprovalKeys(past), await loadEveryKey(past)]) {
+      expect(ids(found)).toEqual([all[0]]);
+      expect(found.signInUnusable).toBe(11);
+    }
+    // a list that never ends or names a key twice is no list
+    const round = async () => page({ next_after: 'k1' });
+    expect(await codeOf(() => loadEveryKey(round))).toBe('header_invalid');
+    const twice = async (_method: string, target: string) =>
+      page({ sign_in_passkeys: keys(1, 1), total: 2, next_after: target.includes('after=') ? null : 'k1' });
+    expect(await codeOf(() => loadEveryKey(twice))).toBe('header_invalid');
   });
 
   it('checks every member of the options and of the excluded keys', () => {

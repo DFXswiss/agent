@@ -2,5 +2,7 @@
   "rp_id": "agent.dfx.swiss",
   "approval_passkeys": [],
   "sign_in_passkeys": [],
-  "sign_in_unusable": -1
+  "sign_in_unusable": -1,
+  "total": 0,
+  "next_after": null
 }

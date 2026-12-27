@@ -2,8 +2,8 @@
 tool and its signed requests against the hub double: the sign-in passkeys and the dedicated approval keys, each with its
 kind and with the same fingerprint and allowed-signers line as the web client and the hub's reference
 (`agent_hub.deploy.sshsig`), how many distinct keys count towards the one a release needs, how many sign-in passkeys
-cannot approve, the answer of an older hub without sign-in passkeys, a strict refusal of every malformed answer, and a
-refusal of the hub."""
+cannot approve, every page of the list, the answer of an older hub without sign-in passkeys, a strict refusal of every
+malformed answer, and a refusal of the hub."""
 
 from __future__ import annotations
 
@@ -34,7 +34,8 @@ def _key(point: bytes, credential: str = "a2V5") -> dict[str, str]:
 
 def _body(**changed: Any) -> dict[str, Any]:
     """A well-formed answer of the hub with `changed` in it."""
-    return {"rp_id": RP, "approval_passkeys": [], "sign_in_passkeys": [], "sign_in_unusable": 0, **changed}
+    empty: dict[str, Any] = {"approval_passkeys": [], "sign_in_passkeys": [], "sign_in_unusable": 0}
+    return {"rp_id": RP, **empty, "total": 0, "next_after": None, **changed}
 
 
 def _answer(hub: HubFake, status: int, body: Any) -> None:
@@ -92,6 +93,33 @@ def test_counts_distinct_keys_up_to_the_one_a_release_needs(tool: Tool, hub: Hub
     assert tool.run("release", "keys")[1]["registered"] == 1
 
 
+def test_reads_every_page(tool: Tool, hub: HubFake, account: User) -> None:
+    signs_in = [_key(_point(), b64u_encode(bytes([1, n]))) for n in range(130)]
+    dedicated = [_key(_point(), b64u_encode(bytes([2, n]))) for n in range(5)]
+    served = {
+        None: _body(sign_in_passkeys=signs_in[:100], sign_in_unusable=1, total=135, next_after="cGFnZTI"),
+        "cGFnZTI": _body(sign_in_passkeys=signs_in[100:], approval_passkeys=dedicated, sign_in_unusable=1, total=135),
+    }
+    asked: list[str | None] = []
+
+    def answer(request: Any, _body: Any) -> tuple[int, Any]:
+        asked.append(request.query.get("after"))
+        return 200, served[asked[-1]]
+
+    hub.override("r_approval_passkeys", answer)
+    code, listed = tool.run("release", "keys")
+    assert code == 0, listed
+    assert asked == [None, "cGFnZTI"]
+    # an old key, which may be the allowlisted one, is listed like the newest
+    assert [key["credential_id"] for key in listed["keys"]] == [key["credential_id"] for key in signs_in + dedicated]
+    assert listed["sign_in_unusable"] == 2
+    # a list that never ends and a key named on two pages are refused
+    served["cGFnZTI"] = _body(next_after="cGFnZTI")
+    assert tool.run("release", "keys")[1]["reason"] == "response_invalid"
+    served["cGFnZTI"] = _body(sign_in_passkeys=signs_in[:1])
+    assert tool.run("release", "keys")[1]["reason"] == "response_invalid"
+
+
 def test_an_older_hub_without_sign_in_passkeys_is_read(tool: Tool, hub: HubFake, account: User) -> None:
     _answer(hub, 200, {"rp_id": RP, "approval_passkeys": [_key(_point())]})
     code, listed = tool.run("release", "keys")
@@ -110,6 +138,10 @@ def test_an_older_hub_without_sign_in_passkeys_is_read(tool: Tool, hub: HubFake,
         {"rp_id": RP, "approval_passkeys": [], "sign_in_passkeys": []},
         {"rp_id": RP, "approval_passkeys": [], "sign_in_unusable": 0},
         {"rp_id": RP, "sign_in_passkeys": [], "sign_in_unusable": 0},
+        {name: value for name, value in _body().items() if name != "next_after"},
+        _body(next_after=""),
+        _body(next_after=7),
+        _body(next_after="not b64u!"),
         _body(rp_id=""),
         _body(rp_id="agent dfx"),
         _body(rp_id=7),
@@ -142,7 +174,7 @@ def test_refuses_a_malformed_answer(tool: Tool, hub: HubFake, account: User, bod
         [{**_key(POINT), "created_at": "2026-12-19T10:00:00Z"}],
         [{**_key(POINT), "public_key": 7}],
         [_key(POINT), _key(POINT)],
-        [_key(POINT, b64u_encode(bytes([n]))) for n in range(21)],
+        [_key(POINT, b64u_encode(bytes([n]))) for n in range(101)],
     ],
 )
 def test_refuses_a_malformed_key_of_each_kind(tool: Tool, hub: HubFake, account: User, field: str, keys: Any) -> None:

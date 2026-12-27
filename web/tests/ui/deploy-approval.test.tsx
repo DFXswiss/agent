@@ -15,6 +15,7 @@ import { b64uDecode, b64uEncode } from '../../src/core/encoding/b64u';
 import { createI18n } from '../../src/core/i18n';
 import { HubError } from '../../src/core/net/signedFetch';
 import type { ApprovalKey } from '../../src/core/release/approvalKeys';
+import { chooseApprovalKey } from '../../src/core/store/slices/approvalKey';
 import { setProfile } from '../../src/core/store/slices/me';
 import { I18nProvider } from '../../src/ui/i18n';
 import { routes } from '../../src/ui/screens/deploy/routes';
@@ -32,6 +33,7 @@ import {
   requestIdOf,
 } from '../core/deploy/world';
 import { T0 } from '../core/log/world';
+import { keysAnswer } from '../core/release/key-pages';
 import { taskWorld } from '../core/tasks/world';
 import { appStandIn } from './app-stand-in';
 
@@ -71,12 +73,12 @@ async function setup(options: { keys?: number; signIn?: number; unusable?: numbe
     keys
       .filter((key) => key.kind === kind)
       .map((key) => ({ credential_id: key.id, public_key: key.point, created_at: '2026-12-19T08:00:00.000Z' }));
-  t.client.on('GET /v1/me/approval-passkeys', () => ({
-    rp_id: RP,
-    approval_passkeys: listed('dedicated'),
-    sign_in_passkeys: listed('sign-in'),
-    sign_in_unusable: options.unusable ?? 0,
-  }));
+  t.client.on('GET /v1/me/approval-passkeys', (_body, target) =>
+    keysAnswer(
+      { rpId: RP, signIn: listed('sign-in'), dedicated: listed('dedicated'), unusable: options.unusable ?? 0 },
+      target,
+    ),
+  );
   const propose = async (text = approvalText()) => {
     hub.append(target.id, await proposal(by, target.readerKem, text, { target: target.id }));
     return requestIdOf(text);
@@ -131,6 +133,9 @@ async function setup(options: { keys?: number; signIn?: number; unusable?: numbe
 const ready = () => waitFor(() => expect(screen.getByTestId('deploy.screen')).toHaveAttribute('data-status', 'ready'));
 const count = () => screen.getByTestId('deploy.count');
 const notice = () => screen.getByTestId('deploy.notice');
+/** The query of each read of the approval keys. */
+const keyReads = (made: Awaited<ReturnType<typeof setup>>) =>
+  made.t.client.of('GET /v1/me/approval-passkeys').map((call) => call.target.split('?')[1]);
 const refusals = () => screen.queryAllByTestId('deploy.refusal').map((node) => node.dataset.kind);
 
 describe('the approval page', () => {
@@ -323,6 +328,7 @@ describe('the approval page', () => {
     made.hub.append(made.target.id, await made.signedBy(id, 0));
     made.page(id);
     await ready();
+    expect(keyReads(made)).toEqual(['limit=10']);
     expect(screen.getAllByTestId('deploy.keys.item')).toHaveLength(2);
     expect(screen.getAllByTestId('deploy.key')[0]).toHaveAttribute('data-state', 'signed');
     expect(screen.getAllByTestId('deploy.sign.key')[0]).toHaveTextContent('Sign with key 2');
@@ -364,6 +370,27 @@ describe('the approval page', () => {
     expect(made.hub.signatures).toHaveLength(1);
     expect(notice()).toHaveAttribute('data-kind', 'signed');
     expect(screen.getByTestId('deploy.all.back')).toHaveAttribute('href', `/deploy/${made.target.id}/${id}`);
+    // back on the page, key 12 stands before the first nine with its own number: the page knows that it signed
+    fireEvent.click(screen.getByTestId('deploy.all.back'));
+    await waitFor(() => expect(screen.getAllByTestId('deploy.keys.item')).toHaveLength(2));
+    await waitFor(() => expect(keyReads(made).at(-1)).toBe(`limit=10&first=${made.keys[11]!.id}`));
+    await waitFor(() => expect(screen.getAllByTestId('deploy.key')[0]).toHaveTextContent('Key 12, only for approvals'));
+    expect(screen.getAllByTestId('deploy.key')[0]).toHaveAttribute('data-state', 'signed');
+    expect(screen.getAllByTestId('deploy.key')[1]).toHaveTextContent('Key 1, only for approvals');
+    expect(screen.getByTestId('deploy.keys.all')).toHaveTextContent('Show all 12');
+  });
+
+  it('offers a key chosen in the full list first, with its number there', async () => {
+    const made = await setup({ keys: 23, signIn: 23 });
+    chooseApprovalKey(made.t.store, { credentialId: made.keys[22]!.id, n: 23 });
+    made.page(await made.propose());
+    await ready();
+    expect(keyReads(made)).toEqual([`limit=10&first=${made.keys[22]!.id}`]);
+    expect(screen.getAllByTestId('deploy.sign.key')[0]).toHaveTextContent('Sign with key 23');
+    expect(screen.getAllByTestId('deploy.sign.key')[1]).toHaveTextContent('Sign with key 1');
+    fireEvent.click(screen.getAllByTestId('deploy.sign.key')[0]!);
+    await waitFor(() => expect(count()).toHaveAttribute('data-count', '1'));
+    expect(made.hub.signatures).toHaveLength(1);
   });
 
   it('opens the rest in place without "Show all" while the person has at most ten keys', async () => {
@@ -452,7 +479,7 @@ describe('the approval page', () => {
     made.t.client.on('GET /v1/me/approval-passkeys', (body, target) => {
       reads += 1;
       const answer = list(body, target) as { approval_passkeys: unknown[] };
-      return reads === 1 ? { ...answer, approval_passkeys: [] } : answer;
+      return reads === 1 ? { ...answer, approval_passkeys: [], total: 0 } : answer;
     });
     // storing the target in `setup` read it once already: only the page's own reads count
     const target = `GET /v1/deploy-targets/${made.target.id}`;
@@ -509,13 +536,12 @@ describe('the approval page', () => {
     const id = await made.propose();
     made.page(id);
     await ready();
-    const list = made.t.client.routes.get('GET /v1/me/approval-passkeys')!;
-    made.t.client.on('GET /v1/me/approval-passkeys', (body, target) => {
-      const answer = list(body, target) as { approval_passkeys: unknown[] };
-      return { ...answer, approval_passkeys: answer.approval_passkeys.slice(1) };
-    });
+    const { id: retired } = made.keys[0]!;
+    made.retire(0);
     fireEvent.click(screen.getAllByTestId('deploy.sign.key')[0]!);
     await waitFor(() => expect(screen.getAllByTestId('deploy.key')).toHaveLength(1));
+    // the hub is asked for exactly this key, and then for the list again
+    expect(keyReads(made)).toEqual(['limit=10', `limit=1&first=${retired}`, 'limit=10']);
     expect(made.auth.state.gestures).toBe(0);
     expect(made.hub.signatures).toHaveLength(0);
   });

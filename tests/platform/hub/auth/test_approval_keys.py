@@ -3,7 +3,8 @@ and ADR-1821 section 2 as amended on 2026-12-26, `agent_hub.auth.approval_keys`)
 
 `GET /v1/me/approval-passkeys` offers the caller's active sign-in passkeys, most recently used first, without a
 registration and without a row of its own: a removed one, one whose stored key is no point of P-256 (counted in
-`sign_in_unusable`) and another person's are not offered.
+`sign_in_unusable`) and another person's are not offered. The answer is one page over both kinds (`limit`, `after`,
+`total`, `next_after`), so a key used long ago is reached as well, and `first` puts one of the caller's keys in front.
 
 The barrier in honest code: no ceremony of a sign-in or of a fresh proof holds the challenge of an approval, and the
 assertion of an approval is refused as a sign-in and as a fresh proof of the same credential. The other direction (the
@@ -11,11 +12,14 @@ assertion of a sign-in is no approval) is `tests/platform/hub/release/test_relea
 
 from __future__ import annotations
 
-from datetime import timedelta
+import json
+import secrets
+from datetime import datetime, timedelta
 from typing import Any
 
 import psycopg
 import pytest
+from cryptography.hazmat.primitives.asymmetric import ec
 
 from agent_core.signing import b64url_encode
 from agent_hub.auth import approval_passkeys
@@ -53,8 +57,8 @@ def client(browser: FakeBrowser, account: Account) -> SignedClient:
     return browser.client(browser.login(account))
 
 
-def listed(client: SignedClient) -> dict[str, Any]:
-    response = client.get(BASE)
+def listed(client: SignedClient, query: str = "") -> dict[str, Any]:
+    response = client.get(BASE + query)
     assert response.status_code == 200, response.text
     body: dict[str, Any] = response.json()
     return body
@@ -86,6 +90,8 @@ def test_the_sign_in_passkey_is_offered_without_a_registration(
             }
         ],
         "sign_in_unusable": 0,
+        "total": 1,
+        "next_after": None,
     }
     # the listing stores nothing: one sign-in passkey as before, no approval passkey
     assert rows(hub, "SELECT count(*) FROM hub.passkey") == [(1,)]
@@ -128,18 +134,147 @@ def test_a_stored_key_that_is_no_point_of_the_curve_is_counted_not_offered(
     )
     body = listed(client)
     assert [key["credential_id"] for key in body["sign_in_passkeys"]] == ids(account)
-    assert body["sign_in_unusable"] == 1
+    assert (body["sign_in_unusable"], body["total"]) == (1, 1)
+    # named, it is ignored like any other key that cannot approve
+    assert listed(client, f"?first={b64url_encode(second.credential_id)}") == body
+    # a page that holds nothing else still names the next one
+    newest = browser.hub.clock() + timedelta(days=1)
+    execute(
+        browser.hub, "UPDATE hub.passkey SET last_used_at = %s WHERE credential_id = %s", newest, second.credential_id
+    )
+    page = listed(client, "?limit=1")
+    assert (page["sign_in_passkeys"], page["sign_in_unusable"], page["total"]) == ([], 1, 1)
+    assert ids_of(listed(client, f"?limit=1&after={page['next_after']}")) == ids(account)
 
 
-def test_at_most_the_newest_ones_are_read(
-    browser: FakeBrowser, account: Account, client: SignedClient, monkeypatch: pytest.MonkeyPatch
+def ids_of(page: dict[str, Any]) -> list[str]:
+    """The credential IDs of a page in the order over both kinds."""
+    return [str(key["credential_id"]) for name in ("sign_in_passkeys", "approval_passkeys") for key in page[name]]
+
+
+def seeded(hub: HubHarness, account: Account, count: int, table: str = "passkey") -> list[str]:
+    """`count` further keys of the account, stored in the hub's order: sign-in passkeys each used a day before the one
+    before it (two of them at the same time), dedicated ones each a minute younger."""
+    now, found = hub.clock(), []
+    for n in range(count):
+        raw = bytes([n]) + secrets.token_bytes(15)
+        point = point_of(ec.generate_private_key(ec.SECP256R1()))
+        used: datetime = now - timedelta(days=1 + (n if n != 1 else 0))
+        if table == "passkey":
+            query = "INSERT INTO hub.passkey (last_used_at, credential_id, user_id, public_key, created_at)"
+        else:
+            query = "INSERT INTO hub.approval_passkey (sign_count, credential_id, user_id, public_key, created_at)"
+        first = used if table == "passkey" else 0
+        made = now if table == "passkey" else now + timedelta(minutes=n)
+        execute(hub, f"{query} VALUES (%s, %s, %s, %s, %s)", first, raw, account.user_id, point, made)
+        found.append(b64url_encode(raw))
+    return found
+
+
+def pages(client: SignedClient, limit: int, first: str = "") -> list[dict[str, Any]]:
+    """Every page of the list, each with the same `first`."""
+    named = f"&first={first}" if first else ""
+    found = [listed(client, f"?limit={limit}{named}")]
+    while found[-1]["next_after"] is not None:
+        found.append(listed(client, f"?limit={limit}&after={found[-1]['next_after']}{named}"))
+    return found
+
+
+@pytest.mark.parametrize("limit", [1, 7, 10, 26, 27, 100])
+def test_every_active_key_is_reached_page_by_page(
+    browser: FakeBrowser, account: Account, client: SignedClient, limit: int
 ) -> None:
-    second, third = add_passkey(browser, client, account), add_passkey(browser, client, account)
-    for found in (account, second, third):
-        browser.hub.clock.advance(60)
-        browser.login(found)
-    monkeypatch.setattr(approval_passkeys, "PER_USER", 2)
-    assert offered(client) == ids(third, second)
+    signs_in = ids(account) + seeded(browser.hub, account, 22)
+    dedicated = seeded(browser.hub, account, 4, "approval_passkey")
+    read = pages(client, limit)
+    assert [key for page in read for key in ids_of(page)] == signs_in + dedicated
+    assert [len(ids_of(page)) for page in read[:-1]] == [limit] * (len(read) - 1)
+    assert 0 < len(ids_of(read[-1])) <= limit
+    # the true number of the keys on every page, whatever it holds
+    assert {page["total"] for page in read} == {27}
+
+
+@pytest.mark.parametrize("limit", [1, 10, 100])
+def test_the_named_key_comes_first_and_only_once(
+    browser: FakeBrowser, account: Account, client: SignedClient, limit: int
+) -> None:
+    signs_in = ids(account) + seeded(browser.hub, account, 22)
+    dedicated = seeded(browser.hub, account, 2, "approval_passkey")
+    every = signs_in + dedicated
+    for chosen in (signs_in[-1], dedicated[1], signs_in[0]):
+        read = pages(client, limit, chosen)
+        assert chosen in ids_of(read[0])
+        together = [key for page in read for key in ids_of(page)]
+        assert sorted(together) == sorted(every)
+        assert [key for key in together if key != chosen] == [key for key in every if key != chosen]
+        assert {page["total"] for page in read} == {25}
+
+
+def test_a_key_that_is_not_the_callers_active_one_is_ignored(
+    browser: FakeBrowser, account: Account, client: SignedClient
+) -> None:
+    second = add_passkey(browser, client, account)
+    [retired] = seeded(browser.hub, account, 1, "approval_passkey")
+    other = browser.register(seed_invite(browser.hub))
+    [foreign] = seeded(browser.hub, other, 1, "approval_passkey")
+    assert client.delete(f"/v1/passkeys/{b64url_encode(second.credential_id)}").status_code == 200
+    assert client.delete(f"{BASE}/{retired}").status_code == 200
+    plain = listed(client)
+    unknown = b64url_encode(secrets.token_bytes(16))
+    for named in (*ids(second, other), retired, foreign, unknown):
+        assert listed(client, f"?first={named}") == plain
+
+
+def cursor(**changed: Any) -> str:
+    """A cursor of the listing's shape with `changed` in it."""
+    return b64url_encode(json.dumps({"at": 1, "id": "YQ", "kind": "sign_in"} | changed, separators=(",", ":")).encode())
+
+
+@pytest.mark.parametrize(
+    ("query", "pointer"),
+    [
+        *[(f"limit={value}", None) for value in ("0", "101", "-1", "010", "ten", "")],
+        *[(f"first={value}", "/first") for value in ("", "Y", "YR", "a%20b", b64url_encode(bytes(1024)))],
+        *[(f"after={value}", "/after") for value in ("", "0", "YR", "bnVsbA", "a" * 2049, b64url_encode(b"\xff"))],
+        (f"after={cursor(kind='other')}", "/after"),
+        (f"after={cursor(kind=[])}", "/after"),
+        (f"after={cursor(at='1')}", "/after"),
+        (f"after={cursor(at=True)}", "/after"),
+        (f"after={cursor(at=10**17)}", "/after"),
+        (f"after={cursor(at=10**30)}", "/after"),
+        (f"after={cursor(id=7)}", "/after"),
+        (f"after={cursor(id='YR')}", "/after"),
+        (f"after={cursor(id=b64url_encode(bytes(1024)))}", "/after"),
+        (f"after={cursor(more=1)}", "/after"),
+        (f"after={b64url_encode(b'{ }')}", "/after"),
+    ],
+)
+def test_a_value_the_listing_does_not_know_is_refused(client: SignedClient, query: str, pointer: str | None) -> None:
+    refused = client.get(f"{BASE}?{query}", extensions={"contract": False})
+    assert (refused.status_code, refused.json()["error"]) == (400, "request_invalid"), query
+    if pointer is not None:
+        assert refused.json()["detail"] == {"pointers": [pointer]}
+
+
+def test_a_cursor_of_the_longest_credential_id_is_read(
+    browser: FakeBrowser, account: Account, client: SignedClient
+) -> None:
+    now = browser.hub.clock()
+    raw, point = b"\xff" * approval_passkeys.CREDENTIAL_MAX, point_of(ec.generate_private_key(ec.SECP256R1()))
+    execute(
+        browser.hub,
+        "INSERT INTO hub.passkey (credential_id, user_id, public_key, created_at, last_used_at)"
+        " VALUES (%s, %s, %s, %s, %s)",
+        raw,
+        account.user_id,
+        point,
+        now,
+        now + timedelta(days=1),
+    )
+    page = listed(client, "?limit=1")
+    assert ids_of(page) == [b64url_encode(raw)]
+    assert len(page["next_after"]) <= approval_passkeys.CURSOR_MAX
+    assert ids_of(listed(client, f"?limit=1&after={page['next_after']}")) == ids(account)
 
 
 def test_another_persons_are_never_offered(browser: FakeBrowser, account: Account, client: SignedClient) -> None:

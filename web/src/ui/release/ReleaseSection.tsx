@@ -4,8 +4,9 @@
 // invalid), and only to a person with a live release grant of `dfxswiss/agent` into `main` in that workgroup
 // (`useReleaseGrant`, `opensReleaseFlow`).
 //
-// - The keys: the passkeys the person signs in with, then the dedicated keys they created. No usable key: why, and the
-//   way to create a dedicated one, inline (`ApprovalKeys`), nothing else; no other page.
+// - The keys: the first ten, the passkeys the person signs in with, then the dedicated keys they created; the key the
+//   person chose in the full list is read and offered before all others (`first`). No usable key: why, and the way to
+//   create a dedicated one, inline (`ApprovalKeys`), nothing else; no other page.
 // - Then the workgroup's deploy target `agent-core/agent-hub`, the newest proposal its device signed for exactly this
 //   pull request (opened with the reader key, the device's signature checked, the text parsed strictly as
 //   `dfx-agent-release-v1`), every line of it, the compare `base...head`, and the approval as the hub counted it
@@ -37,7 +38,13 @@ import { listTargets } from '../../core/deploy/targets';
 import { mergeErrorReason } from '../../core/merges/api';
 import { isLive, reasonKey, reasonValues } from '../../core/merges/model';
 import { requestErrorCode } from '../../core/requests/client';
-import { type ApprovalKey, loadApprovalKeys, releaseKeysPath, REQUIRED_KEYS } from '../../core/release/approvalKeys';
+import {
+  type ApprovalKey,
+  type ApprovalKeys as Keys,
+  loadApprovalKeys,
+  releaseKeysPath,
+  REQUIRED_KEYS,
+} from '../../core/release/approvalKeys';
 import {
   againKey,
   type ApprovalRequest,
@@ -83,7 +90,7 @@ import type { RowProps } from '../lists/WindowedList';
 import { PersonName } from '../merges/parts';
 import { BUTTON as KIT_BUTTON, PRIMARY as KIT_PRIMARY } from '../screens/members/ActionDialog';
 import { useAppEnv } from '../shell/context';
-import { ApprovalKeys, QUIET } from './ApprovalKeys';
+import { ApprovalKeys, numberedKeys, QUIET } from './ApprovalKeys';
 import { CanaryStep, useCanary } from './CanaryStep';
 import { useReleaseGrant } from './ReleaseCard';
 import {
@@ -331,6 +338,7 @@ function Flow({
 }) {
   const { app, credentials, origin } = useAppEnv();
   const { t } = useI18n();
+  const chosen = useStore((state) => state.approvalKey.chosen, app.store);
   const [view, setView] = useState<View>({ kind: 'loading' });
   const [attempt, setAttempt] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -362,7 +370,7 @@ function Flow({
     const read = async (): Promise<View> => {
       const request = (method: string, target: string, options?: { body: unknown }) =>
         app.tasks.client.request(method, target, options);
-      const keys = await loadApprovalKeys(request);
+      const keys = await loadApprovalKeys(request, chosen?.credentialId);
       if (keys.keys.length < REQUIRED_KEYS) return { kind: 'keys' };
       const target = releaseTarget(await listTargets(app.tasks, org, wg));
       if (target === null) return { kind: 'no_target' };
@@ -378,10 +386,10 @@ function Flow({
     return () => {
       live = false;
     };
-  }, [app, org, wg, number, attempt, refresh]);
+  }, [app, org, wg, number, attempt, refresh, chosen]);
   // the key block reports the keys after every read: a usable key opens the approval
   const takeKeys = useCallback(
-    (keys: readonly ApprovalKey[]) => {
+    ({ keys }: Keys) => {
       if (keys.length >= REQUIRED_KEYS) reread();
     },
     [reread],
@@ -738,7 +746,9 @@ function Ready({
   readonly onPassOver: (key: ApprovalKey) => void;
   readonly onResend: (signed: Signed) => void;
 }) {
+  const { app } = useAppEnv();
   const { t } = useI18n();
+  const chosen = useStore((state) => state.approvalKey.chosen, app.store);
   const { proposal, approval, keys } = view;
   const { request } = proposal;
   const { overview } = read;
@@ -886,7 +896,9 @@ function Ready({
         // several keys: which one the button asks for, numbered as in the operator's details, and the way to another
         <div className="flex min-w-0 flex-wrap items-center gap-x-4 text-sm text-gray-700">
           <span data-testid="release.approve.key">
-            {t(`release.keys.item.${next.kind}`, { n: keys.indexOf(next) + 1 })}
+            {t(`release.keys.item.${next.kind}`, {
+              n: numberedKeys(keys, chosen).find((item) => item.key === next)!.n,
+            })}
           </span>
           <button
             type="button"

@@ -2,8 +2,10 @@
 // they sign in with, and the dedicated approval passkeys they may create in addition, on the API
 // `/v1/me/approval-passkeys`.
 //
-// - `loadApprovalKeys`: `GET /v1/me/approval-passkeys`, checked strictly; first the usable sign-in passkeys (most
-//   recently used first, the hub's order), then the dedicated ones. Every key with its allowed-signers line and
+// - `loadApprovalKeys`: the first keys of `GET /v1/me/approval-passkeys` (at most ten, what a page that shows more than
+//   the keys loads), checked strictly, with the hub's number of all; first the usable sign-in passkeys (most recently
+//   used first, the hub's order), then the dedicated ones, and before them the key the person chose. `loadEveryKey`
+//   reads every page of the same list, for the pages that list every key. Every key with its allowed-signers line and
 //   its SHA-256 fingerprint as `ssh-keygen -l` prints it (`core/deploy/sshsig.ts`), for the operators who allowlist it
 //   by hand on the target after comparing the fingerprint with the person outside the platform.
 // - `enrollApprovalKey`: creates a dedicated key, which nothing requires: a fresh assertion of one of the person's
@@ -64,8 +66,12 @@ export const releaseKeysPath = (org: string, wg: string): string =>
 
 /** The name the hub gives every dedicated approval key (`agent_hub.auth.approval_passkeys.USER_NAME`). */
 export const APPROVAL_USER_NAME = 'agent.dfx.swiss deploy approval';
-/** The most active dedicated keys of one person (`PER_USER` of the hub), and the most sign-in passkeys it names. */
+/** The most active dedicated keys of one person (`PER_USER` of the hub, which refuses one more `quota_exceeded`). */
 export const MAX_KEYS = 20;
+/** The most keys a page loads that shows more than the keys (06-web.md section 12.3c, C3). */
+export const KEYS_PREVIEW = 10;
+/** The most keys of one page of the hub (`PAGE_MAX`). */
+const KEYS_PAGE = 100;
 const CHALLENGE_BYTES = 32;
 const USER_HANDLE_BYTES = 16;
 const TRANSPORTS = ['usb', 'nfc', 'ble', 'smart-card', 'hybrid', 'internal'];
@@ -88,13 +94,20 @@ export interface ApprovalKey {
   readonly point: Uint8Array;
 }
 
-/** The keys the person can approve with and the RP ID they belong to. */
+/** Keys the person can approve with and the RP ID they belong to. */
 export interface ApprovalKeys {
   readonly rpId: string;
-  /** Sign-in passkeys first (most recently used first), then the dedicated keys. */
+  /** Sign-in passkeys first (most recently used first), then the dedicated keys; a chosen key before all others. */
   readonly keys: readonly ApprovalKey[];
-  /** How many active sign-in passkeys cannot approve, because their key is not ES256. */
+  /** How many active sign-in passkeys the read left out because they cannot approve: their key is not ES256. */
   readonly signInUnusable: number;
+  /** The hub's number of all keys the person can approve with, of which `keys` may be the first ones only. */
+  readonly total: number;
+}
+
+/** One page of the hub's list: its keys and the cursor of the next page (null at the end). */
+export interface KeysPage extends ApprovalKeys {
+  readonly nextAfter: string | null;
 }
 
 /** Where `create()` should look for the new key: this device, or a security key or phone (hybrid). */
@@ -106,15 +119,28 @@ function ascii(value: unknown): string {
   return text;
 }
 
-/** The body of `GET /v1/me/approval-passkeys`, checked strictly: a malformed body is `header_invalid`, never a guess.
- *  A credential named twice is malformed, also once in each list: a key has exactly one kind. */
-export async function approvalKeysOf(json: unknown): Promise<ApprovalKeys> {
-  const body = F.requireKeys(json, ['rp_id', 'approval_passkeys', 'sign_in_passkeys', 'sign_in_unusable']);
+function count(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) fail('header_invalid');
+  return value;
+}
+
+/** The body of `GET /v1/me/approval-passkeys` for a page of at most `limit` keys, checked strictly: a malformed body is
+ *  `header_invalid`, never a guess. A credential named twice is malformed, also once in each list: a key has exactly
+ *  one kind. */
+export async function approvalKeysOf(json: unknown, limit = KEYS_PAGE): Promise<KeysPage> {
+  const body = F.requireKeys(json, [
+    'rp_id',
+    'approval_passkeys',
+    'sign_in_passkeys',
+    'sign_in_unusable',
+    'total',
+    'next_after',
+  ]);
   const rpId = ascii(body.rp_id);
-  const signInUnusable = body.sign_in_unusable;
-  if (typeof signInUnusable !== 'number' || !Number.isSafeInteger(signInUnusable) || signInUnusable < 0) {
-    fail('header_invalid');
-  }
+  const signInUnusable = count(body.sign_in_unusable);
+  const total = count(body.total);
+  const nextAfter = body.next_after === null ? null : F.text(body.next_after);
+  if (nextAfter !== null && !/^[A-Za-z0-9_-]{1,2048}$/.test(nextAfter)) fail('header_invalid');
   const keys: ApprovalKey[] = [];
   const seen = new Set<string>();
   const lists: readonly (readonly [ApprovalKeyKind, unknown])[] = [
@@ -122,7 +148,7 @@ export async function approvalKeysOf(json: unknown): Promise<ApprovalKeys> {
     ['dedicated', body.approval_passkeys],
   ];
   for (const [kind, items] of lists) {
-    if (!Array.isArray(items) || items.length > MAX_KEYS) fail('header_invalid');
+    if (!Array.isArray(items) || keys.length + items.length > limit) fail('header_invalid');
     for (const item of items) {
       const key = F.requireKeys(item, ['credential_id', 'public_key', 'created_at']);
       const credentialId = F.text(key.credential_id);
@@ -140,12 +166,52 @@ export async function approvalKeysOf(json: unknown): Promise<ApprovalKeys> {
       });
     }
   }
-  return { rpId, keys, signInUnusable };
+  if (total < keys.length) fail('header_invalid');
+  return { rpId, keys, signInUnusable, total, nextAfter };
 }
 
-/** `GET /v1/me/approval-passkeys` (03-api.md section 4.1b). */
-export async function loadApprovalKeys(request: SignedRequest): Promise<ApprovalKeys> {
-  return approvalKeysOf(await request('GET', '/v1/me/approval-passkeys'));
+/** One page of `GET /v1/me/approval-passkeys` (03-api.md section 4.1b). */
+async function readPage(request: SignedRequest, limit: number, query: Record<string, string>): Promise<KeysPage> {
+  const target = `/v1/me/approval-passkeys?${new URLSearchParams({ limit: String(limit), ...query })}`;
+  return approvalKeysOf(await request('GET', target), limit);
+}
+
+/** The first `limit` keys (ten), before them the key `first` (b64u credential ID) while it is an active key of the
+ *  person; the hub ignores any other. A page of nothing but passkeys that cannot approve is read past, so "no key can
+ *  approve" is said only at the end of the list. */
+export async function loadApprovalKeys(
+  request: SignedRequest,
+  first: string | null = null,
+  limit = KEYS_PREVIEW,
+): Promise<ApprovalKeys> {
+  const named: Record<string, string> = first === null ? {} : { first };
+  let page = await readPage(request, limit, named);
+  let signInUnusable = page.signInUnusable;
+  while (page.keys.length === 0 && page.nextAfter !== null) {
+    page = await readPage(request, limit, { ...named, after: page.nextAfter });
+    signInUnusable += page.signInUnusable;
+  }
+  // the hub answers two lists: a chosen dedicated key stands before the sign-in passkeys as well
+  const front = page.keys.filter((key) => key.credentialId === first);
+  const keys = [...front, ...page.keys.filter((key) => key.credentialId !== first)];
+  return { rpId: page.rpId, keys, signInUnusable, total: page.total };
+}
+
+/** Every key of the person, read page by page to the end; a list that names a key or a cursor twice is malformed. */
+export async function loadEveryKey(request: SignedRequest): Promise<ApprovalKeys> {
+  let page = await readPage(request, KEYS_PAGE, {});
+  let { signInUnusable } = page;
+  const keys = [...page.keys];
+  const passed = new Set<string>();
+  while (page.nextAfter !== null) {
+    if (passed.has(page.nextAfter)) fail('header_invalid');
+    passed.add(page.nextAfter);
+    page = await readPage(request, KEYS_PAGE, { after: page.nextAfter });
+    signInUnusable += page.signInUnusable;
+    keys.push(...page.keys);
+  }
+  if (new Set(keys.map((key) => key.credentialId)).size !== keys.length) fail('header_invalid');
+  return { rpId: page.rpId, keys, signInUnusable, total: keys.length };
 }
 
 function descriptor(value: unknown): PublicKeyCredentialDescriptor {

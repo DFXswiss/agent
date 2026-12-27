@@ -128,10 +128,10 @@ def passkey_list(account: Account) -> dict[str, Any]:
 
 RELEASE_KEYS_REQUIRED = 1
 """The approval keys a release needs: one (ADR-1821)."""
-APPROVAL_KEYS_MAX = 20
-"""The most keys of one kind the hub answers (`agent_hub.auth.approval_passkeys.PER_USER`)."""
+APPROVAL_KEYS_MAX = 100
+"""The most keys of one page of the hub, both kinds together (`agent_hub.auth.approval_passkeys.PAGE_MAX`)."""
 RELEASE_KEYS_FIELDS = {"rp_id", "approval_passkeys"}
-SIGN_IN_FIELDS = {"sign_in_passkeys", "sign_in_unusable"}
+PAGE_FIELDS = {"sign_in_passkeys", "sign_in_unusable", "total", "next_after"}
 SIGN_IN, DEDICATED = "sign_in", "dedicated"
 SK_ECDSA = b"sk-ecdsa-sha2-nistp256@openssh.com"
 NS_PRD = "dfx-deploy-prd"
@@ -165,26 +165,44 @@ def _approval_key(item: object, rp_id: str) -> dict[str, Any]:
     return {"credential_id": credential, "created_at": created, "fingerprint": fingerprint, "line": line}
 
 
-def release_keys(account: Account) -> dict[str, Any]:
-    """`release keys`: the user's approval keys of the one-step release (ADR-1821), each with its `kind` (`sign_in`: a
-    passkey the person signs in with, most recently used first; `dedicated`: an approval passkey made for approvals),
-    its public fingerprint and its allowed-signers line for the operators, how many distinct keys count towards the
-    number a release needs, and how many sign-in passkeys cannot approve (`sign_in_unusable`). A sign-in passkey needs
-    no further step of the person; no key counts before an operator adds its line on the target by hand. An older hub
-    sends no sign-in passkeys, and the dedicated keys are then all."""
-    body = account.call("GET", "/v1/me/approval-passkeys")
-    if not isinstance(body, dict) or set(body) not in (RELEASE_KEYS_FIELDS, RELEASE_KEYS_FIELDS | SIGN_IN_FIELDS):
+def _keys_page(body: object) -> tuple[list[dict[str, Any]], int, str | None]:
+    """One checked page of `GET /v1/me/approval-passkeys`: its keys with their kind, how many sign-in passkeys it left
+    out and the cursor of the next page (None at the end)."""
+    if not isinstance(body, dict) or set(body) not in (RELEASE_KEYS_FIELDS, RELEASE_KEYS_FIELDS | PAGE_FIELDS):
         raise unverified("response_invalid")
-    rp_id, unusable = body["rp_id"], body.get("sign_in_unusable", 0)
+    rp_id, unusable, following = body["rp_id"], body.get("sign_in_unusable", 0), body.get("next_after")
     if not (isinstance(rp_id, str) and 0 < len(rp_id) <= 253 and rp_id.isascii() and rp_id.isprintable()):
         raise unverified("response_invalid")
     if " " in rp_id or type(unusable) is not int or unusable < 0:
         raise unverified("response_invalid")
-    keys = []
+    if following is not None and not (isinstance(following, str) and following and is_b64u(following)):
+        raise unverified("response_invalid")
+    keys: list[dict[str, Any]] = []
     for kind, items in ((SIGN_IN, body.get("sign_in_passkeys", [])), (DEDICATED, body["approval_passkeys"])):
-        if not isinstance(items, list) or len(items) > APPROVAL_KEYS_MAX:
+        if not isinstance(items, list) or len(keys) + len(items) > APPROVAL_KEYS_MAX:
             raise unverified("response_invalid")
         keys += [{"kind": kind, **_approval_key(item, rp_id)} for item in items]
+    return keys, unusable, following
+
+
+def release_keys(account: Account) -> dict[str, Any]:
+    """`release keys`: the user's approval keys of the one-step release (ADR-1821), each with its `kind` (`sign_in`: a
+    passkey the person signs in with, most recently used first; `dedicated`: an approval passkey made for approvals),
+    its public fingerprint and its allowed-signers line for the operators, how many distinct keys count towards the
+    number a release needs, and how many sign-in passkeys cannot approve (`sign_in_unusable`). Every page of the hub is
+    read, so no active key is missing. A sign-in passkey needs no further step of the person; no key counts before an
+    operator adds its line on the target by hand. An older hub sends no sign-in passkeys and no pages, and the dedicated
+    keys are then all."""
+    path = "/v1/me/approval-passkeys"
+    keys, unusable, following = _keys_page(account.call("GET", path))
+    passed: set[str] = set()
+    while following is not None:
+        if following in passed:  # a hub that never ends its list
+            raise unverified("response_invalid")
+        passed.add(following)
+        more, left_out, following = _keys_page(account.call("GET", f"{path}?after={following}"))
+        keys += more
+        unusable += left_out
     if len({key["credential_id"] for key in keys}) != len(keys):  # one credential is never of both kinds
         raise unverified("response_invalid")
     registered = min(len({key["fingerprint"] for key in keys}), RELEASE_KEYS_REQUIRED)

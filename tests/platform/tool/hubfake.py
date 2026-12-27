@@ -719,11 +719,14 @@ class HubFake:
 
     def r_approval_passkeys(self, request: Request, body: Any) -> tuple[int, Any]:
         user = cast(str, request.user)
+        dedicated, signs_in = (self.approval_keys or {}).get(user, []), (self.sign_in_keys or {}).get(user, [])
         return 200, {
             "rp_id": "agent.dfx.swiss",
-            "approval_passkeys": (self.approval_keys or {}).get(user, []),
-            "sign_in_passkeys": (self.sign_in_keys or {}).get(user, []),
+            "approval_passkeys": dedicated,
+            "sign_in_passkeys": signs_in,
             "sign_in_unusable": self.sign_in_unusable,
+            "total": len(dedicated) + len(signs_in),
+            "next_after": None,
         }
 
     def r_me(self, request: Request, body: Any) -> tuple[int, Any]:

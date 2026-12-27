@@ -271,6 +271,7 @@ body-sha256 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
 - The approval stays the one ceremony of section 1, without extensions, so no PRF value is ever asked for with it; the sign-in and its counter stay as they are.
 - A removed sign-in passkey is neither offered nor accepted, and an approval it gave stops counting while the release is not merged, as with a retired dedicated one.
 - A sign-in passkey whose stored key is no point of P-256 is not offered either; the listing says how many there are.
+- The listing answers pages over both kinds, the most recently used sign-in passkeys first, so every active key is reachable; the approval pages read the first ten and the key the person chose in the full list.
 - **The operator's part:** an operator adds the line of a sign-in passkey only after comparing its fingerprint with the person outside the platform.
   When the person removes that passkey from their account, an operator also removes its line from every device by hand, because the platform cannot do it.
 
@@ -309,8 +310,7 @@ The gate meets these already or gets them in its own repository; this decision o
 - **Counting on the page** follows T7 as far as the page can see it: it counts distinct fingerprints among the signatures that verify over the text; the number it shows is "signatures on the platform", and the device's status shows what the device counted against its list.
   A key that already signed this request is shown as such and not offered again; the page never counts it twice.
 - **Signing**: the person picks one of their approval passkeys that has not signed this request, the page runs the ceremony of section 1 over exactly the shown text, verifies the result itself (P-256 with WebCrypto), seals it (3.4) and stores it with `POST .../signatures`.
-  Directly afterwards it offers a second signature with another of the person's approval passkeys.
-  Since 2026-12-26 the page lists the person's sign-in passkeys first and their dedicated ones after them, asks nobody to create a key, and says that the second signature comes from another person or from another key.
+  Until 2026-12-26 it then offered a second signature with another of the person's approval passkeys; since then the page lists the person's sign-in passkeys first and their dedicated ones after them, asks nobody to create a key, and says that the second signature comes from another person or from another key.
 - **`agent-platform deploy pending`** lists the open requests of the targets the person reads: target label, repository, commit, expiry and the signatures on the platform.
   **`agent-platform deploy sign <request ID> --key <file>`** opens the proposal, checks it as the page does, shows the text and the compare link, asks for confirmation, signs locally with `ssh-keygen -Y sign -f <file> -n dfx-deploy-prd` and stores the sealed signature; it never sends the key anywhere.
 - **Notification, an amendment of [ADR-076](076-situation-view-and-attention-categories.md).**

@@ -2,7 +2,8 @@
 // release pull request is open: an operator allowlists a key before it can approve. Only within the release flow of
 // DFXswiss/agent: it shows only to a person who holds a live release grant of that repository into `main`
 // in this workgroup (ADR-1660, `opensReleaseFlow`), and only while the hub serves merge requests.
-// Calm (ADR-796): one sentence and one control; the approval keys open in a dialog and are read only then. Every read goes through the Agent API.
+// Calm (ADR-796): the title and one control, which say what the card is for (C15); the approval keys open in a dialog
+// and are read only then. Every read goes through the Agent API.
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { listGrants } from '../../core/merges/api';
@@ -49,7 +50,6 @@ export function ReleaseCard({ org, wg }: { readonly org: string; readonly wg: st
   return (
     <Card title={t('release.title')} testId="release.card">
       <div className="flex min-w-0 flex-col gap-4 px-4 pb-4">
-        <p className="text-sm text-gray-700">{t('release.intro')}</p>
         <button
           type="button"
           className={`${BUTTON} self-start`}

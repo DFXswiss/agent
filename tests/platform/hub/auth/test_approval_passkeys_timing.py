@@ -1,9 +1,10 @@
 """U-HUB-passkeys (approval, timing, ADR-1191, ADR-849 section 5): every call this pull request adds or changes answers
 within 100 ms in the hub's process, on a real PostgreSQL, at a volume above production's: 100,000 sign-in passkeys and
 100,000 approval passkeys of other users, 100,000 used ceremonies, and for the measured user 19 active approval
-passkeys (one below `PER_USER`) besides those the measured calls add. The list is also measured at its limit: with 60
-active sign-in passkeys of the measured user, each with a point of P-256 the hub checks, of which it answers the 20 most
-recently used (ADR-849 section 5 as amended on 2026-12-26); they are removed again before the other routes.
+passkeys (one below `PER_USER`) besides those the measured calls add. The list is also measured at its limit: with 160
+active sign-in passkeys of the measured user, each with a point of P-256 the hub checks: the largest page of 100 with
+the oldest key named by `first`, and the page after it, which reads both kinds (ADR-849 section 5 as amended on
+2026-12-26); they are removed again before the other routes.
 
 Measured: the four routes of the approval passkeys; `POST /v1/passkeys/register/finish` on each path of its changed
 `_insert_passkey` (a further passkey, a first registration through an invitation, the passkey of a recovery); and
@@ -55,9 +56,11 @@ BOUND_SECONDS = 0.100
 """ADR-1191 section 1, for every single call."""
 OTHERS = 100_000
 ACTIVE = 19
-SIGN_IN = 59
+SIGN_IN = 159
 """The further sign-in passkeys of the measured user while the list is measured."""
 BASE = "/v1/me/approval-passkeys"
+LIST = "GET /v1/me/approval-passkeys"
+LATER = "GET /v1/me/approval-passkeys (a later page)"
 VOLUME = """
 INSERT INTO hub.passkey (credential_id, user_id, public_key, sign_count, transports, created_at, last_used_at)
 SELECT decode(md5('p' || i) || md5('q' || i), 'hex'), gen_random_uuid(),
@@ -170,16 +173,18 @@ class Scene:
         )
         return raw
 
-    def many_sign_in_keys(self) -> None:
-        """`SIGN_IN` further active sign-in passkeys of the measured user, each with a point of P-256 of its own."""
-        now = self.browser.hub.clock()
+    def many_sign_in_keys(self) -> str:
+        """`SIGN_IN` further active sign-in passkeys of the measured user, each with a point of P-256 of its own; the
+        credential ID of the one used longest ago."""
+        now, raw = self.browser.hub.clock(), b""
         for n in range(SIGN_IN):
-            point = point_of(ec.generate_private_key(ec.SECP256R1()))
+            point, raw = point_of(ec.generate_private_key(ec.SECP256R1())), secrets.token_bytes(32)
             self.owner.execute(
                 "INSERT INTO hub.passkey (credential_id, user_id, public_key, created_at, last_used_at)"
                 " VALUES (%s, %s, %s, %s, %s)",
-                (secrets.token_bytes(32), self.account.user_id, point, now, now - timedelta(minutes=n)),
+                (raw, self.account.user_id, point, now, now - timedelta(minutes=n)),
             )
+        return b64url_encode(raw)
 
     def begin_reset(self) -> None:
         self.started = {"assertion": self.proof()}
@@ -287,7 +292,6 @@ def prepare(
     scene = Scene(browser, owner, account, client)
     bench = Bench(timer)
     bench.routes = {
-        "GET /v1/me/approval-passkeys": lambda: ok(client.get(BASE)),
         "POST /v1/me/approval-passkeys/register/begin": scene.begin,
         "POST /v1/me/approval-passkeys/register/finish": scene.finish(f"{BASE}/register/finish"),
         "DELETE /v1/me/approval-passkeys/{credential_id}": scene.retire_call,
@@ -328,10 +332,18 @@ def test_every_route_of_the_approval_passkeys_stays_below_100_ms(
     bench, scene = prepare(browser, owner, monkeypatch, migrated_db)
     # the list first, with the measured user's 19 active approval passkeys and `SIGN_IN` further sign-in passkeys; the
     # registrations lift the quota after it
-    scene.many_sign_in_keys()
-    answer = ok(scene.client.get(BASE))
-    assert (len(answer["sign_in_passkeys"]), answer["sign_in_unusable"]) == (approval_passkeys.PER_USER, 0)
-    measured = {"GET /v1/me/approval-passkeys": bench.measure("GET /v1/me/approval-passkeys")}
+    oldest = scene.many_sign_in_keys()
+    page = f"{BASE}?first={oldest}"
+    answer = ok(scene.client.get(page))
+    assert (len(answer["sign_in_passkeys"]), answer["sign_in_unusable"]) == (approval_passkeys.PAGE_MAX, 0)
+    assert answer["sign_in_passkeys"][0]["credential_id"] == oldest
+    assert answer["total"] == SIGN_IN + 1 + ACTIVE
+    later = f"{page}&after={answer['next_after']}"
+    rest = ok(scene.client.get(later))
+    assert (len(rest["sign_in_passkeys"]), len(rest["approval_passkeys"])) == (SIGN_IN + 1 - 100, ACTIVE)
+    bench.routes[LIST] = lambda: ok(scene.client.get(page))
+    bench.routes[LATER] = lambda: ok(scene.client.get(later))
+    measured = {name: bench.measure(name) for name in (LIST, LATER)}
     # the other routes are measured as before: with the one passkey the measured user signed in with and those the
     # calls add
     owner.execute(
