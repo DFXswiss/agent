@@ -21,8 +21,11 @@ from agent_hub.audit.recorder import (
     unchanged,
     unrecorded,
 )
+from agent_hub.http.readlog import ReadLog
+from agent_hub.http.writelog import append_first
 from tests.platform.hub.conftest import FIXED_NOW, uuid7
 from tests.platform.hub.core.test_read_log import seed_scope
+from tests.platform.hub.core.test_read_log_wait import Pool, write_row
 
 
 def row(actor: UUID | None = None, *, org_id: UUID | None = None) -> AuditRow:
@@ -57,6 +60,13 @@ def test_unrecorded_is_an_unchanged_request_without_a_row(writer: psycopg.Connec
         assert unrecorded()
         append_audit(writer, row())
         assert not unrecorded()  # it has a row of its own
+
+
+def test_a_route_whose_rows_cannot_wait_records_none_in_its_transaction(hub_pool: Pool) -> None:
+    """`append_first` refuses the row of a route outside `readwait.ROUTES` at every call, not only while the audit lock
+    is held."""
+    with hub_pool.connection() as connection, pytest.raises(ValueError, match="not of /v1/device/pr-outcomes"):
+        append_first(connection, ReadLog(hub_pool), write_row("POST", "/v1/device/pr-outcomes"))
 
 
 def rolled_back_append(writer: psycopg.Connection[Any]) -> None:

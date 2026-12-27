@@ -50,6 +50,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from agent_hub import features
 from agent_hub.audit.chain import StoredAudit
+from agent_hub.audit.readwait import Waiting
 from agent_hub.audit.recorder import unchanged
 from agent_hub.automerge import metrics
 from agent_hub.automerge import store as automerge
@@ -532,7 +533,7 @@ async def post_pr_watch(context: Context, principal: ActiveDevice, body: WatchRe
         at=now,
     )
 
-    def work(connection: Any, view: DeviceView, device: UUID) -> tuple[dict[str, Any], StoredAudit | None]:
+    def work(connection: Any, view: DeviceView, device: UUID) -> tuple[dict[str, Any], StoredAudit | Waiting | None]:
         found = watch.report(
             connection,
             view,
