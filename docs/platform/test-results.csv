@@ -343,7 +343,7 @@ runner/operations,2026-12-27T03:42:04Z,278.727,4,pass,
 
 runner/organizations,2026-12-24T13:40:37Z,91.103,4,pass,
 
-runner/prompts,2026-12-27T06:27:50Z,117.452,2,pass,
+runner/prompts,2026-12-27T07:27:08Z,114.044,2,pass,
 
 runner/queries,2026-12-26T22:25:30Z,64.803,4,pass,
 
@@ -355,7 +355,7 @@ runner/sessions,2026-12-27T05:46:27Z,71.969,2,pass,
 
 runner/store pool,2026-12-25T20:33:09Z,80.890,2,pass,
 
-runner/subagents,2026-12-27T06:28:54Z,78.404,2,pass,
+runner/subagents,2026-12-27T07:28:11Z,91.503,2,pass,
 
 runner/sync,2026-12-27T02:41:09Z,143.151,4,pass,
 
