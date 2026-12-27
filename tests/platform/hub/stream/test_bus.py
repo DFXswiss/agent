@@ -1,5 +1,6 @@
 """U-HUB-stream (bus): the `hub_stream` message format, oversized frames, own and invalid messages, the wake-up on
-stop, a failing sender and the reconnect of a broken listening connection with its gap report (03-api.md section 5,
+stop, a failing sender, the event notifications it keeps, also over the stop, and the reconnect of a broken listening
+connection with its gap report (03-api.md section 5,
 00-overview.md section 4)."""
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ import pytest
 
 from agent_core.record.connection import parse_connection_string
 from agent_hub.db.pool import open_pool
+from agent_hub.events.notify import CHANNEL as EVENT_CHANNEL
 from agent_hub.events.notify import Appended
 from agent_hub.stream import bus as bus_module
 from agent_hub.stream.bus import NOTIFY_LIMIT, STREAM_CHANNEL, Bus, BusMessage, decode, encode
@@ -113,6 +115,12 @@ def _notify(db: HubDatabase, channel: str, payload: str) -> None:
         connection.execute("SELECT pg_notify(%s, %s)", (channel, payload))
 
 
+def _event(seq: int) -> str:
+    """The notification of the organization's event `seq`."""
+    ids = {"org_id": str(ORG), "scope": "org", "scope_id": str(ORG)}
+    return json.dumps({**ids, "scope_seq": seq, "kind": "org.profile", "session": None})
+
+
 def test_messages_of_other_instances_events_and_invalid_payloads(migrated_db: HubDatabase) -> None:
     recorder = Recorder()
     with running_bus(migrated_db, recorder) as bus:
@@ -120,10 +128,8 @@ def test_messages_of_other_instances_events_and_invalid_payloads(migrated_db: Hu
         _notify(migrated_db, STREAM_CHANNEL, "not json")
         _notify(migrated_db, STREAM_CHANNEL, encode("me", item))  # own message: skipped
         _notify(migrated_db, STREAM_CHANNEL, "")  # wake-up: ignored
-        event = {"org_id": str(ORG), "scope": "org", "scope_id": str(ORG), "scope_seq": 3, "kind": "org.profile"}
-        event["session"] = None
-        _notify(migrated_db, "hub_events", json.dumps(event))
-        _notify(migrated_db, "hub_events", "{}")
+        _notify(migrated_db, EVENT_CHANNEL, _event(3))
+        _notify(migrated_db, EVENT_CHANNEL, "{}")
         bus.send(encode("other", item))
         assert recorder.next() == ("event", Appended(ORG, "org", ORG, 3, "org.profile"))
         assert recorder.next() == ("message", BusMessage("other", item))
@@ -142,6 +148,46 @@ def test_a_failing_sender_is_logged(migrated_db: HubDatabase, caplog: pytest.Log
         bus._pool = Broken()  # type: ignore[assignment]
         bus.send("x")
         assert wait_for(lambda: "could not be sent" in caplog.text)
+
+
+class NoConnection:
+    """A pool that lends no connection."""
+
+    def connection(self) -> Any:
+        raise RuntimeError("no connection")
+
+
+def test_an_event_notification_outlives_a_failed_batch(migrated_db: HubDatabase) -> None:
+    recorder = Recorder()
+    with running_bus(migrated_db, recorder) as bus:
+        pool, bus._pool = bus._pool, NoConnection()  # type: ignore[assignment]
+        bus.send_events([_event(3), _event(4)])
+        with pytest.raises(queue.Empty):
+            recorder.next(0.5)
+        bus._pool = pool
+        assert [recorder.next()[1].scope_seq for _ in range(2)] == [3, 4]
+
+
+def test_the_stop_sends_what_is_unsent_and_what_comes_after_it(
+    migrated_db: HubDatabase, caplog: pytest.LogCaptureFixture
+) -> None:
+    with psycopg.connect(migrated_db.writer_url, autocommit=True) as listener:
+        listener.execute(f"LISTEN {EVENT_CHANNEL}")
+        with running_bus(migrated_db, Recorder()) as bus:
+            bus._pool = NoConnection()  # type: ignore[assignment]
+            bus.send_events([_event(3)])
+            bus.stop()
+            bus.send_events([_event(4)])  # a job that outlived the stop
+            found = [notification.payload for notification in listener.notifies(timeout=5, stop_after=2)]
+            assert found == [_event(3), _event(4)]
+            assert "lost at the stop" not in caplog.text
+
+            def refused(**_kwargs: Any) -> Any:
+                raise psycopg.OperationalError("refused")
+
+            bus._connect = refused
+            bus.send_events([_event(5)])  # never an error of the caller, whose event is committed
+            assert "1 event notification(s) are lost at the stop" in caplog.text
 
 
 def test_a_broken_listener_reconnects_and_reports_the_gap(
