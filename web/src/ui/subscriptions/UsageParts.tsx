@@ -1,12 +1,13 @@
 // The parts the pages of "Who used how much" share (ADR-103, calm pages ADR-796): the period switch (the running
 // 5-hour window, the running week or a chosen span, kept in the address by `useUsagePeriod`), the state of the read
 // (loading, a failure with "Reload", an invalid span), the explanation of the figures behind the (i) of the page's
-// heading (`UsageInfo`) and one subscription as a row – its name, the used share of its measured window as a bar, the
+// heading (`UsageInfo`) and one subscription as a row – its name, its provider, the used share of its measured window as a bar, the
 // time to its reset and the people who used most of it. The row leads to the page of the subscription, where its people, their tokens and their
 // sessions are.
 import { Link } from 'react-router-dom';
 import { formatPercent } from '../../core/monitoring/units';
 import { MAX_DAYS, PERIODS, type SubscriptionUsage } from '../../core/subscriptions/usage';
+import { providerName } from '../../core/subscriptions/subscriptions';
 import { barLevel, topPeople } from '../../core/subscriptions/usage-view';
 import { Info } from '../calm/Info';
 import { NameWithId } from '../calm/NameWithId';
@@ -183,9 +184,9 @@ export const usageAttributes = (item: UsageItem) => ({
   'data-used': item.usage.people.length > 0 ? 'yes' : 'no',
 });
 
-/** The text a search of the full list matches: the name and the people of the row. */
+/** The text a search of the full list matches: the name, the provider the hub names and the people of the row. */
 export const usageText = (item: UsageItem): string =>
-  [item.name, ...item.people.map((person) => person.name)].join(' ');
+  [item.name, providerName(item.usage.provider ?? ''), ...item.people.map((person) => person.name)].join(' ');
 
 const LINK = 'inline-flex min-h-11 min-w-0 items-center font-medium text-blue-800 underline [overflow-wrap:anywhere]';
 
@@ -221,6 +222,9 @@ export function UsageRow({ item }: RowProps<UsageItem>) {
         ) : (
           link
         )}
+        <span className="text-xs text-gray-600" data-testid="subusage.row.provider">
+          {usage.provider === null ? t('subusage.row.provider.unknown') : providerName(usage.provider)}
+        </span>
         {/* another owner's outside the workspace: the user's own use only (ADR-896 section 4) */}
         {!usage.own && !usage.workspace && (
           <span className="text-xs text-gray-600" data-testid="subusage.row.foreign">

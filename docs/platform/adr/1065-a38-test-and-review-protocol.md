@@ -77,6 +77,7 @@ Only the light checks as today: in `DFXswiss/agent` from the push run of its hea
 from the release pull request's own run.
 No review comments and no heavy suite: unchanged.
 Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): nothing of it for `DFXswiss/agent`; the status `heavy results check` a person can post there informs and is required nowhere.
+Changed by the [amendment of 2026-12-27 in ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md#amendment-of-2026-12-27-both-lists-are-judged-early): in `DFXswiss/agent` the light checks of the head of `develop` also judge both lists, so a red, missing or too old row holds this merge.
 Changed by section 12 for `DFXswiss/packages`.
 
 ### 4. Stage 3: release pull request into `main`
@@ -192,7 +193,8 @@ So, overriding ADR-863 and ADR-902 for the newest staging head and the sentences
   It never cancels itself.
 - No run of the gate is in a shared concurrency group, so GitHub cancels none; the gate's script keeps the order: a
   run waits for older judging runs, and a run that finds a newer judging run ends green as superseded.
-- The ruleset of `main` requires the status `release gate` from the source GitHub Actions; an admin sets that source.
+- ~~The ruleset of `main` requires the status `release gate` from the source GitHub Actions; an admin sets that source.~~
+  Changed by the [amendment of 2026-12-27 of ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md#amendment-of-2026-12-27-red-light-checks-show-before-staging): nobody applies such a ruleset without a bypass for the owner, so only the hub's merges wait for that status.
   A workflow a branch adds with `statuses: write` posts from the same source, so the status stays forgeable as the
   gate's header says; "Require workflows to pass" for this file no longer holds the merge by the run's conclusion.
 - A record still needs a comment of a GitHub user of type User with write access whom an admin lists in

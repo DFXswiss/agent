@@ -27,12 +27,14 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from agent_runner import sealfile, taskkeys
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.vm.lima import EXIT_TIMEOUT
+from agent_runner.vnc import screen
 from agent_runner.workvm import browser_helper, jobmemory, jobs, remote
 from agent_runner.workvm.jobs import ShellResult
 from agent_runner.workvm.shell import SlotCommand, VmShell
 from tests.platform.runner.workvm.test_remote_shell import JOBS, TASK, SimVm, placed, seal
 
 HELPER = jobs.HELPER
+UPLOAD = browser_helper.UPLOADS + "/0123456789abcdef"
 
 
 class Recorder:
@@ -126,19 +128,29 @@ def argv_of(kind: str) -> list[str]:
         "collect": jobs.collect_argv(20, 1024),
         "browser.call": ["sudo", "-n", browser_helper.HELPER, "call"],
         "browser.selftest": ["sudo", "-n", browser_helper.HELPER, "selftest"],
+        "browser.upload": browser_helper.upload_argv(UPLOAD),
+        "vnc.start": screen.argv("start"),
+        "vnc.stop": screen.argv("stop"),
     }[kind]
 
 
 def test_every_kind_of_the_list_reaches_the_vm_and_answers_alike(tmp_path: Path) -> None:
-    """The kinds `memory`, `disk`, `crypt`, `packfile`, `collect`, `browser.call` (both with an input) and
-    `browser.selftest` run in the VM once each and answer what the VM's own shell answers; the VM writes no output
-    file, so the target keeps the output the shell returned (`RemoteServer._run`)."""
+    """The kinds the work of `test_remote_shell.py` does not use, some with an input, run in the VM once each and answer
+    what the VM's own shell answers; the VM writes no output file, so the target keeps the output the shell returned
+    (`RemoteServer._run`)."""
 
     async def scene() -> None:
         own, vm = Recorder(), Recorder()
         shell, _hub = placed(vm, tmp_path)  # type: ignore[arg-type]
-        inputs = {"browser.call": b'{"tool": "navigate"}', "collect": b'["out"]'}
-        for kind in ("memory", "disk", "crypt", "packfile", "collect", "browser.call", "browser.selftest"):
+        inputs = {
+            "browser.call": b'{"tool": "navigate"}',
+            "collect": b'["out"]',
+            "browser.upload": b"the packed files",
+            "vnc.start": b"Abcd1234\n",
+        }
+        kinds = ("memory", "disk", "crypt", "packfile", "collect", *remote.KINDS[remote.KINDS.index("browser.call") :])
+        assert set(inputs) < set(kinds)
+        for kind in kinds:
             stdin = inputs.get(kind)
             expected = await own(argv_of(kind), stdin=stdin, timeout=5.0, limit=4096)
             assert remote.classify(argv_of(kind)) == kind
@@ -147,6 +159,28 @@ def test_every_kind_of_the_list_reaches_the_vm_and_answers_alike(tmp_path: Path)
         await shell.close()
 
     asyncio.run(scene())
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["sudo", "-n", "/bin/sh", "-c", "id", "sh", UPLOAD],
+        ["sudo", "-n", "/bin/sh", "-c", browser_helper.UPLOAD_SCRIPT + "; id", "sh", UPLOAD],
+        [*browser_helper.upload_argv(UPLOAD), UPLOAD],
+        browser_helper.upload_argv("/etc"),
+        browser_helper.upload_argv(browser_helper.UPLOADS),
+        browser_helper.upload_argv(UPLOAD + "\n"),
+        browser_helper.upload_argv(UPLOAD + "/../../../../etc"),
+        browser_helper.upload_argv(browser_helper.UPLOADS + "/../0123456789abcd"),
+        screen.argv("connect"),  # a long-lived process, no call
+        screen.argv("status"),
+        [*screen.argv("start"), "more"],
+    ],
+)
+def test_only_the_upload_script_and_the_screens_commands_pass(argv: list[str]) -> None:
+    """The one shell script of the closed list passes only as it is and only into a directory `browser_upload` makes."""
+    with pytest.raises(remote.CallRefused):
+        remote.classify(argv)
 
 
 def test_an_input_from_a_file_arrives_whole(tmp_path: Path) -> None:

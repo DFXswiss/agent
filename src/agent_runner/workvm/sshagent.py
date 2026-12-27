@@ -350,7 +350,7 @@ class SshAgents:
         finally:
             self.opening[vm.id] -= 1
         self.running[job_id] = forwarding
-        forwarding.task = asyncio.create_task(self._serve(forwarding))
+        forwarding.task = jobs.outliving(self._serve(forwarding))
         self.link.log(
             f"runner.workvm ssh_agent_started workvm_id={vm.id} job_id={job_id} keys={len(keys)}"
             f" hosts={sum(key.host_count for key in keys)}"

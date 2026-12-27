@@ -536,6 +536,19 @@ def test_a_list_is_never_the_result_of_the_platform_and_of_the_script_in_one() -
         assert not own_change.rows_kept(old, one, two, measurements(f"{BACK},", f"{SLOW},{IGNORED}"))
 
 
+def test_a_measurement_set_back_never_stands_beside_a_row_one_side_removed_and_the_other_renewed() -> None:
+    """The platform leaves such a list to a person, so the row set back is the script's: the newer measurement."""
+    from agent_runner.github import merge_lists  # noqa: PLC0415 - the hub does not import the runner
+
+    old = measurements(f"{SLOW},", "1,2026-12-01T10:00:00.000Z,")
+    own, new = measurements(f"{BACK},"), measurements(f"{SLOW},{IGNORED}", "2,2026-12-04T10:00:00.000Z,")
+    for one, two in ((own, new), (new, own)):
+        assert merge_lists.merge(old.encode(), one.encode(), two.encode()) is None
+        assert not own_change.rows_kept(old, one, two, own)
+        assert own_change.rows_kept(old, one, two, new)
+        assert own_change.rows_kept(old, one, two, measurements(f"{SLOW},{IGNORED}"))
+
+
 @pytest.mark.parametrize("change", ["\r\n", "blank", "quoted"])
 def test_a_list_the_platform_does_not_read_is_left_to_the_script(change: str) -> None:
     old, new = measurements(f"{SLOW},"), measurements(f"{SLOW},{IGNORED}")

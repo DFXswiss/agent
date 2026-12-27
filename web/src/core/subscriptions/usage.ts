@@ -22,9 +22,13 @@
 // the consumption in percent of one subscription's quota (`quotaPercent`: the sum of the person's estimated shares;
 // 100 = one full window of one subscription), its share of everybody's consumption and of everybody's tokens, and the
 // subscriptions the person used as the detail; the page shows them as they come, in the hub's order.
+//
+// A chosen span is ordered and its answer fetched (`orders.ts`, SUB-USAGE-ORDER): it can cover 92 days, more than one
+// request may work on.
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import type { RequestsContext } from '../requests/client';
+import { ordered } from './orders';
 import { formatCompactCount } from '../i18n/format';
 import type { Locale } from '../i18n/locale';
 
@@ -83,6 +87,8 @@ export interface SubscriptionUsage {
   readonly subscriptionId: string;
   readonly ownerId: string;
   readonly primary: boolean;
+  /** The provider family (`claude`, `openai`): `providerName` names it; null when the hub names none (an older one). */
+  readonly provider: string | null;
   /** The caller owns it (every person and the total are listed). */
   readonly own: boolean;
   /** A subscription of the caller's workspace (ADR-896): another owner's that the caller's sessions may use through
@@ -100,6 +106,8 @@ export interface SubscriptionUsage {
 /** One subscription a person used, with the person's figures of it (the detail of a person). */
 export interface PersonSubscription {
   readonly subscriptionId: string;
+  /** The provider family as in `SubscriptionUsage.provider`; null when the hub names none (an older one). */
+  readonly provider: string | null;
   readonly tokens: number;
   /** 0..1: the person's share of the tokens on that subscription. */
   readonly tokenShare: number;
@@ -227,6 +235,8 @@ function subscription(value: unknown): SubscriptionUsage | null {
     subscriptionId: value.subscription_id,
     ownerId: value.owner_id,
     primary: value.primary === true,
+    // an older hub names none, whatever program the record is of: never guessed
+    provider: typeof value.provider === 'string' ? value.provider : null,
     own: value.own,
     workspace,
     since,
@@ -249,7 +259,13 @@ function personSubscription(value: unknown): PersonSubscription | null {
   const tokenShare = share(value.token_share, 1);
   const estimated = value.estimated_percent === null ? null : share(value.estimated_percent, 1000);
   if (tokens === null || tokenShare === null || (value.estimated_percent !== null && estimated === null)) return null;
-  return { subscriptionId: value.subscription_id, tokens, tokenShare, estimatedPercent: estimated };
+  return {
+    subscriptionId: value.subscription_id,
+    provider: typeof value.provider === 'string' ? value.provider : null,
+    tokens,
+    tokenShare,
+    estimatedPercent: estimated,
+  };
 }
 
 function personOverall(value: unknown): PersonOverall | null {
@@ -347,23 +363,34 @@ export function usageTarget(
   return `/v1/me/subscriptions/usage?${params.toString()}`;
 }
 
-/** The hub's answer of a period, of one `subscription` alone with the sessions of its people. A hub before
- *  SUB-USAGE-SESSIONS refuses that parameter (`400 request_invalid`) and lists the sessions of every subscription: it
- *  is asked once more without it, and the page finds its subscription in the full answer. */
+/** Whether the hub refused a query parameter it does not know: it names no pointer then, for a wrong value it does. */
+const unknownParameter = (error: unknown): boolean =>
+  error instanceof HubError && error.code === 'request_invalid' && error.detail === null;
+
+/** The hub's answer of a period, of one `subscription` alone with the sessions of its people; a chosen span is ordered
+ *  (module comment) until `live` is false. An older hub refuses a parameter it does not know and is asked once more
+ *  without it: one before SUB-USAGE-ORDER without the order, one before SUB-USAGE-SESSIONS, which lists the sessions of
+ *  every subscription, without `subscription`; the page finds its subscription in the full answer. */
 export async function loadUsage(
   context: RequestsContext,
   period: UsagePeriod,
   span?: { readonly since: number; readonly until: number },
   subscription?: string,
+  live: () => boolean = () => true,
 ): Promise<UsageAnswer> {
-  let body: unknown;
-  try {
-    body = await context.client.request('GET', usageTarget(period, span, subscription));
-  } catch (error) {
-    if (subscription === undefined || !(error instanceof HubError && error.code === 'request_invalid')) throw error;
-    body = await context.client.request('GET', usageTarget(period, span));
+  const target = usageTarget(period, span, subscription);
+  const asks: (() => Promise<unknown>)[] = [
+    ...(period === 'range' ? [() => ordered(context, target, live, 'new')] : []),
+    () => context.client.request('GET', target),
+    ...(subscription === undefined ? [] : [() => context.client.request('GET', usageTarget(period, span))]),
+  ];
+  for (let turn = 0; ; turn += 1) {
+    try {
+      return parseUsage(await asks[turn]!());
+    } catch (error) {
+      if (turn === asks.length - 1 || !unknownParameter(error)) throw error;
+    }
   }
-  return parseUsage(body);
 }
 
 /** A token count as a short number of the locale (`12.3K`, `4.1M`), grouped like the chart axis (German "2.500"),

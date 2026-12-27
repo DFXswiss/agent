@@ -10,7 +10,6 @@ from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 from typing import Any
 
-import psycopg
 import pytest
 
 from agent_hub.device.state import OMIT
@@ -218,9 +217,12 @@ def test_the_desired_state_asks_for_claims_only_with_a_login_and_a_runner_of_mov
     assert seen == (["capacity.move"] if login else [])
 
 
-WAITING = "SELECT count(*) FROM pg_catalog.pg_stat_activity WHERE %s = ANY(pg_catalog.pg_blocking_pids(pid))"
-"""The backends that wait for a lock the given backend holds (the test's writer): only the claim can, so no unrelated
-waiter of the database lets the writer go on early."""
+WAITING = (
+    "SELECT count(*) FROM pg_catalog.pg_locks WHERE locktype = 'advisory' AND NOT granted"
+    " AND %s = ANY(pg_catalog.pg_blocking_pids(pid))"
+)
+"""The advisory locks not granted to a backend that waits for the given backend (the test's writer): only the claim
+can wait for it, so no unrelated waiter of the database counts, and a wait for a row lock does not count either."""
 
 
 def test_a_claim_never_waits_for_a_session_row_under_the_audit_lock(logs: Logs, store: LogStore) -> None:
@@ -231,9 +233,10 @@ def test_a_claim_never_waits_for_a_session_row_under_the_audit_lock(logs: Logs, 
     task takes the audit lock right before its task row (`taskstate.lock_task`, the one lock order of
     `agent_hub.sessions.taskstate`, #2562): the claim waits for the audit lock holding no row, as every writer of the
     hub does, the transition's audit row takes the lock it holds already, and the claim is granted after the
-    transition's commit. The order of the steps never depends on timing: the transition appends only once the claim
-    answered or waits for a lock the transition holds, so a regression deadlocks (or ends at the lock timeout) on every
-    run. A session row held by a writer outside that order answers `busy` (the next test)."""
+    transition's commit. The test holds the transition until the claim waits for an advisory lock the transition holds
+    (`pg_locks`, `locktype = 'advisory'`, not granted) and fails when it does not within 10 s - a claim that answered
+    without that wait, or waits for the session row instead, is a regression. A session row held by a writer outside
+    that order answers `busy` (the next test)."""
     from agent_hub.audit.chain import AUDIT_LOCK  # noqa: PLC0415
     from agent_hub.sessions import taskstate  # noqa: PLC0415
 
@@ -252,10 +255,11 @@ def test_a_claim_never_waits_for_a_session_row_under_the_audit_lock(logs: Logs, 
             held = writer.info.backend_pid
             while not claiming.done() and logs.desk.rows(WAITING, held) == [(0,)] and time.monotonic() < deadline:
                 time.sleep(0.02)
-            try:
-                writer.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
-            except (psycopg.errors.DeadlockDetected, psycopg.errors.LockNotAvailable) as exc:
-                pytest.fail(f"the claim held the audit lock while it waited for the session row: {exc!r}")
+            # the claim waits for the audit lock the transition holds, holding no row
+            assert logs.desk.rows(WAITING, held) == [(1,)], "the claim did not wait for the audit lock"
+            assert not claiming.done()
+            # the transition's audit row: the lock its transaction holds already (`lock_task`)
+            writer.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
         answer = claiming.result(timeout=20)
     assert (answer.status_code, answer.json()) == (200, {"granted": True}), answer.text
     assert claimed(logs, remote)[1] == 1

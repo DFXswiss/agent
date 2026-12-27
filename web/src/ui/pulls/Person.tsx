@@ -3,7 +3,7 @@
 //
 // - `AgeLine`: since when the link exists ("Opened 3 hr ago" for a pull request a session opened, "Linked …" for one a
 //   person linked), with "Older than 24 h" in the warning tone where the hub says so (`stale`, E-58).
-// - `PersonLine`: "Responsible: <name>" (`core/pulls/person.ts`). A row that carries the hub's person (`personId`, while
+// - `PersonLine`: the name of the responsible person (`core/pulls/person.ts`). A row that carries the hub's person (`personId`, while
 //   the hub has the feature `pulls_stale_by_person` on, PR-STALE-BY-PERSON) shows that person and reads nothing for it.
 //   Without it: the person set for the link, else the task's, "being read" while it is not known yet, "nobody" when it
 //   can never be known; it reads the task row and opener it needs.
@@ -62,16 +62,8 @@ function usePersonOf(link: PullLink): string {
   return found;
 }
 
-/** "Responsible: <name>" (module comment); `plain`: the name alone, in a column that names what it holds. */
-export function PersonLine({
-  org,
-  link,
-  plain = false,
-}: {
-  readonly org: string;
-  readonly link: PullLink;
-  readonly plain?: boolean;
-}) {
+/** The responsible person by name (module comment), in a column that names what it holds. */
+export function PersonLine({ org, link }: { readonly org: string; readonly link: PullLink }) {
   const { t } = useI18n();
   const found = usePersonOf(link);
   const { state } = useOrgView(org);
@@ -81,9 +73,7 @@ export function PersonLine({
       ? t('pulls.person.pending')
       : found === 'unresolvable'
         ? t('pulls.person.nobody')
-        : plain
-          ? personName(t, directory, found)
-          : t('pulls.person', { name: personName(t, directory, found) });
+        : personName(t, directory, found);
   return (
     <span
       className="min-w-0 break-words"

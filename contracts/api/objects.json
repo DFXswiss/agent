@@ -1868,7 +1868,7 @@
     },
     "session_subscriptions": {
       "type": "object",
-      "description": "the Claude subscriptions that served one session (ADR-103 section 5, 03-api.md section 4.6; agent_hub.subscriptions.sessions): access is the session's model_access (only subscription is served by a subscription); served every record that served requests of it, the latest use first, with first_at/last_at exact to five minutes and token_share = its tokens over the session's tokens; current the record of the latest use while the access is subscription and the session has not ended, else null; unattributed_tokens the session's tokens no subscription row holds. Record IDs and figures only, never a name or a token; decision (GET /v1/sessions/{session} only) is the hub's newest decision of the session's model access",
+      "description": "the subscriptions that served one session (ADR-103 section 5, 03-api.md section 4.6; agent_hub.subscriptions.sessions): access is the session's model_access (only subscription is served by a subscription); served every record that served requests of it, the latest use first, with first_at/last_at exact to five minutes and token_share = its tokens over the session's tokens; current the record of the latest use while the access is subscription and the session has not ended, else null; unattributed_tokens the session's tokens no subscription row holds. Record IDs and figures only, never a name or a token; decision (GET /v1/sessions/{session} only) is the hub's newest decision of the session's model access",
       "properties": {
         "access": {
           "anyOf": [
@@ -1893,6 +1893,10 @@
                 },
                 "primary": {
                   "type": "boolean"
+                },
+                "provider": {
+                  "$ref": "#/$defs/provider_family",
+                  "description": "ADR-1882 (amendment of 2026-12-27): the provider family of the record's agent program: `claude` for a claude_subscription, `openai` for an openai_subscription; absent from an older hub"
                 }
               },
               "required": [
@@ -1921,6 +1925,10 @@
               },
               "primary": {
                 "type": "boolean"
+              },
+              "provider": {
+                "$ref": "#/$defs/provider_family",
+                "description": "ADR-1882 (amendment of 2026-12-27): the provider family of the record's agent program: `claude` for a claude_subscription, `openai` for an openai_subscription; absent from an older hub"
               },
               "first_at": {
                 "$ref": "../common.json#/$defs/time"
@@ -2098,13 +2106,24 @@
     },
     "session_access_candidate": {
       "type": "object",
-      "description": "one subscription of the organization a decision of the model access looked at (ADR-818 sections 3, 4 and 8; agent_hub.models.explain): source shared (a further subscription) or file (a token file of the session's device), or source own - the session owner's own subscription, never with a name, listed while the decision compared it (eligible, with its figure) or excluded it because its provider refused its current version (reason blocked) or that version needs a login (reason token) (ADR-818 amendments 2026-12-16). It carries its name only where the pages show it to the reader - subscription_id of a further subscription that is the reader's own or that the list of GET /v1/me/subscriptions shows the reader, label of a token file for an active member of the session's organization while the verified platform log grants it the operator's subscriptions - and neither otherwise (source and figures only). eligible false names the reason it was excluded; free_percent of an eligible one is its selection figure at the decision - the share left of its 5-hour window times the share left of its week, in percent and unrounded (ADR-818 section 3; the tighter week of Fable for a Fable session; null without a figure) -, of an excluded one the figure \"net free\" of GET /v1/me/subscriptions/summary (figure.free_percent), measured_at the time of the reading behind it, placements the sessions the hub had placed on it since that reading (a tie breaker only), rank the figure the choice compares (equal to free_percent of an eligible one; before 2026-12-16 the figure less 10 points per placement) and until the release of a used-up one. Never an owner, a sealed name or a token",
+      "description": "one subscription of the organization a decision of the model access looked at (ADR-818 sections 3, 4 and 8; agent_hub.models.explain): source shared (a further subscription) or file (a token file of the session's device), or source own - the session owner's own subscription, never with a name, listed while the decision compared it (eligible, with its figure) or excluded it because its provider refused its current version (reason blocked) or that version needs a login (reason token) (ADR-818 amendments 2026-12-16). It carries its name only where the pages show it to the reader - subscription_id of a further subscription that is the reader's own or that the list of GET /v1/me/subscriptions shows the reader, label of a token file for an active member of the session's organization while the verified platform log grants it the operator's subscriptions - and neither otherwise (source, provider and figures only). eligible false names the reason it was excluded; free_percent of an eligible one is its selection figure at the decision - the share left of its 5-hour window times the share left of its week, in percent and unrounded (ADR-818 section 3; the tighter week of Fable for a Fable session; null without a figure) -, of an excluded one the figure \"net free\" of GET /v1/me/subscriptions/summary (figure.free_percent), measured_at the time of the reading behind it, placements the sessions the hub had placed on it since that reading (a tie breaker only), rank the figure the choice compares (equal to free_percent of an eligible one; before 2026-12-16 the figure less 10 points per placement) and until the release of a used-up one. Never an owner, a sealed name or a token",
       "properties": {
         "source": {
           "enum": [
             "own",
             "shared",
             "file"
+          ]
+        },
+        "provider": {
+          "description": "ADR-1882 (amendment of 2026-12-27): the provider family of the subscription, also of one listed without a name: `claude` for a claude_subscription, a token file and the owner's own subscription, `openai` for an openai_subscription; null when the record no longer exists; absent from an older hub",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/provider_family"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "subscription_id": {

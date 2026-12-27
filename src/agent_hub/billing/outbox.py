@@ -28,7 +28,8 @@
   bearer is charged; its consumption is computed all the same.
   `runtime_ms` may not exceed the interval `to - from`, the interval may not be longer than one hour
   (`MAX_INTERVAL`), and `to` may not lie after the receive time by more than the clock skew allowance; an item that
-  breaks one of them is refused (`request_invalid`) before the extension records anything.
+  breaks one of them or names a date that does not exist is refused (`request_invalid`) before the extension records
+  anything.
 
 Each charge is one row of `hub.charge` (unique per device, `origin_seq` and `part`: an outbox replay runs no handler,
 and the key refuses a second row should one ever run twice; an item that books several rows - the split of a
@@ -58,11 +59,10 @@ from agent_hub.agents.store import acting_user
 from agent_hub.billing import credit, fx, prices
 from agent_hub.billing import mac as booked_mac
 from agent_hub.central import runs
-from agent_hub.crypto.encoding import parse_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
 from agent_hub.outbox import runtime
-from agent_hub.outbox.base import Handler, ItemContext, session_facts
+from agent_hub.outbox.base import Handler, ItemContext, moment, session_facts
 from agent_hub.outbox.bodies import RuntimeBody, RunUsageBody, UsageBody, UsageDelta
 from agent_hub.usage.budget import utc_day
 from agent_hub.usage.outbox import platform_work
@@ -110,10 +110,11 @@ def served_session(item: ItemContext, session_id: str) -> tuple[UUID, UUID, UUID
 
 
 def measured(item: ItemContext, text: str | None) -> datetime:
-    """The measurement time: the reported one, never after the receive time; the receive time without one."""
+    """The measurement time: the reported one, never after the receive time; the receive time without one. An
+    impossible date refuses the item (`agent_hub.outbox.base.moment`)."""
     if text is None:
         return item.now
-    return min(parse_time(text), item.now)
+    return min(moment(text), item.now)
 
 
 PROMPT_OF_PERSON = (
@@ -261,7 +262,7 @@ def served_bearer(item: ItemContext, body: RuntimeBody) -> tuple[UUID, UUID, UUI
 def book_runtime(item: ItemContext, body: RuntimeBody) -> None:
     """The runtime charge of one `runtime` item (module docstring)."""
     ids = served_bearer(item, body)
-    start, end = parse_time(body.from_), parse_time(body.to)
+    start, end = moment(body.from_), moment(body.to)  # the handlers behind this one read them as checked
     too_long = end - start > MAX_INTERVAL
     if body.runtime_ms > (end - start) / timedelta(milliseconds=1) or too_long or end > item.now + SKEW:
         raise HubError("request_invalid")

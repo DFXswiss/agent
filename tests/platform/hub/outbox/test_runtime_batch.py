@@ -346,3 +346,23 @@ def test_an_interval_with_an_impossible_date_is_left_to_its_item(outbox: Outbox)
     assert runtime._interval(RuntimeBody.model_validate(body)) == ()
     # no price is read for a push without a real interval; the item is refused for its unknown session
     assert outbox.statuses(item(1, "runtime", body)) == [(1, "rejected", "not_found")]
+
+
+@pytest.mark.parametrize(
+    ("field", "vm"),
+    [("from", {}), ("to", {}), ("from", {"vm_id": "mac-0000e002", "vm_kind": "mac", "size": "mac"})],
+    ids=["from", "to", "from of a Mac"],
+)
+def test_a_runtime_item_with_an_impossible_date_is_refused_alone(outbox: Outbox, field: str, vm: Json) -> None:
+    """The form of the time is right and its date does not exist, which only the handler sees. Before, the error of a
+    known session's item was none of the refusals, so the push failed, and every retry with it."""
+    session = outbox.session()[1]
+    made = Runtime(outbox)
+    impossible = made(2, session, **vm)
+    impossible["body"][field] = "2026-02-31T00:00:00.000Z"
+    items = [made(1, session), impossible, made(3, session)]
+    assert outbox.statuses(*items) == [(1, "ok", None), (2, "rejected", "request_invalid"), (3, "ok", None)]
+    assert held(outbox, session) == 10_000
+    assert outbox.rejected_audit() == [{"origin_seq": 2, "item_kind": "runtime", "code": "request_invalid"}]
+    assert outbox.statuses(*items) == [(seq, "replayed", None) for seq in (1, 2, 3)]
+    assert held(outbox, session) == 10_000
