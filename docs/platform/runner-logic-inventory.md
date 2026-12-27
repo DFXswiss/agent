@@ -2949,7 +2949,7 @@ covers that.
   - Verdict: moves
   - Kind: fallback, retry-policy, threshold, local-state
   - Where: `src/agent_runner/workvm/manager.py` `WorkVms._boot` (1838), `WorkVms._start_stopped` (2615), `WorkVms._keep_stopped` (2653), `WorkVms._wait_ready` (2022), `WorkVms.stop` (2531-2535), `WorkVms._settle_slot` (2850)
-  - Decides: a stopped VM that fails to start is kept three times for a transient reason and then deleted with its disk; any other failure deletes it at once and the caller silently gets a new empty VM; a failed `limactl stop` deletes the VM; ready within 60 s or failed.
+  - Decides: a stopped VM that fails to start stays stopped with its disk and the caller learns why, unless it held nothing unsaved at its stop: then it is kept three times for a transient reason and deleted for any other failure; a failed `limactl stop` ends the VM by force, and deletes only one with nothing unsaved; ready within 60 s or failed.
   - Package: WP-03
 - ID: WV-27
   - Risk: medium
@@ -4649,7 +4649,7 @@ covers that.
   - Verdict: stays
   - Kind: measure-decide, threshold
   - Where: `src/agent_runner/workvm/service.py` `Boundary` (347), `boundary_status` (323); `manager.py` `WorkVms.guard_pass` (2947); `firewall.py` `check` (601)
-  - Decides: deletes every VM and pool entry when the host filter does not hold, and bears a missing watcher alone for 180 s.
+  - Decides: ends every VM at once when the host filter does not hold - a session's VM stays stopped with its disk and starts again once it holds, every other VM and pool entry is deleted -, and bears a missing watcher alone for 180 s.
   - Package: -
 - ID: WV-22
   - Risk: low

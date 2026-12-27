@@ -99,6 +99,8 @@ NAME = "odd_name"
 OUTSIDE = "outside_workspace"
 LEFT_OUT = "left_out_files"
 UNKNOWN = "unknown_mirror"
+NOT_LOOKED = "not_looked"
+"""Stopped at once because the network boundary failed (`WorkVms._cut`): nothing looked, so it counts as unsaved."""
 _FIND = ("sudo", "-n", "env", "LC_ALL=C", "find")
 
 
