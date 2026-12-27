@@ -41,6 +41,7 @@ BROWSER_FRAMES = frozenset(
         "session",
         "operation",
         "log",
+        "org",
         "wraps",
         "notification",
         "device_response",
