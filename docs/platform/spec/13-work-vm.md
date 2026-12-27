@@ -121,6 +121,15 @@ time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views,
   Unchanged: the cores of one VM at most (`decisions.workvm.max_size`; for a test VM what the device physically has) and the time limits of one request.
 - Device without the work boundary (§6) or without a ready work image: `workvm_unavailable` (new code,
   `retryable:false`).
+  Once the runner's connection announced `work.placed` (ML-18, no runner does yet) it asks the hub first, also while the volume of the slot homes is away: its polls name the reason as `unready`, and the hub places the start on another device (`WorkVms._elsewhere`, contracts/changes/ML-18-UNREADY-DEVICE.md).
+  When no other device gives it a VM, the device's own checks answer: the session gets the true reason, with the code and message above, or a start here by a new ticket if the device can start again.
+  This holds for `closed`, also after a placement that never started, for `impossible`, for a wait the hub or the queue's time ends, and for a grant to this device.
+  The time already waited for another device comes on top of the time of these checks and of that new ticket.
+  While the hub has not taken the end of a placement that never started, a device that can start again refuses the start here, retryable, and says that the earlier VM has not ended yet.
+  A cancelled start, a start withdrawn for a move and one whose VM was given up meanwhile end as such, without those checks.
+  A VM that started on the other device and was lost before this device learned of it ends the start retryable (`The central VM request ended.`), because the reason lies there.
+  A login VM, a CI VM and a VM the hub placed on this device never ask.
+  The credit, the size and the device's largest size are checked before the hub is asked (`check_request`).
 - Capacity (§7, WORK-START).
   The hub orders cold work and CI requests globally by ticket sequence (`POST /v1/device/work-start`, 03-api.md §6.1).
   The authenticated session identifies the caller.
@@ -289,6 +298,7 @@ For a `test.run` both sentences say "test VM", and the second ends with the most
   mirror of the workspace, also with `sync: none`).
   First the new VM must be allowed (credit, size limit, work image:
   `check_new`); otherwise nothing is deleted and the call fails with that reason.
+  This holds also where the hub could place the new VM on another device: a VM and its files are never given up for a placement that may not come.
   Under the VM's lock it is checked
   first: while a call or a job is in progress in it, or while it is starting or being removed, it is kept as it was,
   never marked, and the call fails `unavailable` with the sentence of the declaration, "…a VM never shrinks or ends a
