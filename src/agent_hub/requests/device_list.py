@@ -21,7 +21,7 @@ from agent_hub.credentials import eligibility
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device import runner_version
 from agent_hub.errors import HubError
-from agent_hub.events import ordered, paging
+from agent_hub.events import ahead, ordered, paging
 from agent_hub.requests import purposes
 
 Connection = psycopg.Connection[Any]
@@ -62,6 +62,13 @@ class Choice:
     central: frozenset[str]
 
 
+ASSIGNED_AHEAD = (
+    " SELECT count(dv.state) FROM hub.device dv WHERE dv.id = ANY(ARRAY(SELECT d.device_id FROM u"
+    " JOIN hub.wg_device d ON d.wg_id = u.wg_id AND d.unassigned_seq IS NULL))"
+)
+"""Run after `Scope.workgroups` before the statement of the list, its answer unused: it reads the devices of the
+workgroups ahead (`agent_hub.events.ahead`). The list needs every one of them for its order and its total, and reads
+them one after the other. The count names a column, since a scan that needs none skips the table."""
 _NEWEST = (int, int, int)
 """The types of a place in the list without a purpose: newest enrolment first, then device and organization by their ID
 descending, as `eligibility.eligible_devices`."""
@@ -106,7 +113,9 @@ def answer(
     """The answer of `GET /v1/me/devices`: every row, or the page `wanted`; `choice` with a purpose. `connection` holds
     one snapshot (`agent_hub.db.snapshot`)."""
     # no JIT: compiling costs more than these short reads take (as `agent_hub.monitoring.read.overview`)
-    connection.execute("SET LOCAL jit = off")
+    connection.execute(f"SET LOCAL jit = off; {ahead.ON}")
+    connection.execute(scope.workgroups() + ASSIGNED_AHEAD, scope.values())
+    connection.execute(ahead.OFF)
     since = now - timedelta(seconds=window)
     if choice is None:
         page = _first(connection, scope, wanted)

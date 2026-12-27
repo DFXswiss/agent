@@ -22,7 +22,6 @@ from agent_hub.audit.query import (
     READ_AHEAD,
     SEQ_MAX,
     TARGET_SCAN,
-    TASK_AHEAD,
     TASK_TAIL,
     UNSEEN_ROWS,
     Window,
@@ -39,7 +38,7 @@ from agent_hub.audit.query import (
 )
 from agent_hub.crypto.encoding import b64u_encode, format_time
 from agent_hub.errors import HubError
-from agent_hub.events import paging, tally, totals
+from agent_hub.events import ahead, paging, tally, totals
 from agent_hub.http.readlog import ReadLog
 from tests.platform.contracts.audit_details import valid_detail
 from tests.platform.hub.agents.support import stored_agent
@@ -931,9 +930,9 @@ def test_the_first_page_of_an_old_task_reads_its_window_alone(watch: Watch, owne
     asked: dict[str, Any] = {"clauses": ["org_id = %s", HIDDEN, "task_id = %s"], "params": [org, task]}
     window = task_window_statement(org, task, edge, **asked, limit=10)
     steps = (
-        (TASK_AHEAD, (TASK_TAIL, [task, org, 1060000 - UNSEEN_ROWS]), 0),
+        (ahead.ON, (TASK_TAIL, [task, org, 1060000 - UNSEEN_ROWS]), 0),
         (totals.PINNED, task_edge_statement(org, task), TARGET_SCAN),
-        (TASK_AHEAD, window, 2 * TARGET_SCAN),  # the entries of the index and their rows, by a bitmap scan
+        (ahead.ON, window, 2 * TARGET_SCAN),  # the entries of the index and their rows, by a bitmap scan
     )
     with watch.hub.pool.connection() as connection:
         assert connection.execute(*task_edge_statement(org, task)).fetchone() == edge

@@ -98,7 +98,7 @@ from agent_hub.audit.checkpoint import AuditCheckpoint, checkpoint_valid, newest
 from agent_hub.crypto.encoding import MAX_SAFE_INTEGER, b64u_decode, b64u_encode, canonical, format_time
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.errors import HubError
-from agent_hub.events import paging, tally, totals
+from agent_hub.events import ahead, paging, tally, totals
 from agent_hub.orgs.rights import org_role
 
 Connection = psycopg.Connection[Any]
@@ -477,14 +477,6 @@ def task_edge_statement(org: UUID, task: UUID) -> tuple[str, list[Any]]:
     )
 
 
-TASK_AHEAD = "SET LOCAL enable_indexscan = off; SET LOCAL enable_seqscan = off; SET LOCAL effective_io_concurrency = 64"
-"""Run before `task_window_statement`. The rows of a task lie scattered over the audit, so on a cold cache each is one
-random read: 250 of them one after the other took up to 158 ms right after a restart of the database. A bitmap scan
-names its reads to the system ahead (as `READ_AHEAD`)."""
-TASK_BACK = (
-    "SET LOCAL enable_indexscan TO DEFAULT; SET LOCAL enable_seqscan TO DEFAULT;"
-    " SET LOCAL effective_io_concurrency TO DEFAULT"
-)
 UNSEEN_ROWS = 10_000
 """The rows of the audit no VACUUM may have seen yet: the `autovacuum_vacuum_insert_threshold` of `hub.audit` (migration
 `20261226113000_audit_counts`)."""
@@ -521,16 +513,16 @@ def task_window_statement(
 def _task_records(
     connection: Connection, org: UUID, task: UUID, *, clauses: list[str], params: list[Any], limit: int
 ) -> list[tuple[Any, ...]]:
-    """The records of `task_window_statement`: its rows are read ahead (`TASK_TAIL`, `TASK_AHEAD`)."""
+    """The records of `task_window_statement`: its rows are read ahead (`ahead`, `TASK_TAIL`)."""
     head = connection.execute("SELECT max(seq) FROM hub.audit").fetchall()[0][0]
-    connection.execute(TASK_AHEAD)
+    connection.execute(ahead.ON)
     connection.execute(TASK_TAIL, [task, org, (head or 0) - UNSEEN_ROWS])
-    connection.execute(f"{TASK_BACK}; {totals.PINNED}")
+    connection.execute(f"{ahead.OFF}; {totals.PINNED}")
     found = connection.execute(*task_edge_statement(org, task)).fetchall()
-    connection.execute(f"{totals.RELEASED}; {TASK_AHEAD}")
+    connection.execute(f"{totals.RELEASED}; {ahead.ON}")
     statement, values = task_window_statement(org, task, found[0], clauses=clauses, params=params, limit=limit)
     records = connection.execute(statement, values).fetchall()
-    connection.execute(TASK_BACK)
+    connection.execute(ahead.OFF)
     return records
 
 
