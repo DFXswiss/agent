@@ -89,6 +89,22 @@ def _volume(page: Page, owner: psycopg.Connection[Any], session: str) -> None:
         owner.execute(statement, values)
 
 
+def _records_statement(page: Page, owner: psycopg.Connection[Any]) -> list[float]:
+    """The statement of the job `release.records`, which finds the results to write among the same reviews."""
+    params = {
+        "types": list(record_status.CONTEXTS),
+        "orgs": [str(page.desk.org)],
+        "limit": record_status.LIMIT,
+        "task": None,
+    }
+    passes: list[float] = []
+    for _ in range(WARM + CALLS):
+        begun = time.perf_counter()
+        owner.execute(record_status._DUE, params).fetchall()
+        passes.append(time.perf_counter() - begun)
+    return passes[WARM:]
+
+
 @pytest.mark.timing
 @pytest.mark.timeout(900)
 def test_every_request_of_the_review_buttons_stays_below_100_ms(
@@ -140,20 +156,7 @@ def test_every_request_of_the_review_buttons_stays_below_100_ms(
             worker.wait()  # the work after the answer and the job run outside the measure of a request
             assert close(hub.app.state.hub) == int(replacing)
     assert page.desk.rows("SELECT count(*) FROM hub.release_review_run WHERE closing") == [(0,)]
-
-    # the statement of the job `release.records`, which finds the results to write among the same reviews
-    params = {
-        "types": list(record_status.CONTEXTS),
-        "orgs": [str(page.desk.org)],
-        "limit": record_status.LIMIT,
-        "task": None,
-    }
-    passes: list[float] = []
-    for _ in range(WARM + CALLS):
-        begun = time.perf_counter()
-        owner.execute(record_status._DUE, params).fetchall()
-        passes.append(time.perf_counter() - begun)
-    measured["statement of release.records"] = passes[WARM:]
+    measured["statement of release.records"] = _records_statement(page, owner)
 
     snapshot = kept.snapshot()
     statements = [item for item in snapshot.statements if item.owner in OWNERS | {WORKER}]
