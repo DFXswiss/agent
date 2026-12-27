@@ -5,9 +5,11 @@ it within 100 ms. The hub builds it outside the request and stores it in the one
 time it was built for (`built_at`); a request reads the stored answer with the right in one statement (`READ_SQL`,
 `read`) and never waits for a build, so a reader sees what the database holds.
 
-**Read once per process.** Each stored answer has a number (`seq`). A process keeps the bytes of the answer it read last
-(`Copies`); a request sends the number of that copy, and the statement returns the answer's bytes only when the stored
-number differs, else the right, the number and the reader's orgs alone. So a request holds its pooled connection for a
+**Read once per process.** Each stored answer has a number (`seq`) and the hub time it was built for (`built_at`); the
+two together name it, since the number starts again at 0 when the row is deleted and written anew. A process keeps the
+bytes of the answer it read last (`Copies`); a request sends the number and the `built_at` of that copy, and the
+statement returns the answer's bytes only when the stored number or `built_at` differs, else the right, the two and the
+reader's orgs alone. So a request holds its pooled connection for a
 read of one small row and decodes nothing large while no new answer was stored, and the database still decides every
 time which answer is current. Whether a listed device holds other `fleet.Marks` now than in the build is compared by the
 database in the same statement (`fleet.MARK_SQL`); their values come only when one changed.
@@ -129,8 +131,9 @@ they are, not the hex text of twice their size that the database would parse bac
 where it can (migration `20261226202027_fleet_answer_lz4`): written whole, the answer of a large fleet filled the
 write-ahead log's buffers with every store, and the statement wrote the log itself (213.9 ms in a heavy run)."""
 READ_SQL = (
-    "SELECT r.admin, r.orgs, f.seq, f.built_at, CASE WHEN f.seq IS DISTINCT FROM %s::bigint THEN f.overview END,"
-    " CASE WHEN f.seq IS DISTINCT FROM %s::bigint THEN f.checks END, m.changed,"
+    "SELECT r.admin, r.orgs, f.seq, f.built_at,"
+    " CASE WHEN (f.seq, f.built_at) IS DISTINCT FROM (%s::bigint, %s::timestamptz) THEN f.overview END,"
+    " CASE WHEN (f.seq, f.built_at) IS DISTINCT FROM (%s::bigint, %s::timestamptz) THEN f.checks END, m.changed,"
     " CASE WHEN m.changed THEN m.ids END, CASE WHEN m.changed THEN m.states END, CASE WHEN m.changed THEN m.at END,"
     " CASE WHEN m.changed THEN m.by END, CASE WHEN m.changed THEN m.reasons END,"
     " CASE WHEN m.changed THEN m.releases END, CASE WHEN m.changed THEN m.classes END"
@@ -147,27 +150,31 @@ READ_SQL = (
 )
 """The right (`fleet.is_admin`), the orgs the reader is an active member of (`fleet.READER_ORGS_SQL`, for
 `fleet.ci_pulls_json`) and, only for a platform admin, the number of the stored answer (`seq`) with the hub time it was
-built for; its bytes and the orgs' parts of its CI checks only when the process holds no copy of that number (the
-first two parameters); and whether a device it lists holds now other `fleet.Marks` than in the build's snapshot,
-compared by the database (`fleet.MARK_SQL`, by the devices' primary keys), with those `Marks` only then: one statement,
-one row."""
+built for; its bytes and the orgs' parts of its CI checks only when the process holds no copy of that number and that
+time (the first four parameters, the copy's `seq` and `built_at` twice, NULL without a copy); and whether a device it
+lists holds now other `fleet.Marks` than in the build's snapshot, compared by the database (`fleet.MARK_SQL`, by the
+devices' primary keys), with those `Marks` only then: one statement, one row."""
 
 
 @dataclass(frozen=True)
 class Copy:
-    """The bytes of the stored answer number `seq` this process read (`Copies`), the same for every reader, and the
-    orgs' own parts of its CI checks, each encoded once (`fleet.ci_pull_parts`)."""
+    """The bytes of the stored answer number `seq` built for `built_at` this process read (`Copies`), the same for
+    every reader, and the orgs' own parts of its CI checks, each encoded once (`fleet.ci_pull_parts`). The two name the
+    answer together: the number alone starts again at 0 when the row is deleted and written anew, and could then meet
+    the number of this copy with another answer."""
 
     seq: int
+    built_at: datetime
     answer: bytes
     pulls: list[tuple[str, bytes]]
 
 
 class Copies:
-    """The copy of the newest stored answer one hub process read (`read`): a request reads only the number of the
-    stored answer with the right and takes the bytes from here while the number is the same (a conditional read, as an
-    HTTP client with its `ETag`), so no request transfers or decodes the answer of a build another request of the
-    process read already. The database decides each time: a copy of another number is never served. Also the answer
+    """The copy of the newest stored answer one hub process read (`read`): a request reads only the number and the
+    `built_at` of the stored answer with the right and takes the bytes from here while both are the same (a conditional
+    read, as an HTTP client with its `ETag`), so no request transfers or decodes the answer of a build another request
+    of the process read already. The database decides each time: a copy of another number or another `built_at` is
+    never served. Also the answer
     laid over with the `fleet.Marks` the database holds now, for the next request that finds the same ones."""
 
     def __init__(self) -> None:
@@ -199,14 +206,16 @@ def read(pool: Any, user: UUID, copies: Copies) -> Stored | None:
     """`403 forbidden` unless the user is a platform admin; else the stored answer for this reader (`READ_SQL`), None
     while none was built. One statement in autocommit on a pooled connection, handed back as it was lent - no `BEGIN`,
     no `COMMIT` beside the request (as `agent_hub.http.nonces.insert_nonce`); the answer's bytes only when `copies`
-    holds none of its number (then kept there). When a device it lists holds no longer the `Marks` of the build, the
-    answer is written again with them (`fleet.marked`)."""
+    holds none of its number and `built_at` (then kept there). When a device it lists holds no longer the `Marks` of
+    the build, the answer is written again with them (`fleet.marked`)."""
     known = copies.copy
-    seq = None if known is None else known.seq
+    seq, built_at = (None, None) if known is None else (known.seq, known.built_at)
     with pool.connection() as connection:
         connection.autocommit = True
         try:
-            row = connection.execute(READ_SQL, (seq, seq, user, list(fleet.ADMIN_ROLES), user), binary=True).fetchone()
+            row = connection.execute(
+                READ_SQL, (seq, built_at, seq, built_at, user, list(fleet.ADMIN_ROLES), user), binary=True
+            ).fetchone()
         finally:
             if not connection.closed:  # a broken connection is closed, and the pool discards it
                 connection.autocommit = False
@@ -216,9 +225,10 @@ def read(pool: Any, user: UUID, copies: Copies) -> Stored | None:
         return None
     if row[4] is not None:  # another answer than the copy: the database sent its bytes
         answer = row[4] if isinstance(row[4], bytes) else bytes(row[4])
-        known = Copy(int(row[2]), answer, fleet.ci_pull_parts(row[5]))
+        known = Copy(int(row[2]), row[3], answer, fleet.ci_pull_parts(row[5]))
         copies.copy = known
-    if known is None or known.seq != row[2]:  # the database sends the bytes whenever the number differs
+    # the database sends the bytes whenever the number or the time built for differs
+    if known is None or (known.seq, known.built_at) != (row[2], row[3]):
         raise RuntimeError("fleet: the stored answer came without its bytes")
     answer = known.answer
     if row[6]:

@@ -205,6 +205,18 @@ def test_an_impossible_answer_without_a_message_names_the_size() -> None:
     assert failed.value.message == "No device can ever hold this VM size."
 
 
+def test_a_model_access_the_hub_refuses_is_a_fault_of_the_parameters() -> None:
+    """ADR-2970: the hub's sentence reaches the session, and the same request again would be refused again."""
+    made, _logs = make(Hub([{"state": "impossible", "reason": "model", "message": "model-x is not allowed."}]))
+    with pytest.raises(OperationFailed) as failed:
+        go(made, Path("unused"))
+    assert (failed.value.code, failed.value.retryable, failed.value.message) == (
+        "params_invalid",
+        False,
+        "model-x is not allowed.",
+    )
+
+
 def test_a_hub_that_is_away_or_busy_is_asked_again_and_a_refusal_ends_the_run() -> None:
     hub = Hub(
         [HubTransportError("unreachable"), HubRefusal(503, "busy"), HubRefusal(429, "slow"), HubRefusal(403, "no")]

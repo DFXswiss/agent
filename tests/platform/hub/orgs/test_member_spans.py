@@ -1,23 +1,38 @@
 """U-HUB-log (membership spans): `hub.org_member_span` keeps every membership of a member - a rejoin opens a new span
 and leaves the earlier one with its end, while `org_member` keeps only the newest - written by the projection of each
 append and equal after `agent-hub rebuild-projections`; and the one-time fill `orgs.fill_member_spans`, which writes
-the earlier memberships the migration could not copy, per org under its row lock, restartable and only once
-(02-data-model.md section 2.2, 08-monitoring.md section 6.3)."""
+the earlier memberships the migration could not copy, per org under its row lock, restartable and only once, and
+writes nothing where there is nothing to fill (02-data-model.md section 2.2, 08-monitoring.md section 6.3)."""
 
 from __future__ import annotations
 
 import asyncio
 import threading
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
+import psycopg
+from psycopg import sql
+from psycopg_pool import ConnectionPool
+
+from agent_core.record.connection import parse_connection_string
+from agent_hub.config import HubConfig
+from agent_hub.db import migrate
+from agent_hub.db.pool import open_pool
+from agent_hub.http import timing
 from agent_hub.jobs.runner import JobRunner
 from agent_hub.orgs import jobs
 from agent_hub.orgs.projections import fill_spans, rebuild_orgs
+from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.lock_waits import until_waiting
 from tests.platform.hub.orgs.support import Actor, OrgDraft, World, new_id
 
+Pool = ConnectionPool[psycopg.Connection[Any]]
 SPANS = "SELECT org_id, principal_id, kind, joined_seq, removed_seq FROM hub.org_member_span ORDER BY 1, 2, 4"
 CURSOR = "SELECT after_org::text, done FROM hub.org_member_span_fill"
 START = "INSERT INTO hub.org_member_span_fill (id, after_org) VALUES (1, %s)"
@@ -250,6 +265,106 @@ def test_a_stop_after_a_recorded_org_restarts_after_it(world: World) -> None:
     assert jobs.fill_member_spans(context(world)) == 1
     assert spans_of(world, last.id) == expected
     assert world.rows("SELECT done, pending::text[] FROM hub.org_member_span_fill") == [(True, [damaged.id])]
+
+
+SEED = "20261227003000_org_member_span_fill_seed"
+MEMBERS = 24
+"""The memberships of the larger org of the filled hub: more than the 19 members an org of production had on
+2026-12-27."""
+FLUSH = {"commit_delay": 100_000, "commit_siblings": 0}
+"""PostgreSQL's own settings that make a flush of the write-ahead log slow without a slow disk: a commit that waits for
+it first sleeps `commit_delay` microseconds (the most the server takes), however few transactions are open."""
+
+
+@contextmanager
+def slow_flush(database: HubDatabase) -> Iterator[Pool]:
+    """A pool of one connection of the hub's writer whose waiting commits take over 100 ms (`FLUSH`); no other
+    connection gets the settings: the role has them only while this one is opened."""
+    role = sql.Identifier(database.writer_role)
+    with database.admin() as admin:
+        assert admin.execute("SHOW fsync").fetchone() == ("on",), "without fsync no commit waits for the disk"
+        for name, value in FLUSH.items():
+            admin.execute(sql.SQL("ALTER ROLE {} SET {} = {}").format(role, sql.Identifier(name), sql.Literal(value)))
+        pool = open_pool(parse_connection_string(database.writer_url), min_size=1, max_size=1)
+        try:
+            admin.execute(sql.SQL("ALTER ROLE {} RESET ALL").format(role))
+            yield pool
+        finally:
+            pool.close()
+
+
+def waiting_commit(database: HubDatabase) -> float:
+    """The seconds of a commit that waits for the slow flush, on a connection the hub does not time."""
+    with database.admin(autocommit=False) as admin:
+        for name, value in FLUSH.items():
+            admin.execute(sql.SQL("SET {} = {}").format(sql.Identifier(name), sql.Literal(value)))
+        admin.execute("SELECT pg_catalog.pg_logical_emit_message(true, 'test', 'a record to flush')")
+        begun = time.perf_counter()
+        admin.commit()
+        return time.perf_counter() - begun
+
+
+def pass_on_a_slow_disk(database: HubDatabase, config: HubConfig, owner: str) -> list[timing.StatementFigures]:
+    """The hub's own figures of the statements of one pass that fills nothing, run while a commit that waits for the
+    disk takes over 100 ms."""
+    assert waiting_commit(database) > timing.BUDGET_SECONDS
+    with slow_flush(database) as pool, timing.attributed(owner):
+        assert jobs.fill_member_spans(SimpleNamespace(pool=pool, config=config)) == 0
+    return [item for item in timing.TIMINGS.snapshot().statements if item.owner == f"job {owner}"]
+
+
+def within_the_budget(figures: list[timing.StatementFigures]) -> None:
+    """One transaction that read the cursor, no write, and every statement within the budget, the `COMMIT` too."""
+    assert [item.count for item in figures if item.shape.text == "COMMIT"] == [1]
+    assert not [item.shape.text for item in figures if item.shape.text.startswith(("INSERT", "UPDATE", "DELETE"))]
+    largest = max(figures, key=lambda item: item.largest)
+    assert largest.largest <= timing.BUDGET_SECONDS, largest
+
+
+def test_the_first_start_of_a_hub_without_an_org_waits_for_no_disk(
+    migrated_db: HubDatabase, hub_config: HubConfig
+) -> None:
+    """F-PR2306: the job wrote its cursor on every new hub, in commits that waited for the disk, although there was
+    nothing to fill. The migration wrote the finished cursor, so the first pass reads it and writes nothing."""
+    within_the_budget(pass_on_a_slow_disk(migrated_db, hub_config, "fill of a new hub"))
+    with migrated_db.admin() as admin:
+        assert admin.execute(CURSOR).fetchall() == [(None, True)]
+
+
+def test_a_pass_of_a_filled_hub_waits_for_no_disk(world: World, migrated_db: HubDatabase) -> None:
+    """The state of production: its orgs are filled, so the pass at the start and each hourly one write nothing."""
+    first, _second = orgs_with_a_rejoin(world, 2)
+    for _ in range(MEMBERS - 3):  # the founder and the two memberships of the member that joined again
+        world.join(first, world.user())
+    assert len(spans_of(world, first.id)) == MEMBERS
+    as_migrated(world)
+    assert jobs.fill_member_spans(context(world)) == 2
+    filled = world.rows(SPANS)
+    within_the_budget(pass_on_a_slow_disk(migrated_db, world.hub.config, "fill of a filled hub"))
+    assert world.rows(SPANS) == filled == rebuilt(world)
+
+
+def test_the_migration_finishes_the_fill_only_where_there_is_no_org(world: World) -> None:
+    """A hub with orgs whose fill has not begun, or has not ended, keeps that state: the job fills it as before."""
+    text = Path(migrate.__file__).with_name("migrations").joinpath(f"{SEED}.sql").read_text(encoding="utf-8")
+
+    def run() -> list[tuple[Any, ...]]:
+        with world.hub.pool.connection() as connection, connection.transaction():
+            connection.execute(text)
+        return world.rows(CURSOR)
+
+    # the hub had no org when it was migrated, and the job at its start left the row as it was
+    assert world.rows(CURSOR) == [(None, True)]
+    (draft,) = orgs_with_a_rejoin(world, 1)
+    expected = world.rows(SPANS)
+    as_migrated(world)
+    assert run() == []
+    with world.hub.pool.connection() as connection, connection.transaction():
+        connection.execute(START, (None,))
+    assert run() == [(None, False)]
+    assert jobs.fill_member_spans(context(world)) == 1
+    assert run() == [(draft.id, True)]
+    assert world.rows(SPANS) == expected
 
 
 def test_the_fill_is_a_job_at_start() -> None:

@@ -12,9 +12,9 @@ carries the whole object, so every documented action is projected and the order 
 Only the fields a reader of the hub reads are kept (the pull reader's rollup, the merge facts and the rules of
 `agent_hub.automerge`): of a check run its name, suite, App, status and conclusion; of a status its context, state and
 the account that posted it; of a workflow run its attempt, workflow file, check suite, status, conclusion, the pull
-requests it names, its creation time and where it comes from: its event, its branch, its head repository and, when it
-names exactly one pull request, the head and base commit it names for it (`agent_hub.ghmirror.runs`). Texts are no
-facts: a run's output, a status's description, every URL.
+requests it names, its creation time and where it comes from: its event (read by `agent_hub.prflow.cistatus` too), its
+branch, its head repository and, when it names exactly one pull request, the head and base commit it names for it
+(`agent_hub.ghmirror.runs`). Texts are no facts: a run's output, a status's description, every URL.
 
 **The rank** of a status (`RANK`): requested 0, pending and waiting 1, queued 2, in_progress 3, completed 4. A status
 GitHub adds later has no rank: the payload is refused as `field_missing` with the field `<object>.status`.

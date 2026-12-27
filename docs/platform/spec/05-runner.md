@@ -598,6 +598,9 @@ Steps (each idempotent):
   new main session (DR-01, KOR-09).
   `pushed_origin_seq`
   advances only on `acked_through`.
+  A push of the loop writes once: `pushed_origin_seq` is stored in the transaction that seals the next batch, at most
+  one interval after the answer, and the batch is taken after the wait of the interval, not before it as well.
+  A runner that ends in between sends the items again (`replayed`).
   `409 origin_seq_gap` → resend from `detail.expected`; when `expected` lies below
   the stored items (they were pruned, the hub was restored from an older export) the runner confirms the hub's
   position (`GET /v1/device/state`: `active`, `last_origin_seq == expected − 1`), renumbers its stored items gaplessly
@@ -3600,6 +3603,18 @@ On a platform device whose hub names `relay` in `central.functions` (a valid cen
   At most 256 connections at once (one more is answered `503`), every socket operation of a client
   bounded by 120 s. The settings `MODEL_UPSTREAM_ANTHROPIC` and `MODEL_UPSTREAM_OPENROUTER` are the central
   executor's.
+
+**Placed test runs at the relay** ([ADR-2970](../adr/2970-a-test-run-gets-model-access-through-a-grant-of-its-own.md), `agent_runner.relay.runs`).
+The central executor also serves the test runs of `central.relay.runs`: it issues one grant per attempt (`runner.run_grant`), posts it to `POST /v1/device/run-relay-grants` and matches a request's token against both kinds of grants.
+For a run it checks every request before it resolves a credential, with a refusal of its own that is no observation of the access:
+
+- an unknown or ended grant is `401`, a body without a listed model `400`, a used-up token limit `403` and a request beyond 4 at once `429`;
+- the wire is the one of the first agent program (`anthropic-messages`), for the families `claude` and `openrouter`.
+
+The tokens of an answer - input, output and both kinds of cache tokens - count against the limit; an answer that does not say them uses up the rest.
+A grant ends once the hub no longer lists its attempt, and 90 minutes after its issue in any case.
+Every 2 seconds the executor writes the new usage of its runs as outbox items `run_usage` in one transaction with the count of the grant.
+A failure of this part leaves the sessions of the relay as they are.
 
 ### 10.2b The direct path of the second agent program (owner decision of 2026-12-14)
 
