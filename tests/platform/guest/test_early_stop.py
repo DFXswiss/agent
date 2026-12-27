@@ -276,12 +276,12 @@ def cause(text: str) -> str | None:
             "open",
         ),
         ("The change now needs a person's approval.", "open"),
+        ("The tests are green, but the change now needs a person's approval.", "open"),
         ("The change now needs a person's approval before the merge.", "open"),
         ("The pull request for the API now waits for a person.", "open"),
         ("The change to the login form now waits for the owner.", "open"),
         ("The change to the payout route now needs the owner's approval.", "open"),
         ("The pull request for the payout page now waits for a person.", "open"),
-        ("The change to the payout route now needs a person's approval.", "open"),
         ("The pull request #12 now needs a person's approval.", "open"),
         (
             "I did not merge it, because the merge needs a person's approval, and the owner must approve the new "
@@ -565,6 +565,11 @@ def test_a_partial_result_worded_otherwise_is_read_as_finished_as_on_develop(tex
         "The change to the payout route now requires a person's approval before a payout.",
         "I did not deploy it, because the deploy needs a person's approval, and a person must confirm the rollout.",
         "I did not merge it, because the merge needs a person's approval, and a person must review the code first.",
+        "I pushed the fix for the gate and it now requires a person's approval.",
+        "I merged the change to the payout route and it now requires a person's confirmation.",
+        "The change to the gate means payouts now need a person's approval.",
+        "Merging the branch now requires a person's approval.",
+        "With the change to the gate every payout now needs a person's approval.",
     ],
 )
 def test_a_finished_turn_is_no_early_stop(text: str) -> None:

@@ -143,12 +143,14 @@ _DE_WORDS = r"(?:(?!nicht\b|nie\b|kein)\w+\s+){1,4}?"
 """Between a German verb of waiting or needing and what it waits for: one to four words, none of them a negation ("jetzt
 warte ich auf deine Freigabe", "damit wartet der Pull Request auf dich")."""
 _OWN_WORK = (
-    r"\b(?:the|this|my)\s+(?:change|pull\s+request|pr|branch|commit|fix|patch|work)(?:\s+#?\d+)?"
-    r"(?:\s+(?:to|for|of|in|on|with)(?:\s+[\w-]+){1,5}?)?"
+    r"(?:^|(?<=[,;:]\s)|(?<=,\sand\s)|(?<=,\sbut\s)|(?<=\bbecause\s))(?:the|this|my)\s+"
+    r"(?:change|pull\s+request|pr|branch|commit|fix|patch|work)(?:\s+#?\d+)?"
 )
-"""The session's own work as the subject of a sentence ("the change to the login form"): that it "now needs a person's
-approval" parks it. One that goes on with what the approval is for says what the change does ("this change now requires
-a person's confirmation before it deletes anything"), as does one about a product."""
+"""The session's own work as the subject of a sentence: that it "now needs a person's approval" parks it. One that goes
+on with what the approval is for says what the change does ("this change now requires a person's confirmation before it
+deletes anything"), as does one about a product, so only the bare subject at the start of a clause
+counts ("the change to the gate means payouts now need a person's approval" and "merging the branch now requires a
+person's approval" are finished work)."""
 _PARKED = (
     r"\bopen\s+for\s+(?:a\s+person|you|the\s+(?:owner|person))\b|\boffen\s+für\s+(?:eine\s+person|dich|den\s+owner)\b"
     rf"|{_ADDRESSED}(?:choose|pick|select|decide|wähle?|entscheide?)"
