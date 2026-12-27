@@ -628,13 +628,13 @@ def test_list_shows_the_subscriptions_of_other_owners_apart(
     # the operator's pool names nobody but its account's address
     assert (other["owner_id"], other["title"]) == (stranger, "beta@example.com")
     assert (second["owner_id"], second["title"]) == (None, "pool@example.com")
-    assert "sealed" not in str(listed)  # the sealed address is opened, never shown
-    assert ("label" in second, second["use"]) == (False, {"pool": True, "orgs": []})
+    # the sealed address is opened, never shown
+    assert ("sealed" in str(listed), "label" in second, second["use"]) == (False, False, {"pool": True, "orgs": []})
     assert (second["week_percent"], second["state"]["usable"], "device_id" in second) == (70.0, True, False)
     assert (second["mine"]["five_hour"]["tokens"], second["mine"]["five_hour"]["estimated_percent"]) == (4000, 20.0)
-    assert len(second["tasks"]) == 1
-    assert (third["measured_at"], third["state"], third["tasks"]) == (None, None, [])
-    assert (second["tasks_truncated"], third["tasks_truncated"]) == (False, False)  # an older hub sends none
+    assert (len(second["tasks"]), second["tasks_truncated"]) == (1, False)
+    # an older hub sends no `tasks_truncated`
+    assert (third["measured_at"], third["state"], third["tasks"], third["tasks_truncated"]) == (None, None, [], False)
     assert (first["email"], {"name", "note"} & set(first)) == ("share@example.com", set())
     # the hub's bound of sessions cut the tasks (ADR-086 section 2): said per subscription
     state_of(hub).shared = [{**_shared_row(pooled, None, pool=True), "tasks_truncated": True}]
@@ -643,8 +643,7 @@ def test_list_shows_the_subscriptions_of_other_owners_apart(
     state_of(hub).shared = [_shared_row(org_share, roomy, pool=False, org=acme), _shared_row(pooled, None, pool=True)]
     older = tool.run("subscriptions", "list")[1]
     assert _ids(older) == [(acme, [org_share]), (None, [pooled])]
-    older_entry = older["shared"][0]["subscriptions"][0]
-    assert (older_entry["owner_id"], older_entry["title"], "email" in older_entry) == (None, org_share, False)
+    assert [(e["owner_id"], e["title"], "email" in e) for e in _entries(older)[:1]] == [(None, org_share, False)]
     # only shared ones: no own record is opened
     del state_of(hub).records[own]
     assert _ids(tool.run("subscriptions", "list")[1]) == [(acme, [org_share]), (None, [pooled])]

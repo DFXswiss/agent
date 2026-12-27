@@ -331,26 +331,28 @@ class SubscriptionPoller:
         if await self.enqueue(item):
             self.line(f"reported owner={owner} windows={len(windows)}")
 
-    async def facts_of(self, owner: str, version: int) -> tuple[str, need.Facts] | None:
-        """The primary record's ID and what the judgement of its need reads, once per version (None when it does not
-        open)."""
+    async def facts_of(self, owner: str, version: int) -> tuple[int, str, need.Facts] | None:
+        """The primary record's version, its ID and what the judgement of its need reads, once per version (None when it
+        does not open). All of it is of the one cached row whose body is opened, which a login may have made newer than
+        `version`, the one this read began with: the hub removes a record by the version a need names."""
         known = self.facts.get(owner)
         if known is not None and known[0] == version:
-            return known[1], known[2]
+            return known
         async with store_session(self.context.pool) as conn:
             current = await cache.cached(conn, owner, KIND)
-        record = None if current is None else current[1]
-        header = None if record is None else record.get("header")
-        record_id = header.get("id") if isinstance(header, Mapping) else None
-        if not isinstance(record_id, str):
+        if current is None:
             return None
+        opened, record = current
         try:
-            async with cache.opened(self.context, owner, KIND) as body:
-                found = need.facts(body, record)
+            body = await cache.open_record(self.context, owner, KIND, record)
         except cache.CredentialUnavailable:
             return None
-        self.facts[owner] = (version, record_id, found)
-        return record_id, found
+        try:
+            known = (opened, str(record["header"]["id"]), need.facts(body, record))
+        finally:
+            body.clear()
+        self.facts[owner] = known
+        return known
 
     async def nameless(self, owner: str, version: int, now: float) -> None:
         """Report a record without a token whose login never completed or whose address nobody names (module
@@ -358,8 +360,9 @@ class SubscriptionPoller:
         known = await self.facts_of(owner, version) if need.takes_address(self.desired) else None
         if known is None:
             return
-        record, token = (owner, known[0], version), need.judge_primary(known[1], now, refused=False)
-        wanted = need.with_address(self.context, self.desired, record, token, found=known[1], now=now)
+        opened, record_id, found = known
+        record, token = (owner, record_id, opened), need.judge_primary(found, now, refused=False)
+        wanted = need.with_address(self.context, self.desired, record, token, found=found, now=now)
         if wanted is not None and wanted != token:
             item = {"owner_id": owner, "unavailable": True, "fetched_at": time_text(now), "need": wanted.body()}
             await self.enqueue(item)
@@ -374,10 +377,10 @@ class SubscriptionPoller:
         known = await self.facts_of(owner, version)
         if known is None:
             return item
-        record_id, found = known
+        opened, record_id, found = known
         wanted = need.judge_primary(found, now, refused=refused)
         need.watch_for(self.context, "primary").mark(record_id, wanted, now, measured=not refused)
-        record = (owner, record_id, version)
+        record = (owner, record_id, opened)
         wanted = need.with_address(self.context, self.desired, record, wanted, found=found, now=now, alive=not refused)
         if wanted is None:
             return item

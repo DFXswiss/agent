@@ -1271,6 +1271,11 @@ def test_a_refused_login_nobody_names_is_incomplete_unless_a_renewal_waits_for_t
         assert (await needs(env))[2:] == [(dead, INCOMPLETE)]
         await found._report(ORG_A, [dead, renewing], NOW + 2, tokens=True)
         assert (await needs(env))[3:] == [(renewing, INCOMPLETE)]
+        # a login stored between the judgement and the report: the version named is still the judged one
+        hub.add(org_login("new", LATER), owner=ORG_A, kind=KIND, version=2, record_id=renewing)
+        found.sent.clear()
+        await found._report(ORG_A, [renewing], NOW + 3, tokens=True)
+        assert (await needs(env))[4:] == [(renewing, INCOMPLETE)]
 
     run_org(store_dsn, body)
 

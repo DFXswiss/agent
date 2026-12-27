@@ -4179,7 +4179,9 @@ from the usage endpoint's answer (`quota/need.py`):
   `address_unknown` (ADR-1892 §6e): the hub marks the record `owner_due`, and neither the record nor the provider names its account's address (§10.6); its owner logs it in once.
   Its blocker is `manual`; it yields to every cause of the token, and starts neither a login of the platform nor an alert.
   `login_incomplete` (ADR-1892 §6e, blocker `manual`, before every other cause): the record is no subscription, and **the hub removes it**.
-  It names the `version` of the record the device opened, and no other cause does: the hub removes nothing while another version is stored.
+  It names the `version` of the record the device opened, and no other cause does: the hub removes nothing while another version is stored, whatever the device's clock says.
+  The version and the judged body are of one cached row, read once: a login stored before the report leaves the older number in it, so the report changes nothing.
+  Without a known version there is no such report.
   - Either its login never completed: the opened record holds no login and nothing a login left (no `relogin`, `expires_at`, `scopes`, plan or account, and no kind of a pasted token), and it is older than 30 minutes, so no login that could fill it still runs.
     A record logged out by its owner keeps what its login left, so it is never one.
   - Or its login has ended for good and nobody names its address (as `address_unknown`): the renewal was refused (`relogin`), or `expires_at` of a token nothing renews has passed.

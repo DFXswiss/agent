@@ -23,6 +23,7 @@ from agent_runner.quota.need import Facts, Need, Watch
 from agent_runner.quota.subscription import POLL_S, SubscriptionPoller
 from agent_runner.sessions.records import time_text
 
+from ..credentials.kit import make_record
 from ..credentials.subscription_kit import SubscriptionHub
 from ..model.kit import ALICE, TOKEN, Env, model_env, store_record
 from .double import USAGE_PATH, UsageDouble
@@ -595,19 +596,10 @@ def test_the_primary_record_needs_its_owner_and_is_watched(store_dsn: str, monke
         assert "need" not in (await quota_items(env))[-1]
         assert await primary.facts_of(ALICE, 99) is not None
 
-        class Unopenable:
-            """`cache.opened` of a record that does not open."""
+        async def unopenable(*_args: Any) -> dict[str, Any]:
+            raise CredentialUnavailable("invalid")
 
-            def __init__(self, *_args: Any) -> None:
-                self.args = _args
-
-            async def __aenter__(self) -> dict[str, Any]:
-                raise CredentialUnavailable("invalid")
-
-            async def __aexit__(self, *_args: object) -> None:
-                return None
-
-        monkeypatch.setattr(cache, "opened", Unopenable)
+        monkeypatch.setattr(cache, "open_record", unopenable)
         primary.facts.clear()
         primary.desired = DESIRED
         assert await primary.with_need(ALICE, 2, {"x": 1}, NOW, refused=True) == {"x": 1}
@@ -752,6 +744,70 @@ def test_a_refused_renewal_nobody_names_is_incomplete_unless_a_renewal_waits_for
         await polls.attend(hub_item(hub, record), NOW + 30)
         refused = ("unavailable", {"cause": "renewal_failed", "blocker": "mailbox_missing"})
         assert needs(await quota_items(env)) == [refused, ("unavailable", INCOMPLETE)]
+
+    run(store_dsn, body)
+
+
+REFUSED = {"email": None, "kind": "oauth_login", "relogin": "renewal_refused"}
+
+
+def test_only_an_incomplete_login_names_a_version() -> None:
+    """The hub removes a record by it, so no other cause carries one."""
+    context, desired = type("Context", (), {})(), ADDRESSES
+    need.unnamed(context)[ALICE] = {"r": 7}
+    fine, dead = need.facts(login_token(NOW + 86_400)), need.facts(REFUSED)
+    cases: list[tuple[Need | None, Facts]] = [(None, fine), (None, dead)]
+    cases += [(Need(cause, None), fine) for cause in need.CAUSES[:4]]
+    bodies: list[dict[str, Any]] = []
+    for token, found in cases:
+        wanted = need.with_address(context, desired, (ALICE, "r", 7), token, found=found, now=NOW)
+        assert wanted is not None
+        bodies.append(wanted.body())
+    assert bodies[:2] == [UNKNOWN, {**INCOMPLETE, "version": 7}]
+    assert [body["cause"] for body in bodies[2:]] == list(need.CAUSES[:4])
+    assert all("version" not in body for body in bodies[2:])
+
+
+def test_a_primary_record_names_the_version_whose_body_was_judged(store_dsn: str) -> None:
+    async def body(env: Env, _hub: SubscriptionHub, double: UsageDouble) -> None:
+        kind = "claude_subscription"
+        first = make_record(REFUSED, kind=kind)
+        record = first["header"]["id"]
+        env.hub.records[(ALICE, kind)] = first
+        await cache.fetch(env.context, ALICE, kind)
+        primary = SubscriptionPoller(context=env.context, url=double.url + USAGE_PATH)
+        primary.desired = ADDRESSES
+
+        async def told() -> Any:
+            """The need of a read that began with version 1."""
+            return (await primary.with_need(ALICE, 1, {}, NOW, refused=True)).get("need")
+
+        need.unnamed(env.context)[ALICE] = {record: 1}
+        assert await told() == INCOMPLETE
+        # a new version stored between the judgement and the report: the need still names the judged one
+        env.hub.records[(ALICE, kind)] = make_record(REFUSED, kind=kind, version=2, record_id=record)
+        await cache.fetch(env.context, ALICE, kind)
+        assert await told() == INCOMPLETE
+        # stored before the body was opened: the need names what was opened, never the version the read began with
+        primary.facts.clear()
+        assert await told() == {"cause": "renewal_failed", "blocker": "manual"}  # nobody judged its address yet
+        need.unnamed(env.context)[ALICE] = {record: 2}
+        assert await told() == {**INCOMPLETE, "version": 2}
+
+    run(store_dsn, body)
+
+
+def test_a_further_record_names_the_version_whose_body_was_judged(store_dsn: str) -> None:
+    async def body(env: Env, hub: SubscriptionHub, double: UsageDouble) -> None:
+        record = hub.add(REFUSED, owner=ALICE)
+        judged = hub_item(hub, record)
+        need.unnamed(env.context)[ALICE] = {record: 1}
+        polls = poller(env, double, Logins())
+        polls.desired = ADDRESSES
+        hub.add(login_token(NOW + 86_400), owner=ALICE, version=2, record_id=record)
+        assert await records.sync_owner(env.context, ALICE)  # the login is cached before the report
+        await polls.attend(judged, NOW)
+        assert needs(await quota_items(env)) == [("unavailable", INCOMPLETE)]
 
     run(store_dsn, body)
 
