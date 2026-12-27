@@ -36,7 +36,8 @@ the caller's sessions may use through one of the caller's organizations (`shared
 `GET /v1/me/subscriptions`) - is listed when anybody used it in the span, with `workspace: true`, every person of the
 use by the sessions of its workspace organizations (`Shared.workspace`: the caller's organizations whose sessions may
 use it) and the caller's own use, and their `total`. Any other subscription of another owner is listed when the caller
-used it in the span, with the caller's own row only and `total` null. `token_share` is always over the tokens of
+used it in the span, also one the caller held at the use and gave away since, with the caller's own row only and
+`total` null. `token_share` is always over the tokens of
 everybody on the subscription. Numbers only: no content, no name, no address (the clients name the people by the
 organization's member list; the owner's client opens its own records for names; another person's subscription is named
 by its owner, one of `shared` of `GET /v1/me/subscriptions` by its ID instead - ADR-703 section 6: every further one of
@@ -194,12 +195,15 @@ FOREIGN = (
     " c.kind, c.owner_id = u.owner_id"
     " FROM hub.subscription_usage u"
     " JOIN hub.credential c ON c.id = u.credential_id"
-    " WHERE u.user_id = %s AND u.owner_id <> %s AND u.slot >= %s AND u.slot < %s ORDER BY u.owner_id, u.credential_id"
+    " WHERE u.user_id = %s AND NOT u.credential_id = ANY(%s::uuid[]) AND u.slot >= %s AND u.slot < %s"
+    " ORDER BY u.owner_id, u.credential_id"
 )
-"""The subscriptions of other owners the caller used, each with its owner at the use, which a transfer keeps
-(`orgowned.MIRRORS`), and whether that owner holds it now. `primary` is true for a person's own subscription of either
-program, while the owner at the use holds it, and false for every other one, also one an organization holds or held at
-the use: the clients name a subscription of the workspace by its ID (ADR-703 section 6)."""
+"""The subscriptions the caller used beyond the ones listed already, each with its owner at the use, which a transfer
+keeps (`orgowned.MIRRORS`), and whether that owner holds it now. The owner at the use may be the caller, who gave the
+subscription away since: it is another owner's now, so its entry is never an own one. `primary` is true for a person's
+own subscription of either program, while the owner at the use holds it, and false for every other one, also one an
+organization holds or held at the use: the clients name a subscription of the workspace by its ID (ADR-703 section
+6)."""
 MAX_ANSWER = MAX_SUBSCRIPTIONS + SHARED_ANSWER + 1000
 """The most subscriptions one answer holds by its contract: every own record (`MAX_SUBSCRIPTIONS`), the workspace's
 up to the bound of the list (`shared.SHARED_ANSWER`, ADR-896) and 1000 others the caller used. Above it the answer is
@@ -271,13 +275,16 @@ def narrowed(session: str | None, task: str | None, subscription: str | None = N
 @dataclass(frozen=True)
 class Wanted:
     """One subscription of the answer: its record, its owner, `primary` as the entry names it and the kind of its
-    record, from which the entry names its provider (`provider_of`); `workspace` the caller's workspace organizations of
-    a subscription of another owner in the caller's workspace (ADR-896), None for an own one and for one outside it."""
+    record, from which the entry names its provider (`provider_of`); `own` whether the caller holds it now, which alone
+    shows everybody's use - never told by `owner`, the owner at the use of one listed from `FOREIGN`; `workspace` the
+    caller's workspace organizations of a subscription of another owner in the caller's workspace (ADR-896), None for an
+    own one and for one outside it."""
 
     record: UUID
     owner: UUID
     primary: bool
     kind: str
+    own: bool
     workspace: list[str] | None = None
 
 
@@ -295,7 +302,7 @@ def _listed_values(wanted: Sequence[Wanted], spans: Sequence[Span], caller: UUID
     one; every span ends at the same moment)."""
     return {
         **_span_values([item.record for item in wanted], spans, caller),
-        "own": [item.owner == caller for item in wanted],
+        "own": [item.own for item in wanted],
         "orgs": ["{" + ",".join(item.workspace or ()) + "}" for item in wanted],
     }
 
@@ -428,7 +435,7 @@ def subscription_usage(
 
     found = []
     for item, span, use, rows_of in zip(wanted, spans, uses, listed, strict=True):
-        own = item.owner == caller
+        own = item.own
         used = None if span.measured is None else float(span.measured["used_percent"])
         people: list[dict[str, Any]] = []
         for user, (sessions, counts) in use.people.items():
@@ -490,7 +497,7 @@ def answer(
     # the caller's records of the further programs come with their reading in the one read that lists them
     further = family_records(connection, caller)
     wanted = [
-        Wanted(identity.id, caller, identity.primary, identity.kind)
+        Wanted(identity.id, caller, identity.primary, identity.kind, True)
         for identity in (*owner_records(connection, caller), *(record.identity for record in further))
     ]
     earliest = fixed.since if fixed is not None else now - WINDOWS[name][1]
@@ -501,19 +508,19 @@ def answer(
         bounds = ([shared.id for shared in usable], slot_of(earliest), latest)
         listed = {row[0] for row in connection.execute(USED, bounds).fetchall()}
         wanted += [
-            Wanted(shared.id, shared.owner, False, shared.kind, shared.workspace())
+            Wanted(shared.id, shared.owner, False, shared.kind, False, shared.workspace())
             for shared in usable
             if shared.id in listed
         ]
-    foreign = connection.execute(FOREIGN, (caller, caller, slot_of(earliest), latest)).fetchall()
+    known = [item.record for item in wanted]
+    foreign = connection.execute(FOREIGN, (caller, known, slot_of(earliest), latest)).fetchall()
     # each record once, since an entry holds the whole use of its record. The rows of a transferred one keep its former
-    # owners: one listed above is left out, and of several owners the one that holds it now is named, else the first.
-    known = {item.record for item in wanted}
+    # owners: of several the one that holds it now is named, else the first.
     others: dict[UUID, Wanted] = {}
     for record, owner, primary, kind, holds in foreign:
-        if record not in known and (holds or record not in others):
+        if holds or record not in others:
             others.pop(record, None)  # so that the entries stay in the order of their owners
-            others[record] = Wanted(record, owner, primary, kind)
+            others[record] = Wanted(record, owner, primary, kind, False)
     wanted += others.values()
     if narrow.subscription is not None:
         wanted = [item for item in wanted if item.record == narrow.subscription]

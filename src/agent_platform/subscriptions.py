@@ -1822,6 +1822,10 @@ def _served_valid(block: dict[str, Any]) -> bool:
     )
 
 
+def _record_and_owner(entry: dict[str, Any]) -> tuple[str, str]:
+    return str(entry["subscription_id"]), str(entry["owner_id"])
+
+
 def session_served(block: object, names: OwnNames) -> dict[str, Any] | None:
     """The hub's `subscriptions` of a session (ADR-103 section 5) as the tool shows it: every subscription that served
     it named (`OwnNames.named`), `now` the one in use now or `none` beside the session's `access` (an API key, the
@@ -1832,10 +1836,11 @@ def session_served(block: object, names: OwnNames) -> dict[str, Any] | None:
     if not isinstance(block, dict) or not _served_valid(block):
         raise unverified("response_invalid")
     current = block.get("current")
-    # the one in use now is among the served ones, which carry its address (ADR-1892 section 6c)
-    carried = {str(item["subscription_id"]): item["address"] for item in block["served"] if "address" in item}
-    if current is not None and "address" not in current and str(current["subscription_id"]) in carried:
-        current = {**current, "address": carried[str(current["subscription_id"])]}
+    # the one in use now is among the served ones, which carry its address (ADR-1892 section 6c); found by its owner as
+    # well, since a record that was transferred during the session has one entry per owner
+    carried = {_record_and_owner(item): item["address"] for item in block["served"] if "address" in item}
+    if current is not None and "address" not in current and _record_and_owner(current) in carried:
+        current = {**current, "address": carried[_record_and_owner(current)]}
     shown = {
         "access": block.get("access"),
         "now": "none" if current is None else names.named({"provider": None, **current}),
