@@ -1,4 +1,4 @@
-// Pull-request addresses and the fixed instruction text (KOR-48, ADR-084 sections 1 and 3, v2 of ADR-1088 section 9).
+// Pull-request addresses and the fixed instruction text (KOR-48, ADR-084 sections 1 and 3, v3 of ADR-1088 section 9).
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -54,7 +54,7 @@ describe('parsePullAddress', () => {
   });
 });
 
-const V2 = [
+const V3 = [
   'Platform instruction "fix merge conflicts" (v3, priority 1) for pull request Example-Org/Repo#17:',
   '0. Priority 1: finish the step you are in, then do this before any other work; the work you were doing waits until step 9.',
   '1. Call github.merge_base with {"repo": "Example-Org/Repo", "number": 17}.',
@@ -76,9 +76,9 @@ const REASON = {
 };
 
 describe('fixConflictsInstruction', () => {
-  it('is exactly the text v2 of ADR-1088 section 9, without the reason line for a person', () => {
+  it('is exactly the text v3 of ADR-1088 section 9, without the reason line for a person', () => {
     expect(INSTRUCTION_VERSION).toBe(3);
-    expect(fixConflictsInstruction({ repo: 'Example-Org/Repo', number: 17 })).toBe(V2);
+    expect(fixConflictsInstruction({ repo: 'Example-Org/Repo', number: 17 })).toBe(V3);
     expect(fixConflictsInstruction({ repo: 'a/b', number: 1 }).endsWith('\n')).toBe(false);
   });
 
@@ -87,10 +87,10 @@ describe('fixConflictsInstruction', () => {
       'Sent by agent.dfx.swiss because the pull request no longer merges into develop at def456000000 on head ' +
       'abc123000000 (order 0190f000-0000-7000-8000-0000000000f1).';
     expect(reasonLine(REASON)).toBe(line);
-    expect(fixConflictsInstruction({ repo: 'Example-Org/Repo', number: 17 }, REASON)).toBe(`${V2}\n${line}`);
+    expect(fixConflictsInstruction({ repo: 'Example-Org/Repo', number: 17 }, REASON)).toBe(`${V3}\n${line}`);
   });
 
-  it('equals the text block of the ADR, placeholders filled', () => {
+  it('equals the newest text block of the ADR, placeholders filled', () => {
     const adr = readFileSync(
       join(
         import.meta.dirname,
@@ -98,7 +98,7 @@ describe('fixConflictsInstruction', () => {
       ),
       'utf8',
     );
-    const block = adr.split('```text\n', 2)[1]!.split('\n```', 1)[0]!;
+    const block = adr.split('```text\n').at(-1)!.split('\n```', 1)[0]!;
     const filled = block
       .replaceAll('{repo}', 'Example-Org/Repo')
       .replaceAll('{number}', '17')
