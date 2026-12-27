@@ -18,8 +18,8 @@
   (`HubConfig.release_trust_dir`, `trust.reload`) into memory; the only reader of those files in the hub (the
   command `agent-hub release canary` reads them in its own process). A failed read leaves no trust in memory
   (fail-closed) and is logged with its code only.
-- `release.review_close` every `INTERVAL_SECONDS`, first at once, closes the tasks of replaced reviews
-  (`review_close.drain`), which the start that replaced them only marked.
+- `release.review_close` every `INTERVAL_SECONDS`, first after one interval, closes the tasks of replaced reviews
+  (`review_close.drain`), which the start that replaced them only marked; the marks outlive a restart of the hub.
 """
 
 from __future__ import annotations
@@ -80,5 +80,5 @@ JOBS = (
     Job("release.overview", INTERVAL_SECONDS, overview.collect, initial_delay_seconds=DELAY_SECONDS + 5.0),
     Job("release.records", record_status.INTERVAL_SECONDS, record_status.collect, initial_delay_seconds=DELAY_SECONDS),
     Job("release.trust", TRUST_SECONDS, reload_trust, initial_delay_seconds=0.0),
-    Job("release.review_close", INTERVAL_SECONDS, review_close.drain, initial_delay_seconds=0.0),
+    Job("release.review_close", INTERVAL_SECONDS, review_close.drain, initial_delay_seconds=INTERVAL_SECONDS),
 )

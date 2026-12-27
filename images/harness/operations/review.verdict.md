@@ -7,5 +7,5 @@
   A review run also gives its record in the optional parameter `record`, for example `"record": {"run": 1,
   "passes": 1, "models": ["claude-opus-5-5"], "findings": [{"class": "task_todo"}], "automerge_class": "bugfix"}`
   (topic `reviews`); `automerge_class` only when the pull request's text declares an auto-merge class and the review
-  confirms it at this head, else leave it out.
+  confirms it at this head.
 <!-- switch end -->
