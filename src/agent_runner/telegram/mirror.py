@@ -17,7 +17,8 @@ again, sends nothing before the poller checked it) - a `session.output` record o
 the guest: role assistant, text only; tool calls and tool results are other kinds and never mirrored - goes at least
 once to
 every linked chat of the owner's record, in order, also the answers to prompts of the web client and the texts the
-orchestrator writes by itself. A chat gets the messages written from its `linked_at` on.
+orchestrator writes by itself. The one exception is the fixed answer of a pass that found nothing (`NOTHING_NEW`), which
+goes to no chat. A chat gets the messages written from its `linked_at` on.
 
 The texts are read at send time from the session's local event drafts (`sync.outbox.event_drafts`, as
 `subagents.results` reads a child's final text; sealed with the storage key): `runner.telegram_out` holds only the
@@ -113,6 +114,9 @@ from agent_runner.telegram.bot import Account, Revoked
 from agent_runner.telegram.client import TelegramClient, TelegramError, unparsable
 
 OUTPUT = "session.output"
+NOTHING_NEW = "Nothing new in this pass."
+"""The whole answer of a pass the platform started that found nothing (`agent_hub.orchestration.delivery`, the same
+words): it goes to no chat, or every linked chat would get it several times an hour."""
 MAX_ATTEMPTS = 8
 """Attempts after which a send failing with an answer of the wrong form or a conflict fails the message."""
 KEEP_PENDING = frozenset({"server", "unreachable"})
@@ -201,7 +205,7 @@ def _output(draft: dict[str, Any], session_id: str) -> Message | None:
     if header["session"] != session_id or header["kind"] != OUTPUT:
         return None
     text = body.get("text")
-    if not isinstance(text, str) or not text.strip():
+    if not isinstance(text, str) or not text.strip() or text.strip() == NOTHING_NEW:
         return None
     return Message(str(body.get("message_id", "")), str(header["ts"]), text)
 
