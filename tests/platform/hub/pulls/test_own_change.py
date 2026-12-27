@@ -105,28 +105,30 @@ def test_where_the_base_changed_the_file_too_the_place_of_the_patch_is_left_to_j
 @pytest.mark.parametrize(
     ("base", "placed"),
     [
-        ("a\nb\nd\n", True),
-        ("x\na\nb\nd", True),
-        ("a\nb\nd\na\nb\nd\n", False),  # two places look the same: the merge may have taken the other one
-        ("a\nb\nother\nd\n", False),
+        ("x\na\nb\nd\ny", True),
+        ("new\nx\na\nb\nd\ny\nnew", True),
+        ("x\na\nb\nd\na\nb\nd\ny", False),  # two places look the same: the merge may have taken the other one
+        ("x\na\nb\nother\nd\ny", False),
         ("", False),
     ],
 )
 def test_a_patch_has_a_place_only_where_its_old_lines_stand_once(base: str, placed: bool) -> None:
     assert own_change.placed(code(), base, base) is placed
-    assert own_change.placed(code(), "a\nb\nd", base) is placed
-    assert own_change.placed(code(), base, "a\nb\nd") is placed
+    assert own_change.placed(code(), "x\na\nb\nd\ny", base) is placed
+    assert own_change.placed(code(), base, "x\na\nb\nd\ny") is placed
 
 
 @pytest.mark.parametrize(
     ("new", "stays"),
     [
         ("top\na\nb\nd\n}\n}\nend", True),
-        ("top\nnew\na\nb\nd\n}\nmore\nend", True),
+        ("new\ntop\na\nb\nd\n}\n}\nend\nmore\n}", True),
+        ("top\nnew\na\nb\nd\n}\n}\nend", False),  # develop changed a line beside it
+        ("top\na\nb\nd\n}\nnew\n}\nend", False),  # before a line that stands only once
+        ("end\ntop\na\nb\nd\n}\n}", False),  # what stood below stands above
         ("top\na\ntheirs\nd\n}\n}\na\nb\nd\nend", False),  # develop changed the place, the same lines came new below
         ("top\n}\n}\nend\na\nb\nd", False),  # it moved
         ("a\nb\nd\ntop\n}\n}\nend", False),
-        ("top\n\na\nb\nd\n}\nend", True),  # an empty line and a bracket tell nothing
         ("top\na\ntheirs\nd\n# copy\na\nb\nd\n}\n}\nend", False),  # develop changed the place, a copy came right below
         ("top\na\nb\nd\n# copy\na\ntheirs\nd\n}\n}\nend", False),  # or right above
     ],
@@ -148,7 +150,36 @@ def test_a_change_moved_by_hand_into_a_copy_of_its_block_is_another_change() -> 
     theirs = old.replace("loose", "off")
     for copy in (f"{theirs}\n{old}", f"{theirs}\n\n# B\n{old}", f"{old}\n\n# B\n{theirs}"):
         assert not own_change.placed(code(patch), old, copy)
-    assert own_change.placed(code(patch), old, f"{old}\n\n# B\nother: 1\n")
+        assert not own_change.placed(code(patch), f"# A\n{old}\n# end", f"# A\n{copy}\n# end")
+    assert own_change.placed(code(patch), f"# A\n{old}\n# end", f"# A\n{old}\n# end\n\n# B\nother: 1\n")
+
+
+def test_sections_told_apart_only_by_signs_are_two_places() -> None:
+    """The base branch changes the setting of one section and gives another one the old value: the reviewed change of
+    the first fits the second as well, and nothing but separators and a wildcard stands between them."""
+
+    def text(admin: str, other: str) -> str:
+        block = "#\n##\n###\nmode={}\n###\n##\n#\n"
+        return "[admin]\n" + block.format(admin) + "[*]\n" + block.format(other)
+
+    patch = code("@@ -2,7 +2,7 @@\n #\n ##\n ###\n-mode=1\n+mode=2\n ###\n ##\n #")
+    assert not own_change.placed(patch, text("1", "3"), text("4", "1"))
+    assert own_change.placed(patch, text("1", "3"), text("1", "4"))
+
+
+def test_a_line_between_closing_brackets_keeps_its_block() -> None:
+    """The base branch adds a line to the reviewed block and appends another block nested the same way: the added line
+    fits between the closing brackets of the new block alone."""
+    guests, admins = (f"{name}\n(\n{{\n[\n{name} member\n]\n}}\n)\n" for name in ("guests", "admins"))
+    patch = code("@@ -6,3 +6,4 @@\n ]\n }\n+root\n )")
+    for changed in ("]\nX\n}\n)", "]\n}\nX\n)", "X\n]\n}\n)"):
+        assert not own_change.placed(patch, guests, guests.replace("]\n}\n)", changed) + admins)
+    assert own_change.placed(patch, guests + "end\n", "X\n" + guests + "end\n")
+
+
+def test_nothing_moves_past_the_place_of_a_patch() -> None:
+    """The lines around the place are untouched, but brackets that stood below it stand above it now."""
+    assert not own_change.placed(code(), "x\na\nb\nd\ny\n}\n}", "}\n}\nx\na\nb\nd\ny")
 
 
 def test_every_hunk_of_a_patch_needs_its_place() -> None:

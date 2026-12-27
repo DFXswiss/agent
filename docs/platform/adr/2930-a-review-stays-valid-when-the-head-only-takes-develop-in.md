@@ -34,9 +34,10 @@ It amends [ADR-1193](1193-reduced-review-of-merge-only-and-markdown-only-heads.m
    - The change of each file against its merge base with the base branch is the same at both heads.
 2. The change of a file is the same when its patch is the same: every line, added, removed or around the change, in the same order.
    Only the line numbers may differ, and where the base branch changed the file as well, the unchanged and removed lines of each hunk have to stand exactly once in the file at the old and at the new merge base.
-   Between the two merge bases no other line may have gone from one side of them to the other, and none of these lines may have come or gone elsewhere in the file.
-   Lines without a letter or a digit, such as an empty line or a bracket, do not count here, because they stand everywhere.
-   This is stricter than Git's own merge: a line the base branch repeats elsewhere in the file costs a new review, a change moved by hand never passes for the reviewed one.
+   The base branch has to have left the lines around them alone, on each side up to a line that stands only once in both texts or to the end of the file.
+   Such a line marks the place: when the base branch changed the place and a copy stands elsewhere, what is left of the place repeats the lines of the copy.
+   No line may have gone from one side of the place to the other between the two merge bases either.
+   Where the place is not certain, the head gets a new review.
    Otherwise a merge could put the same lines beside another place that looks the same, also where the base branch changed the reviewed place and an equal one was left over or came new elsewhere.
    A file for which GitHub gives no patch, such as an image or a renamed file, is the same when its content is the same at both heads and at both merge bases.
    GitHub answers a renamed image whose content changed like one whose content did not, so a missing patch never counts as an unchanged file.

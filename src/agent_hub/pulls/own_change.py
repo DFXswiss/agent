@@ -9,11 +9,11 @@ standard library, so the script runs without an installed hub.
 - **Any file**: the same status, the same earlier name and the same patch - every hunk with its context, without its
   line numbers, whitespace included (`same_patch`) - and either the same content at both heads and at both merge bases
   (`same_contents`) or, where the base branch changed the file as well, a place of every hunk nobody can mistake
-  (`placed`): its lines of the base stand exactly once in the file at the old and at the new merge base, none of them
-  came or went elsewhere in the file, and no other line went from one side of them to the other. A merge that put the
-  same lines beside another occurrence of their context has the same patch, so the patch alone does not say where they
-  stand; and where the base branch changed the reviewed place, an equal one elsewhere may be another one, left over or
-  new.
+  (`placed`): its lines of the base stand exactly once in the file at the old and at the new merge base, the base
+  branch left the lines around them alone up to a line that stands only once in both texts, and no line went from one
+  side of them to the other. A merge that put the same lines beside another occurrence of their context has the same
+  patch, so the patch alone does not say where they stand; and where the base branch changed the reviewed place, an
+  equal one elsewhere may be another one, left over or new.
 - **A file without a patch** (binary, a rename, a mode change, too large): the same content by its blob IDs
   (`same_contents`); at the merge bases under its earlier name. GitHub answers a renamed file whose content changed like
   one whose content did not, so a missing patch alone never says that nothing changed.
@@ -35,6 +35,7 @@ from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from itertools import zip_longest
 
 HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@")
 TIME_COLUMNS = ("last_run", "measured_at")
@@ -90,7 +91,8 @@ def hunks(patch: str) -> tuple[str, ...]:
 
 def placed(file: File, old_base: str, new_base: str) -> bool:
     """Whether each hunk of the file's patch has the same place in the file's texts at the two merge bases: its
-    unchanged and removed lines, together, stand exactly once in both, and nothing hints at another place (`_stays`)."""
+    unchanged and removed lines, together, stand exactly once in both, among lines the base branch left alone
+    (`_stays`)."""
     parts: list[list[str]] = []
     for line in (file.patch or "").split("\n"):
         if HUNK.match(line):
@@ -102,22 +104,36 @@ def placed(file: File, old_base: str, new_base: str) -> bool:
 
 
 def _stays(old: list[str], new: list[str], part: list[str]) -> bool:
-    """Whether the lines `part` stand once in both texts, at the same place. Where the base branch changed the reviewed
-    place and the same lines stand elsewhere, one of two things shows it, by the lines that hold a letter or a digit:
+    """Whether the lines `part` stand once in both texts, at the same place. Two things have to hold, because the base
+    branch may have changed the reviewed place while the same lines stand elsewhere:
 
-    - what lies between the two places moved past them: a line is there more often before them and less often after
-      them, or the other way round;
-    - what is left of the reviewed place: a line of `part` stands more often or less often in the text than before."""
+    - the base branch left the lines around them alone, on each side up to a line that stands only once in both texts
+      or to the end of the file (`_untouched`): what is left of a changed place repeats lines of its copy;
+    - no line moved past them: none is there more often before them and less often after them, or the other way
+      round."""
     first, second = _places(old, part), _places(new, part)
     if len(first) != 1 or len(second) != 1:
         return False
-    before, after = Counter(new[: second[0]]), Counter(new[second[0] + len(part) :])
-    before.subtract(old[: first[0]])
-    after.subtract(old[first[0] + len(part) :])
-    telling = [line for line in before.keys() | after.keys() if any(char.isalnum() for char in line)]
-    return all(
-        before[line] * after[line] >= 0 and (line not in part or before[line] + after[line] == 0) for line in telling
-    )
+    above, above_now = old[: first[0]], new[: second[0]]
+    below, below_now = old[first[0] + len(part) :], new[second[0] + len(part) :]
+    counts, counts_now = Counter(old), Counter(new)
+    single = {line for line, count in counts.items() if count == counts_now[line] == 1}
+    if not _untouched(above[::-1], above_now[::-1], single) or not _untouched(below, below_now, single):
+        return False
+    before, after = Counter(above_now), Counter(below_now)
+    before.subtract(above)
+    after.subtract(below)
+    return all(count * after[line] >= 0 for line, count in before.items())
+
+
+def _untouched(old: list[str], new: list[str], single: set[str]) -> bool:
+    """Whether two texts, read away from a place, are the same up to a line of `single` or to the end of both."""
+    for line, line_now in zip_longest(old, new):
+        if line != line_now:
+            return False
+        if line in single:
+            return True
+    return True
 
 
 def _places(text: list[str], part: list[str]) -> list[int]:

@@ -207,8 +207,8 @@ def test_a_list_counts_by_its_rows(app: App, head: str, proof: str | None) -> No
 
 def test_a_file_the_base_changed_too_needs_one_place_for_the_change(app: App) -> None:
     app.blobs(("src/a.py", OLD_BASE, "1"), ("src/a.py", OTHER, "2"), ("src/a.py", MAIN, "3"), ("src/a.py", HEAD, "4"))
-    app.content("src/a.py", OLD_BASE, "a\nb\nend\n")
-    app.content("src/a.py", MAIN, "new\na\nb\nend\n")
+    app.content("src/a.py", OLD_BASE, "top\na\nb\nend\n")
+    app.content("src/a.py", MAIN, "new\ntop\na\nb\nend\n")
     assert judge(app).proof == "patch"
     app.content("src/a.py", MAIN, "a\nb\nnew\na\nb\n")
     assert judge(app).reason == "own_change"
