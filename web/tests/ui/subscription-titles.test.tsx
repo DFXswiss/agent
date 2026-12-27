@@ -239,7 +239,8 @@ describe('the one name of every subscription', () => {
     const rows = [
       row(ORG_OWNED, { source: 'shared' }),
       row('operator:seat-file', { source: 'operator' }),
-      program(undefined),
+      // its record is still being opened
+      { ...second(null), opening: true },
       row(OWN, { status: 'unverifiable' }),
     ];
     mount(t, [{ path: '/', element: <Titles rows={rows} /> }], '/');
