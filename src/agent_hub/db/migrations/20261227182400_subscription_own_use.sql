@@ -150,12 +150,16 @@ GRANT EXECUTE ON FUNCTION hub.subscription_records_adopted(timestamptz) TO {writ
 
 DO $$ BEGIN PERFORM hub.subscription_records_adopted('-infinity'); END $$;
 
--- for the previous hub code only (dropped by the next release): the mark follows the use
+-- for the previous hub code only (dropped by the next release): the mark follows the use. A restore, which is alone on the
+-- database, inserts the rows and marks as they were exported (`agent_hub.restoring`, 20261214231556_core_pull_claimed).
 CREATE FUNCTION hub.subscription_own_use_mark() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
   changed hub.subscription_own_use := CASE WHEN TG_OP = 'DELETE' THEN OLD ELSE NEW END;
   first   uuid := hub.subscription_unnamed(changed.owner_id, changed.kind);
 BEGIN
+  IF current_setting('agent_hub.restoring', true) = 'on' THEN
+    RETURN NULL;
+  END IF;
   UPDATE hub.credential SET is_primary = false
     WHERE owner_id = changed.owner_id AND kind = changed.kind AND is_primary AND id IS DISTINCT FROM first;
   -- a record that moves to another owner in the same statement is marked by the use it gets there
@@ -171,6 +175,9 @@ CREATE TRIGGER subscription_own_use_mark AFTER INSERT OR UPDATE OR DELETE ON hub
 -- and a record it stores or moves gets the use the previous code gave it by the mark or by its owner
 CREATE FUNCTION hub.credential_own_use() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
+  IF current_setting('agent_hub.restoring', true) = 'on' THEN
+    RETURN NULL;
+  END IF;
   IF TG_OP = 'UPDATE' THEN
     DELETE FROM hub.subscription_own_use WHERE credential_id = NEW.id AND owner_id = OLD.owner_id;
   END IF;

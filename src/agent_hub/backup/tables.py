@@ -641,9 +641,12 @@ RULES: tuple[TableRule, ...] = (
     TableRule("unheld_cost_hour", ORG_ROWS),
     TableRule("quota_snapshot", "owner_id = ANY(%(users)s)"),
     TableRule("quota_unreadable", "owner_id = ANY(%(users)s)"),
-    # the newest reading of each non-primary subscription of the org's users and of the org itself (KOR-69, ADR-090,
+    # the newest reading of each subscription of the org's users and of the org itself (KOR-69, ADR-090,
     # ADR-1892: a subscription the org owns carries its mirrors under the org)
     TableRule("subscription_quota", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),
+    TableRule("subscription_limit", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),
+    # which of them serve their owner's own sessions (migration 20261227182400_subscription_own_use)
+    TableRule("subscription_own_use", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),
     TableRule("subscription_use", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),
     TableRule("subscription_account", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),  # HOT-39, ADR-081 section 8
     TableRule("subscription_need", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),  # SUB-NEED, 05-runner.md 10.6a

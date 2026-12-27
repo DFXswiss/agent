@@ -13,7 +13,7 @@
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
   "notes": {
     "columns": [
-      "the newest reading of every non-primary subscription (KOR-69, migration 0033, ADR-090)"
+      "the newest reading of every subscription (KOR-69, migration 0033, ADR-090)"
     ]
   }
 }

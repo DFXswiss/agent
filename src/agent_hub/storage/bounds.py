@@ -479,6 +479,8 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "quota_limit": ("latest", "the limit per owner"),
         "operator_quota": ("latest", "the newest operator quota per device"),
         "subscription_quota": ("latest", "the newest reading per subscription"),
+        "subscription_limit": ("latest", "the newest observed limit per subscription"),
+        "subscription_own_use": ("latest", "one row per subscription that serves its owner's own sessions"),
         "subscription_use": ("latest", "the current use per subscription"),
         "subscription_account": ("latest", "one row per subscription account"),
         "subscription_need": ("latest", "one row per subscription record while it needs something (SUB-NEED)"),

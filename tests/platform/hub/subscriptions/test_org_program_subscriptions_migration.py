@@ -79,10 +79,10 @@ def test_it_applies_on_the_previous_schema_and_leaves_every_record_as_it_was(
 
 
 def test_an_organization_may_own_further_records_of_the_kind(writer: psycopg.Connection[Any]) -> None:
-    """Several further records beside the primary one, and also without one: the primary mark names the record the
-    older endpoints address, not a condition of the others."""
-    _record(writer, 1, ORG, "org", PROGRAM, primary=False)
+    """Several records of one organization; exactly one carries the mark the previous hub code finds a record by (since
+    `20261227182400_subscription_own_use` the one that serves the organization longest)."""
     _record(writer, 2, ORG, "org", PROGRAM, primary=True)
+    _record(writer, 1, ORG, "org", PROGRAM, primary=False)
     _record(writer, 3, ORG, "org", PROGRAM, primary=False)
     held = "SELECT id::text, is_primary FROM hub.credential WHERE owner_id = %s AND kind = %s ORDER BY id"
     assert writer.execute(held, (ORG, PROGRAM)).fetchall() == [(_id(1), False), (_id(2), True), (_id(3), False)]
@@ -93,8 +93,6 @@ def test_an_organization_may_own_further_records_of_the_kind(writer: psycopg.Con
 @pytest.mark.parametrize(
     ("owner_kind", "kind", "primary", "check"),
     [
-        # a person keeps one login of the second program, the primary one
-        ("user", PROGRAM, False, "credential_primary_check"),
         ("user", "openai_api_key", False, "credential_primary_check"),
         # an organization's records of the first program and its company GitHub records are never primary
         ("org", FIRST, True, "credential_org_check"),
@@ -117,6 +115,8 @@ def test_the_checks_refuse_what_they_refused_before(
     ("owner_kind", "kind", "primary"),
     [
         ("user", PROGRAM, True),
+        # since 20261227182400_subscription_own_use a person's login of the second program needs no mark
+        ("user", PROGRAM, False),
         ("user", FIRST, True),
         ("user", FIRST, False),
         ("user", "mailbox", False),

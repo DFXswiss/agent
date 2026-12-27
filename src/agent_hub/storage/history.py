@@ -240,6 +240,9 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # a subscription's rows belong to its owner, a user or (ADR-1892, migration
         # 20261221110000_subscription_transfer) an organization: kind `owner`
         "subscription_quota": (Kept(OWNER, ("credential_id",), watched=("windows", "unreadable")),),
+        "subscription_limit": (Kept(OWNER, ("credential_id",), watched=("until", "readable")),),
+        # what a record serves its owner (ADR-1882, migration 20261227182400_subscription_own_use)
+        "subscription_own_use": (Kept(OWNER, ("credential_id",)),),
         # no bump column: `set_at` is when the release began (no insert is kept, the first update's version keeps it);
         # the writer updates the row only when a value other than `set_at` changed (subscriptions/store.py `set_use`)
         "subscription_use": (Kept(OWNER, ("credential_id",)),),
