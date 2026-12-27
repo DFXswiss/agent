@@ -18,14 +18,14 @@ is the one place that condition is written; every reader that decides by the row
 - `stale`: whether a run of the review columns of `p` rests on the other source (`held` false for a run with a result
   at the head): the reader's reconciliation reads such a pull request again (`agent_hub.pulls.reader._differs`), which
   writes its columns from the counted source, so every reader of the columns reads the right state after it.
-- `hidden`, `join` and `SHOWN`: what the pages answer until then (`agent_hub.pulls.read`, `agent_hub.pulls.every`,
-  `agent_hub.glance.read`); `join` tests each run once per row. A run of the columns that only rows of the other
-  source hold - none of the counted source has its head, run and result - is answered as no review (`SHOWN`: no
-  result, no head, not on the head, no count), and the stored `merge_ready` and the class `merge_ready` count only
-  while neither run is hidden, so a page shows the other source's reviews as history (the review comments of a pull
-  request), never as its state. The switch comes as the statement's parameter `%(records)s` (`params`), so each
-  statement stays one text with its one plan; a repository the hub reads only for the overview (`coordinated` false)
-  has no records, and its comments count in both states.
+- `hidden`, `join`, `join_once` and `SHOWN`: what the pages answer until then (`agent_hub.pulls.read`,
+  `agent_hub.pulls.every`, `agent_hub.glance.read`); `join` tests each run once per row. A run of the columns that only
+  rows of the other source hold - none of the counted source has its head, run and result - is answered as no review
+  (`SHOWN`: no result, no head, not on the head, no count), and the stored `merge_ready` and the class `merge_ready`
+  count only while neither run is hidden, so a page shows the other source's reviews as history (the review comments
+  of a pull request), never as its state. The switch comes as the statement's parameter `%(records)s` (`params`), so
+  each statement stays one text with its one plan; a repository the hub reads only for the overview (`coordinated`
+  false) has no records, and its comments count in both states.
 """
 
 from __future__ import annotations
@@ -107,6 +107,22 @@ def join(coordinated: str | None = "r.coordinated") -> str:
     )
 
 
+def join_once(coordinated: str | None = "r.coordinated") -> str:
+    """`join` with the same two tests from one lookup of the pull request's review rows by the index
+    `core_review_number`, where `hidden` takes two to four: a run is hidden when it has rows of its column's head and
+    result and none of them is of the counted source (`bool_or` is false; without such a row it is unknown, and the run
+    is not hidden). For a statement that tests thousands of pull requests (`agent_hub.pulls.read`, ADR-1191)."""
+    tests = ", ".join(
+        f"(bool_or({counted(coordinated)}) FILTER (WHERE v.run = {run} AND v.head_sha = p.review{run}_head_sha"
+        f" AND v.result = p.review{run}_result)) IS FALSE AS review{run}_hidden"
+        for run in (1, 2)
+    )
+    return (
+        f" CROSS JOIN LATERAL (SELECT {tests} FROM hub.core_review v"
+        " WHERE v.repo_id = p.repo_id AND v.number = p.number OFFSET 0) h"
+    )
+
+
 def ready(gone: tuple[str, str]) -> str:
     """The stored `merge_ready` of `p` as a page answers it: only while neither run is hidden (`gone`, both tests)."""
     return f"(p.merge_ready AND NOT {gone[0]} AND NOT {gone[1]})"
@@ -114,7 +130,7 @@ def ready(gone: tuple[str, str]) -> str:
 
 def _shown() -> dict[str, str]:
     """The expressions a page reads in place of the review columns of `p`, the stored `merge_ready` and the class, by
-    the columns' names, over the tests of `join` (module docstring)."""
+    the columns' names, over the tests of `join` or `join_once` (module docstring)."""
     found: dict[str, str] = {}
     for run in (1, 2):
         gone = f"h.review{run}_hidden"
@@ -129,7 +145,7 @@ def _shown() -> dict[str, str]:
 
 
 SHOWN = _shown()
-"""The expressions of `_shown` by the columns' names; a statement that reads them joins `join`."""
+"""The expressions of `_shown` by the columns' names; a statement that reads them joins `join` or `join_once`."""
 
 
 def params(records: bool) -> dict[str, Any]:
