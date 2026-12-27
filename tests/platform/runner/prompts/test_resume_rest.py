@@ -299,6 +299,30 @@ def test_an_outdated_suspended_state_sends_no_second_request(rig: Rig) -> None:
     run(rig, body)
 
 
+def test_a_resume_that_was_cut_off_does_not_count_as_one(rig: Rig) -> None:
+    """The session was resumed, paused and resumed again, and that attempt was cancelled: a caller with an outdated
+    `suspended` state sends the request, which no guest may have."""
+
+    async def body(env: Any) -> None:
+        pk = await setup(env)
+        sid = await pk.add_session(state="suspended")
+        resumer = pk.deliverer.resumer
+        assert await resumer.wake(await pk.session(sid)) == RESUMED
+        await ready(pk, sid)
+        await pk.set_state(sid, "suspended")
+        stale = await pk.session(sid)
+        pk.guest.fail["create_session"] = asyncio.CancelledError()
+        with pytest.raises(asyncio.CancelledError):
+            await resumer.wake(stale)
+        assert (await pk.session(sid)).state == "resuming"
+        del pk.guest.fail["create_session"]
+        before = creates(pk)
+        assert await resumer.resume(stale) == RESUMED
+        assert creates(pk) == before + 1
+
+    run(rig, body)
+
+
 def test_an_outdated_caller_with_a_held_prompt_tries_again(rig: Rig, monkeypatch: Any) -> None:
     """The running resume brings a hosted orchestrator back without its prompt (`orchestrator.gate.waking`): the caller
     with the prompt gets `retry`, never `resumed`, and no second request goes out."""

@@ -189,6 +189,7 @@ It also amends [ADR-371](371-stuck-tasks-the-platform-repairs-itself.md) §2: th
     The 30 s are a grace period: a continuation of a credit or model pause, which is in no queue, as a rule begins its turn first.
   - An instruction a subagent's guest took and refused later (`prompt_refused` `delivery_failed`) ends without a turn (`instructions.refused`).
     Before, it stayed open, so the subagent never rested and no later instruction was handed over.
+    When the subagent accepts it after all (the runner restarted and registered it again before it read the refusal), the instruction is open again and its turn's answer is its result, also for a parent on another device (`instructions.accepted`).
     A first prompt refused while the subagent still starts is left to the watch over starts, as before.
     The parent is pinged and reads `texts.NOT_TAKEN` as the result; a parent on another device reads an empty result, also when a person types into the subagent afterwards (`remote.NO_ANSWER`).
   - `Resumer.resume` answers `resumed` without a request to a caller that read the session `suspended` after another attempt of this process resumed it, or `retry` while the orchestrator's gate holds its prompt (`orchestrator.gate.waking`).
@@ -196,7 +197,7 @@ It also amends [ADR-371](371-stuck-tasks-the-platform-repairs-itself.md) §2: th
 - **What stays with the watchdog**: a request that went out and an agent that never reports ready.
   So does a session whose runner restarted before any request went out and whose prompt was then withdrawn: which requests went out is known in memory only.
 - **Tests**: `tests/platform/runner/prompts/test_resume_rest.py` and `tests/platform/runner/subagents/test_turns.py::test_a_child_whose_instruction_the_guest_refuses_leaves_resuming`.
-  The later refusal: `test_turns.py::test_an_instruction_the_agent_did_not_take_ends_without_a_turn` and `test_remote.py::test_the_childs_device_marks_an_instruction_the_agent_did_not_take`.
+  The later refusal: `test_turns.py::test_an_instruction_the_agent_did_not_take_ends_without_a_turn`, `::test_an_instruction_taken_after_a_refusal_has_its_own_answer` and `test_remote.py::test_the_childs_device_marks_an_instruction_the_agent_did_not_take`.
 - **Runner version** (E-89): not raised, for the reason given above.
 
 ## Consequences

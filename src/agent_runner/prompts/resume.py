@@ -412,6 +412,7 @@ class Resumer:
             current = await records.get(conn, sid)
         if moved is not None:
             self.opened.add(sid)
+            self.taken.discard(sid)  # what an earlier resume was answered no longer counts, also if this one is cut off
         return current
 
     def _not_moved(self, sid: str, current: LocalSession | None) -> str:

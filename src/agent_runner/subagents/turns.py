@@ -452,7 +452,11 @@ class Turns:
 
     @staticmethod
     def key(child_id: str, newest: Instruction | None) -> str:
-        return child_id if newest is None else f"{child_id}:{newest.operation_id}"
+        """The end of a turn in this daemon's memory; an instruction that ended without a turn has one of its own: it
+        may be accepted after all (`instructions.accepted`), and that turn's end is handled as well."""
+        if newest is None:
+            return child_id
+        return f"{child_id}:{newest.operation_id}{':not_taken' if newest.not_taken else ''}"
 
     def due(self, child: LocalSession, newest: Instruction | None, idle_for: float) -> bool:
         """Work for an `idle` child (`GRACE_S` passed): the end of its newest turn to handle, or the suspension."""

@@ -4,9 +4,9 @@ turn (`idle`) and the child's end are handled at once instead of at the next tic
 it also moves the child's instructions (`instructions.py`): `prompt_accepted {prompt_id}` -> that instruction's turn
 began (for a child whose parent runs on another device also the mark that names the instruction in the child's own
 event order, `remote.mark_accepted`), `prompt_refused {prompt_id, reason: "delivery_failed"}` of a child that
-started -> that instruction ended without a turn (`_refused`), `idle` -> the turn of every accepted instruction
-ended (for such a child also the mark that names each instruction whose turn this ended, `remote.mark_ended`).
-Every `prompt_accepted`
+started -> that instruction ended without a turn (`_refused`; a later acceptance opens it again), `idle` -> the turn
+of every accepted instruction ended (for such a child also the mark that names each instruction whose turn this
+ended, `remote.mark_ended`). Every `prompt_accepted`
 of a child also counts its transcript turn (`runner.session.prompt_turn`: one above the higher of the turn of its
 newest message, `results.newest`, and the turn of the prompt before), an instruction keeps that turn as its
 `turn_floor`, and the accepted instructions before it keep it as their `turn_ceiling`, with the child's newest message
@@ -52,7 +52,7 @@ async def observe(journal: Any, conn: AsyncConnection[Any], session: LocalSessio
         # continuation of a turn a model rate limit ended, which goes on with that instruction's turn (`model.retry`)
         if not await retry.is_continuation(conn, session.id, prompt_id):
             await instructions.ceiling(conn, session.id, str(prompt_id), turn, newest_message)
-        if await _awaited(conn, session, prompt_id):
+        if await _awaited(conn, session, prompt_id) is not None:
             # its messages are those of this turn (`instructions`, KONZEPT E-56)
             await instructions.accepted(conn, session.id, str(prompt_id), at, turn)
             # a child whose parent runs on another device also marks the turn in its own event order
@@ -69,10 +69,14 @@ async def observe(journal: Any, conn: AsyncConnection[Any], session: LocalSessio
         controller.observed(session)
 
 
-async def _awaited(conn: AsyncConnection[Any], session: LocalSession, prompt_id: object) -> bool:
-    """`prompt_id` is an instruction of the child that awaits its acceptance (`instructions.awaits`)."""
-    known = isinstance(prompt_id, str) and _UUID_RE.fullmatch(prompt_id) is not None
-    return known and instructions.awaits(await instructions.get(conn, str(prompt_id)), session.id)
+async def _awaited(
+    conn: AsyncConnection[Any], session: LocalSession, prompt_id: object
+) -> instructions.Instruction | None:
+    """The instruction `prompt_id` of the child that awaits its acceptance (`instructions.awaits`), None: none."""
+    if not isinstance(prompt_id, str) or _UUID_RE.fullmatch(prompt_id) is None:
+        return None
+    found = await instructions.get(conn, prompt_id)
+    return found if instructions.awaits(found, session.id) else None
 
 
 async def _refused(
@@ -83,7 +87,8 @@ async def _refused(
     parent runs on another device begin and end it there with the ceiling of a turn without an answer
     (`remote.NO_ANSWER`), so a turn typed into the pane later is not its result. A child still in its start is left to
     the watch over starts, as before."""
-    if session.state in records.START_CHAIN or not await _awaited(conn, session, prompt_id):
+    found = await _awaited(conn, session, prompt_id)
+    if session.state in records.START_CHAIN or found is None or found.not_taken:
         return
     await instructions.refused(conn, str(prompt_id), at)
     await remote.mark_accepted(env, conn, session, str(prompt_id))

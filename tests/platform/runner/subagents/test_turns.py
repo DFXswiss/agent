@@ -705,6 +705,36 @@ def test_an_instruction_the_agent_did_not_take_ends_without_a_turn(rig: Rig) -> 
     run(rig, body)
 
 
+def test_an_instruction_taken_after_a_refusal_has_its_own_answer(rig: Rig) -> None:
+    """The runner restarted and registered an instruction again before it read that the guest had refused it: the child
+    then accepts it, and the turn is the instruction's. Red before: the parent read that it was not taken while the
+    child worked on it, and never got the answer."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        parent, child, _first = await full_child(found)
+        await turn_ends(found, child)
+        await settle_turn(found)
+        op = await instruct(found, parent, child)
+        await found.state(child, "prompt_refused", reason="delivery_failed", prompt_id=op.id)
+        await settle_turn(found)  # the parent may have been told already
+        assert (await result(found, parent, child))["final_text"].startswith(texts.NOT_TAKEN)
+        await found.state(child, "prompt_accepted", prompt_id=op.id)
+        row = (await rows(found, child))[-1]
+        assert (row.not_taken, row.ended_at) == (False, None)
+        assert (await result(found, parent, child))["state"] == "working"
+        await found.output(child, "Done after all.", "msg_b", turn=2)
+        await turn_ends(found, child)
+        await settle_turn(found)
+        assert (await result(found, parent, child))["final_text"] == "Done after all."
+        assert (await rows(found, child))[-1].result_message == "msg_b"
+        # a refusal of a turn that began changes nothing
+        await found.state(child, "prompt_refused", reason="delivery_failed", prompt_id=op.id)
+        assert not (await rows(found, child))[-1].not_taken
+
+    run(rig, body)
+
+
 def test_the_parent_is_told_of_an_instruction_not_taken_when_the_vm_stops_before_the_child_rests(rig: Rig) -> None:
     """The child goes from `resuming` to `suspended` without being `idle`: its parent is pinged once all the same."""
 

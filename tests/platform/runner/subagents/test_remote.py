@@ -711,6 +711,31 @@ def test_a_typed_prompt_is_no_part_of_a_remote_turn_and_an_error_no_retry_helps_
     run(rig, body)
 
 
+def test_the_newest_start_mark_of_an_instruction_counts_on_the_parents_device(rig: Rig) -> None:
+    """The child's agent did not take the instruction at first and took it after all: two start marks. The turn is open
+    until its own end mark, and its answer is the result."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        events = Events(found)
+        parent, child, request = await placed_elsewhere(found)
+        state(found, remote_children=[listed(child, parent)])
+        await found.controller.remote.reconcile(found.ops.kit.session_env.desired)
+        await events.mark(child, request)
+        await events.end(child, request, ceiling=remote.NO_ANSWER)
+        await events.mark(child, request)
+        await settle_remote(found)
+        assert found.pinged == []
+        await events.output(child, "Taken after all.", "msg_v", turn=7)
+        await events.end(child, request)
+        await settle_remote(found)
+        assert [p.ping_id for p in found.pinged] == [turns.ping_id(child, request)]
+        answer = await found.read(parent, {"session_id": child})
+        assert answer["result"]["final_text"] == "Taken after all."
+
+    run(rig, body)
+
+
 def test_the_message_of_a_remote_turn_by_the_childs_own_order(rig: Rig) -> None:
     """`remote.turn_message` and `remote.final_text` of a turn not closed yet: the outputs above the instruction's mark
     and below the next mark; a turn whose outputs all follow its end takes the transcript turn of the first of them;
@@ -1292,6 +1317,12 @@ def test_the_childs_device_marks_an_instruction_the_agent_did_not_take(rig: Rig)
         await found.state(child, "prompt_refused", reason="delivery_failed", prompt_id=first)
         assert await marks(found, child) == [request, first]
         assert await ends(found, child) == [(request, None), (first, remote.NO_ANSWER)]
+        # the child accepts it after all: a turn of its own, with its own marks
+        await found.state(child, "prompt_refused", reason="delivery_failed", prompt_id=first)
+        await found.state(child, "prompt_accepted", prompt_id=first)
+        assert await marks(found, child) == [request, first, first]
+        await turn_ends(found, child)
+        assert await ends(found, child) == [(request, None), (first, remote.NO_ANSWER), (first, None)]
 
     run(rig, body)
 
