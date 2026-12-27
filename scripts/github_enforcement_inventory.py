@@ -11,7 +11,8 @@ a ruleset with a bypass for the owner is wanted is the owner's open decision (AD
   an anonymous read of a private repository and an admin-only read look exactly like a missing object. A list longer
   than `PAGES_MAX` pages is recorded as unreadable too, never as complete.
 - `findings`: judges a snapshot against the earlier target of the runbook and lists the gaps per repository. They are
-  information, not work: none asks for a change on GitHub (`UNDECIDED`, `KEPT`), only for a read that is missing.
+  information, not work: none asks for a change on GitHub (`UNDECIDED`, `KEPT`), at most for something to read or to
+  name, such as an admin read, an inventory of the push allowances or `--hub-app-id`.
   GitHub shows a ruleset's bypass actors only to a caller who may write rulesets, so the bypass lists come from the
   rulesets an owner exported on GitHub (`--ruleset-export`); an empty or missing list of the API counts as unreadable.
 - `scan`: a heuristic over the workflow files of local clones that names workflows which look like they push a ref,
