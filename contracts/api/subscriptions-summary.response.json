@@ -388,31 +388,7 @@
             "need": {
               "anyOf": [
                 {
-                  "type": "object",
-                  "properties": {
-                    "cause": {
-                      "type": "string",
-                      "enum": [
-                        "provider_refused",
-                        "unreadable"
-                      ]
-                    },
-                    "blocker": {
-                      "type": "string",
-                      "enum": [
-                        "manual"
-                      ]
-                    },
-                    "since": {
-                      "$ref": "../common.json#/$defs/time"
-                    }
-                  },
-                  "required": [
-                    "cause",
-                    "blocker",
-                    "since"
-                  ],
-                  "additionalProperties": false
+                  "$ref": "objects.json#/$defs/subscription_need"
                 },
                 {
                   "type": "null"

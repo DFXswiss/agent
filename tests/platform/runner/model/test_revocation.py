@@ -176,7 +176,7 @@ def test_a_new_token_that_arrived_before_the_refusal_continues_at_once(store_dsn
 
 
 def test_a_refused_subscription_that_is_not_renewed_keeps_the_session_until_the_hub_orders_another(
-    store_dsn: str
+    store_dsn: str,
 ) -> None:
     async def body(found: FKit) -> None:
         sid = await running(found)

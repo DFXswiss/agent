@@ -80,6 +80,7 @@ async def tick(context: Any, subscriptions: SubscriptionPoller, wall: Any) -> No
     await renewing.tick(desired, wall())
     program = program_quota.poller(context)  # the windows of the same logins, after their renewal: central only
     program.client = subscriptions.client
+    program.settle = renewing.usage_settled  # what each login needs, by its readings
     await program.tick(desired, wall())
     spend = spend_poller(context, wall)
     if spend is not None:

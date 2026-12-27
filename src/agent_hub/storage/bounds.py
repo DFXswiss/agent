@@ -148,6 +148,18 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             " 5-minute rollups (monitoring rollup pass, 20261214230136_device_capacity_step), kept by decision (E-66);"
             " every read is bounded by the org's devices, one step length and a window of at most 90 days",
         ),
+        "fleet_device_step": (
+            "record",
+            "one row per device, step length (300, 1800, 7200, 21600 s) and step with a load measurement: the sums of"
+            " its measurements (pass monitoring.fleet_steps, 20261226213000_fleet_steps), kept by decision (E-66);"
+            " every read is bounded by one device, one step length and a window of at most 360 steps",
+        ),
+        "fleet_platform_step": (
+            "record",
+            "one row per step length and step: the load and the work of the platform (pass monitoring.fleet_steps,"
+            " 20261226213000_fleet_steps), kept by decision (E-66); every read is bounded by one step length and a"
+            " window of at most 360 steps",
+        ),
         "runner_usage_entity": (
             "entity",
             "one row per session or work VM that measured CPU (monitoring rollup pass, 20261215032233_runner_usage),"
@@ -333,6 +345,10 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "fleet_answer": (
             "latest",
             "one row: the newest answer of the platform overview the hub built (20261226085904_fleet_answer)",
+        ),
+        "fleet_step_cursor": (
+            "latest",
+            "one row: how far the pass of the fleet's steps and its back-fill reached (20261226213000_fleet_steps)",
         ),
         "subscription_usage_hour_fill": (
             "latest",

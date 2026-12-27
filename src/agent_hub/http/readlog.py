@@ -34,7 +34,8 @@ keep the lock's queue from ever being empty, the waiting rows reach the chain on
 lost and counted in `GET /v1/orgs/{org}/audit/verify` (`reads_waiting`).
 
 A sweep also writes the rows of the accepted pieces of uploads whose window is over (`agent_hub.audit.pieces`,
-`_write_pieces`); their positions are committed with each piece and never only in a process's memory.
+`_write_pieces`); their positions are committed with each piece and never only in a process's memory. While a sweep
+fails, `reads_waiting` counts these windows too (`agent_hub.audit.pieces.unwritten`).
 
 Nothing is dropped; a process that is killed (not stopped) loses the repeat counts of its open windows, never the
 first row of a key, and a stop loses only those of a window whose first row was still being written, which it names

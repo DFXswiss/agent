@@ -578,6 +578,7 @@ def test_a_failed_check_provisions_nothing_and_reports_the_refusal(
 
     async def body(found: FKit) -> None:
         env = found.kit.session_env
+
         async def refusal(given: dict[str, Any], **over: Any) -> str:
             with pytest.raises(ordered.Refused) as refused:
                 await ordered.provide(env, give(found, 1, given, **over), orders.parse(given))

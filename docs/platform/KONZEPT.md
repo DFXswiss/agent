@@ -1221,7 +1221,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Die Plattform umgeht nie eine Prüfung.
 - **Umsetzung:** teils – Live-Bild mit Klickweitergabe für die Abo-Anmeldung (KOR-73); echte VNC-Verbindung zur
   Anmelde- und Browser-Sandbox für die eigene Identität des Inhabers über das Agentenwerkzeug
-  ([ADR-106](adr/106-vnc-when-a-human-is-needed.md)); die Fernsteuerung direkt auf agent.dfx.swiss folgt.
+  ([ADR-106](adr/106-vnc-when-a-human-is-needed.md)) oder mit dem Knopf „Bildschirm übernehmen“ auf agent.dfx.swiss (ADR-106 Abschnitt 3a).
   **Neu
   gefasst durch [E-55](#e-55)** (2026-12-04): Die Regel gilt für den handelnden Client, nicht für eine Art von Konto –
   die Prüfung löst der Inhaber des Kontos in einem Client, den er selbst bedient, mit welcher Anmeldemethode auch

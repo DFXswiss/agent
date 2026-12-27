@@ -239,6 +239,11 @@ metric_rollup_cursor: metrics | id:number received_through:time folded_through:t
   steps_before:time usage_before:time hours_before:time
 device_capacity_step: metrics | device_id:uuid step:number ts:time cpu_ratio:number mem_used_bytes:number
   mem_limit_bytes:number
+fleet_device_step: metrics | device_id:uuid step:number ts:time measurements:number figures:number
+  cpu_use_sum:number memory_use_sum:number disk_use_milli_sum:number use_milli_sum:number cores:number
+fleet_platform_step: metrics | step:number ts:time devices:number measured:number cores:number
+  use_core_milli:number core_seconds:number
+fleet_step_cursor: metrics | id:number computed_through:time backfill_before:time backfill_done:flag
 runner_usage_entity: metrics | entity_kind:code entity_id:code session_id:uuid owner_id:uuid wg_id:uuid first_at:time
   last_at:time
 runner_usage_last: metrics | wg_id:uuid day:time owner_id:uuid entity_kind:code entities:number

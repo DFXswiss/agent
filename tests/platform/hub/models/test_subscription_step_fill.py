@@ -47,6 +47,8 @@ INSERT_SAMPLE = (
     "INSERT INTO hub.subscription_sample (credential_id, owner_id, bucket, at, reading, state, fable_state)"
     " VALUES (%s, %s, %s, %s, %s, %s, %s)"
 )
+
+
 def _kept(found: Steps, now: datetime) -> Steps:
     """The steps each length keeps at `now`."""
     return {key: value for key, value in found.items() if key[1] >= _kept_from(key[0], now)}
