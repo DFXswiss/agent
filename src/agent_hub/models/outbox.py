@@ -133,7 +133,7 @@ from agent_hub.outbox.bodies import (
 from agent_hub.scheduler import settings as scheduler_settings
 from agent_hub.sessions.taskstate import Actor, TaskRow, lock_task, refresh_task
 from agent_hub.stream.publish import hint
-from agent_hub.subscriptions import history
+from agent_hub.subscriptions import history, store
 from agent_hub.usage import binding
 
 RENEWED = "renewed"
@@ -229,11 +229,14 @@ def quota_read(item: ItemContext, body: QuotaBody) -> None:
     family's reading, and released the observed limit (`hub.quota_limit`): those of a former login - a new version is
     polled at once - no longer hold its sessions, so the hub decides again for the sessions that wait on it.
 
-    A reading of a family whose owner is an organization holding the family's subscription as its primary record
-    (`access.org_record`, ADR-1882 as amended on 2026-12-21) is the reading of that record as well: its sessions are
-    ordered under the record's ID (`access.org_program_step`), so the reading is applied to the record's key too
-    (`limits.read`, `limits.sessions_on`, `_serve`; module docstring of `agent_hub.models.limits`, "A record that works
-    again")."""
+    A reading that names its record beside the family (`subscription_id`) is read under the keys of exactly that record
+    (`agent_hub.subscriptions.store.record_keys`); nothing follows when the owner holds no such record.
+
+    A reading of a family without a named record whose owner is an organization holding the family's subscription as its
+    primary record (`access.org_record`, ADR-1882 as amended on 2026-12-21) is the reading of that record as well: its
+    sessions are ordered under the record's ID (`access.org_program_step`), so the reading is applied to the record's
+    key too (`limits.read`, `limits.sessions_on`, `_serve`; module docstring of `agent_hub.models.limits`, "A record
+    that works again")."""
     if binding.family_ignored(body.family):
         return
     keys: list[str]
@@ -241,13 +244,17 @@ def quota_read(item: ItemContext, body: QuotaBody) -> None:
         # the list the usage area's handler of this item read already (kept on the item context, read once)
         if binding.family_refused(body.family, item.device, binding.measuring(item)):
             raise HubError("forbidden")  # only a central executor reads that quota, as the usage area's handler says
-        keys = [limits.own_key(body.owner_id, body.family)]
-        held = access.org_record(item.connection, UUID(str(body.owner_id)), f"{body.family}_subscription")
-        keys += [] if held is None else [str(held)]
+        owner = UUID(str(body.owner_id))
+        if body.subscription_id is not None:
+            keys = store.record_keys(item.connection, owner, body.family, UUID(body.subscription_id))
+        else:
+            keys = [limits.own_key(body.owner_id, body.family)]
+            held = access.org_record(item.connection, owner, f"{body.family}_subscription")
+            keys += [] if held is None else [str(held)]
     else:
         keys = [body.subscription_id or limits.own_key(body.owner_id)]
     if body.unavailable:
-        if body.subscription_id is None:
+        if body.subscription_id is None or body.family is not None:
             _again(item, access.READING, limits.sessions_on(item.connection, keys, waiting=True))
         return
     windows = [entry.model_dump() for entry in body.windows]
