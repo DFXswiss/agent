@@ -86,8 +86,8 @@ def test_every_chain_is_read_level_by_level_and_intersected(desk: Desk) -> None:
     assert alone.statements == 4
 
 
-def test_no_session_reads_one_statement(desk: Desk) -> None:
+def test_no_session_reads_nothing(desk: Desk) -> None:
     with desk.hub.pool.connection() as connection:
         counted = _Counted(connection)
         assert store.effective_many(cast(Any, counted), []) == {}
-    assert counted.statements == 1
+    assert counted.statements == 0

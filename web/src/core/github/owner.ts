@@ -1,7 +1,7 @@
 // The overview page of a GitHub owner (ADR-2895): its two reads of the Agent API, the only source of the page. The hub
 // counts, judges and orders everything (rule E-58); this module checks the form of an answer and computes no figure.
 //
-// - `findOwner`: the page of `owner` in the organizations of the user (`GET /v1/orgs/{org}/github/{owner}`), each asked
+// - `readOwner`: the page of `owner` in one organization of the user (`GET /v1/orgs/{org}/github/{owner}`), each asked
 //   for itself. The hub answers `not_found` for an owner the organization has no repository of and for whoever is no
 //   member of it, so the page cannot tell the two apart and says one sentence for both. An organization whose read
 //   fails otherwise is named with its code, and the others are still shown.
@@ -83,6 +83,8 @@ export interface Release {
 export interface OwnerBranch {
   readonly name: string;
   readonly ci: CiState;
+  /** When the hub read it last, null while it never did: `ci` says nothing then. */
+  readonly readAt: string | null;
 }
 
 /** What a repository's facts say about their age: `problem` is why they are not current, null when they are. */
@@ -116,11 +118,8 @@ export interface OwnerPage {
   readonly repos: readonly OwnerRepo[];
 }
 
-export interface OwnerFound {
-  /** One per organization of the user that maintains repositories of the owner. */
-  readonly pages: readonly OwnerPage[];
-  readonly failed: readonly { readonly org: string; readonly code: string }[];
-}
+/** What one read of an organization brought: its page, null where it does not know the owner, or why the read failed. */
+export type OwnerOutcome = { readonly page: OwnerPage | null } | { readonly code: string };
 
 export interface EntryQuery {
   readonly list?: string | undefined;
@@ -264,7 +263,7 @@ function repo(value: unknown): OwnerRepo {
     pulls: orNull(found.pulls, (item) => counts(item, ['open', ...PULL_STATES])),
     branches: list(found.branches).map((item) => {
       const branch = record(item);
-      return { name: str(branch.name), ci: ciState(branch.ci) };
+      return { name: str(branch.name), ci: ciState(branch.ci), readAt: orNull(branch.read_at, str) };
     }),
     releases: list(found.releases).map(release),
     lists: { develop: files('develop'), staging: files('staging') },
@@ -289,23 +288,14 @@ export async function loadOwner(context: TasksContext, org: string, owner: strin
   };
 }
 
-/** The page of `owner` in every organization of the user (module comment). */
-export async function findOwner(context: TasksContext, orgs: readonly string[], owner: string): Promise<OwnerFound> {
-  const pages: OwnerPage[] = [];
-  const failed: { org: string; code: string }[] = [];
-  await Promise.all(
-    orgs.map(async (org) => {
-      try {
-        pages.push(await loadOwner(context, org, owner));
-      } catch (error) {
-        const code = sendErrorCode(error);
-        if (code !== 'not_found') failed.push({ org, code });
-      }
-    }),
-  );
-  const place = (item: { readonly org: string }) => orgs.indexOf(item.org);
-  const inOrder = (a: { readonly org: string }, b: { readonly org: string }) => place(a) - place(b);
-  return { pages: pages.sort(inOrder), failed: failed.sort(inOrder) };
+/** What a read of `owner` in one organization brought (module comment). */
+export async function readOwner(context: TasksContext, org: string, owner: string): Promise<OwnerOutcome> {
+  try {
+    return { page: await loadOwner(context, org, owner) };
+  } catch (error) {
+    const code = sendErrorCode(error);
+    return code === 'not_found' ? { page: null } : { code };
+  }
 }
 
 /** The query of `loadEntries`: only the values the route takes, so a hand-made address never fails the read. */

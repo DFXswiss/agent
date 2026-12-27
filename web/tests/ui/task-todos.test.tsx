@@ -33,6 +33,7 @@ import {
 } from '../core/records/fixtures';
 import { taskWorld, type TaskWorld } from '../core/tasks/world';
 import { mount } from './chat-world';
+import { explained } from './explained';
 
 const TODOS = `GET /v1/tasks/${TASK}/todos`;
 
@@ -314,6 +315,16 @@ describe('the actions of a person', () => {
     fireEvent.click(screen.getByTestId('todos.add.submit'));
     await waitFor(() => expect(screen.getByTestId('todos.add.error')).toHaveAttribute('data-code', 'todo_exists'));
     expect(screen.getByTestId('todos.add.error')).toHaveTextContent('This to-do was added already');
+    // the hub refuses the text itself while the task is a running review of a release
+    t.client.on('POST /v1/events', () => {
+      throw new HubError('conflict', 409, { reason: 'release_review_running' });
+    });
+    fireEvent.click(screen.getByTestId('todos.add.submit'));
+    await waitFor(() =>
+      expect(screen.getByTestId('todos.add.error')).toHaveTextContent(
+        'This task is a review of a release that is still running.',
+      ),
+    );
   });
 
   it('marks a to-do done with the pull request named and the head the hub keeps', async () => {
@@ -336,6 +347,7 @@ describe('the actions of a person', () => {
     fireEvent.click(screen.getByTestId('todos.done'));
     const dialog = screen.getByTestId('todos.done.dialog');
     expect(within(dialog).getByTestId('todos.done.text')).toHaveTextContent('Text b1');
+    expect(explained('todos.done.info')).toBe('The hub records the pull request with the head it keeps for it.');
     // no address yet: nothing to confirm
     expect(screen.getByTestId('todos.done.dialog.confirm')).toBeDisabled();
     fireEvent.change(screen.getByTestId('todos.done.pull'), { target: { value: `${REPO}#${NUMBER}` } });

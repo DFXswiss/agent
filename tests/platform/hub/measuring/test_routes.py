@@ -4,10 +4,12 @@ admin starts and stops, a member reads, a second start joins, and the job plans 
 from __future__ import annotations
 
 from typing import Any
+from uuid import UUID
 
 import pytest
 
-from agent_hub.measuring import plan, read, repositories
+from agent_hub.db.pool import transaction
+from agent_hub.measuring import plan, read, repositories, routes, store
 from tests.platform.hub.contexts.support import NOT_CONTRACT
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.pulls.routes.support import SHA_A, SHA_B, Seed
@@ -108,6 +110,33 @@ def test_an_admin_starts_all_and_a_second_start_joins(desk: Desk, seed: Seed) ->
     assert listed(desk)["repositories"] == [{"repo": CORE, "alias": None}, {"repo": None, "alias": "back"}]
 
 
+@pytest.mark.parametrize(
+    "gap",
+    [
+        "UPDATE hub.core_list SET failed_at = seen_at",
+        "UPDATE hub.core_branch SET head_sha = repeat('c', 40)",
+        "UPDATE hub.measuring_setting SET org_id = gen_random_uuid()",
+    ],
+)
+def test_a_second_start_joins_whatever_the_hub_knows_by_now(desk: Desk, seed: Seed, gap: str) -> None:
+    [first] = start(desk, CORE)["runs"]
+    seed.run(gap, {})
+    assert start(desk, CORE)["runs"] == [{**first, "joined": True}]
+
+
+def test_a_run_keeps_the_heads_of_the_repositories_beside_it(
+    desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    core = repositories.Repository(CORE, 2, 30, beside=("alias:back", OTHER))
+    monkeypatch.setattr(repositories, "measured", lambda: (core,))
+    assert start(desk, CORE)["runs"][0]["reason"] == "not_read"  # the head of `back` is not known yet
+    seed.run("UPDATE hub.core_branch SET head_sha = %(head)s WHERE head_sha IS NULL", {"head": SHA_B})
+    assert start(desk, CORE)["runs"][0]["reason"] is None
+    [(beside, heads)] = desk.fleet.rows("SELECT beside, beside_heads FROM hub.measuring_run")
+    names = dict(desk.fleet.rows("SELECT id, COALESCE(alias, full_name) FROM hub.core_repo"))
+    assert {names[ident]: head for ident, head in zip(beside, heads, strict=True)} == {"back": SHA_B, OTHER: SHA_A}
+
+
 @pytest.mark.parametrize("repo", [OTHER, "invented-org/unknown", "nope"])
 def test_only_a_measured_repository_is_started(desk: Desk, seed: Seed, repo: str) -> None:
     assert start(desk, repo, status=404)["error"] == "not_found"
@@ -117,8 +146,11 @@ def test_only_a_measured_repository_is_started(desk: Desk, seed: Seed, repo: str
 def test_the_hub_plans_the_vms_from_its_lists_of_develop(desk: Desk, seed: Seed) -> None:
     # a push the reader has not followed yet: the lists the hub holds are those of the commit before it
     seed.run("UPDATE hub.core_branch SET head_sha = %(head)s WHERE name = 'develop'", {"head": SHA_B})
-    start(desk, CORE)
+    assert start(desk, CORE)["runs"][0]["reason"] == "not_read"
     seed.run("UPDATE hub.core_branch SET lists_sha = head_sha WHERE name = 'develop'", {})  # with the same lists
+    start(desk, CORE)
+    moved = "UPDATE hub.core_branch SET head_sha = %(head)s, lists_sha = %(head)s WHERE name = 'develop'"
+    seed.run(moved, {"head": SHA_A})
     assert planned(desk) == 1
     assert planned(desk) == 0
     vms = desk.fleet.rows(
@@ -132,7 +164,7 @@ def test_the_hub_plans_the_vms_from_its_lists_of_develop(desk: Desk, seed: Seed)
         ("time", 2, 30, ["GET /c"]),
     ]
     [run] = listed(desk)["runs"]
-    assert (run["state"], run["head"]) == ("measuring", SHA_A)  # the commit of its start
+    assert (run["state"], run["head"]) == ("measuring", SHA_B)  # the commit of its start
     assert run["vms"] == {"waiting": 4, "placed": 0, "done": 0, "unfinished": 0}
     assert run["rows"] == {"total": 5, "passed": 0, "failed": 0}
 
@@ -189,7 +221,8 @@ def test_a_list_that_is_being_written_is_left_to_the_next_pass(desk: Desk, seed:
 
 def test_a_run_that_waits_for_its_lists_holds_no_other(desk: Desk, seed: Seed) -> None:
     """A repository the hub knows by its alias alone is planned like the others."""
-    seed.run("UPDATE hub.core_branch SET lists_sha = %(head)s WHERE head_sha IS NULL", {"head": SHA_B})
+    known = "UPDATE hub.core_branch SET head_sha = %(head)s, lists_sha = %(head)s WHERE head_sha IS NULL"
+    seed.run(known, {"head": SHA_B})
     [found] = desk.fleet.rows("SELECT id FROM hub.core_repo WHERE alias = 'back'")
     lists(seed, str(found[0]), LISTS[0])
     assert start(desk, "back")["runs"][0]["reason"] == "not_read"  # one of its lists is not known yet
@@ -250,6 +283,19 @@ def test_an_admin_stops_a_run_once(desk: Desk, seed: Seed) -> None:
     assert (shown["state"], shown["stopped_by"]) == ("stopped", str(desk.scene.admin.id))
     assert stop(desk, run, status=404)["error"] == "not_found"
     assert stop(desk, seed.id(), status=404)["error"] == "not_found"
+
+
+def test_a_stop_tells_the_devices_that_hold_a_vm(desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch) -> None:
+    told: list[tuple[UUID, str]] = []
+    monkeypatch.setattr(routes, "hint", lambda device, kind: told.append((device, kind)))
+    run = start(desk, CORE)["runs"][0]["id"]
+    assert planned(desk) == 1
+    device, session = UUID(seed.id()), UUID(seed.id())
+    with transaction(desk.hub.pool) as connection:
+        for job in store.waiting(connection, 2):
+            assert store.place(connection, job.id, device, desk.hub.clock(), session) is not None
+    stop(desk, run)
+    assert told == [(device, "reconcile")]
 
 
 def test_the_runs_are_paged_the_newest_first(desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch) -> None:

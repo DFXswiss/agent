@@ -3,7 +3,6 @@
 Status: Accepted (2026-12-16; the owner's change of the automatic placement objective, through the task owner's agent).
 Amends [ADR-819](819-one-load-score-per-device.md) sections 4, 7 and 11 and its open decision 3, [ADR-1284](1284-the-least-strained-device-first.md) decision 2 and 3 (the order after the strain), [ADR-631](631-a-task-moves-off-a-device-short-of-room.md) section 7 (the child's device) and [ADR-538](538-a-runner-is-only-hardware.md) section 4c point 4 (the device of a central build).
 Changes the rule [E-71](../KONZEPT.md#e-71) as recorded there on 2026-12-16.
-Amended by [ADR-3028](3028-a-new-session-joins-a-running-session-vm-of-its-program.md) (2026-12-26): a new session joins a running session VM of its workgroup and program first; the order below decides among the devices that offer the same.
 Since rule [E-92](../KONZEPT.md#e-92) (2026-12-19, [ADR-1774](1774-every-vm-is-self-contained-and-placed-independently.md)) the "required affinity" of a session's work VMs, browser VMs, test runs and CI VMs below and the binding of a child to its parent are implementation gaps (ADR-1774 section 5), not decisions; the text below records the built state.
 The owner's sharpening of [E-78](../KONZEPT.md#e-78) point 6 of 2026-12-22 (ADR-2020 D-2020-14) makes every such binding an open deviation, never a rule, also the preference of a child for its parent's device; packages ML-17 to ML-20 of [runner-host-inventory.md](../runner-host-inventory.md) end them.
 
@@ -99,7 +98,7 @@ A hash of the work's key was considered and left: keyed on a random task ID it g
 `load.refreshed` reads the units after `pg_advisory_xact_lock` of the global audit lock (`agent_hub.audit.chain.AUDIT_LOCK`), right before each decision and after the row locks of the work.
 A second placement waits for the first one's commit and counts it.
 It is the audit lock, not a lock of its own: every placement path appends its audit row in the same transaction and takes that lock anyway; a second lock would be taken in either order by different paths and could deadlock.
-The one lock order of the hub puts the audit lock last, after the rows `append_events` locks (`agent_hub.workitems.store.LOCK_ORDER`), so a placement decides only after that step.
+The one lock order of the hub puts the audit lock after the organization's rows and before the scope heads and the rows of tasks (`agent_hub.workitems.store.LOCK_ORDER`, amended by #3075; it stood last before), so a placement decides only after the events of its transaction.
 The creation of a task therefore appends its events first and places its main session after them (`agent_hub.tasks.service.create_task`, recorded by `tests/platform/hub/workitems/test_lock_order.py`), as a follow-up prompt already did.
 The candidates themselves carry no occupancy (`load.candidates` counts nothing), so a placement runs the count once, under the lock (`load.refreshed`).
 A plan made before its row locks (`capacity.room.plan`, for example in `capacity.rebalance.prepare`) reads the count without the lock (`load.refreshed(locked=False)`) and only orders its targets by it.

@@ -18,7 +18,7 @@ runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080)
 | `app` | `slug` | the app "DFX Agent" whose statuses the merge gate counts (`app_login`, `<slug>[bot]`) |
 | `build` | `owner`, `key`, `archive`, `build` (repo, branch, sha, cpus, timeout_seconds, max_bytes) | `check_id` |
 | `budgets` | `budgets`, `apps`, `owners` (ADR-1051) | the hub's shared view of the controller's GitHub budgets |
-| `retry` | - | `retry`: the hub's retry schedule of checks (`ci_retry` of the device state) as it came, or None |
+| `retry` | `org`? | `retry`: the hub's schedule (`ci_retry` of the device state) or None; `org`: the named one |
 | `starts` | - | `starts`: the hub's open starts of heavy checks (`ci.starts`; none while its switch is off), `action` |
 | `start_end` | `start_id`, `outcome` (`taken`, `refused`), `reason` | `state`: the hub ended the start once |
 
@@ -34,7 +34,10 @@ runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080)
   handed over unchanged once its shape fits (`schedule_of`: `attempts`, `backoff_s`, `reasons` in their bounds), else
   None - also from an older hub; before the first device state after a start of the runner it refuses `not_ready`
   (not known yet). The area decides nothing about it: the hub chose
-  the schedule, the controller carries it out, and without it repeats nothing.
+  the schedule, the controller carries it out, and without it repeats nothing. A controller whose links lead to an
+  organization's page names that organization as its configuration writes it (`org`: the ID, the unique name or a former
+  one), and the answer's `org` is `{org_id, unique_name}` of the organization the same device state names behind it
+  (`org_names`, ADR-2813, `org_behind`), None without one - also from an older hub.
 
 - **build** (ADR-865 section 3, spec 16 section 18.8): the image build of a branch head for a build rule of the
   controller, run like a check (steps 1, 2 and 4 below, the same end states, `result` and `cancel` with its
@@ -53,6 +56,13 @@ runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080)
   device's spool (where the executor's archive channel puts it), the owner is the rule's fixed task with its
   organization, workgroup and main session as the hub's order names them, so the credit check and the credit's cancel
   of a check apply and the VM is billed to that session; the archive goes to the file the order's upload takes.
+
+- **measuring** (`measure`, ADR-2852, called by `agent_runner.ci.measuring`, not over the socket): the VM of a
+  measuring run, run like a check the hub placed here (steps 1 to 5 above), with two differences: the area asks for the
+  download links once the VM is there (`Check.sources`), since they hold for some minutes only, and the VM downloads the
+  commit and the repositories beside it itself, each of those into a new directory at the root; and the command is the
+  platform's fixed program (`measuring_program`), written with its order into `MEASURING_DIR` before the job starts, and
+  the file it leaves there is the result (`Check.report`).
 
 - **app**: the controller reads its app's slug from GitHub (`GET /app` with the app's JWT) and names it every tick;
   the area keeps `<slug>[bot]` in memory, so after a restart of the runner the merge gate refuses until the next tick
@@ -167,7 +177,7 @@ from agent_runner.ci.build import command as build_command
 from agent_runner.ci.definition import COMMAND_MAX, CWD, NAME, TIMEOUT_MIN
 from agent_runner.ci.github import ARCHIVE_MAX, REF
 from agent_runner.ci.link import LinkRefused
-from agent_runner.ci.repos import SIZE_CODE, CpusInvalid, cpus_of, old_cpus, repo_name
+from agent_runner.ci.repos import SIZE_CODE, CpusInvalid, cpus_of, old_cpus, org_name_of, repo_name
 from agent_runner.ci.setup import SLUG
 from agent_runner.ci.tail import TAIL_STATES, failure_tail
 from agent_runner.crypto.encoding import format_time
@@ -208,6 +218,19 @@ neither downloads it nor keeps a copy (D-2020-14)."""
 FETCH_SECONDS = int(SYNC_TIMEOUT) - 30
 """The download's own bound inside the VM, below the shell call's (`SYNC_TIMEOUT`): transport
 (`tests/platform/runner_decisions/not-decisions.json`)."""
+MEASURING_DIR = "/var/lib/agent-measuring"
+"""Where the program of a measuring run, its order and its report are in the VM: outside of the repository."""
+MEASURING_PROGRAM = Path(__file__).with_name("measuring_program.py")
+MEASURING_COMMAND = (
+    f"exec python3 -I {MEASURING_DIR}/program.py {MEASURING_DIR}/order.json {WORKSPACE} {MEASURING_DIR}/report.json"
+)
+BESIDE_SCRIPT = 'umask 022 && exec mkdir -- "$1"'
+"""The directory of a repository beside the measured one: a new one, so no name from the hub fills one of the VM's."""
+PUT_SCRIPT = 'umask 077 && mkdir -p "$(dirname "$1")" && exec cat > "$1"'
+REPORT_MAX = 4 * 1024**2
+"""The most bytes of a report: 200 rows with a line of 4 KiB each and their names."""
+SECONDS_ENV = "AGENT_CI_SECONDS"
+"""The time limit of the job of a measuring run, which its VM's life may have shortened: the program ends before it."""
 ARCHIVE = re.compile(r"[A-Za-z0-9_-]{1,120}\.tar\.gz")
 CHECK_ID = re.compile(r"ck-[0-9a-f]{12}")
 SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
@@ -294,6 +317,8 @@ SCHEDULE_REASON = re.compile(r"[a-z][a-z0-9_]{0,39}")
 """A reason of the hub's retry schedule, exactly the contract's pattern (`ci_retry.reasons` of
 `contracts/api/device-state.response.json`): `schedule_of` refuses a schedule only for a reason the hub could not
 have sent, never for one it may send (a digit)."""
+Source = tuple[str | None, str]
+"""What the VM of a measuring run downloads: a directory at the root, None for `WORKSPACE`, and the link."""
 TIME = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z")
 """The contracts' time (`crypto.encoding.format_time`)."""
 
@@ -467,6 +492,20 @@ def schedule_of(value: object) -> dict[str, Any] | None:
     return {"attempts": runs, "backoff_s": list(waits), "reasons": list(reasons)}
 
 
+def org_behind(value: object, segment: str) -> dict[str, Any] | None:
+    """`{org_id, unique_name}` of the organization of the hub's field `org_names`
+    (`contracts/api/device-state.response.json`) whose ID, current or former name `segment` is; None without one, also
+    for an entry out of form (`repos.org_name_of`). A name belongs to one organization for ever, so at most one fits."""
+    for item in value if isinstance(value, list) else []:
+        found = org_name_of(item)
+        if found is None:
+            continue
+        former = item.get("former_names")
+        if segment in (found.org_id, found.unique_name) or (isinstance(former, list) and segment in former):
+            return {"org_id": found.org_id, "unique_name": found.unique_name}
+    return None
+
+
 HEAD_KEYS = ("repo", "number", "sha", "base_ref")
 """The head a check runs on as the controller names it (`head_env`)."""
 
@@ -550,6 +589,12 @@ class Check:
     fetch: str | None = None
     """A check the hub placed on this device (ML-20, `Area.placed_check`): the head's short-lived codeload link, which
     its CI VM downloads itself (`FETCH_SCRIPT`)."""
+    sources: Callable[[], Awaitable[list[Source] | None]] | None = None
+    """A measuring run: asks for the links the VM downloads, once it is there; None: there are none."""
+    files: tuple[tuple[str, bytes], ...] = ()
+    """A measuring run (`Area.measure`): the files written into `MEASURING_DIR` before the job starts."""
+    report: bytes | None = None
+    """A measuring run: what its program left in `report.json`; None when it left none."""
 
     def end(self, state: str, *, reason: str | None = None, exit_code: int | None = None) -> None:
         self.state, self.reason, self.exit_code = state, reason, exit_code
@@ -771,17 +816,24 @@ class Area:
         self.app_login = f"{slug}[bot]"
         return {}
 
-    async def retry(self, _body: Mapping[str, Any]) -> Mapping[str, Any]:
-        """The hub's retry schedule of checks as the latest device state carries it (module docstring, **retry**).
+    async def retry(self, body: Mapping[str, Any]) -> Mapping[str, Any]:
+        """The hub's retry schedule of checks as the latest device state carries it, and the organization behind the
+        address the controller names (module docstring, **retry**).
         Before the first device state after a start of the runner (`desired` None) the answer is not known yet: the
         refusal `not_ready`, so the controller judges no `error` end without the hub's schedule (Review 1 of #1061)."""
+        segment = body.get("org")
+        if segment is not None and not isinstance(segment, str):
+            raise LinkRefused("request_invalid")
         if self.env is None:
             return {"retry": None}
         desired = getattr(self.env, "desired", None)
         if desired is None:
             raise LinkRefused(NOT_READY)
-        found = desired.get("ci_retry") if isinstance(desired, Mapping) else None
-        return {"retry": schedule_of(found)}
+        state = desired if isinstance(desired, Mapping) else {}
+        answer: dict[str, Any] = {"retry": schedule_of(state.get("ci_retry"))}
+        if segment is not None:
+            answer["org"] = org_behind(state.get("org_names"), segment)
+        return answer
 
     async def vms(self, _body: Mapping[str, Any]) -> Mapping[str, Any]:
         found = [vm for vm in await records.live(self.db) if vm.scope == CI_SCOPE]
@@ -934,6 +986,37 @@ class Area:
         )
         self.checks[found.check_id] = found
         self.log(f"runner.ci central_build_started check_id={found.check_id} task_id={owner.task_id}")
+        return await self._to_end(found)
+
+    async def measure(
+        self,
+        owner: Owner,
+        sources: Callable[[], Awaitable[list[Source] | None]],
+        *,
+        cpus: int,
+        timeout_seconds: int,
+        order: bytes,
+    ) -> Check:
+        """A VM of a measuring run (module docstring, **measuring**): what `sources` names, downloaded by the VM itself,
+        and the platform's program with `order`. Runs to its end and answers the ended check; the VM is deleted on
+        every path, as for `build_head`."""
+        program = await bulkio.run(MEASURING_PROGRAM.read_bytes)
+        found = Check(
+            "ck-" + secrets.token_hex(6),
+            "measuring-" + secrets.token_hex(6),
+            owner,
+            Spec("measuring", MEASURING_COMMAND, ".", cpus, timeout_seconds),
+            None,
+            hub_placed=True,
+            sources=sources,
+            files=(("program.py", program), ("order.json", order)),
+        )
+        self.checks[found.check_id] = found
+        self.log(f"runner.ci measuring_started check_id={found.check_id} task_id={owner.task_id}")
+        return await self._to_end(found)
+
+    async def _to_end(self, found: Check) -> Check:
+        """Start the check and wait for its end; a cancel of the caller ends it and its VM first."""
         self._start(found)
         task = found.task
         assert task is not None  # `_start` made it
@@ -1176,6 +1259,8 @@ class Area:
             await self._execute(vm, found, life)
             if found.image_max is not None and found.state == "passed":
                 await self._copy_image(vm, found)
+            if found.files and found.state == "passed":
+                await self._read_report(vm, found)
 
         try:  # from here on the VM goes on every path
             if life is None:
@@ -1189,19 +1274,41 @@ class Area:
         finally:
             await asyncio.shield(asyncio.ensure_future(self._finish(vm, found, life)))
 
+    async def _filled(self, shell: jobs.Shell, found: Check) -> bool:
+        """The commit unpacked in the VM, and a measuring run's files and repositories beside it; False ended the
+        check."""
+        sources: list[Source] | None = None
+        if found.sources is not None:
+            sources = await found.sources()
+            if not sources:
+                found.end("error", reason="no_source")
+                return False
+        elif found.fetch is not None:  # placed here (ML-20): the VM downloads the head itself
+            sources = [(None, found.fetch)]
+        steps: list[tuple[str, list[str], bytes | Path | None]] = []
+        for folder, url in sources or ():
+            if folder is not None:
+                steps.append((BESIDE_SCRIPT, [f"/{folder}"], None))
+            to = WORKSPACE if folder is None else f"/{folder}"
+            # the link on stdin
+            steps.append((FETCH_SCRIPT, [to, str(ARCHIVE_MAX), str(FETCH_SECONDS)], (url + "\n").encode("ascii")))
+        if sources is None:
+            steps.append((UNPACK_SCRIPT, [WORKSPACE], found.archive))
+        steps += [(PUT_SCRIPT, [f"{MEASURING_DIR}/{name}"], content) for name, content in found.files]
+        for script, values, stdin in steps:
+            argv = ["sudo", "-n", "/bin/sh", "-c", script, "sh", *values]
+            try:
+                done = await shell(argv, stdin=stdin, timeout=SYNC_TIMEOUT, limit=4096)
+            except WorkVmError:
+                done = None
+            if done is None or done.returncode != 0:
+                found.end("error", reason="transfer_failed")
+                return False
+        return True
+
     async def _execute(self, vm: WorkVm, found: Check, life: lifetime.Lifetime | None = None) -> None:
         shell = self.workvms.deps.shell_for(vm)
-        if found.fetch is not None:  # placed here (ML-20): the VM downloads the head itself, the link on stdin
-            argv = ["sudo", "-n", "/bin/sh", "-c", FETCH_SCRIPT, "sh", WORKSPACE, str(ARCHIVE_MAX), str(FETCH_SECONDS)]
-            stdin: bytes | Path | None = (found.fetch + "\n").encode("ascii")
-        else:
-            argv, stdin = ["sudo", "-n", "/bin/sh", "-c", UNPACK_SCRIPT, "sh", WORKSPACE], found.archive
-        try:
-            unpacked = await shell(argv, stdin=stdin, timeout=SYNC_TIMEOUT, limit=4096)
-        except WorkVmError:
-            unpacked = None
-        if unpacked is None or unpacked.returncode != 0:
-            found.end("error", reason="transfer_failed")
+        if not await self._filled(shell, found):
             return
         cwd = WORKSPACE if found.spec.cwd == "." else f"{WORKSPACE}/{found.spec.cwd}"
         # the job's limit: the check's own, shorter when the VM's lifetime leaves less (ADR-1849)
@@ -1211,6 +1318,8 @@ class Area:
             found.end("timed_out", reason=lifetime.REASON)
             return
         by_life = timeout < requested
+        if found.files:
+            found.env = ((SECONDS_ENV, str(int(timeout))),)
         job_id = jobs.new_job_id()
         try:
             started = await shell(
@@ -1348,6 +1457,17 @@ class Area:
             started_at=min(started, ended),
             ended_at=ended,
         )
+
+    async def _read_report(self, vm: WorkVm, found: Check) -> None:
+        """The report of a measuring run's program out of the VM; without one, or with one too large, it stays None."""
+        shell = self.workvms.deps.shell_for(vm)
+        argv = ["sudo", "-n", "/bin/sh", "-c", COPY_SCRIPT, "sh", f"{MEASURING_DIR}/report.json"]
+        try:
+            copied = await shell(argv, stdin=None, timeout=30.0, limit=REPORT_MAX)
+        except WorkVmError:
+            return
+        if copied.returncode == 0 and not copied.truncated:
+            found.report = copied.stdout
 
     async def _copy_image(self, vm: WorkVm, found: Check) -> None:
         """A build that passed: its archive out of the VM into `image_target`, bounded by `image_max` (module docstring,

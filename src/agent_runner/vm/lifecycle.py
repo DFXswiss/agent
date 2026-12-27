@@ -8,10 +8,6 @@ workgroup for a session, in the deterministic order of ADR-075 section 4 (05-run
    the device's load score, and the runner does not send it back because it finds itself busy. It refuses only what
    is physically impossible - no RAM or disk for the VM, the macOS VM limit, a VM that cannot be cloned or booted
    (steps 2-4, `_free_slot`);
-   A VM holds the sessions of one agent program (ADR-3028): a VM with a session of another program that has not ended
-   is passed over as `program` in every step below, running or stopped, preferred or not, and nobody waits for one on
-   its way; only a resume goes back to its own VM whatever runs there. A test task's own VM (`dedicated`) is the
-   task's alone, for its sessions of every program;
 1. the VMs of `prefer` in their order - the hub's `vm_id_pref` (a user's choice), then the VM of the parent session
    (subagent) or of the `resume_from` session, or for a resume the session's own VM - when it is a live VM of
    **this** workgroup, regardless of its size: stopped -> restart it (no golden replacement); running -> measured by
@@ -111,9 +107,8 @@ chooses such a VM (the steps above leave it out), the golden switch leaves it al
 closed or its sessions ended.
 
 Every placement is logged with the chosen VM, its size, the room measured there, the VMs passed over with the
-reason (`full`, `disk`, `unmeasured`, `size`, `golden`, `cordoned`, `withheld`, `program`, `busy`; `program`: it holds
-a session of another agent program, ADR-3028; `busy`: somebody starts, stops or replaces it now (`vm.claims`);
-`disk`: the guest's free disk is below
+reason (`full`, `disk`, `unmeasured`, `size`, `golden`, `cordoned`, `withheld`, `busy`; `busy`: somebody starts, stops
+or replaces it now (`vm.claims`); `disk`: the guest's free disk is below
 `VM_DISK_FREE_MIN_MIB`, ADR-539 - a VM without room like a full one; `withheld`: the hub withheld it, ADR-1872) and
 the reason of the choice:
 `runner.vm.placement wg_id= vm_id= reason=preferred|room|restart|replaced|new_vm|moved|refused cpus= memory_mib=
@@ -166,7 +161,8 @@ Further rules:
 - `report()`: the heartbeat's `capacity` with the counters and settings of ADR-075 section 2 (the features go with
   the live channel's `Agent-Features` header, `agent_runner.sync.ws`).
 - `reconcile()` (start of task `vm-pool`, before any other VM work): `limactl list --json` against `runner.vm`.
-  Rows whose instance is gone become `deleted`; `assigning` rows of a crashed process and pool VMs that do not run
+  Rows whose instance is gone become `deleted` like every deletion (`VmEnv.mark_missing`: token file and journal
+  cursor removed, the VM's guest links end, ML-06); `assigning` rows of a crashed process and pool VMs that do not run
   are deleted; states follow the instance (`running` <-> `stopped`); unknown `<prefix>arp-<8 hex>` instances are
   deleted (one that Lima cannot delete is logged, `vm.unknown_delete_failed`, and does not stop the
   reconciliation); token files without a live row are removed.
@@ -184,6 +180,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import functools
 import re
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from contextlib import asynccontextmanager
@@ -194,7 +191,6 @@ from typing import NoReturn
 from agent_runner import registry, vm_size
 from agent_runner.admission import SESSION, Demand, central_start, requesting
 from agent_runner.errors import RunnerError
-from agent_runner.guestlink import cursor
 from agent_runner.guestlink.client import GuestClient, Health
 from agent_runner.guestlink.errors import GuestError
 from agent_runner.vm import diskfit, guest_stand, records
@@ -208,6 +204,7 @@ from agent_runner.vm.claims import Claims, Joining, Turn, Work
 from agent_runner.vm.extensions import Retire
 from agent_runner.vm.golden_cleanup import GoldenCleanup
 from agent_runner.vm.golden_switch import SWITCH_STATES, GoldenSwitch, judge
+from agent_runner.vm.guest_hub import States
 from agent_runner.vm.lima import LimaError, LimaNotFound
 from agent_runner.vm.on_demand import OnDemand
 from agent_runner.vm.pool import (
@@ -282,11 +279,6 @@ WG_WAIT_NOTED_S = 1.0
 """From this duration on the placement line names what a start waited for: the workgroup's lock (`wg_wait_ms`), a VM
 somebody else was making (`joined_ms`), its own clone or restart (`vm_ms`)."""
 
-FIRST_PROGRAM = "claude-code"
-"""The agent program of a session for which none is named or recorded (`sessions.desired.FIRST_PROGRAM`)."""
-PROGRAMS_KEPT = 1000
-"""How many sessions placed and not provisioned yet keep their program (`VmManager._remember_program`)."""
-
 Unreachable = Callable[[VmRow], Awaitable[None]]
 
 
@@ -334,10 +326,6 @@ class Placement:
     """The cores of a new VM of this placement: the hub's `vm_cpus` (the workgroup's `session_vm_cpus`, a size of the
     device's class with the RAM and disk of its row, `agent_runner.vm_size`). A running or stopped VM of another size
     keeps its sessions and takes no new task (HOT-32)."""
-    program: str = FIRST_PROGRAM
-    """The agent program of the session: it shares a VM only with sessions of the same one (ADR-3028)."""
-    session: str | None = None
-    """The session being placed; its own booking of an earlier try never counts as another session's program."""
     decided: bool = True
     """False for a session whose size the hub named nowhere (`ensure_vm` with `size_named` False): `cpus` is no
     decision, only a preferred VM may take the session, and every other choice is refused `vm_start_failed`
@@ -416,16 +404,6 @@ def hub_vm_order(desired: Mapping[str, object] | None, wg_id: str) -> tuple[dict
     for vm_id in order:
         places.setdefault(vm_id, len(places) + 1)
     return places, tuple(dict.fromkeys(vm_id for vm_id in withheld if vm_id not in places))
-
-
-def hub_programs(desired: Mapping[str, object] | None) -> dict[str, str]:
-    """The agent program of each session the hub's device state lists with one (`agent_program`)."""
-    entries = (desired or {}).get("sessions")
-    return {
-        str(item.get("session_id")): str(item["agent_program"])
-        for item in (entries if isinstance(entries, list) else [])
-        if isinstance(item, Mapping) and item.get("agent_program") is not None
-    }
 
 
 @dataclass(frozen=True)
@@ -657,7 +635,6 @@ class VmManager:
         task_id: str | None = None,
         cpus: int | None = None,
         size_named: bool = True,
-        program: str | None = None,
     ) -> VmRow:
         """A running VM of the workgroup, booked for `session_id` (see the module docstring for the order); a new VM has
         `cpus` cores - the hub's `vm_cpus` of the placement (`sessions.desired`, a size of the table of the device's
@@ -674,8 +651,7 @@ class VmManager:
         see its room taken (ADR-364 addendum 1). `task_id` is the session's task: with it (or `dedicated`) a refusal for
         lack of capacity goes back to the hub at once and leaves no hold in the device's VM start queue
         (`admission.requesting` with `central`, WORK-START: the hub keeps the order of the task's starts), and a
-        placement that ends with a VM ends a hold there (`admission.placed`). `program` is the session's agent program
-        as the hub named it (ADR-3028); None: the one known here (`_known_program`)."""
+        placement that ends with a VM ends a hold there (`admission.placed`)."""
         try:
             await asyncio.wait_for(self._reconciled.wait(), RECONCILE_WAIT_S)
         except TimeoutError:
@@ -690,15 +666,11 @@ class VmManager:
         resume = session_id is None and bond is not None and bond.vm_id is not None
         central = task_id is not None or dedicated is not None  # the hub owns the retry
         asked = Asked(org_id, wg_id, session_id, prefer, dedicated, bond, frozenset(avoid), logged, central, resume)
-        if program is None:
-            program = await self._known_program(logged)
         waited = locked = joined = 0.0
         with requesting(task_id or dedicated, central=central):
             while True:
                 # no size named: the placement compares no size and ends after the preferred VMs (`Placement.decided`)
-                placement = Placement(
-                    cpus=cores, decided=size_named, waited_s=locked, joined_s=joined, program=program, session=logged
-                )
+                placement = Placement(cpus=cores, decided=size_named, waited_s=locked, joined_s=joined)
                 found = await self._place(asked, placement, last=waited >= SLOT_WAIT_S)
                 if isinstance(found, VmRow):
                     return found
@@ -728,7 +700,7 @@ class VmManager:
                 else:
                     row = await self._dedicated(asked.org_id, wg_id, asked.prefer, asked.dedicated, placement)
             except Joining as joining:
-                return joining
+                return joining.with_traceback(None)  # `ensure_vm` keeps it: no cycle with the frames it passed
             except RunnerError as exc:
                 full = exc.code == "capacity_exhausted"
                 if asked.central and full:
@@ -740,7 +712,6 @@ class VmManager:
                 raise
             if asked.session_id is not None:
                 await records.assign_session(self.env.db, asked.session_id, row.id)
-                self._remember_program(asked.session_id, placement.program)
             elif asked.resume:
                 self.env.held.setdefault(row.id, {})[str(logged)] = self.env.clock()
             # the task's session starts here: a hold a refused VM start left in the start queue ends (VM-QUEUE, ADR-075
@@ -791,15 +762,7 @@ class VmManager:
         assert turn is not None  # every choice runs in its turn (`ensure_vm`)
         begun = self.env.clock()
         work = self.claims.begin(
-            Work(
-                wg_id,
-                what,
-                set() if row is None else {row.id},
-                cpus,
-                golden_version,
-                shared=shared,
-                program=placement.program,
-            )
+            Work(wg_id, what, set() if row is None else {row.id}, cpus, golden_version, shared=shared)
         )
         with self.claims.scope(work):
             turn.leave()
@@ -826,8 +789,7 @@ class VmManager:
 
     def _joinable(self, placement: Placement, golden: GoldenRef | None, avoid: frozenset[str]) -> Work | None:
         """The work of another start or pass that ends with a VM this placement could use (its cores, the newest golden,
-        its agent program, not made for one task, not avoided, not closed): waited for instead of making one more VM,
-        for `JOIN_WAIT_S` in
+        not made for one task, not avoided, not closed): waited for instead of making one more VM, for `JOIN_WAIT_S` in
         all."""
         if placement.joined_s >= JOIN_WAIT_S:
             return None
@@ -835,7 +797,6 @@ class VmManager:
             if (
                 work.shared
                 and work.cpus == placement.cpus
-                and work.program in (None, placement.program)
                 and (golden is None or work.golden_version in (None, golden.version))
                 and not work.vms & (avoid | placement.cordoned.keys())
             ):
@@ -860,37 +821,6 @@ class VmManager:
                 del found[sid]
             if not found:
                 del held[vm_id]
-
-    async def _known_program(self, session_id: str | None) -> str:
-        """The agent program of a session whose caller names none: the device's record of it (a resume of a session the
-        hub does not list), else the first program."""
-        found = None if session_id is None else await records.program(self.env.db, session_id)
-        return found or FIRST_PROGRAM
-
-    def _remember_program(self, session_id: str, program: str) -> None:
-        """Keep the program of a session just placed until the device recorded it (`VmEnv.programs`). Its record comes
-        within the start (`model.access.remember`); of starts that failed before, the oldest beyond
-        `PROGRAMS_KEPT` go."""
-        kept = self.env.programs
-        kept.pop(session_id, None)
-        kept[session_id] = program
-        while len(kept) > PROGRAMS_KEPT:
-            del kept[next(iter(kept))]
-
-    async def _foreign(self, row: VmRow, placement: Placement) -> bool:
-        """Whether the VM holds a session of another agent program than the one being placed (ADR-3028): of its sessions
-        that have not ended, the suspended ones and the resumes on their way to it included. The program of a session is
-        the device's record, before that the one of its placement (`VmEnv.programs`), after a restart of the runner the
-        hub's entry, else the first program. Counted and logged as `program`."""
-        env = self.env
-        found = await records.programs(env.db, row.id, held_resumes(env, row.id))
-        found.pop(placement.session or "", None)
-        listed = hub_programs(env.desired()) if None in found.values() else {}
-        for session_id, recorded in found.items():
-            if (recorded or env.programs.get(session_id) or listed.get(session_id, FIRST_PROGRAM)) != placement.program:
-                placement.check(env, row.id, "program")
-                return True
-        return False
 
     async def _dedicated(
         self, org_id: str, wg_id: str, prefer: Sequence[str], task_id: str, placement: Placement
@@ -999,7 +929,7 @@ class VmManager:
             if row is None:
                 continue
             room = placement.rooms[row.id] = await self.env.session_room(row)  # measured now, also on a new round
-            if room.fits and not await self._foreign(row, placement):
+            if room.fits:
                 return await self._stay(placement, row, exc.code)
         return None
 
@@ -1172,7 +1102,7 @@ class VmManager:
             if row is None:
                 continue
             room = placement.rooms[row.id] = await self.env.session_room(row)
-            if room.fits and not await self._foreign(row, placement):
+            if room.fits:
                 return await self._stay(placement, row, code)
         for row in outdated:
             if await self._room_on(row, placement):
@@ -1193,13 +1123,10 @@ class VmManager:
     async def _room_on(self, row: VmRow, placement: Placement) -> bool:
         """Measure the room of the running VM `row` for a new task (`vm.room`, HOT-32); True (and the placement's
         reason `room`) when the task fits there, else the VM is passed over as `full`, `disk` (its free disk is below
-        `VM_DISK_FREE_MIN_MIB`, ADR-539) or `unmeasured`. One somebody works on now is not measured (`busy`), nor is one
-        with a session of another program (`program`)."""
+        `VM_DISK_FREE_MIN_MIB`, ADR-539) or `unmeasured`. One somebody works on now is not measured (`busy`)."""
         env = self.env
         if self.claims.holder(row.id) is not None:
             placement.passed(row.id, "busy")
-            return False
-        if await self._foreign(row, placement):
             return False
         room = await env.session_room(row)
         if room.fits:
@@ -1239,11 +1166,7 @@ class VmManager:
         # a VM the hub withheld is still there for the session (`_withheld_last`): no VM of another workgroup is stopped
         # for a slot (the hub's instruction, ADR-1872)
         evict = not placement.held
-        candidates = [
-            row
-            for row in live
-            if row.state in STOPPED_STATES and self._open(row, placement) and not await self._foreign(row, placement)
-        ]
+        candidates = [row for row in live if row.state in STOPPED_STATES and self._open(row, placement)]
         stopped = [row for row in [await self._current(row) for row in candidates] if row is not None]
         for row in list(stopped):
             if has_size(row, placement.cpus, env.settings.vm_class):
@@ -1305,21 +1228,10 @@ class VmManager:
         (`_new_task_rule`); a stopped one it passes over is left to steps 3 and 4. A running or stopped one closed for
         new sessions (`cordoned`) is judged first, before `_new_task_rule`: the session leaves it like a full VM when
         `_stays` finds nothing that ties it there (kept in `placement.left`, never in `placement.outdated`), else it
-        stays with the reason. One that holds a session of another agent program is left before any of that
-        (`_foreign`), except by a resume on its own VM."""
+        stays with the reason."""
         by_id = {row.id: row for row in live}
         for vm_id in prefer:
             found = by_id.get(vm_id)
-            own = bond is not None and bond.vm_id == vm_id  # a resume goes back to its own VM whatever runs there
-            if (
-                found is not None
-                and found.id not in placement.left
-                and not own
-                and await self._foreign(found, placement)
-            ):
-                placement.left[found.id] = found  # logged by `_foreign`; no other step takes it
-                placement.moved_from = placement.moved_from or found.id
-                continue
             work = None if found is None else placement.working(vm_id)
             if work is not None:
                 tied = bond is not None and bond.vm_id == vm_id
@@ -1440,12 +1352,15 @@ class VmManager:
     async def _unless_aside(self, exc: RunnerError, row: VmRow) -> None:
         """Raise `exc` again unless the failed restart set the VM aside (HOT-34) or its row went away meanwhile; a VM
         whose instance is gone (`InstanceLost`, HOT-38) always raises: the choice starts again without it."""
-        if isinstance(exc, InstanceLost) or exc.code != "vm_start_failed":
-            raise exc
-        current = await records.get(self.env.db, row.id)
-        gone = current is None or current.state == "deleted"
-        if not gone and not await records.is_broken(self.env.db, row.id):
-            raise exc
+        try:
+            if isinstance(exc, InstanceLost) or exc.code != "vm_start_failed":
+                raise exc
+            current = await records.get(self.env.db, row.id)
+            gone = current is None or current.state == "deleted"
+            if not gone and not await records.is_broken(self.env.db, row.id):
+                raise exc
+        finally:  # no cycle with its traceback (`GitHubClient._ask`)
+            del exc
 
     async def _replacement_of_lost(
         self, golden: GoldenRef, org_id: str, wg_id: str, *, cpus: int, evict: bool = True
@@ -1905,8 +1820,11 @@ class VmManager:
         except TimeoutError:
             exc = RunnerError("capacity_exhausted", "memory")
             self._log_refusal(wg_id, "memory", {"room_wait_ms": round(LOCK_WAIT_S * 1000)})
-            await self._refused(exc, size)
-            raise exc from None
+            try:
+                await self._refused(exc, size)
+                raise exc from None
+            finally:  # no cycle with its traceback (`GitHubClient._ask`)
+                del exc
 
     async def _free_slot(self, wg_id: str | None, size: tuple[int, int], disk_gib: int = 0) -> str | None:
         """The device's one admission for a workgroup VM of `size` (`(cpus, memory_mib)`, kind `SESSION`, 05-runner.md
@@ -2278,9 +2196,28 @@ class VmManager:
         return stopped
 
     async def health_pass(self) -> None:
-        """Probe every running VM once; act after UNHEALTHY_LIMIT failures in a row (section 3.3)."""
+        """Probe every running VM once; act after UNHEALTHY_LIMIT failures in a row (section 3.3).
+
+        With the session VMs' own links (`VmEnv.guest_links`, ML-06 second part) the hub's states are read once beside
+        the probes: a VM that answered an own probe before waits for that read and is not probed while the hub reads
+        its link `live` within the hub's bound (`SessionLinks.spares`); every other VM is probed at once. A VM that
+        answered and that the hub names no enrolled link of is queued for a code (`SessionLinks.want`), which work of
+        its own asks and hands over: the pass never waits for the hub's codes (Review 2 of #2885 at fff51d75). A read
+        that fails spares no VM; a cancelled pass cancels the read. The ends of VMs deleted before the device state was
+        known are sent first (`SessionLinks.flush_ends`), and what concerns VMs that stopped is forgotten at once, also
+        in a pass without a running VM (`SessionLinks.prune`)."""
         rows = await records.live(self.env.db, "running")
-        healthy = await asyncio.gather(*(self._probe(row) for row in rows))
+        links = self.env.guest_links
+        if links is not None:
+            links.flush_ends()
+            links.prune({row.id for row in rows})
+        read = None if links is None else asyncio.ensure_future(links.read({row.id for row in rows}))
+        try:
+            healthy = await asyncio.gather(*(self._probe(row, read) for row in rows))
+        finally:
+            if read is not None and not read.done():
+                read.cancel()
+                await asyncio.wait({read})
         unhealthy = []
         for row, ok in zip(rows, healthy, strict=True):
             if ok:
@@ -2294,13 +2231,22 @@ class VmManager:
         # Concurrently: one slow restart does not hold back the handling of another VM.
         await asyncio.gather(*(self._unhealthy(row) for row in unhealthy))
 
-    async def _probe(self, row: VmRow) -> bool:
+    async def _probe(self, row: VmRow, read: asyncio.Future[States | None] | None = None) -> bool:
+        links = self.env.guest_links
+        if links is not None and read is not None and row.id in links.answered and links.spares(row.id, await read):
+            return True  # the hub's `live` stands for its answer (`health_pass`)
         try:
             async with await self.env.client(row) as client:
-                health = await client.health(timeout=HEALTH_CALL_S)
+                ok = self._ours(row, await client.health(timeout=HEALTH_CALL_S))
+                if ok and links is not None and read is not None:
+                    links.heard(row.id)
+                    if links.wants_code(row.id, await read):
+                        links.want(row.id, functools.partial(self.env.client, row))  # never awaited here
         except (GuestError, RunnerError):
-            return False
-        return self._ours(row, health)
+            ok = False
+        if not ok and links is not None:
+            links.failed(row.id)
+        return ok
 
     async def _gone(self, row: VmRow) -> bool:
         """Lima knows the VM's instance no more (a failing `limactl` answers "not known to be gone")."""
@@ -2352,9 +2298,7 @@ class VmManager:
         for row in rows:
             instance = instances.get(row.lima_name)
             if instance is None:
-                await env.set_state(row, "deleted")
-                env.tokens.remove(row.id)
-                await cursor.delete_cursor(env.db, row.id)
+                await env.mark_missing(row)  # as every deletion: token file, cursor and its guest links end
                 counts["missing"] += 1
             elif row.state == "assigning" or (row.state == "pool" and not instance.running):
                 await env.delete(row)

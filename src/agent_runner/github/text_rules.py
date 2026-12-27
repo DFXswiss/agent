@@ -18,6 +18,15 @@ comment; a pull request text is bound by the rule its repository's `CONTRIBUTING
 their own lines.` (`repo_rule`), else by the team rule as well. A repository rule needs the labels `EN:` (first) and
 optionally `DE:`, each on its own line, once, also for one sentence.
 
+**Both summary blocks** (ADR-702, amendment of 2026-12-26; `Rule.both`): a repository whose `CONTRIBUTING.md` also
+states the line `Required summary: both `EN:` and `DE:` ...` (`_BOTH_RULE`) requires the German block as well
+(`summary_missing` without it, `_no_block`). There a label may also be in bold and have its text behind it on the same
+line (`**EN:** text`, `_LABEL`), as well as alone on its line. A missing block - the German one, or the English one with
+its label (`_no_english`) - refuses a new text and Ready, never a merge (`Broken.holds` false). Where the repository
+requires only the summary (no line `Required sections:`), no broken rule of a text holds a merge (`pull_request`). A
+label without its text is a missing block as well (`_missing`, `_no_german`), and a text that is refused for review
+results or misplaced labels names its missing blocks beside that (`_unfilled`), so Ready never passes without them.
+
 **Sections of a pull request text** (ADR-702, `sections`): after its summary a pull request text may show the two
 sections `Production impact` and `Depends on` (also headed `Depends on / conflicts with`), in either order, each once
 and each at most `SECTION_LIMIT` sentences or lines, counted like the summary. A section starts at a line that is no
@@ -98,7 +107,8 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Iterator, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from itertools import pairwise
 from typing import Any
 
 from agent_cli.a38_review import looks_like_review, mixes_report_and_review
@@ -175,6 +185,8 @@ _LIST_MARK = re.compile(r"^\s*\d{1,9}[.)]\s+")
 _ANY_TAG = re.compile(r"<[^>]*>")
 """Any tag; searched only up to the last `>` of a text (`_upto`)."""
 _LABELED = re.compile(r"^(EN|DE):")
+_LABEL = re.compile(r"^(?:\*\*|__)?(EN|DE)(?::(?:\*\*|__)?|(?:\*\*|__):)[ \t]*(.*)$")
+"""A label of a rule that requires both blocks (`Rule.both`), also in bold, and the text behind it on its line."""
 SECTION_LIMIT = 6
 """The most sentences or lines one section of a pull request text may show (ADR-702): the longest section of the
 template, `Production impact`, has five bullets of one sentence each; one more leaves room for a `none` with its
@@ -293,7 +305,8 @@ class Rule:
     first eight characters of the session id and ` - ` (the `Title:` line); `sections`: a pull request text shows the
     sections `Production impact` and `Depends on`, a Markdown-only one `Production impact: none - docs only` (the
     `Required sections:` line, module docstring "Required parts"); `lines`: the lines each section must answer, per
-    section (the `Lines of` lines, module docstring "Required lines")."""
+    section (the `Lines of` lines, module docstring "Required lines"); `both`: the German block is required as well (the
+    `Required summary:` line, module docstring "Both summary blocks")."""
 
     en: int
     de: int
@@ -302,6 +315,7 @@ class Rule:
     title_prefix: bool = False
     sections: bool = False
     lines: tuple[tuple[str, tuple[str, ...]], ...] = ()
+    both: bool = False
 
 
 TEAM = Rule(en=1, de=0, labels=False, source="the team rule (one English sentence visible)")
@@ -314,10 +328,13 @@ sentence; everything else in `<details>`)."""
 
 @dataclass(frozen=True)
 class Broken:
-    """One broken rule: its code (`CODES`) and the sentence that names the rule and the fix."""
+    """One broken rule: its code (`CODES`) and the sentence that names the rule and the fix; `holds`: it holds the merge
+    of an existing pull request as well (false for a missing or empty summary block of `Rule.both`, and for every
+    rule of a repository that requires only the summary, `pull_request`)."""
 
     code: str
     text: str
+    holds: bool = True
 
 
 def _number(word: str | None) -> int | None:
@@ -346,8 +363,12 @@ def repo_rule(contributing: str, source: str) -> Rule | None:
         title_prefix=_TITLE_RULE.search(contributing) is not None,
         sections=sections,
         lines=lines_of(contributing) if sections else (),
+        both=de > 0 and _BOTH_RULE.search(contributing) is not None,
     )
 
+
+_BOTH_RULE = re.compile(r"^Required summary: both `EN:` and `DE:`", re.MULTILINE)
+"""The line of a `CONTRIBUTING.md` that requires both summary blocks (module docstring "Both summary blocks")."""
 
 _LINES_RULE = re.compile(
     r"^Lines of `(?P<section>Production impact|Depends on)`: (?P<names>`[^`\n]+`(?:, `[^`\n]+`)*)\.[ \t]*$",
@@ -650,18 +671,46 @@ def _missing(rule: Rule) -> Broken:
         "summary_missing",
         f"Nothing outside <details> summarises the text, but {rule.source} asks for a summary; start {start} a"
         " one-sentence English summary.",
+        holds=not rule.both,
     )
 
 
 def _no_german(rule: Rule) -> Broken:
+    leave = "" if rule.both else " or leave the label out"
     return Broken(
         "summary_missing",
-        f"The DE: label has no text under it ({rule.source}); write the German summary under it or leave the"
-        " label out.",
+        f"The DE: label has no text under it ({rule.source}); write the German summary under it{leave}.",
+        holds=not rule.both,
+    )
+
+
+def _no_block(rule: Rule) -> Broken:
+    return Broken(
+        "summary_missing",
+        f"The summary has no German block, but {rule.source} asks for the same summary in English and in German; add"
+        " `**DE:** <the same in German>` below the English block and above the first section.",
+        holds=False,
+    )
+
+
+def _no_english(rule: Rule) -> Broken:
+    return Broken(
+        "summary_labels",
+        f"The summary has no English block with its label EN:, but {rule.source} asks for the same summary in English"
+        " and in German; start the text with `**EN:** <summary>`, then a blank line and"
+        " `**DE:** <the same in German>`.",
+        holds=False,
     )
 
 
 def _labels(rule: Rule) -> Broken:
+    if rule.both:
+        return Broken(
+            "summary_labels",
+            f"The labels are wrong for {rule.source}: the text starts with `**EN:** <summary>`, then a blank line and"
+            " `**DE:** <the same in German>`, each label once at the start of its line, with nothing visible before"
+            " EN:.",
+        )
     return Broken(
         "summary_labels",
         f"The labels are wrong for {rule.source}: EN: comes first and DE: may follow, each once and alone on its own"
@@ -721,10 +770,12 @@ def _section_too_long(name: str, count: int) -> Broken:
 
 
 def _labeled(lines: list[str], rule: Rule) -> list[Broken]:
-    """The labeled summary: `EN:` first, then English, then optionally `DE:` and German."""
+    """The labeled summary: `EN:` first, then English, then `DE:` and German (optional unless `rule.both`)."""
+    if rule.both and EN not in lines:
+        return [_no_english(rule)]
     stray = any(_LABELED.match(line) for line in lines if line not in (EN, DE))
     if stray or lines[0] != EN or lines.count(EN) != 1 or lines.count(DE) > 1:
-        return [_labels(rule)]
+        return [_labels(rule), *_unfilled(lines, rule)]
     split = lines.index(DE) if DE in lines else len(lines)
     english, german = lines[1:split], lines[split + 1 :]
     found: list[Broken] = []
@@ -732,10 +783,24 @@ def _labeled(lines: list[str], rule: Rule) -> list[Broken]:
         found.append(_missing(rule))
     if split < len(lines) and not german:
         found.append(_no_german(rule))
+    if split == len(lines) and rule.both:
+        found.append(_no_block(rule))
     if sentences(english) > rule.en:
         found.append(_too_long(sentences(english), rule.en, "English", rule))
     if sentences(german) > rule.de:
         found.append(_too_long(sentences(german), rule.de, "German", rule))
+    return found
+
+
+def _unfilled(lines: list[str], rule: Rule) -> list[Broken]:
+    """The missing and empty blocks of a summary whose labels are misplaced as well, under a rule that requires both
+    (`rule.both`): a label counts as filled when a line that is no label follows it."""
+    if not rule.both:
+        return []
+    filled = {label for label, line in pairwise(lines) if line not in (EN, DE)}
+    found = [] if EN in filled else [_missing(rule)]
+    if DE not in filled:
+        found.append(_no_german(rule) if DE in lines else _no_block(rule))
     return found
 
 
@@ -749,12 +814,26 @@ def summary(body: str, rule: Rule, *, pull: bool = False, page_line: bool = Fals
         return [PULL_UNCLOSED if pull else UNCLOSED]
     if pull:
         lines, found = sections(shown.splitlines(), rule)
+        lines = _labels_apart(lines) if rule.both else lines
     else:
         every = [line.strip() for line in shown.splitlines()]
         lines, found = [line for line in every if line and line != _HIDDEN], []
     if not lines:
         return _once([*found, _missing(rule)])
     return _once([*found, *_summary(lines, rule, pull=pull)])
+
+
+def _labels_apart(lines: list[str]) -> list[str]:
+    """The summary lines with each label (`_LABEL`) plain and alone on its line and the text behind it on the next."""
+    found: list[str] = []
+    for line in lines:
+        label = _LABEL.match(line)
+        if label is None:
+            found.append(line)
+            continue
+        found.append(f"{label.group(1)}:")
+        found += [label.group(2)] if label.group(2) else []
+    return found
 
 
 def _summary(lines: list[str], rule: Rule, *, pull: bool) -> list[Broken]:
@@ -765,7 +844,7 @@ def _summary(lines: list[str], rule: Rule, *, pull: bool) -> list[Broken]:
         return _labeled(lines, rule)
     if any(_LABELED.match(line) for line in lines):
         return [_labels(rule)]
-    found = [_labels(rule)] if rule.labels else []
+    found = [_no_english(rule) if rule.both else _labels(rule)] if rule.labels else []
     if sentences(lines) > rule.en:
         found.append(_too_long(sentences(lines), rule.en, "English", rule))
     return found
@@ -815,7 +894,7 @@ def _scan(lines: list[str], rule: Rule) -> tuple[list[str], list[Broken], dict[s
                 block = _START
         elif block_above == _START and _UNDERLINE.match(line):
             continue  # the setext underline of the section's own paragraph heading
-        elif counted and _LABELED.match(line):
+        elif counted and (_LABEL if rule.both else _LABELED).match(line):
             found.append(_label_after_sections())
         elif counted and _heading(raw, line_above, block_above):
             found.append(_underlined(_text(line_above)) if _UNDERLINE.match(line) else _unknown(_text(line)))
@@ -1360,22 +1439,27 @@ def pull_request(
 ) -> list[Broken]:
     """Every broken rule of a pull request's title and text as a whole (CONTRIBUTING.md "Pull request text"): what the
     gate judges part by part on a create or update, the merge, auto-merge and the watch judge at once. A release pull
-    request of the release automation is exempt (`pull_text.release_of`)."""
+    request of the release automation is exempt (`pull_text.release_of`). Where the repository requires both summary
+    blocks and no sections, nothing of it holds a merge (module docstring "Both summary blocks")."""
     if release:
         return []
     shaped = pull_shape(title) + pull_shape(body)
-    if shaped:
-        return _once(shaped)
     found = title_of(title, rule)
-    if not body.strip():
-        return _once([*found, MISSING])
-    return _once(
-        [
-            *found,
-            *summary(body, rule, pull=True, page_line=page_line),
-            *required(body, rule, markdown_only=markdown_only, many=many, page_line=page_line),
-        ]
-    )
+    if shaped:
+        # the text's content is judged alone, but a missing or empty summary block holds Ready beside it
+        blocks = summary(body, rule, pull=True, page_line=page_line) if rule.both else []
+        found = _once([*shaped, *(item for item in blocks if not item.holds)])
+    elif not body.strip():
+        found = _once([*found, MISSING, *([_no_block(rule)] if rule.both else [])])
+    else:
+        found = _once(
+            [
+                *found,
+                *summary(body, rule, pull=True, page_line=page_line),
+                *required(body, rule, markdown_only=markdown_only, many=many, page_line=page_line),
+            ]
+        )
+    return [replace(item, holds=False) for item in found] if rule.both and not rule.sections else found
 
 
 def message(broken: list[Broken], *, lead: str = "") -> str:

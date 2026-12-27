@@ -17,7 +17,8 @@
     ["yield_pool", "boolean"],
     ["operation_id", "uuid"],
     ["granted_at", "timestamp with time zone"],
-    ["room_elsewhere", "boolean"]
+    ["room_elsewhere", "boolean"],
+    ["rollout_at", "timestamp with time zone"]
   ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {
@@ -29,7 +30,9 @@
       "when it was granted, so the hub counts its disk until the device measures it (#1855, migration",
       "20261219213156_work_start_granted_at)",
       "whether another eligible device had room while the ticket had no grant (ML-18, migration",
-      "20261222190010_work_start_room_elsewhere)"
+      "20261222190010_work_start_room_elsewhere)",
+      "when it was last judged while a rollout held its device closed (PR 3021, migration",
+      "20261226200500_work_start_rollout)"
     ],
     "writer": [
       "a closed or lapsed ticket stays (E-66, migration 20261217193407_work_start_queue)"

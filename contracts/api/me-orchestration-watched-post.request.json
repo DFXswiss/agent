@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/me-orchestration-watched-post.request.json",
+  "title": "POST /v1/me/orchestration/watched request",
+  "description": "Body of POST /v1/me/orchestration/watched (ADR-2807): add a task to the tasks the user's passes watch, or remove it.",
+  "type": "object",
+  "properties": {
+    "action": {
+      "type": "string",
+      "enum": [
+        "add",
+        "remove"
+      ]
+    },
+    "task_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    }
+  },
+  "required": [
+    "action",
+    "task_id"
+  ],
+  "additionalProperties": false
+}

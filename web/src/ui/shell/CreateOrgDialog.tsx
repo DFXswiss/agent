@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { createOrg, displayName, prepareOrg, type PreparedOrg } from '../../core/account/genesis';
 import { selectOwnName } from '../../core/org/members';
 import { SESSION_VM_CPUS_DEFAULT } from '../../core/vmsize';
+import { Info } from '../calm/Info';
 import { VmCpusSelect } from '../vm/VmCpusSelect';
 import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
@@ -51,6 +52,11 @@ export default function CreateOrgDialog({ onClose }: { readonly onClose: () => v
   return (
     <ActionDialog
       title={t('orgs.create.title')}
+      info={
+        <Info topic={t('orgs.create.title')} testId="org-switcher.create.platform-note">
+          {t('orgs.create.platform-note')}
+        </Info>
+      }
       testId="org-switcher.create"
       confirmLabel={t('orgs.create.confirm')}
       ready={displayName(name) !== null && displayName(display) !== null}
@@ -89,9 +95,6 @@ export default function CreateOrgDialog({ onClose }: { readonly onClose: () => v
         label={t('workvm.size.session')}
         testId="org-switcher.create.session-vm-cpus"
       />
-      <p role="note" className="text-sm text-gray-700" data-testid="org-switcher.create.platform-note">
-        {t('orgs.create.platform-note')}
-      </p>
     </ActionDialog>
   );
 }

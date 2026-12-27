@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/me-orchestration.request.json",
+  "title": "GET /v1/me/orchestration request",
+  "description": "Query of GET /v1/me/orchestration (ADR-2807): repo and number together ask only for the lead that decides for this pull request, its own or that of its task.",
+  "type": "object",
+  "properties": {
+    "repo": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$"
+    },
+    "number": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]{0,9}$"
+    }
+  },
+  "required": [],
+  "additionalProperties": false
+}

@@ -39,6 +39,7 @@ import {
   finishTodo,
   readPull,
   reopenTodo,
+  REVIEW_RUNNING,
   TODO_REASONS,
   todoErrorReason,
   type TodoRow,
@@ -48,6 +49,7 @@ import { leftBy, type TodoState } from '../../core/records/model';
 import { TODO_MAX, todoValid } from '../../core/records/sealed';
 import { requestErrorCode } from '../../core/requests/client';
 import { CARD_FORM, FORM_FIELD, FORM_LABEL } from '../calm/Card';
+import { Info, InfoField } from '../calm/Info';
 import { Overview, OVERVIEW_LIMIT } from '../calm/Overview';
 import { type Column, ResponsiveTable } from '../calm/ResponsiveTable';
 import type { RingKind } from '../calm/ring';
@@ -103,10 +105,12 @@ export const todoAttributes = (item: Item) => ({
 /** The words of a refused write: a reason of the hub with words of its own, else the error catalog's title. */
 function useWriteError(): (code: string) => string {
   const { t, error } = useI18n();
-  return (code) =>
-    (TODO_REASONS as readonly string[]).includes(code) || code === 'pull_address_invalid'
+  return (code) => {
+    if (code === REVIEW_RUNNING) return t('task.review_running');
+    return (TODO_REASONS as readonly string[]).includes(code) || code === 'pull_address_invalid'
       ? t(`records.reason.${code}`)
       : error(code).title;
+  };
 }
 
 type Translate = ReturnType<typeof useI18n>['t'];
@@ -382,20 +386,25 @@ function DoneDialog({
       <p className="text-sm" data-testid="todos.done.text">
         {todoName(t, row)}
       </p>
-      <label className={FORM_LABEL} htmlFor={field}>
-        {t('records.todo.done.pull')}
-        <input
-          id={field}
-          className={FORM_FIELD}
-          value={address}
-          onChange={(event) => setAddress(event.target.value)}
-          placeholder={t('records.todo.done.pull_hint')}
-          data-testid="todos.done.pull"
-        />
-      </label>
-      <p className="text-xs text-gray-600" data-testid="todos.done.note">
-        {t('records.todo.done.note')}
-      </p>
+      <InfoField
+        info={
+          <Info topic={t('records.todo.done.pull')} testId="todos.done.info">
+            {t('records.todo.done.note')}
+          </Info>
+        }
+      >
+        <label className={FORM_LABEL} htmlFor={field}>
+          {t('records.todo.done.pull')}
+          <input
+            id={field}
+            className={FORM_FIELD}
+            value={address}
+            onChange={(event) => setAddress(event.target.value)}
+            placeholder={t('records.todo.done.pull_hint')}
+            data-testid="todos.done.pull"
+          />
+        </label>
+      </InfoField>
     </ActionDialog>
   );
 }

@@ -49,7 +49,8 @@ Its prompt contains this reminder: `Read CONTRIBUTING.md and REVIEW.md at the ba
 
 Quality judges the diff against these files, read at the base revision.
 Logic judges whether the diff is sound and complete, and whether it adds a second mechanism for a job these files say to reuse.
-In the working mode `coordinator`, Review 1 of a later round judges the interdiff and the touched files the hub names in its prompt, with the context they need; Review 2 judges the whole diff (owner decision of 2026-12-17, "macht das alles sinn? falls ja dann go", [ADR-1476](docs/platform/adr/1476-scoped-review-1-of-a-later-round-in-the-coordinator-mode.md)).
+In the working mode `coordinator`, where the reviews are comments, Review 1 of a later round judges the interdiff and the touched files the hub names in its prompt, with the context they need ([ADR-1476](docs/platform/adr/1476-scoped-review-1-of-a-later-round-in-the-coordinator-mode.md)).
+Every other Review 1 and every Review 2 judges the whole diff, except the reduced review of a conflict resolution where the reviews are records ([How a review is given](#how-a-review-is-given)).
 A missing issue is not a defect.
 
 A missed reuse is a defect unless the pull request names the element and the different job, as the deviation section says.
@@ -69,6 +70,8 @@ Each finding names its `class`, the `harm` of a merge blocker and, for a to-do i
 The optional `automerge_class` names the auto-merge class the run confirms (section "The declared class of auto-merge").
 The sealed half is the `summary` of the verdict: the text of the review, each finding with its file and line and what is wrong, the prompt of each lane and the evidence; it names no file content, patch or diff, and the hub never reads it.
 The hub counts the findings per class itself, and a record counts only for exactly its head: a later head, also one that only merged the base or only changed Markdown, gets its own Review 1 and Review 2 records.
+Where such a head only merged the base branch since the last clean record of a run, that run, Review 1 and Review 2 alike, reads the conflict resolution only ([docs/a38.md](docs/a38.md#review-records), "The reduced review of a conflict resolution").
+Where that cannot be proved, the run judges the whole diff, never an interdiff.
 Only a head that changes nothing but screenshot baselines keeps the records of the reviewed head, through its visual review record ([docs/a38.md](docs/a38.md#visual-review-of-screenshot-baselines)).
 A refused record stores nothing, and its refusal (`params_invalid`, `review_record=<reason>`) names what to correct: `review_recorded`, `findings_limit`, `harm_missing`, `open_todos_limit`, `review_facts`, `finding`, `stale_head` or `not_reviewer`.
 Members of the organization read the records on the page of the pull request; a visitor without an account reads none.
@@ -123,7 +126,7 @@ A check of the repository that fails, the coverage measurement among them, still
 
 Where this file or a rule names a defect of a review, it means a merge blocker: a merge blocker is fixed in the pull request itself, a to-do in a later pull request of the same task.
 Merge and Ready need Review 1 and Review 2 at the head without an open merge blocker; the count of to-dos is no condition, and the other conditions (checks, conflicts, approvals) stay.
-The exception is a merge into `develop` of DFXswiss/agent, which Review 2 no longer holds but still follows ([ADR-1153, amendment of 2026-12-24](docs/platform/adr/1153-a-merge-never-waives-review-2-or-its-fixes.md#amendment-2026-12-24-merges-into-develop-of-dfxswissagent)).
+The exception is a merge into `develop` of DFXswiss/agent, which does not wait for Review 2 ([ADR-1153, amendment of 2026-12-24](docs/platform/adr/1153-a-merge-never-waives-review-2-or-its-fixes.md#amendment-2026-12-24-merges-into-develop-of-dfxswissagent)); a merge blocker Review 2 has recorded at the head holds it there as well.
 
 ## The to-do list of the task
 
@@ -146,8 +149,9 @@ What a review does:
 
 Both review runs read the title and text of the pull request as they stand on GitHub at the reviewed head.
 A title or text that breaks the rule in `CONTRIBUTING.md` ("Pull request text", read at the base revision) is a defect of the pull request, as a defect of its diff is.
-That includes a title without the session prefix, a summary over its bound or without its `EN:` label, a missing, empty or repeated `Production impact` or `Depends on` in a pull request that is not Markdown-only, a Markdown-only pull request without `Production impact: none — docs only`, and visible text after the sections outside `<details>`.
+That includes a title without the session prefix, a summary over its bound or with a repeated or misplaced label, a missing, empty or repeated `Production impact` or `Depends on` in a pull request that is not Markdown-only, a Markdown-only pull request without `Production impact: none — docs only`, and visible text after the sections outside `<details>`.
 It also includes a line of the pull request template that a section does not show once as `- <name>: <answer>`, a line without an answer or with the template's placeholder, and a `none` without a reason of at least three words.
+A missing `EN:` or `DE:` block of the summary is no finding: the task that owns the pull request adds it on the spot, and the platform keeps the pull request a draft until then.
 The finding names the part and the fix; the release pull requests of the release automation are exempt, as `CONTRIBUTING.md` says.
 
 ## The declared class of auto-merge (ADR-1276)
@@ -187,6 +191,7 @@ Each of these is a defect:
   The check lists every view with its one place and every allowed link.
 
 Exception by the owner's order of 2026-12-14 ([KONZEPT E-61](docs/platform/KONZEPT.md#e-61), [ADR-1189](docs/platform/adr/1189-start-page-net-free.md) section 7): while the feature switch `start_net_free` is on, the figure "Net free (DFX Workspace)" and the chart "Net free over time" of "My subscriptions" also stand on the start page `/o/:org`, from the same components; that is no defect.
+The chart "Token use per hour" stands there too, directly below, and both charts do so whatever that switch (ADR-1189 section 11); that is no defect.
 Exception by the owner's order of 2026-12-15 ([KONZEPT E-61](docs/platform/KONZEPT.md#e-61), [ADR-1291](docs/platform/adr/1291-device-capacity-on-the-start-page.md) section 6): while the feature switch `start_device_capacity` is on, the device charts of the monitoring page also stand on that start page.
 These are the chart "Net free over time" of the devices and the hourly charts of the used device capacity, from the same components; that is no defect.
 
@@ -237,6 +242,7 @@ For a change of the web client each of these is a defect:
   Exception by the owner's decision of 2026-12-11: on "My subscriptions" (`/subscriptions`)
   the two charts stand open at the top and the list is closed instead (ADR-796 section 8); that is no defect.
   The same exception holds for the chart "Net free over time" on the start page `/o/:org` while the feature switch `start_net_free` is on, by the owner's order of 2026-12-14 ([ADR-1189](docs/platform/adr/1189-start-page-net-free.md) section 1, ADR-796 section 9; the exception is recorded at [KONZEPT E-61](docs/platform/KONZEPT.md#e-61)); that is no defect.
+  It holds for both charts of the subscriptions on the start page whatever that switch, and the page may be higher than C2 allows for them (ADR-1189 section 11).
   The same holds, by the owner's order of 2026-12-15, for the device charts on that start page while the feature switch `start_device_capacity` is on ([ADR-1291](docs/platform/adr/1291-device-capacity-on-the-start-page.md) section 6, ADR-796 section 9).
   These are the chart "Net free over time" of the devices and the two hourly charts of the used device capacity below it, open, and that page may be higher than C2 allows; that is no defect.
   The same holds, by the owner's order of 2026-12-19, for the chart "Open pull requests over time" open at the top of the open pull request overview (ADR-796 section 10, ADR-1516 section 8); that is no defect.
@@ -252,7 +258,8 @@ For a change of the web client each of these is a defect:
 - A text the change adds or rewrites explains how a page, a figure, a filter or a control works and is visible on the page instead of behind an i symbol beside the thing it explains (C15).
   It is a `merge_blocker` with the harm `rule`.
   So is an i symbol that does not work with mouse, touch and keyboard, has no name for screen readers or does not close with Escape, and a second symbol at one heading or control.
-  So is a text hidden behind the symbol that has to stay visible: a state, an error and what to do about it, a warning before an action that cannot be undone or costs money, a consent, or the one sentence of an empty list.
+  So is a text hidden behind the symbol that has to stay visible: a heading, a label, a value, a state, an error and what to do about it, a warning before an action that cannot be undone or costs money, a consent, or the one sentence of an empty list.
+  A state includes the reason why a control is off and what a shown figure or list leaves out; a consent includes who can read what a person is about to enter or send.
   A text behind the symbol that is longer than it needs to be is a `hint`.
 - A command or an internal code is the only way to do something or the only explanation (C11).
 - The document scrolls sideways at either size, or a box inside `main` scrolls sideways that is not a code, terminal
@@ -263,6 +270,7 @@ For a change of the web client each of these is a defect:
   The pull request that converts a page lists
   every piece of information and every control the page had and the place each has afterwards; a missing list is a
   defect, and so is a conversion that changes function or content.
+  The deletion of an explanation nobody needs (C15) is no defect when that list names it as deleted.
 - An entry is added to the allow-list `web/e2e/volume/calm-allow.ts`, an entry names no work package, or a change
   makes a listed route pass and leaves its entry (the guard fails on that as well).
   The list only shrinks.

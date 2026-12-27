@@ -14,22 +14,22 @@ and neither does a number of slots, sessions or VMs.
 
 Both the work start (`agent_hub.capacity.disk`, `capacity.starts`) and the session placement
 (`agent_hub.scheduler.core.Candidate.fit`, `scheduler.load.candidates`) use it; it imports only the leaf modules
-`agent_hub.vm_size`, `agent_hub.images.states`, `scheduler.counters`, `scheduler.occupancy` and `scheduler.sessionroom`,
-so the scheduler's core and the capacity package both depend on it. The runner's last physical check computes the same
-room with the same constants (`agent_runner.vm.diskfit`).
+`agent_hub.vm_size`, `agent_hub.images.states`, `scheduler.counters` and `scheduler.occupancy`, so the scheduler's core
+and the capacity package both depend on it. The runner's last physical check computes the same room with the same
+constants (`agent_runner.vm.diskfit`).
 """
 
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from enum import Enum
 from typing import Any, Final
 
 from agent_hub import vm_size
 from agent_hub.images.states import LIVE_SQL as IMAGE_LIVE_SQL
-from agent_hub.scheduler import counters, occupancy, sessionroom
+from agent_hub.scheduler import counters, occupancy
 
 CONTAINER_FREE = "disk_container_free_mib"
 CONTAINER_GROWTH = "disk_container_growth_mib"
@@ -122,13 +122,11 @@ class Reserved:
     work_mib: int = 0
     session_mib: int = 0
     pending: tuple[tuple[str, int, int], ...] = ()
-    """Per workgroup and program with sessions placed on the device that need a new session VM and whose VM is not known
-    yet, for at most `PENDING` after their placement: the disk and the RAM of the VMs they wait for together
-    (`sessionroom.vms_for`), `(wg_id, disk, RAM)`. A session that joins a running VM (`hub.session.join_vm_id`) is
-    charged nothing (ADR-3028)."""
+    """Per workgroup with sessions placed on the device whose VM is not known yet, for at most `PENDING` after their
+    placement: the disk and the RAM of the one session VM they wait for, `(wg_id, disk, RAM)`."""
     booked_memory_mib: int = 0
-    """The part of the RAM of `pending` that the bookings hold as well: the VMs its children wait for, which
-    `agent_hub.operations.placement.booked_mib` books by the same rule."""
+    """The part of the RAM of `pending` that the bookings hold as well: a workgroup whose sessions waiting there are all
+    children is counted once per child by `agent_hub.operations.placement.booked_mib` (`CHILD_VM_MIB` each)."""
     restarts: tuple[tuple[str, int, int], ...] = ()
     """The stopped session VMs a session just placed or resumed names, each `(vm_id, disk, RAM)`, for at most `PENDING`:
     their restart takes room no measurement holds yet (review 2 of #1855)."""
@@ -150,6 +148,10 @@ class Reserved:
     """The RAM of the live image builds placed on the device that its report does not show yet (`IMAGE_RESERVED_SQL`),
     which every admission of RAM counts beside its bookings (`agent_hub.capacity.room.has_room`); 0 while the hub
     counts no image build (the switch `central_images` off). Not part of the comparison of two reservations."""
+    image_cpus: int = field(default=0, compare=False)
+    """The cores of the same live image builds, which every judgement of CPU counts beside the measured use
+    (`agent_hub.scheduler.core.Candidate.cpu_short`); 0 while the hub counts no image build. Not part of the comparison
+    of two reservations."""
 
     def measured(self, figures: Mapping[str, Any]) -> bool:
         """Whether the reservation may be judged beside the disk figures `figures` (a stored capacity or a candidate's
@@ -220,16 +222,12 @@ def _sums(alias: str) -> str:
 
 RESERVED_SQL = (
     "SELECT d.id::text, w.disk + r.disk + p.disk, w.ram + r.ram + p.ram, v.disk, v.ram,"
-    # the workgroups and programs with sessions placed on the device within `PENDING` that need a new VM not known yet,
-    # and how many of them are children, whose RAM the bookings hold
-    " (SELECT coalesce(array_agg(q.wg_id::text || ':' || g.session_vm_cpus || ':' || q.waiting || ':' || q.booked),"
-    " '{}') FROM (SELECT s.wg_id, count(*) AS waiting,"
-    " count(*) FILTER (WHERE s.parent_session_id IS NOT NULL AND s.state <> 'stopping') AS booked"
-    " FROM hub.session s LEFT JOIN hub.session_combination sc ON sc.session_id = s.id"
-    " LEFT JOIN hub.task_combination tc ON tc.task_id = s.task_id"
-    f" WHERE s.device_id = d.id AND s.vm_id IS NULL AND s.join_vm_id IS NULL AND s.state IN ({_PENDING})"
-    " AND coalesce(s.placed_at, s.created_at) > %(pending)s"
-    " GROUP BY s.wg_id, coalesce(sc.agent_program, tc.agent_program)) q JOIN hub.wg g ON g.id = q.wg_id),"
+    # the workgroups with sessions placed on the device whose VM is not known yet, placed within `PENDING`: each waits
+    # for one session VM of its size; whether they are all children, whose RAM the bookings hold
+    " (SELECT coalesce(array_agg(q.wg_id::text || ':' || g.session_vm_cpus || ':' || q.booked::int), '{}')"
+    " FROM (SELECT s.wg_id, bool_and(s.parent_session_id IS NOT NULL AND s.state <> 'stopping') AS booked"
+    f" FROM hub.session s WHERE s.device_id = d.id AND s.vm_id IS NULL AND s.state IN ({_PENDING})"
+    " AND coalesce(s.placed_at, s.created_at) > %(pending)s GROUP BY s.wg_id) q JOIN hub.wg g ON g.id = q.wg_id),"
     f" {vm_size.class_sql('d')}, (d.capacity->>'vm_memory_budget_mib')::bigint,"
     # the stopped session VMs a session placed or resumed within `PENDING` names: the device's few stopped VMs
     # (`vm_device_stopped`), each probed for such a session by its own index (`session_vm_occupying`)
@@ -267,19 +265,19 @@ A device that says when it measured (`MEASURED_AT`, review 2 of #1855) holds wha
 time less `SKEW`; one that does not, what came before the hub received its capacity (`hub.device.updated_at`, which
 moves with every changed capacity, `agent_hub.stream.presence.heartbeat`): a heartbeat measured before a grant but
 received after it never ends that grant's reservation. A VM is counted here until the first measurement that holds it,
-and for at most `SKEW` beside it - on the safe side. Besides, every workgroup with sessions of a program placed on the
-device that need a new VM not known yet (`vm_id` and `join_vm_id` NULL, index `session_device_pending`) reserves the
-session VMs of its size on the device's class that hold them, and every stopped VM a session just placed or resumed
-names reserves its restart - each for at most `PENDING`: a session that hangs without a VM longer holds no room
-(ADR-2928), and the hub places it elsewhere. A grant whose start never cloned counts until that next change - on the
-safe side -, but never longer than `WINDOW`: the floor `%(floor)s` is also what keeps the statement within 100 ms
-(ADR-1191) - against the correlated bound alone the planner guessed a thousand grants per device, and at 300 devices
-the plan's JIT compilation took 93 of 99 ms for some 6 ms of index probes."""
+and for at most `SKEW` beside it - on the safe side. Besides, every workgroup with sessions placed on the device whose
+VM is not known yet (`vm_id` NULL, index `session_device_awaited`) reserves one session VM of its size on the device's
+class, and every stopped VM a session just placed or resumed names reserves its restart - each for at most `PENDING`:
+a session that hangs without a VM longer holds no room (ADR-2928), and the hub places it elsewhere. A grant whose start
+never cloned counts until that next change - on the safe side -, but never longer than `WINDOW`: the floor `%(floor)s`
+is also what keeps the statement within 100 ms (ADR-1191) - against the correlated bound alone the planner guessed a
+thousand grants per device, and at 300 devices the plan's JIT compilation took 93 of 99 ms for some 6 ms of index
+probes."""
 WINDOW = timedelta(minutes=10)
 """How long a grant or a new session VM counts at most (`RESERVED_SQL`): a device reports every 15 seconds, so a VM's
 room is in its measurement within a minute; a grant whose VM never came (refused, lapsed) frees its room then."""
 CHILD_VM_MIB = 8192
-"""The RAM of a session VM of unknown size (`agent_hub.operations.placement.CHILD_MIB`, the same number)."""
+"""What a child placed on a device books there (`agent_hub.operations.placement.CHILD_MIB`, the same number)."""
 PENDING_SECONDS = 120
 PENDING = timedelta(seconds=PENDING_SECONDS)
 """How long a placed session without a VM, or a stopped VM it restarts, reserves room at most (`RESERVED_SQL`), from its
@@ -291,17 +289,21 @@ _IMAGE_RAM_UNSEEN = (
     "(b.started_at IS NULL OR NOT EXISTS (SELECT 1 FROM hub.device_presence p"
     " WHERE p.device_id = b.device_id AND p.last_heartbeat_at > b.started_at))"
 )
-"""A live image build `b` whose RAM the device's report does not show yet: its VM has not started, or no heartbeat
-came after its start (`hub.device_presence.last_heartbeat_at`, the device's primary key) - the one predicate of
-`IMAGE_RESERVED_SQL` and `IMAGE_MEMORY_SQL`."""
+"""A live image build `b` whose RAM and CPU the device's report does not show yet: its VM has not started, or no
+heartbeat came after its start (`hub.device_presence.last_heartbeat_at`, the device's primary key).
+`IMAGE_RESERVED_SQL` asks the same (`_IMAGE_UNSEEN_JOINED`) of the device's one presence row it joins, so it probes that
+row once per device and not once per build."""
+_IMAGE_UNSEEN_JOINED = "(b.started_at IS NULL OR (p.last_heartbeat_at > b.started_at) IS NOT TRUE)"
 IMAGE_RESERVED_SQL = (
-    "SELECT d.id::text, (SELECT coalesce(sum(b.disk_mib), 0) FROM hub.vm_image_build b WHERE b.device_id = d.id"
-    f" AND b.state IN ({IMAGE_LIVE_SQL}) AND (b.started_at IS NULL"
+    "SELECT d.id::text, i.disk, d.capacity, i.ram, i.cpus FROM hub.device d"
+    " LEFT JOIN hub.device_presence p ON p.device_id = d.id CROSS JOIN LATERAL"
+    " (SELECT coalesce(sum(b.disk_mib) FILTER (WHERE b.started_at IS NULL"
     f" OR NOT coalesce(d.capacity ? '{MEASURED_AT}' AND {_COMPLETE_SQL}, false)"
-    f" OR b.started_at > {_SINCE})), d.capacity,"
-    " (SELECT coalesce(sum(b.memory_mib), 0) FROM hub.vm_image_build b WHERE b.device_id = d.id"
-    f" AND b.state IN ({IMAGE_LIVE_SQL}) AND {_IMAGE_RAM_UNSEEN})"
-    " FROM hub.device d WHERE d.id = ANY(%(ids)s::uuid[])"
+    f" OR b.started_at > {_SINCE}), 0) AS disk,"
+    f" coalesce(sum(b.memory_mib) FILTER (WHERE {_IMAGE_UNSEEN_JOINED}), 0) AS ram,"
+    f" coalesce(sum(b.cpus) FILTER (WHERE {_IMAGE_UNSEEN_JOINED}), 0) AS cpus"
+    f" FROM hub.vm_image_build b WHERE b.device_id = d.id AND b.state IN ({IMAGE_LIVE_SQL})) i"
+    " WHERE d.id = ANY(%(ids)s::uuid[])"
 )
 """Per device the disk of the live builds of VM images placed on it (ADR-2020 D-2020-8, ML-05,
 `agent_hub.images.store.place_pass`, which records the disk it admitted in `hub.vm_image_build.disk_mib`), with the
@@ -318,23 +320,25 @@ figures lack the container's free space (none, or only the legacy room), since n
 them. A build VM lands on the work volume
 and in the container, as a placed work VM. Read only while the hub counts the image builds
 (`agent_hub.scheduler.occupancy.counting_images`, the switch `central_images`), as a statement of its own, so the
-statements of the switch off are those of before, byte for byte; one row per asked device, its live builds by the
-partial index `vm_image_build_device`, at most `DEVICE_BUILDS` of them per device. Its disk is kept apart as well
+statements of the switch off are those of before, byte for byte; one row per asked device, its live builds read once
+for all three sums by the partial index `vm_image_build_device`, as many as the device's CPU, RAM and disk took - read
+once per sum instead, 250 builds on one of 300 devices took 107 ms (ADR-1191). Its disk is kept apart as well
 (`Reserved.image_mib`): while it is above 0, only measured disk figures admit what consumes the reservation. The last
-column is the RAM of the same live builds (`hub.vm_image_build.memory_mib`, `Reserved.image_memory_mib`) that the
-device's report does not show yet: a build whose VM has not started, and a started one until a heartbeat after its
-start (`hub.device_presence.last_heartbeat_at`, the device's primary key), as a child placed there counts
+two columns are the RAM (`hub.vm_image_build.memory_mib`, `Reserved.image_memory_mib`) and the cores
+(`hub.vm_image_build.cpus`, `Reserved.image_cpus`) of the same live builds that the device's report does not show yet: a
+build whose VM has not started, and a started one until a heartbeat after its start
+(`hub.device_presence.last_heartbeat_at`, the device's primary key), as a child placed there counts
 (`agent_hub.operations.placement.booked_mib`)."""
 IMAGE_MEMORY_SQL = (
-    "SELECT b.device_id::text, coalesce(sum(b.memory_mib), 0) FROM hub.vm_image_build b"
+    "SELECT b.device_id::text, coalesce(sum(b.memory_mib), 0), sum(b.cpus) FROM hub.vm_image_build b"
     f" WHERE b.device_id = ANY(%(ids)s::uuid[]) AND b.state IN ({IMAGE_LIVE_SQL}) AND {_IMAGE_RAM_UNSEEN}"
     " GROUP BY b.device_id"
 )
-"""The last column of `IMAGE_RESERVED_SQL` alone: per device that has any, the RAM of its live image builds its report
-does not show yet, read again under the placement lock by an admission whose candidates were judged before it
+"""The RAM and the cores of `IMAGE_RESERVED_SQL` alone: per device that has any, those of its live image builds its
+report does not show yet, read again under the placement lock by an admission whose candidates were judged before it
 (`image_memory`, the moves of `agent_hub.capacity.room.pick` and `agent_hub.capacity.balance.consider`). The live
-builds of the asked devices by the partial index `vm_image_build_device` (at most `DEVICE_BUILDS` per device), each
-with one probe of the primary key of `hub.device_presence`."""
+builds of the asked devices by the partial index `vm_image_build_device`, each with one probe of the primary key of
+`hub.device_presence`."""
 STAMPED = (CONTAINER_FREE, CONTAINER_SIZE, WORK_FREE, *KEYS, MEASURED_AT)
 """The figures of a stored capacity that decide a judgement of disk (`stamp`): the free space of the volumes, the
 container's size (its reserve), every other disk figure the judgement reads (`KEYS`: the clone base, the largest disk,
@@ -356,13 +360,14 @@ def reservations(connection: Any, devices: Iterable[str], now: datetime) -> dict
         return {}
     params = {"ids": ids, "floor": now - WINDOW, "pending": now - PENDING, "skew": SKEW.total_seconds()}
     rows = connection.execute(RESERVED_SQL, params).fetchall()
-    images: dict[str, tuple[int, tuple[tuple[str, int], ...], int]] = {}
-    if occupancy.counting_images():  # the live image builds' disk and RAM (`IMAGE_RESERVED_SQL`), only switched on
+    images: dict[str, tuple[int, tuple[tuple[str, int], ...], int, int]] = {}
+    none = (0, (), 0, 0)
+    if occupancy.counting_images():  # the live image builds' disk, RAM and CPU, only switched on
         found = connection.execute(IMAGE_RESERVED_SQL, params).fetchall()
-        images = {str(row[0]): (int(row[1]), stamp(row[2] or {}), int(row[3])) for row in found}
+        images = {str(row[0]): (int(row[1]), stamp(row[2] or {}), int(row[3]), int(row[4])) for row in found}
     return {
         str(row[0]): Reserved(
-            work_mib=int(row[1]) + images.get(str(row[0]), (0, (), 0))[0],
+            work_mib=int(row[1]) + images.get(str(row[0]), none)[0],
             session_mib=int(row[3]),
             pending=_pending(row[5], row[6], row[7]),
             booked_memory_mib=_booked(row[5], row[6], row[7]),
@@ -370,25 +375,28 @@ def reservations(connection: Any, devices: Iterable[str], now: datetime) -> dict
             work_memory_mib=int(row[2]),
             session_memory_mib=int(row[4]),
             image_figures=images[str(row[0])][1] if str(row[0]) in images else None,
-            image_mib=images.get(str(row[0]), (0, (), 0))[0],
-            image_memory_mib=images.get(str(row[0]), (0, (), 0))[2],
+            image_mib=images.get(str(row[0]), none)[0],
+            image_memory_mib=images.get(str(row[0]), none)[2],
+            image_cpus=images.get(str(row[0]), none)[3],
         )
         for row in rows
     }
 
 
-def image_memory(connection: Any, devices: Iterable[str]) -> dict[str, int] | None:
-    """The RAM of the live image builds on each of `devices` that its report does not show yet (`IMAGE_MEMORY_SQL`,
-    one statement; a device without such a build is absent), for an admission that holds the placement lock and judged
-    its candidates by reservations read before it: the image RAM is then read under the lock like every other booking.
-    None, without a statement, while the hub counts no image build (`occupancy.counting_images`, the switch
-    `central_images` off): `Reserved.image_memory_mib` is 0 then, so the judgement is the one before."""
+def image_memory(connection: Any, devices: Iterable[str]) -> dict[str, tuple[int, int]] | None:
+    """The RAM and the cores of the live image builds on each of `devices` that its report does not show yet
+    (`IMAGE_MEMORY_SQL`, one statement; a device without such a build is absent), for an admission that holds the
+    placement lock and judged its candidates by reservations read before it: both are then read under the lock like
+    every other booking. None, without a statement, while the hub counts no image build (`occupancy.counting_images`,
+    the switch `central_images` off): `Reserved.image_memory_mib` and `Reserved.image_cpus` are 0 then, so the
+    judgement is the one before."""
     ids = sorted(set(devices))
     if not occupancy.counting_images():
         return None
     if not ids:
         return {}
-    return {str(row[0]): int(row[1]) for row in connection.execute(IMAGE_MEMORY_SQL, {"ids": ids}).fetchall()}
+    rows = connection.execute(IMAGE_MEMORY_SQL, {"ids": ids}).fetchall()
+    return {str(device): (int(memory), int(cpus)) for device, memory, cpus in rows}
 
 
 class Reads:
@@ -417,23 +425,6 @@ class Reads:
             self._read.update(missing)
         return {device: self._found[device] for device in wanted if device in self._found}
 
-    def placed_image(self, device: str, disk_mib: int, memory_mib: int) -> None:
-        """Count a live image build the caller placed on `device` in its own transaction after this read, with the disk
-        and the RAM its placement recorded (`agent_hub.images.store.place_pass`, which ranks up to `PLACE_LIMIT` builds
-        under one hold of the placement lock with one `Reads`): a read again would find the build not started and so
-        count both whole (`IMAGE_RESERVED_SQL`), so the device's reservation is the one a read again would give,
-        without the statement. Nothing while the hub counts no image build (`occupancy.counting_images`, as the read)
-        or for a device not read."""
-        found = self._found.get(device)
-        if found is None or not occupancy.counting_images():
-            return
-        self._found[device] = replace(
-            found,
-            work_mib=found.work_mib + disk_mib,
-            image_mib=found.image_mib + disk_mib,
-            image_memory_mib=found.image_memory_mib + memory_mib,
-        )
-
 
 def _restarts(found: Iterable[str]) -> tuple[tuple[str, int, int], ...]:
     """`Reserved.restarts` from `vm_id:disk_gib:memory_mib` of the statement, in MiB (`start_mib`)."""
@@ -441,36 +432,23 @@ def _restarts(found: Iterable[str]) -> tuple[tuple[str, int, int], ...]:
 
 
 def _pending(found: Iterable[str], vm_class: object, budget_mib: int | None) -> tuple[tuple[str, int, int], ...]:
-    """`Reserved.pending` from `wg:cores:waiting:booked` of the statement on a device of `vm_class` with the VM memory
-    budget `budget_mib`: per workgroup and program the disk (`vm_size.disk_gib`, `start_mib`) and the RAM
-    (`vm_size.memory_mib`) of the session VMs its sessions wait for; none on a device without a class, which takes no
-    placement."""
+    """`Reserved.pending` from `wg:cores:booked` of the statement on a device of `vm_class` with the VM memory budget
+    `budget_mib`: per workgroup the disk (`vm_size.disk_gib`, `start_mib`) and the RAM (`vm_size.memory_mib`) of one
+    session VM; none on a device without a class, which takes no placement."""
     if vm_class not in vm_size.CLASSES:
         return ()
     name = str(vm_class)
-    rows = []
-    for wg, cpus, waiting, _booked_too in (item.split(":") for item in sorted(found)):
-        memory = vm_size.memory_mib(int(cpus), name, budget_mib)
-        vms = sessionroom.vms_for(int(waiting), int(cpus), memory)
-        rows.append((wg, vms * start_mib(vm_size.disk_gib(int(cpus), name) * 1024), vms * memory))
-    return tuple(rows)
+    return tuple(
+        (wg, start_mib(vm_size.disk_gib(int(cpus), name) * 1024), vm_size.memory_mib(int(cpus), name, budget_mib))
+        for wg, cpus, _booked_too in (item.split(":", 2) for item in sorted(found))
+    )
 
 
 def _booked(found: Iterable[str], vm_class: object, budget_mib: int | None) -> int:
-    """`Reserved.booked_memory_mib` from the same rows as `_pending`: per workgroup and program the RAM of the session
-    VMs its waiting children need, which the bookings hold."""
-    if vm_class not in vm_size.CLASSES:
-        return 0
-    rows = [item.split(":") for item in found]
-    return sum(new_vms_mib(int(children), int(cpus), vm_class, budget_mib) for _wg, cpus, _all, children in rows)
-
-
-def new_vms_mib(sessions: int, cpus: int, vm_class: object, budget_mib: int | None) -> int:
-    """The RAM of the new session VMs of `cpus` cores that `sessions` sessions of one workgroup and program wait for on
-    a device of `vm_class` with the VM memory budget `budget_mib` (`sessionroom.vms_for`); `CHILD_VM_MIB` per VM on a
-    device without a class."""
-    memory = vm_size.memory_mib(cpus, str(vm_class), budget_mib) if vm_class in vm_size.CLASSES else CHILD_VM_MIB
-    return sessionroom.vms_for(sessions, cpus, memory) * memory
+    """`Reserved.booked_memory_mib` from the same rows as `_pending`: of each workgroup whose waiting sessions are all
+    children the RAM of its one session VM, at most `CHILD_VM_MIB`, which at least one booking holds."""
+    children = [item for item in found if item.endswith(":1")]
+    return sum(min(ram, CHILD_VM_MIB) for _wg, _disk, ram in _pending(children, vm_class, budget_mib))
 
 
 class Refusal(Enum):

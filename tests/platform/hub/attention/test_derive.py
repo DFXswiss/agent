@@ -18,6 +18,7 @@ from tests.platform.contracts.harness import CONTRACTS
 MAIN = uuid.UUID(int=1)
 OP = uuid.UUID(int=2)
 OLDER = uuid.UUID(int=3)
+PERSON = uuid.UUID(int=4)
 WAIT_UNTIL = datetime(2026, 12, 19, 18, 0, tzinfo=UTC)
 
 
@@ -360,6 +361,42 @@ def test_every_outcome_of_every_table_is_a_listed_reason_of_its_category() -> No
             Attention("needs_decision", "credit_empty", "session", MAIN),
         ),
         (_inputs("idle", main_state="stopped", main_reason="agent_exited"), Attention("done", "idle")),
+        # ADR-2911: an open step waits for its person until the task is closed - without a session, after one worked on
+        # it, while one works, waits or failed, and before its own pull request and conflict
+        (_inputs("idle", main_id=None, step_of=PERSON), Attention("needs_decision", "assigned", "user", PERSON)),
+        (
+            _inputs("idle", main_state="idle", step_of=PERSON, pull="merge", conflict_untold=True),
+            Attention("needs_decision", "assigned", "user", PERSON),
+        ),
+        (
+            _inputs("idle", main_id=None, step_of=PERSON, assigned_to=PERSON),
+            Attention("needs_decision", "assigned", "user", PERSON),
+        ),
+        (
+            _inputs("idle", main_state="idle", main_reason="credit_exhausted", step_of=PERSON),
+            Attention("needs_decision", "assigned", "user", PERSON, need="credit_empty"),
+        ),
+        (
+            _inputs("scheduling", task_reason="no_device", main_state="requested", step_of=PERSON),
+            Attention("needs_decision", "assigned", "user", PERSON, need="device_missing"),
+        ),
+        (
+            _inputs("idle", main_state="suspended", main_wait_until=WAIT_UNTIL, main_dfx_choice=True, step_of=PERSON),
+            Attention("needs_decision", "assigned", "user", PERSON, need="quota_choice"),
+        ),
+        (
+            _inputs("idle", main_state="suspended", main_wait_until=WAIT_UNTIL, step_of=PERSON),
+            Attention("needs_decision", "assigned", "user", PERSON),
+        ),
+        *(
+            (_inputs(state, main_state=main, step_of=PERSON), Attention("needs_decision", "assigned", "user", PERSON))
+            for state, main in (("scheduling", None), ("starting", "agent_starting"), ("working", "working"))
+        ),
+        (
+            _inputs("failed", main_state="failed", step_of=PERSON),
+            Attention("needs_decision", "assigned", "user", PERSON),
+        ),
+        (_inputs("closed", main_id=None, step_of=PERSON), Attention("done", "closed")),
     ],
 )
 def test_derivation(inputs: Inputs, expected: Attention) -> None:

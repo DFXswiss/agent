@@ -10,7 +10,6 @@ Until then this decision holds as written.
 The open point of the addendum of 2026-12-12 is decided by rule [E-92](../KONZEPT.md#e-92) (2026-12-19, [ADR-1774](1774-every-vm-is-self-contained-and-placed-independently.md)): the binding of a test run to its session's device is not accepted, a test run moves to a device with room without a copy at the hub, and moving a task is no way to place one of its VMs; the withdrawal of section 8 stays.
 Corrected by the owner's sharpening of [E-78](../KONZEPT.md#e-78) point 6 of 2026-12-22 (ADR-2020 D-2020-14): where this text puts a work VM, a test run or a CI check on the device of its session or controller, it describes today's state, an open deviation, never a rule.
 That holds for "A work VM runs on the device of the session that uses it", for a child that "always stays on the parent's device" and for the addendum of 2026-12-12; packages ML-17 to ML-20 of [runner-host-inventory.md](../runner-host-inventory.md) end it.
-Amended by [ADR-3028](3028-a-new-session-joins-a-running-session-vm-of-its-program.md) (2026-12-26): sections 1 and 7, a child that joins a running session VM of its workgroup and program needs no room of the device and books nothing there; the others book the new VMs they need together.
 Amended by [ADR-1284](1284-the-least-strained-device-first.md) decision 6 (2026-12-15, the owner's rule that a bug fix never sits behind a switch): the hub switch `AGENT_HUB_CAPACITY_MOVE` is removed, and everything this decision puts behind it is always on.
 Amended by [ADR-820](820-a-device-decides-nothing.md) (2026-12-21, rule E-76, work package WP-00): the idle time of a session (`SESSION_IDLE_SECONDS`), the queue time of a work VM (`WORKVM_QUEUE_SECONDS`) and the time a stopped work VM is kept (`WORKVM_KEEP_STOPPED_SECONDS`) are the hub's `idle.session_s`, `queue.workvm_s` and `idle.workvm_keep_stopped_s`, sent in the device state's `decisions`.
 
@@ -630,6 +629,8 @@ the source and the target device.
   waits at most 180 s for the final checkpoint (`wait_final`); after that it restores the newest one it has.
 - The subagents of a moved task end with the released main session, with their own work VMs: their conversations
   end, and a later `subagent.instruct` to one of them fails; the main agent asks for new ones.
+  Since 2026-12-26 a subagent that worked and has not ended keeps the task on its device instead (addendum of
+  the review of #672, item 10), so this holds only for subagents that never took a prompt.
 - The case of the incident - a turn whose work VM start waits - moves at once when the turn has had no effect outside
   the platform yet; the repeated turn starts from the final checkpoint, so its earlier reads are in its conversation,
   when that checkpoint is within the limit (a final checkpoint above `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES`, 32 MiB by
@@ -914,8 +915,14 @@ open, it is recorded here; the sections above stay as accepted.
       session goes to the end of that order, so two sessions that keep answering `busy` never take both releases of
       every round while another session of the device is never asked.
       Since 2026-12-26 the job also leaves a session that answered `busy` between its turns alone for 5 minutes
-      (`marks.BUSY_WAIT`), since the device answers so for as long as a move would lose files git does not hold
+      from that answer (`marks.BUSY_WAIT`), since the device answers so for as long as a move would lose files git does not hold
       (05-runner.md section 6.7); a prompt, `move_after_turn` and the cut do not wait for it.
+      Every `busy` counts, also one to a refused cut or one with a turn after it, so the relief of a short device
+      may come 5 minutes later; the simple rule is kept, since what caused the answer seldom goes sooner.
+      The time is its own and not `MOVE_COOLDOWN` (30 minutes), which the balancing step uses after the same answer:
+      balancing only evens out the load and can wait, while a short device needs its room back soon.
+      A subagent that worked on the device and has not ended keeps its task there, idle or not (`subagent_files`): its
+      files exist only in its own workspace (ADR-1452, 05-runner.md section 6.7).
     - A person's stop ends the hold (section 3 step 1): while the session is `stopping` with `device_short`, the hub
       holds back its prompts (whatever the switch says) and, behind the switch, refuses its task's operations only as
       long as no person asked to stop it

@@ -29,8 +29,9 @@ applies its answer (KONZEPT E-76):
   asked one - read without a number, a pull request whose current head is another (`BROKEN`): never `COMMENTS`, never
   an exception.
 - `follows(repo, base)`: whether Review 2 of such a pull request follows the hub's merge (`limits.review2_after`, named
-  by the hub only while its switch `hub_self_merge` is on; ADR-1153, amendment of 2026-12-24): the approval gate then
-  holds no merge on that Review 2 (`approval_gate.record_reasons`).
+  by the hub only while its switch `hub_self_merge` is on; ADR-1153, amendments of 2026-12-24 and 2026-12-27): the
+  approval gate then holds no merge for a missing Review 2, only for one with a merge blocker
+  (`approval_gate.record_reasons`).
 - `Reviews.review1_at()`: the time of the clean, counting Review 1 record of the head (`at` of `review1`), '' without
   one; the approval gate gives it the guard for the order of the local CI report to Review 1 while the records decide
   (`approval_gate.read_facts`), in the place of the first defect-free Review 1 comment's time.
@@ -109,7 +110,7 @@ def published() -> bool | None:
 
 def follows(repo: str, base: str) -> bool:
     """Whether Review 2 of a pull request of `repo` into `base` follows the hub's merge (`AFTER`): the approval gate
-    then holds no merge on that Review 2 (`approval_gate.record_reasons`)."""
+    then holds no merge while that Review 2 is missing (`approval_gate.record_reasons`)."""
     return (repo.lower(), base) in AFTER[0]
 
 

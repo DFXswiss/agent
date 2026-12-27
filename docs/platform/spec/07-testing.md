@@ -282,7 +282,7 @@ and the agent tool.
   - Steps (summary): Two devices (second runner instance with its own home on the runner device) assigned to one wg; a second wg with first one of them, then both; a device with one VM slot for two wgs
   - Asserted outcomes: Scheduler order of 03 §4.6.2 (ADR-1452, ADR-819): the device is one the order allows by the database as it stood at the placement - the fewest work units, then the lowest stored load score (`hub.device.load_score`), both devices on a full tie (they take turns by `hub.placement_turn`);
     only assigned devices are candidates; the estimate follows the wg's VM on the chosen device (running 2500 ms, stopped 6500 ms, a pool VM 3000 ms);
-    a device where a running VM of the wg and the session's program has room goes before that order (ADR-3028); a device that refused for lack of capacity is left out until its next heartbeat
+    a running VM of the wg attracts nothing when the other device's score is not higher; a device that refused for lack of capacity is left out until its next heartbeat
 - ID: E2E-39
   - Name: Existing user joins a further org
   - Topology: both
@@ -314,7 +314,7 @@ and the agent tool.
   - Topology: T1
   - Steps (summary): Runner with work VMs in self mode (no fixed number of VMs); the session checks out a repository through the platform, requests a work VM without a size, runs the failing tests as root, fixes the code, runs them green and opens a draft pull request.
     A follow-up prompt starts a web service in the same VM, reads its page with the VM's browser and requests a work VM of 4 cores, which is offered nowhere (a work VM has exactly 1 core, KONZEPT E-97, ADR-2054); the task is closed.
-  - Asserted outcomes: The work VM has 1 core and 2048 MiB and no size name, cloned on demand (its start time recorded); `workvm.run` items in the chat with exit codes 1 then 0; draft PR #1 on the double; the page text in the answer; one VM per task.
+  - Asserted outcomes: The work VM has 1 core and 2048 MiB and no size name, cloned on demand (its start time recorded); no `workvm.run` or `workvm.state` event is stored (ADR-3022); draft PR #1 on the double; the page text in the answer; one VM per task.
     The request of 4 cores is refused with `vm_size_invalid` and the sentence `work_vm.message` of the catalogue, and the answer names that refusal.
     After closing the task the VM row is `deleted` with `task_closed` and 1 core (KOR-43: the device state names the task closed and the runner deletes its VMs before its sessions stop); no plaintext at the hub.
     Deviation from the egress rule: connections of a work VM's host agent are recorded, not refused (a work VM has internet by design, ADR-059); the scenario itself needs none.
@@ -377,7 +377,8 @@ and the agent tool.
 - ID: E2E-58
   - Name: Situation view (KOR-39, ADR-076)
   - Topology: T1
-  - Steps (summary): A session asks a person with `human.question` and ends its turn → entry under "Needs your decision" with the question opened in the browser, one `task.attention` notification, the answer from the situation view continues the same session; an approval asked with `human.approval` → "Approve" in the situation view sends exactly `Approved.` and the session goes on;
+  - Steps (summary): A session tries `human.question` and is refused (ADR-2911), then records an open step with `person.request` for the task owner and ends its turn → the step stands under the open steps of Home with its title opened in the browser, one `task.attention` notification;
+    the person closes the step → it leaves Home and the platform wakes the same session, which finishes;
     a main agent whose subagent still works → "Running" with "Helpers are working" and the subagent in the tree; plaintext scan
 - ID: E2E-59
   - Name: GitHub with every repository (rule E-29, KOR-65, ADR-077)
@@ -419,7 +420,7 @@ and the agent tool.
   - Topology: T1
   - Steps (summary): Runner with work VMs in self mode (no fixed number of VMs, warm pool of two); the session runs one command in its work VM (implicit start), runs the tests with `test.run` (red, printing more than 1 MiB), fixes the code, runs them again (green) and opens a draft pull request; the user sees the red run's card; the task is closed
   - Asserted outcomes: Operation results `failed` (exit code 1, a log reference over 1 MiB, kept nowhere) then `passed` (exit code 0), each in its own run VM deleted with `run_ended` right after its run; the hub holds no object of kind `log` or `workspace` of the task (ADR-080 and ADR-631, addenda of 2026-12-12); `test.run` events and chat cards for both runs;
-    the red card says "Full log not kept by the hub" without a viewer; the implicit start wrote `starting` before `created`;
+    the red card says "Full log not kept by the hub" without a viewer; the work VM started implicitly by the runner's record, and no `workvm.state` event is stored (ADR-3022);
     after closing the task the work VM is `deleted` with `task_closed`; run VM start times in the artefacts; no plaintext at the hub.
     Duplicates during a run, a restart in the middle of a run, the time limit, credit used up and the runtime charges of work and run VMs are covered by the runner's tests with real PostgreSQL
 - ID: E2E-63
@@ -647,7 +648,7 @@ read of foreign data, no egress, attempt journaled.
   - Content: Contracts version computed by `scripts/contracts_version.py` equal in both checkouts (pre-check of every E2E run)
 - ID: CON-05
   - Content: Stored forms (03-api.md §10, owner decision of 2026-12-12): every event and row of the hub that an operation, a run or the laptop bridge writes carries no file contents - `tests/platform/runner/operations/test_contentfree.py` (each type's stored form of the ops fixtures is a valid `stored_result` without content, and an answer from it fits the session's result contract),
-    the producers' tests (`operation.params`/`operation.result` of the pipeline, `test.run`, `workvm.run` of a work VM and a Mac), `tests/platform/hub/hostbridge` (no row or audit holds the relayed parameters or answer) and the fixtures of `contracts/fixtures/events/operation.{params,result}`
+    the producers' tests (`operation.params`/`operation.result` of the pipeline, `test.run`), `tests/platform/hub/hostbridge` (no row or audit holds the relayed parameters or answer) and the fixtures of `contracts/fixtures/events/operation.{params,result}`
 - ID: MIG-01..MIG-nn
   - Content: One per migration file (hub and runner): applies on the previous schema with fixtures; checksum mismatch refused; `unchanged` on re-run
 
@@ -936,7 +937,7 @@ Every other spec runs in `ci` only.
 - Command: `make platform-test-affected [SINCE=<rev>]` (agent)
   - Where: any work device
   - Content: the tests the change since `SINCE` (default `HEAD^1`, the branch before a merge commit) touches, plus the top-level tests (`scripts/affected_tests.py`), and `make platform-web-check` (`npm run build:check`: the release checks of the web build with the first-load budget) when `web/` differs from `SINCE` or from where the branch left `WEB_BASE` (default `origin/develop`;
-    a revision git cannot resolve runs it as well); which of them run, and how, says [`images/harness/RULES.md`](https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures) (HOT-43)
+    a revision git cannot resolve runs it as well); which of them run, and how, says [`images/harness/topics/tests.md`](https://github.com/DFXswiss/agent/blob/develop/images/harness/topics/tests.md) (HOT-43)
 - Command: `make platform-ci-linux` (agent)
   - Where: runner device
   - Content: Linux-only guest tests inside the `guest-ci` VM, coverage copied back and combined; the web build of the runner device (macOS) compared with the one of the VM below another directory: equal build hash or red (06-web.md §10.3, HOT-18)
@@ -1145,7 +1146,7 @@ pull request (`scripts/agent_ci_check.py`, [ADR-817](../adr/817-ci-never-queues-
     The job `e2e static` also runs the check of the launcher (`make launcher-check`) and right after it the guard of its build (`python3 -I scripts/light_consistency.py launcher`), which no automatic job runs since the amendment on runners of their own to ADR-1998; the row of its run `web/static checks of the end-to-end tests` in `docs/platform/test-results.csv` documents the last result.
 - Workflow: `platform-web-e2e.yml`
   - Trigger: manual on any branch (ADR-854, ADR-863), and called by `heavy-results.yml`, which a person starts ([ADR-2559](../adr/2559-releases-need-fresh-results-of-the-heavy-tests.md))
-  - Jobs: `vitest`, one `shard` per shard of `web/e2e/shards/plan.ts`, and `merge`; `merge` has no row in the result file ([ADR-2663](../adr/2663-one-row-per-heavy-test-run.md)), and what the releases need says ["What a pull request tests and measures"](https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures)
+  - Jobs: `vitest`, one `shard` per shard of `web/e2e/shards/plan.ts`, and `merge`; `merge` has no row in the result file ([ADR-2663](../adr/2663-one-row-per-heavy-test-run.md)), and what the releases need says ["What a pull request tests and measures"](https://github.com/DFXswiss/agent/blob/develop/images/harness/topics/tests.md)
     - `cancelled` (2 minutes): needs `merge`, runs in every dispatched run (`always()`), holds only `contents: read` and `statuses: write`, and posts `error` (`cancelled`) for the suite's status only when its aggregator ended `skipped` or `cancelled` after a cancel ([ADR-2111](../adr/2111-dispatched-runs-report-a-commit-status.md), amendment of 2026-12-23).
       It has no row in the result file, since it tests nothing.
     - Why shards: in one job every lane, the hubs, PostgreSQL and the instrumented build shared four cores; run 50335808712 ended at its 90 minutes with 78 failures and 502 passed, run 50316507542 with 179 failures.

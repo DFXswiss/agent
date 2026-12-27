@@ -9,8 +9,7 @@ neither a platform operator nor a production release closed it for new sessions 
 here on every placement; ADR-075 addenda 11 and 12: a closed device counts exactly as an offline one, also as a chosen
 device). The workgroup's VMs on a
 device come from `hub.vm` (rows reported by the runner; every state but `deleted`: `running`, `stopped`, any other
-counts as `other`), each with its occupying sessions (`hub.session` with that `vm_id` in a state of `OCCUPYING`), the
-programs of its sessions and whether it has room for one more (`agent_hub.scheduler.sessionvms`, ADR-3028);
+counts as `other`), each with its occupying sessions (`hub.session` with that `vm_id` in a state of `OCCUPYING`);
 the sessions of the workgroup placed on the
 device without a VM yet are its *pending* sessions. A device assigned only through the organization (`org_device`, no
 explicit assignment batch delivered its keys) needs the wraps of the workgroup's and the org's current keys for itself
@@ -133,7 +132,7 @@ from agent_hub.features import (
 from agent_hub.macbooking import store as mac_store
 from agent_hub.monitor import keys as monitor_keys
 from agent_hub.platformjoin.sql import self_joined
-from agent_hub.scheduler import delivery, diskroom, health, occupancy, reach, sessionvms, settings
+from agent_hub.scheduler import delivery, diskroom, health, occupancy, reach, settings
 from agent_hub.scheduler.canary import with_canary
 from agent_hub.scheduler.core import (
     FREE_CPU,
@@ -141,7 +140,10 @@ from agent_hub.scheduler.core import (
     FREE_FULL_MILLI,
     FREE_MEMORY,
     NO_DEVICE,
+    OTHER,
     PLATFORM_ACCESS_REQUIRED,
+    RUNNING,
+    STOPPED,
     Candidate,
     Capacity,
     Decision,
@@ -149,6 +151,7 @@ from agent_hub.scheduler.core import (
     Load,
     NoPlacement,
     Placement,
+    Vm,
     choose,
 )
 
@@ -330,6 +333,25 @@ def online_after(now: datetime, online_seconds: int) -> datetime:
     return now - timedelta(seconds=online_seconds)
 
 
+def _state(state: str) -> str:
+    return state if state in (RUNNING, STOPPED) else OTHER
+
+
+def _vms(connection: Connection, wg_id: UUID | str) -> dict[str, list[Vm]]:
+    """The live VMs of the workgroup per device with their occupying sessions, ordered by VM ID."""
+    found: dict[str, list[Vm]] = {}
+    for device, vm_id, state, sessions, disk_gib in connection.execute(
+        "SELECT v.device_id, v.id, v.state, (SELECT count(*) FROM hub.session s WHERE s.vm_id = v.id"
+        " AND s.state = ANY(%s)), coalesce(v.disk_gib, 0) FROM hub.vm v WHERE v.wg_id = %s AND v.state <> 'deleted'"
+        " ORDER BY v.id",
+        (list(OCCUPYING), wg_id),
+    ):
+        found.setdefault(str(device), []).append(
+            Vm(str(vm_id), _state(str(state)), int(sessions), int(disk_gib) * 1024)
+        )
+    return found
+
+
 def _rows(
     connection: Connection,
     wg_id: UUID | str,
@@ -420,30 +442,26 @@ def structural_sql(*, run: bool = False) -> str:
 
 
 def other_structural_sql() -> str:
-    """The statement of `other_structural`: named parameters `wg`, `device`, `feature` and `runtime`. One probe of the
+    """The statement of `other_structural`: named parameters `wg`, `device` and `features`. One probe of the
     workgroup's assignments with the joins and conditions of `candidates_sql` (`ASSIGNED`, `structural_sql`), stopped
-    at the first device found (`EXISTS`); a `runtime` other than NULL asks the announcement `with_runtime` asks."""
+    at the first device found (`EXISTS`) that announced every one of `features`."""
     return (
         "SELECT EXISTS (SELECT 1"
         + ASSIGNED
         + " WHERE a.wg_id = %(wg)s AND a.unassigned_seq IS NULL AND a.device_id <> %(device)s"
-        " AND %(feature)s = ANY(d.features) AND (%(runtime)s::text IS NULL OR %(runtime)s::text = ANY(d.features))"
-        + structural_sql()
-        + ")"
+        " AND d.features @> %(features)s::text[]" + structural_sql() + ")"
     )
 
 
-def other_structural(
-    connection: Connection, wg_id: UUID | str, device_id: UUID | str, feature: str, *, runtime: str | None = None
-) -> bool:
-    """Whether the workgroup has a device other than `device_id` that announced `feature` - and `runtime`, the device
-    feature of the program a task is pinned to (`runtime_of`), as `with_runtime` and `inputs` ask it - and that the
-    conditions of `candidates` that do not depend on the moment let through (`structural_sql`): it may be offline,
-    stale, below the minimum runner version, without keys or full now and still take work once that passes, while a
-    device those conditions leave out never does (a class that does not offer the workgroup's session VM size, a
-    central certificate, a self-joined device without platform access, a device that does not run the task's program).
-    One statement (`other_structural_sql`)."""
-    params = {"wg": wg_id, "device": device_id, "feature": feature, "runtime": runtime}
+def other_structural(connection: Connection, wg_id: UUID | str, device_id: UUID | str, features: Iterable[str]) -> bool:
+    """Whether the workgroup has a device other than `device_id` that announced every one of `features` - the protocol
+    feature the child needs, the runtime of the program its task is pinned to (`runtime_of`) and of its own program, as
+    `with_runtime` and `inputs` ask them - and that the conditions of `candidates` that do not depend on the moment let
+    through (`structural_sql`): it may be offline, closed for new sessions, stale, below the minimum runner version,
+    without keys or full now and still take work once that passes, while a device those conditions leave out never does
+    (a class that does not offer the workgroup's session VM size, a central certificate, a self-joined device without
+    platform access, a device that does not run the program). One statement (`other_structural_sql`)."""
+    params = {"wg": wg_id, "device": device_id, "features": list(features)}
     row = connection.execute(other_structural_sql(), params).fetchone()
     return bool(row is not None and row[0])
 
@@ -504,7 +522,7 @@ def candidates(
     # ML-22: only while the switch `placement_free_figure` is on does the statement read the free figure
     # (`free_placement`), and never for a placed test run's targets (`starts._run_ranked`, ADR-1776)
     by_free = free_placement() and not run
-    session_vms = sessionvms.read(connection, wg_id, now)
+    vms = _vms(connection, wg_id)
     found = _rows(connection, wg_id, now, online_seconds, by_free=by_free, run=run)
     unpaid = bool(found) and credit.exhausted(connection, found[0][8], now)
     failed = health.failures(connection, now, [str(row[0]) for row in found])
@@ -521,9 +539,8 @@ def candidates(
         Candidate(
             device_id=str(row[0]),
             online=bool(row[2]),
-            capacity=Capacity.of(row[1]),
-            vms=tuple(session_vms.vms.get(str(row[0]), ())),
-            awaiting=session_vms.awaiting.get(str(row[0]), {}),
+            capacity=capacity,
+            vms=tuple(vms.get(str(row[0]), ())),
             pending=int(row[4]),
             refused=bool(row[3]),
             keys=not row[5] or bool(row[6]),
@@ -536,12 +553,12 @@ def candidates(
             cores=occupancy.cores(row[1]),
             session_cpus=int(row[12] or 0),
             session_disk_mib=_session_disk_mib(row[12], row[13]),
-            session_memory_mib=_session_memory_mib(row[12], row[13], row[1]),
+            session_memory_mib=_session_memory_mib(row[12], row[13], capacity),
             reserved=reserved.get(str(row[0]), diskroom.NONE),
             free_milli=int(row[15]) if by_free and row[15] is not None else None,
             read_at=now,
         )
-        for row in found
+        for row, capacity in ((row, Capacity.of(row[1])) for row in found)  # each stored capacity read once
     ]
 
 
@@ -553,12 +570,12 @@ def _session_disk_mib(cpus: Any, vm_class: Any) -> int:
     return vm_size.disk_gib(int(cpus), str(vm_class)) * 1024
 
 
-def _session_memory_mib(cpus: Any, vm_class: Any, stored: Any) -> int:
-    """The RAM of a new session VM of `cpus` cores on a device of `vm_class` whose stored capacity is `stored`
+def _session_memory_mib(cpus: Any, vm_class: Any, capacity: Capacity) -> int:
+    """The RAM of a new session VM of `cpus` cores on a device of `vm_class` and `capacity`
     (`vm_size.memory_mib` with its VM memory budget); 0 when either is unknown (`_session_disk_mib`)."""
     if not cpus or vm_class not in vm_size.CLASSES:
         return 0
-    return vm_size.memory_mib(int(cpus), str(vm_class), Capacity.of(stored).vm_memory_budget_mib or None)
+    return vm_size.memory_mib(int(cpus), str(vm_class), capacity.vm_memory_budget_mib or None)
 
 
 def _reservations(
@@ -799,8 +816,6 @@ def monitor_holder(
     return any(usable(item) and item.device_id not in missing for item in rest)
 
 
-_PROGRAM_OF = {feature: program for program, feature in RUNTIME_FEATURES.items()}
-"""The agent program of each runtime feature (`with_runtime`)."""
 PROGRAM = "SELECT agent_program FROM hub.task_combination WHERE task_id = %s"
 
 
@@ -817,9 +832,7 @@ def runtime_of(connection: Connection, task_id: UUID | str | None) -> str | None
 
 
 def with_runtime(connection: Connection, found: list[Candidate], runtime: str | None) -> list[Candidate]:
-    """The candidates that announced `runtime` (all of them for None): the devices that run the task's program, or the
-    child's own. Each then stands for a session of that program, which decides the VMs it may join
-    (`Candidate.program`, ADR-3028); a feature that is no program's runtime leaves the program as it is."""
+    """The candidates that announced `runtime` (all of them for None): the devices that run the task's program."""
     if runtime is None or not found:
         return found
     announced = {
@@ -829,9 +842,7 @@ def with_runtime(connection: Connection, found: list[Candidate], runtime: str | 
             ([item.device_id for item in found], runtime),
         )
     }
-    program = _PROGRAM_OF.get(runtime)
-    kept = [item for item in found if item.device_id in announced]
-    return kept if program is None else [replace(item, program=program) for item in kept]
+    return [item for item in found if item.device_id in announced]
 
 
 def no_runtime(runtime: str) -> NoPlacement:

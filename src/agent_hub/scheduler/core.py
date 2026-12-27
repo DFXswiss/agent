@@ -39,11 +39,9 @@ that fails one point is no candidate, whatever its score:
    chosen goes only to a device that announced `task.model` - an older runner reads past `model_required` and would
    run the access default instead (`agent_hub.scheduler.load.with_model`); a task without a chosen model goes anywhere;
 4. **a fresh score** (`Load.fresh`);
-5. **room for the session** (`Candidate.fit`, ADR-3028): a running session VM of the workgroup and of the session's
-   program there has room for it (`Vm.room`, `agent_hub.scheduler.sessionvms`), or such a VM is on its way and has
-   (`Candidate.awaited`): the session joins it and is charged nothing of the device. Else its really free CPU, RAM and
-   disk hold one new session VM of the workgroup's size, the same question for every device (KONZEPT E-78 and E-84
-   point 1, ADR-2928), also for a stopped VM that is restarted:
+5. **room for the session** (`Candidate.fit`): **one question, the same for every device** (KONZEPT E-78 and E-84
+   point 1, ADR-2928): do its really free CPU, its really free RAM and its really free disk hold one new session VM of
+   the workgroup's size?
    - *CPU* (`Candidate.cpu_short`): the device's cores times the share its fresh load measurement leaves free hold the
      VM's cores;
    - *RAM* (`Candidate.memory_short`): the measured free RAM beyond the host's reserve, less the RAM of the work VMs
@@ -51,14 +49,10 @@ that fails one point is no candidate, whatever its score:
    - *disk* (`Candidate.disk_short`, `agent_hub.scheduler.diskroom`): the measured free space less the reserve and less
      every promise holds what a new VM takes at its start.
    No number decides: no slot, no pool VM, no session and no VM is counted, no promise of RAM or disk already in a
-   measurement is weighed again, and no worst case is assumed. A figure the device does not report is not judged and
-   never guessed. The countdown estimate (`Candidate.estimate_ms`) is 2500 ms in a running VM, 6500 ms in a stopped
-   one, else 3000 ms with a ready pool VM and 8000 ms without;
-5a. **a VM that is there before a new one** (ADR-3028, `_reusing`; only for a new session, `choose`): while a device has
-   a running VM the session joins, a device without one is no candidate; then one with a VM on its way, then one with a
-   stopped VM of the program, then a new VM. A running VM that drains for a newer image takes a session only where no
-   device can make a new one. A chosen device goes before it (below), and a device that is avoided, fails (point 8) or
-   delivers late (point 9) offers nothing to join while another one is there;
+   measurement is weighed again, and no worst case is assumed. A VM of the workgroup on the device, running or stopped,
+   neither helps nor hinders: it only gives the countdown estimate (`Candidate.estimate_ms`: a running VM 2500 ms, a
+   stopped one 6500 ms, another state or a new VM 3000 ms with a ready pool VM and 8000 ms without). A figure the
+   device does not report is not judged and never guessed;
 6. **not refused since its last report** (`Candidate.refused`, KOR-14, ADR-049, ADR-2928): a device that refused a
    session of any workgroup for lack of capacity is no candidate until its next heartbeat; then it is judged from its
    report like every other device. There is no last resort: when no device is eligible the session waits.
@@ -79,10 +73,12 @@ that fails one point is no candidate, whatever its score:
    eligible, so a workgroup with one device is never stopped by it. Judged with and without `strain`.
 9. **no delayed runner while another device delivers** (`agent_hub.scheduler.delivery`): a device on which at least
    `delivery.DELAYED_THRESHOLD` prompts wait longer than `delivery.SLOW_SECONDS` for their delivery
-   (`Candidate.prompts_waiting`, measured by the hub, never reported) is no candidate while at least one device that
-   passed the points above has fewer; when every such device is delayed, all stay eligible, so a workgroup with one
-   device is never stopped by it. Judged with and without `strain` (`passed_over`). The load score does not show it:
-   the runner is one process, so the machine can be free while the runner is at its limit.
+   (`Candidate.prompts_waiting`, measured by the hub, never reported) is no candidate of a new session (`choose`) while
+   at least one device that passed the points above has fewer; when every such device is delayed, all stay eligible, so
+   a workgroup with one device is never stopped by it. The load score does not show it: the runner is one process, so
+   the machine can be free while the runner is at its limit. The targets of ADR-631 (a move, a child), a placed test
+   run and a placed work VM are tested for their room only after the order, so there such a device comes after every
+   other one instead (`order`): it still takes the work when no other device has the room for it.
 
 **An attempt after a start failure goes elsewhere** (`choose(avoid=...)`, `agent_hub.scheduler.health.avoided`): the
 device the failed start was on is left out of the devices the whole judgment (points 1-9 over all candidates) found
@@ -136,9 +132,8 @@ from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
-from agent_hub.agents.combinations import CLAUDE_CODE
 from agent_hub.device.runner_version import BELOW_MINIMUM_VERSION
-from agent_hub.scheduler import counters, diskroom, occupancy, sessionroom
+from agent_hub.scheduler import counters, diskroom, occupancy
 from agent_hub.scheduler.delivery import DELAYED_THRESHOLD
 from agent_hub.scheduler.health import FAILING_THRESHOLD
 from agent_hub.vm_size import SIZES, SOLD, disk_gib
@@ -193,10 +188,6 @@ NO_SUBSCRIPTION = "subscriptions"
 """The point a device that opens none of the subscriptions the session may run on fails on in the placement log
 (point 2a, `Candidate.reaches`)."""
 RUNNING, STOPPED, OTHER = "running", "stopped", "other"
-REUSE_JOIN, REUSE_AWAIT, REUSE_RESTART, REUSE_NONE, REUSE_LAST = range(5)
-"""What a new session uses on a device, the first that applies (`Fit.reuse`, ADR-3028)."""
-NEW_VM_ELSEWHERE = "running_vm_elsewhere"
-"""The point a device fails on in the placement log while another one has a VM the session joins (point 5a)."""
 CAPACITY_KEYS = ("vm_memory_budget_mib", "vm_memory_used_mib", "vm_slots_total", "vm_slots_free", "pool_ready")
 OPTIONAL_KEYS = (
     "cpus",
@@ -544,33 +535,13 @@ class Capacity:
 
 @dataclass(frozen=True)
 class Vm:
-    """A live VM of the workgroup on a candidate: `running`, `stopped` or `other`, its occupying sessions and whether it
-    takes one more (`agent_hub.scheduler.sessionvms`)."""
+    """A live VM of the workgroup on a candidate: `running`, `stopped` or `other`, and its occupying sessions."""
 
     vm_id: str
     state: str
     sessions: int = 0
     disk_mib: int = 0
     """Its disk (`hub.vm.disk_gib`); 0 when unknown."""
-    programs: frozenset[str] = frozenset()
-    """The agent programs of its sessions that have not ended, also of the ones on their way to it; empty: any."""
-    room: bool = False
-    """It runs and really has room for one more session (`agent_hub.scheduler.sessionroom.takes`)."""
-    outdated: bool = False
-    """Its device reports a newer image for it: it drains, and takes a session only where no new VM can be had."""
-    place: tuple[int, int] = (0, 0)
-    """Its place among the VMs that take a session, smaller first (the order of ADR-1872)."""
-
-    def of(self, program: str) -> bool:
-        """A session of `program` may share it: it holds no session of another program (ADR-3028)."""
-        return self.programs <= {program}
-
-
-def best_vm(vms: Iterable[Vm], program: str, *, first: str | None = None, outdated: bool = False) -> Vm | None:
-    """The VM a new session of `program` joins: of the running ones of its program with room (`outdated`: of those that
-    drain instead) the VM `first` when it is one of them, else the first by `place`, ties by VM ID."""
-    fitting = [vm for vm in vms if vm.room and vm.outdated == outdated and vm.of(program)]
-    return min(fitting, key=lambda vm: (vm.vm_id != first, vm.place, vm.vm_id), default=None)
 
 
 def _disk_strained(figures: Mapping[str, int], smallest: int) -> bool:
@@ -588,23 +559,14 @@ def _disk_strained(figures: Mapping[str, int], smallest: int) -> bool:
 @dataclass(frozen=True)
 class Fit:
     """Whether a candidate has room for one more session and where it would start: its level (1 a running VM of the
-    workgroup, 2 a stopped one, 3 a new VM; 0 = no room) and whether that needs a new VM. The level says yes or no
-    (`level > 0`) and gives the countdown estimate; `reuse` orders (ADR-3028)."""
+    workgroup, 2 a stopped one, 3 a VM in another state or a new VM; 0 = no room) and whether that needs a new VM. The
+    level says yes or no (`level > 0`) and gives the countdown estimate; it orders nothing (ADR-819 section 5)."""
 
     level: int
     new_vm: bool
     short: str = field(default="", compare=False)
     """What was short where there is no room (level 0), for the placement log: `cpu need=… free=…` in cores,
     `memory need_mib=… free_mib=…` or `disk need_mib=… free_mib=…`; not part of the decision."""
-    reuse: int = field(default=REUSE_NONE, compare=False)
-    """What the session uses there, the cheaper first: `REUSE_JOIN` a running VM of its program with room,
-    `REUSE_AWAIT` one on its way, `REUSE_RESTART` a stopped one, `REUSE_NONE` a new VM, `REUSE_LAST` a running one that
-    drains for a newer image, because nothing else fits."""
-
-    @property
-    def charged(self) -> bool:
-        """The session needs the CPU, RAM and disk of a whole VM: a new one or a restarted one."""
-        return self.reuse in (REUSE_RESTART, REUSE_NONE)
 
 
 @dataclass(frozen=True)
@@ -616,12 +578,8 @@ class Candidate:
     capacity: Capacity
     vms: tuple[Vm, ...] = ()
     pending: int = 0
-    """Sessions of the workgroup placed on this device that have no VM yet; shown, and decides nothing."""
-    program: str = CLAUDE_CODE
-    """The agent program of the session being placed: it shares a VM only with sessions of that program (ADR-3028)."""
-    awaiting: Mapping[str, int] = field(default_factory=dict)
-    """By program the workgroup's sessions placed on this device a moment ago that wait for a VM of their own there
-    (`agent_hub.scheduler.sessionvms.AWAIT`)."""
+    """Sessions of the workgroup placed on this device that have no VM yet: only whether a new VM is awaited there
+    already (`Fit.new_vm`, the placement log); never whether there is room."""
     refused: bool = False
     """The device refused a session of any workgroup with `capacity_exhausted` and has not reported since: no
     candidate until its next heartbeat (ADR-819 section 5, point 7, ADR-2928)."""
@@ -676,11 +634,14 @@ class Candidate:
 
     def cpu_short(self, cpus: int) -> str:
         """The CPU the device lacks for a VM of `cpus` cores, as `Fit.short` names it; empty when its cores times the
-        share its load measurement leaves free hold them (exact integer form). A device that does not report its cores
-        or whose CPU use is not known is not judged by it (`judge` asks for a fresh measurement of its own)."""
+        share its load measurement leaves free hold them (exact integer form) beside the cores of the image builds its
+        report does not show yet (`diskroom.Reserved.image_cpus`), which are part of the need it names. A device that
+        does not report its cores or whose CPU use is not known is not judged by it (`judge` asks for a fresh
+        measurement of its own)."""
         used = None if self.load is None else self.load.cpu_use_pct
         if self.cores <= 0 or used is None:
             return ""
+        cpus += self.reserved.image_cpus
         free_pct = self.cores * max(LOAD_FULL_PCT - used, 0)
         if cpus * LOAD_FULL_PCT <= free_pct:
             return ""
@@ -711,28 +672,17 @@ class Candidate:
             room = self.capacity.disk_free_mib - diskroom.reserve_mib() - self.reserved.container_mib
         return "" if need <= room else f"disk need_mib={need} free_mib={room}"
 
-    def awaited(self) -> bool:
-        """A VM of the session's program is on its way on this device, already charged there, and still has room for
-        this session once the ones that wait for it run (`sessionroom`): the runner lets it wait for that VM."""
-        waiting = self.awaiting.get(self.program, 0)
-        if waiting == 0 or not self.session_cpus or not self.session_memory_mib:
-            return False
-        return waiting % sessionroom.burst(self.session_cpus, self.session_memory_mib) != 0
-
     def fit(self) -> Fit:
-        """The room for one more session (module docstring, point 5): in a running session VM of its program there, in
-        one on its way, else in a stopped or a new one, which the device's free CPU, RAM and disk must hold."""
-        if best_vm(self.vms, self.program, first=self.pinned_vm) is not None:
-            return Fit(1, False, reuse=REUSE_JOIN)
-        if self.awaited():
-            return Fit(3, False, reuse=REUSE_AWAIT)
+        """The room for one more session (module docstring, point 5): whether the device's free CPU, RAM and disk hold
+        one new session VM. The VMs of the workgroup there only choose the level of a yes (ADR-2928)."""
         short = self.cpu_short(self.session_cpus) or self.memory_short(self.session_memory_mib) or self.disk_short()
         if short:
-            last = best_vm(self.vms, self.program, first=self.pinned_vm, outdated=True)
-            return Fit(0, False, short) if last is None else Fit(1, False, reuse=REUSE_LAST)
-        if any(vm.state == STOPPED and vm.of(self.program) for vm in self.vms):
-            return Fit(2, False, reuse=REUSE_RESTART)
-        return Fit(3, True)
+            return Fit(0, False, short)
+        states = {vm.state for vm in self.vms if self.pinned_vm is None or vm.vm_id == self.pinned_vm}
+        for level, state in ((1, RUNNING), (2, STOPPED), (3, OTHER)):
+            if state in states:
+                return Fit(level, False)
+        return Fit(3, self.pending == 0)
 
     def estimate_ms(self, fit: Fit) -> int:
         """The countdown estimate when this device is chosen with `fit`."""
@@ -817,30 +767,12 @@ def _absent(item: Candidate) -> str | None:
     return None if item.runs_model else "outdated"
 
 
-def passed_over(items: Iterable[Candidate]) -> dict[str, str]:
-    """The devices of `items`, which passed every point before, that take no new work while another one of them can,
-    each with its reason (module docstring): first those with repeated start failures (point 8, `failing(<n>)`), then
-    among the rest those on which prompts wait too long (point 9, `delayed(<n>)`). A point that every device still
-    left fails leaves out none of them, so one device always remains."""
-    rest = list(items)
-    found: dict[str, str] = {}
-    for word, threshold in (("failing", FAILING_THRESHOLD), ("delayed", DELAYED_THRESHOLD)):
-        counts = {row.device_id: row.start_failures if word == "failing" else row.prompts_waiting for row in rest}
-        over = {device: f"{word}({count})" for device, count in counts.items() if count >= threshold}
-        if len(over) < len(rest):
-            found.update(over)
-            rest = [item for item in rest if item.device_id not in over]
-    return found
+def delayed(item: Candidate) -> bool:
+    """Too many prompts wait for their delivery on the device (module docstring, point 9)."""
+    return item.prompts_waiting >= DELAYED_THRESHOLD
 
 
-def judge(
-    candidates: Iterable[Candidate],
-    now: datetime,
-    *,
-    strain: bool = False,
-    reuse: bool = False,
-    avoid: str | None = None,
-) -> Judged:
+def judge(candidates: Iterable[Candidate], now: datetime, *, strain: bool = False) -> Judged:
     """Which candidates are eligible at `now` (module docstring): the yes or no of every point in its order, the
     first failed point named as the placement log names it - `offline`, `below_minimum_version` (its runner is below
     the minimum runner version, KONZEPT E-89), `keys`, `subscriptions` (it opens no subscription the session may run
@@ -851,9 +783,8 @@ def judge(
     since its last report), and with `strain` (a new session, `choose`) `strained(<strains>)` (its work would wait while
     another device that passed the points before has room for it, point 7 of the module docstring, ADR-910; the strains
     joined by `+`). Without `strain` (the targets of ADR-631, `agent_hub.capacity.room.eligible`) that point is left
-    out: their own room test decides. With `reuse` (a new session, `choose`) before it `running_vm_elsewhere` (point 5a,
-    `_reusing`; `avoid` as `choose` takes it). Then `failing(<n>)` and `delayed(<n>)` (points 8 and 9, `passed_over`,
-    with and without `strain`). The eligible ones are in the order of the decision (`order`, ADR-1452)."""
+    out: their own room test decides. Then `failing(<n>)` (point 8, with and without `strain`). The eligible ones are in
+    the order of the decision (`order`, ADR-1452), a delayed device last; `choose` leaves it out (point 9)."""
     eligible: list[tuple[int, Candidate, Fit]] = []
     others: list[tuple[Candidate, str]] = []
     for item in candidates:
@@ -872,9 +803,6 @@ def judge(
             others.append((item, "refused"))
         else:
             eligible.append((load.score, item, fit))
-    if reuse:
-        eligible, passed = _reusing(eligible, avoid)
-        others.extend((item, NEW_VM_ELSEWHERE) for item in passed)
     # a strained device only while every device that passed the points before is strained (ADR-910)
     strains = {row[1].device_id: row[1].capacity.strain() for row in eligible} if strain else {}
     if strain and not all(strains.values()):
@@ -884,39 +812,25 @@ def judge(
             if strains[item.device_id]
         )
         eligible = [row for row in eligible if not strains[row[1].device_id]]
-    # a device with repeated start failures or a delayed runner only while every other one is no better (points 8, 9)
-    left = passed_over(row[1] for row in eligible)
-    others.extend((item, left[item.device_id]) for _score, item, _fit in eligible if item.device_id in left)
-    eligible = [row for row in eligible if row[1].device_id not in left]
+    # a device with repeated start failures only while every device that passed the points before fails (point 8)
+    failing = {row[1].device_id for row in eligible if row[1].start_failures >= FAILING_THRESHOLD}
+    if failing and len(failing) < len(eligible):
+        others.extend(
+            (item, f"failing({item.start_failures})") for _score, item, _fit in eligible if item.device_id in failing
+        )
+        eligible = [row for row in eligible if row[1].device_id not in failing]
     weights = occupancy.weights({row[1].device_id: row[1].cores for row in eligible})
     return Judged(tuple(order(eligible, weights, strain=strain)), tuple(others), weights)
-
-
-def _reusing(
-    eligible: list[tuple[int, Candidate, Fit]], avoid: str | None
-) -> tuple[list[tuple[int, Candidate, Fit]], list[Candidate]]:
-    """Point 5a (ADR-3028): the devices where the session uses what is there best (`Fit.reuse`), and the others, which
-    are left out. The device `avoid` and one that points 8 and 9 pass over (`passed_over`: it keeps failing, or its
-    runner delivers late) offer nothing to join while another device is there: then only the others are compared, and
-    those points judge them as before."""
-    left = passed_over(row[1] for row in eligible)
-    sound = [row for row in eligible if row[1].device_id != avoid and row[1].device_id not in left] or eligible
-    best = min((row[2].reuse for row in sound), default=REUSE_NONE)
-    if best == REUSE_NONE:
-        # a new VM everywhere: only a device whose last resort is a draining VM is left out
-        kept = [row for row in eligible if row[2].reuse != REUSE_LAST]
-    else:
-        kept = [row for row in sound if row[2].reuse == best]
-    ids = {row[1].device_id for row in kept}
-    return kept, [row[1] for row in eligible if row[1].device_id not in ids]
 
 
 def order(
     eligible: Iterable[tuple[int, Candidate, Fit]], weights: Mapping[str, int], *, strain: bool
 ) -> list[tuple[int, Candidate, Fit]]:
-    """The whole order of the eligible devices (ADR-1452 amending ADR-819 section 4; ADR-1284): with `strain`, the
-    least strained device first (`room_key`; equal for every device that is not strained), then the smallest
-    occupancy once it takes the work (`occupancy.after`), then the lowest stored score - or the highest free figure
+    """The whole order of the eligible devices (ADR-1452 amending ADR-819 section 4; ADR-1284): every device whose
+    runner is not delayed before one whose runner is (`delayed`, point 9; every caller that orders the devices again
+    keeps this first), then, with `strain`, the least strained device (`room_key`; equal for every device that is not
+    strained), then the smallest occupancy once it takes
+    the work (`occupancy.after`), then the lowest stored score - or the highest free figure
     (`free_key`, ML-22) -, then the turn of the decision's round (`occupancy.turn` with `occupancy.round_of`: the hub's
     counter the candidates carry, `Candidate.turn` from `occupancy.next_turn`; for candidates of no database decision
     the sum of their units), so equal devices take turns."""
@@ -928,6 +842,7 @@ def order(
     def key(row: tuple[int, Candidate, Fit]) -> tuple[Any, ...]:
         value, item, fit = row
         return (
+            delayed(item),
             room_key(item, fit) if strain else NOT_STRAINED,
             occupancy.after(item.occupancy, weights.get(item.device_id, 1)),
             free_key(item, value, by_free=by_free),
@@ -1038,6 +953,22 @@ def _reason_among(items: list[Candidate], now: datetime) -> str:
     return CAPACITY_EXHAUSTED
 
 
+def _delivering(judged: Judged) -> Judged:
+    """`judged` for a new session (point 9): without the delayed devices, each named `delayed(<n>)`, while another
+    eligible one is not delayed. The others are weighed and ordered among themselves (`order`), so a device left out
+    decides neither their weights nor whose turn it is."""
+    late = [item for _score, item, _fit in judged.eligible if delayed(item)]
+    if not late or len(late) == len(judged.eligible):
+        return judged
+    kept = [row for row in judged.eligible if not delayed(row[1])]
+    weights = occupancy.weights({row[1].device_id: row[1].cores for row in kept})
+    return Judged(
+        tuple(order(kept, weights, strain=True)),
+        (*judged.not_eligible, *((item, f"delayed({item.prompts_waiting})") for item in late)),
+        weights,
+    )
+
+
 def choose(
     candidates: Iterable[Candidate], *, now: datetime, preferred: str | None = None, avoid: str | None = None
 ) -> Decision:
@@ -1056,7 +987,7 @@ def choose(
         # without its chosen VM the chosen device is judged like every other one
         items = [replace(item, pinned_vm=None) if item.device_id == preferred else item for item in items]
     elif any(item.device_id == preferred for item in items):
-        judged = judge(items, now, strain=True)
+        judged = _delivering(judge(items, now, strain=True))
         for row in judged.eligible:
             if row[1].device_id == preferred:
                 # the chosen device first, every other candidate as judged
@@ -1070,7 +1001,7 @@ def choose(
         left = f"preferred={preferred}:{reason}"
         # without its chosen VM the chosen device is judged like every other one
         items = [replace(item, pinned_vm=None) if item.device_id == preferred else item for item in items]
-    judged = judge(items, now, strain=True, reuse=True, avoid=avoid)
+    judged = _delivering(judge(items, now, strain=True))
     if not judged.eligible:
         detail = _not_eligible(judged)
         return NoPlacement(_reason(items, now), detail=f"{left} {detail}" if left else detail)

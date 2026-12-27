@@ -66,8 +66,8 @@ step names its own reason again once the turn ended. A new job or step clears it
 **A review that runs or ended** (test (a) of 2026-12-23, task #2633 on DFXswiss/agent#2204): the hub reads the task's
 subagent sessions (`Facts.helpers_read`); while the hub leads only the reviews of this pull request and the state
 changes on it count, not the task's other work (`store.work_on`). A delivered review job whose run has no result while
-no subagent of the task runs, no operation of the task is pending (`Facts.operating`: the full suite of a `review_2`
-job's step 0b, for example) and `REVIEW_IDLE` passed since the job's delivery and since the newest state change of a
+no subagent of the task runs, no operation of the task is pending (`Facts.operating`: a `test.run` of the
+review, for example) and `REVIEW_IDLE` passed since the job's delivery and since the newest state change of a
 subagent - its turn ended without an answer, or no subagent was started at all - starts the run once more as its
 `REVIEW_WAIT` would (`_run_ended`), then asks; before, such a run waited 4 hours. A pending operation keeps the run
 open, still bounded by `REVIEW_WAIT`. The first job of a review run waits with the reason `review_running` while a
@@ -94,8 +94,14 @@ count of an answer whose merge state GitHub had not computed, `pulls.store.chang
 most `CARRY_WAIT` for the count, without a reason, as for a carry-over judgement; after it the steps decide as before.
 Only `observe` waits so: a head that got a job keeps it.
 
-A job that fixes something counts one round; the round after `ROUNDS` asks the person instead. A fix job after which no
-new head comes within `FIX_WAIT` asks the person too. Every number is a constant of version 1 (ADR-1417 section 4).
+A job that fixes something counts one round; the round after `ROUNDS` gives the job `ask` instead. A fix job after which
+no new head comes within `FIX_WAIT` gives it too, but not while work on the pull request goes on (`_unpushed`): an
+operation or a subagent of the task, or a check run of the head (`Facts.checking`) - a run that produces what the
+session pushes is no missing head -, nor within `DELIVERY_BOUND` after its end, at most `CHECKS_WAIT` in all. Every
+number is a constant of version 1 (ADR-1417 section 4).
+
+**The job `ask` asks nobody** (ADR-2911): wherever this module says that the machine asks the person, it gives the job
+`ask`, whose session finds the cause and repairs it itself (`texts._ask`).
 
 **Carry-over** (ADR-1468, switch `coordinator_review_carry`): while the switch is on (`Facts.carry_on`), a run without
 a review comment of the head counts the hub's judgement `carried` of that run (`State.carry`, written by
@@ -112,7 +118,22 @@ clean Review 1 (`Facts.scopable`) - the hub writes the scope of Review 1 of the 
 `agent_hub.coordinator.scope`): the interdiff since the last reviewed head, the touched files and the earlier review
 comments with findings. A newly observed head waits for it as for a carry-over judgement (`CARRY_WAIT`), and the job
 `review_1` carries a `scoped` scope (`Order.scope`); a `full` scope, none, or the switch off gives today's job. Review 2
-always reviews the whole diff.
+never gets a scope: it reviews the whole diff, but for the reduced review below. While the records decide no job
+carries a scope and none is waited for: a later head is offered the reduced review below, or one of its conditions is
+not proved and the full review is mandatory, so a scoped Review 1 is left to the review comments.
+
+**Reduced review of a conflict resolution** (ADR-3099): while the records decide, a review job of either run names the
+last head with a clean record of that run (`Facts.reviewed`, `Order.reviewed`). The session then classes the head with
+`agent a38 review-scope --records --run <run>`, and a head that only merged the base since gets a review of the conflict
+resolutions; every other head, and one whose class cannot be told, gets the job's own prompt, which is always the one
+of the whole diff. The head is named, with the base commit it was reviewed against and the proved tip of the base, only
+while the base is that one, was not rewritten since and nobody requests changes. A job no session has yet and one
+offered again name in each pass what the facts prove then (`_renewed`): one that is not proved at its delivery is the
+full review, and a delivered job never changes. Such a review job from before the records decided is dropped instead
+(`outdated`): no session gets it, and the head's steps start again with Review 1. While the hub has not read a change
+request, or only the tip of the base is not proved (`Facts.reviewed_unread`), the job of a run waits at most
+`CARRY_WAIT` for it - Review 1 from the observation of the head, Review 2 from its Review 1 - and is the full review
+after that.
 
 **The hub's own writes** (owner decision of 2026-12-21, ADR-1316 D-1 as extended, ADR-1417 section 6): while the hub's
 writer can write for the task's organization (`Facts.hub_writes`, `writes.writes_for`), the label `ci` of a draft before
@@ -212,7 +233,7 @@ STEP_OF = {
 }
 ROUNDS_REASON, NO_VERDICT, NO_PUSH, CHECKS_REASON = "rounds", "no_verdict", "no_push", "checks"
 REASONS = (ROUNDS_REASON, NO_VERDICT, NO_PUSH, CHECKS_REASON)
-"""Why the machine asks the person (`Order.reason` of the job `ask`)."""
+"""Why the machine stopped at the head (`Order.reason` of the job `ask`)."""
 NO_DEFECT, DEFECTS, INVALID = "no_defect", "defects", "invalid"
 CHECKS_PENDING, CHECKS_HELD, LIGHT_MISSING = "checks_pending", "checks_held", "light_missing"
 AUTO_FIX, CONFLICT_LIST, RERUN_PENDING, TURN_OPEN = "auto_fix", "conflict_list", "rerun_pending", "turn_open"
@@ -239,7 +260,8 @@ NAMED = (
 )
 """The reasons of a wait only a hub that leads names (module docstring, "The hub leads"; `_named` derives them anew in
 every decision): `quick_running` - the job `quick_checks` or its test runs; `work_running` - an operation or a subagent
-of the task before the head's first job; `fix_running` - a delivered fix or conflict job whose new head has not come;
+of the task before the head's first job or, also without `leads`, after a fix job's `FIX_WAIT` (`_unpushed`);
+`fix_running` - a delivered fix or conflict job whose new head has not come;
 `other_job` - another pull request of the task has the task's one job (`store._one_job`); `person_asked` - the machine
 asked the person; `person_wait` - the label `waits-for:<login>`; `ready_pending`, `merge_pending` - a finished head that
 is still a draft, or not merged yet; `change_unread` - the reader has not counted the head's changed files;
@@ -472,6 +494,11 @@ class Scope:
         )
 
 
+Reviewed = tuple[str, str, str, str]
+"""An earlier head, the ID of its clean review record of one run, the commit of the base GitHub named when the head came
+and the proved tip of the base (`Facts.reviewed`, `basehold.held`)."""
+
+
 @dataclass(frozen=True)
 class Facts:
     """What the hub holds of the task's pull request and its main session (`store.facts`)."""
@@ -535,6 +562,14 @@ class Facts:
     """The switches `pull_records`, `pull_records_closing` and `records_decide` are on
     (docs/platform/pull-request-records.md, decision of 2026-12-23): the hub's `closing` record alone counts, so no
     closing comment is posted, by the hub or the session."""
+    reviewed: tuple[Reviewed | None, Reviewed | None] = (None, None)
+    """The last head with a clean record of Review 1 and of Review 2 while the records decide (`store.reviewed_of`,
+    ADR-3099): a review job of a later head names it, so the session gives the reduced review of a conflict resolution
+    where the head only merged the base since. None without one, or where no reduced review may be given."""
+    reviewed_unread: bool = False
+    """An earlier head would be named in `reviewed`, but the hub has no usable facts of the present head yet that say
+    whether a person requests changes, or its two heads of the base differ, so only the tip of the base is not proved:
+    the job of the run waits at most `CARRY_WAIT` for it (`_awaits_reviewed`)."""
     review2_unread: bool = False
     """The head has no Review 2 of the policy's model, but a valid Review 2 row whose model the reader has not read yet
     (`store.review2_unread`): the machine holds the decision of Review 2 until the reader read it."""
@@ -576,9 +611,14 @@ class Facts:
     (`store.gone`): a job delivered to a session that ended is offered again (module docstring, "An interrupted
     job")."""
     operating: bool = False
-    """An operation of the task is `accepted` or `executing` (`store.operating`): the session works on its job - the
-    full suite of a `review_2` job's step 0b, for example - although no session runs, so a review run is not judged
+    """An operation of the task is `accepted` or `executing` (`store.operating`): the session works on its job - a
+    `test.run` of the review, for example - although no session runs, so a review run is not judged
     ended (`_run_ended`). While the hub leads only an operation on this pull request counts (`store.work_on`)."""
+    checking: bool = False
+    """A check run of the head has not ended (`store.checking`), whoever started it: a light check, or a run the
+    session waits for, whose result it pushes (`_unpushed`)."""
+    checked_at: datetime | None = None
+    """When the newest check run of the head ended (`store.checking`); None without one."""
     leads: bool = False
     """The switch `hub_leads_pulls` is on (module docstring, "The hub leads"); false, every decision is as before."""
     operated_at: datetime | None = None
@@ -665,10 +705,14 @@ class Order:
     docstring, "An interrupted job"), at most `REOFFERS`."""
     leads: bool = False
     """The hub leads the pull request (`Facts.leads`): the job's text says what never holds a step (`texts.LEADS`)."""
+    reviewed: Reviewed | None = None
+    """The last head with a clean record of a review job's run, with that record (`Facts.reviewed`); kept only when
+    named, so every other job keeps its form."""
 
     def json(self) -> dict[str, Any]:
         return {
             **_overlap_json(self),
+            **({"reviewed": list(self.reviewed)} if self.reviewed is not None else {}),
             **({"leads": True} if self.leads else {}),
             **({"review2": self.review2} if self.review2 is not None else {}),
             **({"reoffered": self.reoffered} if self.reoffered else {}),
@@ -708,7 +752,10 @@ class Order:
         carried = value.get("carried") or (None, None)  # a job of a state written before ADR-1468 names none
         scope = value.get("scope")  # none in a job written before ADR-1476
         woken = value.get("woken")  # neither in a job written before the delivery wait (2026-12-21)
+        reviewed = [str(item) for item in value.get("reviewed") or ()]  # nor before ADR-3099
         return Order(
+            # none without its base commit and the proved tip of the base: such a job is the full review
+            reviewed=(reviewed[0], reviewed[1], reviewed[2], reviewed[3]) if len(reviewed) == 4 else None,
             overdue=value.get("overdue") is True,
             woken=None if woken is None else UUID(woken),
             runs=runs_of(value.get("runs")),  # a job stored before ADR-1467 has none
@@ -1075,7 +1122,10 @@ def _decide(facts: Facts | None, state: State, now: datetime, make_id: MakeId, w
     if not facts.open:
         return _closed(state, now)
     state = _observed(facts, state, now)
-    if state.waiting:
+    if state.waiting and facts.records and outdated(cast(Order, state.order)):
+        state = _anew(_withdrawn(state), now)
+    elif state.waiting:
+        state = replace(state, order=_renewed(facts, cast(Order, state.order)))
         state = _unconfirmed(facts, state, now)
     elif facts.gone:
         state = _interrupted(facts, state, now, make_id)
@@ -1237,7 +1287,8 @@ def _reason(facts: Facts, state: State, now: datetime) -> str | None:
         return READY_PENDING if facts.draft else MERGE_PENDING
     if state.step == OBSERVE and _without_change(facts, state, now):
         return NO_CHANGE_YET if facts.unchanged else CHANGE_UNREAD
-    if any(_awaits_carry(facts, state, run, now) for run in (1, 2)):  # only in `observe`
+    reviewed = facts.review2 is None and _awaits_reviewed(facts, state, {1: facts.review1, 2: None}, now)
+    if reviewed or any(_awaits_carry(facts, state, run, now) for run in (1, 2)):  # the carry only in `observe`
         return CARRY_PENDING
     if facts.review2_unread and facts.review2 is None and state.step not in HELD_STEPS:
         return REVIEW2_UNREAD
@@ -1277,8 +1328,10 @@ def _interrupted(facts: Facts, state: State, now: datetime, make_id: MakeId) -> 
         return state  # not the step's own job any more, or offered often enough: the step's waits decide
     if _answered(facts, order):
         return state
+    if facts.records and outdated(order):
+        return _anew(state, now)
     again = replace(
-        order,
+        _renewed(facts, order),
         id=make_id(),
         at=now,
         delivered_at=None,
@@ -1289,6 +1342,29 @@ def _interrupted(facts: Facts, state: State, now: datetime, make_id: MakeId) -> 
         light=(),  # the light step reads only this; the base names a review's prompt and Review 2's model
     )
     return replace(state, order=again, since=now, wait_reason=None, wait_code=None, wait_read=())
+
+
+def outdated(order: Order) -> bool:
+    """Whether `order` is a review job from before the review records decided, for the time they do: it asks for a
+    review comment, or carries a scope of ADR-1476. A comment and not a record may have allowed it, so it is handed to
+    no session (`agent_hub.notices.coordinator.listed`), and the next pass orders what the records ask for."""
+    return order.kind in (REVIEW_1, REVIEW_2) and (not order.records or order.scope is not None)
+
+
+def _anew(state: State, now: datetime) -> State:
+    """The state without its `outdated` job: the head is observed again, so its steps start with Review 1."""
+    return _waiting(replace(state, step=OBSERVE, order=None, since=now, tries=0), NO_WHY)
+
+
+def _renewed(facts: Facts, order: Order) -> Order:
+    """A job no session has yet, or one offered again, while the records decide: it names the earlier head the facts
+    prove in this pass, and none while they prove none, which is the full review; a later pass that proves one again
+    names it again (ADR-3099). A delivered job never changes."""
+    if not facts.records or order.kind not in (REVIEW_1, REVIEW_2):
+        return order
+    named = facts.reviewed[cast(int, order.run) - 1]
+    # the step of an earlier head names the base branch (`_review_facts`)
+    return replace(order, reviewed=named, base=order.base if named is None else facts.base or None)
 
 
 def _answered(facts: Facts, order: Order) -> bool:
@@ -1309,7 +1385,7 @@ def _head(facts: Facts, state: State, now: datetime, make_id: MakeId) -> State:
         return _conflict(facts, state, now, make_id)
     if facts.leads and facts.mergeable == UNKNOWN and _fixing(state, CONFLICT):
         # a merge state GitHub computes again ends no conflict: its job stays the head's, so it is never given twice
-        return _waited(state, now, FIX_WAIT, NO_PUSH, make_id)
+        return _unpushed(facts, state, now, make_id)
     state = _needless(facts, _settled(state, now))
     back = _given_back(facts, state, now, make_id)
     if back is not None:
@@ -1335,7 +1411,7 @@ def _reviewed(facts: Facts, state: State, now: datetime, make_id: MakeId, review
     the head counts (`_reviews_of`)."""
     for run in (1, 2):
         review = reviews[run]
-        if review is None and _awaits_carry(facts, state, run, now):
+        if review is None and (_awaits_carry(facts, state, run, now) or _awaits_reviewed(facts, state, reviews, now)):
             return state
         if run == 2 and review is None and facts.review2_unread:
             return state  # a Review 2 of the head whose model the reader has not read yet: no job on unread data
@@ -1343,7 +1419,7 @@ def _reviewed(facts: Facts, state: State, now: datetime, make_id: MakeId, review
             return _review(facts, state, run, now, make_id, reviews=reviews)
         if review.result == DEFECTS:
             if _fixing(state, FIX_REVIEW, review.comment_id):
-                return _waited(state, now, FIX_WAIT, NO_PUSH, make_id)
+                return _unpushed(facts, state, now, make_id)
             records = facts.records  # the findings are those of the review record, not of a comment
             return _round(state, FIX_REVIEW, now, make_id, run=run, comment_id=review.comment_id, records=records)
     return _checks(facts, state, now, make_id, reviews)
@@ -1398,9 +1474,21 @@ def _awaits_carry(facts: Facts, state: State, run: int, now: datetime) -> bool:
     ("Scoped Review 1") - while `CARRY_WAIT` has not passed since the head was observed."""
     if state.step != OBSERVE or now - cast(datetime, state.since) > CARRY_WAIT:
         return False
-    if run == 1 and facts.scopable and state.scope is None:
+    if run == 1 and facts.scopable and state.scope is None and not facts.records:  # else no scope (`_review_facts`)
         return True  # the hub's scope of a later Review 1 comes in the same pass (ADR-1476)
     return run in facts.carriable and state.judged(run, facts.records) is None
+
+
+def _awaits_reviewed(facts: Facts, state: State, reviews: dict[int, Review | None], now: datetime) -> bool:
+    """A run without a job waits for the facts that say whether an earlier clean head may be named (module docstring,
+    "Reduced review of a conflict resolution"), at most `CARRY_WAIT` from the observation of the head, or from its
+    Review 1 when that is there."""
+    if not (facts.records and facts.reviewed_unread):
+        return False
+    first = reviews[1]
+    if first is None:
+        return state.step == OBSERVE and now - cast(datetime, state.since) <= CARRY_WAIT
+    return state.step != REVIEW_2 and now - first.at <= CARRY_WAIT
 
 
 def _conflict(facts: Facts, state: State, now: datetime, make_id: MakeId) -> State:
@@ -1427,7 +1515,8 @@ def _repaired(facts: Facts, state: State, now: datetime, make_id: MakeId) -> Sta
         return _waiting(_step(state, CONFLICT, now), (AUTO_FIX, None, ()))
     if now - _began(state) <= FIX_WAIT:
         return _waiting(state, (AUTO_FIX, None, ()))
-    return replace(_ask(state, now, make_id, NO_PUSH), conflict_given=True)
+    late = _unpushed(facts, state, now, make_id)
+    return replace(late, conflict_given=True) if late.step == ASKED else late
 
 
 def _conflict_waits(facts: Facts, state: State, now: datetime) -> State | None:
@@ -1451,7 +1540,7 @@ def _conflict_given(facts: Facts, state: State, now: datetime, make_id: MakeId) 
     while the hub leads, when auto-fix leaves the conflict to the machine."""
     if facts.fixer and not facts.leads and now - _began(state) <= FIX_WAIT:
         return _waiting(state, (AUTO_FIX, None, ()))
-    return _waited(state, now, FIX_WAIT, NO_PUSH, make_id)
+    return _unpushed(facts, state, now, make_id)
 
 
 def _review(
@@ -1564,7 +1653,7 @@ def _merge_unknown(facts: Facts, state: State, now: datetime, make_id: MakeId) -
     or brings the conflict, and a merge that brings no new head asks the person after `FIX_WAIT` (`no_push`). While an
     order of auto-fix for the head stands (`Facts.fix_open`) the wait is its `FIX_WAIT`."""
     if _fixing(state, CONFLICT):
-        return _waited(state, now, FIX_WAIT, NO_PUSH, make_id)  # the base merge of the head was given already
+        return _unpushed(facts, state, now, make_id)  # the base merge of the head was given already
     since = state.merge_since or now
     if now - since <= (FIX_WAIT if facts.fix_open else MERGE_WAIT):
         return replace(_waiting(state, (MERGE_UNKNOWN, None, ())), merge_since=since)
@@ -1690,16 +1779,24 @@ def _review_facts(facts: Facts, state: State, run: int, reviews: Mapping[int, Re
     with (`texts.review2_model`, ADR-1882; without it the job named no model, second live test of 2026-12-21). After a
     carried Review 1 no label is named: before a Review 1 comment of the head only a person adds `ci` (ADR-983), and
     its light checks come from the head's own Review 1 after `LIGHT_WAIT` (module docstring). While the record decides
-    (`Facts.records`) every review job asks for the record and none names the label, which starts nothing then."""
+    (`Facts.records`) every review job asks for the record and none names the label, which starts nothing then, and
+    names the last head with a clean record of its run (`Facts.reviewed`, ADR-3099). No Review 1 carries a scope then:
+    where that head is named, the job's own prompt is the full review every head gets that is no mere merge of the base;
+    where it is not, a condition of the reduced review is not proved, and the interdiff would leave out what no review
+    read."""
+    reviewed = facts.reviewed[run - 1] if facts.records else None
     if run == 1:
         scope = state.scoped(facts.records)  # a scope of the other source is none: the whole diff
-        scoped = facts.scope_on and scope is not None and scope.outcome == SCOPED
-        return {"run": 1, "scope": scope if scoped else None, "records": facts.records}
+        scoped = facts.scope_on and scope is not None and scope.outcome == SCOPED and not facts.records
+        # the step of an earlier head names the base branch
+        named = {} if reviewed is None else {"reviewed": reviewed, "base": facts.base or None}
+        return {"run": 1, "scope": scope if scoped else None, "records": facts.records, **named}
     review1 = cast(Review, reviews[1])  # run 2 is ordered only after a clean Review 1
     wanted = facts.draft and not facts.labelled and review1.carried_from is None and not facts.records
     labels = (*facts.labels, "ci") if wanted else None
     return {
         "records": facts.records,
+        "reviewed": reviewed,
         "run": 2,
         "comments": (review1.comment_id,),
         "labels": labels,
@@ -1758,7 +1855,7 @@ def _red(
     still run and the start of its wait (ADR-1478) - kept with its tries (`State.running`) and named in the job `rerun`,
     whose session acts on that review's result; the fix job with run 1 ends Review 1."""
     if _fixing(state, FIX_CHECKS, comment_id, findings=findings):
-        return _waited(state, now, FIX_WAIT, NO_PUSH, make_id)
+        return _unpushed(facts, state, now, make_id)
     if facts.timed_out and not review and state.limited in ((), facts.timed_out):
         # the hub starts a light run that only its time limit ended once more, after a clean Review 1 of the head
         # (`agent_hub.prflow.plan`)
@@ -1839,6 +1936,22 @@ def _waited(state: State, now: datetime, limit: timedelta, reason: str, make_id:
     if now - _began(state) <= limit:
         return _waiting(state, NO_WHY)
     return _ask(state, now, make_id, reason)
+
+
+def _unpushed(facts: Facts, state: State, now: datetime, make_id: MakeId) -> State:
+    """The wait for the new head of a fix job: `NO_PUSH` after `FIX_WAIT`, but not while work on the pull request goes
+    on, at most `CHECKS_WAIT` after the step began - as long as one check run may last. The session that waits for a run
+    pushes its result: its head is not missing. `DELIVERY_BOUND` after the end of an operation or a check run is its
+    time to do so; the end of a subagent wakes the session at once."""
+    waits = now - _began(state)
+    if waits > FIX_WAIT and waits <= CHECKS_WAIT:
+        working = facts.operating or facts.helping or facts.helper_busy_since is not None
+        if facts.checking and not working:
+            return _waiting(state, (CHECKS_PENDING, None, ()))
+        ends = [at for at in (facts.operated_at, facts.checked_at) if at is not None]
+        if working or (ends and now - max(ends) <= DELIVERY_BOUND):
+            return _waiting(state, (WORK_RUNNING, None, ()))
+    return _waited(state, now, FIX_WAIT, NO_PUSH, make_id)
 
 
 def _round(state: State, kind: str, now: datetime, make_id: MakeId, **params: Any) -> State:

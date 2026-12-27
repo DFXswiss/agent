@@ -1,5 +1,5 @@
-"""What the `runtime` items of one push share (rule E-87, ADR-1191): read once per push, before the event phase locks
-the scope heads.
+"""What the `runtime` items of one push share (rule E-87, ADR-1191): read once per push, before any
+item runs.
 
 A runner's meter sends one `runtime` item per holder of every running VM in one push every 5 s
 (`agent_runner.billing.meter`). Each item used to read its session, the device's class and the price of each resource,
@@ -10,9 +10,9 @@ consumed is written together at the end of the push (`ItemContext.together`, `ag
 - The three reads go out in one pipeline behind the lock of the device's stream row
   (`agent_hub.outbox.process._position`): they lock nothing, and the server runs each one with its own snapshot once
   the lock before it is held, as when the hub sent them after the lock's answer.
-- A session's organization, workgroup and task never change, so an ID read before the scope heads' locks stays right; a
+- A session's organization, workgroup and task never change, so an ID read before the items run stays right; a
   session `prepare_sent` did not find is looked up again by its item. Whether the device serves the organization is
-  still judged when the item runs (`agent_hub.billing.outbox.served_session`), after the event phase.
+  still judged when the item runs (`agent_hub.billing.outbox.served_session`).
 - The market prices are append-only and never start in the past, so an entry added meanwhile starts after every
   interval that has ended.
 - `PushContext.quiet` names the items whose chain runs no statement of its own (`_quiet`): they need no savepoint.

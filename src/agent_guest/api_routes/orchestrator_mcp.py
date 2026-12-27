@@ -6,7 +6,8 @@
   ``orchestrator.mcp`` of the control process), every other session ``404 not_found``. The body (at most
   ``MAX_BODY``, else ``413 size_exceeded``) goes unchanged to the agent tool's MCP server on its unix socket
   (``POST /mcp``, HTTP/1.1); its status and JSON answer come back. A tool that cannot be reached or answers out of
-  bounds is ``503 unavailable``.
+  bounds is ``503 unavailable``. An answered ``tools/list`` is reported to the control process (op
+  ``orchestrator.tools_listed``) with the hash of the request's token: a prompt waits for it after an import.
 * ``GET``/``DELETE /mcp-orchestrator`` - ``405`` with ``Allow: POST`` (no SSE stream, no MCP session)
 
 The API process reaches the tool's socket through ``/run/agent-orch`` (``agent-orch:platform 0710``); the session users
@@ -15,15 +16,18 @@ cannot. The tool runs under its own account and holds the agent key; Claude Code
 
 from __future__ import annotations
 
+import contextlib
 import http.client
+import json
 import socket
 
-from agent_guest.apisock import ApiSockError, AuthLimited
-from agent_guest.gateway import authenticate
+from agent_guest.apisock import ApiSockError, AuthLimited, token_sha256
+from agent_guest.gateway import authenticate, session_token
 from agent_guest.routing import HttpError, Request, Response, Route, json_response, rate_limited
 from agent_guest.server import ApiContext
 
 PATH = "/mcp-orchestrator"
+TOOLS_LISTED = "orchestrator.tools_listed"
 MAX_BODY = 1024 * 1024
 MAX_ANSWER = 8 * 1024 * 1024
 ROUTE_MAX_BODY = 10**16 - 1
@@ -76,10 +80,26 @@ def rpc(context: ApiContext, request: Request) -> Response:
     assert request.stream is not None
     if request.stream.remaining > MAX_BODY:
         raise HttpError("size_exceeded")
-    status, answer = forward(str(found["socket"]), request.stream.read())
+    body = request.stream.read()
+    status, answer = forward(str(found["socket"]), body)
     if status == 202 or not answer:
         return Response(status=status)
+    if status == 200 and _lists_tools(body):
+        token = session_token(request.headers, api_key=False)
+        assert token is not None  # authenticated above
+        # a report that fails only lets a waiting prompt wait to the bound of ``Orchestrator.awaits_tools``
+        with contextlib.suppress(ApiSockError):
+            context.control.call(TOOLS_LISTED, {"session_id": session_id, "token_sha256": token_sha256(token)})
     return Response(status=status, body=answer)
+
+
+def _lists_tools(body: bytes) -> bool:
+    """Whether the forwarded JSON-RPC message is the agent's ``tools/list``."""
+    try:
+        message = json.loads(body)
+    except ValueError:
+        return False
+    return isinstance(message, dict) and message.get("method") == "tools/list"
 
 
 def not_allowed(context: ApiContext, request: Request) -> Response:

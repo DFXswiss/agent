@@ -2,6 +2,8 @@
 
 Status: Accepted (2026-12-25), on the owner's order of that day.
 It amends [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md) points 9, 10 and 14 and [ADR-2663](2663-one-row-per-heavy-test-run.md) points 3 and 5.
+Amended by [ADR-3037](3037-the-platform-merges-the-generated-lists-by-their-rows.md) (2026-12-26): `github.merge_base` and `github.rebase` apply the rule of point 7 themselves.
+Amended on 2026-12-27 (#3182): point 5 says which value of a fed log of the hub counts.
 
 - [KONZEPT](../KONZEPT.md): [E-54](../KONZEPT.md#e-54), [E-59](../KONZEPT.md#e-59), [E-87](../KONZEPT.md#e-87)
 - Deviates from DESIGN.md: no
@@ -35,10 +37,12 @@ insbesondere wenn agents sehen dass andere session bereits daran arbeiten besond
    A check judges that at the moment of its run; a green verdict names no time until which it holds.
 5. Only the script of a list writes the column: `--ignore "<name>" <time>` and `--unignore "<name>"`.
    A passed run or a value of at most 100 ms that the script enters empties it, a red run or a slower value leaves it, and ignoring never changes a result or a value.
-6. When a row may be ignored, what the pull request says about it and who repairs it stands in ["What a pull request tests and measures"](https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures) alone, for every core repository.
+   The value of an endpoint in a fed log of the hub is its slowest request there, never the newest one alone, because the bound holds for every single request ([ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md)).
+   So a log with one request over 100 ms never empties the column of its endpoint.
+6. When a row may be ignored, what the pull request says about it and who repairs it stands in ["What a pull request tests and measures"](https://github.com/DFXswiss/agent/blob/develop/images/harness/topics/tests.md) alone, for every core repository.
    The reviews and the jobs of the coordinator follow it.
 7. `--resolve` of each script resolves the conflicts of a merge in its list.
-   Each row keeps its newer run or measurement.
+   In the list of the test runs the side that changed a row stays, and the newer run when both did ([ADR-3037](https://github.com/DFXswiss/agent/blob/develop/docs/platform/adr/3037-the-platform-merges-the-generated-lists-by-their-rows.md) point 2); a response time keeps its newer measurement.
    A good result that replaces another one brings its own `ignored_until`; otherwise the side that changed the time decides, and the later time when both did.
    So a pull request from before the column needs no change of its rows by hand.
 

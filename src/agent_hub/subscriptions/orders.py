@@ -1,0 +1,178 @@
+"""The orders of the summary: accept and return (ADR-1191 section 4, ADR-2721 point 10, SUB-SUMMARY-ORDER).
+
+`GET /v1/me/subscriptions/summary` reads, computes and encodes nothing itself. A request without a kept order leaves one
+here (`place`) and answers at once with its ID and its state; one thread of this process makes the answer after it
+(`WORKERS`), and the client fetches it with a request that names the order (`find`).
+
+- **No figure is older than its request.** An order never takes the answer of one that was already being made when the
+  request came: the work reads the database after the request placed its order. Requests of one user for the same
+  figures share an order that has not begun, so the same work never runs twice for requests that wait together.
+- **An order belongs to its user** and to the hub that took it: named by anybody else it is as unknown as one that does
+  not exist, and the request then leaves an order of its own.
+- **The order of arrival.** Every order is worked off in it; none is refused and none has a time limit. A user with more
+  than `WAITING` orders not begun yet - more than any client leaves - loses the oldest of them, and a request that still
+  asks for that one leaves a new order.
+- **One lock** holds the orders that wait and the one being made: the thread takes the next one, a request shares or
+  drops one, and the stop finds the one being made under it. So an order whose work began is neither shared nor dropped,
+  and nothing of a dropped one stays.
+- **The answers** lie only in the memory of the process (exactly one hub process serves a database): `KEPT_SECONDS`
+  after they were made and at most `KEPT` of them. What is no longer kept, also after a restart of the hub, is an
+  unknown order: the client's next request leaves a new one.
+- A failure of the work is the answer of the request that fetches it.
+- A hub that stops waits for the order being made, before its pool closes, and drops the others (`stop`)."""
+
+from __future__ import annotations
+
+import re
+import secrets
+import threading
+import time
+from collections import OrderedDict, deque
+from collections.abc import Callable, Hashable
+from concurrent.futures import Future, ThreadPoolExecutor, wait
+from dataclasses import dataclass, field
+from typing import Any
+from uuid import UUID
+
+from agent_hub.errors import HubError
+from agent_hub.http import timing
+
+OWNER = "me.subscriptions.summary"
+"""The owner of the statements of an order (`task me.subscriptions.summary`, `agent_hub.http.timing`)."""
+WORKERS = 1
+"""One: the interpreter runs one thread at a time, so more of them make the same answers no sooner and take more of it
+from the requests beside them."""
+KEPT_SECONDS = 60.0
+KEPT = 64
+WAITING = 8
+ORDER_RE = re.compile(r"^[A-Za-z0-9_-]{22}$")
+monotonic = time.monotonic
+"""The clock of the expiry (a test sets its own)."""
+
+
+@dataclass(eq=False)
+class Order:
+    """One answer asked for: whose, by which hub (`context`), for which figures (`asked`)."""
+
+    id: str
+    context: Any
+    user: UUID
+    asked: Hashable
+    work: Callable[[], bytes] | None
+    """What makes the answer; None once the thread took it."""
+    answer: Future[bytes] = field(default_factory=Future)
+    ended: float | None = None
+
+    @property
+    def waiting(self) -> bool:
+        """Its work has not begun."""
+        return not self.answer.running() and not self.answer.done()
+
+    @property
+    def state(self) -> str:
+        return "waiting" if self.waiting else "working"
+
+
+_worker = ThreadPoolExecutor(max_workers=WORKERS, thread_name_prefix="agent-hub-summary")
+_LOCK = threading.Lock()
+_ORDERS: OrderedDict[str, Order] = OrderedDict()
+"""The orders this process keeps, oldest first: those that wait, the one being made and the answers."""
+_WAITING: deque[Order] = deque()
+"""The orders whose work has not begun, in the order of arrival."""
+_busy = [False]
+"""Whether the thread works the waiting orders off (`_work_off`): it is started for the first one."""
+
+
+def _drop(order: Order) -> None:
+    """Under the lock: an order that waits, or one with its answer."""
+    if order.waiting:
+        _WAITING.remove(order)
+        order.work = None
+        order.answer.cancel()
+    _ORDERS.pop(order.id, None)
+
+
+def _tidy() -> None:
+    """Under the lock: drop the answers that are no longer kept (module docstring)."""
+    clock = monotonic()
+    ended = [order for order in _ORDERS.values() if order.ended is not None]
+    for position, order in enumerate(ended):
+        late = order.ended is not None and clock - order.ended > KEPT_SECONDS
+        if late or position < len(ended) - KEPT:
+            _drop(order)
+
+
+def _work_off() -> None:
+    """The thread: make the answers in the order of arrival until none waits."""
+    while True:
+        with _LOCK:
+            if not _WAITING:
+                _busy[0] = False
+                return
+            order = _WAITING.popleft()
+            order.answer.set_running_or_notify_cancel()
+            work, order.work = order.work, None
+        _make(order, work)
+
+
+def _make(order: Order, work: Callable[[], bytes] | None) -> None:
+    made, failure = b"", None
+    try:
+        assert work is not None
+        made = work()
+    except BaseException as error:  # the answer of the request that fetches it, whatever it is
+        failure = error
+    with _LOCK:
+        order.ended = monotonic()
+        _tidy()
+    if failure is None:
+        order.answer.set_result(made)
+    else:
+        order.answer.set_exception(failure)
+
+
+def place(context: Any, user: UUID, asked: Hashable, work: Callable[[], bytes]) -> Order:
+    """The order of `user` for the figures `asked`: one that waits already, else a new one, whose `work` makes the
+    answer after this request. It never waits for an order."""
+    with _LOCK:
+        _tidy()
+        waiting = [order for order in _WAITING if order.context is context and order.user == user]
+        for order in waiting:
+            if order.asked == asked:
+                return order
+        for order in waiting[: max(0, len(waiting) - WAITING + 1)]:
+            _drop(order)
+        # the thread carries no context: its statements count under `OWNER` and not under this request
+        order = Order(secrets.token_urlsafe(16), context, user, asked, timing.owned("task", OWNER, work))
+        _ORDERS[order.id] = order
+        _WAITING.append(order)
+        if not _busy[0]:
+            _busy[0] = True
+            _worker.submit(_work_off)
+    return order
+
+
+def find(context: Any, user: UUID, name: str | None) -> Order | None:
+    """The kept order `name` of `user`, None for an unknown one; `400 request_invalid` for a malformed name."""
+    if name is None:
+        return None
+    if ORDER_RE.fullmatch(name) is None:
+        raise HubError("request_invalid", detail={"pointers": ["/order"]})
+    with _LOCK:
+        _tidy()
+        order = _ORDERS.get(name)
+    return order if order is not None and order.context is context and order.user == user else None
+
+
+def stop(context: Any) -> None:
+    """Drop the orders of this hub and wait for the one being made. The hub calls it in its stop, before its pool
+    closes."""
+    with _LOCK:
+        made = []
+        for order in [order for order in _ORDERS.values() if order.context is context]:
+            if order.answer.running():
+                made.append(order.answer)
+                _ORDERS.pop(order.id)
+            else:
+                _drop(order)
+    wait(made)

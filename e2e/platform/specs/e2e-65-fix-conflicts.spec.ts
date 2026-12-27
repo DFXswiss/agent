@@ -107,7 +107,7 @@ const instruction = (repo: string, number: number): string =>
     "5. Run the targeted tests of the files the merge changed, as far as the repository's rules allow them before a review, and fix what the merge broke before you commit.",
     "6. Call github.commit with merge: true on the pull request's branch, then github.push of that commit to the same branch.",
     "7. The merge commit is a new head: repeat the reviews the repository's rules require for it (a new Review 1 comment for the new head before any CI of it), as for every new head.",
-    '8. Never merge, close or force-push the pull request; decide a resolution you are unsure of consistent with both sides and the repository, record it in the pull request and go on; ask with human.question and the reason order_conflict only when it would change the core the person decided.',
+    '8. Never merge, close or force-push the pull request; decide a resolution you are unsure of consistent with both sides and the repository, record it in the pull request and go on; only what would change the core the person decided is an open step of that person (person.request, reason order_conflict).',
     '9. Then go back to the work you were doing before this instruction.',
   ].join('\n');
 
@@ -434,6 +434,10 @@ test('@E2E-65 @needs-vm "Fix conflicts" lets the same session merge the base int
   // 7a. The foreign pull request is linked to the task by pasting its address in the workgroup's view.
   await navTo(page, 'pulls');
   await expect(page.getByTestId('pulls.screen')).toBeVisible({ timeout: 30_000 });
+  // the page starts with the person's own pull requests older than 24 hours (ADR-1516 section 9); both are younger
+  await page.getByTestId('open-pulls.filter.select').selectOption('');
+  await page.getByTestId('open-pulls.age.choice.').click();
+  await expect(page).toHaveURL(/\?person=all&age=all$/);
   // "Link a pull request" is one control that opens the form in a dialog
   await page.getByTestId('pulls.link.open').click();
   const form = page.getByTestId('pulls.link');

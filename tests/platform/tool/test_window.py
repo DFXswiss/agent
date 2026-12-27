@@ -182,28 +182,29 @@ def test_install_ends_what_the_local_session_left(tool: Tool, hub: HubFake, acco
     mac.private.mkdir(mode=0o700)
     old_server, lock = str(mac.private / "tmux"), str(mac.private / "bridge.lock")
     mac.present |= {old_server, lock, LSOF}
-    mac.stdout = f"4242\n{os.getpid()}\nnot-a-pid\n"  # the bridge, this process (never signalled), noise
+    bridge = os.getpid() + 1  # never this process, whatever number the test run got
+    mac.stdout = f"{bridge}\n{os.getpid()}\nnot-a-pid\n"  # the bridge, this process (never signalled), noise
     desktop = tmp_path / "home" / "Desktop"
     desktop.mkdir(parents=True)
     (desktop / "DFX Agent.command").write_text("#!/bin/sh\nexec agent-platform local start --attach\n")
     (desktop / "DFX Agent copy.command").write_text("kept")
     account_ = signed_in(tool)
     done = window.window_install(account_, mac.make(), None, None)
-    assert done["ended"] == ["icon", "local_sessions", "bridge:4242"]
+    assert done["ended"] == ["icon", "local_sessions", f"bridge:{bridge}"]
     assert sorted(path.name for path in desktop.iterdir()) == ["DFX Agent copy.command", "DFX Cloud Task.command"]
     assert mac.calls == [[TMUX, "-S", old_server, "kill-server"], [LSOF, "-t", "--", lock]]
-    assert mac.killed == [(4242, signal.SIGTERM)]
+    assert mac.killed == [(bridge, signal.SIGTERM)]
     said = mac.text()
     assert 'Removed the old icon "DFX Agent" from the desktop: DFX Cloud Task.command replaces it.' in said
     assert 'Ended the local sessions of the old "DFX Agent" on this computer' in said
-    assert "Ended the old bridge of the local sessions (process 4242)." in said
+    assert f"Ended the old bridge of the local sessions (process {bridge})." in said
     # nothing left: no server (tmux says so), the bridge gone already, no lock; a link named like the icon goes, its
     # target and a directory of that name stay
     target = tmp_path / "elsewhere.command"
     target.write_text("kept")
     (desktop / "DFX Agent.command").symlink_to(target)
     mac.codes["kill-server"] = 1
-    mac.gone = {4242}
+    mac.gone = {bridge}
     mac.said.clear()
     assert window.window_install(account_, mac.make(), None, None)["ended"] == ["icon"]
     assert target.read_text() == "kept"
@@ -211,7 +212,7 @@ def test_install_ends_what_the_local_session_left(tool: Tool, hub: HubFake, acco
     mac.present -= {lock}
     assert window.window_install(account_, mac.make(), None, None)["ended"] == []
     assert (desktop / "DFX Agent.command").is_dir()
-    assert mac.killed == [(4242, signal.SIGTERM)]
+    assert mac.killed == [(bridge, signal.SIGTERM)]
 
 
 def test_install_trusts_no_private_directory_another_account_could_have_prepared(
@@ -743,8 +744,8 @@ def test_without_ssh_the_window_says_how_to_get_it(tmp_path: Path, monkeypatch: 
 
 def signed_in_stub() -> Any:
     """An account the window only hands on (the hub's answers come from the test), with the address it signs in with:
-    the origin of the task's link (`agent_platform.weblinks`)."""
-    return argparse.Namespace(origin=STUB_ORIGIN)
+    the origin of the task's link (`agent_platform.weblinks`), and no unique name of an organization."""
+    return argparse.Namespace(origin=STUB_ORIGIN, unique_name=lambda _org: None)
 
 
 STUB_ORIGIN = "https://hub.example"
@@ -1008,6 +1009,9 @@ def test_install_registers_the_handler_and_a_reinstall_changes_nothing(
     # a failure is said in an alert that names the Automation setting, never swallowed
     assert "on error\n\t\tdisplay alert" in source
     assert "Privacy & Security > Automation" in source
+    # both buttons use the applet (ADR-106 section 3a); plain ASCII, so osacompile reads it in every encoding
+    assert "For a screen, press the button in the browser again" in source
+    assert source.isascii()
     assert [call[0] for call in mac.calls] == [window.OSACOMPILE, window.CODESIGN, window.LSREGISTER]
     assert mac.calls[1] == [window.CODESIGN, "--force", "--sign", "-", mac.calls[1][-1]]
     assert mac.calls[2] == [window.LSREGISTER, "-f", str(app)]
@@ -1349,6 +1353,13 @@ def test_log_says_every_situation_in_words(tool: Tool, hub: HubFake, account: Us
     mac = Mac(tmp_path)
     window.window_log(signed_in(tool), mac.make(), task, rounds=1)
     assert "== The session's start is stuck: The task's session has waited on its device" in mac.text()
+    # so is a resume that does not end
+    row.update(state="working")
+    since = [{"state": "resuming", "at": "2026-01-01T00:00:00.000Z"}]
+    hub.tasks[task]["sessions"] = [{"session": {**stuck, "state": "resuming"}, "transitions": since}]
+    mac = Mac(tmp_path)
+    window.window_log(signed_in(tool), mac.make(), task, rounds=1)
+    assert "== The session's resume is stuck: A paused session of the task has been resuming" in mac.text()
 
 
 def test_log_says_when_the_hub_is_unreachable_and_back(tool: Tool, hub: HubFake, account: User, tmp_path: Path) -> None:

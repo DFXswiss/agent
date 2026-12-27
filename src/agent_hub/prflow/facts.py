@@ -31,6 +31,8 @@ The mapping:
   (`agent_hub.automerge.holds`, `conditions.waits`), read with the facts as they are now; it keeps Ready and the merge
   from being allowed and never sends a pull request back to draft either. One exception for both: a Ready of the hub
   that raced with a new head is taken back while the new head may not be ready (`prflow.ready._reviewed`).
+- `summary_both`: every summary block the repository requires is in the text (`hubfacts.SUMMARY_BOTH`); it keeps Ready
+  from being allowed, never the merge.
 - `ready_allowed`, `merge_allowed`: `conditions.ready_wanted` and `conditions.first_missing` with the link's default
   conditions (no extra approvals, checks or quiet time; no class while the switch `hub_self_merge` is on,
   `agent_hub.automerge.selfmerge`), the switch and the merge account taken as given. A person's
@@ -121,14 +123,14 @@ _RED = (
 def time_limited(connection: Any, repo_id: UUID, head: str, base: str, kept: Mapping[str, Any]) -> tuple[int, ...]:
     """GitHub's IDs of the red check runs of the head, sorted, when only the time limit of their job ended every one of
     them (the kept fact `DETAILS`); empty when another check run or status of the head is red as well, or when the build
-    names none. The verdicts on A38, the hub's own status and the helper jobs are no checks here either."""
+    names none. The verdicts on A38, the hub's own statuses and the helper jobs are no checks here either."""
     details = kept.get(DETAILS)
     if not isinstance(details, Mapping):
         return ()
     limited = {item for item in details.get(TIME_LIMIT) or () if type(item) is int}
     if not limited:
         return ()
-    ignored = policy.own_verdicts(base) | {checks.HUB_STATUS} | {str(name) for name in details.get(HELPERS) or ()}
+    ignored = policy.own_verdicts(base) | checks.HUB_STATUSES | {str(name) for name in details.get(HELPERS) or ()}
     rows = connection.execute(_RED, (repo_id, head, list(checks.GOOD_CONCLUSIONS), list(checks.BAD_STATUSES)))
     red = [(str(row[0]), int(row[2])) for row in rows.fetchall() if row[1] not in ignored]
     if not red or any(kind != "check_run" or ident not in limited for kind, ident in red):
@@ -240,6 +242,7 @@ def assessment_of(
         holds=held,
         send_back=send_back(facts, kept or {}),
         waits=conditions.waits(facts),
+        summary_both=facts.summary_both,
         explanation=missing or "",
         fork_approval_allowed=fork_approval_allowed(facts, kept or {}),
         review2_model_read=model_read if isinstance(model_read, bool) else None,

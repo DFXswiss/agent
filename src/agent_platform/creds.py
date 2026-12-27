@@ -152,8 +152,11 @@ def summary(kind: str, body: dict[str, Any]) -> dict[str, Any]:  # noqa: PLR0911
         return {"email": body["email"], "host": body["imap_host"]}
     if kind == "dfx_debug":
         return {"api_url": body["api_url"], "wgs": list(body.get("use", {"wgs": []})["wgs"])}
-    if kind == "personal_rules":
-        # the text itself: `agent-platform rules show` (ADR-344)
+    if kind in ("orchestrator_repositories", "orchestrator_instructions"):
+        # the entries themselves: `agent-platform mission show`
+        return {"entries": len(body[kind.removeprefix("orchestrator_")])}
+    if kind in ("personal_rules", "orchestrator_mission", "orchestrator_state"):
+        # the text itself: `agent-platform rules show` (ADR-344) and `agent-platform mission show`
         return {"characters": len(body["text"])}
     if kind == "kas":
         return {"login": body["login"]}
@@ -662,16 +665,15 @@ def _ended(account: Account, prepared: dict[str, Any], found: dict[str, Any], or
     compares its account with those of the organization's other subscriptions of the program and refuses a second login
     of one account (ADR-1882 point 8, `orgsubs.refuse_same_account`); the hub names the record the login wrote
     (`subscription_id` of the request; an older hub names none, and the list alone marks such a record). The ones it
-    could not compare, because their records do not open here, are named in the result (`not_compared`)."""
+    could not compare, because their records do not open here, are named in the result (`not_compared`), and so is why a
+    stored address decided that the login stays (`address_fallback`)."""
     from agent_platform import orgsubs  # noqa: PLC0415 - orgsubs builds on modules that import this one
 
     result = finish(prepared, found)
     if org is not None and found["step"] == "done":
         written = account.call("GET", f"/v1/device-requests/{segment(prepared['id'])}").get("subscription_id")
         if isinstance(written, str):
-            skipped = orgsubs.refuse_same_account(account, org, written)
-            if skipped:
-                result["not_compared"] = skipped
+            result.update(orgsubs.refuse_same_account(account, org, written))
     return result
 
 

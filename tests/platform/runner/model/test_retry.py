@@ -17,9 +17,11 @@ import pytest
 
 from agent_runner.billing import pause as credit
 from agent_runner.credentials import acting
+from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestUnreachable
 from agent_runner.model import fallback, limits, ordered, retry
 from agent_runner.model import session_state as model_state
+from agent_runner.orchestrator import gate
 from agent_runner.prompts import speaker
 from agent_runner.prompts.resume import RESUMED, RETRY
 from agent_runner.registry import ROOT_PACKAGE
@@ -411,6 +413,31 @@ def test_a_suspended_session_is_resumed_first(store_dsn: str, monkeypatch: Any) 
     run(store_dsn, body)
 
 
+def test_a_continuation_waits_while_the_orchestrators_tools_are_not_back(store_dsn: str, monkeypatch: Any) -> None:
+    """`orchestrator.gate`: a session resumed for the continuation is `resuming` without it, then idle and held; the row
+    stays due throughout and the continuation goes once."""
+
+    async def body(found: FKit) -> None:
+        sid = await started(found, state_="resuming")
+        await failed(found, sid)
+        found.wall.now = T0 + FIRST
+        passed = AsyncMock(side_effect=RunnerError(gate.RESTORING))
+        monkeypatch.setattr(gate, "passed", passed)
+        await retry.run_once(found.deliverer)
+        assert passed.await_count == 0
+        await found.state(sid, "idle")
+        await retry.run_once(found.deliverer)
+        assert f"retry_failed session_id={sid} code={gate.RESTORING}" in found.log()
+        assert found.guest.texts() == []
+        assert (await row(found, sid) or ())[1:] == (0, at(T0 + FIRST), None)
+        passed.side_effect = lambda _env, _sid, _vm, _prompt, line, **_limit: line
+        await retry.run_once(found.deliverer)
+        await retry.run_once(found.deliverer)
+        assert found.guest.texts() == [retry.CONTINUATION]
+
+    run(store_dsn, body)
+
+
 def test_a_resume_that_waits_for_the_hubs_next_order_is_tried_again(store_dsn: str, monkeypatch: Any) -> None:
     """ADR-818 section 5, through the real resume: the runner's own check refuses the order of a suspended session
     whose turn is due for its continuation, so the resume answers `retry` (`order_pending`). The session must be
@@ -438,6 +465,45 @@ def test_a_resume_that_waits_for_the_hubs_next_order_is_tried_again(store_dsn: s
         await retry.run_once(found.deliverer)
         assert (await found.stored(sid)).state == "resuming"
         assert found.guest.texts() == [retry.CONTINUATION]
+        assert (await row(found, sid) or ())[1] == 1
+
+    run(store_dsn, body)
+
+
+@pytest.mark.parametrize("person", [False, True])
+def test_a_continuation_that_failed_after_the_resume_is_handed_once_the_session_is_idle(
+    store_dsn: str, person: bool
+) -> None:
+    """The session was resumed for the continuation and its hand-over failed: the next run keeps the row due while the
+    session is `resuming`, and the continuation follows once the resumed agent is ready (the resume carries
+    `platform_wake`). A person's prompt still drops the row. Red before: that run dropped it, nothing continued the
+    turn, and the session stayed `resuming` until the hub's watchdog."""
+
+    async def body(found: FKit) -> None:
+        sid = await started(found, state_="suspended")
+        await failed(found, sid)
+        found.wall.now = T0 + FIRST
+        found.set_desired(state(listed(1, on_platform(2))))  # the order the real resume provisions
+        found.guest.prompt_errors.append(GuestUnreachable("prompts"))
+        await retry.run_once(found.deliverer)
+        stored = await found.stored(sid)
+        assert (stored.state, stored.resume_reason) == ("resuming", records.PLATFORM_WAKE)
+        if person:
+            async with found.env.pool.connection() as conn:
+                await conn.execute(
+                    "INSERT INTO runner.prompt_delivery (event_id, session_id, state) VALUES (%s, %s, 'pending')",
+                    ("01a21df5-0000-7000-8000-0000000000aa", sid),
+                )
+        tried = len(found.guest.texts())
+        await retry.run_once(found.deliverer)
+        assert len(found.guest.texts()) == tried  # nothing is handed to a session whose agent is not ready
+        if person:
+            assert await row(found, sid) is None
+            return
+        assert await row(found, sid) == ("rate_limit", 0, at(T0 + FIRST), None)
+        await found.state(sid, "idle")
+        await retry.run_once(found.deliverer)
+        assert found.guest.texts()[tried:] == [retry.CONTINUATION]
         assert (await row(found, sid) or ())[1] == 1
 
     run(store_dsn, body)

@@ -3,6 +3,7 @@
 Status: Proposed (2026-12-19), on the owner's order of 2026-12-19 for DFXswiss/agent only.
 Amended on 2026-12-24: one approval orders the release instead of two, as the correction of 2026-12-21 of ADR-758 decided for production.
 Amended on 2026-12-25 by two decisions of the owner: the platform's runner devices install the approved release by themselves (section 14), and the canary task stays on its device (section 13).
+Amended on 2026-12-26: a person approves with a passkey they already sign in with; creating an approval key is possible and never needed (sections 2, 4 and D-3).
 Amends, for exactly the release pull request `staging` -> `main` of DFXswiss/agent, three rules.
 The rule of `CONTRIBUTING.md` that only a person merges into `main` ("Three environments" and "Release flow").
 [ADR-1433](1433-merging-is-the-hubs-work-merge-orders-of-a-person.md): "a release only a person merges".
@@ -42,13 +43,25 @@ What existed before:
 - The one-step release covers exactly the release pull request of DFXswiss/agent from its own `staging` into `main`, opened by the release automation, and the target `agent-core/agent-hub`.
 - DEV and STG, every other repository and base, every other merge condition and every refusal of a session stay as they are.
 - Sessions, subagents, the hosted orchestrator and every automatic path never give an approval, never sign and never order this merge; a sign-in is never an approval.
-- There is no page to manage keys: the person sets up keys inline where the release is approved.
+- There is no page to manage approval keys: a person approves with a sign-in passkey, or sets up a dedicated key inline where the release is approved.
+  The page `/o/:org/w/:wg/pulls/release-keys` only lists the keys: the operator details show the first ten and lead there with more (ADR-796 section 12).
 
 ### 2. First use: one approval key in one step
 
-- The pull request page and, while no release pull request is open, a card on the workgroup's pull request page offer the person with a live release grant of `dfxswiss/agent` into `main` "Create approval key" (pull request #1819).
+**Amendment of 2026-12-26: the passkey of the sign-in is the approval key.**
+
+- An active approval key of a person is an active sign-in passkey or an active dedicated approval passkey ([ADR-849](849-deploy-approval-by-link-confirmed-with-a-passkey.md) section 5); one definition at the hub (`agent_hub.auth.approval_keys`) serves the listing, the approval, the executor's check and the canary.
+- There is no step of first use at the platform any more: the hub offers the sign-in passkeys with the public keys it holds and registers nothing.
+- What is left before the first approval is the operator's part: comparing the key's fingerprint outside the platform and adding its line to the device's allowlist (D-3).
+- Creating a dedicated key stays possible as the points below say, for a person who wants one; the button is now called "Create a separate approval key", is a quiet option beside a usable key, and nothing demands it.
+- The accepted residual stands in ADR-849 section 2: a compromised hub or web client can serve a sign-in whose challenge is an approval blob and so get a release approved with an ordinary sign-in.
+
+**The dedicated key:**
+
+- The pull request page and, while no release pull request is open, a card on the workgroup's pull request page offer the person with a live release grant of `dfxswiss/agent` into `main` "Create a separate approval key" (pull request #1819).
 - The step asks first for a fresh assertion of a sign-in passkey (KOR-01), then for the new key's own gesture with user verification, on the existing routes of ADR-849 section 5.
 - The approval page of ADR-849's post-merge deploy requests uses the same step and still asks for two distinct keys, as its gate does.
+  Since 2026-12-26 each of the two signatures may come from a sign-in passkey, and nobody has to create a key for it.
 - Once a key is registered, the same place offers a further one, the replacement of a lost key; it is one more line for an operator to allowlist and changes no other key.
 - The hub excludes the person's existing approval keys from each new one; only when an authenticator refuses for that reason does the page suggest another passkey provider or security key.
 - Each key's public fingerprint and allowed-signers line sit under "Details for an operator"; creating a key never allowlists it, and an operator adds a line to the target's own list by hand after comparing the fingerprint outside the platform.
@@ -88,28 +101,29 @@ nonce 9f1c2a7e5b3d4c6a8e0f1a2b3c4d5e6f
 ### 4. One action on the pull request: one approval
 
 - The pull request page of a person with a live release grant opens the newest proposal of the target for exactly this pull request with the target's reader key, checks the device's signature over it, parses it strictly and shows every line.
-- Without a registered approval key it first shows the key step of section 2 inline.
+- Since 2026-12-26 it offers the person's sign-in passkeys and dedicated approval keys; only without any active approval key does it first show the key step of section 2 inline.
 - The approval is one WebAuthn `get` whose challenge is the SSHSIG signed-data blob of exactly that text in the namespace `dfx-deploy-prd`, with `allowCredentials` naming one of the person's approval keys, user verification required and no extension (ADR-849 section 1).
 - The page seals the signature as a `signature` entry of the mailbox for the device (ADR-849 section 3.4) and gives the hub the text, the device's proposal signature and the approval's signature (`POST /v1/workgroups/{wg}/release-approvals`).
 - The hub verifies independently and accepts an approval only when every check holds, else it stores nothing:
   - the text is the proposal of that target and mailbox sequence number (its `meta.request` is the text's SHA-256) and the device's Ed25519 signature over it verifies with the target's device key in the namespace `dfx-deploy-proposal`;
   - the text parses as section 3 says, is not expired, and the hub's own facts of the pull request still name its number, head, base commit and merge tree;
-  - the key is an active approval key of the approving person, who holds a live release grant;
+  - the key is an active approval key of the approving person (section 2: a sign-in passkey or a dedicated one), who holds a live release grant;
   - the key's fingerprint is a line of the receiving device's own allowlist for the target, and the target is the one real production target, both read from the trusted configuration of section 10; a registered key that is not allowlisted never counts;
   - the signature verifies over exactly the request text with that key's P-256 point, the RP ID of the platform, the exact origin `https://agent.dfx.swiss`, user presence and user verification, no `crossOrigin` and no extension;
   - no approval with the same key fingerprint exists for the request (section 7 names the one exception).
 - The number of distinct counting keys a release needs is one, held in one constant at the hub (`gate.REQUIRED`), one in the web client and one in the agent tool.
 - The action shows whether the approval is given; there is no second round for the same request, except after a merge that was refused for a reason section 7 names.
-- With several registered keys the page names the one it asks for, and the person can use another one.
-- When the hub refuses a key as not allowlisted, the page offers the person's next registered key.
+- With several usable keys the page names the one it asks for, and the person can use another one.
+- When the hub refuses a key as not allowlisted, the page offers the person's next usable key.
 - A login, an enrollment or a session's act is never an approval, and the platform never signs by itself.
+  With one credential for both, the challenge keeps them apart: a login has the SHA-256 of its statement, which carries the hub's 32 random bytes, an approval the blob of the shown text, and each side accepts only its own (ADR-849 section 2).
 
 ### 5. The approval is the single merge order
 
 - The valid approval creates, in the same transaction, the one merge request of ADR-1660 for exactly the request's pull request, base and head, pinned to the request (origin `release`).
 - The ordinary route `POST /v1/workgroups/{wg}/merge-requests` refuses every request into `main` of `dfxswiss/agent` (`403 forbidden`, reason `release_approval_required`), whoever asks and whatever grant they hold: a grant alone never orders this merge.
 - No automatic path reaches `main` (ADR-1660 section 1 already refuses it).
-- The executor checks right before its single write, besides everything of ADR-1660 section 4: the request has a stored approval of an allowlisted key that verifies again over its text, it has not expired, and the hub's facts still name its head, base commit and merge tree; a request that fails is refused (`release_unapproved`, `release_expired` or `release_stale`) and never written.
+- The executor checks right before its single write, besides everything of ADR-1660 section 4: the request has a stored approval of an active, allowlisted key that verifies again over its text, it has not expired, and the hub's facts still name its head, base commit and merge tree; a request that fails is refused (`release_unapproved`, `release_expired` or `release_stale`) and never written.
   Facts the hub does not have right now (none, older than 180 seconds, or no merge GitHub computed yet) are no change of the release: nothing is written, and the request waits for them (section 7).
 - The writer merges with a merge commit and the request's head as GitHub's expected head, as ADR-1660 section 4 does.
 - The merge request keeps the merge commit `M` the writer reports; whether `M` deploys is the target's decision alone (section 8).
@@ -130,7 +144,7 @@ nonce 9f1c2a7e5b3d4c6a8e0f1a2b3c4d5e6f
 - The platform never bypasses a ruleset, never submits a review of its own, never uses the account of an operator or of an App for a review and never changes a live rule or the number of required approvals.
 
 **Amendment of 2026-12-24, the owner's decision:** the approval GitHub requires for `main` is part of the one release button.
-The act of the person who approves the release with their approval passkey also gives that person's GitHub approval of exactly the released commit; it replaces for this one review the rule that the platform submits none.
+The act of the person who approves the release with their passkey also gives that person's GitHub approval of exactly the released commit; it replaces for this one review the rule that the platform submits none.
 The decision covers the approval as part of the button, in that person's own name through their connected account, only after their verified passkey approval and only for that commit.
 Only the central executor of [ADR-538](538-a-runner-is-only-hardware.md) submits the review (rule E-62); no runner device does, neither of the platform nor of an organization.
 
@@ -471,21 +485,53 @@ There is no feature switch.
 - **A refusal changes nothing.**
   The first check that fails ends the order with its reason, the hub stores it, the command prints it in one sentence, and the rollout stops at that device.
   The other devices stay as they are.
+- **What passes ends no order.**
+  A failed fetch, a check command that hung, was ended or could not tell, a clock before the approval, a fault of a file and an update whose process could not start say nothing of the order.
+  Before the update began, the service then looks again every minute, for six minutes in all (`waiting.json` beside its configuration), and only after that the order ends with the reason, before the hub gives it up.
+  All commands of one round of checks share three minutes, and the six minutes are counted by a clock a corrected time does not move.
+  While another release run holds the device's lock, the update waits for it, tries 20 times a minute apart and then ends as `busy`.
+  A service that is not ready says so only once that held for three minutes, and takes it back as soon as it can read its files.
+- **What changed meanwhile counts.**
+  Right before the update, after it wrote the start down, the service reads the order, the time and its own configuration again: when the hub gave the order up, or a release command changed the keys or noted another release, nothing starts and the next run checks anew; an approval that ran out until then ends the order.
+  An update that waited for another release run goes through every check again before each further try, so an approval that ran out, a key taken off the list or a newer release ends it there.
+  When that other run started to install another release, also an older one, the update ends as `busy`, so it never undoes a person's way back.
+  The runner takes the order away before it reports a failure, and the service looks at the order once more after it wrote `started`: the hub never calls an order failed that the device still starts.
 - **What it runs.**
-  Exactly one command: `runner_update.py` of the proven commit with `all --commit <commit> --exact`: the runner ends on this commit, also when the release changes nothing it loads.
+  Exactly one command: `runner_update.py` of the proven commit with `all --commit <commit> --exact --began <seconds> --floor <sha>`: the runner ends on this commit, also when the release changes nothing it loads.
+  `--began` is the service's own clock when the update began, and `--floor` is the release a release command had noted when the order was checked; both come from root's own files and clock, never from the order.
+  The script compares `--floor` under the device's lock and ends as `busy` when a person started another release meanwhile.
+  The approval's time is asked once more when only the start of the process is left.
   No field of the order becomes an argument, a path or an address, except that commit after its proof.
   That script is the existing update: it waits for the operations, keeps the running VMs and their sessions, and goes back to the previous release by itself when the new one does not come up.
 - **What runs as root.**
   Only files root fetched itself.
   The work VM part of the host (`workvm install`) runs from the service's own clone of the proven commit, in a directory of root's, with the service's Python and without the packages of the release's environment, which belongs to the runner account (`workvm_source` when it cannot be read).
   Every update installs that part, because only the runner account's plan could say that nothing changed.
+  It installs it between the stop of the old runner and the start of the new one, and its way back installs the previous release's part again before that runner starts: a runner beside the boundary of another release would end the work VMs that run.
+  Which release that is says root's own note `installation` beside the service's configuration, never the link `current`, which belongs to the runner account.
+  The note names the approved release whose installation the device has, and the commit `current` named then; without it, or when `current` moved since, no switch begins (`way_back_unapproved`).
+  Its source is loaded before the switch, so the way back needs nothing from GitHub; without it no switch begins either (`workvm_source`).
   A changed number of slots ends no running VM.
-  With fewer slots, or one the boundary blocks, the update refuses with `workvm_slots_busy` before its switch while a VM runs, asks again after the drain, and the part itself refuses the same way when a VM still runs in a slot that would go.
+  With fewer slots, or one the boundary blocks, the update refuses with `workvm_slots_busy` before its switch while a VM runs, asks again after the drain and once the old runner stopped, and the part itself refuses the same way when a VM still runs in a slot that would go.
   When the runner already runs the release it is not restarted and would not know the boundary of another number of slots, so the update refuses that with `workvm_slots_changed`, whether a VM runs or not.
   Every slot the installed wrapper names and every account the boundary blocks must answer with its UID, because a lookup that fails looks like a missing account; else the update refuses with `workvm_slots_busy` and `unknown`.
-  More slots than are installed it never adds, because the runner it just started counts only the installed ones; an operator adds them with `workvm install`.
+  More slots than are installed it never adds; an operator adds them with `workvm install`.
   The version of Claude Code and the checksum of the service's own script come from the same clone.
-  The release command, which an operator runs, takes it from the release's directory as before.
+  The release command, which an operator runs, takes it from the release's directory as before, and runs it before the new runner starts, because it may change the number of slots.
+  It never ends a work VM for that either: it asks before the switch, after the drain and once the old runner stopped, whether one runs in a slot the new release or the way back would take away, and changes nothing then (`workvm_slots_busy`).
+  With fewer slots than installed none may run in any slot, because a runner that starts after a failed installation counts the fewer ones and would end them all.
+  When one started right before the stop, no runner starts while that VM runs (exit 3), and a person decides.
+  The same holds, for the release command and for an update of the device itself, when the installation of the way back failed: the boundary may still be the new release's, also with the same number of slots.
+  The command records that before it stops the runner for an installation (`.switch-pending`), and drops the record once a start can end no work VM.
+  So the update service and a later release command start none either, also when the run was ended in between.
+  The installation counts in the time the drain holds, and a new runner that would have less than two minutes for its health check is never started (`switch_out_of_time`), so no held operation runs twice.
+- **A device proves that it starts work VMs.**
+  A runner that is connected may still refuse every work VM: on 2026-12-26 a release changed the slots after it had started the runners, and no device started one.
+  So every update, by the device itself or by the release command, ends with a proof of the running runner on a device with work VMs: its network boundary holds, a new work VM is cloned, starts and answers, the boundary holds beside it, and the VM is gone afterwards (`agent-runner workvm prove`).
+  Without it the update fails with `workvm_proof_<cause>` and the rollout stops at that device, before the canary task and before any other device.
+  The proof stays owed on the device until its runner gave it, so no later run passes the device by.
+  The new release stays on the device: a restart or a repair of the boundary is the remedy, and the previous release would meet the same boundary.
+  One case stops nothing, but leaves the proof owed: test runs that outlived the restart ([ADR-3021](3021-a-restart-never-throws-away-a-test-run.md)) hold the room for the VM and the boundary holds (`occupied`).
 - **The result.**
   The service writes `started`, then `done` or `failed`, bound to the digest of the order and, once it started, to the request; the runner posts it to `POST /v1/device/release-update/report`.
   It does so also when the hub names no order any more, because the service may have started or refused it just before.
@@ -497,12 +543,15 @@ There is no feature switch.
   The hub names it for 13 minutes, and the service starts only an order the runner confirmed with the hub within the last minute, so none starts after it failed.
   An update that does not report its end within 70 minutes after its start fails as `not_ended`: its state is unknown, and the rollout stops.
   A report after one of these limits ends the update by the limit, also when the command did not ask since.
-  A run that was cut off ends as `interrupted` and is never resumed.
+  A run that was cut off ends as `interrupted` and is never resumed; while its update still goes on without the service, which the lock shows, it is not called ended.
   The service ends an update that still runs after two hours with every process it started (`update_timeout`), so it takes the next order.
-  An update that did not reach its switch within an hour begins none (`switch_too_late`), and every command of a switch and its way back ends within a minute, the drain within six, so the switch itself starts the old runner again when one hangs.
+  All limits count from the first start of the update, with the time it waited for another release run and the time the Mac slept.
+  An update that did not reach its switch within an hour begins none (`switch_too_late`), and every command of a switch and its way back ends within a minute, the drain within six and `workvm install` within five, so the switch itself starts the old runner again when one hangs.
   A launchd that does not answer counts neither as a stopped nor as a running runner: the store is not touched, and before the switch the start of the old runner is tried.
-  Should that end, or an update that broke off (exit 3) or that a signal ended, still meet a stopped runner, the service starts it, except while a switch is unfinished (`.switch-pending`): the store may then be half moved, and a person looks first.
+  Where that start could end a work VM, the command looks for one first, also without a confirmed stop; when one runs, or nobody can tell, it starts none and a person looks (exit 3).
+  Should that end, or an update that broke off (exit 3) or that a signal ended, still meet a stopped runner, the service starts it, except while a switch is unfinished (`.switch-pending`): the store may then be half moved, or a work VM run that a runner would end, and a person looks first.
   It does so only while it holds the device's release lock, so it never starts the runner while a release command copies the store.
+  While another run holds that lock, or the look got no answer or the start failed, the service keeps the look open (the file `runner-owed` beside its configuration) and repeats it every minute, also after it ended itself during the update.
 - **The first device.**
   The first device of the rollout updates, runs the canary task of section 13 and only then the next device is ordered.
 - **Installed once by an operator.**
@@ -526,6 +575,7 @@ There is no feature switch.
 - **D-2 (device protocol per ADR-849 and the release variant of the gate's hub client):** the device proposes the release text before the merge through ADR-849's sealed transport (section 3); the hub verifies independently, and no signature follows the merge.
 - **D-3 (operational enrollment):** which approval keys the target's allowlist holds is the operators' enrollment, no blocker of this decision; with one key enrolled through the platform, that key alone releases production, so ADR-849 section 2's enrollment residual applies to every single key.
   An operator therefore compares each fingerprint with the person outside the platform before allowlisting it.
+  Since 2026-12-26 this holds for the line of a sign-in passkey as well, and when a person removes such a passkey from their account, an operator also removes its line from the allowlist by hand.
 - Until an operator confirmed it, the platform calls an approval key registered, never ready.
 
 ## Consequences

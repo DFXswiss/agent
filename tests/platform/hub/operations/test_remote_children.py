@@ -29,7 +29,13 @@ from agent_hub.audit.chain import AUDIT_LOCK, brief_audit_lock, try_audit_lock
 from agent_hub.capacity import room as capacity_room
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
-from agent_hub.device.features import AGENT_CODEX, CAPACITY_MOVE, MODEL_ACCESS_ORDER, SUBAGENT_RETRY
+from agent_hub.device.features import (
+    AGENT_CODEX,
+    CAPACITY_MOVE,
+    MODEL_ACCESS_ORDER,
+    PROGRAM_RECORDS,
+    SUBAGENT_RETRY,
+)
 from agent_hub.operations import placement, remote
 from agent_hub.operations.register import CHILD_VERSION_REFUSAL, DEVICE_WAITING_REFUSAL, TASK_LIVE_REFUSAL
 from agent_hub.scheduler import diskroom, jobs, load
@@ -426,7 +432,7 @@ def test_the_routability_of_a_waiting_child_reads_the_assignments_of_its_workgro
     with ops.hub.pool.connection() as connection:
         assert placement.other_mover(connection, UUID(ops.desk.wg), UUID(ops.device.id)) is True
     [(assigned,)] = ops.desk.rows("SELECT count(*) FROM hub.wg_device WHERE wg_id = %s", ops.desk.wg)
-    params = {"wg": ops.desk.wg, "device": ops.device.id, "feature": CAPACITY_MOVE, "runtime": None}
+    params = {"wg": ops.desk.wg, "device": ops.device.id, "features": [CAPACITY_MOVE]}
     indexes, examined = _examined(ops, load.other_structural_sql(), params, table="wg_device")
     assert "wg_device_pkey" in indexes, indexes
     assert examined <= int(assigned), (examined, assigned)
@@ -441,6 +447,33 @@ def _runs_codex(ops: Ops, device: Actor) -> None:
     ops.desk.execute(
         "UPDATE hub.device SET features = array_append(features, %s) WHERE id = %s", AGENT_CODEX, device.id
     )
+
+
+def test_the_routability_of_a_child_of_its_own_program_asks_for_that_program(ops: Ops) -> None:
+    """ADR-1882, amendment of 2026-12-26: `placement.other_mover` counts another device for a child of its own program
+    only when that one announced the program's runtime and what the child's access needs - whatever its state now:
+    offline and closed for new sessions, it still counts."""
+    other = ops.scene.other_device
+    wg, parent = UUID(ops.desk.wg), UUID(ops.device.id)
+
+    def answers() -> list[bool]:
+        """For the program alone, and for an access that needs a further feature of the device as well."""
+        with ops.hub.pool.connection() as connection:
+            return [
+                placement.other_mover(connection, wg, parent, runtime=AGENT_CODEX, needs=needs)
+                for needs in (None, PROGRAM_RECORDS)
+            ]
+
+    _runs_codex(ops, ops.device)  # the parent's device never counts
+    assert answers() == [False, False]
+    _runs_codex(ops, other)
+    assert answers() == [True, False]
+    ops.desk.execute(
+        "UPDATE hub.device SET features = array_append(features, %s) WHERE id = %s", PROGRAM_RECORDS, other.id
+    )
+    _close(ops, other)
+    ops.desk.offline(other)
+    assert answers() == [True, True]
 
 
 def _pinned(ops: Ops, task: str, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -562,7 +595,7 @@ def test_a_child_goes_to_a_device_with_room_when_its_parents_device_is_short(
     ops: Ops, published: MemoryPublisher
 ) -> None:
     task, parent = ops.session()
-    vm = ops.desk.full_vm(ops.device)  # its own VM has no room for the child either (ADR-3028)
+    vm = ops.desk.vm(ops.device, "running")
     ops.desk.execute("UPDATE hub.session SET vm_id = %s WHERE id = %s", vm, parent)
     _short(ops, ops.device)
     _capacity(ops, ops.scene.other_device, children=3)
@@ -626,7 +659,6 @@ def test_a_child_on_the_subagent_setting_goes_only_to_a_device_that_starts_it_on
     ops.desk.execute("UPDATE hub.device SET features = %s WHERE id = %s", [MODEL_ACCESS_ORDER, CAPACITY_MOVE], other)
     jobs.sweep(ops.hub.app.state.hub)
     assert _waiting(ops, kept["child_session_id"])[0] == other
-    ops.unawaited()
     _operation, moved = ops.decide(parent, SUBAGENT)
     assert moved.get("child_elsewhere") is True
     assert _device_of(ops, moved["child_session_id"]) == other
@@ -785,7 +817,6 @@ def test_a_closed_parent_device_has_no_room_for_a_new_child(ops: Ops) -> None:
     answer = ops.decide(parent, SUBAGENT)[1]
     assert answer.get("child_elsewhere") is True
     assert _device_of(ops, answer["child_session_id"]) == ops.scene.other_device.id
-    ops.unawaited()
     _capacity(ops, ops.scene.other_device, children=0.5)  # no room elsewhere any more
     answer = ops.decide(parent, SUBAGENT)[1]
     assert answer.get("child_elsewhere") is True
@@ -836,7 +867,6 @@ def test_a_task_with_a_dedicated_mac_keeps_its_children_on_its_device(ops: Ops) 
     ops.hub.clock.advance(1)
     release = ops.decide(parent, "mac.release")[0]
     ops.finish(release)
-    ops.unawaited()
     answer = ops.decide(parent, SUBAGENT)[1]
     assert _device_of(ops, answer["child_session_id"]) == ops.scene.other_device.id
     assert task == ops.scene.sessions[parent][0]
@@ -998,7 +1028,6 @@ def test_a_move_booked_on_a_device_leaves_a_child_no_room_there(ops: Ops) -> Non
     first = ops.decide(parent, SUBAGENT)[1]
     assert (first.get("child_elsewhere"), _device_of(ops, first["child_session_id"])) == (None, ops.device.id)
     ops.desk.execute("UPDATE hub.session SET release_closed_at = %s WHERE id = %s", now, moving_session)
-    ops.unawaited()
     second = ops.decide(parent, SUBAGENT)[1]
     assert (second.get("child_elsewhere"), _device_of(ops, second["child_session_id"])) == (True, other.id)
     with ops.hub.pool.connection() as connection:
@@ -1016,7 +1045,6 @@ def test_children_spread_as_their_bookings_fill_the_devices(ops: Ops) -> None:
     ops.occupy(ops.device, 8)  # the parent's device comes after `other_device` in the order (ADR-1452)
     _capacity(ops, other, children=1.5)
     first = ops.decide(parent, SUBAGENT)[1]["child_session_id"]
-    ops.unawaited()
     second = ops.decide(parent, SUBAGENT)[1]["child_session_id"]
     assert (_device_of(ops, first), _device_of(ops, second)) == (other.id, ops.device.id)
     with ops.hub.pool.connection() as connection:
@@ -1100,7 +1128,6 @@ def test_the_hub_takes_a_child_prompt_only_from_the_parents_device_for_its_own_c
     _capacity(ops, ops.device, children=3)
     ops.desk.execute("DELETE FROM hub.device_vm_queue")
     ops.occupy(ops.scene.other_device, 3)  # the parent's device is the less occupied one (ADR-1452)
-    ops.unawaited()
     local = ops.decide(parent, SUBAGENT)[1]["child_session_id"]
     assert _device_of(ops, local) == ops.device.id
     other_instruct = ops.decide(parent, "subagent.instruct")[0]
@@ -1223,7 +1250,6 @@ def test_a_working_remote_child_or_an_unaccepted_instruction_keeps_the_task(ops:
     _capacity(ops, ops.device, children=3)
     ops.desk.execute("DELETE FROM hub.device_vm_queue")
     ops.occupy(ops.scene.other_device, 3)  # the parent's device is the less occupied one (ADR-1452)
-    ops.unawaited()
     local = ops.decide(parent, SUBAGENT)[1]["child_session_id"]
     ops.desk.execute("UPDATE hub.session SET state = 'working' WHERE id = %s", local)
     assert busy() is None
@@ -1296,7 +1322,6 @@ def test_a_job_of_an_idle_remote_child_keeps_the_task(ops: Ops) -> None:
     _capacity(ops, ops.device, children=3)
     ops.desk.execute("DELETE FROM hub.device_vm_queue")
     ops.occupy(ops.scene.other_device, 3)  # the parent's device is the less occupied one (ADR-1452)
-    ops.unawaited()
     local = ops.decide(parent, SUBAGENT)[1]["child_session_id"]
     seq = ops.outbox.position() + 1
     assert ops.outbox.statuses(ops.outbox.transition(seq, local, "vm_assigning", jobs=True)) == [(seq, "ok", None)]
@@ -1454,7 +1479,6 @@ def test_the_booking_hook_counts_every_child_on_its_device_until_it_shows(ops: O
     _capacity(ops, ops.device, children=3)
     ops.desk.execute("DELETE FROM hub.device_vm_queue")
     ops.occupy(ops.scene.other_device, 3)  # the parent's device is the less occupied one (ADR-1452)
-    ops.unawaited()
     local = ops.decide(parent, SUBAGENT)[1]["child_session_id"]
     assert _device_of(ops, local) == ops.device.id
     with ops.hub.pool.connection() as connection:
@@ -1479,12 +1503,11 @@ def test_the_booking_hook_counts_every_child_on_its_device_until_it_shows(ops: O
         assert placement.booked_mib(connection, ops.scene.other_device.id) == 0
 
 
-def test_many_requests_in_a_row_share_the_vm_the_first_one_waits_for(ops: Ops) -> None:
-    """ADR-3028: the parent's device is not short and has room for one session VM (1.5), another device for four; five
-    requests in a row stay with their parent, because the next four join the VM the first one waits for, and the five
-    book that one VM. Once it is awaited no more the next child needs a VM of its own, which only the other device
-    holds. Each VM counts once: its booking, not also the reservation of the sessions without a VM
-    (`diskroom.Reserved.booked_memory_mib`)."""
+def test_many_requests_on_a_parents_device_with_room_for_one_spread(ops: Ops) -> None:
+    """Review 2 of #675: the parent's device is not short and has room for one child (1.5), another device for four;
+    five requests in a row keep the first with its parent and send the next four to the other device, because the
+    first is booked on the parent's device until that device shows it. Each child counts once there: its booking, not
+    also the reservation of a session without a VM (`diskroom.Reserved.booked_memory_mib`)."""
     _task, parent = ops.session()
     other = ops.scene.other_device
     _capacity(ops, ops.device, children=1.5)
@@ -1492,12 +1515,10 @@ def test_many_requests_in_a_row_share_the_vm_the_first_one_waits_for(ops: Ops) -
     ops.occupy(other, 1)  # as occupied as the parent's device: the first child stays (ADR-1452)
     _settled(ops)
     children = [ops.decide(parent, SUBAGENT)[1]["child_session_id"] for _ in range(5)]
-    assert [_device_of(ops, child) for child in children] == [ops.device.id] * 5
-    ops.unawaited()
-    assert _device_of(ops, ops.decide(parent, SUBAGENT)[1]["child_session_id"]) == other.id
+    assert [_device_of(ops, child) for child in children] == [ops.device.id, *[other.id] * 4]
     with ops.hub.pool.connection() as connection:
         assert placement.booked_mib(connection, ops.device.id) == placement.CHILD_MIB
-        assert placement.booked_mib(connection, other.id) == placement.CHILD_MIB
+        assert placement.booked_mib(connection, other.id) == 4 * placement.CHILD_MIB
 
 
 # --- the parent's device kept on the child (hub migration 20261224133000_session_parent_device_kept) -----------------
@@ -1627,7 +1648,6 @@ def test_a_child_on_the_subagent_setting_goes_only_to_a_device_that_starts_it_sw
     # once the other device announced the feature, the next child goes there
     other = ops.scene.other_device.id
     ops.desk.execute("UPDATE hub.device SET features = %s WHERE id = %s", [MODEL_ACCESS_ORDER, CAPACITY_MOVE], other)
-    ops.unawaited()
     _operation, moved = ops.decide(parent, SUBAGENT)
     assert moved.get("child_elsewhere") is True
     assert _device_of(ops, moved["child_session_id"]) == other
@@ -1658,7 +1678,6 @@ def test_a_closed_parent_device_has_no_room_for_a_new_child_switch_off(ops: Ops)
     answer = ops.decide(parent, SUBAGENT)[1]
     assert answer.get("child_elsewhere") is True
     assert _device_of(ops, answer["child_session_id"]) == ops.scene.other_device.id
-    ops.unawaited()
     _capacity(ops, ops.scene.other_device, children=0.5)  # no room elsewhere any more
     answer = ops.decide(parent, SUBAGENT)[1]
     assert "child_elsewhere" not in answer
@@ -1706,7 +1725,6 @@ def test_a_move_booked_on_a_device_leaves_a_child_no_room_there_switch_off(ops: 
     first = ops.decide(parent, SUBAGENT)[1]
     assert (first.get("child_elsewhere"), _device_of(ops, first["child_session_id"])) == (None, ops.device.id)
     ops.desk.execute("UPDATE hub.session SET release_closed_at = %s WHERE id = %s", now, moving_session)
-    ops.unawaited()
     second = ops.decide(parent, SUBAGENT)[1]
     assert (second.get("child_elsewhere"), _device_of(ops, second["child_session_id"])) == (True, other.id)
     with ops.hub.pool.connection() as connection:
@@ -2633,7 +2651,6 @@ def test_children_spread_as_their_bookings_fill_the_devices_switch_off(ops: Ops)
     _short(ops, ops.device)
     _capacity(ops, other, children=1.5)
     first = ops.decide(parent, SUBAGENT)[1]["child_session_id"]
-    ops.unawaited()
     second = ops.decide(parent, SUBAGENT)[1]["child_session_id"]
     assert (_device_of(ops, first), _device_of(ops, second)) == (other.id, ops.device.id)
     with ops.hub.pool.connection() as connection:
