@@ -27,7 +27,7 @@ statement over the live ones while nothing changes, and skips a row another requ
 audit lock either: the write log's first row of a key of either route (`request.write`, `request.refused`) is appended
 at once while the lock is free, else stored to wait for its place (`agent_hub.audit.readwait.WORK_PLACEMENT_ROUTES`),
 and its repeats are counted. M-PR2142 of the hub call inventory names the figures, measured with the lock held for both:
-the first row of a window and a repeat in it; M-PR3319 is the entry of the list.
+the first row of a window and a repeat in it; it is the entry of the list as well.
 
 **Audit.** Both are traced by the placement's row and its history (`hub.row_history`, the trigger
 `work_placement_history` of migration `20261222222426_work_placement`); their audit is the generic `request.write`

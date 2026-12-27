@@ -575,7 +575,12 @@ def held(db: Connection, device: UUID, *, placements: Sequence[UUID], now: datet
 
     One statement while nothing changes, at most three more. The tickets first, then their placements, as everywhere in
     this module (`_locked`), and a ticket another transaction holds is left to the next report: the report never waits
-    for a row and never deadlocks. The ticket of a running placement is closed already."""
+    for a row and never deadlocks. The ticket of a running placement is closed already.
+
+    So a marked placement that is named while its ticket is held keeps its mark until a later report names it, and one
+    that misses it before that ends it. Accepted: whoever holds the ticket holds the placement's row as well, so
+    clearing the mark would wait for it, and a source names every placement of its store, so it leaves out none it
+    still holds."""
     served(now)
     due = now - FORGOTTEN_AFTER
     found = db.execute(HELD_SQL, {"held": list(placements), "source": device, "due": due, "step": HELD_STEP}).fetchall()
