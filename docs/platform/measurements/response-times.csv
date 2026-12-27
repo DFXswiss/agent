@@ -1009,7 +1009,7 @@ GET /v1/orgs/{org}/quotas,3.6,2026-12-26T11:05:23.115Z,
 
 GET /v1/orgs/{org}/records/{record}/findings,4.9,2026-12-26T22:46:07.321Z,
 
-GET /v1/orgs/{org}/release-reviews,4.0,2026-12-26T22:16:19.038Z,
+GET /v1/orgs/{org}/release-reviews,3.3,2026-12-27T04:50:51.568Z,
 
 GET /v1/orgs/{org}/repairs/{owner}/{name},3.1,2026-12-25T14:54:40.206Z,
 
