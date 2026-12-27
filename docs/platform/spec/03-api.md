@@ -341,6 +341,12 @@ The hub is operated as exactly one process
 - Endpoint: `POST /v1/me/orchestration/watched`
   - Right: as for the read
   - Request → Response: `{action,task_id}` → `{task_id,watched,changed}`
+- Endpoint: `GET /v1/me/orchestration/passes`
+  - Right: as for the read
+  - Request → Response: → `{state,reason,until,next_at,holder,paused_at,interval_seconds,events,open,last}`: where the passes stand that the platform starts for the user's hosted orchestrator, why they stand still and until when, the next, the open and the last one (`contracts/changes/ORCHESTRATOR-PASSES.md`, ADR-2807)
+- Endpoint: `POST /v1/me/orchestration/passes`
+  - Right: as for the read
+  - Request → Response: `{action}` (`pause`, `resume`) → as the read; `409 conflict` `no_orchestrator` without a hosted orchestrator
 - Endpoint: `GET /v1/me/step-confirmations`
   - Right: user (feature `step_confirmation`, ADR-1750 gap G1)
   - Request → Response: → `{confirmations:[{confirmation_id,agent_id,method,route,target,created_at,expires_at,fields}],cut}`: the caller's open confirmations of steps of the person, newest first, at most 50, each with the decisive fields of its body (`fields`, with the defaults the handler fills in); the web client and every agent of the user read it
@@ -3392,6 +3398,15 @@ with transitions and the IDs of the `operation.params` / `operation.result` even
     The route tells the device of the caller's live orchestrator session (`notice_now`), and while that session has ended places it again as the monitor sweep does (ADR-1495 §3, audited `monitor.orchestrator`);
     at most one test message per owner is open: a repeat answers the open one with `ordered` false and writes nothing; `409 conflict` (reason `no_orchestrator`) without a hosted orchestrator; audited `monitor.message {notice_id, channel, event, outcome, delivery_id}` (actor and target the user)
 
+The kinds `orchestrator_mission`, `orchestrator_repositories`, `orchestrator_instructions` and `orchestrator_state` are the mission every orchestrator of a user shares (11-agent-access.md §8.4).
+The user, the user's own agents and the user's hosted orchestrator read, write and delete them through `/v1/me/credentials/{kind}`.
+A `PUT` there, of every kind, is based on one version of one record: in the transaction that writes, with the stored row locked, the hub compares `expected_version` with the stored version (`409 version_conflict`) and the ID the signed header names with the stored record's ID (`400 request_invalid`, pointer `/record/header/id`).
+So a write based on a deleted record never replaces another record created after it, although both count from version 1.
+For the four kinds the created record is always another one: a new record whose ID the user ever wrote a credential record under, also a deleted one, is `409 id_conflict`, read under the owner's lock from the account audit (index `audit_account_credential`).
+An agent that acts as a session of a task gets `403 forbidden` with `detail.reason` `orchestrator_only` there, and `GET /v1/me/credentials` leaves the four kinds out for it.
+For a device they are unknown kinds (`404 not_found` for a read, `403 forbidden` for a write), and no write, deletion or rotation of them leaves it a notice.
+A write by an agent notifies the user as every credential write does, except for `orchestrator_state`, which an orchestrator writes in every pass.
+
 For the kinds `github` and `claude_subscription` (KOR-69, ADR-090: further Claude subscriptions of a user, reached through `/v1/subscriptions/{id}` and `/v1/device/subscriptions/{id}`) the endpoints `/v1/me/credentials[/{kind}]`, `/v1/device/credentials/{owner}/{kind}` and the rotation address the owner's **primary** record only,
 so clients and runners from before KOR-47 keep working with exactly the account they knew; further accounts and company accounts (owner = an organization) are reached through `/v1/github-identities/{id}` and `/v1/device/github-identities/{id}` (ADR-078).
 After the primary record was deleted the old endpoints answer `404` as after a disconnect.
@@ -3477,7 +3492,7 @@ the rank of every subscription in the orders of "Sort by" of the full list `/sub
 `usable_again` usable now first, then by the time it is usable again, an unknown time after them, none last; "alphabetical" is the client's, the names are sealed);
 the preview of the next 7 days without further use with the times of 50, 75 and 100 % and per line the subscriptions that do not recover without an action (`held`, per reason `blocked` or `unknown_release`: they count at now and leave the line just after it; ADR-091 §3d as of 2026-12-12);
 with `since` (required for it), `until` (default now, at most 92 days) and `step` (at least 300 seconds, at most 400 steps) the course per line and step
-(ADR-091 §3c, 90 days, from the rows the hub prepares with each sample, never from a sample in the request - `subscription_step` and `operator_step`, after the newest sample `subscription_newest` and `operator_newest`, ADR-2721: each step at its end, now for the step that holds now;
+(ADR-091 §3c, 90 days, from the rows the hub prepares with each sample, never from a sample in the request - `subscription_course` and `operator_course` (one packed row per subscription and step length, ADR-3046), after the newest sample `subscription_newest` and `operator_newest`, ADR-2721: each step at its end, now for the step that holds now;
 a step without a measurement of the line in it or at most 30 minutes before its end is null, and so is a step that starts after the hub's now), and with the course `ahead` (seconds, at most 92 days) `ahead`: the preview again, as long as the chart's range (the page reads the range and one step more with `ahead=R`, ADR-091 §3d; null without `ahead`).
 Each item of `held` also names its subscriptions in `subscriptions`, their keys as `subscriptions[].key` names them, in the order of the list, and `count` is their number; an older hub sends no `subscriptions`.
 Beside `at` the answer carries `owner_requests {count, subscriptions}`, once for both variants: the keys of the subscriptions that ask the caller to act, as `subscriptions[].key` names them, in the order of the rows, and their number (`summary.owner_keys`).
@@ -3735,6 +3750,7 @@ task waits `platform_access_required`, every user with the platform role `operat
 level, `org_id` null, `ref` = `<reason>:<org id>`; once per organization and occasion, not while an earlier request of
 the same reason is unread); while a task waits `no_device`, every admin of the organization except the task owner gets
 `device.needed` (`ref` = the workgroup; once per workgroup while unread).
+The same requests, and `task.attention` to the task owner with the reason `credit_empty`, `device_missing` or `quota_choice`, come when an agent on an open step starts to wait for one of them, although the record stays `needs_decision/assigned` (ADR-2911 decision 5).
 A stored model credential of a user lets the
 user's tasks that failed `model_access_unavailable` continue: the hub creates the next attempt of each, which takes
 over the undelivered prompts (`PUT /v1/me/credentials/{kind}`, `PUT /v1/device/credentials/{owner}/{kind}`); the
@@ -3992,6 +4008,12 @@ Follow-up requests
     `context_share` is the share of the context window the session's newest request used (null without usage or a window, `agent_hub.consumption.totals.context_share`); `vm_id` is the VM the session row names;
     `summary` counts, over every entity the member sees and before the session cap, the devices with `capacity_low`, the VMs and work VMs whose fresh memory sample raised an alarm, and the entries assigned to no listed device or VM (`agent_hub.monitoring.read`); `cpu_state` (CPU-HEALTH: `ok`, `tight`, `full` or null) as in 08-monitoring.md §6;
     the devices a platform operator retired (`retired` of the org's device list, ADR-1006) are left out
+  - One page of the unassigned entries: `?org=&part=unassigned&before=&limit=` → `{devices:[],vms,sessions,workvms,truncated,total,next_before}`.
+    Its entries are the VMs of an unlisted device, newest first, then the sessions without a listed VM, the most recently active first; `limit` (default 50, max 200) counts them.
+    `total` is the number of all of them, the same as `summary.unassigned`; it does not depend on the cursor, but may change between two requests.
+    `sessions` also holds the visible sessions on the page's VMs (`vm_id` names the VM), the most recently active first and at most 200, `truncated` when that cut them; `workvms` holds the work VMs of the page's sessions.
+    The order follows live values, so between two pages an entry that moves up (a session that becomes active) can be on neither page and one that moves down (a session whose listed VM is deleted) on both: a client keeps one row per ID and reads the first page again for the present order.
+    `summary`, `sessions_total` and `devices_truncated` are left out; `before` or `limit` without `part`, and another `part`, are `400 request_invalid`.
   - Monitoring scope: `summary.memory_alarms` (here and in `GET /v1/platform/fleet`) counts VMs and is no figure of a device, and every device figure is a value of its physical host only (08-monitoring.md §1.2).
 - Endpoint: `GET /v1/monitoring/series`
   - Right: as overview for the entity
@@ -4027,6 +4049,8 @@ Follow-up requests
     `mean_cores` is `core_seconds` over the window's length in seconds, `share` the person's `core_seconds` over the total's (0 when the total is 0).
     People by `core_seconds` (descending), then `user_id`; only persons with a measured CPU value; `total.core_seconds` and `total.mean_cores` null when nothing was measured.
     Numbers and IDs only: the clients name the people by the organization's member list.
+    With `before` or `limit` (default 50, max 200) `people` holds one page in the same order and the answer adds `next_before`; `total` stays the total of everybody, `total.people` their number.
+    The figures are measured anew with every request, so between two pages a person whose use grew can move up and be on neither page, and one whose use fell can move down and be on both: a client keeps one row per person and reads the first page again for the present order.
     Errors as for `GET /v1/monitoring/capacity`; read log `read.monitoring.runner_usage`.
 - While the hub switch `device_capacity_charts` (`src/agent_hub/features.json`) is off, both routes do not exist and answer like any unknown path; the clients read the switch in `features` of `GET /v1/config`.
 - Endpoint: `GET /v1/monitoring/runner-hours` **(feature `start_device_capacity`, ADR-1291)**
@@ -4048,7 +4072,9 @@ Follow-up requests
     rows of a main agent or subagent (`actor_kind` `main_agent`/`subagent`, KOR-52, ADR-095 §4) carry `on_behalf_of` when known, and the response adds `actors` {session ID → `{task_id,number,agent_path,parent_session_id,handle,main_handle}`} for them (outside the hashed rows; `handle` `#<number>` or `#<number>.<agent_path>` and `main_handle` `#<number>` computed by the hub, rule E-58)
 - Endpoint: `GET /v1/me/audit`
   - Right: user
-  - Request → Response: `?before=&limit=&from=&to=` → the caller's account audit (KOR-24) in the same form and paging, without `actors`; `from`/`to` as for the org audit
+  - Request → Response: `?before=&limit=&from=&to=&credential=` → the caller's account audit (KOR-24) in the same form and paging, without `actors`; `from`/`to` as for the org audit;
+    `credential` (the ID of a credential record) keeps the caller's rows `credential.put` of that record, one per version somebody wrote: who, when and `detail.version`, never the content;
+    another person's record finds nothing, a rotation of the credential key is a row of the key (`credential.rotate`) and not listed, and together with `from` or `to` it is `400 request_invalid` at `/credential` (index of migration `20261226100841_audit_account_credential`)
 
 **Rows no list answers.**
 Neither list - nor the device's audit read of a workgroup for a process analysis (§6.1) - answers the rows `task.rank`
@@ -5092,10 +5118,17 @@ While the feature is off the routes do not exist.
   - Answer: `{id, wg_id?, responsible_id, target {day, time?, zone}, event}` → `{milestone}`: `event` the sealed `milestone.profile` (`ref` = `id`, scope of the milestone), stored in the same transaction; the due time is computed from the target (a local time that does not exist `400` at `/target/time`);
     the same ID with the same content answers the stored milestone, other content `409 id_conflict`; 500 open milestones of the organization `413 quota_exceeded` (scope `org`); audit `milestone.create`
 - Method and path: `GET /v1/orgs/{org}/milestones`
-  - Answer: `?state=open|ended&wg=&task=&limit=1..50&cursor=` → `{items:[milestone], counts {open, at_risk, overdue, live, ended, all}, next_cursor, profiles}` (`counts` within the filters, the same for both states and every page: the open ones by state, `live` all open ones, `ended` the reached and cancelled ones, `all` both; ADR-1049 §7);
-    open ones by due time, ended ones by their last change, newest first; read log `read.milestones`
+  - Answer: `?state=open|ended&status=open|at_risk|overdue&wg=&task=&limit=1..50&cursor=` → `{items:[milestone], counts {open, at_risk, overdue, live, ended, all}, next_cursor, profiles}` (`counts` within the filters, the same for both states and every page: the open ones by state, `live` all open ones, `ended` the reached and cancelled ones, `all` both; ADR-1049 §7);
+    open ones by due time, ended ones by their last change, newest first; read log `read.milestones`.
+    `status` lists only the open ones whose state now is that one, whose number is `counts.<status>`; with `state=ended` it is `400` at `/status`.
+    `status`, `wg` and `task` combine, and `counts` stays the total of each state within `wg` and `task`.
+    A search over the titles and an order by title stay in the client, because the titles are sealed and the hub cannot read them
 - Method and path: `GET /v1/orgs/{org}/milestones/{milestone}`
-  - Answer: → `{milestone, prs, tasks, items, hidden {prs, tasks}, missing {prs, items}, profiles, item_texts}`; pull requests not merged first; what the caller cannot read only counted in `hidden`; read log `read.milestone`
+  - Answer: → `{milestone, prs, tasks, items, hidden {prs, tasks}, missing {prs, items}, profiles, item_texts}`; pull requests not merged first; what the caller cannot read only counted in `hidden`; read log `read.milestone`.
+    With `?limit=1..50` only the first rows of each part and of each list of `missing`, `totals {prs, tasks, items, missing_prs, missing_items}` with the number of rows of each, and `missing_items`, the rows of `missing.items` (their texts in `item_texts` as well)
+- Method and path: `GET /v1/orgs/{org}/milestones/{milestone}/prs`, `GET .../{milestone}/tasks`, `GET .../{milestone}/items`
+  - Answer: `?limit=1..50&cursor=` (default 20) → `{prs, total, next_cursor}`, `{tasks, total, next_cursor}`, `{items, item_texts, total, next_cursor}`: one page of a part, in the order and with the rights of the milestone's own answer; `total` the rows of the part the caller reads.
+    A pull request whose state changes meanwhile moves in the order, so a reader that pages keeps one entry per `id`; read logs `read.milestone.prs`, `read.milestone.tasks`, `read.milestone.items`
 - Method and path: `PUT /v1/orgs/{org}/milestones/{milestone}`
   - Answer: `{target?, responsible_id?, event?}` (at least one) → `{milestone}`; a manager; a reached or cancelled milestone takes only a new profile (`409 conflict`, reason `milestone_ended`); audit `milestone.edit`
 - Method and path: `POST .../{milestone}/cancel`
@@ -5368,7 +5401,7 @@ A measuring run renews every row of the two lists of a core repository at one co
 No feature switch: the repositories of `measuring/repositories.json` that the organization lists can be measured.
 A start writes only the run; the job `measuring.plan` plans its VMs outside of the request, once the hub holds both lists of the run's commit, the newest head of develop the hub knew at the start (`lists_moved`: they changed before the plan, `lists_not_read`: not held within 15 minutes; both end the run).
 After a lost delivery of a push the hub knows the head before it until the pull reader's next read, and a start measures that one.
-The job `measuring.place` puts the VMs on runner devices (spec 16 §18.1b).
+The job `measuring.place` puts the VMs on runner devices, and `measuring.publish` writes the pull request (spec 16 §18.1b).
 
 - Method and path: `GET /v1/orgs/{org}/measuring-runs?before`
   - Auth, right: browser, `org:member` (read resource `org.measuring_runs`)
@@ -6015,7 +6048,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     `builds` are the live builds placed on the calling device (at most 256), each with its commit, cores, limits, task, attempt (`placements`) and the executor's archive channel (null while that executor serves no images).
     A build that has not started is among them only while the device announces `vm.image_build` and its runner meets the minimum runner version; otherwise the job places it anew, while a started build stays named and runs on.
     `stores` are the builds whose image the calling central executor keeps (at most 256, each with its attempt), only while that executor serves images.
-    A device gets builds as long as its CPU, RAM and disk hold them and holds at most 250 work VMs, and an executor gets no more than 256 live builds, so both lists name every assignment.
+    A device gets builds as long as its CPU, RAM and disk hold them; no more than 256 live in the whole hub, so both lists name every assignment and an order supersedes every waiting build of its kind.
     A build whose task is gone is in neither (the job or its next report ends it `failed` with `no_task`, and nothing of it is published).
     A device fetches an image from its `address` with a request it signs and checks the SHA-256 before it uses it; no image passes through the hub (read resource `device.images`).
     An image has an `address` only while its executor serves images (a valid central certificate, online, `central.images` announced, a usable channel reported, by the four conditions of `agent_hub.images.store.usable_channel` listed in `contracts/changes/ML-05.md`), else null.
@@ -6150,8 +6183,9 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     `order` null: nothing may start, because the job ended or moved on, because the organization's VMs belong to another task by now (the job is placed again), or because another claim shows that the runner restarted and lost its VM.
 - Endpoint: `POST /v1/device/measuring-jobs/{id}/end` **(ADR-2852)**
   - Right: device
-  - Request → Response: `{placement, outcome, reason?, rows?}` → `{taken}`: `done`, `lost` (the platform's fault, with the `rows` that were finished) or `refused` (no VM ever existed).
-    `rows` are `{list, entry, line, verdict}` with the line the repository's own script printed; the hub leaves out a row it cannot keep, which then stays not finished.
+  - Request → Response: `{placement, outcome, reason?, rows?, changes?}` → `{taken}`: `done`, `lost` (the platform's fault, with the `rows` that were finished) or `refused` (no VM ever existed).
+    `rows` are `{list, entry, line, verdict, milliseconds?}` with the line the repository's own script printed; the hub leaves out a row it cannot keep, which then stays not finished.
+    `changes` are `{list, entry, was, becomes}`, the lines of the lists the VM that enters the results changed; each list holds at most 200.
     `taken` false: the report does not fit the job any more, or it says `done` or `lost` of a job the device never started; either way the device is done with it.
 - Endpoint: `GET /v1/device/pr-watch` **(ADR-608)**
   - Right: device:wg

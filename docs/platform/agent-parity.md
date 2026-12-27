@@ -426,6 +426,14 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Screen: settings/personal-rules (remove the rules)
   - Command: `rules clear`
   - State: done
+- Action: mission-show
+  - Screen: – (agent only: the mission every orchestrator of the user shares is the agents' working document, read and written with the agent tool alone; settings/credentials lists its records with their size)
+  - Command: `mission show`, `mission history`
+  - State: done
+- Action: mission-change
+  - Screen: – (agent only, as mission-show; settings/credentials removes a record)
+  - Command: `mission set`, `mission repositories add`, `mission repositories remove`, `mission instructions add`
+  - State: done
 - Action: telegram-status
   - Screen: settings/telegram (the own Telegram bot of the hosted orchestrator, ADR-706: bot ID, username, the linked accounts with their link time, the time the notice on end-to-end encryption was confirmed, never the token; the state the platform reports, `GET /v1/me/telegram`)
   - Command: `telegram status`
@@ -1225,6 +1233,10 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Screen: – (agent only: the tasks the passes of the user's orchestrators watch, ADR-2807)
   - Command: `mission watch add|remove|list`
   - State: done
+- Action: orchestrators-passes
+  - Screen: – (agent only: the passes the platform starts for the hosted orchestrator, ADR-2807)
+  - Command: `mission passes show|pause|resume`
+  - State: done
 - Action: hosted-orchestrator-open
   - Screen: screens/orchestrator (the menu entry "Orchestrator": the user's one hosted orchestrator with its task, session, agent and its `status` computed by the hub - phase, step, since, reason, until, resumable (ADR-320 §1a); closing it is task-close of its task; ADR-320, ADR-763)
   - Command: `api GET /v1/me/orchestrator` (the same `status`)
@@ -1846,6 +1858,12 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Actions: milestones-overview, milestones-all, milestones-home, task-milestones
 - Route: `GET /v1/orgs/{org}/milestones/{milestone}`
   - Actions: milestone-detail, milestone-edit
+- Route: `GET /v1/orgs/{org}/milestones/{milestone}/prs`
+  - Actions: milestone-detail
+- Route: `GET /v1/orgs/{org}/milestones/{milestone}/tasks`
+  - Actions: milestone-detail
+- Route: `GET /v1/orgs/{org}/milestones/{milestone}/items`
+  - Actions: milestone-detail
 - Route: `PUT /v1/orgs/{org}/milestones/{milestone}`
   - Actions: milestone-edit
 - Route: `POST /v1/orgs/{org}/milestones/{milestone}/cancel`
@@ -2333,7 +2351,7 @@ Every request is audited with its agent for its user.
   - Hosted orchestrator: allowed, with the user's rights; among them task-fields (`task edit`: urgency, status, assignee, topic, title, description, labels, fields) and task-mode-on (way `tool`, chosen by the user)
   - Also: the auto-merge of a pull request, merge orders, the interval and bounds of a monitor, `pr show`, `pr list`, `repo ignore`, members, organizations, workgroups, devices, whiteboards, billing and the generic `api`
   - Reason: ADR-1528 §1 and §2
-- Actions: orchestrators-claim, orchestrators-lead, orchestrators-watch
+- Actions: orchestrators-claim, orchestrators-lead, orchestrators-watch, orchestrators-passes
   - Hosted orchestrator: allowed, under the name `hosted` the hub fixes; a local session names itself with `--as` or `AGENT_PLATFORM_LEAD`
   - Also: a claim or a lead holds both sides back alike, the hub refuses `led_by_other` on the same writes
   - Reason: ADR-2807: one mission, never the same work twice or against each other
@@ -2581,4 +2599,10 @@ persons.
   - Kind: built
 - Step: next:mode_needs_instruction
   - Way without a person: `task mode on --task --mode` (the agent of an account outside a platform session, also of an account of an agent alone; a session switches a mode on with the operation task.mode and a quote of the instruction it was given, ADR-098 §3)
+  - Kind: built
+- Step: next:mission_base_stale
+  - Way without a person: `mission show --doc`, then `mission set --doc --base-version --base-record` (the agent reads the version another orchestrator or the user stored meanwhile and writes on it)
+  - Kind: built
+- Step: next:orchestrator_only
+  - Way without a person: `mission show`, `mission set` (a local agent of the user and the user's hosted orchestrator read and write the shared mission by themselves; the agent of a task's session works on its instruction and needs none of it)
   - Kind: built

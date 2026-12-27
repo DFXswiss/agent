@@ -5,10 +5,12 @@ Every route: `auth="browser"`, `right="org:member"` on `{org}`, the finer rights
 `400 request_invalid`. Each write runs in one transaction; its notification rows are published after the commit.
 
 - `POST /v1/orgs/{org}/milestones` `{id, wg_id?, responsible_id, target {day, time?, zone}, event}` -> `{milestone}`;
-- `GET /v1/orgs/{org}/milestones?state=open|ended&wg=&task=&limit=&cursor=` -> `{items, counts, next_cursor, profiles}`
-  (read log `read.milestones`);
-- `GET /v1/orgs/{org}/milestones/{milestone}` -> `{milestone, prs, tasks, items, hidden, missing, profiles,
-  item_texts}` (read log `read.milestone`);
+- `GET /v1/orgs/{org}/milestones?state=open|ended&status=open|at_risk|overdue&wg=&task=&limit=&cursor=` ->
+  `{items, counts, next_cursor, profiles}` (read log `read.milestones`);
+- `GET /v1/orgs/{org}/milestones/{milestone}?limit=` -> `{milestone, prs, tasks, items, hidden, missing, profiles,
+  item_texts}`, with `limit` the first rows of each part and `{totals, missing_items}` (read log `read.milestone`);
+- `GET .../prs`, `GET .../tasks`, `GET .../items` `?limit=&cursor=` -> `{prs|tasks|items, total, next_cursor}`, the
+  items with `item_texts`: one page of a part (read logs `read.milestone.prs`, `.tasks`, `.items`);
 - `PUT /v1/orgs/{org}/milestones/{milestone}` `{target?, responsible_id?, event?}` -> `{milestone}`;
 - `POST .../cancel` `{}` -> `{milestone}`;
 - `POST .../prs` `{wg_id, epoch, tag}` -> `{pr, created, milestone}`; `POST .../prs/{link}/end` `{}` ->
@@ -135,6 +137,14 @@ def _query_id(value: str | None, pointer: str) -> UUID | None:
         raise HubError("request_invalid", detail={"pointers": [pointer]}) from None
 
 
+def _limit(text: str | None) -> int:
+    """The page size of a query, its length bounded first (a text of thousands of digits is refused before any
+    conversion)."""
+    if text is not None and len(text) > len(str(service.PAGE_MAX)):
+        raise HubError("request_invalid")
+    return parse_count(text, service.PAGE_DEFAULT, 1, service.PAGE_MAX)
+
+
 @router.get(_BASE, auth="browser", right="org:member", read_resource="milestones", feature=MILESTONES)
 async def list_milestones(
     context: Context,
@@ -142,6 +152,7 @@ async def list_milestones(
     org: str,
     *,
     state: str | None = None,
+    status: str | None = None,
     wg: str | None = None,
     task: str | None = None,
     limit: str | None = None,
@@ -149,11 +160,14 @@ async def list_milestones(
 ) -> dict[str, Any]:
     if state is not None and state not in (service.OPEN, service.ENDED):
         raise HubError("request_invalid", detail={"pointers": ["/state"]})
+    if status is not None and (status not in service.STATUSES or state == service.ENDED):
+        raise HubError("request_invalid", detail={"pointers": ["/status"]})
     query = service.Query(
         state=state or service.OPEN,
+        status=status,
         wg_id=_query_id(wg, "/wg"),
         task_id=_query_id(task, "/task"),
-        limit=parse_count(limit, service.PAGE_DEFAULT, 1, service.PAGE_MAX),
+        limit=_limit(limit),
         cursor=cursor,
     )
     user, org_id, now = _user(principal), path_id(org), context.clock()
@@ -161,9 +175,63 @@ async def list_milestones(
 
 
 @router.get(_ONE, auth="browser", right="org:member", read_resource="milestone", feature=MILESTONES)
-async def get_milestone(context: Context, principal: CurrentPrincipal, org: str, milestone: str) -> dict[str, Any]:
+async def get_milestone(
+    context: Context, principal: CurrentPrincipal, org: str, milestone: str, *, limit: str | None = None
+) -> dict[str, Any]:
     user, org_id, milestone_id, now = _user(principal), path_id(org), path_id(milestone), context.clock()
-    return await asyncio.to_thread(_read, context, lambda c: service.show(c, user, org_id, milestone_id, now))
+    rows = None if limit is None else _limit(limit)
+    return await asyncio.to_thread(
+        _read, context, lambda c: service.show(c, user, org_id, milestone_id, now, limit=rows)
+    )
+
+
+def _part_query(limit: str | None, cursor: str | None) -> service.PartQuery:
+    return service.PartQuery(_limit(limit), cursor)
+
+
+@router.get(_ONE + "/prs", auth="browser", right="org:member", read_resource="milestone.prs", feature=MILESTONES)
+async def list_prs(
+    context: Context,
+    principal: CurrentPrincipal,
+    org: str,
+    milestone: str,
+    *,
+    limit: str | None = None,
+    cursor: str | None = None,
+) -> dict[str, Any]:
+    user, org_id, milestone_id = _user(principal), path_id(org), path_id(milestone)
+    query = _part_query(limit, cursor)
+    return await asyncio.to_thread(_read, context, lambda c: service.list_prs(c, user, org_id, milestone_id, query))
+
+
+@router.get(_ONE + "/tasks", auth="browser", right="org:member", read_resource="milestone.tasks", feature=MILESTONES)
+async def list_tasks(
+    context: Context,
+    principal: CurrentPrincipal,
+    org: str,
+    milestone: str,
+    *,
+    limit: str | None = None,
+    cursor: str | None = None,
+) -> dict[str, Any]:
+    user, org_id, milestone_id = _user(principal), path_id(org), path_id(milestone)
+    query = _part_query(limit, cursor)
+    return await asyncio.to_thread(_read, context, lambda c: service.list_tasks(c, user, org_id, milestone_id, query))
+
+
+@router.get(_ONE + "/items", auth="browser", right="org:member", read_resource="milestone.items", feature=MILESTONES)
+async def list_items(
+    context: Context,
+    principal: CurrentPrincipal,
+    org: str,
+    milestone: str,
+    *,
+    limit: str | None = None,
+    cursor: str | None = None,
+) -> dict[str, Any]:
+    user, org_id, milestone_id = _user(principal), path_id(org), path_id(milestone)
+    query = _part_query(limit, cursor)
+    return await asyncio.to_thread(_read, context, lambda c: service.list_items(c, user, org_id, milestone_id, query))
 
 
 def _ids(principal: Any, org: str, milestone: str) -> tuple[service.Actor, UUID, UUID]:
