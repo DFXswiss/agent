@@ -140,10 +140,7 @@ UNEXPECTED = "agent_start_failed"
 VM_FULL = "vm_full"
 """The session's own VM has no room and the session may not leave it (`VmManager._stays`): the resume waits."""
 VM_REASONS = frozenset({"vm_start_failed", "capacity_exhausted", "vm_set_aside", VM_FULL})
-RESTART_LINE = (
-    "- Restarted session: this task had an earlier session. Read the earlier messages of the task with"
-    " mcp__platform__get_task_messages (task_id {task_id}) before you continue."
-)
+RESTART_LINE = "- Restarted session: first read the messages of task {task_id} with `get_task_messages`."
 
 
 class Withdrawn(Exception):
@@ -503,7 +500,7 @@ class Resumer:
                 "task_id": session.task_id,
                 "parent_session_id": session.parent_id,
                 "depth": session.depth,
-                "harness": {"context_markdown": await self.starter._context(desired)},
+                "harness": {"context_markdown": await self.starter._context(desired, row.id)},
                 # the first program's default models the hub decided, for the guest of the VM it resumes on
                 # (decisions/CLI-355.md decision 9)
                 "model": await model_body(env, desired, choice, row.id),
