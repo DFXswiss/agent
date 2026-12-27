@@ -3540,8 +3540,9 @@ A reason without a sentence of its own says so and shows its code on demand.
 The page shows the five newest runs, and "Show all measuring runs" leads to their list page `/o/:org/repos/measuring/runs/all` (§12.3c C3); the hub names no total of the runs, so the link names none.
 It has no opening summary (§12.3c C14): the newest runs with their counts are the summary, and the hub sends no figures over all runs.
 On the desktop the repositories stand in two columns, so that the page keeps the height of C2 with seven of them.
-The list page has the search and the filters repository and state, both over the runs read so far; the next ten come while scrolling.
+The list page has the search, the filters repository and state and the orders newest first and repository, all over the runs read so far; the next ten come while scrolling.
 An administrator of the organization starts a run of one repository or of all, stops one that is under way and does not publish yet, and changes the setting, each in a dialog; a start says for each repository whether a run began, one was under way already, or why none began.
+The dialog of a start says that its VMs are billed to the task of the setting, and what a start gave is said until the newest runs show the end of that run.
 Until the setting names a task no run can start, and the page says so.
 
 ### 5.6 Pull requests and "Fix conflicts" (KOR-48, ADR-084)
