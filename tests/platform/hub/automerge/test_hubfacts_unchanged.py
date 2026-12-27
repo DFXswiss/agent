@@ -412,12 +412,12 @@ MEASURED: dict[str, dict[str, tuple[int, int]]] = {
         "re-read": (19, 0),
     },
     "now": {
-        "first": (21, 21),
+        "first": (23, 23),
         "settled": (6, 3),
         "again": (0, 0),
-        "check runs": (2, 0),
-        "check ended": (2, 1),
-        "comment": (10, 1),
+        "check runs": (4, 1),
+        "check ended": (4, 2),
+        "comment": (12, 1),
         "base pushed": (5, 4),
         "base settled": (2, 0),
         "re-read": (0, 0),
@@ -429,8 +429,8 @@ The builds: the first; one after the base's tip settled; one with nothing change
 running; its end; a comment; a push to the base; one after that tip settled; the reader's re-read after the push.
 
 A minute passes before each. The ledger has not reached a change that young, so GitHub is asked: after a check for the
-workflow runs, after a comment and in the first build also for the three lists of the pull request and the checks of the
-merge commit."""
+workflow runs and for the statuses, of which the head has none, after a comment and in the first build also for the
+three lists of the pull request and the checks of the merge commit."""
 
 
 class Before(hubfacts.AppRead):
