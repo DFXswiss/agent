@@ -322,9 +322,10 @@ def test_while_the_guard_is_slow_no_facts_are_renewed_also_on_their_turn(replay:
 def test_a_clean_review_1_alone_is_renewed_where_review_2_follows_the_merge(
     scene: Scene, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Review 1 of #2864: where Review 2 follows the merge (`selfmerge.REVIEW2_AFTER`, while its switch is on) a clean
-    Review 1 finishes the pull request, so its expiring facts are renewed before a mere change; for every other
-    repository or base, with the switch off or with a defect in Review 1 the change comes first."""
+    """Review 1 of #2864: where Review 2 follows the merge by the organization's setting (`mergerules.NAMED`, while the
+    hub merges by itself) a clean Review 1 finishes the pull request, so its expiring facts are renewed before a mere
+    change; without a rule, for another base, with `both`, with the switch off or with a defect in Review 1 the change
+    comes first."""
     _many(scene, 1)
     now = scene.desk.hub.clock()
     expiring, changed = support.NUMBER, support.NUMBER + 1
@@ -340,9 +341,11 @@ def test_a_clean_review_1_alone_is_renewed_where_review_2_follows_the_merge(
     renewed, waiting = [expiring, changed], [changed, expiring]
     monkeypatch.setattr(selfmerge, "_BOUND", [True])
     assert order() == waiting
-    monkeypatch.setattr(selfmerge, "REVIEW2_AFTER", frozenset({("invented-org/invented-core", "main")}))
+    support.merge_rule(scene.desk, "invented-org/invented-core", base="next")
     assert order() == waiting
-    monkeypatch.setattr(selfmerge, "REVIEW2_AFTER", frozenset({("invented-org/invented-core", "develop")}))
+    support.merge_rule(scene.desk, "invented-org/invented-core", "both")
+    assert order() == waiting
+    support.merge_rule(scene.desk, "invented-org/invented-core")
     assert order() == renewed
     monkeypatch.setattr(selfmerge, "_BOUND", [False])
     assert order() == waiting

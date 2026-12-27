@@ -60,12 +60,17 @@ RECOUNTED_EXCLUDED = ("session_open_count", "session_open_delta")
 the numbers of open sessions per workgroup and VM, counted from the restored sessions as delta rows (migration
 `20261222182519_session_active_order`), so the restored hub holds the source's numbers (`open_numbers`: the totals and
 the deltas summed, as the overview reads them; how they are split between the two tables depends on the folds)."""
-REFILLED_EXCLUDED = ("subscription_address_head", "subscription_usage_hour")
+REFILLED_EXCLUDED = ("merge_obligation_open", "subscription_address_head", "subscription_usage_hour")
 """The tables no export carries that the insert trigger of a restored table fills again from its restored rows: the
+links of the open merge obligations (migration `20261226171500_merge_obligation_open`), the
 current address per subscription record and organization, kept from the restored history `subscription_address`
 (migration `20261224090137_subscription_address_head`), and the token use of a subscription per hour, summed from the
 restored rows of `subscription_usage` (migration `20261225031248_subscription_usage_hour`), so the restored hub holds
 the source's rows."""
+BUILDING_EXCLUDED = "cost_day_org"
+"""The table no export carries that a restore marks: every organization with a restored hour row stands as
+`building`, so the job `costs.days` sums its rows (migration `20261226115850_cost_day`); until then the sums themselves
+are empty."""
 OPEN_NUMBERS = (
     "SELECT wg_id::text, vm_id, sum(sessions)::integer FROM (SELECT wg_id, vm_id, sessions FROM hub.session_open_count"
     " UNION ALL SELECT wg_id, vm_id, sessions FROM hub.session_open_delta) x GROUP BY 1, 2 HAVING sum(sessions) <> 0"
@@ -141,6 +146,11 @@ def assert_excluded_restored(target: HubDatabase, source: HubDatabase, table: st
         assert open_numbers(target) == expected, table
     elif table in REFILLED_EXCLUDED:
         assert table_rows(target, table) == table_rows(source, table) != [], table
+    elif table == BUILDING_EXCLUDED:
+        with target.admin() as connection:
+            marked = connection.execute("SELECT org_id, state, cursor_day FROM hub.cost_day_org ORDER BY 1").fetchall()
+            orgs = connection.execute("SELECT DISTINCT org_id FROM hub.cost_hour ORDER BY 1").fetchall()
+        assert marked == [(org, "building", None) for (org,) in orgs] != [], table
     else:
         assert table_rows(target, table) == SEEDED_EXCLUDED_ROWS.get(table, []), table
 
