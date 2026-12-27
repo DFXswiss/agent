@@ -29,7 +29,7 @@ from agent_runner.operations import register
 from agent_runner.operations.extensions import OperationFailed
 from agent_runner.prompts import retention as prompt_retention
 from agent_runner.prompts.resume import child_model, desired_of
-from agent_runner.sessions.desired import Desired
+from agent_runner.sessions.desired import Desired, desired_sessions
 from agent_runner.subagents import consumers, instructions, remote, store, turns
 from agent_runner.subagents.controller import SETTLE_MAX_S, SETTLE_S
 from agent_runner.sync import outbox, ws
@@ -1944,7 +1944,8 @@ def test_a_child_the_hub_places_here_after_all_starts_as_a_local_child_with_the_
     """ML-17 part (a) (ADR-1774 gap V5): the registration answered `child_elsewhere` (the child waited without a
     device), and the hub's sweep then placed it on this device, the parent's (`subagent.placed_here`). This device's own
     `sessions` list it `requested`: the waiting request starts it here as a local child with the request it holds - its
-    row of a remote child goes - and answers its ID. The runner announces the feature by the hub's name."""
+    row of a remote child goes - and answers its ID. The model the request named is the child's and is kept with the
+    request (`instructions.requested_model`). The runner announces the feature by the hub's name."""
     assert remote.HERE in ws.FEATURES
     assert remote.HERE == SUBAGENT_HERE
 
@@ -1956,18 +1957,21 @@ def test_a_child_the_hub_places_here_after_all_starts_as_a_local_child_with_the_
         state(found, remote_children=[listed(child, parent, "requested")])
         found.env.clock.on_sleep = lambda _s: state(found, sessions=[own_entry(row, child)])
         elsewhere = {"state": "accepted", "child_session_id": child, "child_elsewhere": True}
-        op = await found.subagent(parent, child=child, decision=elsewhere)
+        op = await found.subagent(parent, child=child, decision=elsewhere, model_id=FLASH)
         found.env.clock.on_sleep = None
         assert (op.state, op.result) == ("succeeded", {"session_id": child})
         assert await env.rows("SELECT count(*) FROM runner.remote_child") == [(0,)]
         stored = await found.stored(child)
         assert (stored.parent_id, stored.depth, stored.task_id) == (parent, 1, TASK)
-        prompts = [
-            value["initial_prompt"]
+        (created,) = [
+            value
             for name, value in found.guest.calls
             if name == "create_session" and value.get("initial_prompt", {}).get("prompt_id") == op.id
         ]
-        assert [prompt["text"] for prompt in prompts] == [f"Purpose: {PURPOSE}\n\n{PROMPT}"]
+        assert created["initial_prompt"]["text"] == f"Purpose: {PURPOSE}\n\n{PROMPT}"
+        assert created["model"]["model_id"] == FLASH
+        async with env.pool.connection() as conn:
+            assert await instructions.requested_model(conn, child) == FLASH
         assert any(f"started_here child_session_id={child} parent_session_id={parent}" in line for line in found.lines)
         # a local child from now on: the reconcile of this area no longer touches it
         await found.controller.remote.reconcile(found.ops.kit.session_env.desired)
@@ -2007,6 +2011,36 @@ def test_a_child_listed_here_in_another_state_follows_that_state_and_never_reads
         assert any(f"remote start_failed child_session_id={child} state=failed" in line for line in found.lines)
         assert await env.rows("SELECT state FROM runner.remote_child WHERE session_id = %s", child) == [("failed",)]
         assert await env.rows("SELECT count(*) FROM runner.session WHERE id = %s", child) == [(0,)]
+
+    run(rig, body)
+
+
+def test_a_child_placed_here_after_all_whose_start_is_already_handled_fails_the_request_and_ends_as_an_orphan(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ML-17 part (a), the failure of the start: the request finds the child among this device's own `sessions` as
+    `requested`, takes it up (its row of a remote child goes), but its start is already being handled
+    (`schedule_start` answers False). The request fails `upstream_error` as a local start does, no local session is
+    recorded, and once the request ended the reconcile ends the child the hub still lists `requested` as an orphan
+    (`agent_start_failed`), never as a remote child."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        parent = await found.parent()
+        row = await found.stored(parent)
+        child = uuid7()
+        state(found, remote_children=[listed(child, parent, "requested")])
+        found.env.clock.on_sleep = lambda _s: state(found, sessions=[own_entry(row, child)])
+        monkeypatch.setattr(found.service, "schedule_start", lambda _desired: False)
+        elsewhere = {"state": "accepted", "child_session_id": child, "child_elsewhere": True}
+        op = await found.subagent(parent, child=child, decision=elsewhere)
+        found.env.clock.on_sleep = None
+        assert (op.state, op.error_code) == ("failed", "upstream_error")
+        assert await env.rows("SELECT count(*) FROM runner.remote_child") == [(0,)]
+        assert await env.rows("SELECT count(*) FROM runner.session WHERE id = %s", child) == [(0,)]
+        assert child not in found.controller.specs
+        await found.controller.reconcile(desired_sessions({"sessions": [own_entry(row, child)]}), Book())
+        assert ("failed", "agent_start_failed") in await found.ops.kit.transitions(child)
 
     run(rig, body)
 

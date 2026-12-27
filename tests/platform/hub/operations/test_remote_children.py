@@ -307,13 +307,11 @@ def test_a_waiting_child_goes_to_its_parents_device_whose_runner_takes_a_child_p
 ) -> None:
     """ML-17 part (a) (ADR-1774 gap V5): the parent's runner announced `subagent.placed_here`, so it starts a first
     child the hub places on its device after the registration. No device has room at the registration: the child waits
-    as before. The parent's device gets room first: the sweep places the child there, in the one order like any other
+    as before. The parent's device gets room first: without the feature it is still no candidate; with it the sweep
+    places the child there, in the one order like any other
     device. Its device state lists it among its own `sessions`, `requested`, without `parent_elsewhere`, and no longer
     in `remote_children`; the device is told to start it. An attempt after a refusal never goes there (`here`)."""
     _retrying(ops, ops.device, ops.scene.other_device)
-    ops.desk.execute(
-        "UPDATE hub.device SET features = array_append(features, %s) WHERE id = %s", SUBAGENT_HERE, ops.device.id
-    )
     _task, parent = ops.session()
     _short(ops, ops.device)
     _capacity(ops, ops.scene.other_device, children=0.5, low=True)
@@ -325,9 +323,16 @@ def test_a_waiting_child_goes_to_its_parents_device_whose_runner_takes_a_child_p
     ops.desk.execute("DELETE FROM hub.device_vm_queue")
     _capacity(ops, ops.device, children=5)
     now = ops.hub.clock()
+    fitting = child_retry.fitting
     with ops.hub.pool.connection() as connection:
         candidates = load.candidates(connection, UUID(str(ops.desk.wg)), now, ops.hub.config.device_online_seconds)
-        fitting = child_retry.fitting
+        # without the feature the parent's device stays no candidate, though it has room (as before ML-17)
+        assert fitting(connection, candidates, ops.device.id, now, setting=False, attempt=False) == []
+    ops.desk.execute(
+        "UPDATE hub.device SET features = array_append(features, %s) WHERE id = %s", SUBAGENT_HERE, ops.device.id
+    )
+    with ops.hub.pool.connection() as connection:
+        candidates = load.candidates(connection, UUID(str(ops.desk.wg)), now, ops.hub.config.device_online_seconds)
         here = fitting(connection, candidates, ops.device.id, now, setting=False, attempt=False)
         assert [item.device_id for item in here] == [ops.device.id]
         # a review child of its own program (ADR-1882, "the reviewer never starts on its parent's device") and an
