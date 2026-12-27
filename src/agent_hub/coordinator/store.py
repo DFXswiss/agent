@@ -890,21 +890,31 @@ def _facts_of(
         wait=wait_of(connection, task_id, kept, triage, pull=(repo_id, number)) if ci == "pending" else machine.NO_WHY,
         **({} if work is None else _led(connection, work, pull, kept if ci == "failure" else None, merge)),
     )
-    if found.leads and light_absent(repo, pull[27], kept, unreadable):
+    first = found.review1
+    if found.leads and light_absent(repo, pull[27], kept, unreadable, None if first is None else first.at):
         found = replace(found, light_absent=True)
     return found, device
 
 
-def light_absent(repo: str, rollup: str | None, kept: dict[str, Any] | None, unreadable: bool) -> bool:
+def light_absent(
+    repo: str, rollup: str | None, kept: dict[str, Any] | None, unreadable: bool, reviewed_at: datetime | None = None
+) -> bool:
     """The hub knows that no light check of the head has a run (`machine.Facts.light_absent`). Where the platform's CI
     controller runs them (`light.platform_runs`), the head has no check at all (`rollup`, `hub.core_pull.ci`), read
     while the reader reads; elsewhere the usable facts of the head name a required workflow without a run
     (`light_missing`) and their build could read the runs (`hubfacts.LIGHT_UNREAD`). There the hub starts none for the
-    head of a fork or a draft a person holds (`agent_hub.prflow.plan`), so none is owed."""
+    head of a fork or a draft a person holds (`agent_hub.prflow.start`), so none is owed; a Review 1 of the head newer
+    than the hold (`reviewed_at`) ends it, as at the start."""
+    from agent_hub.automerge.rules import draft_hold  # noqa: PLC0415 - the rules read the GitHub app's errors
+
     if light.platform_runs(repo):
         return rollup == "none" and not unreadable
-    if kept is None or kept.get("fork") is True or kept.get("draft_hold", "none") != "none":
+    if kept is None or kept.get("fork") is True:
         return False
+    if kept.get("draft_hold", "none") != "none":
+        since = kept.get("draft_held_at")
+        if kept["draft_hold"] != "held" or not isinstance(since, str) or not draft_hold.released(since, reviewed_at):
+            return False
     return kept.get("light_missing") is True and kept.get(hubfacts.LIGHT_UNREAD) is not True
 
 

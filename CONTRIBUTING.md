@@ -655,7 +655,7 @@ A person runs the test, with `make platform-volume` or this workflow, before a m
 
 ## Heavy test suites (manual start only)
 
-Only light checks run automatically ([ADR-902](docs/platform/adr/902-no-ci-before-review-1.md), the CI start rule above): `platform-static` and `platform-pr-check`, on a pull request only once a Review 1 comment names its current head (a draft also needs the label `ci`), on a push to develop, staging or main,
+Only light checks run automatically ([ADR-902](docs/platform/adr/902-no-ci-before-review-1.md), the CI start rule above): `platform-static` and `platform-pr-check`, on a pull request only once a Review 1 comment names its current head (a draft also needs the label `ci`, except where the review records decide), on a push to develop, staging or main,
 whose run of the head's commit is the bot-opened release pull request's ([ADR-957](docs/platform/adr/957-fewer-ci-runs-per-head.md)).
 `platform-pr-check` and `platform-static` also name the event of the merge queue of `develop` ([ADR-1458](docs/platform/adr/1458-a-merge-queue-checks-every-merge-into-develop.md), [ADR-1921](docs/platform/adr/1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md)), which is not applied (the correction of ADR-1921), so no such run starts.
 Both light jobs, `check` and `static`, are required before every merge the platform makes into `develop`, as the release gate requires them before the merge into `main` ([ADR-1921](docs/platform/adr/1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md)); no ruleset of `develop` requires them, so GitHub does not block a person's merge by hand on them.

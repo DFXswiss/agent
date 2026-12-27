@@ -580,3 +580,11 @@ def test_the_light_checks_are_absent_only_where_the_hub_knows_it(
     repo: str, rollup: str, kept: dict[str, Any] | None, unreadable: bool, absent: bool
 ) -> None:
     assert store.light_absent(repo, rollup, kept, unreadable) is absent
+
+
+def test_a_review_1_newer_than_a_person_s_hold_ends_it_for_a_late_start() -> None:
+    kept = {"light_missing": True, "draft_hold": "held", "draft_held_at": "2026-12-26T20:00:00Z"}
+    held_at = datetime(2026, 12, 26, 20, tzinfo=UTC)
+    assert store.light_absent(REPO, "none", kept, False, held_at + timedelta(minutes=1)) is True
+    assert store.light_absent(REPO, "none", kept, False, held_at - timedelta(minutes=1)) is False
+    assert store.light_absent(REPO, "none", {**kept, "draft_hold": "unavailable"}, False, held_at) is False

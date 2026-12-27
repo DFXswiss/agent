@@ -746,7 +746,7 @@ class Head:
     the last poll."""
     recorded: bool = False
     """The light checks of this head started from its clean Review 1 record on a draft without the label `ci`
-    (`Controller._recorded`); kept for the head."""
+    (`Controller._recorded`); kept for the head until the draft gets the label or leaves draft."""
     orders: set[str] = field(default_factory=set)
     """Check names a person's manual command ordered that have no run yet (`ALL_HEAVY`: every heavy check)."""
     started: bool = False
@@ -783,8 +783,10 @@ class Head:
     def paused(self, run: Run) -> bool:
         """A queued light check - or a heavy one the release rule `RELEASE_HEAVY` queued (ADR-1929) - of a pull request
         that is a draft without the label `ci` again (ADR-889 rule 1); one a person's manual command named is not
-        paused. (A heavy run no command ordered exists only through that release rule.)"""
-        return run.state == "queued" and not run.ordered and not self.light
+        paused. (A heavy run no command ordered exists only through that release rule.) A head whose light checks only
+        its Review 1 record starts (`recorded`) is such a draft again once the comments decide."""
+        unlabelled = not self.light or (self.recorded and self.reviewed_by == BY_COMMENT)
+        return run.state == "queued" and not run.ordered and unlabelled
 
     def waits_turn(self, run: Run) -> bool:
         """A heavy check waits while another heavy check of the pull request runs, or may run because the runner did
@@ -2712,9 +2714,10 @@ class Controller:
         read, raw = await self._definition(repository, pull.base_ref)
         if not read or raw == head.definition:
             head.light = light_allowed(pull)
-            if not head.light:
-                # kept for the head once true: a runner that does not answer never stops a check that runs
-                head.light = head.recorded = await self._recorded(repository, pull)
+            # kept for the head once true: a runner that does not answer never stops a check that runs, and a queued one
+            # starts only while the records decide (`Head.paused`)
+            head.recorded = not head.light and await self._recorded(repository, pull)
+            head.light = head.light or head.recorded
             await self._pause(head)
             self._take_orders(key, head)
             if await self._grow(head):

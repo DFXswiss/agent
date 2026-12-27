@@ -594,7 +594,7 @@ At 20:24:19 seventeen pull requests stood at `merge_unknown` and five at `change
   A count of changed files of an earlier head then answers whether the pull request holds a change (`change_unread`).
 - **A late start is an error the hub shows.**
   A finished head that has no review job, or no run of its light checks after its clean Review 1, for `LATE_AFTER` is late (`machine._lateness`, `State.late`).
-  The hub starts no light checks for the head of a fork or for a draft a person holds, so none is late there (`store.light_absent`).
+  The hub starts no light checks for the head of a fork or for a draft a person holds until a newer Review 1 of the head ends the hold, so none is late there (`store.light_absent`).
   `LATE_AFTER` is the delivery bound of 15 minutes (`DELIVERY_BOUND`): every wait the machine takes on purpose before a start (`MERGE_WAIT`, `LIGHT_WAIT`, `CARRY_WAIT`) ends by then, so a longer one is a defect and never a plan.
   The hub logs it as an error, writes one audit row `task.mode_driver` with the reason `review_late` or `light_late`, names the cause in the merge conditions of the pull request (`driver_late_<cause>`) and lists the pull request on the task's attention as `pull_not_started`.
 - **Review 2 and the light checks.**

@@ -241,6 +241,7 @@ Changed by [ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-lig
    Nobody sets the label there and Ready waits for the light checks, so such a draft stood without a check after both of its reviews.
    Neither the record nor the label lifts the attribution (D-12, spec 16 section 18.6): a pull request no session of the platform created stays refused as `pull_request_not_from_agent`, as DFXswiss/backend#6068, which a person opened before the platform existed.
    The head of a release rule keeps the label as its condition.
+   A check the record queued and that has not started yet needs the label once the comments decide again (`Head.paused`).
 3. **Light checks** of a head start while its pull request is not a draft or carries the label `ci`, also on a release
    rule's head.
    Setting the label starts them on the next poll; a light check still queued when the pull request

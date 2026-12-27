@@ -152,6 +152,22 @@ def test_a_record_or_the_label_starts_nothing_for_a_pull_request_no_session_crea
     assert logs.count("ci.head_refused number=9 reason=pull_request_not_from_agent") == 1
 
 
+def test_a_check_the_record_queued_needs_the_label_once_the_comments_decide_again(tmp_path: Path) -> None:
+    """The check waits for room when the records stop deciding: the Review 1 comment of the head counts then, and the
+    comment rule asks a draft for the label `ci`, so nothing starts on the remembered record."""
+    control, link, github, _clock, _logs, _orders = _mixed(tmp_path)
+    link.records, link.fits[4] = True, False
+    github.open = [Pull(7, SHA, "develop", draft=True)]
+    _tick(control)
+    assert _started(link) == []  # no room
+    link.records, link.fits[4] = False, True
+    _tick(control)
+    assert (_started(link), _statuses(github, "agent/lint")[-1]) == ([], ("pending", PAUSED))
+    github.open = [Pull(7, SHA, "develop", draft=True, labels=("ci",))]
+    _tick(control)
+    assert _started(link) == [(7, SHA, "lint")]
+
+
 def test_a_draft_labelled_first_keeps_its_checks_once_its_record_counts(tmp_path: Path) -> None:
     control, link, github, _clock, _logs, _orders = _mixed(tmp_path)
     link.records = True

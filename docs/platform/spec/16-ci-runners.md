@@ -2227,6 +2227,7 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    `.agent/ci.json` has `kind` `light` or `heavy` (default `heavy`).
    A pull request that is a draft without the label
    `ci` (compared without case) is not attributed and gets no archive, status or VM.
+   Where the review records decide, a Review 1 record of its head without a merge blocker takes the place of the label, but not for a release rule's head (ADR-889 section 2 point 2).
    A head's light checks are queued
    while its pull request is not a draft or carries the label `ci` (also a release rule's head) and start only once the
    head's Review 1 comment exists (step 5, ADR-902; a release rule's head is not held); setting the label, or
