@@ -171,7 +171,7 @@ class MergeRuleRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     repo: Repo
     base: Branch
-    merge_after: Literal["review1", "both"]
+    merge_after: Literal["review1", "both", "release_gate"]
     pulls: Literal["all", "admins"]
     repair_ignores: bool | None = None
     """Absent: as it is stored (ADR-3374)."""

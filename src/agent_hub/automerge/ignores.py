@@ -22,7 +22,8 @@ hub knows the task itself, so the build of the facts judges all of it (`with_ign
   session. An entry that did not read (`UNREAD`) only holds the head.
 
 A list of changed files that did not read, or may be cut, judges nothing here: the fact `protected` holds such a head.
-A release branch takes no merge rule, so a release is never judged: it carries what its source took.
+No rule of a release branch asks for a repair (`mergerules.put`), so a release is never judged: it carries what its
+source took.
 
 A build that judged a row is never taken as unchanged (`judged`), so a task that closes afterwards is noticed when the
 facts are built again, at the latest after `hubfacts.REBUILD_S`.

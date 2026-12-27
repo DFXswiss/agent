@@ -241,10 +241,13 @@ def merged(form: Form, base: Mapping[str, Values], files: Mapping[str, str]) -> 
         rows_of = read(form, file, files[file])
         for name, values in rows_of.items():
             entries.setdefault(name, []).append((file, values))
-        if " ms: " in files[file]:
+        if overruns or " ms: " in files[file]:
             for (name, until), why in repairs(form, {file: files[file]}).items():
+                given = (rows_of[name][form.time], until)
                 if overrun(why):
-                    overruns.setdefault(name, set()).add((rows_of[name][form.time], until))
+                    overruns.setdefault(name, set()).add(given)
+                elif why:  # a later entry names a task for the same run and time
+                    overruns.get(name, set()).discard(given)
     rows = dict(base)
     used: set[str] = set()
     for name, found in entries.items():

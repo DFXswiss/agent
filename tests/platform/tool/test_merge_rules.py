@@ -56,6 +56,17 @@ def test_the_repair_of_an_ignored_test_run_is_sent_only_when_it_is_named(tool: T
     assert sent == [True, None, False]
 
 
+def test_the_release_gate_of_main_is_set(tool: Tool, hub: HubFake, org: str) -> None:
+    save = ("repo", "merge-rule", "set", "--org", org, "--repo", APP, "--merge-after", "release_gate")
+    code, shown = tool.run(*save, "--base", "main")
+    assert code == 0, shown
+    assert [(rule["base"], rule["merge_after"], rule["pulls"]) for rule in shown["rules"]] == [
+        ("main", "release_gate", "all")
+    ]
+    code, shown = tool.run(*save)  # `develop`
+    assert (code != 0, shown["error"]) == (True, "hub_refused")
+
+
 @pytest.mark.parametrize(("option", "value"), [("--base", "main"), ("--base", "staging"), ("--repo", "example-org/no")])
 def test_a_refusal_of_the_hub_is_shown(tool: Tool, hub: HubFake, org: str, option: str, value: str) -> None:
     named = {"--repo": AGENT, "--merge-after": "review1", option: value}

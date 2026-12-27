@@ -415,6 +415,17 @@ def test_a_failure_the_measuring_run_folds_never_hides_behind_an_overrun(tmp_pat
     assert entries.merged(TESTS, base | {"a": ran(20, "fail")}, task).rows["a"] == ran(20, "fail", UNTIL)
 
 
+def test_a_task_named_after_a_long_overrun_keeps_the_time_for_a_newer_run(tmp_path: Path) -> None:
+    """The long line of the overrun stays beside the one with the task, whose reason is the later one."""
+    made = Tests(tmp_path)
+    made.renew("a", 10, bad=True)
+    results.ignore(made.file, "a", UNTIL, at(11), LONG_OVER)
+    results.ignore(made.file, "a", UNTIL, at(12), TASK)
+    texts, base = entries.held(made.file), results.file_rows(made.file)
+    assert len(texts) > 1
+    assert entries.merged(TESTS, base | {"a": ran(20, "fail")}, texts).rows["a"] == ran(20, "fail", UNTIL)
+
+
 @ORDERS
 def test_two_branches_that_name_a_long_overrun_again_merge(tmp_path: Path, order: tuple[str, str]) -> None:
     """The time of the old line has come, and git would take the new line with the same statement for the old one."""

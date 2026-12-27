@@ -41,7 +41,16 @@ from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, error
 from tests.platform.hub.contexts.test_pr_watch import scene
 from tests.platform.hub.pulls.routes.support import Seed
 
-MIGRATION = Path(agent_hub.__file__).parent / "db" / "migrations" / "20261227090552_core_merge_rule.sql"
+MIGRATIONS = Path(agent_hub.__file__).parent / "db" / "migrations"
+MIGRATION = MIGRATIONS / "20261227090552_core_merge_rule.sql"
+RELEASE_GATE = MIGRATIONS / "20261227185500_core_merge_rule_release_gate.sql"
+
+
+def seeding_of(migration: Path) -> str:
+    """The statement of the migration that writes its rules."""
+    source = migration.read_text(encoding="utf-8")
+    start = source.index("INSERT INTO hub.core_merge_rule")
+    return source[start : source.index(";", start)]
 
 
 @pytest.fixture(autouse=True)
@@ -197,7 +206,14 @@ def test_only_an_admin_writes_a_stranger_reads_nothing_and_a_session_only_reads(
         ({"base": "staging"}, "/base"),
         ({"base": "main"}, "/base"),
         ({"base": "Main"}, "/base"),
+        ({"base": "staging", "merge_after": "both"}, "/base"),
+        ({"base": "staging", "merge_after": "release_gate"}, "/base"),
+        ({"base": "Main", "merge_after": "release_gate"}, "/base"),
+        ({"merge_after": "release_gate"}, "/base"),
         ({"merge_after": "both", "pulls": "admins"}, "/pulls"),
+        ({"base": "main", "merge_after": "release_gate", "pulls": "admins"}, "/pulls"),
+        ({"base": "main", "merge_after": "both", "repair_ignores": True}, "/repair_ignores"),
+        ({"base": "main", "merge_after": "release_gate", "repair_ignores": True}, "/repair_ignores"),
         ({"repo": "example-org/unknown"}, "/repo"),
         ({"repo": "example-org/overview-only"}, "/repo"),
         ({"repo": "example-org/gone"}, "/repo"),
@@ -205,7 +221,7 @@ def test_only_an_admin_writes_a_stranger_reads_nothing_and_a_session_only_reads(
     ],
 )
 def test_a_rule_that_cannot_hold_is_refused_at_its_field(
-    checkpoints: Checkpoints, changes: dict[str, str], pointer: str
+    checkpoints: Checkpoints, changes: dict[str, Any], pointer: str
 ) -> None:
     seed = seed_of(checkpoints)
     seed.repo(AGENT)
@@ -323,7 +339,8 @@ def test_a_save_under_a_held_audit_lock_is_stored_and_its_audit_row_waits_for_it
         assert stored(checkpoints) == [(AGENT, "develop", "review1", "all", admin)]
         assert (audited(checkpoints), desk.rows(waiting, mergerules.AUDIT)) == ([], [(1,)])
     readwait.chain_all(desk.hub.pool)
-    detail = {"before_merge_after": "both", "before_pulls": "all", "merge_after": "review1", "pulls": "all"}
+    detail: dict[str, object] = {"before_merge_after": "both", "before_pulls": "all", "before_repair_ignores": False}
+    detail |= {"merge_after": "review1", "pulls": "all", "repair_ignores": False}
     assert audited(checkpoints) == [(admin, {"repository": AGENT, "base": "develop", **detail})]
     assert desk.rows(waiting, mergerules.AUDIT) == [(0,)]
 
@@ -332,6 +349,49 @@ def test_a_save_under_a_held_audit_lock_is_stored_and_its_audit_row_waits_for_it
 def test_the_table_itself_refuses_a_release_branch(checkpoints: Checkpoints, base: str) -> None:
     with pytest.raises(psycopg.errors.CheckViolation):
         merge_rule(checkpoints.outbox.desk, AGENT, base=base)
+
+
+@pytest.mark.parametrize(
+    ("base", "merge_after", "pulls"),
+    [
+        ("develop", "release_gate", "all"),
+        ("Main", "release_gate", "all"),
+        ("staging", "release_gate", "all"),
+        ("main", "release_gate", "admins"),
+        ("main", "later", "all"),
+    ],
+)
+def test_the_table_takes_the_release_gate_for_main_and_everybody_alone(
+    checkpoints: Checkpoints, base: str, merge_after: str, pulls: str
+) -> None:
+    desk = checkpoints.outbox.desk
+    with pytest.raises(psycopg.errors.CheckViolation):
+        merge_rule(desk, AGENT, merge_after, pulls, base=base)
+    merge_rule(desk, AGENT, "release_gate", base="main")
+    merge_rule(desk, AGENT, "both", base="main")
+
+
+def test_an_admin_sets_the_release_gate_of_main_and_takes_it_back(checkpoints: Checkpoints) -> None:
+    """The gate of a release is a value of the setting (ADR-1153, amendment of 2026-12-27), audited like every other;
+    the reader's builds read it for its repository and organization alone (`mergerules.gated`)."""
+    seed, desk = seed_of(checkpoints), checkpoints.outbox.desk
+    seed.repo(AGENT)
+    gate: dict[str, Any] = {"repo": "DFXswiss/Agent", "base": "main", "merge_after": "release_gate"}
+
+    def gated(repo: str = "DFXswiss/Agent", org: Any = None) -> tuple[str, ...]:
+        with desk.hub.pool.connection() as connection:
+            return mergerules.gated(connection, org or desk.org, repo)
+
+    assert put(checkpoints)[0] == 200  # a rule of `develop` names no gate
+    assert gated() == ()
+    assert put(checkpoints, **gate)[0] == 200
+    assert (gated(), gated("DFXswiss/app"), gated(org=seed.id())) == (("main",), (), ())
+    change = {"repository": AGENT, "base": "main", "before_pulls": "all", "pulls": "all"}
+    set_, back = {"merge_after": "release_gate"}, {"merge_after": "both"}
+    assert audited(checkpoints)[-1][1] == {**change, "before_merge_after": "both", **set_}
+    assert put(checkpoints, **{**gate, **back})[0] == 200
+    assert gated() == ()
+    assert audited(checkpoints)[-1][1] == {**change, "before_merge_after": "release_gate", **back}
 
 
 def test_the_refused_bases_are_the_release_bases() -> None:
@@ -456,9 +516,7 @@ def test_the_migration_carries_the_rule_of_the_code_over(checkpoints: Checkpoint
     seed.repo("dfxswiss/app")
     seed.repo("dfxswiss/api")
     seed.repo("dfxswiss/app", org=seed.id(), coordinated=False)
-    source = MIGRATION.read_text(encoding="utf-8")
-    start = source.index("INSERT INTO hub.core_merge_rule")
-    statement = source[start : source.index(";", start)]
+    statement = seeding_of(MIGRATION)
     desk.execute(statement)
     carried = [(AGENT, "develop", "review1", "all", None), ("dfxswiss/app", "develop", "review1", "admins", None)]
     assert stored(checkpoints) == carried
@@ -480,3 +538,17 @@ def test_the_migration_asks_for_the_repair_where_the_code_did(checkpoints: Check
     found = desk.rows("SELECT repo, base FROM hub.core_merge_rule WHERE repair_ignores")
     assert found == [(AGENT, "develop")]
     assert desk.rows("SELECT count(*) FROM hub.row_history WHERE table_name = 'core_merge_rule'") == [(1,)]
+
+
+def test_the_migration_names_the_release_gate_of_packages(checkpoints: Checkpoints) -> None:
+    """The one row of 20261227185500, for the organization that coordinates the repository; a second run keeps what an
+    admin changed since."""
+    seed, desk, packages = seed_of(checkpoints), checkpoints.outbox.desk, "dfxswiss/packages"
+    seed.repo(AGENT)
+    seed.repo(packages)
+    seed.repo(packages, org=seed.id(), coordinated=False)
+    desk.execute(seeding_of(RELEASE_GATE))
+    assert stored(checkpoints) == [(packages, "main", "release_gate", "all", None)]
+    assert put(checkpoints, repo=packages, base="main", merge_after="both")[0] == 200
+    desk.execute(seeding_of(RELEASE_GATE))
+    assert [row[2] for row in stored(checkpoints)] == ["both"]

@@ -22,15 +22,16 @@
             "maxLength": 255
           },
           "merge_after": {
-            "description": "review1: the hub merges after a clean Review 1 and Review 2 follows the merge; both: after both reviews, the stored form of the default",
+            "description": "review1: the hub merges after a clean Review 1 and Review 2 follows the merge; both: after both reviews, the stored form of the default; release_gate: a release into main waits for the status release gate of its head",
             "type": "string",
             "enum": [
               "review1",
-              "both"
+              "both",
+              "release_gate"
             ]
           },
           "pulls": {
-            "description": "for whose pull requests review1 holds: all, or admins, those whose creating task belongs to an admin of the organization; all with both",
+            "description": "for whose pull requests review1 holds: all, or admins, those whose creating task belongs to an admin of the organization; all with both and release_gate",
             "type": "string",
             "enum": [
               "all",

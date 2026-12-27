@@ -2769,10 +2769,10 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         "properties": {
             "repository": [{"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,38}/[a-z0-9._-]{1,100}$"}],
             "base": [{"type": "string", "minLength": 1, "maxLength": 255}],
-            "before_merge_after": [{"type": "string", "enum": ["review1", "both"]}],
+            "before_merge_after": [{"type": "string", "enum": ["review1", "both", "release_gate"]}],
             "before_pulls": [{"type": "string", "enum": ["all", "admins"]}],
             "before_repair_ignores": [{"type": "boolean"}],
-            "merge_after": [{"type": "string", "enum": ["review1", "both"]}],
+            "merge_after": [{"type": "string", "enum": ["review1", "both", "release_gate"]}],
             "pulls": [{"type": "string", "enum": ["all", "admins"]}],
             "repair_ignores": [{"type": "boolean"}],
         },

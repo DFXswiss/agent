@@ -9,8 +9,12 @@ import { isRecord } from '../registry';
 import type { TasksContext } from '../tasks/pull';
 import { OverviewError } from './overview';
 
-export const MERGE_AFTER = ['review1', 'both'] as const;
+const MERGE_AFTER = ['review1', 'both', 'release_gate'] as const;
 export type MergeAfter = (typeof MERGE_AFTER)[number];
+/** What a rule of the base may say: a release into `main` waits for its release gate or, without that, merges as before
+ *  (amendment of 2026-12-27); every other base merges after one review or both. */
+export const mergeAfterOf = (base: string): readonly MergeAfter[] =>
+  base === 'main' ? ['both', 'release_gate'] : ['review1', 'both'];
 export const PULLS = ['all', 'admins'] as const;
 export type Pulls = (typeof PULLS)[number];
 
@@ -19,7 +23,7 @@ export interface MergeRule {
   readonly repo: string;
   readonly base: string;
   readonly mergeAfter: MergeAfter;
-  /** For whose pull requests `review1` holds; `all` with `both`. */
+  /** For whose pull requests `review1` holds; `all` with every other value. */
   readonly pulls: Pulls;
   /** Whether a test run a pull request ignores must name its repair or its overrun (ADR-3374). */
   readonly repairIgnores: boolean;

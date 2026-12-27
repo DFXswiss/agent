@@ -13,8 +13,8 @@ import { Link, useParams } from 'react-router-dom';
 import '../../../core/i18n/lazy/repos';
 import {
   loadMergeRules,
-  MERGE_AFTER,
   type MergeAfter,
+  mergeAfterOf,
   type MergeRule,
   type MergeRules,
   type Pulls,
@@ -215,8 +215,8 @@ function RuleForm({ org, value, put }: FormProps) {
   };
   const choose = (change: Partial<Choice>) => {
     const next = { mergeAfter, pulls, repairIgnores, ...change };
-    // both reviews hold for every pull request
-    setChoice(next.mergeAfter === 'both' ? { ...next, pulls: 'all' } : next);
+    // both reviews and the release gate hold for every pull request
+    setChoice(next.mergeAfter === 'review1' ? next : { ...next, pulls: 'all' });
     setSaved(false);
   };
   const save = async () => {
@@ -277,7 +277,7 @@ function RuleForm({ org, value, put }: FormProps) {
           onChange={(event) => choose({ mergeAfter: event.target.value as MergeAfter })}
           data-testid="merge-rules.merge"
         >
-          {MERGE_AFTER.map((item) => (
+          {mergeAfterOf(base).map((item) => (
             <option key={item} value={item}>
               {t(`repos.rules.merge.${item}`)}
             </option>
@@ -290,7 +290,7 @@ function RuleForm({ org, value, put }: FormProps) {
           id={`${id}-pulls`}
           className={FORM_FIELD}
           value={pulls}
-          disabled={busy || mergeAfter === 'both'}
+          disabled={busy || mergeAfter !== 'review1'}
           onChange={(event) => choose({ pulls: event.target.value as Pulls })}
           data-testid="merge-rules.pulls"
         >
@@ -307,7 +307,8 @@ function RuleForm({ org, value, put }: FormProps) {
           id={`${id}-ignores`}
           className={FORM_FIELD}
           value={repairIgnores ? 'on' : 'off'}
-          disabled={busy}
+          // a release carries what its source took: a rule of `main` asks for no repair
+          disabled={busy || base === 'main'}
           onChange={(event) => choose({ repairIgnores: event.target.value === 'on' })}
           data-testid="merge-rules.ignores"
         >

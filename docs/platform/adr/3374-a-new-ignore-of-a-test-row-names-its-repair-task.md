@@ -73,7 +73,7 @@ It adds a field to the setting of [ADR-1153](1153-a-merge-never-waives-review-2-
    - The migration `20261227201500_merge_rule_ignores` turns it on for `develop` of DFXswiss/agent, and it is off everywhere else.
    - An admin changes it on the page "When the hub merges" or with `agent-platform repo merge-rule set --repair-ignores on|off`, and each change is the audit row `org.merge_rule`.
    - A change counts with the next build of a pull request's facts, which a push to it or to its base starts.
-   - `staging` and `main` take no rule: a release carries the times `develop` took, and its gate reads them as before.
+   - `staging` takes no rule, and the hub refuses the field for `main`: a release carries the times `develop` took, and its gate reads them as before.
    - The script and the light check of points 4 and 5 are this repository's own files and hold in it alone.
 10. **An entry with a long line is tidied later.**
     With its reason a line may exceed the 128 bytes of ADR-3245 point 4, so its entry is removed only once every time in it has come and no row needs it.

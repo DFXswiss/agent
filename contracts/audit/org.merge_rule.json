@@ -18,7 +18,8 @@
       "type": "string",
       "enum": [
         "review1",
-        "both"
+        "both",
+        "release_gate"
       ]
     },
     "before_pulls": {
@@ -35,7 +36,8 @@
       "type": "string",
       "enum": [
         "review1",
-        "both"
+        "both",
+        "release_gate"
       ]
     },
     "pulls": {

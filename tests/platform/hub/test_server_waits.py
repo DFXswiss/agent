@@ -165,11 +165,7 @@ def test_the_sampler_opens_a_broken_connection_again(monkeypatch: pytest.MonkeyP
     try:
         with hub_db.admin() as admin:
             for _ in range(2):
-                deadline = time.monotonic() + 10
-                own.samples.clear()
-                while not own.samples and time.monotonic() < deadline:
-                    time.sleep(0.01)
-                assert own.samples
+                assert _sampled(own, 2)  # the first may still come from the connection ended before
                 ended = admin.execute(
                     "SELECT pg_terminate_backend(pid, 5000) FROM pg_stat_activity WHERE application_name = %s", (name,)
                 ).fetchall()
