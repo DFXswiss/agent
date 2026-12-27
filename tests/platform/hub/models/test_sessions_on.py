@@ -93,7 +93,7 @@ def test_the_sessions_on_some_accesses_are_those_of_the_join_over_every_order(ke
         f"{limits.DFX_KEY}{org_device.id}",
         f"{limits.DFX_KEY}{platform_device.id}",
         limits.own_key(str(uuid7())),
-        "operator:max-1",
+        "operator:max-1",  # the key of a former token file: no session has it
     ]
     # every kind of key finds its sessions: the reference is no empty comparison
     assert _found(keys, JOINED, [record], False) == sorted([UUID(shared), UUID(waits)])

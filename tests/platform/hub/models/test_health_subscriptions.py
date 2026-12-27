@@ -3,7 +3,7 @@ owner - `agent_hub.health.subscriptions` and the job `health.subscription_state`
 scene of the organization's figure (`test_subscription_summary_org`), which holds no record the organization owns:
 
 - scope (owner decision of 2026-12-23): only the organization's own records count, so a member's record released to
-  the organization's sessions by name or through the operator's pool and the operator's token files granted to it never
+  the organization's sessions by name or through the operator's pool and a leftover snapshot of a token file never
   count, whatever they need, and neither does a member's private or primary record or a record of another tenant;
 - in scope, in `test_org_owned` (where the organization holds its key): the organization's own waiting record counts,
   its record that does not verify and its record whose need names no blocker do not, and the answer names no record;
@@ -75,9 +75,9 @@ def test_a_members_record_released_to_the_organization_does_not_count(keys: Keys
     assert _body(keys, platform) == OK_BODY
 
 
-def test_a_granted_token_file_that_cannot_be_read_does_not_count(keys: Keys) -> None:
-    """The operator's token files the platform log grants to the organization are shown only to the role `operator`:
-    an unreadable one (max-02 of the scene) never counts."""
+def test_a_leftover_snapshot_of_an_unreadable_token_file_does_not_count(keys: Keys) -> None:
+    """A token file is no subscription (ADR-538, amended 2026-12-27): an unreadable one in a snapshot an earlier hub
+    kept (max-02 of the scene) never counts, also while the platform log grants the organization the pool."""
     _scene(keys, own=False)
     platform = _platform(keys, operators=(keys.bill.scene.admin.id,), granted=True)
     assert _waiting(keys, platform) == []

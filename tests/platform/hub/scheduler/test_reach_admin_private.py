@@ -368,7 +368,7 @@ def test_a_task_pinned_to_the_second_program_goes_where_its_record_serves(
     opens none of the records the decision walks (`access._program_order`), so it is left out. The private
     organization's own record, released to both devices by their key of it, or the owner's own record serve on both,
     as for any organization. With the switch off, or for an organization that is not private, such a task is not
-    judged (as before), and the operator's token files never serve it."""
+    judged (as before), and a leftover snapshot of a token file never serves it."""
     assert PROGRAM is not None
     org = admin_org(scene)
     holds_key(scene, org, scene.scene.other_device.id)
@@ -382,8 +382,8 @@ def test_a_task_pinned_to_the_second_program_goes_where_its_record_serves(
         )
     assert found is not None
     assert found.released == ((x_record, org),)
-    assert (found.own, found.family, found.own_kind, found.files) == (None, combinations.OPENAI, PROGRAM_KIND, False)
-    # the operator's token files of the private-only device do not serve a session of the second program
+    assert (found.own, found.family, found.own_kind) == (None, combinations.OPENAI, PROGRAM_KIND)
+    # a leftover snapshot of the private-only device's token files does not serve a session of the second program
     scene.execute(
         "INSERT INTO hub.operator_quota (device_id, at, snapshot, received_at) VALUES (%s, %s, %s::jsonb, %s)",
         scene.scene.device.id,

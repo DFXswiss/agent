@@ -298,9 +298,10 @@ def test_a_refusal_of_the_second_programs_login_right_after_its_renewal_blocks_n
     assert _held(keys, first) == []
 
 
-def test_the_grace_read_of_a_record_and_of_a_token_file(keys: Keys) -> None:
+def test_the_grace_read_of_a_record_and_of_a_key_without_one(keys: Keys) -> None:
     """`_renewed_since` beside the own keys: an access key that is a record's ID is judged by the write of that record
-    (after `since`, not at it), and a token file (`operator:<label>`) has no record, so it was never renewed."""
+    (after `since`, not at it), and the key of a former token file (`operator:<label>`) has no record, so it was
+    never renewed."""
     _record(keys, "subscription")
     [(record, written)] = keys.rows(
         "SELECT id::text, updated_at FROM hub.credential WHERE owner_id = %s AND kind = %s",
@@ -311,7 +312,7 @@ def test_the_grace_read_of_a_record_and_of_a_token_file(keys: Keys) -> None:
     with keys.hub.pool.connection() as connection:
         assert limits._renewed_since(connection, record, written - timedelta(seconds=1)) is True
         assert limits._renewed_since(connection, record, written) is False
-        assert limits._renewed_since(connection, limits.operator_key("max-01"), written - timedelta(days=1)) is False
+        assert limits._renewed_since(connection, f"{limits.OPERATOR}max-01", written - timedelta(days=1)) is False
 
 
 @pytest.mark.parametrize("kind", ["subscription", "api_key"])

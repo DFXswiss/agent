@@ -215,8 +215,8 @@ CROSS JOIN LATERAL (SELECT
     ELSE 'operator:max-' || (i %% 50)::text END AS key,
   (ARRAY['429', '429', '429', 'success', '401', '402'])[1 + (i / 4) %% 6] AS status) k
 """
-"""Observations of other owners' accesses: own subscriptions of either program, further subscriptions and token
-files, mostly `429` answers with their successes."""
+"""Observations of other owners' accesses: own subscriptions of either program, further subscriptions and
+former token files, mostly `429` answers with their successes."""
 _OBSERVED = """
 INSERT INTO hub.access_observation (id, session_id, seq, org_id, device_id, access_key, status, model, effect, at,
   received_at)

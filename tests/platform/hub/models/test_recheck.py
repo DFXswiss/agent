@@ -10,22 +10,20 @@ from datetime import timedelta
 
 from agent_hub.crypto.encoding import format_time
 from agent_hub.models import access, limits
-from agent_hub.models.access import FILE, FREE, USED_UP, Order, Step
+from agent_hub.models.access import FREE, SHARED, USED_UP, Order, Step
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import (
     LATER,
     T0,
     _current,
     _decide,
-    _file,
-    _files,
+    _further,
     _limit,
     _log,
     _session,
     _settings,
 )
 from tests.platform.hub.models.test_choice import _record
-from tests.platform.hub.models.test_quotas import _grant_operator_subscriptions
 
 SECOND = timedelta(seconds=1)
 
@@ -67,15 +65,14 @@ def test_two_passes_inside_the_recheck_time_record_nothing(keys: Keys) -> None:
     assert (_current(keys, session)[0], len(_log(keys, session))) == (2, 2)
 
 
-def test_two_passes_inside_a_deferral_without_an_end_record_nothing(keys: Keys) -> None:
-    """The only candidate of a session is a token file its device reports deferred without an end: the session waits
-    on it until the longest a deferral lasts, and a look inside that time keeps that end."""
-    device = keys.bill.platform(keys.device)
-    _grant_operator_subscriptions(keys)
+def test_two_passes_inside_a_deferral_record_nothing(keys: Keys) -> None:
+    """The only candidate of a session is a deferred subscription of the organization: the session waits on it until
+    the deferral ends, and a look inside that time keeps that end."""
     _settings(keys, "subscription")
-    _files(keys, device, _file("deferred", 5, "deferred"))
-    session = _session(keys, device)
-    first = Order("subscription", FILE, "operator:deferred", T0 + limits.DEFER, False)
+    record = _further(keys, keys.bill.scene.reader.id, 5)
+    session = _session(keys)
+    _limit(keys, record, "deferred", session, at=T0, until=T0 + limits.DEFER)
+    first = Order("subscription", SHARED, record, T0 + limits.DEFER, False)
     assert _decide(keys, session, T0, applied=True) == first
     for seconds in (1, 60):
         assert _decide(keys, session, T0 + timedelta(seconds=seconds), applied=True, again=True) == first

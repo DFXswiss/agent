@@ -272,22 +272,19 @@ def test_nothing_lacks_without_a_subscription_to_open(two: Desk) -> None:
     assert lacking(two, reach.Subscriptions(released=(), own=None)) == set()
 
 
-def test_a_device_that_reports_token_files_opens_one(two: Desk) -> None:
-    """The access decision may serve a session on such a device from the operator's token files, which this check
-    does not judge: it never lacks a subscription. An empty snapshot is no file."""
+def test_a_leftover_snapshot_of_token_files_opens_no_subscription(two: Desk) -> None:
+    """A token file is no subscription (ADR-538, amended 2026-12-27): a device whose snapshot an earlier hub kept lacks
+    what any other device lacks."""
     stranger = reach.Subscriptions(released=((str(uuid7()), new_id()),), own=None)
     device = two.scene.device.id
-    for snapshot in ([], [{"name": "max-01"}]):
-        two.execute(
-            "INSERT INTO hub.operator_quota (device_id, at, snapshot, received_at) VALUES (%s, %s, %s::jsonb, %s)"
-            " ON CONFLICT (device_id) DO UPDATE SET snapshot = EXCLUDED.snapshot",
-            device,
-            two.hub.clock(),
-            json.dumps(snapshot),
-            two.hub.clock(),
-        )
-        expected = {two.scene.other_device.id} | (set() if snapshot else {device})
-        assert lacking(two, stranger) == expected
+    two.execute(
+        "INSERT INTO hub.operator_quota (device_id, at, snapshot, received_at) VALUES (%s, %s, %s::jsonb, %s)",
+        device,
+        two.hub.clock(),
+        json.dumps([{"name": "max-01"}]),
+        two.hub.clock(),
+    )
+    assert lacking(two, stranger) == {device, two.scene.other_device.id}
 
 
 def test_no_device_lacks_when_none_is_asked(two: Desk) -> None:

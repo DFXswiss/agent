@@ -49,7 +49,7 @@ def look_of(case: dict[str, str]) -> access.Look:
     def look(step: str) -> Step:
         state = states[step]
         when = {access.USED_UP: until[step], access.UNUSABLE: RECHECK_AT}.get(state)
-        source = access.FILE if step == access.OPERATOR else None
+        source = access.SHARED if step == access.OPERATOR else None
         # a DFX access is offered while it would serve now (the runner's `_offered`)
         offered = step in access.DFX_STEPS and state == access.FREE
         return Step(state, source, None, None if when is None else at(when), offered)

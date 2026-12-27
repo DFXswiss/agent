@@ -18,7 +18,7 @@ import pytest
 
 from agent_hub.agents import combinations
 from agent_hub.models import access
-from agent_hub.models.access import FILE, FREE, OPERATOR, USED_UP, Order, Settings, Step
+from agent_hub.models.access import FREE, OPERATOR, SHARED, USED_UP, Order, Settings, Step
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import LATER, T0, _current, _decide, _log, _session, _settings
 from tests.platform.hub.models.test_reported import _report
@@ -40,7 +40,7 @@ def _walk(
 DFX_ONLY = {
     "subscription": Step(access.MISSING),
     "api_key": Step(access.MISSING),
-    OPERATOR: Step(USED_UP, FILE, "operator:a", until=LATER, offered=True),
+    OPERATOR: Step(USED_UP, SHARED, "a", until=LATER, offered=True),
     "platform": Step(FREE, offered=True),
 }
 
@@ -90,7 +90,7 @@ def test_the_walk_leaves_every_access_outside_the_permitted_families_out_after_a
     kept = _walk(DFX_ONLY, logs=True)
     assert (kept.found, kept.logs) == (None, True)
     # what is left decides as for a used-up access: a main session waits on the organization's subscription
-    assert access.order_of(kept, depth=0, credit_exhausted=False) == Order("subscription", FILE, "operator:a", LATER)
+    assert access.order_of(kept, depth=0, credit_exhausted=False) == Order("subscription", SHARED, "a", LATER)
     assert access.order_of(kept, depth=1, credit_exhausted=False) == Order(wait_until=LATER, reason=access.QUOTA)
     # only DFX access would serve: no access, as on a used-up one - never `model_access_unavailable`
     only = _walk({"platform": Step(FREE, offered=True)}, "platform", logs=True)
@@ -102,7 +102,7 @@ def test_the_walk_leaves_every_access_outside_the_permitted_families_out_after_a
     assert access.order_of(unserved, depth=0, credit_exhausted=False) == Order(reason=access.UNAVAILABLE)
     # the owner's own access is untouched, and DFX access barred by the crossing rule is offered as no choice - the
     # organization's subscriptions are of a permitted family and stay a choice
-    pool = Step(FREE, FILE, "operator:a", offered=True)
+    pool = Step(FREE, SHARED, "a", offered=True)
     own = {**DFX_ONLY, "subscription": Step(USED_UP, until=LATER), OPERATOR: pool}
     barred = _walk(own, logs=True)
     assert (barred.choice, barred.offers, barred.logs) == (True, [OPERATOR], True)

@@ -24,8 +24,8 @@ from agent_hub.scheduler import settings
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.models.support import Keys
-from tests.platform.hub.models.test_access import T0, _decide, _session
-from tests.platform.hub.models.test_access_none import _admins, _platform, _used_up
+from tests.platform.hub.models.test_access import T0, _decide, _session, _settings
+from tests.platform.hub.models.test_access_none import _admins, _used_up
 from tests.platform.hub.quiet import quiet
 
 BOUND = 0.1
@@ -46,7 +46,7 @@ _LOG = """
 INSERT INTO hub.access_decision (id, session_id, seq, org_id, device_id, trigger, kind, source, chosen, wait, reason,
   candidates, applied, decided_at)
 SELECT gen_random_uuid(), gen_random_uuid(), 1, %(org)s, %(device)s, 'timer',
-  CASE WHEN free THEN 'subscription' END, CASE WHEN free THEN 'file' END, CASE WHEN free THEN 'operator:herni' END,
+  CASE WHEN free THEN 'subscription' END, CASE WHEN free THEN 'shared' END, CASE WHEN free THEN %(record)s END,
   CASE WHEN free THEN NULL ELSE '{"until": "2026-12-14T21:40:00.000Z", "dfx_choice": false}'::jsonb END,
   CASE WHEN free THEN NULL ELSE 'model_quota_exhausted' END, '[]'::jsonb, true, %(t0)s - i * interval '1 second'
 FROM generate_series(1, %(count)s) i, LATERAL (SELECT i > %(waiting)s AS free) f
@@ -54,8 +54,8 @@ FROM generate_series(1, %(count)s) i, LATERAL (SELECT i > %(waiting)s AS free) f
 _OTHERS = """
 INSERT INTO hub.access_decision (id, session_id, seq, org_id, device_id, trigger, kind, source, chosen, wait, reason,
   candidates, applied, decided_at)
-SELECT gen_random_uuid(), gen_random_uuid(), 1, gen_random_uuid(), %(device)s, 'timer', 'subscription', 'file',
-  'operator:other', NULL, NULL, '[]'::jsonb, true, %(t0)s - i * interval '1 second'
+SELECT gen_random_uuid(), gen_random_uuid(), 1, gen_random_uuid(), %(device)s, 'timer', 'subscription', 'shared',
+  gen_random_uuid()::text, NULL, NULL, '[]'::jsonb, true, %(t0)s - i * interval '1 second'
 FROM generate_series(1, %(count)s) i
 """
 _NOTIFICATIONS = """
@@ -76,12 +76,13 @@ def bound(keys: Keys) -> Iterator[None]:
 
 def _estate(keys: Keys) -> list[str]:
     """The organization's only subscription used up, its log and its admins' notifications at production's size."""
-    _platform(keys)
-    _used_up(keys, T0 + timedelta(hours=1))
+    _settings(keys, "subscription")
+    record = _used_up(keys, T0 + timedelta(hours=1))
     admins = _admins(keys)
     values: dict[str, Any] = {
         "org": keys.org,
         "device": keys.device.id,
+        "record": record,
         "t0": T0 - timedelta(seconds=1),
         "count": DECISIONS,
         "waiting": WAITING,

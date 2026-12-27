@@ -7,6 +7,7 @@ the refusal for that device and decides again at once. Nothing is deleted."""
 
 from __future__ import annotations
 
+import json
 import threading
 from collections.abc import Iterator
 from datetime import datetime, timedelta
@@ -37,8 +38,6 @@ from tests.platform.hub.models.test_access import (
     _child,
     _current,
     _decide,
-    _file,
-    _files,
     _further,
     _kind,
     _log,
@@ -48,7 +47,6 @@ from tests.platform.hub.models.test_access import (
     _task,
 )
 from tests.platform.hub.models.test_choice import _record
-from tests.platform.hub.models.test_quotas import _grant_operator_subscriptions
 from tests.platform.hub.orgs.support import Actor, new_id
 
 
@@ -116,14 +114,19 @@ def _reconciled(published: MemoryPublisher) -> list[str]:
 def test_the_device_state_carries_the_order_of_every_session(keys: Keys) -> None:
     writer = keys.bill.scene.writer.id
     device = keys.bill.platform(keys.device)
-    _grant_operator_subscriptions(keys)
     _settings(keys, "subscription")
     record = _further(keys, writer, 10)  # 90 free
     shared, order = _placed(keys, device)
     assert order == Order("subscription", SHARED, record)
-    # a token file with more free quota than the further subscription
-    _files(keys, device, _file("max-01", 1))
-    on_file, _order = _placed(keys, device)
+    # an order of before 2026-12-27 on a token file, which stands until the hub decides again for the session
+    on_file = _session(keys, device)
+    keys.execute(
+        "INSERT INTO hub.session_access (session_id, seq, kind, source, key, cause, applied, decided_at)"
+        " VALUES (%s, 1, 'subscription', 'file', 'operator:max-01', %s::jsonb, true, %s)",
+        on_file,
+        json.dumps({"trigger": "start", "reason": None}),
+        _now(keys),
+    )
     # the owner's own record, DFX access, no access at all, and a session the hub never decided for
     _record(keys, writer, "claude_subscription")
     own, _order = _placed(keys, device)
@@ -154,7 +157,6 @@ def test_the_device_state_carries_the_order_of_every_session(keys: Keys) -> None
     }
     # a session that waits on a used-up access: the order names the access it starts on and the wait
     keys.execute("DELETE FROM hub.credential WHERE owner_id = %s AND is_primary", writer)
-    keys.execute("DELETE FROM hub.operator_quota WHERE device_id = %s", device.id)
     _settings(keys, "subscription")
     full = _further(keys, writer, 100)
     keys.execute("DELETE FROM hub.subscription_use WHERE credential_id = %s", record)
@@ -344,8 +346,8 @@ def test_an_adopted_session_keeps_what_its_runner_put_it_on_not_the_guess_of_the
     started = _now(keys) - timedelta(hours=1)
     keys.execute("UPDATE hub.session SET created_at = %s WHERE id = %s", started, old)
     _served(keys, old, second, writer)  # its runner put it on the other one
-    # a session on a token file: no record serves it and its runner names no file, so the hub's guess of a file is
-    # the best it knows; a guess of anything else is not kept
+    # a session on a token file, as a runner of before 2026-12-27 ran it: no record serves it and its runner names no
+    # file, so the hub's guess of a file is what it is taken to run on
     on_file = _session(keys)
     keys.execute("UPDATE hub.session SET model_access = 'subscription' WHERE id = %s", on_file)
     keys.execute(
@@ -372,7 +374,7 @@ def test_an_adopted_session_keeps_what_its_runner_put_it_on_not_the_guess_of_the
     )
     # it counts as a start in flight since it started, not since the runner announced the feature
     assert _placed_at(keys, old) == started
-    # the file the hub guessed is gone: the session cannot stay there and gets the highest figure, `first` (80)
+    # a token file is no access any more: the session cannot stay there and gets the highest figure, `first` (80)
     assert _current(keys, on_file)[1:4] == ("subscription", SHARED, first)
     assert _current(keys, on_platform)[1:4] == ("platform", None, None)
     # the next start counts the session placed just now on `first`, which outweighs nothing: `first` again
@@ -395,14 +397,13 @@ def _used(keys: Keys, session: str, tokens: int, received: datetime) -> None:
 
 def test_a_session_its_runner_moved_from_a_record_to_a_token_file_is_not_adopted_onto_the_record(keys: Keys) -> None:
     """ADR-818 section 7: only a request on a record leaves a row that names its subscription - a request on a token
-    file leaves none. A session a runner that chose itself moved from a record to a token file still has the record
-    as the newest one that served it; the hub adopts it onto that record only while no later request went by without
-    a record."""
+    file, which runners of before 2026-12-27 made, left none. A session such a runner moved from a record to a token
+    file still has the record as the newest one that served it; the hub adopts it onto that record only while no
+    later request went by without a record. A token file is no access any more, so the session gets a new choice."""
     writer = keys.bill.scene.writer.id
     device = keys.bill.platform(keys.device)
-    _grant_operator_subscriptions(keys)
     record = _measured(keys, writer, 20)  # 80 free
-    _files(keys, device, _file("max-01", 10), _file("max-02", 30))  # 90 and 70 free: a new choice takes `max-01`
+    freest = _measured(keys, writer, 10)  # 90 free: what a new choice takes
     later = _now(keys) + timedelta(minutes=10)  # after the five-minute slot of the record's use
 
     def session(tokens: int, received: datetime, guess: str | None = None) -> str:
@@ -429,11 +430,11 @@ def test_a_session_its_runner_moved_from_a_record_to_a_token_file_is_not_adopted
     # every token on the record: it never ran on anything else, whenever its latest usage was received
     only = session(15, later)
     assert _connect(keys, device, MODEL_ACCESS_ORDER) is not None
-    # not the record: the file the hub guessed is the best it knows, and without such a guess nothing is kept - the
-    # session gets a new choice
-    assert _current(keys, moved)[1:4] == ("subscription", "file", "operator:max-02")
-    assert _current(keys, lost)[1:4] == ("subscription", "file", "operator:max-01")
-    # the record is what these two run on: they keep it, also while a token file has more free quota
+    # not the record: the file the hub guessed is no access any more, and without such a guess nothing is kept either -
+    # both sessions get a new choice
+    assert _current(keys, moved)[1:4] == ("subscription", SHARED, freest)
+    assert _current(keys, lost)[1:4] == ("subscription", SHARED, freest)
+    # the record is what these two run on: they keep it, also while another subscription has more free quota
     assert _current(keys, back)[1:4] == ("subscription", SHARED, record)
     assert _current(keys, only)[1:4] == ("subscription", SHARED, record)
 
