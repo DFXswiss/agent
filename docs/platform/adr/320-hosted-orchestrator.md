@@ -259,7 +259,8 @@ The mode routes judge the orchestrator's agent as every agent inside a platform 
   the empty set as well (`profiles.for_task` keeps the name `orchestrator`).
 - **No tool but the orchestration**: the guest offers neither `Read`, `Glob`, `Grep`, `Edit`, `Write`, `NotebookEdit`,
   `AskUserQuestion` nor `WebSearch`, and of the platform tools only `get_context`, `list_tasks`, `get_task`,
-  `get_task_messages`, `get_notifications` and, since 2026-12-26, `read_skill` ([ADR-433](433-organization-skill-sets.md);
+  `get_task_messages`, `get_notifications` and, since 2026-12-26, `read_skill` ([ADR-433](433-organization-skill-sets.md)) and
+  `get_reference` ([ADR-2944](2944-session-rules-are-a-core-with-a-reference-on-demand.md);
   `profiles.disallowed_tools`); the PreToolUse hook refuses every
   withheld tool as well (rule 2; `Write`/`Edit` with the sentence `write_orchestrator`, rule 5).
 - **The agent tool**: in a session (session mode) it runs only the commands of the table
@@ -282,7 +283,7 @@ The mode routes judge the orchestrator's agent as every agent inside a platform 
   The client end of a VNC tunnel
   (`GET /v1/vnc/{request}`) is no read: its handler closes it for every agent with its own identity, which the hosted
   orchestrator's always is (only a browser confirms its pairing, and only in the new form: ADR-082 sections 6.4 and
-  9.10); only the person takes over a screen (ADR-106 section 1, E-39).
+  9.10), unless it presents the person's one-time pass to that one screen (ADR-106 section 3a); only the person takes over a screen (ADR-106 section 1, E-39).
   The hub recognizes that agent by the profile
   snapshot of the agent's own task (the built-in `orchestrator`, which this task never loses), not by
   `hub.hosted_orchestrator`, which names only the user's newest hosted task; so the agent keeps its limit until it is

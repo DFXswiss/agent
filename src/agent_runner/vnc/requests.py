@@ -4,8 +4,9 @@ The owner asks for a VNC connection to the screen of a sandbox that waits for a 
 
 - `{kind: "login", id}` - the check for humans of the `claude.login` request `id` (offered by its `HumanCheck` while
   it waits, `agent_runner.vnc.screens`);
-- `{kind: "session", id}` - the platform browser of the session `id`, whose task owner is the requester (the browser
-  VM of ADR-085, while it is open);
+- `{kind: "session", id, browser_id?}` - the platform browser of the session `id`, whose task owner is the requester
+  (the browser VM of ADR-085, while it is open); `browser_id` names the one browser session the person saw when asking,
+  so a browser that took its place meanwhile is `no_screen` (the web always sends it, ADR-106 section 3a);
 - `{kind: "mac", id}` - the dedicated Mac the session `id` works on, whose task owner is the requester (ADR-325
   section 4, `agent_runner.mac.screen.mac_offer`, while it is assigned).
 
@@ -51,6 +52,7 @@ from agent_runner.workvm.service import browsers_for
 
 KINDS = ("login", "session", "mac")
 UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+BROWSER_ID_RE = re.compile(r"^br-[0-9a-f]{12}$")
 TARGET = "/v1/device/vnc/{request}"
 PAIRED = '{"type":"paired"}'
 IDLE_SECONDS = 120.0
@@ -86,27 +88,41 @@ async def _fail(flow: Flow, code: str) -> None:
     await flow.respond({"step": "failed", "code": code}, final=True)
 
 
-def target(body: Mapping[str, object]) -> tuple[str, str] | None:
-    """`(kind, id)` of a well-formed root body, else None."""
+def target(body: Mapping[str, object]) -> tuple[str, str, str | None] | None:
+    """`(kind, id, browser_id)` of a well-formed root body, else None; `browser_id` only for the kind `session`, None
+    when the body names none."""
     kind, found = body.get("kind"), body.get("id")
-    if set(body) != {"kind", "id"} or kind not in KINDS or not isinstance(found, str) or not UUID_RE.fullmatch(found):
+    named = {"browser_id"} if kind == "session" and "browser_id" in body else set()
+    if set(body) != {"kind", "id"} | named or kind not in KINDS:
         return None
-    return str(kind), found
+    if not isinstance(found, str) or not UUID_RE.fullmatch(found):
+        return None
+    if not named:
+        return str(kind), found, None
+    browser = body["browser_id"]
+    if not isinstance(browser, str) or not BROWSER_ID_RE.fullmatch(browser):
+        return None
+    return str(kind), found, browser
 
 
 Watch = Callable[[], Awaitable[None]]
 
 
-async def session_offer(flow: Flow, session_id: str, opts: VncOptions) -> tuple[Offer, Watch] | None:
-    """The screen of the session's open platform browser when the requester owns the session's task; the offer and
-    a watch that ends it when the browser session closes or loses its VM."""
+async def session_offer(
+    flow: Flow, session_id: str, opts: VncOptions, browser_id: str | None = None
+) -> tuple[Offer, Watch] | None:
+    """The screen of the session's open platform browser when the requester owns the session's task and, with
+    `browser_id`, when that very browser session is the open one; the offer and a watch that ends it when the browser
+    session closes or loses its VM."""
     browsers = browsers_for(flow.context)
     if browsers is None:
         return None
     found = await browsers.running(session_id)
     if found is None:
         return None
-    _row, vm = found
+    row, vm = found
+    if browser_id is not None and row.browser_id != browser_id:
+        return None  # another browser took the place of the one the person asked for
     async with browsers.db.connection() as conn:
         local = await records.get(conn, session_id)
     if local is None or local.owner_id != flow.user:
@@ -221,7 +237,7 @@ async def vnc_open(flow: Flow) -> None:
         _line(flow, "refused reason=agent")
         await _fail(flow, "forbidden")
         return
-    kind, target_id = found
+    kind, target_id, browser_id = found
     opts = options(flow.context)
     watch: Watch | None = None
     if kind == "login":
@@ -230,7 +246,7 @@ async def vnc_open(flow: Flow) -> None:
         made = await mac_offer(flow, target_id, opts.check)
         offer, watch = (None, None) if made is None else made
     else:
-        made = await session_offer(flow, target_id, opts)
+        made = await session_offer(flow, target_id, opts, browser_id)
         offer, watch = (None, None) if made is None else made
     if offer is None:
         await _fail(flow, "no_screen")

@@ -20,6 +20,7 @@ import {
   OWN_REASONS,
   withTab,
 } from '../../src/ui/screens/orchestrator/OrchestratorScreen';
+import { setProfile } from '../../src/core/store/slices/me';
 import { setActiveOrg } from '../../src/core/store/slices/session';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { taskWorld } from '../core/tasks/world';
@@ -62,6 +63,10 @@ vi.mock('../../src/ui/screens/task/TaskScreen', async () => {
           data-testid="link.blank"
         >
           new tab
+        </a>
+        {/* the browser's router writes the org's unique name into an address (`ui/history.ts`) */}
+        <a href="/o/private-ada/t/01a23640-0acc-7a10-bd28-7c9c4c0abcfb?tab=git" data-testid="link.named">
+          named
         </a>
         <p data-testid="link.none">no link</p>
       </div>
@@ -250,6 +255,15 @@ describe('OrchestratorScreen', () => {
     expect(mocks.startHosted).toHaveBeenCalledTimes(1);
     expect(mocks.show).toHaveBeenCalledTimes(1);
     expect(mocks.ended).not.toHaveBeenCalled();
+    // the same link with the unique name of the org in its address (ADR-2813)
+    act(() =>
+      setProfile(store, { orgs: [{ org_id: ORG, unique_name: 'private-ada', former_names: [], private: true }] }),
+    );
+    fireEvent.click(screen.getByTestId('link.named'));
+    await waitFor(() => expect(router.state.location.search).toBe('?tab=git'));
+    expect(router.state.location.pathname).toBe('/orchestrator');
+    fireEvent.click(screen.getByTestId('link.own.text'));
+    await waitFor(() => expect(router.state.location.search).toBe('?tab=operations&op=o1'));
     // a click with a modifier, a link into a new tab and a click beside any link are left to the browser
     fireEvent.click(screen.getByTestId('link.own'), { ctrlKey: true });
     fireEvent.click(screen.getByTestId('link.blank'));
