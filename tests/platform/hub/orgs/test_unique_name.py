@@ -27,6 +27,7 @@ from tests.platform.hub.agents.support import agent_client
 from tests.platform.hub.conftest import SignedClient
 from tests.platform.hub.lock_waits import until_waiting
 from tests.platform.hub.orgs.support import Actor, OrgDraft, World, new_id
+from tests.platform.hub.seeding import NO_DISK_WAIT, storing
 
 Json = dict[str, Any]
 NO_CONTRACT = {"contract": False}
@@ -64,7 +65,7 @@ def registered(world: World) -> list[tuple[str, str]]:
 def held(world: World, org: str, *, row: bool, audit: bool) -> Iterator[None]:
     """Another transaction holds the organization's row as an append to its log does, the global audit lock, or both as
     an append does before its commit."""
-    with world.hub.pool.connection() as connection, connection.transaction():
+    with storing(world.hub.pool) as connection:
         if row:
             connection.execute("SELECT 1 FROM hub.org WHERE id = %s FOR UPDATE", (org,))
         if audit:
@@ -78,7 +79,7 @@ def frames(published: publish.MemoryPublisher) -> list[Any]:
 
 def leave(world: World, draft: OrgDraft, person: Actor) -> None:
     """The membership ends in the projection, as a `remove` entry of the log writes it."""
-    with world.hub.pool.connection() as connection:
+    with storing(world.hub.pool) as connection:
         connection.execute(
             "UPDATE hub.org_member SET removed_seq = joined_seq + 1 WHERE org_id = %s AND principal_id = %s",
             (draft.id, person.id),
@@ -252,7 +253,7 @@ def test_two_organizations_take_one_name_at_once_and_one_gets_it(world: World, d
     pool, now = world.hub.pool, world.hub.clock()
 
     def second() -> str:
-        with pool.connection() as connection, connection.transaction():
+        with storing(pool) as connection:
             try:
                 unique_name.put(connection, uuid.UUID(other.id), uuid.UUID(other.founder.id), "dfx", now=now)
             except HubError as refused:
@@ -261,6 +262,7 @@ def test_two_organizations_take_one_name_at_once_and_one_gets_it(world: World, d
 
     with ThreadPoolExecutor(max_workers=1) as worker, pool.connection() as connection:
         with connection.transaction():
+            connection.execute(NO_DISK_WAIT)
             org, admin = uuid.UUID(draft.id), uuid.UUID(draft.founder.id)
             assert unique_name.put(connection, org, admin, "dfx", now=now)
             answer = worker.submit(second)
@@ -278,11 +280,12 @@ def test_two_first_changes_of_one_organization_are_in_order(world: World, draft:
     org, admin = uuid.UUID(draft.id), uuid.UUID(draft.founder.id)
 
     def change() -> bool:
-        with pool.connection() as connection, connection.transaction():
+        with storing(pool) as connection:
             return unique_name.put(connection, org, admin, second, now=now)
 
     with ThreadPoolExecutor(max_workers=1) as worker, pool.connection() as connection:
         with connection.transaction():
+            connection.execute(NO_DISK_WAIT)
             assert unique_name.put(connection, org, admin, "dfx", now=now)
             answer = worker.submit(change)
             until_waiting(pool, what="the second change")
@@ -328,7 +331,7 @@ def test_only_an_active_admin_sets_the_name(world: World, draft: OrgDraft) -> No
     world.join(draft, member)
     world.join(draft, second, role="admin")
     device = world.hub.keys.device()  # stores the device; `World.device` would store the same principal again
-    with world.hub.pool.connection() as connection:
+    with storing(world.hub.pool) as connection:
         connection.execute(
             "INSERT INTO hub.org_member (org_id, principal_id, kind, role, joined_seq)"
             " VALUES (%s, %s, 'device', 'device', 0)",
@@ -366,11 +369,12 @@ def refused_after_the_wait(
     org = uuid.UUID(draft.id)
     with ThreadPoolExecutor(max_workers=1) as worker, pool.connection() as connection:
         with connection.transaction(force_rollback=not commit):
+            connection.execute(NO_DISK_WAIT)
             assert unique_name.put(connection, org, uuid.UUID(second.id), "acme", now=world.hub.clock())
             answer = worker.submit(put, draft.founder.browser, draft.id, name, 403)
             until_waiting(pool, what="the founder's request")
             assert not answer.done()
-            with pool.connection() as log:
+            with storing(pool) as log:
                 log.execute(
                     "UPDATE hub.org_member SET " + lost + " WHERE org_id = %s AND principal_id = %s",
                     (draft.id, draft.founder.id),

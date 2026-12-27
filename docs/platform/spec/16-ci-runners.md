@@ -2203,9 +2203,11 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    characters, `cpus` the CPU cores of the check's VM, one of the sizes of the package catalogue, which gives its RAM and disk (§7.2; required, no
    default, neither in the file nor in the controller's configuration), `timeout_seconds` 60–5280 (default 3600),
    `cwd` a relative path without `..`.
-   5280 is the work time of the check's VM (13-work-vm.md §12.2b, ADR-1849): a larger value makes the file invalid, and
-   the status `error` on `agent/ci` names the pointer and the limit (`timeout_seconds above 5280, the work time of a CI
-   VM (ADR-1849)`); the check never starts with a limit it cannot keep.
+   5280 is the work time of the check's VM (13-work-vm.md §12.2b, ADR-1849).
+   A value from 5281 to 21600, the maximum before that limit, is read as 5280, and the controller logs `ci.definition_deprecated` for it.
+   The file is read on the base branch, so refusing such a value would also stop the pull request that corrects it.
+   A value above 21600 makes the file invalid, and the status `error` on `agent/ci` names the pointer and the limit (`timeout_seconds above 5280, the work time of a CI VM (ADR-1849)`).
+   A rule that becomes stricter keeps reading what was valid before it, for the same reason.
    While the switch `run_vm_lifetime` is on, `timeout_seconds` is cut to what is left of the lifetime of the check's VM
    after its start, transfer and setup, and a check that limit ended is `timed_out` with the reason `lifetime`.
    A check without `cpus`, with a size the catalogue does not have or with the former key `size` makes the file invalid with the

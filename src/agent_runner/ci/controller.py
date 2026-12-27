@@ -2810,7 +2810,7 @@ class Controller:
         try:
             checks = parse(raw)
             for notice in deprecated(checks):
-                # ADR-1085 D10: a former size name is read during the transition, visibly
+                # ADR-1085 D10, ADR-1849: a former size name or time limit is read, visibly
                 self.log(f"ci.definition_deprecated number={pull.number} notice={notice}")
         except DefinitionError as error:
             self.metrics.invalid += 1
