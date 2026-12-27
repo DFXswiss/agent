@@ -8,6 +8,9 @@ Status: Accepted (2026-12-15); the repair of two existing violations of [ADR-119
   The hub verifies the stored platform log once before it serves, keeps the verified state per process at its newest heads, and verifies only the entries after the newest kept state when the head moved, each with every check of the whole verification.
   The served hub freezes the objects its start built (`gc.freeze`) right before it serves.
 
+Amended 2026-12-27 by #3155: the lifespan of the hub verifies the stored membership logs of the organizations as well (`warm_org_logs`), right after the platform log and before the hub serves.
+The longest logs come first, and none starts after 5 seconds; a log it did not reach or that does not verify is left to the requests, and no failure stops the start.
+
 (Numbered after its pull request, `adr/README.md`.)
 
 ## Context

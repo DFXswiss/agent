@@ -3,11 +3,13 @@ service's extension step."""
 
 from __future__ import annotations
 
+import contextlib
 import uuid
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from psycopg_pool import ConnectionPool
 
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.errors import HubError
@@ -15,6 +17,7 @@ from agent_hub.orgs import logs
 from agent_hub.orgs.append import AppendResult, append_batch, hub_error
 from agent_hub.orgs.projections import REBUILDERS, rebuild_org
 from agent_hub.registry import PROJECTION_REBUILDERS, merge_mappings
+from tests.platform.hub.conftest import start_hub
 from tests.platform.hub.orgs.support import PlatformLog, World, insert_platform_entries, new_id
 
 
@@ -98,6 +101,62 @@ def test_stored_logs_that_do_not_verify_are_never_used(world: World) -> None:
         connection.rollback()
     response = founder.browser.get(f"/v1/orgs/{draft.id}/catch-up")
     assert response.status_code == 200
+
+
+def kept(world: World, org: str) -> bool:
+    """Whether this process keeps the verified log of the org at its stored head."""
+    with world.hub.pool.connection() as connection:
+        row = logs.org_row(connection, uuid.UUID(org))
+    assert row is not None
+    return logs.ORG_LOGS.get(row.id, row.head_seq, row.head_hash) is not None
+
+
+def test_the_start_verifies_the_longest_logs_first_and_leaves_a_broken_one(
+    world: World, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    pool, root_key = world.hub.pool, world.hub.config.platform_root_key
+    short, long, broken = (world.public_org() for _ in range(3))
+    for _ in range(2):
+        wg = new_id()
+        long.add("wg_create", long.founder, wg=wg, epoch=1)
+        assert long.post(long.founder, long.wraps(long.founder, "wg", wg, 1, [long.founder])).status_code == 200
+    logs.ORG_LOGS.clear()
+    clock = iter([0.0, 0.0, 9.0])  # the start, before the first log, before the second
+    with monkeypatch.context() as patched:
+        patched.setattr(logs, "monotonic", lambda: next(clock))
+        logs.warm_org_logs(pool, root_key, limit=5.0)
+    assert [kept(world, draft.id) for draft in (long, short, broken)] == [True, False, False]
+    assert "1 of 3 verified before the hub serves" in caplog.text
+    # one founder's identity no longer fits its log: that log alone is left to the requests
+    with pool.connection() as connection:
+        connection.execute(
+            "UPDATE hub.user_identity SET sig_pub = %s WHERE user_id = %s", (b"\x01" * 32, broken.founder.id)
+        )
+    logs.ORG_LOGS.clear()
+    logs.warm_org_logs(pool, root_key)
+    assert [kept(world, draft.id) for draft in (long, short, broken)] == [True, True, False]
+
+
+def test_a_start_that_cannot_verify_the_membership_logs_still_starts(
+    world: World, caplog: pytest.LogCaptureFixture
+) -> None:
+    draft = world.public_org()
+    logs.ORG_LOGS.clear()
+    closed: Any = ConnectionPool("", open=False)  # every connection is refused
+    logs.warm_org_logs(closed, world.hub.config.platform_root_key)
+    assert "membership logs: not verified before the hub serves" in caplog.text
+    foreign = PlatformLog()
+    foreign.add("root", pub="A" * 43)
+    insert_platform_entries(world.hub.pool, foreign.entries, world.hub.clock())
+    logs.warm_org_logs(world.hub.pool, world.hub.config.platform_root_key)  # the platform log does not verify
+    assert not kept(world, draft.id)
+
+
+def test_the_hub_verifies_the_membership_logs_before_it_serves(world: World) -> None:
+    draft = world.public_org()
+    logs.ORG_LOGS.clear()
+    with contextlib.contextmanager(start_hub)(world.hub.config, world.hub.pool, world.hub.clock):
+        assert kept(world, draft.id)
 
 
 def test_a_stored_platform_log_that_does_not_verify_is_refused(world: World) -> None:

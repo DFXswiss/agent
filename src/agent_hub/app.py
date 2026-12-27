@@ -11,8 +11,8 @@ middleware stack is `SecurityHeaders` → `HubPipeline` → routes. Only `/v1/�
 exist; none of the legacy routes (`/api/…`, `/sync/…`, `/auth/…`, `/pair…`, `/health`).
 
 The lifespan opens the writer pool (unless one is given), verifies the stored platform log once
-(`agent_hub.orgs.logs.warm_platform_state`), does ahead what the first requests of a process would do
-(`_first_requests_prepared`), starts the read-log writer, the live service of the process
+(`agent_hub.orgs.logs.warm_platform_state`) and the membership logs (`warm_org_logs`), does ahead what the first
+requests of a process would do (`_first_requests_prepared`), starts the read-log writer, the live service of the process
 (`agent_hub.stream.service`, `app.state.stream`: browser streams, device sockets, the LISTEN/NOTIFY bus) and the job
 runner - with the jobs one build of the platform overview's stored answer (`agent_hub.platform.fleet_store`) - and on
 shutdown closes the live channels, stops the jobs, writes the remaining read-log rows and closes the
@@ -313,6 +313,8 @@ def create_app(
         try:
             # the whole platform log is verified here, before the hub serves, not in the first request (ADR-1300)
             await asyncio.to_thread(org_logs.warm_platform_state, active, config.platform_root_key)
+            # and the membership logs, the longest first and within a limit of time (ADR-1191)
+            await asyncio.to_thread(org_logs.warm_org_logs, active, config.platform_root_key)
             await runner.prepare()
             await _first_requests_prepared(own_pool, config, clock)
         except BaseException:  # also a cancelled start closes the own pool

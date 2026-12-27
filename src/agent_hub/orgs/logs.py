@@ -5,7 +5,8 @@ log (appends, wraps, catch-up) replays the stored log with `agent_hub.log.verify
 registered identity of the creator, L3) and the platform log against the configured platform root key. A verified log
 is cached per process, one per org at its head (`OrgLogs`): the hash chain fixes every entry up to the head, so a cached
 log can never disagree with the stored one (also not for an append that was rolled back). Certifications in the
-platform log never disappear, so a cached membership log stays valid while the platform log grows.
+platform log never disappear, so a cached membership log stays valid while the platform log grows. The hub verifies the
+stored membership logs once before it serves, the longest first and within a limit of time (`warm_org_logs`).
 
 The verified platform state is cached per process at the newest heads (`PlatformStates`). A request whose stored head
 is further on verifies only the entries after the newest kept state before it, each on top of that state with every
@@ -29,6 +30,7 @@ import contextlib
 import json
 import logging
 import threading
+import time
 from collections import OrderedDict
 from collections.abc import Hashable, Iterable, Sequence
 from dataclasses import dataclass, replace
@@ -53,6 +55,13 @@ CACHE_SIZE = 256
 PLATFORM_KEPT = 4
 """Verified platform states kept per process: the newest heads, so that a request that read the head before an append
 committed still finds its own head."""
+WARM_SECONDS = 5.0
+"""How long the verification of the membership logs may hold the start of the hub up (`warm_org_logs`), checked between
+two logs."""
+WARM_ORGS = 5000
+"""The organizations whose logs it verifies at most."""
+monotonic = time.monotonic
+"""The clock of its limit (the tests set their own)."""
 
 
 class StoredLogInvalid(RuntimeError):
@@ -180,6 +189,8 @@ class OrgRow:
 _ORG_COLUMNS = (
     "id, private, platform_access, default_wg, created_by, created_at, log_head_seq, log_head_hash, rotation_pending"
 )
+_LONGEST_FIRST = f"SELECT {_ORG_COLUMNS} FROM hub.org ORDER BY log_head_seq DESC, id LIMIT %s"
+"""The organizations with the longest logs (`warm_org_logs`)."""
 
 
 def _org(record: Sequence[Any]) -> OrgRow:
@@ -318,6 +329,32 @@ def warm_platform_state(pool: Pool, root_key: bytes) -> None:
         return
     except Exception:
         LOG.warning("platform log: not verified before the hub serves; the first request verifies it", exc_info=True)
+
+
+def warm_org_logs(pool: Pool, root_key: bytes, *, limit: float = WARM_SECONDS) -> None:
+    """Verify the stored membership logs once before the hub serves, the longest first, so that no first request after a
+    start verifies a whole one (ADR-1191; after `warm_platform_state` in the lifespan of `agent_hub.app`).
+
+    Every log is read in a transaction of its own, and none starts after `limit` seconds: what is left then are the
+    shorter ones, which the first request that needs each verifies, as before this step existed. A log that does not
+    verify or cannot be decoded is left to the requests too, and holds no other log back. Any other error never stops
+    the start: it is logged."""
+    end = monotonic() + limit
+    try:
+        with pool.connection() as connection:
+            with connection.transaction():
+                platform = platform_state(connection, root_key)
+                orgs = [_org(record) for record in connection.execute(_LONGEST_FIRST, (WARM_ORGS,))]
+            for done, org in enumerate(orgs):
+                if monotonic() >= end:
+                    LOG.warning("membership logs: %d of %d verified before the hub serves", done, len(orgs))
+                    return
+                with contextlib.suppress(StoredLogInvalid, ValueError, RecursionError), connection.transaction():
+                    verified_log(connection, org, platform)
+    except StoredLogInvalid:  # the platform log
+        return
+    except Exception:
+        LOG.warning("membership logs: not verified before the hub serves; the requests verify them", exc_info=True)
 
 
 def entries(connection: Connection, org_id: UUID, after: int = -1, limit: int | None = None) -> list[dict[str, Any]]:
