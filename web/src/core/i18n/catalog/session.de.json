@@ -53,6 +53,5 @@
   "overview.reachable": "erreichbar",
   "overview.unreachable": "nicht erreichbar",
   "overview.workvm": "Work-VM-Zeit",
-  "overview.workvm.task": "{task} im Task",
-  "overview.workvm.task.running": "{task} im Task (läuft)"
+  "overview.workvm.task": "{task} im Task"
 }

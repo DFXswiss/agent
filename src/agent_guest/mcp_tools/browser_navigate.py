@@ -18,6 +18,6 @@ TOOL = _forward.browser_tool(
     "browser runs in its own browser VM: every action is recorded as text and the user can watch it "
     "live. It cannot reach your work VM: look at an app running there with workvm_browse or a Playwright "
     "script in the work VM (neither is recorded nor watched). Use request_operation browser.open only for an "
-    "explicit start with its own idle_seconds. For a captcha or a second factor that needs a person, ask with "
-    "request_operation human.question and the reason sign_in.",
+    "explicit start with its own idle_seconds. A captcha or a second factor that needs a person is an open "
+    "step: request_operation person.request with the reason sign_in.",
 )
