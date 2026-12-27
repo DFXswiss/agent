@@ -426,12 +426,15 @@ of `store.SOLE` -, the hub's decision on exactly its present state and its live 
 _DROPPED = ("carry", "scope", "writes", "wait_read", "start_read", "reran", "limited")
 """The parts of a kept state this module does not read."""
 _STATES = (
-    "SELECT tm.task_id, (tm.driver_state - 'others') - %(dropped)s::text[],"
+    "SELECT tm.task_id, (d.state - 'others') - %(dropped)s::text[],"
     " (SELECT jsonb_object_agg(o.key, o.value - %(dropped)s::text[]) FROM jsonb_each(CASE"
-    " WHEN jsonb_typeof(tm.driver_state -> 'others') = 'object' THEN tm.driver_state -> 'others'"
+    " WHEN jsonb_typeof(d.state -> 'others') = 'object' THEN d.state -> 'others'"
     " ELSE '{}'::jsonb END) o WHERE jsonb_typeof(o.value) = 'object')"
-    f" FROM hub.task_mode tm WHERE tm.task_id = ANY(%(tasks)s) AND tm.mode = '{store.MODE}' AND tm.state = 'on'"
+    " FROM hub.task_mode tm CROSS JOIN LATERAL (SELECT tm.driver_state || '{}'::jsonb AS state OFFSET 0) d"
+    f" WHERE tm.task_id = ANY(%(tasks)s) AND tm.mode = '{store.MODE}' AND tm.state = 'on'"
 )
+"""The kept states of the tasks. Each is unpacked once (`OFFSET 0`): a state of many pull requests is stored compressed,
+and every expression that names the column would unpack it again."""
 _OPERATIONS = (
     "SELECT k.task, o.id, o.session_id, o.type, o.created_at, coalesce(o.started_at, o.created_at)"
     " FROM unnest(%(tasks)s::uuid[]) AS k(task) CROSS JOIN LATERAL (SELECT * FROM hub.operation x"

@@ -291,6 +291,9 @@ def test_every_request_of_every_open_pull_request_stays_below_100_ms(
         f" ({longest.shape.text!r})"
     )
     print(by_age(measured))
+    print(f"median {sorted(took)[len(took) // 2]:.1f} ms at the client; the slowest of each statement:")
+    for kept in sorted(statements, key=lambda kept: kept.largest, reverse=True)[:12]:
+        print(f"  {kept.largest * 1000:5.1f} ms of {kept.count}: {kept.shape.text!r}")
     assert snapshot.failures == 0
     assert max(took) <= BOUND_MS, f"a request took {max(took):.1f} ms ({sorted(took)[-10:]})"
     assert hub * 1000 <= BOUND_MS, f"a request took {hub * 1000:.1f} ms at the hub"
