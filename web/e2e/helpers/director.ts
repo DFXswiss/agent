@@ -17,9 +17,9 @@ async function call(method: string, path: string, body?: unknown): Promise<unkno
 }
 
 /** A new certified platform device (online by default; `poolReady` 0 gives an 8 s estimate, more a 3 s one; `free` 0
- *  leaves it without a free slot; `cpuUsePct`: it reports that CPU use and its free, measured, promised and queued
+ *  leaves it without free memory; `cpuUsePct`: it reports that CPU use and its measured, promised and queued
  *  memory as a current runner does, CAPACITY-STATE and E-71; `cores` false: without its cores; `queued`: VMs of 8 GiB
- *  waiting in its queue; `promisedFull`: every VM place promised while the RAM is free). Every online device of the
+ *  waiting in its queue; `promisedFull`: all memory for VMs promised while the RAM is free). Every online device of the
  *  double reports a load measurement with each heartbeat - this CPU use, else 10 %, and the used share of its VM
  *  memory - because the hub places no session on a device without a fresh load score (ADR-819). Every device of the
  *  double runs a current runner: it reports the hub's minimum runner version (`MINIMUM` of

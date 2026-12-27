@@ -4,6 +4,8 @@ does every step the job, the fetch of the notices and the attention record take 
 Volume: 1,000 users with a hosted orchestrator and 200 watched tasks each, none of which works; 2,000 tasks that work,
 each watched by another user, which every look reads; 200,000 leads of other users; the measured user with 5,600 watched
 tasks, each with an open event, 5,000 of them led by another orchestrator.
+
+Measured beside the routes: a write of the hosted orchestrator that goes on after both checks of the lead (`gate`).
 """
 
 from __future__ import annotations
@@ -170,10 +172,28 @@ def test_the_passes_stay_below_100_ms(
         _alone(crew, looked)
     assert len(pages) == 3 * 21  # 1,001 users
     measured["a page of the job's look at the users"] = pages
+    measured |= writes(hosted, bench, traced)
     for name, durations in measured.items():
         print("ms max/p99/median", name, [round(value, 1) for value in figures(durations)])
     over = {name: max(durations) for name, durations in measured.items() if max(durations) >= BOUND_SECONDS}
     assert not over, over
+
+
+def writes(hosted: Hosted, bench: Bench, traced: Traced) -> dict[str, list[float]]:
+    """A write of the hosted orchestrator that goes on after both checks of the lead (module docstring)."""
+    crew, tasks = hosted.crew, [""]
+
+    def close() -> None:
+        answer = crew.hosted.send("POST", f"/v1/tasks/{tasks[-1]}/close", {}, contract=False)
+        assert answer[0] == 200, answer
+
+    def fresh() -> None:
+        crew.hub.clock.advance(1)
+        tasks.append(crew.task())
+
+    name = "a write after both checks of the lead"
+    bench.routes[name], bench.resets[name] = close, fresh
+    return {name: traced.measure(bench, name)}
 
 
 def _alone(crew: Crew, work: Callable[[psycopg.Connection[Any]], object]) -> float:

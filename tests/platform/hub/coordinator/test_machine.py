@@ -425,6 +425,11 @@ def test_clean_reviews_wait_for_the_checks_and_close_once() -> None:
     asked = step(facts(**reviewed, ci="none"), waiting, machine.CHECKS_WAIT + timedelta(seconds=1))
     assert asked.order is not None
     assert (asked.order.kind, asked.order.reason) == ("ask", "checks")
+    # a fork's head, whose light checks the hub never starts: the reason stands, without a limit and without a job
+    fork = facts(**reviewed, ci="none", wait=(machine.FORK_HEAD, None, ()))
+    named = step(fork, waiting, machine.CHECKS_WAIT * 2)
+    assert (named.step, named.wait_reason, named.order) == ("checks", "fork_head", None)
+    assert step(fork, named, machine.CHECKS_WAIT * 9) == named
     closing = step(facts(**reviewed, ci="success"), waiting)
     assert closing.order is not None
     assert (closing.step, closing.closed_head, closing.order.kind, closing.order.comments) == (
