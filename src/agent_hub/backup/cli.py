@@ -425,11 +425,15 @@ def _restored(connection: psycopg.Connection[Any], role: str, contents: list[Pat
     try:
         for statement in SESSION_STATEMENTS:
             connection.execute(statement)
+    except psycopg.Error:  # nothing is restored yet
+        return _refused("failed database")
+    try:
         count = restore(connection, role, contents, config)
-        print(f"restored {count}", flush=True)
-        settle(connection)
     except RestoreFailed as failure:
         return _refused(f"failed {failure.step}")
+    print(f"restored {count}", flush=True)
+    try:
+        settle(connection)
     except psycopg.Error:  # everything is restored: the vacuum alone is missing
         return _refused("failed vacuum")
     return 0

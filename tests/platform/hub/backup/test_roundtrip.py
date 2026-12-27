@@ -50,8 +50,10 @@ at their start (ADR-2032), with S4's columns `checks_since` and `checks_through`
 cursor of the step tables' backfill before its first step (migration `20261224093006_subscription_step_fill`; the
 place of its newest figures from `20261224221700_subscription_newest`), and the finished cursor of the fill of the
 membership spans (migration `20261227003000_org_member_span_fill_seed`)."""
-COUNTED_AUDIT = ("audit_count", "audit_prefix_count", "audit_count_cursor")
-"""The counts of the audit, which the restore fills from its restored rows (step `counts`), with their seeded cursor."""
+COUNTED_AUDIT = ("audit_count_open", "audit_count_closed", "audit_prefix_count", "audit_count_cursor")
+"""The counts of the audit, which the restore fills from its restored rows (step `counts`), with their seeded cursor.
+The estate's audit covers no whole day, so none of its counts is over (`audit_count_closed` is empty; the move of a
+restore: `test_a_restore_moves_the_days_that_are_over`)."""
 assert {*SEEDED_EXCLUDED_ROWS, "audit_count_cursor"} == EXCLUDED_SEEDED
 RECOUNTED_EXCLUDED = ("session_open_count", "session_open_delta")
 """The tables no export carries that the triggers of a restored table count again while the restore inserts its rows:
@@ -123,7 +125,8 @@ def assert_excluded_restored(target: HubDatabase, source: HubDatabase, table: st
     if table.endswith("_delta"):
         assert table_rows(target, table) == [], table
     if table in COUNTED_AUDIT:
-        assert table_rows(target, table) == table_rows(source, table) != [], table
+        assert table_rows(target, table) == table_rows(source, table), table
+        assert (table_rows(source, table) == []) == (table == "audit_count_closed"), table
     elif table in RECOUNTED_OPERATIONS:
         kept = operation_numbers(source)
         assert kept != [], table

@@ -24,8 +24,9 @@ from tests.platform.hub.orgs.support import World
 
 _STRANGER = "0193002d-0000-7000-8000-000000000054"
 """An organization the workgroup is not of."""
+_FIRST = datetime(1, 1, 1, tzinfo=UTC)
 _LAST = datetime(9999, 12, 31, 23, 59, 59, 999000, tzinfo=UTC)
-"""The last time a request can name."""
+"""The first and the last time a request can name."""
 _ACTIONS = ("operation.failed", "operation.accepted", "hook.denied", "read.device.pull")
 _CURSOR = "SELECT seq FROM hub.audit_count_cursor"
 _DERIVED = (
@@ -35,7 +36,17 @@ _DERIVED = (
     f" WHERE a.wg_id IS NOT NULL AND a.org_id IS NOT NULL AND {HIDDEN}"
     " GROUP BY 1, 2, 3, 4, 5, 6 ORDER BY 1, 2, 3, 4, 5, 6"
 )
-_KEPT = "SELECT wg_id, org_id, minutes, start, action, result, rows FROM hub.audit_count ORDER BY 1, 2, 3, 4, 5, 6"
+_KEPT = (
+    "SELECT wg_id, org_id, minutes, start, action, result, sum(rows)::bigint FROM hub.audit_count"
+    " GROUP BY 1, 2, 3, 4, 5, 6 ORDER BY 1, 2, 3, 4, 5, 6"
+)
+_OPEN = "SELECT * FROM hub.audit_count_open ORDER BY 1, 2, 3, 4, 5, 6"
+_CLOSED = "SELECT * FROM hub.audit_count_closed ORDER BY 1, 2, 3, 4, 5, 6"
+_OVER = (
+    "SELECT count(*) FROM hub.audit_count_open WHERE minutes > 10 AND start + make_interval(mins => minutes)"
+    " <= (SELECT at FROM hub.audit ORDER BY seq DESC LIMIT 1)"
+)
+"""The counts of days and seven days that are over and not moved yet."""
 _PREFIXED = "SELECT wg_id, org_id, prefix, minutes, start, rows FROM hub.audit_prefix_count ORDER BY 1, 2, 3, 4, 5"
 _WHERE = (
     f" FROM hub.audit WHERE org_id = %(org)s AND wg_id = %(wg)s AND {HIDDEN} AND at >= %(since)s AND at < %(until)s"
@@ -106,6 +117,8 @@ def _periods(reads: Reads) -> list[tuple[datetime, datetime]]:
         (day - timedelta(days=2, minutes=9), day - timedelta(days=2, minutes=2)),  # inside ten minutes
         (day - timedelta(days=92), day + timedelta(days=1)),
         (day - timedelta(days=60), day - timedelta(days=50)),  # nothing in it
+        (_FIRST, _FIRST + timedelta(days=2)),  # inside the first seven days there are
+        (_FIRST, _FIRST + timedelta(days=30)),
         (_LAST - timedelta(hours=12), _LAST - timedelta(hours=11)),  # the last day there is
         (day - timedelta(days=8), _LAST),
         (_LAST - timedelta(minutes=4), _LAST),
@@ -154,6 +167,43 @@ def test_the_reads_equal_the_audit_before_between_and_after_the_steps(reads: Rea
     assert counts.run_fold(reads.hub.app.state.hub) == 1
     assert _rows(reads, _KEPT) == _rows(reads, _DERIVED)
     _assert_equal(reads)
+
+
+def test_the_days_that_are_over_move_and_every_number_stays(reads: Reads) -> None:
+    """At every step of the move, for a row that comes later for a moved day, and for days no row has passed yet."""
+    _scene(reads)
+    last = _day(reads) + timedelta(hours=1)
+    reads.audit("hook.denied", last)
+    with reads.hub.pool.connection() as connection:
+        assert counts.fold(connection, 1_000) > 0
+    assert _rows(reads, _CLOSED) == []
+    truth = _rows(reads, _DERIVED)
+    moved = 0
+    while _rows(reads, _OVER) != [(0,)]:
+        with reads.hub.pool.connection() as connection:
+            assert counts.close(connection) == 1
+        moved += 1
+        assert _rows(reads, _KEPT) == truth
+        if moved in (1, 20):
+            _assert_equal(reads)
+    with reads.hub.pool.connection() as connection:
+        assert counts.close(connection) == 0
+    assert moved > 24
+    _assert_equal(reads)
+    # the day of the last row and its seven days are not over
+    left = {(row[2], row[3]) for row in _rows(reads, _OPEN) if row[2] > 10}
+    assert {minutes for minutes, _start in left} == {1440, 10080}
+    assert min(start + timedelta(minutes=minutes) for minutes, start in left) > last
+    reads.audit("operation.failed", _day(reads) - timedelta(days=3))
+    reads.audit("hook.denied", last)  # the row that lies behind these days again
+    with reads.hub.pool.connection() as connection:
+        assert counts.fold(connection) == 2
+    assert _rows(reads, _OVER) != [(0,)]
+    for _ in range(2):  # once in both tables, once moved
+        assert _rows(reads, _KEPT) == _rows(reads, _DERIVED)
+        _assert_equal(reads)
+        counts.run_fold(reads.hub.app.state.hub)
+    assert _rows(reads, _OVER) == [(0,)]
 
 
 @pytest.mark.parametrize("folded", [False, True])
@@ -219,6 +269,9 @@ def test_the_removal_of_audit_rows_leaves_the_counts_equal(reads: Reads, migrate
     made = _scene(reads)
     with reads.hub.pool.connection() as connection:
         counts.fold(connection, 100)
+        while counts.close(connection) == 1:
+            pass
+    assert _rows(reads, _CLOSED) != []
     legacy = _rows(reads, "SELECT seq FROM hub.audit WHERE action = 'read.device.pull' AND seq = ANY(%s)", (made,))
     (cursor,) = _rows(reads, _CURSOR)[0]
     assert min(legacy)[0] <= cursor < max(legacy)[0]
@@ -237,23 +290,29 @@ def test_the_removal_of_audit_rows_leaves_the_counts_equal(reads: Reads, migrate
 
 
 def test_the_migration_counts_the_rows_already_stored(reads: Reads, migrated_db: HubDatabase) -> None:
-    """The back-fill of both migrations over an audit with rows gives the counts and the cursor of the folds."""
+    """The back-fill of the three migrations over an audit with rows gives the counts and the cursor of the folds."""
     _scene(reads)
     counts.run_fold(reads.hub.app.state.hub)
-    every = "SELECT * FROM hub.audit_count ORDER BY 1, 2, 3, 4, 5, 6"
     prefixes = "SELECT * FROM hub.audit_prefix_count ORDER BY 1, 2, 3, 4, 5"
-    kept, prefixed, cursor = _rows(reads, every), _rows(reads, prefixes), _rows(reads, _CURSOR)
+    kept, prefixed, cursor = _rows(reads, _OPEN), _rows(reads, prefixes), _rows(reads, _CURSOR)
+    closed = _rows(reads, _CLOSED)
     fills = []
     for name in ("20261226113000_audit_counts", "20261227042009_count_weeks"):
         text = default_directory().joinpath(f"{name}.sql").read_text(encoding="utf-8")
         fills += [part.split(";", 1)[0] for part in text.split("\nINSERT INTO ")[1:] if part.startswith("hub.audit")]
     assert len(fills) == 4
+    text = default_directory().joinpath("20261227073011_audit_count_closed.sql").read_text(encoding="utf-8")
+    move = "WITH gone AS (" + text.split("\nWITH gone AS (", 1)[1].split(";", 1)[0]
     with migrated_db.admin() as admin:
-        admin.execute("TRUNCATE hub.audit_count, hub.audit_prefix_count, hub.audit_count_cursor")
-        for fill in fills:
-            admin.execute(f"INSERT INTO {fill}")
+        admin.execute(
+            "TRUNCATE hub.audit_count_open, hub.audit_count_closed, hub.audit_prefix_count, hub.audit_count_cursor"
+        )
+        for fill in fills:  # they ran while the open table had the view's name
+            admin.execute(f"INSERT INTO {fill}".replace("INTO hub.audit_count (", "INTO hub.audit_count_open ("))
+        admin.execute(move)
     assert _rows(reads, _CURSOR) == cursor
-    assert _rows(reads, every) == kept != []
+    assert _rows(reads, _OPEN) == kept != []
+    assert _rows(reads, _CLOSED) == closed != []
     assert _rows(reads, prefixes) == prefixed != []
 
 
@@ -274,6 +333,7 @@ def test_a_fold_gives_way_to_a_fold_that_holds_the_lock(reads: Reads, migrated_d
         holder.execute("SELECT pg_advisory_xact_lock(hashtextextended('hub.audit_count_fold', 0))")
         with reads.hub.pool.connection() as connection:
             assert counts.fold(connection) == -1
+            assert counts.close(connection) == -1
         assert counts.run_fold(reads.hub.app.state.hub) == 0
         assert _rows(reads, _CURSOR) == [(0,)]
         holder.rollback()
@@ -287,6 +347,7 @@ def test_a_pass_takes_every_row_in_bounded_steps(reads: Reads, monkeypatch: pyte
         reads.audit("hook.denied", reads.ago(hours=2))
     monkeypatch.setattr(counts, "FOLD_ROWS", 4)
     monkeypatch.setattr(counts.fold, "__defaults__", (4,))
+    monkeypatch.setattr(counts, "close", lambda _connection: 0)
     rows = _rows(reads, "SELECT count(*) FROM hub.audit")[0][0]
     pauses: list[float] = []
     assert counts.run_fold(reads.hub.app.state.hub, sleep=pauses.append) == rows > 8

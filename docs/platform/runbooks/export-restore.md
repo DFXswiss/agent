@@ -243,7 +243,7 @@ append-only sources; `--check` only compares (exit 1 on differences).
 Use it after a suspected projection bug; it
 never changes source rows.
 While the hub keeps running, its one transaction holds an EXCLUSIVE lock on every table that is not append-only, also with `--check`, so every request that writes to one of these tables waits until it ends (`agent_hub.backup.rebuild`).
-The one exception are the tables of `rebuild.NOT_PROJECTED` (`hub.audit_count`, `hub.audit_count_cursor`, `hub.audit_piece_window`, `hub.audit_prefix_count`, `hub.audit_read_wait`, `hub.gh_delivery_gap`,
+The one exception are the tables of `rebuild.NOT_PROJECTED` (`hub.audit_count_closed`, `hub.audit_count_cursor`, `hub.audit_count_open`, `hub.audit_piece_window`, `hub.audit_prefix_count`, `hub.audit_read_wait`, `hub.gh_delivery_gap`,
 `hub.operation_count`, `hub.operation_count_delta`, `hub.session_figure`, `hub.session_figure_delta`, `hub.session_open_count` and `hub.session_open_delta`): no rebuilder derives them, so the rebuild neither locks nor compares them.
 A read that stores its waiting first row and the read log's sweep do not wait for it, and the hub's writer, which may lock none of the others, still runs the rebuild.
 The wait of these writers is open as a place under rule [E-87](../KONZEPT.md#e-87) until the owner decides or its repair is merged ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) sections 6 and 9).

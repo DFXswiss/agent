@@ -26,9 +26,11 @@ OF_TASK = 50
 """Every `OF_TASK`th row is of the one task and session: 10,000 rows."""
 CALLS = 20
 BOUND_MS = 100.0
-PAGES = 1_000
-"""At most this many pages the counts of 92 days visit: with empty caches each is a read of the disk (ADR-1191).
-With the counts of each day alone they were about 1,400."""
+PAGES = 500
+"""At most this many pages the counts of 92 days visit: with empty caches most of them are a read of the disk
+(ADR-1191). With the counts of each day alone they were about 1,400, with those of seven days in one table with the open
+ones 600 to 700."""
+COUNTS = ("hub.audit_count_open", "hub.audit_count_closed", "hub.audit_prefix_count", "hub.audit_count_cursor")
 _SEED = """
 INSERT INTO hub.audit (seq, at, actor_kind, action, result, org_id, wg_id, task_id, session_id, detail, prev_hash, hash)
 SELECT h.seq + i, date_trunc('milliseconds', %(now)s - (%(rows)s - i) * %(step)s - interval '1 minute'), 'device',
@@ -62,7 +64,7 @@ def test_every_audit_request_stays_within_100_ms_at_volume(
 
     assert counts.run_fold(reads.hub.app.state.hub, sleep=pause) > ROWS
     print(f"\n{len(steps)} steps of the job, slowest {max(steps):.1f} ms")
-    quiet(migrated_db, "hub.audit", "hub.audit_count", "hub.audit_prefix_count", "hub.audit_count_cursor")
+    quiet(migrated_db, "hub.audit", *COUNTS)
     with migrated_db.admin() as admin:
         actions = admin.execute("SELECT count(DISTINCT action) FROM hub.audit_count").fetchone()
     assert actions is not None
