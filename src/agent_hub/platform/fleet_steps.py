@@ -8,10 +8,10 @@ measurements (`hub.device_load`, one row per device and heartbeat): how many the
 figure, and the sums of the CPU use, the memory use, the use of the disk share (1000 - `free_disk_milli`) and the load
 figure in thousandths, each measurement's figure rounded up to a whole percent first, as the device table rounds it
 (`USE_MILLI`, `agent_hub.scheduler.load.use_pct`): a chart's step then averages the same figures the table shows, so a
-device that shows 61 % in the table at a steady load shows 61 % in its chart too, not 60.1 %. The 300-s steps are summed from the measurements, each device by the primary key of its
-history (`DEVICE_FILL`, `LATERAL`); the longer steps from the 300-s steps (`COARSE_FILL`, index `(step, ts)`). The CPU
-cores of the device as it reports them when the step is computed go with the row (`cores`; NULL without a figure): the
-weight of the device in the platform's load.
+device that shows 61 % in the table at a steady load shows 61 % in its chart too, not 60.1 %. The 300-s steps are
+summed from the measurements, each device by the primary key of its history (`DEVICE_FILL`, `LATERAL`); the longer
+steps from the 300-s steps (`COARSE_FILL`, index `(step, ts)`). The CPU cores of the device as it reports them when the
+step is computed go with the row (`cores`; NULL without a figure): the weight of the device in the platform's load.
 
 **The platform steps** (`hub.fleet_platform_step`, `PLATFORM_FILL`): per step length and step, the runner devices with
 a measurement (`devices`), those of them with a figure and known cores (`measured`), their cores and the sum of each
@@ -94,8 +94,9 @@ LATE_WINDOWS = 8
 of `PLATFORM_FILL` each."""
 
 USE_MILLI = f"({FREE_FULL_MILLI} - l.free_milli + {PCT_MILLI - 1}) / {PCT_MILLI} * {PCT_MILLI}"
-"""The load figure of one measurement in thousandths, rounded up to a whole percent as `agent_hub.scheduler.load.use_pct`
-rounds it for the device table (integer division of a non-negative number: 601 thousandths are 610)."""
+"""The load figure of one measurement in thousandths, rounded up to a whole percent as
+`agent_hub.scheduler.load.use_pct` rounds it for the device table (integer division of a non-negative number: 601
+thousandths are 610)."""
 CORES_SQL = (
     "CASE WHEN jsonb_typeof(d.capacity->'cpus') = 'number' AND (d.capacity->>'cpus')::numeric >= 1"
     " THEN floor((d.capacity->>'cpus')::numeric)::int END"
@@ -175,8 +176,8 @@ LATE_SQL = (
 """The longest steps of the samples of sessions and work VMs received in `(low, high]` (one slice, `received_at`'s
 index): those whose work a rollup took in since the cursor."""
 LATE = PLATFORM_FILL
-"""A longest step's platform steps of every length, recomputed for late work (`PLATFORM_FILL` over `[ts, ts + LONGEST)`):
-the work comes from the rollups, and the device steps it reads stay as they are."""
+"""A longest step's platform steps of every length, recomputed for late work (`PLATFORM_FILL` over
+`[ts, ts + LONGEST)`): the work comes from the rollups, and the device steps it reads stay as they are."""
 HIDDEN_SQL = (
     "SELECT d.id FROM hub.device d WHERE %s = ANY(d.features)"
     " OR EXISTS (SELECT 1 FROM hub.central_certificate c WHERE c.device_id = d.id) ORDER BY d.id LIMIT %s"

@@ -501,8 +501,8 @@ describe('the one state of a device', () => {
       });
       const values = await screen.findByTestId('platform-fleet.device.values');
       expect(values).toHaveAttribute('data-attention', 'false');
-      expect(screen.queryByTestId('platform-fleet.device.starts.detail')).toBeNull();
-      fireEvent.click(screen.getByTestId('platform-fleet.device.values.toggle'));
+      // opened unless the choice of the first language keeps them open
+      if (values.dataset.open !== 'true') fireEvent.click(screen.getByTestId('platform-fleet.device.values.toggle'));
       const detail = await screen.findByTestId('platform-fleet.device.starts.detail');
       expect(detail).toHaveTextContent(failingText);
       expect(screen.queryByTestId('platform-fleet.device.reasons')).toBeNull();

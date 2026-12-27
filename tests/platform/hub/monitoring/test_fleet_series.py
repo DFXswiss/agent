@@ -391,13 +391,14 @@ def test_the_chart_rounds_each_measurement_as_the_table_does(watch: Watch) -> No
     assert points[format_time(end - timedelta(seconds=300))]["load_pct"] == 61.0
     assert points[format_time(end - timedelta(seconds=600))]["load_pct"] == 60.5
     # the device's weight in the platform's step: 61 % of its 4 cores
-    assert rows(
+    weighted = rows(
         watch,
         "SELECT use_core_milli FROM hub.fleet_device_step s JOIN hub.fleet_platform_step p USING (step, ts)"
         " WHERE s.device_id = %s AND s.step = 300 AND s.ts = %s",
         own,
         end - timedelta(seconds=300),
-    )[0][0] >= 610 * 4
+    )
+    assert weighted[0][0] >= 610 * 4
 
 
 def test_the_redo_recomputes_the_stored_steps_backwards_and_stops(watch: Watch) -> None:

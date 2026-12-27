@@ -18,10 +18,10 @@ a longer length may hold only part of its time.
 
 **The platform's load** of a step is the load figure of the runner devices (`load_use`, 100 - the free figure, each
 measurement's figure rounded up to a whole percent first as the device table rounds it, `fleet_steps.USE_MILLI`)
-averaged precisely over the step per device and weighted by its CPU cores over the devices with a figure and known cores:
-`use_core_milli / cores / 10`, null only while no such device was measured. `devices` counts the runner devices that
-reported a measurement, `measured` those that count for the load, `cores` their cores, and `core_hours` the CPU
-core-hours the sessions and work VMs of the platform measured (null when none measured CPU).
+averaged precisely over the step per device and weighted by its CPU cores over the devices with a figure and known
+cores: `use_core_milli / cores / 10`, null only while no such device was measured. `devices` counts the runner
+devices that reported a measurement, `measured` those that count for the load, `cores` their cores, and `core_hours`
+the CPU core-hours the sessions and work VMs of the platform measured (null when none measured CPU).
 
 **A device's step**: `cpu_pct` and `memory_pct` the averaged CPU and memory use of its measurements, `disk_pct` the
 averaged use of its disk share and `load_pct` its averaged load figure (each measurement's rounded up as in the
