@@ -572,6 +572,15 @@ def test_a_provisioning_keeps_the_program_of_the_session(
 # --- `model.gateways`: renewal and withdrawal of a running session of the program ----------------------------------
 
 
+async def noted(_env: Any, _session_id: str, *_held: str) -> None:
+    """The records a session held (`served.note`, `runner.session.held_records`) of a world without a store."""
+
+
+async def older_guest(_db: Any, _vm_id: str | None, _change: Any) -> bool:
+    """A guest without any contract change (`guest_features.current_guest`) of a world without a store."""
+    return False
+
+
 async def unguessed(_env: Any, _session_id: str) -> bool:
     """`access.backfilled` of a world without a store: no holder here was guessed by the upgrade."""
     return False
@@ -1054,9 +1063,6 @@ def _renewal_env(monkeypatch: pytest.MonkeyPatch, given: orders.Order | None) ->
     access the renewal's row follows (`taken`) is left out."""
     from agent_runner.model import gateways  # noqa: PLC0415
 
-    async def noted(_env: Any, _session_id: str, *_held: str) -> None:
-        return None  # the records the session held (`runner.session.held_records`; no store here)
-
     env, session = _switch_env(monkeypatch)
     env.log, env.wall, env.clock = (lambda _text: None), (lambda: 0.0), (lambda: 0.0)
     session.vm_id = "01930001-0000-7000-8000-0000000000v1"
@@ -1260,6 +1266,7 @@ def _purge_world(
     from contextlib import asynccontextmanager  # noqa: PLC0415
 
     from agent_runner.model import gateways, operator  # noqa: PLC0415
+    from agent_runner.subagents import guest_features  # noqa: PLC0415
 
     context = SimpleNamespace(withdrawn_access={})
     found = sessions or [_Live("s1", OWNER)]
@@ -1271,7 +1278,7 @@ def _purge_world(
     async def transaction() -> Any:
         yield None
 
-    env = SimpleNamespace(context=context, wall=lambda: None, clock=lambda: 0.0, transaction=transaction)
+    env = SimpleNamespace(context=context, db=None, wall=lambda: None, clock=lambda: 0.0, transaction=transaction)
 
     async def live(_env: Any, _busy: set[str]) -> list[Any]:
         return list(found)
@@ -1310,6 +1317,8 @@ def _purge_world(
     monkeypatch.setattr(access, "held", held)
     monkeypatch.setattr(access, "held_access", held_access)
     monkeypatch.setattr(access, "backfilled", unguessed)
+    monkeypatch.setattr(served, "note", noted)
+    monkeypatch.setattr(guest_features, "current_guest", older_guest)
     monkeypatch.setattr(gateways, "running_service", lambda _context: SimpleNamespace(env=env, tasks={}))
     monkeypatch.setattr(gateways, "live_sessions", live)
     monkeypatch.setattr(session_records, "get", row)
