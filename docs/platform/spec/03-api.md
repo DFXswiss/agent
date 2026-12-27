@@ -2664,7 +2664,10 @@ names its own in `combination_detail` (below).
   `disabled_tools`, the guest start's `tools`; without them the guest refuses with `409 decision_missing`).
 - **Access** (ADR-818 §2).
   For `openai` (the owner decision of 2026-12-14, ADR-1027 §3 amendment; ADR-1882 as amended on 2026-12-21) a
-  session pinned to the subscription kind first takes the organization's `openai_subscription` record, held under the
+  session pinned to the subscription kind goes through the walk of the first program (ADR-818 §2, amendment of
+  2026-12-27): the owner's own record first, the organization's where the crossing rules allow it, compared by the
+  selection figure.
+  The organization's `openai_subscription` record is held under the
   organization's credential key like its first-program subscriptions (ADR-1892): the order is `shared` with the
   record's ID, released by the one rule of the organization's first-program subscriptions (ADR-1882 as amended on
   2026-12-23, `access.released_owners`): the session's device holds that key, and its runner opens the record.
@@ -2673,8 +2676,8 @@ names its own in `combination_detail` (below).
   Equal figures go to the record with the fewest placements, then to the lower ID.
   A reviewer of ADR-1882 starts on a further record only on such a device, also after a refusal for lack of capacity.
   Its next attempt after such a refusal judges the access again: with none usable it falls back to the base's model with the reason `quota` or `credential`, with a usable one no other device could ever start with `no_device`; while such a device is only closed for new sessions, offline or full, it waits on its own model (ADR-1882, amendment of 2026-12-26).
-  A session of an admin's private organization, while the switch `admin_private_accesses` is on, then takes the record of each organization its owner is an active admin of in which its device acts (`access.admin_served`), the first free one, judged and released exactly as for a session of that organization (ADR-1907).
-  Its fallback - and the access of the API key kind - is the owner's own record of the pinned kind,
+  A session of an admin's private organization, while the switch `admin_private_accesses` is on, also takes the records of each organization its owner is an active admin of in which its device acts (`access.admin_served`), in one ranking with its own organization's, judged and released exactly as for a session of that organization (ADR-1907).
+  The own step of both kinds is the owner's own record of the pinned kind,
   `openai_api_key` or `openai_subscription`, an owner record under `CK` exactly like `anthropic_api_key` and
   `claude_subscription` (§4.8, `PUT /v1/me/credentials/{kind}`), from which the order walks its own step (`own`).
   Only when neither exists is the session `combination_unavailable` with `combination_detail` `credential`; a record

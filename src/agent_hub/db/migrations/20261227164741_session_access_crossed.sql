@@ -1,7 +1,7 @@
 -- 20261227164741_session_access_crossed: A second-program session that runs on an organization's record keeps it under the one access walk
 -- requires: 20261210100509_access_decisions
 --
--- `hub.session_access.crossed` (ADR-818 section 12): the order names a subscription of the organization although the
+-- `hub.session_access.crossed` (ADR-818 section 2): the order names a subscription of the organization although the
 -- crossing rules of the session's owner would not allow it now, and the session keeps exactly that subscription while it
 -- stays eligible. Until the one walk of `agent_hub.models.access` a session of the second agent program took the
 -- organization's record before its owner's own one and asked no crossing rule; without the mark the first decision after

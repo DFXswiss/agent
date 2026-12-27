@@ -257,8 +257,8 @@ This holds for every session, also for Review 2 after a task read production log
   session (`agent_hub.loki.service` step 4, `OTHER_PROVIDER` by `provider_family`; `agent_runner.loki.access`,
   `loki.reads.task_outside` with `LOG_PROGRAMS`).
   A task that has read them keeps the second program's access for its
-  main session, its subagents, its reviewer of ADR-1882 and their retries (`agent_hub.models.access._program_order`,
-  `_logs_bar`, `_holds`, `Reader._former_program`; `agent_hub.sessions.child_retry`; `agent_runner.model.ordered`
+  main session, its subagents, its reviewer of ADR-1882 and their retries (`agent_hub.models.access._walked`,
+  `_logs_bar`, `_holds`, `Reader.former`; `agent_hub.sessions.child_retry`; `agent_runner.model.ordered`
   makes no check of production logs for it, as for the first program's own access).
 - **Review 2.**
   The fallback reason `logs_read` of ADR-1882 is no longer decided; the value stays readable in

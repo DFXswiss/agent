@@ -666,7 +666,8 @@ only; the third program (`antigravity-cli`, family `google`) keeps every section
    *Amended 2026-12-21 by [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md) (section "Amendment of 2026-12-21: the organization's subscription"):
    an organization also holds at most one primary `openai_subscription` record under its credential key, logged in by an admin on a central executor and renewed and measured by the central executor the hub elects ([KONZEPT E-95](../KONZEPT.md#e-95)); a session of the subscription kind takes it through that executor's relay before the owner's own record.*
    *Amended 2026-12-27 by ADR-1882 (section "Amendment of 2026-12-27: every subscription is an equal record"): every record of an owner is measured by its ID, at once after its login, and the hub keeps each reading under that record's own keys.*
-   The hub decides from those readings under the family's own key `own:openai:<owner>` as it decides from the first program's readings (`agent_hub.models.access.program_step`).
+   The hub decides from those readings under the family's own key `own:openai:<owner>` as it decides from the first program's readings (`agent_hub.models.access.own_step`).
+   *Amended 2026-12-27 by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) section 2 ("one walk for both agent programs"): a session of the family goes through the walk of the first program - the owner's own record first, the organization's where the crossing rules allow it, all of them in one ranking.*
    The access takes the first program's
    dual path:
    - **relay** while a central executor that announced `central.relay` is online (the hub names `relay` in
