@@ -3,7 +3,8 @@ section 4.8):
 
 - the primary record of a user is the row of `HubFake.credentials`, one of each program; further records of both live
   in `records` by ID with their reading (`readings`, by ID; the primary one's under the user's ID);
-- `GET /v1/me/subscriptions`: the caller's records of the first program, newest first, with their readings, and `shared` as it is (ADR-703);
+- `GET /v1/me/subscriptions`: the caller's records of the first program, newest first, with their readings, and
+  `shared` as it is (ADR-703);
 - `GET /v1/subscriptions/{id}`: an own record, else `404`;
 - `PUT /v1/subscriptions/{id}`: an own further record (the primary one is `403 forbidden`) signed by the caller under
   the current `CK` epoch (`409 epoch_stale`), at the stored version (`409 version_conflict`);
@@ -135,9 +136,9 @@ def add(hub: HubFake, owner: str, record: Json, reading: Json | None = None) -> 
 
 
 def list_rows(hub: HubFake, user: str, kinds: tuple[str, ...] = (KIND,)) -> list[Json]:
-    """The caller's records of `kinds` as `GET /v1/me/subscriptions` lists those of the first program, in the hub's order (`owner_records`: newest
-    change first, then the ID descending): the fake knows no time of a change, so every record of one answer has the
-    same `updated_at` and the IDs decide."""
+    """The caller's records of `kinds` as `GET /v1/me/subscriptions` lists those of the first program, in the hub's
+    order (`owner_records`: newest change first, then the ID descending): the fake knows no time of a change, so every
+    record of one answer has the same `updated_at` and the IDs decide."""
     found = state_of(hub)
     listed = []
     for kind in kinds:

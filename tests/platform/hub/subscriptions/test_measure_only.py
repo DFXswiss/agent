@@ -18,6 +18,7 @@ from agent_hub.subscriptions.shared import KINDS
 from tests.platform.hub.credentials.support import Desk, Json
 from tests.platform.hub.orgs.support import Actor
 
+
 def put(desk: Desk, owner: Actor, kind: str, *, version: int = 1, record_id: str | None = None, **use: Any) -> str:
     record = desk.record(owner, kind, record_id=record_id or uuid7(), version=version)
     body: Json = {"record": record, "expected_version": version - 1}

@@ -435,9 +435,9 @@ FAMILY_RECORDS = (
 
 def family_records(connection: Connection, owner: UUID) -> list[FamilyRecord]:
     """The owner's own subscription logins of the further programs' families (`FAMILY_KINDS`), the primary one and the
-    further ones, by kind, each with its
-    newest reading in the form of `rows_for` (`fetched_at` as text, `device_id`, `unreadable`, `windows`): the rows of
-    "My subscriptions" of the second agent program (`agent_hub.subscriptions.summary.program_rows`)."""
+    further ones, by kind, each with its newest reading in the form of `rows_for` (`fetched_at` as text, `device_id`,
+    `unreadable`, `windows`): the rows of "My subscriptions" of the second agent program
+    (`agent_hub.subscriptions.summary.program_rows`)."""
     width = len(IDENTITY_COLUMNS.split(","))
     found = []
     for row in connection.execute(FAMILY_RECORDS, (owner, list(KIND_FAMILIES))).fetchall():

@@ -107,7 +107,7 @@ from agent_hub.models.quotas import unopened
 from agent_hub.orgs import rights
 from agent_hub.subscriptions import addresses
 from agent_hub.subscriptions.outbox import SLOT, slot_of
-from agent_hub.subscriptions.shared import LOG, SHARED_ANSWER, usable_by, without_device
+from agent_hub.subscriptions.shared import KINDS, LOG, SHARED_ANSWER, usable_by, without_device
 from agent_hub.subscriptions.store import family_records, owner_records, provider_of, readings_for, readings_of
 from agent_hub.subscriptions.usagehours import LISTED_SPANS, SPAN_PARTS, USED_SPANS, hour_of, whole_from
 
@@ -194,10 +194,10 @@ FOREIGN = (
     " JOIN hub.credential c ON c.id = u.credential_id"
     " WHERE u.user_id = %s AND u.owner_id <> %s AND u.slot >= %s AND u.slot < %s ORDER BY u.owner_id, u.credential_id"
 )
-MAX_ANSWER = MAX_SUBSCRIPTIONS + SHARED_ANSWER + 1000
-"""The most subscriptions one answer holds by its contract: every own record (`MAX_SUBSCRIPTIONS`), the workspace's
-up to the bound of the list (`shared.SHARED_ANSWER`, ADR-896) and 1000 others the caller used. Above it the answer is
-logged (`subscriptions_usage_over_answer`), never cut: what a member may see is shown, as the list does."""
+MAX_ANSWER = MAX_SUBSCRIPTIONS * len(KINDS) + SHARED_ANSWER + 1000
+"""The most subscriptions one answer holds by its contract: every own record (`MAX_SUBSCRIPTIONS` of each program), the
+workspace's up to the bound of the list (`shared.SHARED_ANSWER`, ADR-896) and 1000 others the caller used. Above it the
+answer is logged (`subscriptions_usage_over_answer`), never cut: what a member may see is shown, as the list does."""
 PROVIDER = "claude"
 """The provider family of a shared subscription of the first program (`Shared.family` None), as
 `summary.PROVIDER`."""

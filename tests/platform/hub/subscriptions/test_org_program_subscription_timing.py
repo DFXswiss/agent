@@ -140,7 +140,7 @@ def _volume(studio: Studio, owner: Any, record_id: str) -> None:
         owner.execute("UPDATE hub.device SET features = array_append(features, 'login.program')")
     owner.execute(
         "ANALYZE hub.credential, hub.access_limit, hub.device, hub.org_member, hub.wg_device, hub.device_presence,"
-        " hub.key_wrap"
+        " hub.key_wrap, hub.subscription_use"
     )
 
 

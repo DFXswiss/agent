@@ -154,8 +154,6 @@ def duplicates_read(owners: Iterable[UUID] | None = None, kind: str = FIRST) -> 
     return Read(DUPLICATES, {"owners": asked, "kind": kind})
 
 
-def duplicate_owners(
-    connection: Connection, owners: Iterable[UUID] | None = None, kind: str = FIRST
-) -> list[UUID]:
+def duplicate_owners(connection: Connection, owners: Iterable[UUID] | None = None, kind: str = FIRST) -> list[UUID]:
     """The owners whose primary record of `kind` is a duplicate, sorted (module docstring)."""
     return [UUID(str(row[0])) for row in kept.rows(connection, duplicates_read(owners, kind))]

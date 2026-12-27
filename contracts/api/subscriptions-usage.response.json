@@ -21,7 +21,7 @@
         "$ref": "#/$defs/subscription_usage"
       },
       "minItems": 0,
-      "maxItems": 6200
+      "maxItems": 6400
     },
     "people": {
       "type": "array",
@@ -74,7 +74,7 @@
           "type": "array",
           "items": { "$ref": "#/$defs/person_subscription" },
           "minItems": 1,
-          "maxItems": 6200
+          "maxItems": 6400
         }
       },
       "required": [
