@@ -59,7 +59,7 @@ hub/boards: room and unseen,2026-12-25T00:45:21Z,106.364,4,pass,
 
 hub/calls,2026-12-25T09:15:04Z,58.436,2,pass,
 
-hub/capacity,2026-12-26T20:32:39Z,129.006,4,pass,
+hub/capacity,2026-12-27T00:02:27Z,219.312,4,pass,
 
 hub/capacity: rebalance and run placement,2026-12-26T20:17:34Z,209.081,4,fail,2027-01-10T00:00:00Z
 
@@ -71,7 +71,7 @@ hub/ci start,2026-12-26T20:40:23Z,175.660,2,pass,
 
 hub/community and invites,2026-12-26T16:52:48Z,55.358,2,pass,
 
-hub/contexts,2026-12-26T23:01:40Z,97.675,2,pass,
+hub/contexts,2026-12-26T23:39:27Z,104.265,2,pass,
 
 hub/contexts: core reads and reviews,2026-12-26T09:50:14Z,120.968,4,pass,
 
@@ -83,7 +83,7 @@ hub/contexts: merge obligations,2026-12-26T21:29:23Z,368.033,2,pass,
 
 hub/contexts: pull request links and people,2026-12-26T11:57:58Z,387.933,2,pass,
 
-hub/contexts: pull request watch,2026-12-26T19:27:53Z,503.040,2,fail,2027-01-10T00:00:00Z
+hub/contexts: pull request watch,2026-12-26T23:40:46Z,332.157,2,pass,
 
 hub/coordinator,2026-12-26T19:10:23Z,429.525,2,fail,2027-01-10T00:00:00Z
 
@@ -169,7 +169,7 @@ hub/operations: child sessions,2026-12-26T17:00:28Z,438.743,2,fail,2026-12-28T00
 
 hub/operations: records,2026-12-26T20:58:44Z,207.123,2,pass,
 
-hub/operations: register and dispatch,2026-12-26T22:47:45Z,316.529,2,pass,2027-01-10T00:00:00Z
+hub/operations: register and dispatch,2026-12-26T22:47:45Z,316.529,2,pass,
 
 hub/organizations,2026-12-26T16:53:23Z,171.568,2,pass,
 
@@ -315,7 +315,7 @@ runner/github: app and connection,2026-12-26T19:17:34Z,199.045,2,pass,
 
 runner/github: commits and checkouts,2026-12-26T21:30:46Z,166.585,4,pass,
 
-runner/github: merges,2026-12-26T22:06:18Z,119.756,2,pass,
+runner/github: merges,2026-12-27T00:13:15Z,132.164,4,pass,
 
 runner/github: pull requests and reviews,2026-12-26T22:05:36Z,60.876,2,pass,
 
