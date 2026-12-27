@@ -1,5 +1,5 @@
 diff --git a/contracts/enums/ui-views.json b/contracts/enums/ui-views.json
-index 46b8ab95c..2dbe2c079 100644
+index 889cbe299db4e093ef0fa61103301e69f3b6616b..3262373cfcf0d2b2df64cec22f05775beb6efb31 100644
 --- a/contracts/enums/ui-views.json
 +++ b/contracts/enums/ui-views.json
 @@ -213,6 +213,8 @@
@@ -12,7 +12,7 @@ index 46b8ab95c..2dbe2c079 100644
        "/github/:owner/tests",
        "/github/:owner/endpoints",
 diff --git a/docs/platform/frontend-logic-inventory.md b/docs/platform/frontend-logic-inventory.md
-index d36b65a2e..a1b154db8 100644
+index d36b65a2ebd2311c245ac3ce27336369128e2933..a1b154db866edf0ceaeec6ae0d0c15d03056292c 100644
 --- a/docs/platform/frontend-logic-inventory.md
 +++ b/docs/platform/frontend-logic-inventory.md
 @@ -147,10 +147,11 @@ end tracks them.
@@ -31,7 +31,7 @@ index d36b65a2e..a1b154db8 100644
    - Target: `need.status`, `need.asks_owner` per item
 diff --git a/docs/platform/hub-call-inventory/routes/GET_github_owner_repo_pull_number_records_org.md b/docs/platform/hub-call-inventory/routes/GET_github_owner_repo_pull_number_records_org.md
 new file mode 100644
-index 000000000..ed6b912cd
+index 0000000000000000000000000000000000000000..ed6b912cd5de8e7c9a981699dd44f5c80a98367b
 --- /dev/null
 +++ b/docs/platform/hub-call-inventory/routes/GET_github_owner_repo_pull_number_records_org.md
 @@ -0,0 +1,3 @@
@@ -40,7 +40,7 @@ index 000000000..ed6b912cd
 +| GET | `/github/{owner}/{repo}/pull/{number}/records/{org}` | anon | plain | not measured |
 diff --git a/docs/platform/hub-call-inventory/routes/GET_github_owner_repo_pull_number_records_org_record.md b/docs/platform/hub-call-inventory/routes/GET_github_owner_repo_pull_number_records_org_record.md
 new file mode 100644
-index 000000000..855399b10
+index 0000000000000000000000000000000000000000..855399b1029e1c7a5af3a507ccd0382292b030bb
 --- /dev/null
 +++ b/docs/platform/hub-call-inventory/routes/GET_github_owner_repo_pull_number_records_org_record.md
 @@ -0,0 +1,3 @@
@@ -48,7 +48,7 @@ index 000000000..855399b10
 +|---|---|---|---|---|
 +| GET | `/github/{owner}/{repo}/pull/{number}/records/{org}/{record}` | anon | plain | not measured |
 diff --git a/docs/platform/measurements/response-times.csv b/docs/platform/measurements/response-times.csv
-index 1019f690c..c0b140978 100644
+index 9dbb527676c2c10a1067f3366dda5f207b16c565..63d0cd17598df23849549ca7c98990a75972ee2e 100644
 --- a/docs/platform/measurements/response-times.csv
 +++ b/docs/platform/measurements/response-times.csv
 @@ -33,6 +33,10 @@ GET /github/{owner}/{repo}/pull/{number}/all,0.5,2026-12-26T09:30:36.613Z,
@@ -63,10 +63,10 @@ index 1019f690c..c0b140978 100644
  
  GET /invite,0.6,2026-12-26T09:30:36.487Z,
 diff --git a/docs/platform/pull-request-records.md b/docs/platform/pull-request-records.md
-index 014479211..725dc3160 100644
+index a09aaf63f32e95d4c921c27a42e9782c047dbde3..aa3813d29a553b44a92958526d3a3d15e7bfb38f 100644
 --- a/docs/platform/pull-request-records.md
 +++ b/docs/platform/pull-request-records.md
-@@ -770,7 +770,7 @@ The limit and its measurement are those of [every hub API call answers within 10
+@@ -771,7 +771,7 @@ The limit and its measurement are those of [every hub API call answers within 10
  - Then the reviews of the current head: run, model, passes, counts per class, and the findings, merge blockers first.
  - Then the task and its to-do list, with the to-dos this pull request left marked.
  - Then the checks, and the other records of the head.
@@ -75,7 +75,7 @@ index 014479211..725dc3160 100644
  - The page reads only the Agent API, shows what the database holds, and does not move while it is read: a new record appears as a line that offers to show it.
  - A pull request open at the activation whose reviews are only comments shows the one sentence of the section "What follows a record instead of a comment" until its reviews are records at its current head.
  - The page compares no comment with a record and shows no agreement.
-@@ -801,7 +801,7 @@ What the web client decides for the page and for the list of a task (behind `pul
+@@ -802,7 +802,7 @@ What the web client decides for the page and for the list of a task (behind `pul
    A session's to-do keeps its operation reference and opens with the event that operation names.
  - The stored decision is shown only while its `on_head` is true.
  - The page marks the to-dos a pull request left by their pull request of origin, so it needs no read of `…/pulls/{owner}/{name}/{number}/todos`.
@@ -85,7 +85,7 @@ index 014479211..725dc3160 100644
  ## Shapes
  
 diff --git a/docs/platform/spec/06-web.md b/docs/platform/spec/06-web.md
-index 73479c965..f33781275 100644
+index 3b78e06324d8403b665a814529f842b058dad92e..8683fcf3e1cbe58b275f2923b793e247f9f64f8a 100644
 --- a/docs/platform/spec/06-web.md
 +++ b/docs/platform/spec/06-web.md
 @@ -190,7 +190,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
@@ -97,7 +97,7 @@ index 73479c965..f33781275 100644
    - Way back while the feature `start_net_free` is on: "Home" to `/o/:org`, whose numbers link this sub-page (§4.0, ADR-1189 §9)
    - Right: org:member
  - Route: `/o/:org/people`
-@@ -377,6 +377,12 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
+@@ -380,6 +380,12 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
  - Route: `/github/:owner/:repo/pull/:number/ci-starts/:wg`
    - Screen: the full list of the starts of checks of that pull request in one workgroup, newest first, 20 a page from the hub while scrolling, with search and the orders newest and oldest first (§5.6b, ADR-796; docs/platform/pull-request-records.md, "The comments end"); only while the hub has `ci_start_action` on, else it says that the action is off
    - Right: user (the starts: wg:read)
@@ -110,7 +110,7 @@ index 73479c965..f33781275 100644
  - Route: `/github/:owner`
    - Screen: the overview page of a GitHub owner: its maintained repositories with their pull requests, branches, release pull requests, test runs and endpoints (§5.6c, ADR-2895); outside the navigation tree, reached by its address
    - Right: user (every repository: org:member)
-@@ -862,13 +868,15 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page
+@@ -866,13 +872,15 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page
    The other situations (`paused`, `pull`, `todo`, `working`) and "Finished today" stand in the open below "More situations" (`overview.more`), each a line with its number and name; none is removed, and what each means stands behind the one i symbol beside "More situations" (`overview.more.info`, C15).
    The other organizations with tasks of the shown situation stand in "In other organizations" (`overview.elsewhere`), each a link to the same sub-page there: the first ten, and with more "Show all {n}" (`overview.elsewhere.all.show-all`) to the sub-page `/o/:org/situation/organizations` of the same situation (list `home.situation.organizations`).
    The switch "By person" leads to `/o/:org/people` (§4.0a).
@@ -129,7 +129,7 @@ index 73479c965..f33781275 100644
  
  - **One overview of all tasks** at the top of the sub-page of the situations (`core/attention/tiles.ts`; the counting of
    contracts/changes/HOME-COUNTS.md): one set of tiles with one way of counting, over every organization of the user
-@@ -1235,13 +1243,11 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page
+@@ -1239,13 +1247,11 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page
       `?login=<id>` opens a login at once (one click from "Needs a decision" or from the
       notification `subscription.attention`, §6.2); every login starts a new check when the provider's one ran out.
       The
@@ -148,7 +148,7 @@ index 73479c965..f33781275 100644
       The page is the
       overview of the category "AI subscriptions" ("KI-Abos", ADR-642) with its pages "Who used how much", "Manage
       subscriptions" and "Model access" (`screens/subscriptions/nav.ts`): for every signed-in user one item of the main
-@@ -1364,8 +1370,8 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page
+@@ -1368,8 +1374,8 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page
      of the active organization (`/o/:org/billing`), its one place, where it is shown per person (ADR-083 §2, ADR-642).
      What the usage through DFX access is stands behind the i symbol of its heading (`subusage.dfx.info`, C15).
  - **The list of a tile**: "Needs a decision" longest waiting first, the others newest first.
@@ -159,7 +159,7 @@ index 73479c965..f33781275 100644
    the hub (50 per page, the next one while scrolling; at most 50 entries in the DOM, moved by 25);
    an empty list shows one short line.
    It carries no number of its own: the tile does.
-@@ -1860,6 +1866,7 @@ While that feature is on, the pages around it also keep what the start page offe
+@@ -1863,6 +1869,7 @@ While that feature is on, the pages around it also keep what the start page offe
  - that split line names no tile, which the sub-page has not, in the words of the start page's line without its end: "{here} here, {other} in other organizations – {total} together" (`attention.overview.list.split`), while the start page keeps "…, as in the tile";
  - where none has, it names there the hub's number of the situation's tasks in this organization, which "Show all {n}" named ("{n} in this organization", `mainagent.situation.here`), and nothing while the counters are unknown;
  - on the sub-page of "Needs a decision", below its numbers, "Show all {n} subscriptions that need you" (`attention.subscriptions.all`, `home.situation.subscriptions`, `data-total`) leads to `/subscriptions` with the hub's `subscription_requests`, while there is one: the figure "Needs a decision" of the start page counts these subscriptions beside the tasks;
@@ -167,7 +167,7 @@ index 73479c965..f33781275 100644
  - the sub-page `/o/:org/people` names above its list the other organizations with open tasks and the hub's `open_total` of each (`overview.elsewhere`), each a link to `/o/<other>/people`, as the view "By person" of the situation view did: the first ten, and with more "Show all {n}" to `/o/:org/situation/organizations?by=person`;
  
  The link of "Finished today" to the tasks of the default workgroup has no replacement on this page.
-@@ -2001,8 +2008,10 @@ one overview (§4.0) lists a tile's tasks itself
+@@ -2004,8 +2011,10 @@ one overview (§4.0) lists a tile's tasks itself
  While the feature `start_net_free` is on, the start page shows the tiles' numbers without their lists: the lists are the sub-pages `/o/:org/situation?show=<tile>`, linked from those numbers (ADR-1189 §9).
  Chosen, the list shows exactly the tasks of that situation: the
  hub's attention list of its category (`GET /v1/orgs/{org}/attention`, "Waiting for me" with `mine=1`, "Finished
@@ -179,7 +179,7 @@ index 73479c965..f33781275 100644
  "All" of the choice, the chip of the situation or "Reset" returns to the full list.
  This situation view keeps its row entries and has no view switch.
  
-@@ -3795,9 +3804,10 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
+@@ -3815,9 +3824,10 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
    `tests/platform/hub/evaluation/test_page_words.py` fails when the hub knows a code without words; an unknown code is named with its code.
    The first ten blockers stand on the page, the others folded ("The other {n} reasons").
    Then the reviews of the current head (run, the model number of each lane, complete passes, counts per class) with the summary and the findings on request (`GET /v1/orgs/{org}/records/{record}/findings`, merge blockers first, each by its position, class, harm and to-do).
@@ -192,7 +192,7 @@ index 73479c965..f33781275 100644
    With `task_todos` on, each task that links the pull request shows its compact to-do list (§5.2b "To-dos": the task's list is the canonical view, here the same list presented with the to-dos this pull request left marked, "Left by this pull request"), whose "Show all" leads to the task's full list `/o/:org/t/:task/todos`; "Mark done" names this pull request at the head the hub keeps.
    At most ten tasks stand on the page; the others are named by their count with a link to the full list of every link of the pull request (`…/all`, the list `pulls.deeplink`), each with the way to its task.
    With only `task_todos` on, the card is named "To-dos of the linked tasks" and its information says only that.
-@@ -3813,9 +3823,10 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
+@@ -3833,9 +3843,10 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
    The page does not move while it is read: while visible it reads the head's records again every 30 seconds, and a new record, a new head or a new stored decision (its verdict, blockers or `assessed_at`) is offered as one line with "Show" (`records.fresh`).
    The volume gate keeps measuring both routes with the switches off; with them on, the routes of the records are measured with their rows of the hub call inventory before the switches are turned on.
  - Test IDs of the records: `records.section` (`data-org`), `records.info`, `records.org`, `records.fresh` (`.show`), `records.loading`, `records.failed`, `records.retry`, `records.not_kept`, `records.unserved`, `records.decision` (`data-verdict`; `.verdict`, `.assessed`, `.blockers`, `.blocker` with `data-reason`, `.blockers.rest`, `.blockers.more`, `.note`).
@@ -206,7 +206,7 @@ index 73479c965..f33781275 100644
    The page of every pull request asks each organization of the user for them with `GET /v1/orgs/{org}/release-reviews`, whether a task links the pull request or not: the automation opens a release without a task, and only this answer says that it is one.
    An organization that answers `404` shows nothing and is not asked again until the page is opened anew, and several that keep the release are told apart by their name.
 diff --git a/scripts/hub_test_volume.py b/scripts/hub_test_volume.py
-index a2f1591ae..31e943402 100644
+index a2f1591aec2178bdf6339d3b2f48a030002b317c..31e943402315ab0c40b358b799672075d9941149 100644
 --- a/scripts/hub_test_volume.py
 +++ b/scripts/hub_test_volume.py
 @@ -162,6 +162,7 @@ COUNTS: dict[str, int] = {
@@ -328,10 +328,10 @@ index a2f1591ae..31e943402 100644
          """`count` starts of checks of the first pull request of `core_pulls` in the volume workgroup
          (docs/platform/pull-request-records.md, "The comments end"), more than one page of the hub's 20, newest last:
 diff --git a/src/agent_hub/static_routes.py b/src/agent_hub/static_routes.py
-index 771528992..7e47d9498 100644
+index a329056fe63fbd3dd010370047354421a054f3b3..090b947a1bdf9164d51555048c053a751edb21cb 100644
 --- a/src/agent_hub/static_routes.py
 +++ b/src/agent_hub/static_routes.py
-@@ -216,6 +216,10 @@ SPA_ROUTES = (
+@@ -217,6 +217,10 @@ SPA_ROUTES = (
      # every start of checks of that pull request in one workgroup, the sub-page of its section "Heavy checks"
      # (docs/platform/pull-request-records.md, "The comments end")
      "/github/{owner}/{repo}/pull/{number}/ci-starts/{wg}",
@@ -343,19 +343,19 @@ index 771528992..7e47d9498 100644
      "/deploy/{target}/{request}",
      # its sub-page of every approval key of the person (calm pages C3 and C4)
 diff --git a/tests/platform/hub/core/test_static_headers.py b/tests/platform/hub/core/test_static_headers.py
-index aa8c1777b..44d28c4b3 100644
+index 2ed932cd95be59461f678996b5f644ee5c5d0edb..f9f1804f0bd3de34d96563877c8424c7a1873d03 100644
 --- a/tests/platform/hub/core/test_static_headers.py
 +++ b/tests/platform/hub/core/test_static_headers.py
-@@ -315,7 +315,7 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
-     # organizations' KAS logins (ADR-418): a direct load of either was answered 404; and the backlog of a topic, a view
+@@ -316,7 +316,7 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
      # of the topic shell, with the full lists of one sprint and of the backlog proper (WM-21), routes of work management
-     # too; and the overview page of a GitHub owner with the three lists behind its figures (ADR-2895)
+     # too; and the overview page of a GitHub owner with the three lists behind its figures (ADR-2895); and the full list
+     # of the person's approval keys below a workgroup's pull requests page (ADR-1821)
 -    assert len(SPA_ROUTES) == 143
 +    assert len(SPA_ROUTES) == 145
+     assert "/o/{org}/w/{wg}/pulls/release-keys" in SPA_ROUTES
      assert {"/o/{org}/t/{task}/todos", "/subscriptions/access/kas"} <= set(SPA_ROUTES)
      assert {
-         "/o/{org}/topics/{topic}/board",
-@@ -351,6 +351,8 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
+@@ -353,6 +353,8 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
      assert "/o/{org}/t/{task}/children" in SPA_ROUTES
      assert {"/github/{owner}/{repo}/pull/{number}", "/github/{owner}/{repo}/pull/{number}/all"} <= set(SPA_ROUTES)
      assert "/github/{owner}/{repo}/pull/{number}/ci-starts/{wg}" in SPA_ROUTES
@@ -384,7 +384,7 @@ index aa8c1777b..44d28c4b3 100644
      "/github/DFXswiss/agent/issues/1526",
  )
 diff --git a/web/e2e/devices/attention-volume.spec.ts b/web/e2e/devices/attention-volume.spec.ts
-index 5865991b8..19a37ed72 100644
+index 5865991b84cdf9bf6550f58b4232f4277bdeef6d..19a37ed72fd7844db6111436476fff51e2b9dfdb 100644
 --- a/web/e2e/devices/attention-volume.spec.ts
 +++ b/web/e2e/devices/attention-volume.spec.ts
 @@ -16,7 +16,7 @@ import { PageUser } from '../helpers/user.ts';
@@ -426,7 +426,7 @@ index 5865991b8..19a37ed72 100644
    await page.evaluate(() => window.scrollTo(0, 0));
    await quiet(page, `${label} history`, 'search');
 diff --git a/web/e2e/devices/home-counts.spec.ts b/web/e2e/devices/home-counts.spec.ts
-index 826aa5a11..aa527064b 100644
+index 826aa5a11f5858f0a66b145008e169feb1a73ee6..aa527064b8f2799fcd3e900929e784deb47f635a 100644
 --- a/web/e2e/devices/home-counts.spec.ts
 +++ b/web/e2e/devices/home-counts.spec.ts
 @@ -177,7 +177,7 @@ test('the situations show one overview of all tasks, each counted once, a tile l
@@ -448,7 +448,7 @@ index 826aa5a11..aa527064b 100644
    await all.getByTestId('home.situation.sort').selectOption('title');
    await expect(page).toHaveURL(/[?&]sort=title(&|$)/);
 diff --git a/web/e2e/volume/data.ts b/web/e2e/volume/data.ts
-index 848bec158..86f5f742d 100644
+index 848bec158bf36f10bfe8d646f22925dbaf8340c8..86f5f742df50db60cfe49843c46bc74ae184a05e 100644
 --- a/web/e2e/volume/data.ts
 +++ b/web/e2e/volume/data.ts
 @@ -26,6 +26,8 @@ export interface VolumeData {
@@ -461,7 +461,7 @@ index 848bec158..86f5f742d 100644
    /** Covered ids the data set could not contain, with the reason (reported by the teardown, not measured). */
    readonly unseedable: Readonly<Record<string, string>>;
 diff --git a/web/e2e/volume/github-pull.spec.ts b/web/e2e/volume/github-pull.spec.ts
-index 82c62c036..ef4159372 100644
+index 82c62c036cfbc031a212ff03fa951e77e50077c4..ef41593728b21ca619f67feeeadd676c72a36d81 100644
 --- a/web/e2e/volume/github-pull.spec.ts
 +++ b/web/e2e/volume/github-pull.spec.ts
 @@ -3,7 +3,10 @@
@@ -514,7 +514,7 @@ index 82c62c036..ef4159372 100644
 +  });
 +});
 diff --git a/web/src/core/attention/load.ts b/web/src/core/attention/load.ts
-index e8bd7a198..926017397 100644
+index e8bd7a198a0929b5c28f69e26882c84b71a83b78..926017397b4acd822ca563264583607b757a0617 100644
 --- a/web/src/core/attention/load.ts
 +++ b/web/src/core/attention/load.ts
 @@ -63,6 +63,7 @@ export function groupTarget(
@@ -562,7 +562,7 @@ index e8bd7a198..926017397 100644
      const valid =
        isRecord(body) &&
 diff --git a/web/src/core/attention/tiles.ts b/web/src/core/attention/tiles.ts
-index 64955a63c..b39271ac1 100644
+index 64955a63c530ffaacd0c07f1fab5842b56955b90..b39271ac1fafd6399bcb58d16c7599056c07235a 100644
 --- a/web/src/core/attention/tiles.ts
 +++ b/web/src/core/attention/tiles.ts
 @@ -74,9 +74,8 @@ export interface TileSplit {
@@ -577,34 +577,8 @@ index 64955a63c..b39271ac1 100644
   */
  export function tileSplit(tile: Tile, org: string, across: AttentionAcross | null, lead = 0): TileSplit | null {
    if (across === null) return null;
-diff --git a/web/src/core/attention/view.ts b/web/src/core/attention/view.ts
-index 029bb5896..d67bf3ca8 100644
---- a/web/src/core/attention/view.ts
-+++ b/web/src/core/attention/view.ts
-@@ -13,8 +13,7 @@
- // - the prompt of an approval: exactly `Approved.` or `Declined.` (English in every locale, so the agent reads the
- //   same), then a blank line and the comment when one was given;
- // - the agent's question of a `question` / `approval` record: the `params.question` of the verified
--//   `operation.params` event of the record's operation, and only for the two asking operation types;
--// - the window of a list: at most `WINDOW` entries in the DOM, moved by `STEP` (HOT-05).
-+//   `operation.params` event of the record's operation, and only for the two asking operation types.
- import { selectOperationParts } from '../operations/parts';
- import { type AttentionRow, type Category, type NextAction, PULL_LACKS } from '../store/slices/attention';
- import type { TaskRow } from '../store/slices/tasks';
-@@ -153,11 +152,6 @@ export function selectQuestion(wg: string, row: Pick<AttentionRow, 'task_id' | '
-   };
- }
- 
--/** Entries of a group in the DOM at most (HOT-05: the window keeps the DOM small however long the group is). */
--export const WINDOW = 50;
--/** The window moves by this many entries. */
--export const STEP = 25;
--
- /**
-  * A selector of the task rows of `ids` that are known (the shown entries, for their titles and owners); the same array
-  * while the task rows are unchanged.
 diff --git a/web/src/core/i18n/catalog/attention.de.json b/web/src/core/i18n/catalog/attention.de.json
-index 36c501a8d..fd21958e7 100644
+index 36c501a8d25be9eee0903c7afc396dcd18f33903..fd21958e7e59f9a4b555bd539c2e42b98cd5fc38 100644
 --- a/web/src/core/i18n/catalog/attention.de.json
 +++ b/web/src/core/i18n/catalog/attention.de.json
 @@ -41,7 +41,7 @@
@@ -629,7 +603,7 @@ index 36c501a8d..fd21958e7 100644
 +  "failed": "Die Tasks konnten nicht gelesen werden: {reason}"
  }
 diff --git a/web/src/core/i18n/catalog/attention.en.json b/web/src/core/i18n/catalog/attention.en.json
-index 5b019c7b0..1041a5e0e 100644
+index 5b019c7b05c0c1d516c71f62daedcf6e8725faf9..1041a5e0e366f79d4f903178c86d5b67e47fa889 100644
 --- a/web/src/core/i18n/catalog/attention.en.json
 +++ b/web/src/core/i18n/catalog/attention.en.json
 @@ -41,7 +41,7 @@
@@ -654,11 +628,11 @@ index 5b019c7b0..1041a5e0e 100644
 +  "failed": "The tasks could not be read: {reason}"
  }
 diff --git a/web/src/core/i18n/lazy/home.de.json b/web/src/core/i18n/lazy/home.de.json
-index 85062281b..df6933c16 100644
+index e8ad05894874e6ff9dcec97a059c8df9955bc7e9..8dc07e86ae4b33b4b3bcc0c719081a2db54880ac 100644
 --- a/web/src/core/i18n/lazy/home.de.json
 +++ b/web/src/core/i18n/lazy/home.de.json
-@@ -58,6 +58,8 @@
-   "steps.loading": "Die offenen Schritte werden gelesen …",
+@@ -59,6 +59,8 @@
+   "steps.sort.hub": "Dringendstes zuerst",
    "deploys.title": "Produktions-Deploys, die auf deine Freigabe warten",
    "deploys.item": "Workgroup „{wg}“",
 +  "deploys.waiting": "Alle {count} Produktions-Deploys zeigen, die auf deine Freigabe warten",
@@ -667,11 +641,11 @@ index 85062281b..df6933c16 100644
    "deploys.valid": "gültig",
    "deploys.empty": "Kein Produktions-Deploy wartet auf deine Freigabe.",
 diff --git a/web/src/core/i18n/lazy/home.en.json b/web/src/core/i18n/lazy/home.en.json
-index d3d259a97..8e822ffdf 100644
+index 15c51d70fa5395e0278b69ff7f7a8ba3ab22ae40..fc600a3fe58a09b6b7afb8d6eddb82bd72cd15cb 100644
 --- a/web/src/core/i18n/lazy/home.en.json
 +++ b/web/src/core/i18n/lazy/home.en.json
-@@ -58,6 +58,8 @@
-   "steps.loading": "Reading the open steps …",
+@@ -59,6 +59,8 @@
+   "steps.sort.hub": "Most urgent first",
    "deploys.title": "Production deploys waiting for your approval",
    "deploys.item": "Workgroup “{wg}”",
 +  "deploys.waiting": "Show all {count} production deploys waiting for your approval",
@@ -680,7 +654,7 @@ index d3d259a97..8e822ffdf 100644
    "deploys.valid": "valid",
    "deploys.empty": "No production deploy waits for your approval.",
 diff --git a/web/src/core/i18n/lazy/records.de.json b/web/src/core/i18n/lazy/records.de.json
-index 8551143c1..38e933f3e 100644
+index 1b484efba524f84823b30fc7ae5001b359d8adfe..3e89aaa7607128d88332a51a3a064c000c8404f4 100644
 --- a/web/src/core/i18n/lazy/records.de.json
 +++ b/web/src/core/i18n/lazy/records.de.json
 @@ -8,7 +8,6 @@
@@ -705,7 +679,7 @@ index 8551143c1..38e933f3e 100644
    "todos.intro": "Was für den Task noch zu tun ist: Ein Task mit einem offenen To-do ist nicht fertig. Reviews fügen To-dos hinzu, Personen und Sessions fügen sie hinzu und erledigen sie, und nur eine Person verwirft eines.",
    "todos.loading": "Die To-dos werden geladen …",
 diff --git a/web/src/core/i18n/lazy/records.en.json b/web/src/core/i18n/lazy/records.en.json
-index c50f74078..183b2ccf0 100644
+index f1fa368f939e38ce116bac9040e0a37a92ddbfc6..aedd0e9678156cf35fc0914e9ef532f8746a47d7 100644
 --- a/web/src/core/i18n/lazy/records.en.json
 +++ b/web/src/core/i18n/lazy/records.en.json
 @@ -8,7 +8,6 @@
@@ -729,11 +703,35 @@ index c50f74078..183b2ccf0 100644
    "todos.title": "To-dos",
    "todos.intro": "What remains to be done for the task: a task with an open to-do is not finished. Reviews add to-dos, people and sessions add and complete them, and only a person drops one.",
    "todos.loading": "Loading the to-dos …",
+diff --git a/web/src/core/i18n/lazy/subscriptions.de.json b/web/src/core/i18n/lazy/subscriptions.de.json
+index 7f234d695998467d3a41691324c4c0de19ef7ee1..4c14df054e2352ba4574febf27c1a26698d467b0 100644
+--- a/web/src/core/i18n/lazy/subscriptions.de.json
++++ b/web/src/core/i18n/lazy/subscriptions.de.json
+@@ -141,7 +141,6 @@
+   "since.min": "seit {n} min",
+   "since.h": "seit {n} h",
+   "since.d": "seit {n} T",
+-  "needs.item": "Abo „{name}“",
+   "no-data": "keine Daten",
+   "not-measured": "noch nicht gemessen",
+   "recorded": "gemessen {age}",
+diff --git a/web/src/core/i18n/lazy/subscriptions.en.json b/web/src/core/i18n/lazy/subscriptions.en.json
+index a8a114047d1c9de97969736e8280a80bb7193b38..c85538fb8dd6b7df26e4955044df38d7c6d3e24d 100644
+--- a/web/src/core/i18n/lazy/subscriptions.en.json
++++ b/web/src/core/i18n/lazy/subscriptions.en.json
+@@ -141,7 +141,6 @@
+   "since.min": "for {n} min",
+   "since.h": "for {n} h",
+   "since.d": "for {n} d",
+-  "needs.item": "Subscription “{name}”",
+   "no-data": "no data",
+   "not-measured": "not measured yet",
+   "recorded": "measured {age}",
 diff --git a/web/src/core/lists/ids.ts b/web/src/core/lists/ids.ts
-index 502460751..a536df756 100644
+index 8e332fae44d1e84da20e4a3456fd167688d12933..f76987a0237634ddb857f4e21645d4887dac8349 100644
 --- a/web/src/core/lists/ids.ts
 +++ b/web/src/core/lists/ids.ts
-@@ -98,6 +98,10 @@ export const LIST_IDS = [
+@@ -100,6 +100,10 @@ export const LIST_IDS = [
    // every start of checks of one pull request in one workgroup, newest first, 20 a page from the hub (the sub-page of
    // the section "Heavy checks" of its page; docs/platform/pull-request-records.md, "The comments end")
    'ci.starts',
@@ -745,7 +743,7 @@ index 502460751..a536df756 100644
    'deploy.keys',
    // the history of a task (ADR-455 section 1)
 diff --git a/web/src/core/monitoring/views.ts b/web/src/core/monitoring/views.ts
-index a84990c7f..22bb9f99b 100644
+index 69910d0bb432a9663d5ae5ef20cec6aa9ea81b2f..cd3a826fa2e78bc4a09d2fb440c877a8931ed56d 100644
 --- a/web/src/core/monitoring/views.ts
 +++ b/web/src/core/monitoring/views.ts
 @@ -180,6 +180,9 @@ export const VIEW_PATTERNS = {
@@ -759,7 +757,7 @@ index a84990c7f..22bb9f99b 100644
      '/github/:owner',
      '/github/:owner/tests',
 diff --git a/web/src/core/records/api.ts b/web/src/core/records/api.ts
-index 567b5cc78..d0dfc66e1 100644
+index 567b5cc789a8c72e072de6bee56432731f11a199..d0dfc66e193afaff83515513886ab6d80c23c782 100644
 --- a/web/src/core/records/api.ts
 +++ b/web/src/core/records/api.ts
 @@ -11,15 +11,16 @@
@@ -902,7 +900,7 @@ index 567b5cc78..d0dfc66e1 100644
  
  /** A to-do with its text as the browser opened it (null: not readable here). */
 diff --git a/web/src/core/records/model.ts b/web/src/core/records/model.ts
-index ad59cec18..ae849c0ec 100644
+index ad59cec18d8a700ee4301dc718fb7608abc61a79..ae849c0ec268066ef55985ae2a406972b92f3c55 100644
 --- a/web/src/core/records/model.ts
 +++ b/web/src/core/records/model.ts
 @@ -459,13 +459,6 @@ export const isPullRecordPull = (value: unknown): value is PullRecordPull =>
@@ -920,7 +918,7 @@ index ad59cec18..ae849c0ec 100644
   *  pull request without a named repository is no match. */
  export const leftBy = (todo: Todo, repo: string, number: number): boolean =>
 diff --git a/web/src/core/subscriptions/subscriptions.ts b/web/src/core/subscriptions/subscriptions.ts
-index 08c7065e5..2b6b195c4 100644
+index 08c7065e53a6163ddfde7c8a5a0889499d821ab8..2b6b195c4dd0c7a76281de9551d3adf6236e84f2 100644
 --- a/web/src/core/subscriptions/subscriptions.ts
 +++ b/web/src/core/subscriptions/subscriptions.ts
 @@ -845,13 +845,6 @@ export async function loadSubscriptions(context: LoadContext): Promise<Subscript
@@ -938,10 +936,10 @@ index 08c7065e5..2b6b195c4 100644
  export const LOGIN_PARAM = 'login';
  
 diff --git a/web/src/core/subscriptions/summary.ts b/web/src/core/subscriptions/summary.ts
-index c4d8efa8e..6016ad4f6 100644
+index cc98fbbc12b84dac7331196b9f8924c5e178d61c..bfbd50a26289e2e413dcdb638538144a898fc7d7 100644
 --- a/web/src/core/subscriptions/summary.ts
 +++ b/web/src/core/subscriptions/summary.ts
-@@ -731,17 +731,6 @@ export function entries(rows: readonly SubscriptionRow[], variant: Variant): Map
+@@ -758,17 +758,6 @@ export function entries(rows: readonly SubscriptionRow[], variant: Variant): Map
    );
  }
  
@@ -960,7 +958,7 @@ index c4d8efa8e..6016ad4f6 100644
  export interface Ordering {
    readonly order: SortOrder;
 diff --git a/web/src/ui/records/PullRecords.tsx b/web/src/ui/records/PullRecords.tsx
-index 63de3a0de..3a3ce0300 100644
+index cbffbb3a63e51733098c5d979438dccb93f7d028..ab04cc8fa502dacf0f514e027e23cec75d64fe81 100644
 --- a/web/src/ui/records/PullRecords.tsx
 +++ b/web/src/ui/records/PullRecords.tsx
 @@ -9,15 +9,16 @@
@@ -1048,7 +1046,7 @@ index 63de3a0de..3a3ce0300 100644
      </section>
    );
  }
-@@ -395,7 +395,15 @@ function DecisionView({ decision }: { readonly decision: Decision }) {
+@@ -400,7 +400,15 @@ function DecisionView({ decision }: { readonly decision: Decision }) {
  }
  
  /** The reviews of the current head (module comment, point 2). */
@@ -1065,7 +1063,7 @@ index 63de3a0de..3a3ce0300 100644
    const { t, locale } = useI18n();
    const reviews = view.head.filter((row) => row.record.kind === 'review');
    const first = reviews.find((row) => row.record.review?.run === 1) ?? null;
-@@ -428,14 +436,14 @@ function HeadReviews({ org, view }: { readonly org: string; readonly view: PullV
+@@ -433,14 +441,14 @@ function HeadReviews({ org, view }: { readonly org: string; readonly view: PullV
            {t('records.reviews.none')}
          </p>
        )}
@@ -1083,7 +1081,7 @@ index 63de3a0de..3a3ce0300 100644
    const { t, locale } = useI18n();
    const review = row.record.review!;
    const total = FINDING_CLASSES.reduce((sum, name) => sum + review.counts[name], 0);
-@@ -489,125 +497,68 @@ function Review({ org, row }: { readonly org: string; readonly row: RecordRow })
+@@ -494,125 +502,68 @@ function Review({ org, row }: { readonly org: string; readonly row: RecordRow })
        )}
        {total > 0 && (
          <Disclosure summary={t('records.findings', { count: formatNumber(total, locale) })} testId="records.findings">
@@ -1241,7 +1239,7 @@ index 63de3a0de..3a3ce0300 100644
    );
  }
  
-@@ -678,32 +629,17 @@ interface RecordItem {
+@@ -683,32 +634,17 @@ interface RecordItem {
    readonly row: RecordRow;
  }
  
@@ -1278,7 +1276,7 @@ index 63de3a0de..3a3ce0300 100644
      },
    ];
    if (withHead)
-@@ -711,119 +647,24 @@ function useRecordColumns(withHead: boolean): readonly Column<RecordItem>[] {
+@@ -716,119 +652,24 @@ function useRecordColumns(withHead: boolean): readonly Column<RecordItem>[] {
        id: 'head',
        header: t('records.record.col.head'),
        kind: 'extra',
@@ -1401,7 +1399,7 @@ index 63de3a0de..3a3ce0300 100644
  /** The other records of the head (module comment, point 4). */
  function OtherRecords({ org, rows }: { readonly org: string; readonly rows: readonly RecordRow[] }) {
    const { t } = useI18n();
-@@ -853,108 +694,72 @@ function OtherRecords({ org, rows }: { readonly org: string; readonly rows: read
+@@ -858,108 +699,72 @@ function OtherRecords({ org, rows }: { readonly org: string; readonly rows: read
  }
  
  /** The earlier heads, folded (module comment, point 5). */
@@ -1566,7 +1564,7 @@ index 63de3a0de..3a3ce0300 100644
  }
 diff --git a/web/src/ui/records/RecordFacts.tsx b/web/src/ui/records/RecordFacts.tsx
 new file mode 100644
-index 000000000..380745904
+index 0000000000000000000000000000000000000000..3807459044cac5133bd6ad571c113b65d1d08a8c
 --- /dev/null
 +++ b/web/src/ui/records/RecordFacts.tsx
 @@ -0,0 +1,170 @@
@@ -1742,7 +1740,7 @@ index 000000000..380745904
 +}
 diff --git a/web/src/ui/records/RecordLists.tsx b/web/src/ui/records/RecordLists.tsx
 new file mode 100644
-index 000000000..997672018
+index 0000000000000000000000000000000000000000..997672018d8e3e375a36e08f7a8021c24cc29db9
 --- /dev/null
 +++ b/web/src/ui/records/RecordLists.tsx
 @@ -0,0 +1,251 @@
@@ -1999,7 +1997,7 @@ index 000000000..997672018
 +}
 diff --git a/web/src/ui/records/rows.ts b/web/src/ui/records/rows.ts
 new file mode 100644
-index 000000000..b280c9f63
+index 0000000000000000000000000000000000000000..b280c9f631a7b7ee1abefe6c1159cc1617825faa
 --- /dev/null
 +++ b/web/src/ui/records/rows.ts
 @@ -0,0 +1,23 @@
@@ -2028,7 +2026,7 @@ index 000000000..b280c9f63
 +});
 diff --git a/web/src/ui/records/usePages.ts b/web/src/ui/records/usePages.ts
 new file mode 100644
-index 000000000..9f059cd37
+index 0000000000000000000000000000000000000000..9f059cd37ac8268a73900d4376d6f56032d5b2b4
 --- /dev/null
 +++ b/web/src/ui/records/usePages.ts
 @@ -0,0 +1,72 @@
@@ -2105,7 +2103,7 @@ index 000000000..9f059cd37
 +  return { ...own, more, again };
 +}
 diff --git a/web/src/ui/screens/github-pull/routes.tsx b/web/src/ui/screens/github-pull/routes.tsx
-index 348a0084d..7d15e3396 100644
+index 348a0084d76c45f9af8efbf10da95146936c7ba0..7d15e339678f01980beebc0eecaf2b555d224039 100644
 --- a/web/src/ui/screens/github-pull/routes.tsx
 +++ b/web/src/ui/screens/github-pull/routes.tsx
 @@ -1,8 +1,9 @@
@@ -2136,7 +2134,7 @@ index 348a0084d..7d15e3396 100644
 +  { path: '/github/:owner/:repo/pull/:number/records/:org/:record', element: <FindingsScreen /> },
  ];
 diff --git a/web/src/ui/screens/home/AttentionGroup.tsx b/web/src/ui/screens/home/AttentionGroup.tsx
-index fcb2a8fdd..040b6661d 100644
+index bfd3836376d2e2563e7ad852e44a32f91ea10808..040b6661d824cca8642d7dde961060c78f2e9fb6 100644
 --- a/web/src/ui/screens/home/AttentionGroup.tsx
 +++ b/web/src/ui/screens/home/AttentionGroup.tsx
 @@ -1,138 +1,45 @@
@@ -2219,7 +2217,7 @@ index fcb2a8fdd..040b6661d 100644
 -const NO_ROWS: readonly TaskRow[] = [];
 -
 -/** The text of a title the search matches and the order by title compares ('' while it is not readable). */
--const titleText = (title: Title | undefined): string => (title?.status === 'verified' ? title.text : '');
+-export const titleText = (title: Title | undefined): string => (title?.status === 'verified' ? title.text : '');
 -
 -/**
 - * The loaded entries `ids` a search leaves (`query` anywhere in the title `text`; an empty search leaves all), in the
@@ -2370,7 +2368,7 @@ index fcb2a8fdd..040b6661d 100644
    );
  }
 diff --git a/web/src/ui/screens/home/DeployApprovals.tsx b/web/src/ui/screens/home/DeployApprovals.tsx
-index 8701c3386..357115267 100644
+index 8701c338680c09536ce62da9ec112cf5bb211d66..35711526758c7468a7f67062ca74929a6b4c6987 100644
 --- a/web/src/ui/screens/home/DeployApprovals.tsx
 +++ b/web/src/ui/screens/home/DeployApprovals.tsx
 @@ -1,7 +1,7 @@
@@ -2384,7 +2382,7 @@ index 8701c3386..357115267 100644
  // (`DeploysScreen.tsx`, the shared windowed list, C4). The hub counts them in "Waiting for me" (rule E-58); nothing is
  // shown here while there is none or no read answered yet. A new `deploy.attention` notification reads them again; a
 diff --git a/web/src/ui/screens/home/DeploysScreen.tsx b/web/src/ui/screens/home/DeploysScreen.tsx
-index 7c39aa3a9..90f825b4a 100644
+index 7c39aa3a915244c02f5170c96f705e2b9c4dd4dc..90f825b4a537fdcc45e6a20d9c99e17ef23ad150 100644
 --- a/web/src/ui/screens/home/DeploysScreen.tsx
 +++ b/web/src/ui/screens/home/DeploysScreen.tsx
 @@ -1,6 +1,6 @@
@@ -2397,7 +2395,7 @@ index 7c39aa3a9..90f825b4a 100644
  // longest waiting first (the hub's order). A row is the row of the overview: it leads to the request's
  // approval page. Loading and a failed read are the shared calm read state (`ui/calm/ReadState.tsx`: the reason in words
 diff --git a/web/src/ui/screens/home/HomeScreen.tsx b/web/src/ui/screens/home/HomeScreen.tsx
-index f93c526ce..d6be0ef80 100644
+index f93c526ce619136075ede4a84b8945e4b36befbe..d6be0ef80adee08177ee9cd6741dd273181b9009 100644
 --- a/web/src/ui/screens/home/HomeScreen.tsx
 +++ b/web/src/ui/screens/home/HomeScreen.tsx
 @@ -13,7 +13,7 @@
@@ -2605,8 +2603,21 @@ index f93c526ce..d6be0ef80 100644
      />
    );
  }
+diff --git a/web/src/ui/screens/home/OpenSteps.tsx b/web/src/ui/screens/home/OpenSteps.tsx
+index df53fad0df3a8fcaa4d1d21f27b96ae5c49dacf7..144f948806f3d52bc22a1b027e9dbce9040c5bb3 100644
+--- a/web/src/ui/screens/home/OpenSteps.tsx
++++ b/web/src/ui/screens/home/OpenSteps.tsx
+@@ -33,7 +33,7 @@ import type { RowProps } from '../../lists/WindowedList';
+ import { useAppEnv } from '../../shell/context';
+ import { useDirectory, useRowInfo, useTitle, useTitles } from '../tasks/hooks';
+ import { UrgencyBadge } from '../tasks/tickets';
+-import { titleText } from './AttentionGroup';
++import { titleText } from './useAttentionList';
+ 
+ /** The value of `?show=` that names the open steps on the sub-page of the situations. */
+ export const STEPS_SHOW = 'steps';
 diff --git a/web/src/ui/screens/home/Overview.tsx b/web/src/ui/screens/home/Overview.tsx
-index bc3b5c57a..9149943c6 100644
+index bc3b5c57a968edd59b3aa058a93ddc805337e51d..9149943c6b2de47a2610bef53c699fe99af6e0cb 100644
 --- a/web/src/ui/screens/home/Overview.tsx
 +++ b/web/src/ui/screens/home/Overview.tsx
 @@ -23,6 +23,7 @@ import { refreshAcross } from '../../../core/attention/load';
@@ -2642,10 +2653,10 @@ index bc3b5c57a..9149943c6 100644
      return () => clearInterval(timer);
 diff --git a/web/src/ui/screens/home/SituationList.tsx b/web/src/ui/screens/home/SituationList.tsx
 new file mode 100644
-index 000000000..c34591d4c
+index 0000000000000000000000000000000000000000..66abb1fc81b906c800d353b27c6c189f53bfc02c
 --- /dev/null
 +++ b/web/src/ui/screens/home/SituationList.tsx
-@@ -0,0 +1,164 @@
+@@ -0,0 +1,162 @@
 +// Every task of one situation in one organization, the one list of its page (06-web.md section 4.0): the page of a tile
 +// of the hub's situations (`HomeSituationScreen`, `/o/:org/situation?show=<tile>`) and of a situation of the task
 +// overview that is no tile (`?show=mine|blocked`, `TaskSituationPage`). It is the shared sub-page (`FullListPage`, list
@@ -2659,6 +2670,7 @@ index 000000000..c34591d4c
 +import { Link } from 'react-router-dom';
 +import { PAGE_SIZE } from '../../../core/attention/load';
 +import { SITUATION_FIELD, type Situation, situationList } from '../../../core/attention/situation';
++import { WINDOW } from '../../../core/attention/view';
 +import { SEARCH_KEY, SORT_KEY } from '../../../core/calm/query';
 +import { formatNumber } from '../../../core/i18n';
 +import { FullListPage, type FullListPageProps, type SortDef } from '../../calm/FullListPage';
@@ -2670,10 +2682,6 @@ index 000000000..c34591d4c
 +import { deploysPath, useDeployEntries } from './DeployApprovals';
 +import { useAcross } from './Overview';
 +import { type AttentionListOf, entryKey, useAttentionList } from './useAttentionList';
-+
-+/** The most rows in the DOM, moved by 25: an entry holds more than a line, so its window is smaller than that of other
-+ *  lists (HOT-05). */
-+const WINDOW = 50;
 +
 +/** The page of every task of `show`, a tile or a situation of the task overview. */
 +export function situationPath(org: string, show: string): string {
@@ -2747,6 +2755,7 @@ index 000000000..c34591d4c
 +            <ReadState {...status} />
 +          )
 +        }
++        // an entry holds more than a line: a smaller window than that of other lists (HOT-05)
 +        maxRows={WINDOW}
 +        hasMore={group.nextBefore !== null}
 +        loading={group.status === 'loading'}
@@ -2810,12 +2819,25 @@ index 000000000..c34591d4c
 +    />
 +  );
 +}
+diff --git a/web/src/ui/screens/home/people/AgentList.tsx b/web/src/ui/screens/home/people/AgentList.tsx
+index b160f5d1fbdcf205462ade649b6673a86fb1bb13..3922df6e34123286cf26d80b85578d91149111a0 100644
+--- a/web/src/ui/screens/home/people/AgentList.tsx
++++ b/web/src/ui/screens/home/people/AgentList.tsx
+@@ -17,7 +17,7 @@ import { useStore } from '../../../hooks/useStore';
+ import { useI18n } from '../../../i18n';
+ import type { RowProps } from '../../../lists/WindowedList';
+ import { useAppEnv } from '../../../shell/context';
+-import { TITLES_MS } from '../AttentionGroup';
++import { TITLES_MS } from '../useAttentionList';
+ import { AgentItem, type AgentItemProps } from './AgentItem';
+ 
+ /** The page of every open main agent of a person. */
 diff --git a/web/src/ui/screens/home/useAttentionList.ts b/web/src/ui/screens/home/useAttentionList.ts
 new file mode 100644
-index 000000000..9aeef0a11
+index 0000000000000000000000000000000000000000..07dcb96467f1ac2b1031e7d559b4cf390f45592f
 --- /dev/null
 +++ b/web/src/ui/screens/home/useAttentionList.ts
-@@ -0,0 +1,95 @@
+@@ -0,0 +1,96 @@
 +// The attention records of one list (06-web.md sections 4.0 and 5.1a), read by the page that shows them: every one of
 +// them on the page of the situation (`SituationList.tsx`), the first ten on the task overview (`AttentionGroup.tsx`).
 +// The first page is read when the list is shown and again after a reconnect (KOR-11), `size` records of it. The titles
@@ -2870,7 +2892,8 @@ index 000000000..9aeef0a11
 +
 +export const entryKey = (entry: AttentionItemProps): string => entry.id;
 +
-+const titleText = (title: Title | undefined): string => (title?.status === 'verified' ? title.text : '');
++/** The text of a title a search matches and an order by title compares ('' while it is not readable). */
++export const titleText = (title: Title | undefined): string => (title?.status === 'verified' ? title.text : '');
 +
 +export function useAttentionList(of: AttentionListOf, arranging: boolean, size: number): AttentionList {
 +  const { org, category, state, userId, directory, now } = of;
@@ -2911,8 +2934,21 @@ index 000000000..9aeef0a11
 +    more: () => void loadGroupMore(app.tasks, org, category, filter),
 +  };
 +}
+diff --git a/web/src/ui/screens/task/TaskLinks.tsx b/web/src/ui/screens/task/TaskLinks.tsx
+index 254d9a5180c2b8db28fb2ca674c3eab449d47103..be5dfddc09d500554f7fe4a6312ef90aadb43b6b 100644
+--- a/web/src/ui/screens/task/TaskLinks.tsx
++++ b/web/src/ui/screens/task/TaskLinks.tsx
+@@ -32,7 +32,7 @@ import { useStore } from '../../hooks/useStore';
+ import { useI18n } from '../../i18n';
+ import { type RowProps, WindowedList } from '../../lists/WindowedList';
+ import { useAppEnv } from '../../shell/context';
+-import { TITLES_MS } from '../home/AttentionGroup';
++import { TITLES_MS } from '../home/useAttentionList';
+ import { useOrgView, useRowInfo, useTitles } from '../tasks/hooks';
+ import { keyedWords, useLabeler } from '../../work/TaskName';
+ import { useSearchScan } from '../tasks/scan';
 diff --git a/web/src/ui/screens/tasks/OverviewScreen.tsx b/web/src/ui/screens/tasks/OverviewScreen.tsx
-index d8fcde1b7..6fb6246cb 100644
+index f4388add696e6b0c05b32c3423860459835e8e75..f4cb73dcbd8aaeb161a7a157d3a53d73faad6344 100644
 --- a/web/src/ui/screens/tasks/OverviewScreen.tsx
 +++ b/web/src/ui/screens/tasks/OverviewScreen.tsx
 @@ -39,7 +39,7 @@ import '../../../core/i18n/lazy/home';
@@ -2942,7 +2978,7 @@ index d8fcde1b7..6fb6246cb 100644
    // the state of the list in its address (module comment)
    const { values: keyed, write } = useUrlFilters(KEYS);
    const columnParams = useColumnParams();
-@@ -863,6 +867,10 @@ export function OverviewScreen() {
+@@ -862,6 +866,10 @@ export function OverviewScreen() {
      <FirstTask org={org} state={state} userId={userId} directory={directory} />
    );
    const list = situation === null ? null : situationList(situation, userId, now);
@@ -2953,7 +2989,7 @@ index d8fcde1b7..6fb6246cb 100644
    return (
      // the Tasks page of the DFX Work design (the prototype's `pages/tasks.js`; `/o/:org/tasks` and `/o/:org/tasks/all`
      // are this one page): the head with "Capture task" and the view switch, the capture form, the filter card, "More
-@@ -933,8 +941,8 @@ export function OverviewScreen() {
+@@ -932,8 +940,8 @@ export function OverviewScreen() {
        {/* above the tasks: their list reads on while it is scrolled, so nothing stands below it */}
        {startViews}
        {list !== null && situation !== null ? (
@@ -2964,7 +3000,7 @@ index d8fcde1b7..6fb6246cb 100644
          <AttentionGroup
            org={org}
            category={list.category}
-@@ -946,9 +954,12 @@ export function OverviewScreen() {
+@@ -945,9 +953,12 @@ export function OverviewScreen() {
            directory={directory}
            now={now}
            query={search}
@@ -2981,7 +3017,7 @@ index d8fcde1b7..6fb6246cb 100644
                <DeployApprovalList
 diff --git a/web/src/ui/subscriptions/SubscriptionRequests.tsx b/web/src/ui/subscriptions/SubscriptionRequests.tsx
 deleted file mode 100644
-index f532abd03..000000000
+index f532abd030b3fa47daff0ee0890a0041c744f681..0000000000000000000000000000000000000000
 --- a/web/src/ui/subscriptions/SubscriptionRequests.tsx
 +++ /dev/null
 @@ -1,41 +0,0 @@
@@ -3027,13 +3063,13 @@ index f532abd03..000000000
 -  );
 -}
 diff --git a/web/tests/core/explanations/execution.json b/web/tests/core/explanations/execution.json
-index 24d3cffe2..c4e4d042a 100644
+index 76f4f1c62650070ae421b08930283d70401d42d3..6eb41e54175455fed5477b66f63299d04c021a7f 100644
 --- a/web/tests/core/explanations/execution.json
 +++ b/web/tests/core/explanations/execution.json
-@@ -473,12 +473,11 @@
+@@ -438,12 +438,11 @@
+     "records.decision.blocker.release_head": "state",
      "records.decision.blocker.release_reviews": "state",
      "records.decision.blocker.stage": "state",
-     "records.decision.note": "open",
 -    "records.earlier.limit": "state",
      "records.earlier.none": "empty",
 -    "records.earlier.none_yet": "state",
@@ -3045,7 +3081,7 @@ index 24d3cffe2..c4e4d042a 100644
      "records.local_ci.passed": "state",
      "records.not_kept": "state",
 diff --git a/web/tests/core/explanations/figures.json b/web/tests/core/explanations/figures.json
-index 1d84ed0af..a27fe3637 100644
+index 16eb7442fbc772a655089f8766c76899d2576fee..2d45378880fd65dc1b5af9a7aea6ab792a800a53 100644
 --- a/web/tests/core/explanations/figures.json
 +++ b/web/tests/core/explanations/figures.json
 @@ -24,6 +24,7 @@
@@ -3057,7 +3093,7 @@ index 1d84ed0af..a27fe3637 100644
      "attention.overview.empty.merge": "empty",
      "attention.overview.empty.person": "empty",
 diff --git a/web/tests/core/records/api.test.ts b/web/tests/core/records/api.test.ts
-index 2a806c66f..fca530263 100644
+index 2a806c66f670d7a971cb3419dcde788fd028ef9a..fca530263c8c297409181d77c891f66ba6e64c6e 100644
 --- a/web/tests/core/records/api.test.ts
 +++ b/web/tests/core/records/api.test.ts
 @@ -17,17 +17,19 @@ import {
@@ -3191,9 +3227,63 @@ index 2a806c66f..fca530263 100644
    });
  });
  
+diff --git a/web/tests/core/records/bounds.test.ts b/web/tests/core/records/bounds.test.ts
+index ecdb054239a408ad71e0b79a5a79440c71301737..432d2226e2d617a7da9c25663f9d4d26b64cd3dd 100644
+--- a/web/tests/core/records/bounds.test.ts
++++ b/web/tests/core/records/bounds.test.ts
+@@ -6,9 +6,7 @@ import { describe, expect, it } from 'vitest';
+ import { HubError } from '../../../src/core/net/signedFetch';
+ import { addTodo, readFindings, readPull, readRecords, readTaskTodos, pullPath } from '../../../src/core/records/api';
+ import {
+-  blockersFirst,
+   CI_OMITTED,
+-  type Finding,
+   isFinding,
+   isPullRecord,
+   isTodo,
+@@ -159,18 +157,6 @@ describe('the forms of a record', () => {
+       { state: 'dropped', dropped_by: 'person' },
+     ]);
+   });
+-
+-  it('orders the findings of one class by their position', () => {
+-    const at = (position: number, name: Finding['class']): Finding => ({
+-      record_id: R1,
+-      position,
+-      class: name,
+-      harm: null,
+-      todo_id: null,
+-    });
+-    const sorted = blockersFirst([at(3, 'hint'), at(4, 'task_todo'), at(1, 'hint'), at(2, 'task_todo')]);
+-    expect(sorted.map((item) => item.position)).toEqual([2, 4, 1, 3]);
+-  });
+ });
+ 
+ describe('the answers out of bounds', () => {
+@@ -178,9 +164,9 @@ describe('the answers out of bounds', () => {
+     const t = await taskWorld();
+     const route = `GET ${pullPath(t.org, REF)}/records`;
+     t.client.on(route, () => ({ records: [], next: 41 }));
+-    expect((await readRecords(t.context, t.org, REF, null)).nextCursor).toBe('41');
++    expect((await readRecords(t.context, t.org, REF, null, 50)).next).toBe('41');
+     t.client.on(route, () => ({ records: [], next: '' }));
+-    expect(await rejects(readRecords(t.context, t.org, REF, null))).toBe('unavailable');
++    expect(await rejects(readRecords(t.context, t.org, REF, null, 50))).toBe('unavailable');
+   });
+ 
+   it('takes a merged and a closed pull request and refuses another state', async () => {
+@@ -200,7 +186,7 @@ describe('the answers out of bounds', () => {
+       record: reviewRecord(R1, 1, {}),
+       findings: Array.from({ length: MAX_FINDINGS + 1 }, () => finding),
+     }));
+-    expect(await rejects(readFindings(t.context, t.org, R1))).toBe('unavailable');
++    expect(await rejects(readFindings(t.context, t.org, R1, null, MAX_FINDINGS))).toBe('unavailable');
+     for (const answer of [null, { todos: 'none' }, todosAnswer(Array(51).fill(todoRow(TODO1, 1)), 51)]) {
+       t.client.on(`GET /v1/tasks/${TASK}/todos`, () => answer);
+       expect(await rejects(readTaskTodos(t.context, t.org, t.wg, TASK, null))).toBe('unavailable');
 diff --git a/web/tests/core/records/contract/findings-page.json b/web/tests/core/records/contract/findings-page.json
 new file mode 100644
-index 000000000..51f1c82e3
+index 0000000000000000000000000000000000000000..51f1c82e39a0ecf69dc4387ebd257beca70455fd
 --- /dev/null
 +++ b/web/tests/core/records/contract/findings-page.json
 @@ -0,0 +1,42 @@
@@ -3241,7 +3331,7 @@ index 000000000..51f1c82e3
 +}
 diff --git a/web/tests/core/records/contract/records-total.json b/web/tests/core/records/contract/records-total.json
 new file mode 100644
-index 000000000..20f4eb455
+index 0000000000000000000000000000000000000000..20f4eb45545c506b306196e9b87f2e8c6820ed52
 --- /dev/null
 +++ b/web/tests/core/records/contract/records-total.json
 @@ -0,0 +1,28 @@
@@ -3274,7 +3364,7 @@ index 000000000..20f4eb455
 +  "total": 1202
 +}
 diff --git a/web/tests/core/records/fixtures.ts b/web/tests/core/records/fixtures.ts
-index dbd13e81c..276d40df6 100644
+index dbd13e81c3912d9907742eb0bfebaba659849d3e..276d40df670c1ea8847782a2421362b1d8704b85 100644
 --- a/web/tests/core/records/fixtures.ts
 +++ b/web/tests/core/records/fixtures.ts
 @@ -7,6 +7,8 @@
@@ -3306,7 +3396,7 @@ index dbd13e81c..276d40df6 100644
  /** A to-do as the hub serves it (`open` unless named). */
  export function todoRow(id: string, position: number, overrides: Record<string, unknown> = {}) {
 diff --git a/web/tests/core/subscriptions/need.test.ts b/web/tests/core/subscriptions/need.test.ts
-index f5151b49e..938fc000f 100644
+index f5151b49e1e2490eba42963261654d1e2c33fee2..938fc000fcb505959a7dbda127e8870f99b01f89 100644
 --- a/web/tests/core/subscriptions/need.test.ts
 +++ b/web/tests/core/subscriptions/need.test.ts
 @@ -12,7 +12,6 @@ import {
@@ -3340,7 +3430,7 @@ index f5151b49e..938fc000f 100644
      expect(loginPath({ key: 'a b', source: 'record', primary: false })).toBe('/subscriptions?login=a%20b');
      expect(loginPath({ key: 'own', source: 'record', primary: true })).toBe(
 diff --git a/web/tests/core/subscriptions/summary.test.ts b/web/tests/core/subscriptions/summary.test.ts
-index 69661d1bb..6b7a688e3 100644
+index 4d9512a33509df924cbe96f14034a0676240cea0..0da3355b1408f89f5d989d16e217d07a780aa61c 100644
 --- a/web/tests/core/subscriptions/summary.test.ts
 +++ b/web/tests/core/subscriptions/summary.test.ts
 @@ -29,7 +29,6 @@ import {
@@ -3351,7 +3441,7 @@ index 69661d1bb..6b7a688e3 100644
    withoutLead,
    withPreview,
  } from '../../../src/core/subscriptions/summary';
-@@ -810,24 +809,6 @@ describe('what the page shows', () => {
+@@ -865,24 +864,6 @@ describe('what the page shows', () => {
      ).toEqual([id(1), id(2), id(3), id(9)]);
    });
  
@@ -3376,7 +3466,7 @@ index 69661d1bb..6b7a688e3 100644
    // the user's own login of the second agent program, as the hub names it while `multi_agent` is on
    const PROGRAM = id(40);
    const refused = { cause: 'provider_refused', blocker: 'manual', since: iso(NOW - 60_000) };
-@@ -896,7 +877,7 @@ describe('what the page shows', () => {
+@@ -951,7 +932,7 @@ describe('what the page shows', () => {
      expect(programRow({ ...login, need: { cause: 'unreadable', blocker: 'manual', since: NOW } }).need).toBeNull();
    });
  
@@ -3385,7 +3475,7 @@ index 69661d1bb..6b7a688e3 100644
      const summary = parseSummary(
        asked(
          NOW,
-@@ -904,12 +885,9 @@ describe('what the page shows', () => {
+@@ -959,12 +940,9 @@ describe('what the page shows', () => {
          variant(NOW, [account(id(1)), programAccount(refused, { state: 'exhausted', figure: figure(0, false) })]),
        ),
      );
@@ -3402,10 +3492,10 @@ index 69661d1bb..6b7a688e3 100644
  
    it('leaves a malformed login of the second program out, and a `program` of any other subscription', () => {
 diff --git a/web/tests/scripts/list-markup.test.ts b/web/tests/scripts/list-markup.test.ts
-index 6b0d321cd..b038ff0d8 100644
+index 5083ffeb20c96edc7e30d03227fefefa3daa7336..60af43b0e2c214f671ef2cff501c85a0165c7360 100644
 --- a/web/tests/scripts/list-markup.test.ts
 +++ b/web/tests/scripts/list-markup.test.ts
-@@ -837,11 +837,6 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
+@@ -839,11 +839,6 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
        'the counted windows of one subscription (at most 3), and the subscriptions of one total – counted or left ' +
        "out (the user's own, at most 200, subscriptions-list.response.json)",
    },
@@ -3418,7 +3508,7 @@ index 6b0d321cd..b038ff0d8 100644
      count: 2,
      reason:
 diff --git a/web/tests/scripts/ten-entries/open-a.json b/web/tests/scripts/ten-entries/open-a.json
-index 649109104..b6b8151f6 100644
+index 649109104a8306056c193621daf1c4e479e945b1..b6b8151f6c8724d7ed59fb52a40897360adbbe8c 100644
 --- a/web/tests/scripts/ten-entries/open-a.json
 +++ b/web/tests/scripts/ten-entries/open-a.json
 @@ -5,9 +5,6 @@
@@ -3432,7 +3522,7 @@ index 649109104..b6b8151f6 100644
    { "file": "src/ui/release/DeployTargetsSection.tsx", "kind": "limit", "what": "MAX_ASK", "count": 1 },
    {
 diff --git a/web/tests/scripts/ten-entries/open-c.json b/web/tests/scripts/ten-entries/open-c.json
-index 9d226182b..2a403980a 100644
+index 9d226182bb7be8f744c8d8d855f9f57e855f13af..2a403980adfbe4e833851ad6113a79fdbed7bf4c 100644
 --- a/web/tests/scripts/ten-entries/open-c.json
 +++ b/web/tests/scripts/ten-entries/open-c.json
 @@ -149,12 +149,6 @@
@@ -3449,7 +3539,7 @@ index 9d226182b..2a403980a 100644
      "file": "src/ui/subscriptions/UrgencyHolds.tsx",
      "kind": "control",
 diff --git a/web/tests/scripts/ten-entries/scan.ts b/web/tests/scripts/ten-entries/scan.ts
-index e29a4306b..fd24cc2ec 100644
+index e29a4306b1b8f693a179737ea57fa3263f3bb049..fd24cc2ec0d837d6fca9ac885dd593b06a66cd78 100644
 --- a/web/tests/scripts/ten-entries/scan.ts
 +++ b/web/tests/scripts/ten-entries/scan.ts
 @@ -27,7 +27,6 @@ export const MOST = 10;
@@ -3461,7 +3551,7 @@ index e29a4306b..fd24cc2ec 100644
  
  /** The components that are "more" controls. */
 diff --git a/web/tests/ui/attention.test.tsx b/web/tests/ui/attention.test.tsx
-index e8a88bf9f..947d1ae3a 100644
+index e8a88bf9f683525f49de0da212375b9631ba7ff4..947d1ae3a3351980704c2aa1921c97e0e8005375 100644
 --- a/web/tests/ui/attention.test.tsx
 +++ b/web/tests/ui/attention.test.tsx
 @@ -1,11 +1,12 @@
@@ -4079,7 +4169,7 @@ index e8a88bf9f..947d1ae3a 100644
    });
  });
 diff --git a/web/tests/ui/github-pull.test.tsx b/web/tests/ui/github-pull.test.tsx
-index c5215b31d..ba6610e01 100644
+index c5215b31dfd9273040c4ae77a87d2c1e30ced167..ba6610e01cfd4ca477433a773f1fe68a86612187 100644
 --- a/web/tests/ui/github-pull.test.tsx
 +++ b/web/tests/ui/github-pull.test.tsx
 @@ -181,6 +181,8 @@ describe('registration', () => {
@@ -4092,7 +4182,7 @@ index c5215b31d..ba6610e01 100644
      expect(DEEP_LINK_ROUTE).toBe(routes[0]!.path);
    });
 diff --git a/web/tests/ui/one-place.test.tsx b/web/tests/ui/one-place.test.tsx
-index 339ed3607..bf5298b59 100644
+index f74bd1146ee8fc0b4b41d971b4eb54ca0ab3cf5b..2683b210a3684bdafc2ee23491452c77ee553c5d 100644
 --- a/web/tests/ui/one-place.test.tsx
 +++ b/web/tests/ui/one-place.test.tsx
 @@ -54,6 +54,10 @@ const OUTSIDE: Readonly<Record<string, string>> = {
@@ -4167,7 +4257,7 @@ index 339ed3607..bf5298b59 100644
      'src/ui/screens/home/Elsewhere.tsx',
      // the way back of the list of the other organizations
      'src/ui/screens/home/ElsewhereScreen.tsx',
-@@ -988,8 +986,9 @@ const SUB_PAGES: Readonly<
+@@ -982,8 +980,9 @@ const SUB_PAGES: Readonly<
      // every task of one situation of the start page: the attention list with its window, searched and ordered. While
      // the start page of net free is on (ADR-1189) its landing page links it from the number of the situation and its
      // way back leads there as well (decided in `HomeSituationScreen`; `LINKS` names every place that links it). With
@@ -4214,7 +4304,7 @@ index 339ed3607..bf5298b59 100644
  
  /** The modules that hold the navigation itself (its entries, the settings pages and the redirects of ADR-642 section
 diff --git a/web/tests/ui/overview.test.tsx b/web/tests/ui/overview.test.tsx
-index b0380d924..db35e49b3 100644
+index b0380d924cc7f111c8120dabb8bffd47b77fa86f..db35e49b38130c51f2b5fb6fd7aa06f38af5c58c 100644
 --- a/web/tests/ui/overview.test.tsx
 +++ b/web/tests/ui/overview.test.tsx
 @@ -1263,4 +1263,45 @@ describe('the open deploy requests at the head of "Waiting for me" (ADR-849 sect
@@ -4264,7 +4354,7 @@ index b0380d924..db35e49b3 100644
 +  });
  });
 diff --git a/web/tests/ui/pull-records.test.tsx b/web/tests/ui/pull-records.test.tsx
-index 179a6940e..33b29727f 100644
+index 89dd8d4110a91ae5dcf2033589f796b19c52f541..40bf35d37f6ed378388d3e4ebabc82a5be78005d 100644
 --- a/web/tests/ui/pull-records.test.tsx
 +++ b/web/tests/ui/pull-records.test.tsx
 @@ -1,19 +1,21 @@
@@ -4303,9 +4393,9 @@ index 179a6940e..33b29727f 100644
  import { mount } from './chat-world';
 +import { readOn } from './reach';
  import { held } from './task-page/kit';
+ import { explained } from './explained';
  
- const PULL: PullRef = { repo: REPO, number: NUMBER };
-@@ -175,15 +178,15 @@ describe('the records of the head', () => {
+@@ -176,15 +179,15 @@ describe('the records of the head', () => {
      expect(t.client.calls.filter((call) => call.target.endsWith('/records'))).toEqual([]);
    });
  
@@ -4324,7 +4414,7 @@ index 179a6940e..33b29727f 100644
        ]),
      );
      features(t, { pull_records: true });
-@@ -202,6 +205,9 @@ describe('the records of the head', () => {
+@@ -203,6 +206,9 @@ describe('the records of the head', () => {
      fireEvent.click(within(review).getByTestId('records.findings.toggle'));
      const rows = await screen.findAllByTestId('records.finding');
      expect(rows.map((row) => row.getAttribute('data-class'))).toEqual(['merge_blocker', 'task_todo', 'hint']);
@@ -4334,7 +4424,7 @@ index 179a6940e..33b29727f 100644
      expect(within(rows[0]!).getByTestId('records.finding.harm')).toHaveTextContent(
        'Something that works stops working',
      );
-@@ -476,58 +482,141 @@ describe('the tasks and their to-dos', () => {
+@@ -478,58 +484,141 @@ describe('the tasks and their to-dos', () => {
    });
  });
  
@@ -4515,7 +4605,7 @@ index 179a6940e..33b29727f 100644
    });
  });
  
-@@ -699,72 +788,23 @@ describe('failed reads', () => {
+@@ -701,72 +790,23 @@ describe('failed reads', () => {
      expect(t.client.of(FINDINGS(t, R1))).toHaveLength(2);
    });
  
@@ -4594,7 +4684,7 @@ index 179a6940e..33b29727f 100644
    });
  });
 diff --git a/web/tests/ui/subscriptions.test.tsx b/web/tests/ui/subscriptions.test.tsx
-index bc77d4cb1..4c04e33db 100644
+index bc77d4cb16864b4605bc5ff40dab2aae97b5022c..4c04e33dbfcd97556b8409774a8bf3ed8fa64c1c 100644
 --- a/web/tests/ui/subscriptions.test.tsx
 +++ b/web/tests/ui/subscriptions.test.tsx
 @@ -6,7 +6,7 @@

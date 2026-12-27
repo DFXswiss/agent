@@ -30,6 +30,7 @@ Die Suche der Übersicht öffnet die Listenseite, weil sie alle Repositories dur
 - **The page of one repository is a page of its own, not the list page.** The rule in 06-web.md section 5.5b asks for ten pull requests and a list page, so `/o/:org/repos/:owner/:name/pulls` is new.
 - **The search of the overview opens the list page**, as on the workgroup's page of the pull requests. The hub takes no search text.
 - **The author is typed by name.** Before, the page offered the authors of up to 1000 loaded pull requests. With ten loaded, such a choice would leave most of them out without saying so.
+- **The filter of the counted pull requests stays.** `counted` goes to the hub with the other filters, and the rows of one filter never stand under another.
 - **Above 1,000 the link says "more than 1,000"**, because the hub counts no further.
 - **A live update reads the pages the list holds again**, so a reader further down keeps the place.
 - **The list page of the repositories no longer repeats the note of the blocked ones**: each row names its red branch, and the filter shows them alone.

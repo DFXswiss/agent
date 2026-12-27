@@ -1,9 +1,9 @@
 diff --git a/contracts/enums/ui-views.json b/contracts/enums/ui-views.json
-index 5c498fe0e..0b652425f 100644
+index 57fb5bf6216ce1ddde354e9931dd3c3c28270c60..3692caa8ffb36f543c23a5af118a8c6263740d88 100644
 --- a/contracts/enums/ui-views.json
 +++ b/contracts/enums/ui-views.json
-@@ -104,7 +104,11 @@
-       "/o/:org/w/:wg/pulls/obligations"
+@@ -105,7 +105,11 @@
+       "/o/:org/w/:wg/pulls/release-keys"
      ],
      "starts": ["/o/:org/starts"],
 -    "wg-settings": ["/o/:org/w/:wg/settings"],
@@ -15,7 +15,7 @@ index 5c498fe0e..0b652425f 100644
      "monitoring": ["/o/:org/monitoring"],
      "monitoring.unassigned": ["/o/:org/monitoring/unassigned"],
      "monitoring.runners": ["/o/:org/monitoring/runner-usage"],
-@@ -210,6 +214,7 @@
+@@ -211,6 +215,7 @@
        "/github/:owner/:repo/pull/:number",
        "/github/:owner/:repo/pull/:number/all",
        "/github/:owner/:repo/pull/:number/ci-starts/:wg",
@@ -25,7 +25,7 @@ index 5c498fe0e..0b652425f 100644
        "/github/:owner/endpoints",
 diff --git a/docs/platform/hub-call-inventory/routes/GET_github_owner_repo_pull_number_merge-history_org_wg.md b/docs/platform/hub-call-inventory/routes/GET_github_owner_repo_pull_number_merge-history_org_wg.md
 new file mode 100644
-index 000000000..63a50e627
+index 0000000000000000000000000000000000000000..63a50e62764c08e42d86a0ed132e3260b7e0407b
 --- /dev/null
 +++ b/docs/platform/hub-call-inventory/routes/GET_github_owner_repo_pull_number_merge-history_org_wg.md
 @@ -0,0 +1,3 @@
@@ -34,7 +34,7 @@ index 000000000..63a50e627
 +| GET | `/github/{owner}/{repo}/pull/{number}/merge-history/{org}/{wg}` | anon | plain | not measured |
 diff --git a/docs/platform/hub-call-inventory/routes/GET_o_org_w_wg_settings_merge-grants.md b/docs/platform/hub-call-inventory/routes/GET_o_org_w_wg_settings_merge-grants.md
 new file mode 100644
-index 000000000..dffbce20c
+index 0000000000000000000000000000000000000000..dffbce20cf6144e70e8dfb8a463b08f73d855ee3
 --- /dev/null
 +++ b/docs/platform/hub-call-inventory/routes/GET_o_org_w_wg_settings_merge-grants.md
 @@ -0,0 +1,3 @@
@@ -43,7 +43,7 @@ index 000000000..dffbce20c
 +| GET | `/o/{org}/w/{wg}/settings/merge-grants` | anon | plain | not measured |
 diff --git a/docs/platform/hub-call-inventory/routes/GET_o_org_w_wg_settings_merge-managers.md b/docs/platform/hub-call-inventory/routes/GET_o_org_w_wg_settings_merge-managers.md
 new file mode 100644
-index 000000000..c9e3f147d
+index 0000000000000000000000000000000000000000..c9e3f147d0810504966ab2f82053e67d47747962
 --- /dev/null
 +++ b/docs/platform/hub-call-inventory/routes/GET_o_org_w_wg_settings_merge-managers.md
 @@ -0,0 +1,3 @@
@@ -51,7 +51,7 @@ index 000000000..c9e3f147d
 +|---|---|---|---|---|
 +| GET | `/o/{org}/w/{wg}/settings/merge-managers` | anon | plain | not measured |
 diff --git a/docs/platform/measurements/response-times.csv b/docs/platform/measurements/response-times.csv
-index c5a80ea43..0707cc94d 100644
+index d4c18297847c19f18454726b7f8516b83bd6f407..c1a9a29886c5939d2156898d2129acf60ebbe8c2 100644
 --- a/docs/platform/measurements/response-times.csv
 +++ b/docs/platform/measurements/response-times.csv
 @@ -33,6 +33,8 @@ GET /github/{owner}/{repo}/pull/{number}/all,0.5,2026-12-26T09:30:36.613Z,
@@ -63,7 +63,7 @@ index c5a80ea43..0707cc94d 100644
  GET /icons/{name},0.4,2026-12-26T10:15:19.631Z,
  
  GET /invite,0.6,2026-12-26T09:30:36.487Z,
-@@ -231,6 +233,10 @@ GET /o/{org}/w/{wg}/pulls/people,0.6,2026-12-26T09:30:36.543Z,
+@@ -233,6 +235,10 @@ GET /o/{org}/w/{wg}/pulls/release-keys,1.9,2026-12-26T18:09:48.160Z,
  
  GET /o/{org}/w/{wg}/settings,0.5,2026-12-26T09:30:36.552Z,
  
@@ -75,10 +75,10 @@ index c5a80ea43..0707cc94d 100644
  
  GET /o/{org}/whiteboard,0.5,2026-12-26T09:30:36.528Z,
 diff --git a/docs/platform/spec/06-web.md b/docs/platform/spec/06-web.md
-index 6b5078fd8..2829f4a7d 100644
+index 5549acf72c7f4de8cc13c5d0759d76ae98e7de54..40e8eb337c5bb68d46fe938d371460d56f224065 100644
 --- a/docs/platform/spec/06-web.md
 +++ b/docs/platform/spec/06-web.md
-@@ -327,6 +327,12 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
+@@ -330,6 +330,12 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
  - Route: `/o/:org/w/:wg/settings`
    - Screen: workgroup settings: repositories, protected branches, PR draft default (§8.1)
    - Right: wg:read (edit: wg:write)
@@ -91,7 +91,7 @@ index 6b5078fd8..2829f4a7d 100644
  - Route: `/o/:org/devices`
    - Screen: devices (§7.3)
    - Right: org:member (edit: admin / private-org writer)
-@@ -371,6 +377,9 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
+@@ -374,6 +380,9 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
  - Route: `/github/:owner/:repo/pull/:number/ci-starts/:wg`
    - Screen: the full list of the starts of checks of that pull request in one workgroup, newest first, 20 a page from the hub while scrolling, with search and the orders newest and oldest first (§5.6b, ADR-796; docs/platform/pull-request-records.md, "The comments end"); only while the hub has `ci_start_action` on, else it says that the action is off
    - Right: user (the starts: wg:read)
@@ -101,7 +101,7 @@ index 6b5078fd8..2829f4a7d 100644
  - Route: `/github/:owner`
    - Screen: the overview page of a GitHub owner: its maintained repositories with their pull requests, branches, release pull requests, test runs and endpoints (§5.6c, ADR-2895); outside the navigation tree, reached by its address
    - Right: user (every repository: org:member)
-@@ -3761,6 +3770,9 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
+@@ -3784,6 +3793,9 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
  - While the hub has `merge_requests` on, the card "Merge by the hub" of each workgroup that links the pull request is the first card of the page, above the links.
    What stands below loads meanwhile and is shown once these cards have their first answers, after 2 seconds at the latest (`MergeSections`).
    A card without its first answer by then keeps a fixed height from that moment on and scrolls inside, so what stands below never jumps.
@@ -111,7 +111,7 @@ index 6b5078fd8..2829f4a7d 100644
  - The page: the heading `Pull request <owner>/<name>#<n>` with "Open on GitHub", then the verified links newest first, each with its organization and workgroup and its one row of §5.6 (`PullRow`: state, merged or closed as the hub keeps it, conflict, linked task, responsible person, verdict, auto-merge, actions by the user's rights).
  - The overview shows the first ten links and then "Show all {n}" to the sub-page `/github/:owner/:repo/pull/:number/all`.
  - The sub-page lists every link in the shared sub-page shell (list `pulls.deeplink`), newest first or oldest first (`?sort=oldest`), with the same lines of what could not be searched; its way back leads to the overview, which has "Try again".
-@@ -4515,6 +4527,9 @@ The data behind these three pages, as the hub delivers it (where each value stan
+@@ -4547,6 +4559,9 @@ The data behind these three pages, as the hub delivers it (where each value stan
  - Workgroup settings (`/o/:org/w/:wg/settings`, `wg:write`): optional repository allow-list (`owner/name`, validated
    with the regex of `03-api.md` §9; empty = every repository of the GitHub connection, ADR-054), protected branch patterns (defaults prefilled), PR draft default; saved as
    `settings.workgroup` event (latest wins; concurrent edit warning when a newer event arrived meanwhile).
@@ -122,7 +122,7 @@ index 6b5078fd8..2829f4a7d 100644
  **Several accounts, company accounts, defaults (KOR-47, ADR-078).**
  Below the primary connection the section lists the
 diff --git a/scripts/hub_test_volume.py b/scripts/hub_test_volume.py
-index a2f1591ae..85d01364b 100644
+index a2f1591aec2178bdf6339d3b2f48a030002b317c..85d01364b2c587e48ccc8e7034644ef328d135bf 100644
 --- a/scripts/hub_test_volume.py
 +++ b/scripts/hub_test_volume.py
 @@ -162,6 +162,7 @@ COUNTS: dict[str, int] = {
@@ -189,10 +189,10 @@ index a2f1591ae..85d01364b 100644
          """The org's setting of the open pull request overview with `count` repositories (ADR-1516 section 1), the core
          repository of `core_pulls` first, as an admin's `PUT` stores it - one row, inserted directly like the core pull
 diff --git a/src/agent_hub/static_routes.py b/src/agent_hub/static_routes.py
-index 5fad34e45..8ca4fb945 100644
+index 14d3eff57eae21eefe1e7ab00022ad3ccadf77a2..85f01e47a81fa168b441fe2c62e577009e163743 100644
 --- a/src/agent_hub/static_routes.py
 +++ b/src/agent_hub/static_routes.py
-@@ -137,6 +137,8 @@ SPA_ROUTES = (
+@@ -139,6 +139,8 @@ SPA_ROUTES = (
      "/o/{org}/open-pulls/all",
      "/o/{org}/starts",
      "/o/{org}/w/{wg}/settings",
@@ -201,7 +201,7 @@ index 5fad34e45..8ca4fb945 100644
      "/o/{org}/devices",
      "/o/{org}/monitoring",
      "/o/{org}/monitoring/unassigned",
-@@ -213,6 +215,8 @@ SPA_ROUTES = (
+@@ -215,6 +217,8 @@ SPA_ROUTES = (
      # every start of checks of that pull request in one workgroup, the sub-page of its section "Heavy checks"
      # (docs/platform/pull-request-records.md, "The comments end")
      "/github/{owner}/{repo}/pull/{number}/ci-starts/{wg}",
@@ -211,7 +211,7 @@ index 5fad34e45..8ca4fb945 100644
      "/deploy/{target}/{request}",
      # its sub-page of every approval key of the person (calm pages C3 and C4)
 diff --git a/tests/platform/hub/core/test_static_headers.py b/tests/platform/hub/core/test_static_headers.py
-index b73ecaec6..0519187ed 100644
+index 244f2737e0591f5dff1ef59f0316b9a22e1b4efb..949a81bc91c8a323eadb86fc241a2c3c148c8506 100644
 --- a/tests/platform/hub/core/test_static_headers.py
 +++ b/tests/platform/hub/core/test_static_headers.py
 @@ -36,6 +36,10 @@ EXPECTED_HEADERS = {
@@ -225,16 +225,16 @@ index b73ecaec6..0519187ed 100644
  INDEX_HTML = b'<!doctype html><html><head><script type="module" src="/assets/app-1a2b.js"></script></head></html>'
  
  router = HubRouter()
-@@ -315,7 +319,7 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
-     # organizations' KAS logins (ADR-418): a direct load of either was answered 404; and the backlog of a topic, a view
+@@ -316,7 +320,7 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
      # of the topic shell, with the full lists of one sprint and of the backlog proper (WM-21), routes of work management
-     # too; and the overview page of a GitHub owner with the three lists behind its figures (ADR-2895)
--    assert len(SPA_ROUTES) == 140
-+    assert len(SPA_ROUTES) == 143
+     # too; and the overview page of a GitHub owner with the three lists behind its figures (ADR-2895); and the full list
+     # of the person's approval keys below a workgroup's pull requests page (ADR-1821)
+-    assert len(SPA_ROUTES) == 141
++    assert len(SPA_ROUTES) == 144
+     assert "/o/{org}/w/{wg}/pulls/release-keys" in SPA_ROUTES
      assert {"/o/{org}/t/{task}/todos", "/subscriptions/access/kas"} <= set(SPA_ROUTES)
      assert {
-         "/o/{org}/topics/{topic}/board",
-@@ -351,6 +355,10 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
+@@ -353,6 +357,10 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
      assert "/o/{org}/t/{task}/children" in SPA_ROUTES
      assert {"/github/{owner}/{repo}/pull/{number}", "/github/{owner}/{repo}/pull/{number}/all"} <= set(SPA_ROUTES)
      assert "/github/{owner}/{repo}/pull/{number}/ci-starts/{wg}" in SPA_ROUTES
@@ -245,7 +245,7 @@ index b73ecaec6..0519187ed 100644
      owner = "/github/{owner}"
      assert {owner, f"{owner}/tests", f"{owner}/endpoints", f"{owner}/ignored"} <= set(SPA_ROUTES)
      assert {"/o/{org}/open-pulls", "/o/{org}/open-pulls/all", "/o/{org}/settings/pull-overview"} <= set(SPA_ROUTES)
-@@ -478,6 +486,8 @@ def test_spa_routes_are_the_routes_of_the_web_client() -> None:
+@@ -479,6 +487,8 @@ def test_spa_routes_are_the_routes_of_the_web_client() -> None:
          "/GITHUB/DFXswiss/agent/pull/1526/ALL/",
          # the sub-page of every start of checks in one workgroup (its route of `SPA_ROUTES`)
          "/github/DFXswiss/agent/pull/1526/ci-starts/0193002d-0000-7000-8000-000000000002",
@@ -254,7 +254,7 @@ index b73ecaec6..0519187ed 100644
      ],
  )
  def test_the_deep_link_of_a_pull_request_serves_the_page(web: HubHarness, path: str) -> None:
-@@ -537,6 +547,7 @@ DEEP_LINK_PATHS = (
+@@ -538,6 +548,7 @@ DEEP_LINK_PATHS = (
      "/github/DFXswiss/agent/pull/1526",
      "/github/DFXswiss/agent/pull/1526/all",
      "/github/DFXswiss/agent/pull/1526/ci-starts/0193002d-0000-7000-8000-000000000002",
@@ -263,7 +263,7 @@ index b73ecaec6..0519187ed 100644
      "/github/DFXswiss/agent/issues/1526",
  )
 diff --git a/web/e2e/volume/github-pull.spec.ts b/web/e2e/volume/github-pull.spec.ts
-index 82c62c036..4a5bcca94 100644
+index 82c62c036cfbc031a212ff03fa951e77e50077c4..4a5bcca946dc208396e3ce6b4660b469812fb575 100644
 --- a/web/e2e/volume/github-pull.spec.ts
 +++ b/web/e2e/volume/github-pull.spec.ts
 @@ -3,7 +3,9 @@
@@ -302,7 +302,7 @@ index 82c62c036..4a5bcca94 100644
 +  });
 +});
 diff --git a/web/e2e/volume/wg-settings.spec.ts b/web/e2e/volume/wg-settings.spec.ts
-index 21f03749a..20cc2dd0b 100644
+index 21f03749a248fa5238fb237074104b13cad93aa2..20cc2dd0be9b559cac7d1b20fade325c766c8dc3 100644
 --- a/web/e2e/volume/wg-settings.spec.ts
 +++ b/web/e2e/volume/wg-settings.spec.ts
 @@ -1,11 +1,19 @@
@@ -352,7 +352,7 @@ index 21f03749a..20cc2dd0b 100644
 +  });
 +});
 diff --git a/web/src/core/i18n/lazy/merge.de.json b/web/src/core/i18n/lazy/merge.de.json
-index 480c81cc7..da1c526fd 100644
+index 5f87da4811e915f8edda1a787746623462a114c0..e6e01f3b93c950ff1675a3a4be0221ca97abd3c6 100644
 --- a/web/src/core/i18n/lazy/merge.de.json
 +++ b/web/src/core/i18n/lazy/merge.de.json
 @@ -458,7 +458,6 @@
@@ -405,7 +405,7 @@ index 480c81cc7..da1c526fd 100644
 +  "history.invalid": "Diese Adresse nennt keinen Merge eines Pull Requests."
  }
 diff --git a/web/src/core/i18n/lazy/merge.en.json b/web/src/core/i18n/lazy/merge.en.json
-index fd1a85e6b..a281c419c 100644
+index 216c50615c43e6051b7622834d986951ab858566..1c7c1977a50eb4915393cc51a4307b2531cc3c46 100644
 --- a/web/src/core/i18n/lazy/merge.en.json
 +++ b/web/src/core/i18n/lazy/merge.en.json
 @@ -458,7 +458,6 @@
@@ -458,10 +458,10 @@ index fd1a85e6b..a281c419c 100644
 +  "history.invalid": "This address names no merge of a pull request."
  }
 diff --git a/web/src/core/lists/ids.ts b/web/src/core/lists/ids.ts
-index 52a868c2a..46d6c5858 100644
+index dd88506cde964b11aa36b66dd0da51db451b77bf..5844255e9068857b6a3c51cc4880cf4e1b115884 100644
 --- a/web/src/core/lists/ids.ts
 +++ b/web/src/core/lists/ids.ts
-@@ -95,6 +95,9 @@ export const LIST_IDS = [
+@@ -97,6 +97,9 @@ export const LIST_IDS = [
    // every start of checks of one pull request in one workgroup, newest first, 20 a page from the hub (the sub-page of
    // the section "Heavy checks" of its page; docs/platform/pull-request-records.md, "The comments end")
    'ci.starts',
@@ -471,7 +471,7 @@ index 52a868c2a..46d6c5858 100644
    // every approval key of the person on the sub-page of a production deploy request (ADR-849 section 7, C3 and C4)
    'deploy.keys',
    // the history of a task (ADR-455 section 1)
-@@ -122,6 +125,10 @@ export const LIST_IDS = [
+@@ -124,6 +127,10 @@ export const LIST_IDS = [
    'subscriptions.limits',
    // the record of the production log queries of a workgroup (ADR-775 section 3)
    'wg-settings.logs',
@@ -483,7 +483,7 @@ index 52a868c2a..46d6c5858 100644
    'starts.tree',
    // the subscriptions of other owners the sessions of the user may use, one list per group of "My subscriptions":
 diff --git a/web/src/core/merges/api.ts b/web/src/core/merges/api.ts
-index fec1eb54c..95ab06f35 100644
+index fec1eb54ccff8de6eacf32d1a66ecd5b2fee4f63..95ab06f3523fe67de69446b409038459e153d3e0 100644
 --- a/web/src/core/merges/api.ts
 +++ b/web/src/core/merges/api.ts
 @@ -9,21 +9,21 @@
@@ -734,7 +734,7 @@ index fec1eb54c..95ab06f35 100644
  /** Makes one person a merge manager (an admin of the organization, as the hub allows). */
 diff --git a/web/src/core/merges/history.ts b/web/src/core/merges/history.ts
 new file mode 100644
-index 000000000..5e9e3551a
+index 0000000000000000000000000000000000000000..5e9e3551a8fde374c8e89dbf0e957a509793469e
 --- /dev/null
 +++ b/web/src/core/merges/history.ts
 @@ -0,0 +1,55 @@
@@ -794,7 +794,7 @@ index 000000000..5e9e3551a
 +  return { kind: 'events', events, next: nextOf(answer) };
 +}
 diff --git a/web/src/core/merges/live.ts b/web/src/core/merges/live.ts
-index 9e244a9a5..9e300bfdd 100644
+index 9e244a9a540b2d349bd193f37a625c43226cddab..9e300bfddadf4a2bc7386d47092d705a20873a7c 100644
 --- a/web/src/core/merges/live.ts
 +++ b/web/src/core/merges/live.ts
 @@ -15,12 +15,3 @@ export function nextReadIn(request: Pick<MergeRequest, 'state'> | null, visible:
@@ -811,11 +811,11 @@ index 9e244a9a5..9e300bfdd 100644
 -  return [...mine].sort((a, b) => b.updated_at.localeCompare(a.updated_at))[0] ?? null;
 -}
 diff --git a/web/src/core/monitoring/views.ts b/web/src/core/monitoring/views.ts
-index d45c9e55a..4fa6a9ddf 100644
+index 0425b092710e09dcdd1af6efa9709a7ad72d509e..073cbb2f0064a062409754e57cfd2f9755279879 100644
 --- a/web/src/core/monitoring/views.ts
 +++ b/web/src/core/monitoring/views.ts
-@@ -46,7 +46,11 @@ export const VIEW_PATTERNS = {
-     '/o/:org/w/:wg/pulls/obligations',
+@@ -47,7 +47,11 @@ export const VIEW_PATTERNS = {
+     '/o/:org/w/:wg/pulls/release-keys',
    ],
    starts: ['/o/:org/starts'],
 -  'wg-settings': ['/o/:org/w/:wg/settings'],
@@ -827,7 +827,7 @@ index d45c9e55a..4fa6a9ddf 100644
    monitoring: ['/o/:org/monitoring'],
    'monitoring.unassigned': ['/o/:org/monitoring/unassigned'],
    'monitoring.runners': ['/o/:org/monitoring/runner-usage'],
-@@ -172,6 +176,8 @@ export const VIEW_PATTERNS = {
+@@ -173,6 +177,8 @@ export const VIEW_PATTERNS = {
      '/github/:owner/:repo/pull/:number/all',
      // every start of checks of that pull request in one workgroup (docs/platform/pull-request-records.md)
      '/github/:owner/:repo/pull/:number/ci-starts/:wg',
@@ -838,7 +838,7 @@ index d45c9e55a..4fa6a9ddf 100644
      '/github/:owner/tests',
 diff --git a/web/src/ui/merges/MergeGrantsAll.tsx b/web/src/ui/merges/MergeGrantsAll.tsx
 new file mode 100644
-index 000000000..120729fb2
+index 0000000000000000000000000000000000000000..120729fb26b06d37993977397bf635a11a5f7b49
 --- /dev/null
 +++ b/web/src/ui/merges/MergeGrantsAll.tsx
 @@ -0,0 +1,114 @@
@@ -957,7 +957,7 @@ index 000000000..120729fb2
 +  );
 +}
 diff --git a/web/src/ui/merges/MergeGrantsSection.tsx b/web/src/ui/merges/MergeGrantsSection.tsx
-index efd5ce01a..c7bcf73c3 100644
+index efd5ce01a8a6b6e931b306748f861aa414751306..c7bcf73c3c8a29853504c7151ac993c265695670 100644
 --- a/web/src/ui/merges/MergeGrantsSection.tsx
 +++ b/web/src/ui/merges/MergeGrantsSection.tsx
 @@ -11,22 +11,23 @@
@@ -1210,7 +1210,7 @@ index efd5ce01a..c7bcf73c3 100644
  }
 diff --git a/web/src/ui/merges/MergeHistory.tsx b/web/src/ui/merges/MergeHistory.tsx
 new file mode 100644
-index 000000000..274d413d7
+index 0000000000000000000000000000000000000000..274d413d7ba27c071bafd55b0f4e7c0cd5f7cce5
 --- /dev/null
 +++ b/web/src/ui/merges/MergeHistory.tsx
 @@ -0,0 +1,152 @@
@@ -1368,7 +1368,7 @@ index 000000000..274d413d7
 +}
 diff --git a/web/src/ui/merges/MergeHistoryAll.tsx b/web/src/ui/merges/MergeHistoryAll.tsx
 new file mode 100644
-index 000000000..6658b4543
+index 0000000000000000000000000000000000000000..6658b45437d3a3338d5429d86241d8e649a7c8eb
 --- /dev/null
 +++ b/web/src/ui/merges/MergeHistoryAll.tsx
 @@ -0,0 +1,132 @@
@@ -1506,7 +1506,7 @@ index 000000000..6658b4543
 +}
 diff --git a/web/src/ui/merges/MergeManagersAll.tsx b/web/src/ui/merges/MergeManagersAll.tsx
 new file mode 100644
-index 000000000..da3c9f159
+index 0000000000000000000000000000000000000000..da3c9f159627421c01fbfee727d3fe33d340e9bd
 --- /dev/null
 +++ b/web/src/ui/merges/MergeManagersAll.tsx
 @@ -0,0 +1,116 @@
@@ -1627,7 +1627,7 @@ index 000000000..da3c9f159
 +  );
 +}
 diff --git a/web/src/ui/merges/MergeManagersSection.tsx b/web/src/ui/merges/MergeManagersSection.tsx
-index 1ff9900b3..3d0c0d3a8 100644
+index 1ff9900b3e38cfde82479727b9729ab04db69ca1..3d0c0d3a8a5507992f0c76864e74c5f3de54e980 100644
 --- a/web/src/ui/merges/MergeManagersSection.tsx
 +++ b/web/src/ui/merges/MergeManagersSection.tsx
 @@ -4,19 +4,22 @@
@@ -1897,7 +1897,7 @@ index 1ff9900b3..3d0c0d3a8 100644
          )
        ) : (
 diff --git a/web/src/ui/merges/MergeRequestSection.tsx b/web/src/ui/merges/MergeRequestSection.tsx
-index 15bbaa70a..e4fd2d531 100644
+index 32e8b32e14b7a3b82c6176f72ef1425ad8e2c132..f0785911a4caa79a713667810d723227386c7e7e 100644
 --- a/web/src/ui/merges/MergeRequestSection.tsx
 +++ b/web/src/ui/merges/MergeRequestSection.tsx
 @@ -16,9 +16,9 @@
@@ -2284,7 +2284,7 @@ index 15bbaa70a..e4fd2d531 100644
      } finally {
        setBusy(false);
      }
-@@ -787,7 +605,7 @@ export function MergeRequestSection({
+@@ -784,7 +602,7 @@ export function MergeRequestSection({
        )}
        {current !== null && (
          <Current
@@ -2295,7 +2295,7 @@ index 15bbaa70a..e4fd2d531 100644
            history={history}
 diff --git a/web/src/ui/merges/pages.ts b/web/src/ui/merges/pages.ts
 new file mode 100644
-index 000000000..78834003b
+index 0000000000000000000000000000000000000000..78834003ba7cfc5b5e044c9c32a9604c2a073821
 --- /dev/null
 +++ b/web/src/ui/merges/pages.ts
 @@ -0,0 +1,86 @@
@@ -2386,7 +2386,7 @@ index 000000000..78834003b
 +  };
 +}
 diff --git a/web/src/ui/merges/parts.tsx b/web/src/ui/merges/parts.tsx
-index 1dac9ab84..9e5d2b7c4 100644
+index 1dac9ab8428239b88760c95fca7b8a984f88aa49..9e5d2b7c40888efd232743dc2fedc87dc49b9af2 100644
 --- a/web/src/ui/merges/parts.tsx
 +++ b/web/src/ui/merges/parts.tsx
 @@ -1,10 +1,13 @@
@@ -2507,19 +2507,19 @@ index 1dac9ab84..9e5d2b7c4 100644
  interface PersonChoice {
    readonly id: string;
 diff --git a/web/src/ui/release/ReleaseCard.tsx b/web/src/ui/release/ReleaseCard.tsx
-index be2a0cb18..949ac4b6c 100644
+index 6a21b1e0a902941208eb00a64eb7e3378f5cbb56..04438cdff38ee59dd612465afcbc020848cf4a4d 100644
 --- a/web/src/ui/release/ReleaseCard.tsx
 +++ b/web/src/ui/release/ReleaseCard.tsx
-@@ -5,7 +5,7 @@
- // only then. Every read goes through the Agent API.
+@@ -6,7 +6,7 @@
+ // and are read only then. Every read goes through the Agent API.
  import { useEffect, useState } from 'react';
  import { createPortal } from 'react-dom';
 -import { listGrants } from '../../core/merges/api';
 +import { holdsGrant } from '../../core/merges/api';
- import { opensReleaseFlow, REQUIRED_KEYS } from '../../core/release/approvalKeys';
+ import { opensReleaseFlow, releaseKeysPath } from '../../core/release/approvalKeys';
  import { mergeRequestsOn } from '../../core/work/features';
  import { Card } from '../calm/Card';
-@@ -25,11 +25,9 @@ export function useReleaseGrant(wg: string, on: boolean): boolean {
+@@ -26,11 +26,9 @@ export function useReleaseGrant(wg: string, on: boolean): boolean {
    useEffect(() => {
      if (!on || app.userId === null) return undefined;
      let live = true;
@@ -2535,7 +2535,7 @@ index be2a0cb18..949ac4b6c 100644
      );
      return () => {
 diff --git a/web/src/ui/screens/github-pull/routes.tsx b/web/src/ui/screens/github-pull/routes.tsx
-index 348a0084d..8433680e0 100644
+index 348a0084d76c45f9af8efbf10da95146936c7ba0..8433680e00062ff8b47bd7b328b94a1850380fd2 100644
 --- a/web/src/ui/screens/github-pull/routes.tsx
 +++ b/web/src/ui/screens/github-pull/routes.tsx
 @@ -1,19 +1,22 @@
@@ -2567,7 +2567,7 @@ index 348a0084d..8433680e0 100644
 +  { path: '/github/:owner/:repo/pull/:number/merge-history/:org/:wg', element: <MergeHistoryAllScreen /> },
  ];
 diff --git a/web/src/ui/screens/wg-settings/routes.tsx b/web/src/ui/screens/wg-settings/routes.tsx
-index fd94b6f85..cc49d8b48 100644
+index fd94b6f851c1a0731ca8af6a9260c69615a341b5..cc49d8b48c4556d41ce95cec034adb10d62ee9ae 100644
 --- a/web/src/ui/screens/wg-settings/routes.tsx
 +++ b/web/src/ui/screens/wg-settings/routes.tsx
 @@ -1,7 +1,14 @@
@@ -2588,7 +2588,7 @@ index fd94b6f85..cc49d8b48 100644
 +  { path: '/o/:org/w/:wg/settings/merge-managers', element: <MergeManagersAllScreen /> },
 +];
 diff --git a/web/src/ui/screens/workgroups/nav.ts b/web/src/ui/screens/workgroups/nav.ts
-index c2f07a7ec..e8103d04f 100644
+index c2f07a7ec2534acd4fce18cd43f97e898114ea17..e8103d04f99e9677678db87b5f2333878f9a26fa 100644
 --- a/web/src/ui/screens/workgroups/nav.ts
 +++ b/web/src/ui/screens/workgroups/nav.ts
 @@ -1,5 +1,5 @@
@@ -2611,13 +2611,13 @@ index c2f07a7ec..e8103d04f 100644
    },
  ];
 diff --git a/web/tests/core/explanations/execution.json b/web/tests/core/explanations/execution.json
-index 24d3cffe2..0f983ed01 100644
+index 76f4f1c62650070ae421b08930283d70401d42d3..15fd072ff2eede348db500eac03b863d8c7ff2fc 100644
 --- a/web/tests/core/explanations/execution.json
 +++ b/web/tests/core/explanations/execution.json
-@@ -224,14 +224,13 @@
+@@ -203,14 +203,13 @@
+     "merge.freeze.failed": "error",
      "merge.freeze.on": "state",
      "merge.freeze.read_only": "state",
-     "merge.github_note": "open",
 -    "merge.grants.cut": "state",
      "merge.grants.failed": "error",
      "merge.grants.none": "empty",
@@ -2630,7 +2630,7 @@ index 24d3cffe2..0f983ed01 100644
      "merge.history.refused": "error",
      "merge.line.cancelled": "state",
      "merge.line.closed": "state",
-@@ -240,12 +239,12 @@
+@@ -219,12 +218,12 @@
      "merge.line.queued": "state",
      "merge.line.refused": "error",
      "merge.line.waits": "state",
@@ -2645,7 +2645,7 @@ index 24d3cffe2..0f983ed01 100644
      "merge.reason.approvals_missing": "error",
      "merge.reason.assessment_failed": "error",
 diff --git a/web/tests/core/merges/merges.test.ts b/web/tests/core/merges/merges.test.ts
-index bb2badb24..9ab49f19a 100644
+index bb2badb24fd176a79763520da1cd9a847c2ca77c..9ab49f19a7747cf364289116dfd9fd7474ccbb14 100644
 --- a/web/tests/core/merges/merges.test.ts
 +++ b/web/tests/core/merges/merges.test.ts
 @@ -5,10 +5,11 @@ import { describe, expect, it } from 'vitest';
@@ -2956,7 +2956,7 @@ index bb2badb24..9ab49f19a 100644
 -  });
  });
 diff --git a/web/tests/scripts/ten-entries/open-a.json b/web/tests/scripts/ten-entries/open-a.json
-index 86ae9da31..95d95e292 100644
+index 1b6a829c14b02d814bf0eab62618615346ca1659..4384e56435d858d9cda9b49591e7e1ddefef70c7 100644
 --- a/web/tests/scripts/ten-entries/open-a.json
 +++ b/web/tests/scripts/ten-entries/open-a.json
 @@ -1,8 +1,4 @@
@@ -2968,7 +2968,7 @@ index 86ae9da31..95d95e292 100644
    { "file": "src/ui/pulls/Involved.tsx", "kind": "markup", "what": "list-markup.test.ts", "count": 1 },
    { "file": "src/ui/pulls/LinkList.tsx", "kind": "list", "what": "WindowedList", "count": 1 },
    { "file": "src/ui/records/PullRecords.tsx", "kind": "control", "what": "records.load_more", "count": 1 },
-@@ -25,7 +21,6 @@
+@@ -24,7 +20,6 @@
    { "file": "src/ui/release/ReleaseSection.tsx", "kind": "limit", "what": "places.length", "count": 1 },
    { "file": "src/ui/release/ReleaseSection.tsx", "kind": "limit", "what": "request.lines.length", "count": 1 },
    { "file": "src/ui/release/ReleaseSection.tsx", "kind": "request", "what": "src/core/deploy/targets.ts", "count": 1 },
@@ -2977,7 +2977,7 @@ index 86ae9da31..95d95e292 100644
      "file": "src/ui/screens/deploy/DeployApprovalScreen.tsx",
      "kind": "control",
 diff --git a/web/tests/ui/github-pull.test.tsx b/web/tests/ui/github-pull.test.tsx
-index c5215b31d..793f71a23 100644
+index c5215b31dfd9273040c4ae77a87d2c1e30ced167..793f71a230b42edf22d01d811d36d2c001ed6bd6 100644
 --- a/web/tests/ui/github-pull.test.tsx
 +++ b/web/tests/ui/github-pull.test.tsx
 @@ -181,6 +181,7 @@ describe('registration', () => {
@@ -2990,7 +2990,7 @@ index c5215b31d..793f71a23 100644
    });
 diff --git a/web/tests/ui/merge-lists.test.tsx b/web/tests/ui/merge-lists.test.tsx
 new file mode 100644
-index 000000000..6fc7fedcc
+index 0000000000000000000000000000000000000000..6fc7fedccdb8029e6bc16b4e3e7c98c439b59235
 --- /dev/null
 +++ b/web/tests/ui/merge-lists.test.tsx
 @@ -0,0 +1,266 @@
@@ -3261,10 +3261,10 @@ index 000000000..6fc7fedcc
 +  });
 +});
 diff --git a/web/tests/ui/merge-requests.test.tsx b/web/tests/ui/merge-requests.test.tsx
-index 10b378a2a..66c92e2ab 100644
+index f5a970c05b747aba37b86bfa70e9f090d07035a3..c6a96137f8705de816067d8dab65900989efc5af 100644
 --- a/web/tests/ui/merge-requests.test.tsx
 +++ b/web/tests/ui/merge-requests.test.tsx
-@@ -296,6 +296,8 @@ describe('merge by the hub', () => {
+@@ -297,6 +297,8 @@ describe('merge by the hub', () => {
      t.client.on(auditPath(t), () => ({ rows: [auditRow(REQUEST_ID, { origin: 'coordinator' })] }));
      renderSection(t);
      expect(await screen.findByTestId('merge.line')).toHaveAttribute('data-state', 'waits');
@@ -3273,7 +3273,7 @@ index 10b378a2a..66c92e2ab 100644
      state = 'running';
      await act(() => vi.advanceTimersByTimeAsync(30000));
      await waitFor(() => expect(screen.getByTestId('merge.line')).toHaveTextContent('The hub is merging.'));
-@@ -551,19 +553,14 @@ describe('merge by the hub', () => {
+@@ -552,19 +554,14 @@ describe('merge by the hub', () => {
      expect(screen.getByTestId('merge.request.state')).toHaveAttribute('data-state', 'refused');
    });
  
@@ -3296,7 +3296,7 @@ index 10b378a2a..66c92e2ab 100644
      });
      renderSection(t);
      const failed = await screen.findByTestId('merge.history.failed');
-@@ -571,8 +568,16 @@ describe('merge by the hub', () => {
+@@ -572,8 +569,16 @@ describe('merge by the hub', () => {
      expect(failed).toHaveTextContent('The decision history could not be read.');
      up = true;
      fireEvent.click(screen.getByTestId('merge.history.retry'));
@@ -3314,7 +3314,7 @@ index 10b378a2a..66c92e2ab 100644
    });
  
    it('says when the hub cannot be read and reads again on request', async () => {
-@@ -636,16 +641,16 @@ describe('merge by the hub: states and lists', () => {
+@@ -637,16 +642,16 @@ describe('merge by the hub: states and lists', () => {
      expect(screen.getByTestId('merge.history.reason')).toHaveAttribute('data-reason', 'attempts_exhausted');
    });
  
@@ -3335,7 +3335,7 @@ index 10b378a2a..66c92e2ab 100644
        ),
      );
      t.client.on(auditPath(t), () => ({ rows }));
-@@ -653,7 +658,9 @@ describe('merge by the hub: states and lists', () => {
+@@ -654,7 +659,9 @@ describe('merge by the hub: states and lists', () => {
      await waitFor(() =>
        expect(within(screen.getByTestId('merge.history')).getAllByTestId('merge.history.row')).toHaveLength(10),
      );
@@ -3346,7 +3346,7 @@ index 10b378a2a..66c92e2ab 100644
      const names = screen.getAllByTestId('merge.history.person');
      expect(names[0]).toHaveTextContent('Name not known yet');
      expect(screen.getByTestId('merge.section').textContent).not.toContain(stranger);
-@@ -1024,7 +1031,11 @@ describe('merge grants', () => {
+@@ -1025,7 +1032,11 @@ describe('merge grants', () => {
    it('lists the grants, grants a release with its end only as a release, and revokes', async () => {
      const t = await taskWorld();
      let grants = [grant(t)];
@@ -3359,7 +3359,7 @@ index 10b378a2a..66c92e2ab 100644
      t.client.on(`POST /v1/workgroups/${t.wg}/merge-grants`, () => {
        const added = grant(t, {
          id: '0193002d-0000-7000-8000-0000000000b2',
-@@ -1042,7 +1053,13 @@ describe('merge grants', () => {
+@@ -1043,7 +1054,13 @@ describe('merge grants', () => {
      t.client.on(`GET /v1/orgs/${t.org}/merge-freeze`, () => thawed);
      renderGrants(t);
      expect(await screen.findAllByTestId('merge.grants.row')).toHaveLength(1);
@@ -3374,7 +3374,7 @@ index 10b378a2a..66c92e2ab 100644
      fireEvent.change(screen.getByLabelText('Repository (owner/name)'), { target: { value: 'DFXswiss/agent' } });
      fireEvent.change(screen.getByLabelText('Base'), { target: { value: 'main' } });
      fireEvent.change(screen.getByLabelText('Until (optional)'), { target: { value: '2027-02-01T00:00' } });
-@@ -1052,7 +1069,7 @@ describe('merge grants', () => {
+@@ -1053,7 +1070,7 @@ describe('merge grants', () => {
      const body = t.client.of(`POST /v1/workgroups/${t.wg}/merge-grants`)[0]!.body as Record<string, unknown>;
      expect(body).toMatchObject({ person_id: t.me.id, repo: 'dfxswiss/agent', base: 'main', release: true });
      expect(body.until).toBe(new Date('2027-02-01T00:00').toISOString());
@@ -3383,7 +3383,7 @@ index 10b378a2a..66c92e2ab 100644
      expect(screen.getByTestId('merge.grants.until.line')).toHaveTextContent('until');
      expect(screen.getAllByTestId('merge.grants.state')[1]).toHaveAttribute('data-state', 'release');
      // Revoke is in the row's menu, named with the person, the repository and the base, and asks first
-@@ -1061,8 +1078,10 @@ describe('merge grants', () => {
+@@ -1062,8 +1079,10 @@ describe('merge grants', () => {
      );
      expect(screen.getAllByTestId('merge.grants.revoke.actions.more')[0]!).toHaveAttribute('data-look', 'row');
      confirmDanger('merge.grants.revoke');
@@ -3396,7 +3396,7 @@ index 10b378a2a..66c92e2ab 100644
    });
  
    it('shows no control to whom the hub does not allow it, and the hub refusal to whom it does', async () => {
-@@ -1109,13 +1128,18 @@ describe('merge grants', () => {
+@@ -1110,13 +1129,18 @@ describe('merge grants', () => {
      expect(screen.queryByTestId('merge.grants.form')).toBeNull();
    });
  
@@ -3418,7 +3418,7 @@ index 10b378a2a..66c92e2ab 100644
      t.client.on(`GET /v1/orgs/${t.org}/merge-freeze`, () => thawed);
      t.client.on(`POST /v1/workgroups/${t.wg}/merge-grants`, () => {
        throw new HubError('forbidden', 403);
-@@ -1127,7 +1151,10 @@ describe('merge grants', () => {
+@@ -1128,7 +1152,10 @@ describe('merge grants', () => {
      await waitFor(() =>
        expect(within(screen.getByTestId('merge.grants.list')).getAllByTestId('merge.grants.row')).toHaveLength(10),
      );
@@ -3430,7 +3430,7 @@ index 10b378a2a..66c92e2ab 100644
      expect(screen.getAllByTestId('merge.grants.person.name')[0]).toHaveTextContent('Name not known yet');
      expect(screen.getByTestId('merge.grants').textContent).not.toContain(stranger);
      confirmDanger('merge.grants.revoke');
-@@ -1267,19 +1294,19 @@ describe('merge managers', () => {
+@@ -1268,19 +1295,19 @@ describe('merge managers', () => {
      ...changes,
    });
    const renderManagers = (t: TaskWorld, admin: boolean, candidates: readonly string[] = [t.me.id, OTHER]) =>
@@ -3459,7 +3459,7 @@ index 10b378a2a..66c92e2ab 100644
      expect(screen.getByTestId('merge.managers.you')).toBeVisible();
      expect(screen.getByTestId('merge.managers.read_only')).toHaveTextContent('Only an admin');
      expect(screen.queryByTestId('merge.managers.form')).toBeNull();
-@@ -1301,7 +1328,10 @@ describe('merge managers', () => {
+@@ -1302,7 +1329,10 @@ describe('merge managers', () => {
    it('lets an admin appoint a person who is none yet, and end a right only after the confirmation', async () => {
      const t = await taskWorld();
      let managers = [manager(t)];
@@ -3471,7 +3471,7 @@ index 10b378a2a..66c92e2ab 100644
      t.client.on(`POST /v1/orgs/${t.org}/merge-managers`, (body) => {
        const added = manager(t, { id: OTHER, person_id: (body as { person_id: string }).person_id });
        managers = [...managers, added];
-@@ -1334,23 +1364,26 @@ describe('merge managers', () => {
+@@ -1335,23 +1365,26 @@ describe('merge managers', () => {
      fireEvent.click(screen.getAllByTestId('merge.managers.end.actions.more')[0]!);
      fireEvent.click(screen.getByTestId('merge.managers.end'));
      fireEvent.click(screen.getByTestId('merge.managers.end.confirm.confirm'));
@@ -3502,7 +3502,7 @@ index 10b378a2a..66c92e2ab 100644
      // a hub without `can_manage` says nothing of the reader
      expect(screen.queryByTestId('merge.managers.you')).toBeNull();
      fireEvent.click(screen.getByTestId('merge.managers.save'));
-@@ -1402,23 +1435,26 @@ describe('merge managers', () => {
+@@ -1403,23 +1436,26 @@ describe('merge managers', () => {
      expect(screen.getByTestId('merge.managers.end.question')).not.toHaveTextContent(first);
    });
  
@@ -3535,7 +3535,7 @@ index 10b378a2a..66c92e2ab 100644
        t.client.on(`GET /v1/orgs/${t.org}/merge-managers`, () => bad);
        const view = renderManagers(t, false);
 diff --git a/web/tests/ui/one-place.test.tsx b/web/tests/ui/one-place.test.tsx
-index daf932795..97d499ce6 100644
+index 14e6fa948f2da703e37212e3818b768e0314dd24..aad832796b50a8db17d9690ecfd38e31f3180237 100644
 --- a/web/tests/ui/one-place.test.tsx
 +++ b/web/tests/ui/one-place.test.tsx
 @@ -54,6 +54,8 @@ const OUTSIDE: Readonly<Record<string, string>> = {
@@ -3547,7 +3547,7 @@ index daf932795..97d499ce6 100644
    '/github/:owner':
      'the overview page of a GitHub owner, reached by its address: that of the owner on GitHub with this host',
    '/github/:owner/tests': 'the test runs behind the figures of that page',
-@@ -1046,6 +1048,22 @@ const SUB_PAGES: Readonly<
+@@ -1052,6 +1054,22 @@ const SUB_PAGES: Readonly<
      landing: '/github/:owner/:repo/pull/:number',
      module: 'src/ui/cistart/CiStartsAll.tsx',
    },
@@ -3571,10 +3571,10 @@ index daf932795..97d499ce6 100644
    '/github/:owner/tests': {
      landing: '/github/:owner',
 diff --git a/web/tests/ui/release-approval.test.tsx b/web/tests/ui/release-approval.test.tsx
-index 060f6661c..cf10820f9 100644
+index 5a6cff854b25292a4f98cd833df6cc678644bb33..4c78d933417697de65f173f246fc1b257c15a12b 100644
 --- a/web/tests/ui/release-approval.test.tsx
 +++ b/web/tests/ui/release-approval.test.tsx
-@@ -1178,6 +1178,9 @@ describe('where the action shows', () => {
+@@ -1280,6 +1280,9 @@ describe('where the action shows', () => {
      }));
      inApp(made.t, made.auth.credentials, null);
      await absent();

@@ -1,5 +1,5 @@
 diff --git a/contracts/enums/ui-views.json b/contracts/enums/ui-views.json
-index 5c498fe0e..4b1a826eb 100644
+index 57fb5bf6216ce1ddde354e9931dd3c3c28270c60..304d9f9ca33b12ba22cd97c1c04f20974f40cc67 100644
 --- a/contracts/enums/ui-views.json
 +++ b/contracts/enums/ui-views.json
 @@ -93,6 +93,7 @@
@@ -12,7 +12,7 @@ index 5c498fe0e..4b1a826eb 100644
        "/o/:org/w/:wg/pulls",
 diff --git a/docs/platform/hub-call-inventory/routes/GET_o_org_pulls_open.md b/docs/platform/hub-call-inventory/routes/GET_o_org_pulls_open.md
 new file mode 100644
-index 000000000..5a350f302
+index 0000000000000000000000000000000000000000..5a350f3026eb495c8703e14bce0d8451a77f4b2e
 --- /dev/null
 +++ b/docs/platform/hub-call-inventory/routes/GET_o_org_pulls_open.md
 @@ -0,0 +1,3 @@
@@ -20,7 +20,7 @@ index 000000000..5a350f302
 +|---|---|---|---|---|
 +| GET | `/o/{org}/pulls/open` | anon | plain | not measured |
 diff --git a/docs/platform/measurements/response-times.csv b/docs/platform/measurements/response-times.csv
-index c5a80ea43..28c873b37 100644
+index d4c18297847c19f18454726b7f8516b83bd6f407..cbf56926a8df06e15e55fbb8e4dedd948abb4c4a 100644
 --- a/docs/platform/measurements/response-times.csv
 +++ b/docs/platform/measurements/response-times.csv
 @@ -127,6 +127,8 @@ GET /o/{org}/pulls/all,0.6,2026-12-26T09:30:36.539Z,
@@ -33,10 +33,10 @@ index c5a80ea43..28c873b37 100644
  
  GET /o/{org}/pulls/repos,0.6,2026-12-26T10:15:18.505Z,
 diff --git a/docs/platform/spec/06-web.md b/docs/platform/spec/06-web.md
-index 6b5078fd8..0d69c050f 100644
+index 5549acf72c7f4de8cc13c5d0759d76ae98e7de54..46e43a769c0a9d303d5d8eb069ced13a19c9fca4 100644
 --- a/docs/platform/spec/06-web.md
 +++ b/docs/platform/spec/06-web.md
-@@ -276,7 +276,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
+@@ -279,7 +279,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
    - Screen: none: the default workgroup's addresses of before are replaced by the same page of the default workgroup (`/o/:org/w/:wg/pulls/all`, `/people`, `/obligations`), query and fragment kept (ADR-1516 section 6)
    - One page: while the feature `pulls_one_page` is on, the landing page `/o/:org/w/:wg/pulls` leads to `/o/:org/pulls?wg=<wg>` instead, query kept, and takes the defaults of the one page (ADR-1516 section 9)
    - List pages: the sub-pages `/all`, `/people` and `/obligations` of the workgroup are the list pages of the one page's lists, whatever the switch says (ADR-1516 section 12)
@@ -45,7 +45,7 @@ index 6b5078fd8..0d69c050f 100644
    - Right: wg:read
  - Route: `/o/:org/repos`, `/o/:org/repos/all` and `/o/:org/repos/:owner/:name`
    - Screen: the central repository overview: the core repositories with the hub's figures, every one, one repository's pull requests with the user's own ignore list (§5.5b, ADR-1035 section 7, ADR-1137 sections 7 and 9)
-@@ -284,7 +284,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
+@@ -287,7 +287,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
  - Route: `/o/:org/repos/:former`
    - Screen: none: an address of before with one segment (the watched repository `/o/:org/repos/:watch`, the retired manage page `/o/:org/repos/manage`; ADR-1137 section 9) is replaced by `/o/:org/repos`
    - Right: org:member
@@ -54,7 +54,7 @@ index 6b5078fd8..0d69c050f 100644
    - Screen: the landing page of the one entry "Pull Requests" (ADR-1516 sections 4 and 5, owner decisions of 2026-12-18 and 2026-12-19), the open pull request overview, a calm page
      - heading, the chart, the hub's two figures, the filter "Responsible person" above the table, the first ten rows "Organization" / "Repository" / "Open PRs" of the setting with "Show all {n}", and every row on the sub-page
      - each repository a link to its open pull requests, and a link to the pull request pages of the workgroups; a dash where the hub holds no count; one read at a time, live and every 20 s while visible
-@@ -293,7 +293,6 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
+@@ -296,7 +296,6 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
    - One page: while the feature `pulls_one_page` is on, `/o/:org/pulls` is the one page with every view of the pull requests instead (ADR-1516 sections 9 and 12, ADR-796 sections 11 and 12, `OnePullsPage.tsx`)
      - each of its lists has at most ten entries and reads no more (§12.3c C3); with more, one link "Show all {n}" with the hub's total leads to its list page, which keeps the chosen workgroup, person, age and filters
      - the list pages: `/o/:org/pulls/open` for every open pull request (`?kind=release` for the release ones), `/o/:org/pulls/repos` for the repositories, and `/o/:org/w/:wg/pulls/all`, `/people` and `/obligations` for the workgroup's linked ones, its persons and its merged ones
@@ -62,7 +62,7 @@ index 6b5078fd8..0d69c050f 100644
      - top to bottom: the heading; the filter "Responsible person" of the whole page, what it filters behind the i symbol beside it (C15); directly below it the chart; while no person is chosen each person's open and old pull requests (`#people`); the chosen workgroup (`?wg=`, the default without it) with its tabs and the hub's five figures, each filtering the list in place
      - defaults: an address without a person means "Mine" and one without an age "> 24h", each for itself; with `#people` or `otask=none` an address without a person means "All"; the controls show it, nothing is read without it and the address stays as it was opened (`core/pulls/filters.ts`, `open-pulls/filters.ts`, ADR-1516 section 9, amendment of 2026-12-26)
      - "All" stands in the address as `?person=all` and `?age=all`; the links of the page and the way back from one repository name both choices, and a link inside the platform that promises every pull request names both as `all`
-@@ -304,7 +303,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
+@@ -307,7 +306,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
      - filters repository, state, age and "No task" (while no person is chosen), orders newest, oldest, last change and state, all sent to the hub and kept in the address (`orepo`, `ostate`, `oage`, `otask`, `osort`); "Show all {n}" takes them to the list page
      - then the workgroup's list of linked pull requests (`#list`, "Linked to tasks of {wg}") with search, filters, orders, its first ten rows with their actions; the first ten merged ones with reviews or fixes pending (`#obligations`), "Who worked on a pull request?", the production release and "Link a pull request"
      - the chosen person reaches the hub as the query `person` of the workgroup's lists (contracts/changes/PULLS-ONE-PAGE.md) and of the list of every open pull request, on the page and on the list pages alike
@@ -71,7 +71,7 @@ index 6b5078fd8..0d69c050f 100644
      - volume: at most ten rows per list keep the page within the budget of the volume gate; the list pages of pull requests keep the window of heavy rows (`PULLS_MAX_ROWS`, §5.6 "Volume")
      - age filter: while the feature `pulls_age_filter` is also on, the filter "Age" (All, > 24h, > 3d, > 7d; the segmented control, `age.tsx`) stands beside "Responsible person" (ADR-1516 section 11)
      - the chosen age stands in the address as `?age=` (`24h`, `3d`, `7d`, `all`; the former `stale` reads as `24h`), goes with the links between the pages and reaches every read of the page as the query `age` (contracts/changes/PULLS-AGE-FILTER.md)
-@@ -2058,6 +2057,7 @@ A row in the state `noagent` whose record is `done/pull_*` shows the words of th
+@@ -2064,6 +2063,7 @@ A row in the state `noagent` whose record is `done/pull_*` shows the words of th
  A filter by one of the five states (the Home tiles, the status select of the filter bar) is the hub's query parameter `work_state` of the list and of the counters (filter key `work_state`); the hub decides which rows such a list holds, so a changed row does not move into it from a frame and the list loads again instead.
  Each entry of the hub's `people` names the person's open tasks per state (`by_work_state`); "Members" shows Open, Waiting and Running per person from it and adds up nothing.
  The tile "Finished today" opens the list with the hub's query parameter `done_today`, the zone of the reader's day the counters counted in (`UTC` for counters read without `tz`; filter key `done_today`, `withDoneToday`), so the list holds exactly the tasks `done_today` counts; the hub decides its rows, as for `work_state`.
@@ -80,7 +80,7 @@ index 6b5078fd8..0d69c050f 100644
  filters.
  Sort: latest activity (default), newest, most urgent (`order=urgency`), and by consumption
 diff --git a/src/agent_hub/static_routes.py b/src/agent_hub/static_routes.py
-index 5fad34e45..b1f6ab434 100644
+index 14d3eff57eae21eefe1e7ab00022ad3ccadf77a2..c5dbe946a437068fe5c7ddc0721d004174643dcd 100644
 --- a/src/agent_hub/static_routes.py
 +++ b/src/agent_hub/static_routes.py
 @@ -118,6 +118,7 @@ SPA_ROUTES = (
@@ -92,19 +92,19 @@ index 5fad34e45..b1f6ab434 100644
      "/o/{org}/pulls/repos/{owner}/{name}",
      "/o/{org}/pulls/all",
 diff --git a/tests/platform/hub/core/test_static_headers.py b/tests/platform/hub/core/test_static_headers.py
-index b73ecaec6..73064fa6f 100644
+index 244f2737e0591f5dff1ef59f0316b9a22e1b4efb..53cb5b23b22340f03fcec1fd059655dc4fb23341 100644
 --- a/tests/platform/hub/core/test_static_headers.py
 +++ b/tests/platform/hub/core/test_static_headers.py
-@@ -315,7 +315,7 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
-     # organizations' KAS logins (ADR-418): a direct load of either was answered 404; and the backlog of a topic, a view
+@@ -316,7 +316,7 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
      # of the topic shell, with the full lists of one sprint and of the backlog proper (WM-21), routes of work management
-     # too; and the overview page of a GitHub owner with the three lists behind its figures (ADR-2895)
--    assert len(SPA_ROUTES) == 140
-+    assert len(SPA_ROUTES) == 141
+     # too; and the overview page of a GitHub owner with the three lists behind its figures (ADR-2895); and the full list
+     # of the person's approval keys below a workgroup's pull requests page (ADR-1821)
+-    assert len(SPA_ROUTES) == 141
++    assert len(SPA_ROUTES) == 142
+     assert "/o/{org}/w/{wg}/pulls/release-keys" in SPA_ROUTES
      assert {"/o/{org}/t/{task}/todos", "/subscriptions/access/kas"} <= set(SPA_ROUTES)
      assert {
-         "/o/{org}/topics/{topic}/board",
-@@ -347,6 +347,7 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
+@@ -349,6 +349,7 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
          "/o/{org}/settings/resolutions/all",
      } <= set(SPA_ROUTES)
      assert {"/o/{org}/pulls/repos", "/o/{org}/pulls/repos/{owner}/{name}"} <= set(SPA_ROUTES)
@@ -112,23 +112,25 @@ index b73ecaec6..73064fa6f 100644
      assert {"/deploy/{target}/{request}", "/deploy/{target}/{request}/keys"} <= set(SPA_ROUTES)
      assert "/o/{org}/t/{task}/children" in SPA_ROUTES
      assert {"/github/{owner}/{repo}/pull/{number}", "/github/{owner}/{repo}/pull/{number}/all"} <= set(SPA_ROUTES)
-@@ -567,11 +568,12 @@ def test_the_pages_of_the_deep_link_answer_within_100_ms(web: HubHarness, monkey
+@@ -568,13 +569,14 @@ def test_the_pages_of_the_deep_link_answer_within_100_ms(web: HubHarness, monkey
  
  
  PULL_REPO_PAGES = (
 +    "/o/0193002d-0000-7000-8000-000000000001/pulls/open",
      "/o/0193002d-0000-7000-8000-000000000001/pulls/repos",
      "/o/0193002d-0000-7000-8000-000000000001/pulls/repos/DFXswiss/agent",
+     "/o/0193002d-0000-7000-8000-000000000001/w/0193002d-0000-7000-8000-000000000002/pulls/release-keys",
  )
--"""The pages of the one entry "Pull Requests" that #1828 added to `SPA_ROUTES` (ADR-1516 section 5): every repository
--of the overview and one repository's open pull requests."""
-+"""The pages of the one entry "Pull Requests" that #1828 added to `SPA_ROUTES` (ADR-1516 section 5), every repository
-+of the overview and one repository's open pull requests, and the list page of every open pull request (section 12)."""
+ """The pages of the one entry "Pull Requests" that #1828 added to `SPA_ROUTES` (ADR-1516 section 5): every repository
+-of the overview and one repository's open pull requests; and the page of the person's approval keys that #2849 added
+-below a workgroup's pull requests (ADR-1821 section 2)."""
++of the overview and one repository's open pull requests; the list page of every open pull request (section 12); and the
++page of the person's approval keys that #2849 added below a workgroup's pull requests (ADR-1821 section 2)."""
  
  
  @pytest.mark.timing
 diff --git a/web/e2e/volume/calm.ts b/web/e2e/volume/calm.ts
-index 3e40c7eaa..c0e8147e1 100644
+index 3e40c7eaa1284df00ec9a547f96d0fb873182a1b..c0e8147e1bb08042f0e46ad9a8d40e69971398d9 100644
 --- a/web/e2e/volume/calm.ts
 +++ b/web/e2e/volume/calm.ts
 @@ -75,6 +75,10 @@ export const CALM: Readonly<
@@ -143,7 +145,7 @@ index 3e40c7eaa..c0e8147e1 100644
    // this id; its other form, Home, below). The hubs of the volume suite have every feature on, so it shows the device capacity of ADR-1291 section
    // 1 (its charts open) below the cards of Home. The sub-page of the situations
 diff --git a/web/e2e/volume/open-pulls.spec.ts b/web/e2e/volume/open-pulls.spec.ts
-index fa7214f7c..331a621f7 100644
+index fa7214f7ce72f33a4ad9ef9d21b82d5fa9674922..331a621f7dbe94a3276635e4bf21f9e4f540699c 100644
 --- a/web/e2e/volume/open-pulls.spec.ts
 +++ b/web/e2e/volume/open-pulls.spec.ts
 @@ -8,10 +8,10 @@
@@ -232,13 +234,13 @@ index fa7214f7c..331a621f7 100644
    await openView(volume, info, {
      id: 'route:/o/:org/pulls/repos',
 diff --git a/web/e2e/volume/pulls.spec.ts b/web/e2e/volume/pulls.spec.ts
-index 1639df5bf..108fb1cf9 100644
+index ce7c58df8ea46ac675db289464cf0e7062fe8f95..0b5981afff2c1a00520de46c4e2b5b773a009d65 100644
 --- a/web/e2e/volume/pulls.spec.ts
 +++ b/web/e2e/volume/pulls.spec.ts
-@@ -2,14 +2,13 @@
- // workgroup's landing page, the full list of each (calm pages WP-6, ADR-796),
+@@ -3,15 +3,13 @@
  // the sub-page of every responsible person of the old ones of each, the list of each of the merged pull requests whose
- // reviews or fixes are pending (ADR-1153), and the "Pull requests" tab of the big task (750 links).
+ // reviews or fixes are pending (ADR-1153), every approval key of the person (ADR-1821), and the "Pull requests" tab of
+ // the big task (750 links).
 -import { staysBelow } from './below.ts';
  import { orgPath, test } from './fixtures.ts';
  import { openView } from './views.ts';
@@ -246,13 +248,14 @@ index 1639df5bf..108fb1cf9 100644
  // the landing page `/o/:org/pulls` is the organization's overview since the owner's decision of 2026-12-19
  // (`open-pulls.spec.ts`); the hubs of the end-to-end suites run with every feature on, so it is the one complete page of
 -// ADR-1516 section 9 (`pulls_one_page`), and every address below leads there with its workgroup (`?wg=`) and the
--// fragment of its section: each is measured through that redirect, ready once its section shows on the one page
+-// fragment of its section: each is measured through that redirect, ready once its section shows on the one page; only
+-// the page of the approval keys is no view of the pull requests and stands at its own address
 +// ADR-1516 (`pulls_one_page`), where the workgroup's landing page leads with its workgroup (`?wg=`); its sub-pages are the
-+// list pages of that page (section 12)
++// list pages of that page (section 12), and the page of the approval keys stands at its own address as well
  export const COVERS = [
    'route:/o/:org/w/:wg/pulls',
    'route:/o/:org/pulls/all',
-@@ -54,15 +53,13 @@ test('route:/o/:org/w/:wg/pulls/all', async ({ volume }, info) => {
+@@ -58,15 +56,13 @@ test('route:/o/:org/w/:wg/pulls/all', async ({ volume }, info) => {
    });
  });
  
@@ -271,7 +274,7 @@ index 1639df5bf..108fb1cf9 100644
      also: ['list:pulls.people'],
    });
  });
-@@ -71,8 +68,8 @@ test('route:/o/:org/w/:wg/pulls/people', async ({ volume }, info) => {
+@@ -75,8 +71,8 @@ test('route:/o/:org/w/:wg/pulls/people', async ({ volume }, info) => {
    await openView(volume, info, {
      id: 'route:/o/:org/w/:wg/pulls/people',
      path: orgPath(volume.data, `/w/${volume.data.wg}/pulls/people`),
@@ -282,7 +285,7 @@ index 1639df5bf..108fb1cf9 100644
    });
  });
  
-@@ -87,12 +84,6 @@ test('route:/o/:org/pulls/obligations', async ({ volume }, info) => {
+@@ -91,12 +87,6 @@ test('route:/o/:org/pulls/obligations', async ({ volume }, info) => {
    });
  });
  
@@ -296,7 +299,7 @@ index 1639df5bf..108fb1cf9 100644
    await openView(volume, info, {
      id: 'route:/o/:org/w/:wg/pulls/obligations',
 diff --git a/web/src/core/i18n/lazy/pulls.de.json b/web/src/core/i18n/lazy/pulls.de.json
-index 73c84f03b..4ab466625 100644
+index 73c84f03b63026ef7210070022846fa458884a20..4ab46662509882cdbaee6c40e1558a0d46836788 100644
 --- a/web/src/core/i18n/lazy/pulls.de.json
 +++ b/web/src/core/i18n/lazy/pulls.de.json
 @@ -30,6 +30,7 @@
@@ -316,7 +319,7 @@ index 73c84f03b..4ab466625 100644
    "one.nothing.all": "Alle anzeigen",
    "one.person.hint": "Der Filter gilt für den Verlauf, die Zahlen und alle Listen dieser Seite. Die Suche nach Beteiligten, das Verknüpfen und das Produktions-Release filtert er nicht.",
 diff --git a/web/src/core/i18n/lazy/pulls.en.json b/web/src/core/i18n/lazy/pulls.en.json
-index 2dae8e65d..3266b89e4 100644
+index 2dae8e65ddf0eb5e9ad12d25dd64e7667cbe68b2..3266b89e48a7dbce4ead7c8ccd6b6e1dff0fad2e 100644
 --- a/web/src/core/i18n/lazy/pulls.en.json
 +++ b/web/src/core/i18n/lazy/pulls.en.json
 @@ -30,6 +30,7 @@
@@ -336,7 +339,7 @@ index 2dae8e65d..3266b89e4 100644
    "one.nothing.all": "Show all",
    "one.person.hint": "The filter applies to the chart, the figures and every list of this page. It does not filter the lookup of who worked on a pull request, the linking and the production release.",
 diff --git a/web/src/core/monitoring/views.ts b/web/src/core/monitoring/views.ts
-index d45c9e55a..0db8f0150 100644
+index 0425b092710e09dcdd1af6efa9709a7ad72d509e..c317f291e26d4fef90bdd5ef21f5710308045ea2 100644
 --- a/web/src/core/monitoring/views.ts
 +++ b/web/src/core/monitoring/views.ts
 @@ -35,6 +35,7 @@ export const VIEW_PATTERNS = {
@@ -348,7 +351,7 @@ index d45c9e55a..0db8f0150 100644
      '/o/:org/pulls/repos/:owner/:name',
      '/o/:org/w/:wg/pulls',
 diff --git a/web/src/core/pulls/links.ts b/web/src/core/pulls/links.ts
-index ba764de19..6f64e2d2d 100644
+index ba764de1923245bbc89b3c4879ed8bd52f0116b1..463fefec104089d045c36061db4655e8048b40f6 100644
 --- a/web/src/core/pulls/links.ts
 +++ b/web/src/core/pulls/links.ts
 @@ -52,10 +52,10 @@
@@ -400,7 +403,7 @@ index ba764de19..6f64e2d2d 100644
  /** `stale_people` of a list answer (PR-STALE-BY-PERSON): absent (the feature off, an older hub, a later page, a task's
   *  list), or a person and a count of at least one per entry, each person once; undefined for another form (the answer
 - *  is refused). The client sums and orders nothing: the entries stay in the hub's order. */
-+ *  is refused). An entry of `open_people` may name its older ones as well (`stale`, PULLS-LINKED-TEN). The client sums
++ *  is refused). An entry of `open_people` may name its older ones as well (`stale`, LISTS-LINKED-PULLS). The client sums
 + *  and orders nothing: the entries stay in the hub's order. */
  export function parseStalePeople(value: unknown): StalePerson[] | null | undefined {
    if (value === undefined) return null;
@@ -673,13 +676,14 @@ index ba764de19..6f64e2d2d 100644
  /** The catalog code of a failed link step. */
 diff --git a/web/src/core/pulls/queries.ts b/web/src/core/pulls/queries.ts
 new file mode 100644
-index 000000000..18bb41dd1
+index 0000000000000000000000000000000000000000..287c05fff6438eb23a47e54fdbcdb6db0f01a0d8
 --- /dev/null
 +++ b/web/src/core/pulls/queries.ts
-@@ -0,0 +1,82 @@
+@@ -0,0 +1,83 @@
 +// The lists of linked pull requests as the hub orders, filters, counts and pages them
-+// (`GET /v1/workgroups/{wg}/pr-links`, contracts/changes/PULLS-LINKED-TEN.md; ADR-1516 section 12): the previews of the
-+// one page "Pull Requests", which ask for ten entries, and the list pages they lead to, which read on while scrolling.
++// (`GET /v1/workgroups/{wg}/pr-links`, contracts/changes/LISTS-LINKED-PULLS.md; ADR-1516 section 12): the previews of
++// the one page "Pull Requests", which ask for ten entries, and the list pages they lead to, which read on while
++// scrolling.
 +//
 +// - `LinkQuery`: what a list asks for. The person and the age are the page's filters; `sort`, `kept` (the filter
 +//   "State") and `auto` (the filter "Auto-merge") are the list's, which only the open list has; `people` asks for the
@@ -760,7 +764,7 @@ index 000000000..18bb41dd1
 +  }
 +}
 diff --git a/web/src/core/pulls/state.ts b/web/src/core/pulls/state.ts
-index 3f7f2a528..419a0dd74 100644
+index 3f7f2a528c85d2ffdc7a3126f2169ca7d4e18897..419a0dd7437204154e39c60c693e792798a41913 100644
 --- a/web/src/core/pulls/state.ts
 +++ b/web/src/core/pulls/state.ts
 @@ -39,40 +39,6 @@ export const linkId = (wg: string, epoch: number, tag: string): string => `${wg}
@@ -873,7 +877,7 @@ index 3f7f2a528..419a0dd74 100644
        if (list !== undefined) lists[key] = { ...list, ids: [id, ...list.ids.filter((other) => other !== id)] };
      }
 diff --git a/web/src/core/repos/openAll.ts b/web/src/core/repos/openAll.ts
-index 4ef42f31f..f69beee0d 100644
+index 4ef42f31fe8e17283d16d5c5748992d18d59f522..f69beee0da4d5d8c83d84d56ed065f475ae81b8b 100644
 --- a/web/src/core/repos/openAll.ts
 +++ b/web/src/core/repos/openAll.ts
 @@ -6,9 +6,9 @@
@@ -946,7 +950,7 @@ index 4ef42f31f..f69beee0d 100644
      pulls.push(...answer.pulls);
    }
 diff --git a/web/src/core/repos/openCounts.ts b/web/src/core/repos/openCounts.ts
-index 7ff46250d..8c4f713fd 100644
+index 7ff46250d362b9d215d92231025a16de4463a758..8c4f713fdd6a9775194aeae6dc6f305283fb9135 100644
 --- a/web/src/core/repos/openCounts.ts
 +++ b/web/src/core/repos/openCounts.ts
 @@ -30,6 +30,8 @@ export interface OpenCounts {
@@ -999,7 +1003,7 @@ index 7ff46250d..8c4f713fd 100644
  
  /** One open pull request of a repository of the setting: GitHub's facts as the hub stores them (no task, workgroup or
 diff --git a/web/src/core/store/slices/pulls.ts b/web/src/core/store/slices/pulls.ts
-index 446effbc7..b316e65d3 100644
+index 446effbc75eb2b24bdcfa9a676f362bb961cb9cd..282af4b96bc9630bb6b4498e8010f130b259ff88 100644
 --- a/web/src/core/store/slices/pulls.ts
 +++ b/web/src/core/store/slices/pulls.ts
 @@ -100,6 +100,8 @@ export function parseObligation(value: unknown): PullObligation | null | undefin
@@ -1015,15 +1019,15 @@ index 446effbc7..b316e65d3 100644
    /** The hub's open pull requests per responsible person, from the same first page (contracts/changes/PULLS-ONE-PAGE.md);
     *  absent while the hub has the feature `pulls_one_page` off and from a hub before it. */
    readonly openPeople?: readonly StalePerson[];
-+  /** How many persons `openPeople` has in all, only from a read of the first ones (PULLS-LINKED-TEN). */
++  /** How many persons `openPeople` has in all, only from a read of the first ones (LISTS-LINKED-PULLS). */
 +  readonly openPeopleTotal?: number;
-+  /** The hub's total of the whole filtered list, only from a read that asked for it (PULLS-LINKED-TEN). */
++  /** The hub's total of the whole filtered list, only from a read that asked for it (LISTS-LINKED-PULLS). */
 +  readonly total?: number;
  }
  
  export type PullStatus =
 diff --git a/web/src/ui/calm/FullListPage.tsx b/web/src/ui/calm/FullListPage.tsx
-index 6174c04f6..29c86c7d2 100644
+index 6174c04f6b275140700138e30e8ac101e82a88bb..29c86c7d2b923a0055255ce129e6cce7680dbec8 100644
 --- a/web/src/ui/calm/FullListPage.tsx
 +++ b/web/src/ui/calm/FullListPage.tsx
 @@ -11,9 +11,6 @@
@@ -1105,7 +1109,7 @@ index 6174c04f6..29c86c7d2 100644
            empty={
              partial ? (
 diff --git a/web/src/ui/pulls/LinkList.tsx b/web/src/ui/pulls/LinkList.tsx
-index 7a0fb92a9..8d5dbf764 100644
+index 7a0fb92a9f146bd08680be8e28f7e5d0c0c63d5f..8d5dbf764fa26de8881d89e4621447ff9b2df6ef 100644
 --- a/web/src/ui/pulls/LinkList.tsx
 +++ b/web/src/ui/pulls/LinkList.tsx
 @@ -14,7 +14,6 @@ import {
@@ -1164,7 +1168,7 @@ index 7a0fb92a9..8d5dbf764 100644
      if (read) reload();
 diff --git a/web/src/ui/pulls/useLinkQuery.ts b/web/src/ui/pulls/useLinkQuery.ts
 new file mode 100644
-index 000000000..de2c49e5d
+index 0000000000000000000000000000000000000000..de2c49e5db7f1e13581181c9beeb7a107060ca7f
 --- /dev/null
 +++ b/web/src/ui/pulls/useLinkQuery.ts
 @@ -0,0 +1,38 @@
@@ -1207,7 +1211,7 @@ index 000000000..de2c49e5d
 +  return { list, items, more, reload };
 +}
 diff --git a/web/src/ui/screens/open-pulls/EveryOpenPull.tsx b/web/src/ui/screens/open-pulls/EveryOpenPull.tsx
-index 6382e0a72..e82de4389 100644
+index 44142c7d90858d3ee6112b564d91183c053d96f8..e82de4389b069d9e96ffe116923835ffd7c85522 100644
 --- a/web/src/ui/screens/open-pulls/EveryOpenPull.tsx
 +++ b/web/src/ui/screens/open-pulls/EveryOpenPull.tsx
 @@ -1,11 +1,12 @@
@@ -1482,7 +1486,7 @@ index 6382e0a72..e82de4389 100644
            </h3>
          </InfoRow>
          {answer !== null && (
-@@ -283,57 +276,48 @@ function OpenList({
+@@ -283,58 +276,48 @@ function OpenList({
        {answer === null ? (
          <ReadState read={read} failed="repos.open.failed" loading="repos.open.loading" testId={testId} />
        ) : (
@@ -1518,10 +1522,11 @@ index 6382e0a72..e82de4389 100644
 -              testId={`${testId}.rows`}
 -              className="flex flex-col divide-y divide-gray-200"
 -              rowClassName="min-w-0 px-4 py-3"
--              hasMore={more}
+-              // also at the most pages, where nothing reads on: the rows are never announced as the whole list
+-              hasMore={next}
 -              loading={loading}
 -              failed={failed}
--              onLoadMore={() => (failed ? reload() : ask(pages + 1))}
+-              {...(more && { onLoadMore: () => (failed ? reload() : ask(pages + 1)) })}
 -              empty={
 -                <p className="px-4 py-3 text-sm text-gray-600" data-testid={`${testId}.empty`}>
 -                  {t(release ? 'pulls.every.release.empty' : 'pulls.every.empty')}
@@ -1573,7 +1578,7 @@ index 6382e0a72..e82de4389 100644
    const { t } = useI18n();
    return (
      <div
-@@ -437,7 +421,7 @@ function Blockers({ blockers }: { readonly blockers: readonly Blocker[] }) {
+@@ -438,7 +421,7 @@ function Blockers({ blockers }: { readonly blockers: readonly Blocker[] }) {
  }
  
  /** One open pull request (module comment): on a phone the parts one below the other, from `md` the four columns. */
@@ -1584,7 +1589,7 @@ index 6382e0a72..e82de4389 100644
    const { state } = useOrgView(org);
 diff --git a/web/src/ui/screens/open-pulls/EveryOpenScreen.tsx b/web/src/ui/screens/open-pulls/EveryOpenScreen.tsx
 new file mode 100644
-index 000000000..89d4f586a
+index 0000000000000000000000000000000000000000..89d4f586ab40347769e5878d16b47dbb8d53c01e
 --- /dev/null
 +++ b/web/src/ui/screens/open-pulls/EveryOpenScreen.tsx
 @@ -0,0 +1,162 @@
@@ -1752,7 +1757,7 @@ index 000000000..89d4f586a
 +}
 diff --git a/web/src/ui/screens/open-pulls/LinkedPulls.tsx b/web/src/ui/screens/open-pulls/LinkedPulls.tsx
 new file mode 100644
-index 000000000..a22a42e3a
+index 0000000000000000000000000000000000000000..a22a42e3a0f278bc934ce3023f41c091536072c1
 --- /dev/null
 +++ b/web/src/ui/screens/open-pulls/LinkedPulls.tsx
 @@ -0,0 +1,203 @@
@@ -1960,7 +1965,7 @@ index 000000000..a22a42e3a
 +  );
 +}
 diff --git a/web/src/ui/screens/open-pulls/OnePullsPage.tsx b/web/src/ui/screens/open-pulls/OnePullsPage.tsx
-index 648de53d6..94a8c567b 100644
+index ab7bce3944198de6d94fc514f4da3d73644c8ca9..e71033b064f5061c1235c366d856dd6f56e543de 100644
 --- a/web/src/ui/screens/open-pulls/OnePullsPage.tsx
 +++ b/web/src/ui/screens/open-pulls/OnePullsPage.tsx
 @@ -1,6 +1,6 @@
@@ -2541,7 +2546,7 @@ index 648de53d6..94a8c567b 100644
 -  );
 -}
 diff --git a/web/src/ui/screens/open-pulls/OpenPullsScreen.tsx b/web/src/ui/screens/open-pulls/OpenPullsScreen.tsx
-index 64ee405b3..f80b18b4b 100644
+index 64ee405b3cc0e352000db1299d5bd77481d4d12f..f80b18b4b311fc6b38ca9b8fd9ae42dcefd3ce65 100644
 --- a/web/src/ui/screens/open-pulls/OpenPullsScreen.tsx
 +++ b/web/src/ui/screens/open-pulls/OpenPullsScreen.tsx
 @@ -71,7 +71,8 @@ import { personName } from '../../names/names';
@@ -2614,7 +2619,7 @@ index 64ee405b3..f80b18b4b 100644
        listId="open-pulls.all"
        items={read.answer?.repos ?? []}
 diff --git a/web/src/ui/screens/open-pulls/onePage.ts b/web/src/ui/screens/open-pulls/onePage.ts
-index 9083bd449..4fb60115d 100644
+index 9083bd4493e1bffcf0bdee19d197d2dcc58eca32..4fb60115d50ab887e09777e5e8970646db0dcd16 100644
 --- a/web/src/ui/screens/open-pulls/onePage.ts
 +++ b/web/src/ui/screens/open-pulls/onePage.ts
 @@ -2,8 +2,9 @@
@@ -2648,7 +2653,7 @@ index 9083bd449..4fb60115d 100644
  export const SECTIONS = ['people', 'repos', 'open', 'list', 'obligations'] as const;
  export type Section = (typeof SECTIONS)[number];
 diff --git a/web/src/ui/screens/open-pulls/routes.tsx b/web/src/ui/screens/open-pulls/routes.tsx
-index 01e8bedb7..647fae460 100644
+index 01e8bedb75b1552598c5e04887954ccfe9c8ccd9..647fae4601524fd6cb2b5ab3dfa2ca7dec967bd4 100644
 --- a/web/src/ui/screens/open-pulls/routes.tsx
 +++ b/web/src/ui/screens/open-pulls/routes.tsx
 @@ -5,21 +5,19 @@
@@ -2706,7 +2711,7 @@ index 01e8bedb7..647fae460 100644
    { path: '/o/:org/open-pulls', element: <FormerOpenPulls /> },
    { path: '/o/:org/open-pulls/all', element: <FormerAllOpenPulls /> },
 diff --git a/web/src/ui/screens/pulls/PullsAllScreen.tsx b/web/src/ui/screens/pulls/PullsAllScreen.tsx
-index b391ba64c..e1ac2c726 100644
+index b391ba64cf3949a8f15b91eb7bd8cdd1112dbcb9..e1ac2c726cd4efd8c8d801b61dd1d57e6204ac71 100644
 --- a/web/src/ui/screens/pulls/PullsAllScreen.tsx
 +++ b/web/src/ui/screens/pulls/PullsAllScreen.tsx
 @@ -20,7 +20,7 @@ import { useEffect, useMemo } from 'react';
@@ -2742,7 +2747,7 @@ index b391ba64c..e1ac2c726 100644
  /** What the search matches: the pull request's address (a link without details has none). */
 diff --git a/web/src/ui/screens/pulls/PullsHubLists.tsx b/web/src/ui/screens/pulls/PullsHubLists.tsx
 new file mode 100644
-index 000000000..ba2731b5d
+index 0000000000000000000000000000000000000000..ba2731b5d86b5d6fe9d56d2ceb164acca14a45ca
 --- /dev/null
 +++ b/web/src/ui/screens/pulls/PullsHubLists.tsx
 @@ -0,0 +1,322 @@
@@ -3069,7 +3074,7 @@ index 000000000..ba2731b5d
 +  );
 +}
 diff --git a/web/src/ui/screens/pulls/PullsObligationsScreen.tsx b/web/src/ui/screens/pulls/PullsObligationsScreen.tsx
-index c01f79d1a..f66dd0c9a 100644
+index c01f79d1a943f92d3a8d0fd960c01ec6eff4a3af..f66dd0c9aa5c28109a08ef79a9e76783b6be7c74 100644
 --- a/web/src/ui/screens/pulls/PullsObligationsScreen.tsx
 +++ b/web/src/ui/screens/pulls/PullsObligationsScreen.tsx
 @@ -11,17 +11,25 @@
@@ -3100,7 +3105,7 @@ index c01f79d1a..f66dd0c9a 100644
  
  /** What the search matches: the pull request's address (a link without details has none). */
 diff --git a/web/src/ui/screens/pulls/PullsPeopleScreen.tsx b/web/src/ui/screens/pulls/PullsPeopleScreen.tsx
-index 7083c8ad3..0e1c108c4 100644
+index 7083c8ad3f44e7b035215e2070c296f595077de3..0e1c108c42712ee5bde673fdd67b4d3e19e3377a 100644
 --- a/web/src/ui/screens/pulls/PullsPeopleScreen.tsx
 +++ b/web/src/ui/screens/pulls/PullsPeopleScreen.tsx
 @@ -12,20 +12,28 @@
@@ -3134,10 +3139,10 @@ index 7083c8ad3..0e1c108c4 100644
  
  /** One person of the page: the hub's entry, the name the rows show and the way to their pull requests. */
 diff --git a/web/src/ui/screens/pulls/nav.ts b/web/src/ui/screens/pulls/nav.ts
-index 51e237739..b17a1e883 100644
+index ac858671075cfef0531c6b8009d6c75966b839da..8e7ae43478c1a6a7ae4fd54e7676ae891ad398f0 100644
 --- a/web/src/ui/screens/pulls/nav.ts
 +++ b/web/src/ui/screens/pulls/nav.ts
-@@ -14,6 +14,7 @@ export const nav: NavEntry[] = [
+@@ -15,6 +15,7 @@ export const nav: NavEntry[] = [
      labelKey: 'pullnav.nav',
      category: 'work',
      also: [
@@ -3146,7 +3151,7 @@ index 51e237739..b17a1e883 100644
        '/o/:org/pulls/repos/:owner/:name',
        '/o/:org/open-pulls',
 diff --git a/web/src/ui/screens/pulls/parts.tsx b/web/src/ui/screens/pulls/parts.tsx
-index 5e0551a26..8770e822f 100644
+index 5e0551a26bff68883cdc533d1665ae2d6197f428..8770e822ffd85b114e5889c7f618348b4f764ece 100644
 --- a/web/src/ui/screens/pulls/parts.tsx
 +++ b/web/src/ui/screens/pulls/parts.tsx
 @@ -34,6 +34,8 @@ export interface PullsScope {
@@ -3167,24 +3172,29 @@ index 5e0551a26..8770e822f 100644
    };
  }
 diff --git a/web/src/ui/screens/pulls/routes.tsx b/web/src/ui/screens/pulls/routes.tsx
-index efb1e60f8..102c98bf0 100644
+index 0b619d13eb3d8e2914a87ce2eb6b64841e2adb2e..331fd36e4e5b14deb5d3a669c873b488a524c2ca 100644
 --- a/web/src/ui/screens/pulls/routes.tsx
 +++ b/web/src/ui/screens/pulls/routes.tsx
-@@ -1,63 +1,42 @@
+@@ -1,29 +1,26 @@
  // The "Pull requests" pages of a workgroup (KOR-48, ADR-084; calm pages WP-6, ADR-796): the landing page of a workgroup
 -// `/o/:org/w/:wg/pulls`, and below it its full list `.../all`, every responsible person of the pull requests older than
 -// 24 hours `.../people` (PR-STALE-BY-PERSON) and its list of the merged pull requests whose reviews or fixes are pending
 +// `/o/:org/w/:wg/pulls`, and below it its full list `.../all`, every responsible person of its pull requests
 +// `.../people` (PR-STALE-BY-PERSON) and its list of the merged pull requests whose reviews or fixes are pending
- // `.../obligations` (ADR-1153), loaded lazily like the other screens. Since the owner's decision of 2026-12-19 these are
- // secondary routes of the one entry "Pull Requests", whose landing page `/o/:org/pulls` is the organization's overview
+ // `.../obligations` (ADR-1153), loaded lazily like the other screens; and every approval key of the person
+-// `.../release-keys` (ADR-1821 section 2), the full list of the card "Production release", which is no reduced view of
+-// the pull requests and so stands at its address whatever `pulls_one_page` says. Since the owner's decision of
+-// 2026-12-19 these are secondary routes of the one entry "Pull Requests", whose landing page `/o/:org/pulls` is the organization's overview
++// `.../release-keys` (ADR-1821 section 2), the full list of the card "Production release", which is no list of pull
++// requests and stands at its address whatever `pulls_one_page` says. Since the owner's decision of 2026-12-19 these are
++// secondary routes of the one entry "Pull Requests", whose landing page `/o/:org/pulls` is the organization's overview
  // (`../open-pulls/routes.tsx`). The default workgroup's former addresses `/o/:org/pulls/all`, `/o/:org/pulls/people`
  // and `/o/:org/pulls/obligations` lead to the same page of the default workgroup, query and fragment kept, so a link
  // of before with its filters opens what it opened.
  //
 -// While the hub has the feature `pulls_one_page` on (the owner's order of 2026-12-21, ADR-1516 section 9), every one of
--// these addresses leads to the one page `/o/:org/pulls` with the workgroup in its query `wg` (the default workgroup for
--// the addresses without `:wg`), the query kept (state, age, auto, sort, person) and the fragment of the section
+-// the other addresses leads to the one page `/o/:org/pulls` with the workgroup in its query `wg` (the default workgroup
+-// for the addresses without `:wg`), the query kept (state, age, auto, sort, person) and the fragment of the section
 -// (`#list`, `#people`, `#obligations`; the landing page none), so no reduced view of the pull requests remains. A
 -// sub-page promises every pull request of its kind, so a filter its address does not name becomes `all`; the former
 -// landing page names none and gets the defaults of the one page (`core/pulls/filters.ts`).
@@ -3207,8 +3217,9 @@ index efb1e60f8..102c98bf0 100644
  
  const PullsScreen = lazyScreen(() => import('./PullsScreen'), 'PullsScreen');
  const PullsAllScreen = lazyScreen(() => import('./PullsAllScreen'), 'PullsAllScreen');
- const PullsPeopleScreen = lazyScreen(() => import('./PullsPeopleScreen'), 'PullsPeopleScreen');
+@@ -31,36 +28,18 @@ const PullsPeopleScreen = lazyScreen(() => import('./PullsPeopleScreen'), 'Pulls
  const PullsObligationsScreen = lazyScreen(() => import('./PullsObligationsScreen'), 'PullsObligationsScreen');
+ const ReleaseKeysScreen = lazyScreen(() => import('./ReleaseKeysScreen'), 'ReleaseKeysScreen');
  
 -/** The section of the one page each sub-page leads to. */
 -const SECTION: Readonly<Record<'all' | 'people' | 'obligations', Section>> = {
@@ -3249,7 +3260,7 @@ index efb1e60f8..102c98bf0 100644
    const { org = '' } = useParams();
    const { search, hash } = useLocation();
    const { state } = useOrgView(org);
-@@ -66,24 +45,12 @@ function DefaultWorkgroup({ page }: { readonly page: 'all' | 'people' | 'obligat
+@@ -69,25 +48,13 @@ function DefaultWorkgroup({ page }: { readonly page: 'all' | 'people' | 'obligat
    return <Navigate to={`${base}${search}${hash}`} replace />;
  }
  
@@ -3280,9 +3291,10 @@ index efb1e60f8..102c98bf0 100644
 +  { path: '/o/:org/w/:wg/pulls/people', element: <PullsPeopleScreen /> },
 +  { path: '/o/:org/pulls/obligations', element: <DefaultWorkgroup page="obligations" /> },
 +  { path: '/o/:org/w/:wg/pulls/obligations', element: <PullsObligationsScreen /> },
+   { path: '/o/:org/w/:wg/pulls/release-keys', element: <ReleaseKeysScreen /> },
  ];
 diff --git a/web/src/ui/screens/tasks/OverviewScreen.tsx b/web/src/ui/screens/tasks/OverviewScreen.tsx
-index d8fcde1b7..c0d00f0b9 100644
+index f4388add696e6b0c05b32c3423860459835e8e75..7ca63b807a6146b0ef6714817e38136fb8c38745 100644
 --- a/web/src/ui/screens/tasks/OverviewScreen.tsx
 +++ b/web/src/ui/screens/tasks/OverviewScreen.tsx
 @@ -41,7 +41,7 @@ import { Link, useParams } from 'react-router-dom';
@@ -3383,7 +3395,7 @@ index d8fcde1b7..c0d00f0b9 100644
        .map((item) => ({
 diff --git a/web/tests/core/pulls/queries.test.ts b/web/tests/core/pulls/queries.test.ts
 new file mode 100644
-index 000000000..cd9f1e481
+index 0000000000000000000000000000000000000000..cd9f1e48109eb92c3de03258826d28801f86e1fd
 --- /dev/null
 +++ b/web/tests/core/pulls/queries.test.ts
 @@ -0,0 +1,86 @@
@@ -3474,7 +3486,7 @@ index 000000000..cd9f1e481
 +  });
 +});
 diff --git a/web/tests/core/repos/open-all.test.ts b/web/tests/core/repos/open-all.test.ts
-index 049ad6156..88fc82e07 100644
+index 049ad6156a31f26ab1f406902d5bc2d8ecb3a674..88fc82e07f7c248e6499c81cd753711cb5487197 100644
 --- a/web/tests/core/repos/open-all.test.ts
 +++ b/web/tests/core/repos/open-all.test.ts
 @@ -83,6 +83,9 @@ describe('the answer of the hub', () => {
@@ -3513,7 +3525,7 @@ index 049ad6156..88fc82e07 100644
    });
  });
 diff --git a/web/tests/scripts/calm-c3.test.ts b/web/tests/scripts/calm-c3.test.ts
-index eb8152fd1..511ecb9b4 100644
+index eb8152fd113dd0d62a4a56a0b8a9a2a56a704055..511ecb9b42b78ed2555fdda7a6bbe6cbce5cb614 100644
 --- a/web/tests/scripts/calm-c3.test.ts
 +++ b/web/tests/scripts/calm-c3.test.ts
 @@ -1,7 +1,8 @@
@@ -3554,7 +3566,7 @@ index eb8152fd1..511ecb9b4 100644
      expect(problemsOf(size, raw(CALM[size].max + 1, true), null, 'route:/o/:org/pulls/repos')).toEqual([]);
    });
 diff --git a/web/tests/scripts/ten-entries.test.ts b/web/tests/scripts/ten-entries.test.ts
-index af0146eb7..81919f4fc 100644
+index af0146eb73285372913c2a39c00ddb3d51c43637..81919f4fc029edb015876aace6c9ec37322f1733 100644
 --- a/web/tests/scripts/ten-entries.test.ts
 +++ b/web/tests/scripts/ten-entries.test.ts
 @@ -232,7 +232,7 @@ describe('the scan', () => {
@@ -3584,10 +3596,10 @@ index af0146eb7..81919f4fc 100644
        'src/ui/hand.tsx | form | Rows | 2',
        'src/ui/hand.tsx | form | Tasks | 1',
 diff --git a/web/tests/scripts/ten-entries/open-a.json b/web/tests/scripts/ten-entries/open-a.json
-index 86ae9da31..b4785bb32 100644
+index 1b6a829c14b02d814bf0eab62618615346ca1659..e8970abb4e1bc29e7f5f4854b7aa1f8c9624a464 100644
 --- a/web/tests/scripts/ten-entries/open-a.json
 +++ b/web/tests/scripts/ten-entries/open-a.json
-@@ -65,19 +65,6 @@
+@@ -64,19 +64,6 @@
      "count": 1
    },
    { "file": "src/ui/screens/home/SessionTree.tsx", "kind": "control", "what": "attention.tree.more", "count": 2 },
@@ -3608,7 +3620,7 @@ index 86ae9da31..b4785bb32 100644
      "file": "src/ui/settings/sections/github/Accounts.tsx",
      "kind": "markup",
 diff --git a/web/tests/scripts/ten-entries/scan.ts b/web/tests/scripts/ten-entries/scan.ts
-index fd24cc2ec..ff8cc84c4 100644
+index fd24cc2ec0d837d6fca9ac885dd593b06a66cd78..ff8cc84c4c332b42c28265dae3f22a2e9fd543c6 100644
 --- a/web/tests/scripts/ten-entries/scan.ts
 +++ b/web/tests/scripts/ten-entries/scan.ts
 @@ -2,15 +2,15 @@
@@ -3649,7 +3661,7 @@ index fd24cc2ec..ff8cc84c4 100644
          if (asksFor(text, all) > MOST) add(file, 'request', file, 1);
          for (const module of new Set(imports(file, text, sources)))
 diff --git a/web/tests/ui/age-filter.test.tsx b/web/tests/ui/age-filter.test.tsx
-index 7ca91f906..de2824706 100644
+index 7ca91f9062bc9b541a81352e870227378bbdb28b..de2824706aa3c52381d5236b9844c39fb0ba0728 100644
 --- a/web/tests/ui/age-filter.test.tsx
 +++ b/web/tests/ui/age-filter.test.tsx
 @@ -7,16 +7,7 @@
@@ -3767,7 +3779,7 @@ index 7ca91f906..de2824706 100644
 -  });
  });
 diff --git a/web/tests/ui/calm/full-list-page.test.tsx b/web/tests/ui/calm/full-list-page.test.tsx
-index f0a9bfe6a..c1f27cce8 100644
+index f0a9bfe6a9e6accbbd5fd5deaf4c487930f14ac1..c1f27cce8698364f267778016f7c35bb4447e983 100644
 --- a/web/tests/ui/calm/full-list-page.test.tsx
 +++ b/web/tests/ui/calm/full-list-page.test.tsx
 @@ -8,7 +8,6 @@ import {
@@ -3815,7 +3827,7 @@ index f0a9bfe6a..c1f27cce8 100644
  
    it('searches through the fragment of the address and says when nothing matches', () => {
 diff --git a/web/tests/ui/every-open-pull.test.tsx b/web/tests/ui/every-open-pull.test.tsx
-index 79cfdd7c4..a21726e21 100644
+index b3e258085a39879716e9beec5349baaf715b03fc..a21726e21ee02b607d5b7ac4c1278c97d4200fed 100644
 --- a/web/tests/ui/every-open-pull.test.tsx
 +++ b/web/tests/ui/every-open-pull.test.tsx
 @@ -2,20 +2,19 @@
@@ -3896,7 +3908,7 @@ index 79cfdd7c4..a21726e21 100644
      );
      // the order
      fireEvent.change(screen.getByTestId('pulls.every.sort'), { target: { value: 'state' } });
-@@ -231,94 +237,42 @@ describe('every open pull request on the one page', () => {
+@@ -231,97 +237,42 @@ describe('every open pull request on the one page', () => {
      await waitFor(() => expect(router.state.location.search).toBe('?person=all'));
    });
  
@@ -3932,6 +3944,9 @@ index 79cfdd7c4..a21726e21 100644
 -    });
 -    expect(within(feature).getByTestId('pulls.every.feature.capped')).toHaveTextContent(`first ${MAX_PAGES}`);
 -    expect(within(feature).queryByTestId('pulls.every.feature.all')).toBeNull();
+-    // the hub has more: no control reads on, and the rows are not announced as the whole list
+-    expect(within(feature).queryByTestId('pulls.every.feature.rows.older')).toBeNull();
+-    expect(feature.querySelector('[aria-setsize]')).toHaveAttribute('aria-setsize', '-1');
 +    await waitFor(() => expect(within(feature).getAllByTestId('pulls.every.row')).toHaveLength(10));
 +    expect(within(feature).getByTestId('pulls.every.feature.total')).toHaveTextContent('137 open');
 +    const all = within(feature).getByTestId('pulls.every.feature.overview.show-all');
@@ -4017,7 +4032,7 @@ index 79cfdd7c4..a21726e21 100644
    it('shows a failed read with its reason and reads again', async () => {
      const t = await taskWorld();
      switches(t);
-@@ -359,8 +313,8 @@ describe('the list with the age filter at the top (ADR-1516 section 11)', () =>
+@@ -362,8 +313,8 @@ describe('the list with the age filter at the top (ADR-1516 section 11)', () =>
      const { router } = mount(t, ROUTES, `/o/${t.org}/pulls?person=all&age=3d&oage=week`);
      const section = await screen.findByTestId('pulls.every');
      // the page's age goes to the hub, the list's own `oage` of an old link counts for nothing
@@ -4028,7 +4043,7 @@ index 79cfdd7c4..a21726e21 100644
      expect(within(section).getByTestId('pulls.every.filter')).toHaveAttribute('data-active', '0');
      expect(section.querySelector('select[data-key="oage"]')).toBeNull();
      // the totals are the hub's for that age
-@@ -369,10 +323,10 @@ describe('the list with the age filter at the top (ADR-1516 section 11)', () =>
+@@ -372,10 +323,10 @@ describe('the list with the age filter at the top (ADR-1516 section 11)', () =>
      fireEvent.click(within(screen.getByTestId('open-pulls.age.choice')).getByTestId('open-pulls.age.choice.7d'));
      await waitFor(() => expect(reads(served).at(-1)!.get('age')).toBe('7d'));
      await act(() => router.navigate(`/o/${t.org}/pulls?age=24h&person=${OTHER}`));
@@ -4041,7 +4056,7 @@ index 79cfdd7c4..a21726e21 100644
    });
  
    it('reads the former age=stale as 24h', async () => {
-@@ -381,7 +335,7 @@ describe('the list with the age filter at the top (ADR-1516 section 11)', () =>
+@@ -384,7 +335,7 @@ describe('the list with the age filter at the top (ADR-1516 section 11)', () =>
      const served = scene(t);
      mount(t, ROUTES, `/o/${t.org}/pulls?person=all&age=stale`);
      await screen.findByTestId('pulls.every');
@@ -4052,7 +4067,7 @@ index 79cfdd7c4..a21726e21 100644
  
 diff --git a/web/tests/ui/every-open-screen.test.tsx b/web/tests/ui/every-open-screen.test.tsx
 new file mode 100644
-index 000000000..a5c80162e
+index 0000000000000000000000000000000000000000..a5c80162eb6c665af638ef8f3fe9d1f805f5d060
 --- /dev/null
 +++ b/web/tests/ui/every-open-screen.test.tsx
 @@ -0,0 +1,145 @@
@@ -4202,7 +4217,7 @@ index 000000000..a5c80162e
 +  });
 +});
 diff --git a/web/tests/ui/one-place.test.tsx b/web/tests/ui/one-place.test.tsx
-index daf932795..3be6973ee 100644
+index 14e6fa948f2da703e37212e3818b768e0314dd24..dc14f12bb9eba4ba1a9d9d718cac6c7ddae483ba 100644
 --- a/web/tests/ui/one-place.test.tsx
 +++ b/web/tests/ui/one-place.test.tsx
 @@ -112,9 +112,11 @@ const VIEWS: Readonly<Record<string, string>> = {
@@ -4219,7 +4234,7 @@ index daf932795..3be6973ee 100644
    PullOverviewScreen: 'src/ui/screens/pull-overview/routes.tsx',
    // ADR-1811: the accounts and access of the members (`screens/members/AccessParts.tsx`), on the members page only - the
    // summary above the member card and a person's details in the dialog of its row's menu, no second list
-@@ -1070,6 +1072,8 @@ const SUB_PAGES: Readonly<
+@@ -1076,6 +1078,8 @@ const SUB_PAGES: Readonly<
    // ADR-1516 as a calm page (owner decision of 2026-12-18), below the one entry "Pull Requests" (owner decision of
    // 2026-12-19): every repository of the open pull request overview, and one repository's open pull requests
    '/o/:org/pulls/repos': { landing: '/o/:org/pulls', module: 'src/ui/screens/open-pulls/OpenPullsScreen.tsx' },
@@ -4229,7 +4244,7 @@ index daf932795..3be6973ee 100644
      landing: '/o/:org/pulls',
      module: 'src/ui/screens/open-pulls/RepoPullsScreen.tsx',
 diff --git a/web/tests/ui/one-pulls-page.test.tsx b/web/tests/ui/one-pulls-page.test.tsx
-index 1d56e5e06..0e3388b8e 100644
+index 1d56e5e067904e8660ca8303e5510b596f980df7..0e3388b8ea694357696738cabb0b3be697ecdd6d 100644
 --- a/web/tests/ui/one-pulls-page.test.tsx
 +++ b/web/tests/ui/one-pulls-page.test.tsx
 @@ -1,19 +1,20 @@
@@ -4870,7 +4885,7 @@ index 1d56e5e06..0e3388b8e 100644
 -  });
  });
 diff --git a/web/tests/ui/open-pull-history.test.tsx b/web/tests/ui/open-pull-history.test.tsx
-index 80498f5ce..dd326e346 100644
+index 80498f5ce1faa864d0bd8101df7153b465f9d137..dd326e346fb27e20a6a9b0c0430f75ef92e3047c 100644
 --- a/web/tests/ui/open-pull-history.test.tsx
 +++ b/web/tests/ui/open-pull-history.test.tsx
 @@ -52,7 +52,7 @@ const SERIES = answer([
@@ -4892,7 +4907,7 @@ index 80498f5ce..dd326e346 100644
        `GET /v1/orgs/${t.org}/pulls/open-history`,
        () => new Promise((resolve, reject) => pending.push({ resolve, reject })),
 diff --git a/web/tests/ui/open-pulls.test.tsx b/web/tests/ui/open-pulls.test.tsx
-index 2421141b8..e33cc4995 100644
+index 5077daf6a05f7eba4278613a27fecc346a73756f..b48bb3b6c2659266d154d22fcc1adb6027788b99 100644
 --- a/web/tests/ui/open-pulls.test.tsx
 +++ b/web/tests/ui/open-pulls.test.tsx
 @@ -69,12 +69,19 @@ const PAGES = [
@@ -4998,7 +5013,7 @@ index 2421141b8..e33cc4995 100644
      fireEvent.click(all);
      // the sub-page: the way back, its heading, the number of rows, the search and every repository in its order
      const back = await screen.findByTestId('open-pulls.all.back');
-@@ -1128,6 +1146,7 @@ describe('the filter by responsible person', () => {
+@@ -1144,6 +1162,7 @@ describe('the filter by responsible person', () => {
            { repo: 'example-org/app', open: app },
            { repo: 'example-org/lib', open: lib },
          ],
@@ -5007,7 +5022,7 @@ index 2421141b8..e33cc4995 100644
          uncounted: 0,
        };
 diff --git a/web/tests/ui/overview.test.tsx b/web/tests/ui/overview.test.tsx
-index 4a14d8653..1077f56ee 100644
+index 4a14d8653ef1e8eb17fd85eae83c26ee00752725..1077f56eef21ea0c0f935d241307ff61ae1e75db 100644
 --- a/web/tests/ui/overview.test.tsx
 +++ b/web/tests/ui/overview.test.tsx
 @@ -733,6 +733,28 @@ describe('task overview', () => {
@@ -5040,7 +5055,7 @@ index 4a14d8653..1077f56ee 100644
      const { t, research, before } = await world();
      mount(t);
 diff --git a/web/tests/ui/pulls-default-filters.test.tsx b/web/tests/ui/pulls-default-filters.test.tsx
-index 46c88c1dd..77242d19c 100644
+index 46c88c1dd9674f1812d2aa384daa4cce145a458b..77242d19cab9c6d10a9e21b491f835d0ce481bd6 100644
 --- a/web/tests/ui/pulls-default-filters.test.tsx
 +++ b/web/tests/ui/pulls-default-filters.test.tsx
 @@ -61,9 +61,10 @@ function serve(t: TaskWorld, values: Partial<Hub> = {}): Hub {
@@ -5139,10 +5154,10 @@ index 46c88c1dd..77242d19c 100644
 +  });
  });
 diff --git a/web/tests/ui/pulls.test.tsx b/web/tests/ui/pulls.test.tsx
-index 970753e48..6f456d841 100644
+index ecf22b28ad6966f0fe079ed9e4caa3a6d7b88ae3..0ebcc25deaab05390b859de6d7a9b9dd55b1a749 100644
 --- a/web/tests/ui/pulls.test.tsx
 +++ b/web/tests/ui/pulls.test.tsx
-@@ -187,6 +187,7 @@ describe('registration', () => {
+@@ -188,6 +188,7 @@ describe('registration', () => {
          labelKey: 'pullnav.nav',
          category: 'work',
          also: [

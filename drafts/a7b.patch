@@ -1,5 +1,5 @@
 diff --git a/contracts/api/orgs-deploy-attention.response.json b/contracts/api/orgs-deploy-attention.response.json
-index 1839c5846..779cfc198 100644
+index 1839c5846fc6eba9c3e17d8422b2f9a1b937218f..779cfc1983a4aaf9d332a42b069a7714d3f87860 100644
 --- a/contracts/api/orgs-deploy-attention.response.json
 +++ b/contracts/api/orgs-deploy-attention.response.json
 @@ -2,7 +2,7 @@
@@ -31,7 +31,7 @@ index 1839c5846..779cfc198 100644
  }
 diff --git a/contracts/changes/LISTS-DEPLOY-ATTENTION.md b/contracts/changes/LISTS-DEPLOY-ATTENTION.md
 new file mode 100644
-index 000000000..f57449ef1
+index 0000000000000000000000000000000000000000..f57449ef188c7540424f576f81345182c2703755
 --- /dev/null
 +++ b/contracts/changes/LISTS-DEPLOY-ATTENTION.md
 @@ -0,0 +1,24 @@
@@ -60,7 +60,7 @@ index 000000000..f57449ef1
 +- `api/orgs-deploy-attention.response/valid/basic.json` and `valid/empty.json` with `total`.
 +- `api/orgs-deploy-attention.response/invalid/missing-total.json`, `invalid/negative-total.json`.
 diff --git a/contracts/enums/ui-views.json b/contracts/enums/ui-views.json
-index 5c498fe0e..46b8ab95c 100644
+index 57fb5bf6216ce1ddde354e9931dd3c3c28270c60..889cbe299db4e093ef0fa61103301e69f3b6616b 100644
 --- a/contracts/enums/ui-views.json
 +++ b/contracts/enums/ui-views.json
 @@ -62,7 +62,9 @@
@@ -73,17 +73,9 @@ index 5c498fe0e..46b8ab95c 100644
        "/o/:org/deploys"
      ],
      "tasks": ["/o/:org/w/:wg", "/o/:org/w/:wg/all"],
-@@ -123,6 +125,7 @@
-     "audit": ["/o/:org/audit"],
-     "settings": [
-       "/settings",
-+      "/settings/approval-keys",
-       "/settings/preferences",
-       "/settings/connections",
-       "/settings/connections/vault",
 diff --git a/contracts/fixtures/api/orgs-deploy-attention.response/invalid/missing-total.json b/contracts/fixtures/api/orgs-deploy-attention.response/invalid/missing-total.json
 new file mode 100644
-index 000000000..c9d86c236
+index 0000000000000000000000000000000000000000..c9d86c236838a83f1757347857699ce445cc8181
 --- /dev/null
 +++ b/contracts/fixtures/api/orgs-deploy-attention.response/invalid/missing-total.json
 @@ -0,0 +1,16 @@
@@ -105,7 +97,7 @@ index 000000000..c9d86c236
 +}
 diff --git a/contracts/fixtures/api/orgs-deploy-attention.response/invalid/negative-total.json b/contracts/fixtures/api/orgs-deploy-attention.response/invalid/negative-total.json
 new file mode 100644
-index 000000000..90bbdf19c
+index 0000000000000000000000000000000000000000..90bbdf19c08fa8d59bff5e4c7515348e3cfa645a
 --- /dev/null
 +++ b/contracts/fixtures/api/orgs-deploy-attention.response/invalid/negative-total.json
 @@ -0,0 +1,17 @@
@@ -127,7 +119,7 @@ index 000000000..90bbdf19c
 +  "total": -1
 +}
 diff --git a/contracts/fixtures/api/orgs-deploy-attention.response/invalid/other-reason.json b/contracts/fixtures/api/orgs-deploy-attention.response/invalid/other-reason.json
-index f55b38f80..3ae99daf3 100644
+index f55b38f8006bb3d1afc928c44fd4878027f8b8c2..3ae99daf38e3225fc40e000fffa171a4fdf03351 100644
 --- a/contracts/fixtures/api/orgs-deploy-attention.response/invalid/other-reason.json
 +++ b/contracts/fixtures/api/orgs-deploy-attention.response/invalid/other-reason.json
 @@ -12,5 +12,6 @@
@@ -139,7 +131,7 @@ index f55b38f80..3ae99daf3 100644
 +  "total": 1
  }
 diff --git a/contracts/fixtures/api/orgs-deploy-attention.response/valid/basic.json b/contracts/fixtures/api/orgs-deploy-attention.response/valid/basic.json
-index c9d86c236..e24f56161 100644
+index c9d86c236838a83f1757347857699ce445cc8181..e24f561610a62f7fe91d92ed708ba76d7e432318 100644
 --- a/contracts/fixtures/api/orgs-deploy-attention.response/valid/basic.json
 +++ b/contracts/fixtures/api/orgs-deploy-attention.response/valid/basic.json
 @@ -12,5 +12,6 @@
@@ -151,7 +143,7 @@ index c9d86c236..e24f56161 100644
 +  "total": 1
  }
 diff --git a/contracts/fixtures/api/orgs-deploy-attention.response/valid/empty.json b/contracts/fixtures/api/orgs-deploy-attention.response/valid/empty.json
-index 489df2edc..b9b970e11 100644
+index 489df2edc834ef6bb83270c30b5f4a05ebfa8c42..b9b970e11136b2ad3b2554bfdea49c330f5e33d1 100644
 --- a/contracts/fixtures/api/orgs-deploy-attention.response/valid/empty.json
 +++ b/contracts/fixtures/api/orgs-deploy-attention.response/valid/empty.json
 @@ -1,4 +1,5 @@
@@ -162,10 +154,10 @@ index 489df2edc..b9b970e11 100644
 +  "total": 0
  }
 diff --git a/docs/platform/agent-parity.md b/docs/platform/agent-parity.md
-index 47f5eee07..4eeae4054 100644
+index accd5fa71ad6c44454e7ac49316cc8c2bc373cd9..b35d8aa1d4f1cdaf0a5f1f829bbc78cd6cecdfa2 100644
 --- a/docs/platform/agent-parity.md
 +++ b/docs/platform/agent-parity.md
-@@ -674,7 +674,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
+@@ -682,7 +682,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
    - State: done
  - Action: attention-tree
    - Screen: screens/home
@@ -174,7 +166,7 @@ index 47f5eee07..4eeae4054 100644
    - State: done
  - Action: attention-connect-github
    - Screen: screens/home
-@@ -1877,7 +1877,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
+@@ -1895,7 +1895,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
  - Route: `GET /v1/orgs/{org}/session-starts`
    - Actions: session-starts
  - Route: `GET /v1/tasks/{task}/sessions`
@@ -184,7 +176,7 @@ index 47f5eee07..4eeae4054 100644
    - Actions: task-watchers
  - Route: `DELETE /v1/tasks/{task}/watch`
 diff --git a/docs/platform/calm-pages-work-packages.md b/docs/platform/calm-pages-work-packages.md
-index e465dbad1..78413d79f 100644
+index e465dbad19d76c597646a6c9eaabf655cc9b9570..78413d79f3c58df0b6c6bb5d2adb2126e6431890 100644
 --- a/docs/platform/calm-pages-work-packages.md
 +++ b/docs/platform/calm-pages-work-packages.md
 @@ -64,6 +64,8 @@ full lists are sub-pages in the sub-page shell (`FullListPage`):
@@ -198,7 +190,7 @@ index e465dbad1..78413d79f 100644
  
 diff --git a/docs/platform/hub-call-inventory/routes/GET_o_org_people_person.md b/docs/platform/hub-call-inventory/routes/GET_o_org_people_person.md
 new file mode 100644
-index 000000000..f6f845b0f
+index 0000000000000000000000000000000000000000..f6f845b0f377aaca0a1198d7a99f358fa2b6e0fa
 --- /dev/null
 +++ b/docs/platform/hub-call-inventory/routes/GET_o_org_people_person.md
 @@ -0,0 +1,3 @@
@@ -207,24 +199,15 @@ index 000000000..f6f845b0f
 +| GET | `/o/{org}/people/{person}` | anon | plain | not measured |
 diff --git a/docs/platform/hub-call-inventory/routes/GET_o_org_situation_organizations.md b/docs/platform/hub-call-inventory/routes/GET_o_org_situation_organizations.md
 new file mode 100644
-index 000000000..db31ae0b0
+index 0000000000000000000000000000000000000000..db31ae0b0dfd3c190ae5619e75b27e1c8cae6216
 --- /dev/null
 +++ b/docs/platform/hub-call-inventory/routes/GET_o_org_situation_organizations.md
 @@ -0,0 +1,3 @@
 +| Method | Path | Auth | Kind | State |
 +|---|---|---|---|---|
 +| GET | `/o/{org}/situation/organizations` | anon | plain | not measured |
-diff --git a/docs/platform/hub-call-inventory/routes/GET_settings_approval-keys.md b/docs/platform/hub-call-inventory/routes/GET_settings_approval-keys.md
-new file mode 100644
-index 000000000..626c35b0a
---- /dev/null
-+++ b/docs/platform/hub-call-inventory/routes/GET_settings_approval-keys.md
-@@ -0,0 +1,3 @@
-+| Method | Path | Auth | Kind | State |
-+|---|---|---|---|---|
-+| GET | `/settings/approval-keys` | anon | plain | not measured |
 diff --git a/docs/platform/measurements/response-times.csv b/docs/platform/measurements/response-times.csv
-index c5a80ea43..1019f690c 100644
+index d4c18297847c19f18454726b7f8516b83bd6f407..9dbb527676c2c10a1067f3366dda5f207b16c565 100644
 --- a/docs/platform/measurements/response-times.csv
 +++ b/docs/platform/measurements/response-times.csv
 @@ -121,6 +121,8 @@ GET /o/{org}/open-pulls/all,0.6,2026-12-26T09:30:36.550Z,
@@ -245,20 +228,11 @@ index c5a80ea43..1019f690c 100644
  GET /o/{org}/skills,0.6,2026-12-26T09:30:36.572Z,
  
  GET /o/{org}/starts,0.6,2026-12-26T09:30:36.551Z,
-@@ -257,6 +261,8 @@ GET /security,0.5,2026-12-26T09:30:36.609Z,
- 
- GET /settings,0.6,2026-12-26T09:30:36.590Z,
- 
-+GET /settings/approval-keys,0,0,
-+
- GET /settings/connections,0.5,2026-12-26T09:30:36.592Z,
- 
- GET /settings/connections/vault,0.6,2026-12-26T09:30:36.593Z,
 diff --git a/docs/platform/spec/03-api.md b/docs/platform/spec/03-api.md
-index b19b1e6dc..c8a8f1969 100644
+index 6b1f964ef848cc4e168b9d81a4e1fad3d9ef11c1..98a979c67d1e5b363fdf5fcb97093e63fbda9c4d 100644
 --- a/docs/platform/spec/03-api.md
 +++ b/docs/platform/spec/03-api.md
-@@ -5336,7 +5336,7 @@ A record whose person no longer reads the workgroup is neither listed nor counte
+@@ -5391,7 +5391,7 @@ A record whose person no longer reads the workgroup is neither listed nor counte
  
  - Endpoint: `GET /v1/orgs/{org}/deploy-attention?before&limit`
    - Auth, right: browser, `org:member` (read resource `org.deploy_attention`)
@@ -268,7 +242,7 @@ index b19b1e6dc..c8a8f1969 100644
  The link of a record and of its notification opens the web client's approval page `/deploy/<target>/<request ID>` (ADR-849 step 6).
  The agent tool's `deploy pending` and `deploy sign` (ADR-849 step 7) read the open requests from the entries of the targets the person reads and store a signature through `POST /v1/deploy-targets/{id}/signatures`.
 diff --git a/docs/platform/spec/06-web.md b/docs/platform/spec/06-web.md
-index 6b5078fd8..73479c965 100644
+index 5549acf72c7f4de8cc13c5d0759d76ae98e7de54..3b78e06324d8403b665a814529f842b058dad92e 100644
 --- a/docs/platform/spec/06-web.md
 +++ b/docs/platform/spec/06-web.md
 @@ -197,6 +197,12 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
@@ -284,17 +258,7 @@ index 6b5078fd8..73479c965 100644
  - Route: `/o/:org/tasks`
    - Screen: the tasks of the readable workgroups: the summary and the ten newest tasks (§5.1a, KOR-32, ADR-796)
    - Right: org:member
-@@ -380,6 +386,9 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
- - Route: `/settings`
-   - Screen: account and security: the account ID, passkeys and recovery code, connected agents, sign out (§3.6, §8.3; ADR-642: a former anchor `/settings#<section>` leads to the page of that section)
-   - Right: user
-+- Route: `/settings/approval-keys`
-+  - Screen: the full list of the person's approval keys with number, fingerprint and allowed-signers line, reached from "Details for an operator" where the person approves; it creates, removes and signs nothing (ADR-849 section 5, ADR-1821 section 2, ADR-796)
-+  - Right: user
- - Route: `/settings/preferences`
-   - Screen: personal rules, push notifications, language, and the appearance – the theme (§2.5, §8.2a, §10.6, §12.3a)
-   - Right: user
-@@ -831,7 +840,7 @@ It shows, in this order, and nothing else:
+@@ -834,7 +840,7 @@ It shows, in this order, and nothing else:
  2. the composer of §4.1 (`home.new`, `home.new.panel`) with its context line, the suggestions and "Optimize processes", open while the organization has no task yet or the address names `?new=1`, closed with `?new=0`;
  3. the organization card (`home.org-card`, `OrgCard.tsx`): the name of the organization, the hub's number of its open tasks (`home.org-card.open`), "Members" and the five task states as tiles (`home.org-card.tiles`): "Waiting for merge", "Waiting", "Running", "No agent" and "Finished today";
  4. the card "Model availability" (`home.availability`, `ModelAvailability.tsx`): the figure of net free of "DFX Workspace", the usable subscriptions, the next release, and the two charts of "My subscriptions" one below the other in the full width (`home.availability.charts`, ADR-1189 §11): "Net free over time" and "Token use per hour";
@@ -303,7 +267,7 @@ index 6b5078fd8..73479c965 100644
  6. one quiet line (`home.links`): the link "Situations" (`home.situations`) to the sub-page `/o/:org/situation`, and the line of the milestones (`home.milestones`) while one is open.
  
  Between 3 and 4 stand the reader's open steps (`home.steps.card`, `OpenSteps.tsx`, [ADR-2911](../adr/2911-sessions-ask-nothing-open-steps-for-a-person.md)) while there is one: what only they can do, across every organization, in the hub's order of `GET /v1/me/open-steps` (the most urgent and within it the longest waiting first).
-@@ -851,13 +860,15 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page
+@@ -858,13 +864,15 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page
    Its introduction holds, in this order, the overview (`overview`) and the numbers of the shown situation (`home.situation.scope`); what that situation means stands behind the i symbol of the heading (`home.situation.info`, C15).
    The overview shows six figures, the situations that need a person (`answer`, `person`, `merge`, `decision`, `stuck`, `result`); the number is the switch of the list below.
    The other situations (`paused`, `pull`, `todo`, `working`) and "Finished today" stand in the open below "More situations" (`overview.more`), each a line with its number and name; none is removed, and what each means stands behind the one i symbol beside "More situations" (`overview.more.info`, C15).
@@ -320,7 +284,7 @@ index 6b5078fd8..73479c965 100644
  
  - **One overview of all tasks** at the top of the sub-page of the situations (`core/attention/tiles.ts`; the counting of
    contracts/changes/HOME-COUNTS.md): one set of tiles with one way of counting, over every organization of the user
-@@ -1558,8 +1569,9 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page
+@@ -1565,8 +1573,9 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page
    the browser searches the loaded rows; `#q=`), the order (the user first and the others by name, or the people with
    the most open main agents first, `?sort=agents`) and the shared windowed list (`home.people`, §12.4), which
    reads the hub's next page while scrolling.
@@ -332,7 +296,7 @@ index 6b5078fd8..73479c965 100644
    (`IdentityName`: the account, a company account, "another person's account" or "Automatic"), the role (the task's
    rights profile, KOR-51), active/total subagents, "Rename" for writers and the agent tree on demand; the title is the link to the task (`agents.item.open`).
    Works on a phone (single column,
-@@ -1848,7 +1860,7 @@ While that feature is on, the pages around it also keep what the start page offe
+@@ -1854,7 +1863,7 @@ While that feature is on, the pages around it also keep what the start page offe
  - that split line names no tile, which the sub-page has not, in the words of the start page's line without its end: "{here} here, {other} in other organizations – {total} together" (`attention.overview.list.split`), while the start page keeps "…, as in the tile";
  - where none has, it names there the hub's number of the situation's tasks in this organization, which "Show all {n}" named ("{n} in this organization", `mainagent.situation.here`), and nothing while the counters are unknown;
  - on the sub-page of "Needs a decision", below its numbers, "Show all {n} subscriptions that need you" (`attention.subscriptions.all`, `home.situation.subscriptions`, `data-total`) leads to `/subscriptions` with the hub's `subscription_requests`, while there is one: the figure "Needs a decision" of the start page counts these subscriptions beside the tasks;
@@ -341,7 +305,7 @@ index 6b5078fd8..73479c965 100644
  
  The link of "Finished today" to the tasks of the default workgroup has no replacement on this page.
  The task list of every workgroup the user may read and that is not archived is a link in the sidebar's list of workgroups (`shell.sidebar.workgroup`, from `lg`, §12.1), and on the page "Workgroups" (`/o/:org/workgroups`, every width, §7.2) the name of every workgroup the user has an access to is such a link (`workgroups.item.name`).
-@@ -3622,7 +3634,7 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
+@@ -3638,7 +3647,7 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
    the page "Pull requests" of the category "Tasks" (its sub-navigation; on phones the bar's Tasks, then the
    sub-navigation, ADR-642); the task tab "Pull requests"; in the situation view
    (§4.0) an entry whose task has links shows a compact line per pull request with "Fix conflicts" (states read only
@@ -351,7 +315,7 @@ index 6b5078fd8..73479c965 100644
    `pr_open`): the entry loads only its task's own links (`?task=`, again when either number changes, so a link that
    ended shows its outcome at once) and never reads the
 diff --git a/src/agent_hub/deploy/attention.py b/src/agent_hub/deploy/attention.py
-index 9b5888ed5..66ed71d50 100644
+index 81faf098fe3aa340f852efb7bd97e7ce70d1f090..857bcd6fd43428a93c27a4a5723068ff1d63a848 100644
 --- a/src/agent_hub/deploy/attention.py
 +++ b/src/agent_hub/deploy/attention.py
 @@ -25,8 +25,8 @@ caller publishes them after its commit (`agent_hub.notifications.rules.publish_r
@@ -366,7 +330,7 @@ index 9b5888ed5..66ed71d50 100644
  Nothing here reads a sealed box, a text, a label or a repository.
  """
 diff --git a/src/agent_hub/deploy/routes.py b/src/agent_hub/deploy/routes.py
-index 6d663a6c3..0e710ce43 100644
+index 6d663a6c3bcddd1e4ea247ddb2f1ac15506cab03..0e710ce431ebb771dae986d6fbee72377d2fd7b2 100644
 --- a/src/agent_hub/deploy/routes.py
 +++ b/src/agent_hub/deploy/routes.py
 @@ -35,7 +35,7 @@ from pydantic import BaseModel, ConfigDict, Field
@@ -409,7 +373,7 @@ index 6d663a6c3..0e710ce43 100644
  
  # --- the mailbox (ADR-849 sections 3.5 and 3.6) ---
 diff --git a/src/agent_hub/static_routes.py b/src/agent_hub/static_routes.py
-index 5fad34e45..771528992 100644
+index 14d3eff57eae21eefe1e7ab00022ad3ccadf77a2..a329056fe63fbd3dd010370047354421a054f3b3 100644
 --- a/src/agent_hub/static_routes.py
 +++ b/src/agent_hub/static_routes.py
 @@ -49,7 +49,9 @@ SPA_ROUTES = (
@@ -422,39 +386,30 @@ index 5fad34e45..771528992 100644
      "/o/{org}/deploys",
      "/o/{org}/tasks",
      "/o/{org}/tasks/all",
-@@ -179,6 +181,7 @@ SPA_ROUTES = (
-     "/support/{org}/{wg}",
-     "/support/{org}/{wg}/{task}",
-     "/settings",
-+    "/settings/approval-keys",
-     "/settings/preferences",
-     "/settings/connections",
-     "/settings/connections/vault",
 diff --git a/tests/platform/hub/core/test_static_headers.py b/tests/platform/hub/core/test_static_headers.py
-index b73ecaec6..aa8c1777b 100644
+index 244f2737e0591f5dff1ef59f0316b9a22e1b4efb..2ed932cd95be59461f678996b5f644ee5c5d0edb 100644
 --- a/tests/platform/hub/core/test_static_headers.py
 +++ b/tests/platform/hub/core/test_static_headers.py
-@@ -315,7 +315,7 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
-     # organizations' KAS logins (ADR-418): a direct load of either was answered 404; and the backlog of a topic, a view
+@@ -316,7 +316,7 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
      # of the topic shell, with the full lists of one sprint and of the backlog proper (WM-21), routes of work management
-     # too; and the overview page of a GitHub owner with the three lists behind its figures (ADR-2895)
--    assert len(SPA_ROUTES) == 140
+     # too; and the overview page of a GitHub owner with the three lists behind its figures (ADR-2895); and the full list
+     # of the person's approval keys below a workgroup's pull requests page (ADR-1821)
+-    assert len(SPA_ROUTES) == 141
 +    assert len(SPA_ROUTES) == 143
+     assert "/o/{org}/w/{wg}/pulls/release-keys" in SPA_ROUTES
      assert {"/o/{org}/t/{task}/todos", "/subscriptions/access/kas"} <= set(SPA_ROUTES)
      assert {
-         "/o/{org}/topics/{topic}/board",
-@@ -377,6 +377,9 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
+@@ -378,6 +378,8 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
      # the sub-pages of the task pages (calm pages WP-1, ADR-796): every task of one situation, every person of the
      # start page by person, every task of every readable workgroup and of one workgroup
      assert {"/o/{org}/situation", "/o/{org}/people", "/o/{org}/tasks/all", "/o/{org}/w/{wg}/all"} <= set(SPA_ROUTES)
 +    # below them the other organizations with tasks of a situation and every open main agent of one person
 +    assert {"/o/{org}/situation/organizations", "/o/{org}/people/{person}"} <= set(SPA_ROUTES)
-+    assert "/settings/approval-keys" in SPA_ROUTES
      # the full lists of the pull requests of a workgroup (calm pages WP-6)
      assert {"/o/{org}/pulls/all", "/o/{org}/w/{wg}/pulls/all"} <= set(SPA_ROUTES)
      # and every responsible person of their pull requests older than 24 hours (PR-STALE-BY-PERSON)
 diff --git a/tests/platform/hub/deploy/test_attention.py b/tests/platform/hub/deploy/test_attention.py
-index 73ff83f17..a68b04dd0 100644
+index 4f6aa2456a30b286a4aed3cbca76e2b75e52f1e6..df615a1bfc42dfc6374f580907f13cbdbaf80276 100644
 --- a/tests/platform/hub/deploy/test_attention.py
 +++ b/tests/platform/hub/deploy/test_attention.py
 @@ -253,11 +253,14 @@ def test_the_list_pages_and_refuses_strangers(bench: Bench) -> None:
@@ -474,7 +429,7 @@ index 73ff83f17..a68b04dd0 100644
      assert stranger.status_code == 404
  
 diff --git a/web/e2e/devices/agents-volume.spec.ts b/web/e2e/devices/agents-volume.spec.ts
-index 47e45ee4f..99ee3550d 100644
+index 47e45ee4f1e6bf13d54b5b1000a8b8984ebefe1a..99ee3550df338a2c8e54a0630dc92bfcd981953e 100644
 --- a/web/e2e/devices/agents-volume.spec.ts
 +++ b/web/e2e/devices/agents-volume.spec.ts
 @@ -1,8 +1,9 @@
@@ -550,48 +505,22 @@ index 47e45ee4f..99ee3550d 100644
    // hundreds of people: paged by the hub while scrolling, one window in the DOM, larger only by the rows the screen
    // shows at once
 diff --git a/web/e2e/volume/deploy.spec.ts b/web/e2e/volume/deploy.spec.ts
-index cad5c56c8..a8bf00777 100644
+index cad5c56c85e9cc4eddc1ec8354d0af38d2672ed1..311650b6302d64d1c04261461c596b7dd9eab51f 100644
 --- a/web/e2e/volume/deploy.spec.ts
 +++ b/web/e2e/volume/deploy.spec.ts
-@@ -1,12 +1,19 @@
+@@ -1,8 +1,8 @@
  // Volume gate (ADR-086 §4) and calm-page guard (ADR-796): the approval page of a production deploy request (ADR-849
  // section 7, `/deploy/:target/:request`) of the volume deploy target, whose one open request carries the signature
  // entries of `deploy_signatures` (`scripts/hub_test_volume.py`), each verified by the page over the request's text, seen
 -// by a user with `approval_keys` active approval keys: two listed at rest (`KEYS_SHOWN`), eight more of the first ten in
 -// place behind the disclosure with "Show all {n}" (C2 and C3), and every key on the sub-page `.../keys` (C4).
 +// by a user with `approval_keys` active approval keys: two listed (`KEYS_SHOWN`) with "Show all {n}" (C2 and
-+// C3), and every key on the sub-page `.../keys` (C4); and the same keys with their technical data on the sub-page
-+// `/settings/approval-keys`.
++// C3), and every key on the sub-page `.../keys` (C4).
  import { test } from './fixtures.ts';
  import { openView } from './views.ts';
  
--export const COVERS = ['route:/deploy/:target/:request', 'route:/deploy/:target/:request/keys', 'list:deploy.keys'];
-+export const COVERS = [
-+  'route:/deploy/:target/:request',
-+  'route:/deploy/:target/:request/keys',
-+  'route:/settings/approval-keys',
-+  'list:deploy.keys',
-+  'list:settings.approval-keys',
-+];
- 
- test('route:/deploy/:target/:request', async ({ volume }, info) => {
-   await openView(volume, info, {
-@@ -27,3 +34,13 @@ test('route:/deploy/:target/:request/keys', async ({ volume }, info) => {
-     also: ['list:deploy.keys'],
-   });
- });
-+
-+test('route:/settings/approval-keys', async ({ volume }, info) => {
-+  await openView(volume, info, {
-+    id: 'route:/settings/approval-keys',
-+    path: '/settings/approval-keys',
-+    ready: (page) => page.getByTestId('release.keys.fingerprint').first(),
-+    primary: (page) => page.getByTestId('calm.filter.search'),
-+    also: ['list:settings.approval-keys'],
-+  });
-+});
 diff --git a/web/e2e/volume/home.spec.ts b/web/e2e/volume/home.spec.ts
-index b68de3307..2174dc23b 100644
+index b68de33071d25da2f47c64fdf7e064783ae0535c..2174dc23b1b961d98a197b2a3a050e28fa6a8059 100644
 --- a/web/e2e/volume/home.spec.ts
 +++ b/web/e2e/volume/home.spec.ts
 @@ -9,12 +9,16 @@ import { openView } from './views.ts';
@@ -641,7 +570,7 @@ index b68de3307..2174dc23b 100644
      id: 'route:/o/:org/deploys',
 diff --git a/web/src/core/agents/ofPerson.ts b/web/src/core/agents/ofPerson.ts
 new file mode 100644
-index 000000000..0eadd6c8e
+index 0000000000000000000000000000000000000000..0eadd6c8eb0ce5317c4011ccb806793e357f3ca2
 --- /dev/null
 +++ b/web/src/core/agents/ofPerson.ts
 @@ -0,0 +1,110 @@
@@ -756,7 +685,7 @@ index 000000000..0eadd6c8e
 +    return paged !== undefined && staleRow(paged, live) ? paged : live;
 +  };
 diff --git a/web/src/core/agents/people.ts b/web/src/core/agents/people.ts
-index 153b31583..56234e5ea 100644
+index 153b3158303894a8d3b6c6c4e6074b77e711d047..56234e5eab79002fb5d87184b52572f9dc2efc67 100644
 --- a/web/src/core/agents/people.ts
 +++ b/web/src/core/agents/people.ts
 @@ -2,36 +2,18 @@
@@ -909,7 +838,7 @@ index 153b31583..56234e5ea 100644
 -    return paged !== undefined && staleRow(paged, live) ? paged : live;
 -  };
 diff --git a/web/src/core/attention/tiles.ts b/web/src/core/attention/tiles.ts
-index 592226b5d..64955a63c 100644
+index 592226b5de1f7e38e56a6036b052d3295b3407f0..64955a63c530ffaacd0c07f1fab5842b56955b90 100644
 --- a/web/src/core/attention/tiles.ts
 +++ b/web/src/core/attention/tiles.ts
 @@ -43,6 +43,13 @@ export const FIRST_TILE: Tile = 'answer';
@@ -927,7 +856,7 @@ index 592226b5d..64955a63c 100644
  export const TILE_FIELD: Readonly<Record<Tile, keyof AttentionSummary>> = {
    answer: 'open_answer',
 diff --git a/web/src/core/attention/view.ts b/web/src/core/attention/view.ts
-index 37d57dd48..029bb5896 100644
+index 37d57dd483d5f378a45b9626e19eb5d7afaeb0c0..029bb5896d798b8a12d4963201bdb8a3da242c14 100644
 --- a/web/src/core/attention/view.ts
 +++ b/web/src/core/attention/view.ts
 @@ -14,7 +14,7 @@
@@ -990,7 +919,7 @@ index 37d57dd48..029bb5896 100644
   * A selector of the task rows of `ids` that are known (the shown entries, for their titles and owners); the same array
   * while the task rows are unchanged.
 diff --git a/web/src/core/deploy/attention.ts b/web/src/core/deploy/attention.ts
-index a6127a24a..9d151304f 100644
+index a6127a24a2008cfa3249cab765bc0b87a4ed19a3..9d151304f68adbba067782e789b0143748904344 100644
 --- a/web/src/core/deploy/attention.ts
 +++ b/web/src/core/deploy/attention.ts
 @@ -5,7 +5,9 @@
@@ -1085,7 +1014,7 @@ index a6127a24a..9d151304f 100644
 +  return { ...page, records };
  }
 diff --git a/web/src/core/i18n/catalog/attention.de.json b/web/src/core/i18n/catalog/attention.de.json
-index 4c409a74e..36c501a8d 100644
+index 4c409a74ef9eacaa647afe92b9f82e2c7277a13e..36c501a8d25be9eee0903c7afc396dcd18f33903 100644
 --- a/web/src/core/i18n/catalog/attention.de.json
 +++ b/web/src/core/i18n/catalog/attention.de.json
 @@ -112,7 +112,6 @@
@@ -1106,7 +1035,7 @@ index 4c409a74e..36c501a8d 100644
    "item.next": "Nächster Schritt",
    "item.since": "Seit {time}",
 diff --git a/web/src/core/i18n/catalog/attention.en.json b/web/src/core/i18n/catalog/attention.en.json
-index 27177ac77..5b019c7b0 100644
+index 27177ac77da360fbe7bf3bc0f1fa6c8d13c9d994..5b019c7b05c0c1d516c71f62daedcf6e8725faf9 100644
 --- a/web/src/core/i18n/catalog/attention.en.json
 +++ b/web/src/core/i18n/catalog/attention.en.json
 @@ -112,7 +112,6 @@
@@ -1127,12 +1056,12 @@ index 27177ac77..5b019c7b0 100644
    "item.next": "Next step",
    "item.since": "Since {time}",
 diff --git a/web/src/core/i18n/lazy/deploy.de.json b/web/src/core/i18n/lazy/deploy.de.json
-index c655f1308..c2623c3eb 100644
+index 23ea633d8099a3c99f8a846379b77e8edb372ee9..1b00c88f445274fe811ff863d97eb21895bc4975 100644
 --- a/web/src/core/i18n/lazy/deploy.de.json
 +++ b/web/src/core/i18n/lazy/deploy.de.json
-@@ -57,8 +57,6 @@
-   "keys.none": "Du hast noch keinen Freigabe-Passkey. Richte ihn gleich hier ein und signiere dann.",
-   "keys.more": "Du kannst hier einen zweiten Freigabe-Passkey einrichten, um selbst eine zweite Signatur zu geben.",
+@@ -56,8 +56,6 @@
+   "reason.expired": "er ist abgelaufen",
+   "count.both": "Du kannst beide Signaturen selbst geben, mit zwei verschiedenen Schlüsseln.",
    "keys": "Deine Freigabeschlüssel",
 -  "keys.rest": "{n} weitere Freigabeschlüssel – anzeigen",
 -  "keys.more.label": "Deine weiteren Freigabeschlüssel",
@@ -1140,12 +1069,12 @@ index c655f1308..c2623c3eb 100644
    "keys.all.back": "Zurück zum Deploy-Antrag",
    "keys.all.search": "Freigabeschlüssel suchen",
 diff --git a/web/src/core/i18n/lazy/deploy.en.json b/web/src/core/i18n/lazy/deploy.en.json
-index 108dcc3a3..23433e206 100644
+index f0855ff055da1c4a75c80e265562673ce5b082a6..f36bf440543c4b91b51ffff73b6e5f8434f0960e 100644
 --- a/web/src/core/i18n/lazy/deploy.en.json
 +++ b/web/src/core/i18n/lazy/deploy.en.json
-@@ -57,8 +57,6 @@
-   "keys.none": "You have no approval passkey yet. Set one up right here, then sign.",
-   "keys.more": "You may set up a second approval passkey here to give a second signature yourself.",
+@@ -56,8 +56,6 @@
+   "reason.expired": "it expired",
+   "count.both": "You can give both signatures yourself, with two different keys.",
    "keys": "Your approval keys",
 -  "keys.rest": "{n} more approval keys – show",
 -  "keys.more.label": "Your further approval keys",
@@ -1153,7 +1082,7 @@ index 108dcc3a3..23433e206 100644
    "keys.all.back": "Back to the deploy request",
    "keys.all.search": "Search approval keys",
 diff --git a/web/src/core/i18n/lazy/mainagent.de.json b/web/src/core/i18n/lazy/mainagent.de.json
-index dc8a202de..7c813a7fe 100644
+index 36584d55269a41d1ccd2fa703af309924d1d8d5f..40ce29b568acc95f1786d9010dc859f8b015ec49 100644
 --- a/web/src/core/i18n/lazy/mainagent.de.json
 +++ b/web/src/core/i18n/lazy/mainagent.de.json
 @@ -30,11 +30,9 @@
@@ -1170,7 +1099,7 @@ index dc8a202de..7c813a7fe 100644
    "tree.identity": "handelt als",
    "audit.main": "Hauptagent {agent} im Auftrag von {person}",
 diff --git a/web/src/core/i18n/lazy/mainagent.en.json b/web/src/core/i18n/lazy/mainagent.en.json
-index a831c62cb..c09e02481 100644
+index c662bd40d37b2b42b5844a23c9cb35965027abe1..a313882ba5aa8725b6a96ef4c826c477d6e67ebe 100644
 --- a/web/src/core/i18n/lazy/mainagent.en.json
 +++ b/web/src/core/i18n/lazy/mainagent.en.json
 @@ -30,11 +30,9 @@
@@ -1187,7 +1116,7 @@ index a831c62cb..c09e02481 100644
    "tree.identity": "acts as",
    "audit.main": "Main agent {agent} on behalf of {person}",
 diff --git a/web/src/core/i18n/lazy/pulls.de.json b/web/src/core/i18n/lazy/pulls.de.json
-index 73c84f03b..2c11dd6ac 100644
+index 73c84f03b63026ef7210070022846fa458884a20..2c11dd6ace9d6ec756208b2d2549e11d9c869f7d 100644
 --- a/web/src/core/i18n/lazy/pulls.de.json
 +++ b/web/src/core/i18n/lazy/pulls.de.json
 @@ -72,7 +72,6 @@
@@ -1199,7 +1128,7 @@ index 73c84f03b..2c11dd6ac 100644
    "unavailable.legacy": "Diese Verknüpfung stammt von einer älteren Version; Repository und Nummer sind nicht verfügbar.",
    "unavailable.body": "Die Details dieser Verknüpfung lassen sich nicht prüfen.",
 diff --git a/web/src/core/i18n/lazy/pulls.en.json b/web/src/core/i18n/lazy/pulls.en.json
-index 2dae8e65d..9625015a4 100644
+index 2dae8e65ddf0eb5e9ad12d25dd64e7667cbe68b2..9625015a44d9dd45cd7e6ada1552d5f438a5a2f8 100644
 --- a/web/src/core/i18n/lazy/pulls.en.json
 +++ b/web/src/core/i18n/lazy/pulls.en.json
 @@ -72,7 +72,6 @@
@@ -1210,38 +1139,8 @@ index 2dae8e65d..9625015a4 100644
    "unavailable": "Pull request (details unavailable)",
    "unavailable.legacy": "This link was registered by an older version; repository and number are not available.",
    "unavailable.body": "The details of this link cannot be verified.",
-diff --git a/web/src/core/i18n/lazy/release.de.json b/web/src/core/i18n/lazy/release.de.json
-index 2002c1139..16454db47 100644
---- a/web/src/core/i18n/lazy/release.de.json
-+++ b/web/src/core/i18n/lazy/release.de.json
-@@ -24,6 +24,10 @@
-   "keys.exists": "Dieser Passkey-Anbieter hält schon deinen anderen Freigabeschlüssel und hat einen zweiten abgelehnt. Wähle für diesen Schlüssel einen anderen Passkey-Anbieter oder einen Sicherheitsschlüssel.",
-   "keys.details": "Details für einen Operator",
-   "keys.allowlist": "Das Erstellen eines Schlüssels setzt ihn nicht auf die Allowlist. Ein Operator trägt jede Zeile von Hand in die Allowlist des Ziels ein, nachdem er ihren Fingerabdruck ausserhalb dieser Plattform mit dir verglichen hat.",
-+  "keys.all.title": "Deine Freigabeschlüssel",
-+  "keys.all.search": "Nummer oder Fingerabdruck suchen",
-+  "keys.all.failed": "Deine Freigabeschlüssel konnten nicht gelesen werden: {reason}",
-+  "keys.all.empty": "Du hast noch keinen Freigabeschlüssel. Du erstellst ihn dort, wo du freigibst.",
-   "keys.item": "Freigabeschlüssel {n}",
-   "approve.title": "Release in Produktion",
-   "approve.loading": "Der Release-Antrag wird gelesen…",
-diff --git a/web/src/core/i18n/lazy/release.en.json b/web/src/core/i18n/lazy/release.en.json
-index 5b393c418..1fca38a21 100644
---- a/web/src/core/i18n/lazy/release.en.json
-+++ b/web/src/core/i18n/lazy/release.en.json
-@@ -24,6 +24,10 @@
-   "keys.exists": "This passkey provider already holds your other approval key and refused a second one. Choose another passkey provider or a security key for this key.",
-   "keys.details": "Details for an operator",
-   "keys.allowlist": "Creating a key does not allowlist it. An operator adds each line to the target's allowlist by hand, after comparing its fingerprint with you outside this platform.",
-+  "keys.all.title": "Your approval keys",
-+  "keys.all.search": "Search number or fingerprint",
-+  "keys.all.failed": "Your approval keys could not be read: {reason}",
-+  "keys.all.empty": "You have no approval key yet. You create it where you approve.",
-   "keys.item": "Approval key {n}",
-   "approve.title": "Release to production",
-   "approve.loading": "Reading the release request…",
 diff --git a/web/src/core/lists/ids.ts b/web/src/core/lists/ids.ts
-index 52a868c2a..502460751 100644
+index dd88506cde964b11aa36b66dd0da51db451b77bf..8e332fae44d1e84da20e4a3456fd167688d12933 100644
 --- a/web/src/core/lists/ids.ts
 +++ b/web/src/core/lists/ids.ts
 @@ -17,6 +17,9 @@ export const LIST_IDS = [
@@ -1254,17 +1153,8 @@ index 52a868c2a..502460751 100644
    // every open deploy request that waits for the user, below Home (ADR-849 section 7)
    'home.deploys',
    'members',
-@@ -135,6 +138,8 @@ export const LIST_IDS = [
-   'subscriptions.org-waiting',
-   // the items of one collection of the agent vault (ADR-904 S1e; no fixed count)
-   'settings.vault',
-+  // every approval key of the person with its technical data (ADR-849 section 5, at most 20)
-+  'settings.approval-keys',
-   // the organizations whose KAS login the user manages (ADR-418 as amended on 2026-12-23; one per organization the
-   // user is an active admin of, `/v1/me` names at most 1000)
-   'settings.kas',
 diff --git a/web/src/core/monitoring/views.ts b/web/src/core/monitoring/views.ts
-index d45c9e55a..a84990c7f 100644
+index 0425b092710e09dcdd1af6efa9709a7ad72d509e..69910d0bb432a9663d5ae5ef20cec6aa9ea81b2f 100644
 --- a/web/src/core/monitoring/views.ts
 +++ b/web/src/core/monitoring/views.ts
 @@ -6,7 +6,14 @@
@@ -1283,24 +1173,16 @@ index d45c9e55a..a84990c7f 100644
    tasks: ['/o/:org/w/:wg', '/o/:org/w/:wg/all'],
    'tasks.overview': ['/o/:org/tasks', '/o/:org/tasks/all'],
    'task.details': ['/o/:org/t/:task#details'],
-@@ -67,6 +74,7 @@ export const VIEW_PATTERNS = {
-   audit: ['/o/:org/audit'],
-   settings: [
-     '/settings',
-+    '/settings/approval-keys',
-     '/settings/preferences',
-     '/settings/connections',
-     '/settings/connections/vault',
 diff --git a/web/src/core/operations/kinds.ts b/web/src/core/operations/kinds.ts
 new file mode 100644
-index 000000000..e6782acd5
+index 0000000000000000000000000000000000000000..e6782acd5fbbe399a3cfd53442cfdc2a787fa42f
 --- /dev/null
 +++ b/web/src/core/operations/kinds.ts
 @@ -0,0 +1,2 @@
 +// The kinds of the sealed events of an operation (03-api.md section 4.7): its parameters and its result.
 +export const OPERATION_KINDS = ['operation.params', 'operation.result'] as const;
 diff --git a/web/src/core/operations/load.ts b/web/src/core/operations/load.ts
-index d1c6cc789..ea2d38b8d 100644
+index d1c6cc789c62674484331e93ba9be69e43a0bf18..ea2d38b8d6f669674bacc48bac621c437f89abb2 100644
 --- a/web/src/core/operations/load.ts
 +++ b/web/src/core/operations/load.ts
 @@ -17,8 +17,8 @@ import {
@@ -1314,7 +1196,7 @@ index d1c6cc789..ea2d38b8d 100644
  
  /** One page of the task's operations (after `before`); stores rows and the paging position. */
 diff --git a/web/src/core/operations/parts.ts b/web/src/core/operations/parts.ts
-index ab6f30464..ea3a75a24 100644
+index ab6f30464bc9ba912d637bad12b598a31b5c085b..ea3a75a24f2288b6a810b8e14211e09b3c71c74e 100644
 --- a/web/src/core/operations/parts.ts
 +++ b/web/src/core/operations/parts.ts
 @@ -8,7 +8,7 @@ import { isRecord } from '../registry';
@@ -1328,7 +1210,7 @@ index ab6f30464..ea3a75a24 100644
    | { readonly status: 'verified'; readonly value: T; readonly at: string }
 diff --git a/web/src/core/sessions/newest.ts b/web/src/core/sessions/newest.ts
 new file mode 100644
-index 000000000..d097581fd
+index 0000000000000000000000000000000000000000..d097581fd865b7b3b1d00690d65ef62eab180882
 --- /dev/null
 +++ b/web/src/core/sessions/newest.ts
 @@ -0,0 +1,41 @@
@@ -1374,7 +1256,7 @@ index 000000000..d097581fd
 +  };
 +}
 diff --git a/web/src/core/sessions/tree.ts b/web/src/core/sessions/tree.ts
-index daf448cab..99b7de8f3 100644
+index daf448cab8b35cdf191c9c562b09b976b64b6835..99b7de8f3c4275df5a47f104f66f84cbe27b4d17 100644
 --- a/web/src/core/sessions/tree.ts
 +++ b/web/src/core/sessions/tree.ts
 @@ -89,6 +89,26 @@ export function sessionTree(sessions: TasksState['sessions'], task: string): Ses
@@ -1405,7 +1287,7 @@ index daf448cab..99b7de8f3 100644
   * The GitHub identity of a session that acts with another one than its task's `taskIdentity` (ADR-095 section 6: a
   * subagent may act as another account), else null.
 diff --git a/web/src/ui/pulls/hooks.ts b/web/src/ui/pulls/hooks.ts
-index 6793b96d3..125eac410 100644
+index 6793b96d3477f3debb4aa9b027e228365e12d53d..125eac4105cbe000d7331bc7d3672ff122b58904 100644
 --- a/web/src/ui/pulls/hooks.ts
 +++ b/web/src/ui/pulls/hooks.ts
 @@ -8,7 +8,7 @@
@@ -1417,126 +1299,53 @@ index 6793b96d3..125eac410 100644
  import { type PullRef, pullKey } from '../../core/pulls/address';
  import { type Fixed, selectFixed } from '../../core/pulls/fixed';
  import { checkPulls, refreshAfterFix, type StatusTarget } from '../../core/pulls/status';
-diff --git a/web/src/ui/release/ApprovalKeys.tsx b/web/src/ui/release/ApprovalKeys.tsx
-index 57bcd4276..00bbb2d9e 100644
---- a/web/src/ui/release/ApprovalKeys.tsx
-+++ b/web/src/ui/release/ApprovalKeys.tsx
-@@ -28,7 +28,7 @@ import {
-   MAX_KEYS,
- } from '../../core/release/approvalKeys';
- import { Disclosure } from '../calm/Disclosure';
--import { OverviewList } from '../calm/Overview';
-+import { Overview, OVERVIEW_LIMIT, OverviewList } from '../calm/Overview';
- import type { RowProps } from '../lists/WindowedList';
- import { useStore } from '../hooks/useStore';
- import { useI18n } from '../i18n';
-@@ -46,13 +46,13 @@ export const QUIET =
-   'inline-flex min-h-11 items-center self-start text-sm font-medium text-blue-800 underline disabled:opacity-60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700';
- 
- /** One key of the operator details with its number in the person's list. */
--interface NumberedKey {
-+export interface NumberedKey {
-   readonly key: ApprovalKey;
-   readonly n: number;
- }
- 
- /** One row of the operator details: the key's number, its fingerprint and its allowed-signers line. */
--function KeyRow({ item }: RowProps<NumberedKey>) {
-+export function KeyRow({ item }: RowProps<NumberedKey>) {
-   const { t } = useI18n();
-   return (
-     <div className="flex min-w-0 flex-col gap-1">
-@@ -70,30 +70,36 @@ function KeyRow({ item }: RowProps<NumberedKey>) {
-   );
- }
- 
--const numberedKey = (item: NumberedKey): string => item.key.credentialId;
--const keyAttributes = (item: NumberedKey) => ({
-+export const numbered = (keys: readonly ApprovalKey[]): NumberedKey[] =>
-+  keys.map((key, index) => ({ key, n: index + 1 }));
-+export const numberedKey = (item: NumberedKey): string => item.key.credentialId;
-+export const keyAttributes = (item: NumberedKey) => ({
-   'data-credential': item.key.credentialId,
-   'data-fingerprint': item.key.fingerprint,
- });
- 
--/** The technical data of the keys, for an operator; closed by default. Every active approval key of the person (at
-- *  most `MAX_KEYS`, the hub's `PER_USER`) is one row of the shared list. */
-+/** The page of every approval key of the person with its technical data (`screens/settings/ApprovalKeysScreen.tsx`). */
-+export const APPROVAL_KEYS_PATH = '/settings/approval-keys';
-+
-+/** The technical data of the keys, for an operator; closed by default: the first ten of the person's active approval
-+ *  keys (at most `MAX_KEYS`, the hub's `PER_USER`), and with more one link with their number to all of them. */
- function OperatorDetails({ keys }: { readonly keys: readonly ApprovalKey[] }) {
-   const { t } = useI18n();
--  const items = keys.map((key, index): NumberedKey => ({ key, n: index + 1 }));
-   return (
-     <Disclosure summary={t('release.keys.details')} testId="release.keys.details">
-       <div className="flex min-w-0 flex-col gap-2 text-sm text-gray-700">
-         <p>{t('release.keys.allowlist')}</p>
--        <OverviewList
--          items={items}
--          getKey={numberedKey}
--          Row={KeyRow}
--          label={t('release.keys.details')}
--          limit={MAX_KEYS}
--          rowAttributes={keyAttributes}
--          testId="release.keys.list"
--        />
-+        <Overview total={keys.length} allTo={APPROVAL_KEYS_PATH} testId="release.keys.all">
-+          <OverviewList
-+            items={numbered(keys)}
-+            getKey={numberedKey}
-+            Row={KeyRow}
-+            label={t('release.keys.details')}
-+            limit={OVERVIEW_LIMIT}
-+            rowAttributes={keyAttributes}
-+            testId="release.keys.list"
-+          />
-+        </Overview>
-       </div>
-     </Disclosure>
-   );
 diff --git a/web/src/ui/screens/deploy/DeployApprovalScreen.tsx b/web/src/ui/screens/deploy/DeployApprovalScreen.tsx
-index 09f6f706c..a664832c9 100644
+index 7b4aaaf5ab1f764b0145198e365d1610c32f8a79..3ee7ae92c02ea5caf52827ebc25b64bb1c09923f 100644
 --- a/web/src/ui/screens/deploy/DeployApprovalScreen.tsx
 +++ b/web/src/ui/screens/deploy/DeployApprovalScreen.tsx
-@@ -35,14 +35,12 @@ import {
+@@ -39,7 +39,6 @@ import {
  } from '../../../core/deploy/approval';
  import { readEntries } from '../../../core/deploy/mailbox';
  import { commitUrl, compareUrl, imageOf } from '../../../core/deploy/request';
 -import { formatNumber } from '../../../core/i18n';
  import { HubError } from '../../../core/net/signedFetch';
- import { type ApprovalKey, loadApprovalKeys } from '../../../core/release/approvalKeys';
- import { requestErrorCode } from '../../../core/requests/client';
- import { CARD_SECTION, CARD_TITLE } from '../../calm/Card';
--import { Disclosure } from '../../calm/Disclosure';
+ import {
+   type ApprovalKey,
+@@ -53,7 +52,7 @@ import { CARD_SECTION, CARD_TITLE } from '../../calm/Card';
+ import { Disclosure } from '../../calm/Disclosure';
  import { FullListPage, type SortDef } from '../../calm/FullListPage';
+ import { Info, InfoRow } from '../../calm/Info';
 -import { OVERVIEW_LIMIT, OverviewList } from '../../calm/Overview';
 +import { Overview, OverviewList } from '../../calm/Overview';
  import { Page, PageHead } from '../../calm/Page';
  import { ReadState } from '../../calm/ReadState';
  import { StateLabel } from '../../calm/StateLabel';
-@@ -532,14 +530,12 @@ const keyOf = (item: KeyItem): string => item.key.credentialId;
+@@ -598,9 +597,8 @@ const keyOf = (item: KeyItem): string => item.key.credentialId;
   *  of a landing page also for an image request (06-web.md section 12.3c, C2; C3 allows up to ten). */
  const KEYS_SHOWN = 2;
  
--/** The person's approval keys (at most the hub's 20) in their loaded order, the first ten as a list of a landing page
-- *  may hold (06-web.md section 12.3c, C3): `KEYS_SHOWN` at rest in the shared list, the rest of the ten in place behind
-- *  "{n} more approval keys – show", and with more than ten the link "Show all {n}" to the sub-page of every key. */
-+/** The person's approval keys (at most the hub's 20) in their loaded order: `KEYS_SHOWN` of them, and with more one
-+ *  link "Show all {n}" to the sub-page of every key, which signs from there as well (06-web.md section 12.3c, C3 and C4). */
- function KeyList({ items, allTo }: { readonly items: readonly KeyItem[]; readonly allTo: string }) {
+-/** The person's first ten keys in their loaded order, as many as a list of a landing page may hold (06-web.md section
+- *  12.3c, C3): `KEYS_SHOWN` at rest in the shared list, the rest of the ten in place behind "{n} more approval keys –
+- *  show", and with more than ten (the hub's `total`) the link "Show all {n}" to the sub-page of every key. */
++/** The first `KEYS_SHOWN` of the person's keys in their loaded order, and with more (the hub's `total`) one link "Show
++ *  all {n}" to the sub-page of every key, which signs from there as well (06-web.md section 12.3c, C3 and C4). */
+ function KeyList({
+   items,
+   total,
+@@ -610,10 +608,9 @@ function KeyList({
+   readonly total: number;
+   readonly allTo: string;
+ }) {
 -  const { t, locale } = useI18n();
 -  const rest = items.slice(KEYS_SHOWN, OVERVIEW_LIMIT);
 +  const { t } = useI18n();
    return (
 -    <>
-+    <Overview total={items.length} limit={KEYS_SHOWN} allTo={allTo} testId="deploy.keys.all">
++    <Overview total={total} limit={KEYS_SHOWN} allTo={allTo} testId="deploy.keys.all">
        <OverviewList
          items={items}
          getKey={keyOf}
-@@ -548,29 +544,7 @@ function KeyList({ items, allTo }: { readonly items: readonly KeyItem[]; readonl
+@@ -622,29 +619,7 @@ function KeyList({
          limit={KEYS_SHOWN}
          testId="deploy.keys"
        />
@@ -1545,10 +1354,10 @@ index 09f6f706c..a664832c9 100644
 -          summary={t('deploy.keys.rest', { n: rest.length })}
 -          testId="deploy.keys.rest"
 -          // "Show all {n}" beside the toggle: visible at rest, whether the rest is open or closed (C3)
--          {...(items.length > OVERVIEW_LIMIT && {
+-          {...(total > OVERVIEW_LIMIT && {
 -            aside: (
--              <Link className={LINK} to={allTo} data-testid="deploy.keys.all" data-total={items.length}>
--                {t('calm.overview.show-all', { count: formatNumber(items.length, locale) })}
+-              <Link className={LINK} to={allTo} data-testid="deploy.keys.all" data-total={total}>
+-                {t('calm.overview.show-all', { count: formatNumber(total, locale) })}
 -              </Link>
 -            ),
 -          })}
@@ -1568,7 +1377,7 @@ index 09f6f706c..a664832c9 100644
  }
  
 diff --git a/web/src/ui/screens/home/DeployApprovals.tsx b/web/src/ui/screens/home/DeployApprovals.tsx
-index 0b4434944..8701c3386 100644
+index 0b4434944363d6854bb7a868de9926f8831e6eee..8701c338680c09536ce62da9ec112cf5bb211d66 100644
 --- a/web/src/ui/screens/home/DeployApprovals.tsx
 +++ b/web/src/ui/screens/home/DeployApprovals.tsx
 @@ -1,15 +1,20 @@
@@ -1750,7 +1559,7 @@ index 0b4434944..8701c3386 100644
            items={entries}
            getKey={deployKey}
 diff --git a/web/src/ui/screens/home/DeploysScreen.tsx b/web/src/ui/screens/home/DeploysScreen.tsx
-index ed57892b8..7c39aa3a9 100644
+index ed57892b8d473c2745add17a77f1afd2c064b951..7c39aa3a915244c02f5170c96f705e2b9c4dd4dc 100644
 --- a/web/src/ui/screens/home/DeploysScreen.tsx
 +++ b/web/src/ui/screens/home/DeploysScreen.tsx
 @@ -1,13 +1,15 @@
@@ -1808,7 +1617,7 @@ index ed57892b8..7c39aa3a9 100644
  }
 diff --git a/web/src/ui/screens/home/Elsewhere.tsx b/web/src/ui/screens/home/Elsewhere.tsx
 new file mode 100644
-index 000000000..c536ff714
+index 0000000000000000000000000000000000000000..c536ff714aa67011868922fd215dcbf7460df671
 --- /dev/null
 +++ b/web/src/ui/screens/home/Elsewhere.tsx
 @@ -0,0 +1,108 @@
@@ -1922,7 +1731,7 @@ index 000000000..c536ff714
 +}
 diff --git a/web/src/ui/screens/home/ElsewhereScreen.tsx b/web/src/ui/screens/home/ElsewhereScreen.tsx
 new file mode 100644
-index 000000000..d7becee84
+index 0000000000000000000000000000000000000000..d7becee847465f42a8eb081b262e8eebab95b5fc
 --- /dev/null
 +++ b/web/src/ui/screens/home/ElsewhereScreen.tsx
 @@ -0,0 +1,48 @@
@@ -1975,7 +1784,7 @@ index 000000000..d7becee84
 +  );
 +}
 diff --git a/web/src/ui/screens/home/HomeCards.tsx b/web/src/ui/screens/home/HomeCards.tsx
-index 121b15a51..17446806f 100644
+index 121b15a513660b713beefa9cbb6d1443d0f50ae0..17446806f1e0845c3b6a859ef71973e80f889edd 100644
 --- a/web/src/ui/screens/home/HomeCards.tsx
 +++ b/web/src/ui/screens/home/HomeCards.tsx
 @@ -2,7 +2,7 @@
@@ -2018,7 +1827,7 @@ index 121b15a51..17446806f 100644
          </span>
        </div>
 diff --git a/web/src/ui/screens/home/HomeScreen.tsx b/web/src/ui/screens/home/HomeScreen.tsx
-index e4bee34cb..f93c526ce 100644
+index e4bee34cb0c86ccbebd8c0f5b73c3a7675c5b597..f93c526ce619136075ede4a84b8945e4b36befbe 100644
 --- a/web/src/ui/screens/home/HomeScreen.tsx
 +++ b/web/src/ui/screens/home/HomeScreen.tsx
 @@ -27,7 +27,7 @@
@@ -2045,7 +1854,7 @@ index e4bee34cb..f93c526ce 100644
  const QUIET_LINK = 'flex min-h-11 items-center text-sm text-blue-800 hover:underline';
  
 diff --git a/web/src/ui/screens/home/Overview.tsx b/web/src/ui/screens/home/Overview.tsx
-index 3fe98f2e2..bc3b5c57a 100644
+index 3fe98f2e21f989be02110c9c34402d1d80624c27..bc3b5c57a968edd59b3aa058a93ddc805337e51d 100644
 --- a/web/src/ui/screens/home/Overview.tsx
 +++ b/web/src/ui/screens/home/Overview.tsx
 @@ -20,10 +20,9 @@ import '../../../core/i18n/lazy/home';
@@ -2156,7 +1965,7 @@ index 3fe98f2e2..bc3b5c57a 100644
    );
  }
 diff --git a/web/src/ui/screens/home/PullLine.tsx b/web/src/ui/screens/home/PullLine.tsx
-index 165fb9af5..cf337ba0e 100644
+index 165fb9af518d32a6ed33902d8969791be3e5e7c2..cf337ba0ef5c659f675c07fd0336f142930a5efb 100644
 --- a/web/src/ui/screens/home/PullLine.tsx
 +++ b/web/src/ui/screens/home/PullLine.tsx
 @@ -10,8 +10,9 @@
@@ -2198,7 +2007,7 @@ index 165fb9af5..cf337ba0e 100644
        )}
      </div>
 diff --git a/web/src/ui/screens/home/SessionTree.tsx b/web/src/ui/screens/home/SessionTree.tsx
-index 68acac1c6..0824079fb 100644
+index 68acac1c62b264be0c37d539ee4d1ccf9ae18f5b..0824079fb8a49a2e8cb74241edc47145886051de 100644
 --- a/web/src/ui/screens/home/SessionTree.tsx
 +++ b/web/src/ui/screens/home/SessionTree.tsx
 @@ -1,28 +1,30 @@
@@ -2423,7 +2232,7 @@ index 68acac1c6..0824079fb 100644
      </div>
    );
 diff --git a/web/src/ui/screens/home/people/AgentItem.tsx b/web/src/ui/screens/home/people/AgentItem.tsx
-index 079dcefd0..4d0c7b0e1 100644
+index 079dcefd00ce63b597cdd307e4243d9abc056597..4d0c7b0e135ee60699979075fdee11c147386329 100644
 --- a/web/src/ui/screens/home/people/AgentItem.tsx
 +++ b/web/src/ui/screens/home/people/AgentItem.tsx
 @@ -5,8 +5,8 @@
@@ -2459,7 +2268,7 @@ index 079dcefd0..4d0c7b0e1 100644
 +/** An agent renders again only when its own props change (a long list stays cheap). */
  export const AgentItem = memo(Item);
 diff --git a/web/src/ui/screens/home/people/AgentList.tsx b/web/src/ui/screens/home/people/AgentList.tsx
-index d966f21d7..b160f5d1f 100644
+index d966f21d7b6a1f506455921e1ad10c6a209f3476..b160f5d1fbdcf205462ade649b6673a86fb1bb13 100644
 --- a/web/src/ui/screens/home/people/AgentList.tsx
 +++ b/web/src/ui/screens/home/people/AgentList.tsx
 @@ -1,48 +1,53 @@
@@ -2675,7 +2484,7 @@ index d966f21d7..b160f5d1f 100644
      </div>
    );
 diff --git a/web/src/ui/screens/home/people/PeopleScreen.tsx b/web/src/ui/screens/home/people/PeopleScreen.tsx
-index 930596846..d612ebc08 100644
+index 930596846b25982978823419a76507f825904b4c..d612ebc08530c2d5cae77253799a6e4e26d23b67 100644
 --- a/web/src/ui/screens/home/people/PeopleScreen.tsx
 +++ b/web/src/ui/screens/home/people/PeopleScreen.tsx
 @@ -23,7 +23,8 @@ import type { RowProps } from '../../../lists/WindowedList';
@@ -2705,7 +2514,7 @@ index 930596846..d612ebc08 100644
  
  function People(props: {
 diff --git a/web/src/ui/screens/home/people/PeopleView.tsx b/web/src/ui/screens/home/people/PeopleView.tsx
-index fc4ad8e10..8003d1e3c 100644
+index fc4ad8e106b60ff4b4bec448c1c3064768f4c2ab..8003d1e3c8376081c7f4a220ef174ba138b5e523 100644
 --- a/web/src/ui/screens/home/people/PeopleView.tsx
 +++ b/web/src/ui/screens/home/people/PeopleView.tsx
 @@ -4,7 +4,8 @@
@@ -2728,7 +2537,7 @@ index fc4ad8e10..8003d1e3c 100644
            directory={directory}
 diff --git a/web/src/ui/screens/home/people/PersonAgentsScreen.tsx b/web/src/ui/screens/home/people/PersonAgentsScreen.tsx
 new file mode 100644
-index 000000000..b7000ac3c
+index 0000000000000000000000000000000000000000..b7000ac3cc54e5b922b68963aea7034bbf1bc402
 --- /dev/null
 +++ b/web/src/ui/screens/home/people/PersonAgentsScreen.tsx
 @@ -0,0 +1,69 @@
@@ -2803,7 +2612,7 @@ index 000000000..b7000ac3c
 +}
 diff --git a/web/src/ui/screens/home/people/useWindowList.ts b/web/src/ui/screens/home/people/useWindowList.ts
 deleted file mode 100644
-index d989198f0..000000000
+index d989198f03fd20eaf3fbcd0bc1641fe171a7a945..0000000000000000000000000000000000000000
 --- a/web/src/ui/screens/home/people/useWindowList.ts
 +++ /dev/null
 @@ -1,55 +0,0 @@
@@ -2863,7 +2672,7 @@ index d989198f0..000000000
 -  return { span, end, later, more, earlier };
 -}
 diff --git a/web/src/ui/screens/home/routes.tsx b/web/src/ui/screens/home/routes.tsx
-index 8bde50d36..3785c6481 100644
+index 8bde50d368e11f5a2ee458f8592c0e523a1b5ae3..3785c64812fb21da731bf0b122e083f86f3ec166 100644
 --- a/web/src/ui/screens/home/routes.tsx
 +++ b/web/src/ui/screens/home/routes.tsx
 @@ -1,8 +1,9 @@
@@ -2898,7 +2707,7 @@ index 8bde50d36..3785c6481 100644
    { path: '/o/:org/deploys', element: <DeploysScreen /> },
  ];
 diff --git a/web/src/ui/screens/session/children/ChildrenTab.tsx b/web/src/ui/screens/session/children/ChildrenTab.tsx
-index 13248b2dd..f7a8b1a0d 100644
+index 13248b2dd935fd8ff562449257dec7050fc7b19b..f7a8b1a0dfbe3da42f289f7eb22e26633c221f33 100644
 --- a/web/src/ui/screens/session/children/ChildrenTab.tsx
 +++ b/web/src/ui/screens/session/children/ChildrenTab.tsx
 @@ -7,7 +7,7 @@
@@ -2910,114 +2719,8 @@ index 13248b2dd..f7a8b1a0d 100644
  import { INDENT_LEVELS, type SessionNode, selectSessionIndex } from '../../../../core/sessions/tree';
  import type { SessionEntry } from '../../../../core/store/slices/tasks';
  import { pullOnce } from '../../../../core/tasks/pull';
-diff --git a/web/src/ui/screens/settings/ApprovalKeysScreen.tsx b/web/src/ui/screens/settings/ApprovalKeysScreen.tsx
-new file mode 100644
-index 000000000..516637212
---- /dev/null
-+++ b/web/src/ui/screens/settings/ApprovalKeysScreen.tsx
-@@ -0,0 +1,70 @@
-+// Every approval key of the signed-in person with its technical data (the sub-page `/settings/approval-keys`, right
-+// `user`; ADR-849 section 5, calm pages ADR-796 C4): the full list whose first ten rows stand under "Details for an
-+// operator" where the person approves (`ui/release/ApprovalKeys.tsx`), in the sub-page shell with the way back to the
-+// account and the shared windowed list (`settings.approval-keys`), in the order the keys were added. It is no key
-+// administration: it creates, removes and renames nothing and signs nothing.
-+import '../../../core/i18n/lazy/release';
-+import { useCallback, useEffect, useState } from 'react';
-+import { type ApprovalKey, loadApprovalKeys } from '../../../core/release/approvalKeys';
-+import { FullListPage } from '../../calm/FullListPage';
-+import { ReadState } from '../../calm/ReadState';
-+import { useI18n } from '../../i18n';
-+import { keyAttributes, KeyRow, numbered, type NumberedKey, numberedKey } from '../../release/ApprovalKeys';
-+import { useAppEnv } from '../../shell/context';
-+import { PAGE_TITLES } from '../../settings/pages';
-+import { errorCode } from '../../shell/errors';
-+
-+/** What the search matches: the key's number and fingerprint. */
-+const keyText = (item: NumberedKey): string => `${item.n} ${item.key.fingerprint}`;
-+
-+export function ApprovalKeysScreen() {
-+  const { app } = useAppEnv();
-+  const { t } = useI18n();
-+  const [keys, setKeys] = useState<readonly ApprovalKey[] | null>(null);
-+  const [error, setError] = useState<string | null>(null);
-+  const [attempt, setAttempt] = useState(0);
-+  const reload = useCallback(() => {
-+    setError(null);
-+    setAttempt((value) => value + 1);
-+  }, []);
-+  useEffect(() => {
-+    let live = true;
-+    loadApprovalKeys((method, target, options) => app.client.request(method, target, options)).then(
-+      (found) => live && setKeys(found.keys),
-+      (caught: unknown) => live && setError(errorCode(caught)),
-+    );
-+    return () => {
-+      live = false;
-+    };
-+  }, [app, attempt]);
-+  return (
-+    <FullListPage<NumberedKey>
-+      title={t('release.keys.all.title')}
-+      back={{ to: '/settings', label: t(PAGE_TITLES.account) }}
-+      testId="settings.approval-keys"
-+      intro={<p className="text-sm text-gray-700">{t('release.keys.allowlist')}</p>}
-+      searchLabel={t('release.keys.all.search')}
-+      listId="settings.approval-keys"
-+      items={numbered(keys ?? [])}
-+      getKey={numberedKey}
-+      Row={KeyRow}
-+      rowAttributes={keyAttributes}
-+      text={keyText}
-+      ready={keys !== null}
-+      empty={
-+        keys === null ? (
-+          <ReadState
-+            read={{ answer: null, error, reload }}
-+            failed="release.keys.all.failed"
-+            loading="release.keys.loading"
-+            testId="settings.approval-keys.read"
-+          />
-+        ) : (
-+          <p className="text-sm text-gray-600" data-testid="settings.approval-keys.empty">
-+            {t('release.keys.all.empty')}
-+          </p>
-+        )
-+      }
-+    />
-+  );
-+}
-diff --git a/web/src/ui/screens/settings/routes.tsx b/web/src/ui/screens/settings/routes.tsx
-index 1aa0c878f..88b86a6d1 100644
---- a/web/src/ui/screens/settings/routes.tsx
-+++ b/web/src/ui/screens/settings/routes.tsx
-@@ -2,7 +2,7 @@
- // `/settings/preferences`, `/settings/connections` and the agent vault, each a page of the settings registry
- // (`ui/settings/`). The vault's page (the tab "Vault" of the DFX Work design) and the full list of a collection share
- // the address `/settings/connections/vault` (ADR-796, ADR-904 S1e): with `?collection=` or `?all` it is the full list,
--// without them the page.
-+// without them the page. `/settings/approval-keys` is the full list of the person's approval keys (ADR-849 section 5).
- import { type RouteObject, useSearchParams } from 'react-router-dom';
- import { lazyScreen } from '../../lazy/screen';
- 
-@@ -12,6 +12,8 @@ const ConnectionsPage = lazyScreen(() => import('../../settings/SettingsScreen')
- const VaultPage = lazyScreen(() => import('../../settings/SettingsScreen'), 'VaultPage');
- const VaultAllPage = lazyScreen(() => import('../../settings/sections/vault/VaultView'), 'VaultAllPage');
- 
-+const ApprovalKeysScreen = lazyScreen(() => import('./ApprovalKeysScreen'), 'ApprovalKeysScreen');
-+
- /** The vault's page, or the full list of a collection when the address names one (`collection`) or asks for it (`all`). */
- function VaultRoute() {
-   const [params] = useSearchParams();
-@@ -20,6 +22,7 @@ function VaultRoute() {
- 
- export const routes: RouteObject[] = [
-   { path: '/settings', element: <AccountPage /> },
-+  { path: '/settings/approval-keys', element: <ApprovalKeysScreen /> },
-   { path: '/settings/preferences', element: <PreferencesPage /> },
-   { path: '/settings/connections', element: <ConnectionsPage /> },
-   { path: '/settings/connections/vault', element: <VaultRoute /> },
 diff --git a/web/src/ui/task-tabs/operations/OperationsTab.tsx b/web/src/ui/task-tabs/operations/OperationsTab.tsx
-index 0b0a261ab..f13b840c7 100644
+index 0b0a261abc3d2d190a1d6caec6d4dc59c3db65ab..f13b840c7306bb95e28556b07814f237aab39180 100644
 --- a/web/src/ui/task-tabs/operations/OperationsTab.tsx
 +++ b/web/src/ui/task-tabs/operations/OperationsTab.tsx
 @@ -23,12 +23,12 @@ import { useLocation, useNavigate } from 'react-router-dom';
@@ -3035,7 +2738,7 @@ index 0b0a261ab..f13b840c7 100644
    type OperationView,
    operationView,
 diff --git a/web/src/ui/task-tabs/sessions/SessionsTab.tsx b/web/src/ui/task-tabs/sessions/SessionsTab.tsx
-index 1a6eda896..549c58ac1 100644
+index 1a6eda896c46aa0e16e7981367ef3deb99c44dbb..549c58ac15e8e44a080318cd79f3332f17caa4d3 100644
 --- a/web/src/ui/task-tabs/sessions/SessionsTab.tsx
 +++ b/web/src/ui/task-tabs/sessions/SessionsTab.tsx
 @@ -25,7 +25,7 @@ import { useEffect, useMemo, useState } from 'react';
@@ -3048,7 +2751,7 @@ index 1a6eda896..549c58ac1 100644
  import { formatMoney, formatNumber, type I18n } from '../../../core/i18n';
  import { parseTime } from '../../../core/encoding/time';
 diff --git a/web/tests/core/agents/people.test.ts b/web/tests/core/agents/people.test.ts
-index 7a04705b6..426d9eb03 100644
+index 7a04705b6046002d1d09c4e9d7c64cdcfea30c84..426d9eb031456ee15776e8465f63d0cadf9c37c3 100644
 --- a/web/tests/core/agents/people.test.ts
 +++ b/web/tests/core/agents/people.test.ts
 @@ -3,17 +3,8 @@
@@ -3166,7 +2869,7 @@ index 7a04705b6..426d9eb03 100644
      t.store.update('session', (session) => ({ ...session, activeOrg: t.org }));
      queueAttention(t.store, record('a', { reason: 'question', updated_at: at(3) }));
 diff --git a/web/tests/core/attention/view.test.ts b/web/tests/core/attention/view.test.ts
-index c6d42a688..3ce6382fe 100644
+index c6d42a68810edd6c329ed52b702b5ac0bc953d9f..3ce6382fe6ab8357dbea813a258f2960d7e94c4b 100644
 --- a/web/tests/core/attention/view.test.ts
 +++ b/web/tests/core/attention/view.test.ts
 @@ -8,9 +8,6 @@ import { describe, expect, it } from 'vitest';
@@ -3222,7 +2925,7 @@ index c6d42a688..3ce6382fe 100644
    const T = { org: 'o', wg: 'w', me: { id: 'u' } } as never;
  
 diff --git a/web/tests/core/deploy/attention.test.ts b/web/tests/core/deploy/attention.test.ts
-index 14ebad209..1799f305a 100644
+index 14ebad209d6ab902803d8fa1ed63e35aa02cee8b..1799f305afc7311fcc3022f9b1cffc395a2f56b5 100644
 --- a/web/tests/core/deploy/attention.test.ts
 +++ b/web/tests/core/deploy/attention.test.ts
 @@ -1,8 +1,13 @@
@@ -3312,7 +3015,7 @@ index 14ebad209..1799f305a 100644
  });
 diff --git a/web/tests/core/sessions/newest.test.ts b/web/tests/core/sessions/newest.test.ts
 new file mode 100644
-index 000000000..20ddd0257
+index 0000000000000000000000000000000000000000..20ddd02577d49daac3b515e9516853c12bee527c
 --- /dev/null
 +++ b/web/tests/core/sessions/newest.test.ts
 @@ -0,0 +1,63 @@
@@ -3380,7 +3083,7 @@ index 000000000..20ddd0257
 +  });
 +});
 diff --git a/web/tests/core/sessions/tree.test.ts b/web/tests/core/sessions/tree.test.ts
-index d4cf2e93b..304fe553c 100644
+index d4cf2e93b38c6090ca3014793a7cfc755a8adde7..304fe553c1db275c54f311010569f88998955bdc 100644
 --- a/web/tests/core/sessions/tree.test.ts
 +++ b/web/tests/core/sessions/tree.test.ts
 @@ -1,7 +1,15 @@
@@ -3432,10 +3135,10 @@ index d4cf2e93b..304fe553c 100644
    it('names the identity of a session that acts with another one than its task', () => {
      expect(ownIdentity({ entry: entry('c', 0, { github_identity: 'i2' }) }, 'i1')).toBe('i2');
 diff --git a/web/tests/scripts/list-markup.test.ts b/web/tests/scripts/list-markup.test.ts
-index f5309bfbf..6b0d321cd 100644
+index e8505f00e20cd394af1de46dcd54398d6792681e..5083ffeb20c96edc7e30d03227fefefa3daa7336 100644
 --- a/web/tests/scripts/list-markup.test.ts
 +++ b/web/tests/scripts/list-markup.test.ts
-@@ -618,11 +618,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
+@@ -620,11 +620,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
    },
    'src/ui/screens/devices/parts.tsx': { count: 1, reason: 'the fixed expiry choices (EXPIRY_HOURS)' },
    'src/ui/screens/home/Overview.tsx': {
@@ -3450,7 +3153,7 @@ index f5309bfbf..6b0d321cd 100644
    },
    'src/ui/screens/home/HomeScreen.tsx': {
      count: 1,
-@@ -638,20 +637,11 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
+@@ -640,20 +639,11 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
        'the five counters of one person row (closed list); the rows themselves are the shared WindowedList of the ' +
        'sub-page `/o/:org/people`',
    },
@@ -3471,7 +3174,7 @@ index f5309bfbf..6b0d321cd 100644
    'src/ui/screens/tasks/OverviewScreen.tsx': {
      count: 4,
      reason:
-@@ -766,7 +756,7 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
+@@ -768,7 +758,7 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
    'src/ui/screens/home/PullLine.tsx': {
      count: 1,
      reason:
@@ -3481,18 +3184,10 @@ index f5309bfbf..6b0d321cd 100644
    'src/ui/merges/ConditionTree.tsx': {
      count: 2,
 diff --git a/web/tests/scripts/ten-entries/open-a.json b/web/tests/scripts/ten-entries/open-a.json
-index 86ae9da31..649109104 100644
+index 1b6a829c14b02d814bf0eab62618615346ca1659..649109104a8306056c193621daf1c4e479e945b1 100644
 --- a/web/tests/scripts/ten-entries/open-a.json
 +++ b/web/tests/scripts/ten-entries/open-a.json
-@@ -8,7 +8,6 @@
-   { "file": "src/ui/records/PullRecords.tsx", "kind": "control", "what": "records.load_more", "count": 1 },
-   { "file": "src/ui/records/PullRecords.tsx", "kind": "limit", "what": "items.length", "count": 1 },
-   { "file": "src/ui/records/PullRecords.tsx", "kind": "limit", "what": "load.items.length", "count": 1 },
--  { "file": "src/ui/release/ApprovalKeys.tsx", "kind": "limit", "what": "MAX_KEYS", "count": 1 },
-   { "file": "src/ui/release/DeployTargetsSection.tsx", "kind": "limit", "what": "entries.length", "count": 1 },
-   { "file": "src/ui/release/DeployTargetsSection.tsx", "kind": "limit", "what": "MAX_ASK", "count": 1 },
-   {
-@@ -26,45 +25,13 @@
+@@ -25,45 +25,13 @@
    { "file": "src/ui/release/ReleaseSection.tsx", "kind": "limit", "what": "request.lines.length", "count": 1 },
    { "file": "src/ui/release/ReleaseSection.tsx", "kind": "request", "what": "src/core/deploy/targets.ts", "count": 1 },
    { "file": "src/ui/release/ReleaseSection.tsx", "kind": "request", "what": "src/core/merges/api.ts", "count": 1 },
@@ -3539,7 +3234,7 @@ index 86ae9da31..649109104 100644
      "file": "src/ui/screens/open-pulls/EveryOpenPull.tsx",
      "kind": "control",
 diff --git a/web/tests/scripts/ten-entries/scan.ts b/web/tests/scripts/ten-entries/scan.ts
-index fd24cc2ec..e29a4306b 100644
+index fd24cc2ec0d837d6fca9ac885dd593b06a66cd78..e29a4306b1b8f693a179737ea57fa3263f3bb049 100644
 --- a/web/tests/scripts/ten-entries/scan.ts
 +++ b/web/tests/scripts/ten-entries/scan.ts
 @@ -27,6 +27,7 @@ export const MOST = 10;
@@ -3551,7 +3246,7 @@ index fd24cc2ec..e29a4306b 100644
  
  /** The components that are "more" controls. */
 diff --git a/web/tests/ui/attention.test.tsx b/web/tests/ui/attention.test.tsx
-index d4a4ce8d2..e8a88bf9f 100644
+index d4a4ce8d23fbbe6b07f8945f826a78dea5e2068e..e8a88bf9f683525f49de0da212375b9631ba7ff4 100644
 --- a/web/tests/ui/attention.test.tsx
 +++ b/web/tests/ui/attention.test.tsx
 @@ -41,7 +41,8 @@ import { arrange } from '../../src/ui/screens/home/AttentionGroup';
@@ -3710,10 +3405,10 @@ index d4a4ce8d2..e8a88bf9f 100644
      const group = screen.getByTestId('attention.group.situation:decision');
      const row = await within(group).findByTestId('home.situation.deploys.list.item');
 diff --git a/web/tests/ui/deploy-approval.test.tsx b/web/tests/ui/deploy-approval.test.tsx
-index 667d0d0dc..4a42d17f9 100644
+index 1f917baebdfd2a13dd2294bb2816e7f646b2d9d6..ca214f8af1e5f24268f88a01e09ee6c7ce0775d0 100644
 --- a/web/tests/ui/deploy-approval.test.tsx
 +++ b/web/tests/ui/deploy-approval.test.tsx
-@@ -308,7 +308,7 @@ describe('the approval page', () => {
+@@ -322,7 +322,7 @@ describe('the approval page', () => {
      expect(screen.queryByTestId('deploy.sign.key')).toBeNull();
    });
  
@@ -3722,10 +3417,10 @@ index 667d0d0dc..4a42d17f9 100644
      const made = await setup({ keys: 12 });
      const id = await made.propose();
      // key 1 signed in another tab: it stays first and is shown as signed
-@@ -318,17 +318,11 @@ describe('the approval page', () => {
+@@ -333,17 +333,11 @@ describe('the approval page', () => {
      expect(screen.getAllByTestId('deploy.keys.item')).toHaveLength(2);
      expect(screen.getAllByTestId('deploy.key')[0]).toHaveAttribute('data-state', 'signed');
-     expect(screen.getAllByTestId('deploy.sign.key')[0]).toHaveTextContent('Sign with approval key 2');
+     expect(screen.getAllByTestId('deploy.sign.key')[0]).toHaveTextContent('Sign with key 2');
 -    const toggle = screen.getByTestId('deploy.keys.rest.toggle');
 -    expect(toggle).toHaveTextContent('8 more approval keys');
 -    // "Show all 12" stands beside the toggle, visible while the rest is closed (C3)
@@ -3742,8 +3437,17 @@ index 667d0d0dc..4a42d17f9 100644
      // the sub-page lists every key, key 1 as signed, and key 12 signs this request from there
      fireEvent.click(all);
      await waitFor(() => expect(screen.getAllByTestId('deploy.all.rows')).toHaveLength(1));
-@@ -355,13 +349,18 @@ describe('the approval page', () => {
-     expect(screen.getByTestId('deploy.all.back')).toHaveAttribute('href', `/deploy/${made.target.id}/${id}`);
+@@ -380,7 +374,7 @@ describe('the approval page', () => {
+     await waitFor(() => expect(screen.getAllByTestId('deploy.key')[0]).toHaveTextContent('Key 12, only for approvals'));
+     expect(screen.getAllByTestId('deploy.key')[0]).toHaveAttribute('data-state', 'signed');
+     expect(screen.getAllByTestId('deploy.key')[1]).toHaveTextContent('Key 1, only for approvals');
+-    expect(screen.getByTestId('deploy.keys.all')).toHaveTextContent('Show all 12');
++    expect(screen.getByTestId('deploy.keys.all.show-all')).toHaveTextContent('Show all 12');
+   });
+ 
+   it('offers a key chosen in the full list first, with its number there', async () => {
+@@ -396,13 +390,18 @@ describe('the approval page', () => {
+     expect(made.hub.signatures).toHaveLength(1);
    });
  
 -  it('opens the rest in place without "Show all" while the person has at most ten keys', async () => {
@@ -3768,7 +3472,7 @@ index 667d0d0dc..4a42d17f9 100644
  
    it('says on the sub-page of keys a failed read, no key, a refusal and a send to repeat', async () => {
 diff --git a/web/tests/ui/deploy-approvals.test.tsx b/web/tests/ui/deploy-approvals.test.tsx
-index dce55adcd..97440b0d2 100644
+index dce55adcd5b7d0fcf414f8baaa3af09d7b01338f..97440b0d241d8e0dcc12e14c683b7230a73749d0 100644
 --- a/web/tests/ui/deploy-approvals.test.tsx
 +++ b/web/tests/ui/deploy-approvals.test.tsx
 @@ -34,9 +34,18 @@ const item = (index: number) => {
@@ -3811,7 +3515,7 @@ index dce55adcd..97440b0d2 100644
      const second = show(0, () => new Promise((_resolve, reject) => (late = reject)));
      second.unmount();
 diff --git a/web/tests/ui/deploys-screen.test.tsx b/web/tests/ui/deploys-screen.test.tsx
-index 89c5fcd6b..4a63e51e2 100644
+index 89c5fcd6b5487ae51679ee776e29164850289e83..4a63e51e22a94eccdfddfb9c0f68ff3522520e99 100644
 --- a/web/tests/ui/deploys-screen.test.tsx
 +++ b/web/tests/ui/deploys-screen.test.tsx
 @@ -19,6 +19,7 @@ import { AppEnvProvider } from '../../src/ui/shell/context';
@@ -3895,7 +3599,7 @@ index 89c5fcd6b..4a63e51e2 100644
      mount(
        createStore(),
 diff --git a/web/tests/ui/mainagents.test.tsx b/web/tests/ui/mainagents.test.tsx
-index efc9b3962..f59dbae55 100644
+index efc9b396248e7be15b4dd17a558514cd8dafcb37..f59dbae556d16ebde7dfe565fafa5146ab28ef6d 100644
 --- a/web/tests/ui/mainagents.test.tsx
 +++ b/web/tests/ui/mainagents.test.tsx
 @@ -23,6 +23,7 @@ import { AgentName } from '../../src/ui/agents/AgentName';
@@ -4104,7 +3808,7 @@ index efc9b3962..f59dbae55 100644
  
  describe('task header', () => {
 diff --git a/web/tests/ui/one-place.test.tsx b/web/tests/ui/one-place.test.tsx
-index daf932795..339ed3607 100644
+index 14e6fa948f2da703e37212e3818b768e0314dd24..f74bd1146ee8fc0b4b41d971b4eb54ca0ab3cf5b 100644
 --- a/web/tests/ui/one-place.test.tsx
 +++ b/web/tests/ui/one-place.test.tsx
 @@ -526,7 +526,7 @@ const KEPT: Readonly<Record<string, { readonly modules: readonly string[]; reado
@@ -4150,20 +3854,7 @@ index daf932795..339ed3607 100644
      'src/ui/screens/tasks/OverviewScreen.tsx',
    ],
  };
-@@ -821,6 +826,12 @@ const SUB_PAGES: Readonly<
-     landing: '/subscriptions/access',
-     module: 'src/ui/settings/sections/credentials/OrgKas.tsx',
-   },
-+  // every approval key of the person with its technical data (ADR-849 section 5): the rows "Details for an operator"
-+  // shows the first ten of where the person approves
-+  '/settings/approval-keys': {
-+    landing: '/settings',
-+    module: 'src/ui/screens/settings/ApprovalKeysScreen.tsx',
-+  },
-   // the full list of a collection of the agent vault (`?collection=`), below the address of the category's pages; it
-   // shares its address with the vault's page, the tab "Vault"
-   '/settings/connections/vault': {
-@@ -981,6 +992,17 @@ const SUB_PAGES: Readonly<
+@@ -981,6 +986,17 @@ const SUB_PAGES: Readonly<
      module: 'src/ui/screens/home/HomeScreen.tsx',
      view: 'src/ui/screens/home/OpenSteps.tsx',
    },
@@ -4182,7 +3873,7 @@ index daf932795..339ed3607 100644
      landing: '/o/:org',
      // every open deploy request that waits for the user (ADR-849 section 7): the rows Home shows the first ten of
 diff --git a/web/tests/ui/overview.test.tsx b/web/tests/ui/overview.test.tsx
-index 4a14d8653..b0380d924 100644
+index 4a14d8653ef1e8eb17fd85eae83c26ee00752725..b0380d924cc7f111c8120dabb8bffd47b77fa86f 100644
 --- a/web/tests/ui/overview.test.tsx
 +++ b/web/tests/ui/overview.test.tsx
 @@ -1252,7 +1252,11 @@ describe('the open deploy requests at the head of "Waiting for me" (ADR-849 sect
@@ -4199,7 +3890,7 @@ index 4a14d8653..b0380d924 100644
      const row = await screen.findByTestId('tasks.situation.deploys.list.item');
      expect(within(row).getByTestId('home.deploys.open')).toHaveAttribute('href', deployItem(t.wg).link);
 diff --git a/web/tests/ui/pull-outcomes.test.tsx b/web/tests/ui/pull-outcomes.test.tsx
-index 6991bfe5c..b47d7afbd 100644
+index 6991bfe5c6015169d0120dfd2b8fc8a5f3bdb42e..b47d7afbd27f90bc87582941fd67d24746417197 100644
 --- a/web/tests/ui/pull-outcomes.test.tsx
 +++ b/web/tests/ui/pull-outcomes.test.tsx
 @@ -94,6 +94,6 @@ describe('the shared fixture of the hub, the web client and the tool', () => {
@@ -4211,10 +3902,10 @@ index 6991bfe5c..b47d7afbd 100644
    });
  });
 diff --git a/web/tests/ui/pulls.test.tsx b/web/tests/ui/pulls.test.tsx
-index 970753e48..ee60b6e73 100644
+index ecf22b28ad6966f0fe079ed9e4caa3a6d7b88ae3..5edfad8fd84b975e2a52487a3583b0d977a69b77 100644
 --- a/web/tests/ui/pulls.test.tsx
 +++ b/web/tests/ui/pulls.test.tsx
-@@ -1210,7 +1210,7 @@ describe('situation view line', () => {
+@@ -1212,7 +1212,7 @@ describe('situation view line', () => {
      expect(t.client.of(`GET /v1/workgroups/${t.wg}/pr-links`)).toHaveLength(1);
    });
  
@@ -4223,7 +3914,7 @@ index 970753e48..ee60b6e73 100644
      const t = await taskWorld();
      base(t, [taskRow(t, { task_id: TASK, pr_links: 5, pr_open: 5 }) as TaskRow]);
      const refs = [1, 2, 3, 4, 5].map((number): PullRef => ({ repo: 'Org/App', number }));
-@@ -1223,8 +1223,8 @@ describe('situation view line', () => {
+@@ -1225,8 +1225,8 @@ describe('situation view line', () => {
      line(t, false);
      const more = await screen.findByTestId('attention.pulls.more');
      expect(screen.getAllByTestId('attention.pull')).toHaveLength(LINE_MAX);
@@ -4234,92 +3925,11 @@ index 970753e48..ee60b6e73 100644
      expect(more).toHaveAttribute('href', `/o/${t.org}/t/${TASK}?tab=pulls`);
    });
  
-diff --git a/web/tests/ui/release-keys.test.tsx b/web/tests/ui/release-keys.test.tsx
-index 7253bf27c..6543e302c 100644
---- a/web/tests/ui/release-keys.test.tsx
-+++ b/web/tests/ui/release-keys.test.tsx
-@@ -5,15 +5,18 @@
- // `main` while the hub serves merge requests.
- import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
- import type { ReactNode } from 'react';
-+import { MemoryRouter } from 'react-router-dom';
- import { afterEach, describe, expect, it, vi } from 'vitest';
- import { register } from '../../src/core/account/register';
- import { signIn } from '../../src/core/account/login';
- import type { PlatformConfig } from '../../src/core/config/check';
-+import { b64uEncode } from '../../src/core/encoding/b64u';
- import { createI18n } from '../../src/core/i18n';
- import { setConfig } from '../../src/core/store/slices/config';
- import { I18nProvider } from '../../src/ui/i18n';
- import { ApprovalKeys } from '../../src/ui/release/ApprovalKeys';
- import { ReleaseCard } from '../../src/ui/release/ReleaseCard';
-+import { ApprovalKeysScreen } from '../../src/ui/screens/settings/ApprovalKeysScreen';
- import { AppEnvProvider } from '../../src/ui/shell/context';
- import { HubFailure, ORIGIN } from '../core/account/hub';
- import { makeApp } from './harness';
-@@ -41,7 +44,9 @@ async function signedIn() {
- function inApp(made: Awaited<ReturnType<typeof signedIn>>, children: ReactNode) {
-   return render(
-     <AppEnvProvider value={{ app: made.app, credentials: made.auth, origin: ORIGIN }}>
--      <I18nProvider value={createI18n('en')}>{children}</I18nProvider>
-+      <I18nProvider value={createI18n('en')}>
-+        <MemoryRouter>{children}</MemoryRouter>
-+      </I18nProvider>
-     </AppEnvProvider>,
-   );
- }
-@@ -156,6 +161,46 @@ describe('the key steps', () => {
-     await waitFor(() => expect(keys()).toHaveAttribute('data-step', 'first'));
-   });
- 
-+  it("lists ten keys in the operator's details and all of them on the page of their own", async () => {
-+    const made = await signedIn();
-+    const point = async () => {
-+      const pair = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
-+      return b64uEncode(new Uint8Array(await crypto.subtle.exportKey('raw', pair.publicKey)));
-+    };
-+    const user = made.hub.users.get(made.userId)!;
-+    user.approvalKeys = await Promise.all(
-+      Array.from({ length: 12 }, async (_, n) => ({
-+        id: b64uEncode(new Uint8Array(16).fill(n + 1)),
-+        point: await point(),
-+      })),
-+    );
-+    inApp(made, <ApprovalKeys needed={1} />);
-+    await waitFor(() => expect(keys()).toHaveAttribute('data-step', 'done'));
-+    fireEvent.click(screen.getByTestId('release.keys.details.toggle'));
-+    expect(screen.getAllByTestId('release.keys.list.item')).toHaveLength(10);
-+    const all = screen.getByTestId('release.keys.all.show-all');
-+    expect(all).toHaveTextContent('Show all 12');
-+    expect(all).toHaveAttribute('href', '/settings/approval-keys');
-+    cleanup();
-+    inApp(made, <ApprovalKeysScreen />);
-+    await waitFor(() => expect(screen.getAllByTestId('release.keys.fingerprint')).toHaveLength(12));
-+    expect(screen.getByTestId('settings.approval-keys')).toHaveAttribute('data-calm-page', 'full-list');
-+    expect(screen.getByTestId('settings.approval-keys.back')).toHaveAttribute('href', '/settings');
-+    expect(screen.getByTestId('settings.approval-keys.count')).toHaveTextContent(/^12 entries$/);
-+    expect(screen.getByTestId('settings.approval-keys.intro')).toHaveTextContent('does not allowlist it');
-+  });
-+
-+  it('says on the page of every key that the read failed, reads again, and that there is none', async () => {
-+    const made = await signedIn();
-+    made.hub.override.set(LIST, new HubFailure(503, 'unavailable'));
-+    inApp(made, <ApprovalKeysScreen />);
-+    expect(await screen.findByTestId('settings.approval-keys.read.failed')).toBeInTheDocument();
-+    expect(screen.queryByTestId('settings.approval-keys.empty')).toBeNull();
-+    made.hub.override.delete(LIST);
-+    fireEvent.click(screen.getByTestId('settings.approval-keys.read.reload'));
-+    expect(await screen.findByTestId('settings.approval-keys.empty')).toBeInTheDocument();
-+  });
-+
-   it('drops an answer that comes after the keys were left', async () => {
-     const made = await signedIn();
-     let answer: ((value: unknown) => void) | null = null;
 diff --git a/web/tests/ui/start-net-free.test.tsx b/web/tests/ui/start-net-free.test.tsx
-index 165a90066..32e0f8d3a 100644
+index edde6e01cfcb5c0fa45c24d6cf076d8fb90766b2..270891f21b8261bfcdc2f1766001e07ecb4c1c6d 100644
 --- a/web/tests/ui/start-net-free.test.tsx
 +++ b/web/tests/ui/start-net-free.test.tsx
-@@ -614,7 +614,7 @@ describe('the card "My tasks" of the start page', () => {
+@@ -616,7 +616,7 @@ describe('the card "My tasks" of the start page', () => {
      const asked: string[] = [];
      t.client.on(`GET /v1/orgs/${t.org}/tasks/counts`, (_body, target) => {
        asked.push(target);
@@ -4328,7 +3938,7 @@ index 165a90066..32e0f8d3a 100644
      });
      start(t);
      const count = await screen.findByTestId('home.card.mine.count');
-@@ -629,7 +629,11 @@ describe('the card "My tasks" of the start page', () => {
+@@ -631,7 +631,11 @@ describe('the card "My tasks" of the start page', () => {
          ),
        ).toBe(true),
      );
@@ -4341,7 +3951,7 @@ index 165a90066..32e0f8d3a 100644
    });
  
    it('shows in "Waiting for you" the reader\'s tasks that wait or wait for the merge, with "Since"', async () => {
-@@ -1118,6 +1122,7 @@ describe('the switch of the start page', () => {
+@@ -1120,6 +1124,7 @@ describe('the switch of the start page', () => {
        t.client.on(`GET /v1/orgs/${t.org}/deploy-attention`, () => ({
          items: [{ ...item, wg: t.wg }],
          next_before: null,

@@ -21,6 +21,7 @@ Zwei Seiten sind neu: die Einträge der früheren Heads eines Pull Requests und 
 - **New pages:** `/github/:owner/:repo/pull/:number/records/:org` and `…/records/:org/:record`.
 - **Task overview:** the filter "Situation" shows ten tasks; "Show all" leads to `/o/:org/situation?show=…` and takes the search along. `?show=mine` and `?show=blocked` are new there.
 - **The scan:** `AttentionGroup.tsx` leaves `LIST_PAGES`, so the shell `FullListPage` is the only entry; `open-a.json` loses the three entries of `PullRecords.tsx`.
+- **Shared:** the hub orders the findings, so `blockersFirst` leaves the web client with its test.
 - **Removed:** the rows of the subscriptions above "Needs a decision" (`SubscriptionRequests.tsx`, `ownerRequests`, `withFiles`).
 - **Volume data:** 120 review records of earlier heads of `dfxswiss/agent#1`, the newest with 50 findings.
 
@@ -46,4 +47,4 @@ A9 adds its routes, seed rows and e2e entries at the same places as A6, so the s
 ### State
 
 Written without a run: lint, types, format, tests, e2e, the seed and the measurements are still to do; the new rows of `response-times.csv` stand at 0.
-Run without tests: the places script (156 found, 156 listed, no silent read), JSON and Python syntax, `git diff --check`.
+Run without tests: the places script (156 found, 156 listed, no silent read), names imported against names exported, JSON and Python syntax, `git diff --check`.
