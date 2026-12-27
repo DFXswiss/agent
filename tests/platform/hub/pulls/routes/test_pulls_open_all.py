@@ -271,9 +271,10 @@ def test_the_responsible_task_and_person_of_a_readable_workgroup(desk: Desk, see
     assert [(item["repo"], item["number"]) for item in read(desk, person="none")["pulls"]] == [("example-org/app", 4)]
 
 
-def test_the_next_step_of_every_open_pull_request(desk: Desk, seed: Seed) -> None:
-    """The field `work` (ADR-3368) of the task's newest pull request and of its others, of a task without the mode, of a
-    word the hub does not know, of no task, of the owner's and the hub's merge, and of a task of a hidden workgroup."""
+def work_world(desk: Desk, seed: Seed) -> dict[str, str]:
+    """Eight open pull requests: 1, 2, 3 and 8 of the led task, whose main session has the job of 3; 4 of a task without
+    the mode, 5 of a task of a workgroup the reader does not read, 6 and 7 of none, 7 with the decision that a person
+    merges it. The ids of the repository, the two tasks and the main session."""
     now, writer = seed.now, str(desk.scene.writer.id)
     app = seed.repo("example-org/app", read_at=now, reconciled_at=now, coordinated=True)
     hidden = seed.id()
@@ -330,16 +331,21 @@ def test_the_next_step_of_every_open_pull_request(desk: Desk, seed: Seed) -> Non
         {**decision, "number": 6, "verdict": "person", "assessed_at": earlier, "source_changed_at": earlier},
     )
     put(desk, ["example-org/app"])
+    return {"app": app, "led": led, "plain": plain, "main": main}
 
-    def works(actor: Any = None) -> dict[int, Json]:
-        return {item["number"]: item["work"] for item in read(desk, actor=actor)["pulls"]}
 
-    found = works()
-    assert (found[3]["kind"], found[3]["step"], found[3]["by"]) == (
-        "running",
-        "review_1",
-        {"kind": "session", "id": main},
-    )
+def works(desk: Desk, actor: Any = None) -> dict[int, Json]:
+    """The field `work` of every row by its number."""
+    return {item["number"]: item["work"] for item in read(desk, actor=actor)["pulls"]}
+
+
+def test_the_next_step_of_every_open_pull_request(desk: Desk, seed: Seed) -> None:
+    """The field `work` (ADR-3368) of the task's newest pull request and of its others, of a task without the mode, of a
+    word the hub does not know, of no task, of the owner's merge, and of a task of a hidden workgroup."""
+    main, now = work_world(desk, seed)["main"], seed.now
+    found = works(desk)
+    by = {"kind": "session", "id": main}
+    assert (found[3]["kind"], found[3]["step"], found[3]["by"]) == ("running", "review_1", by)
     assert found[3]["until"] == format_time(now - timedelta(minutes=5) + timedelta(hours=4))
     assert (found[1]["kind"], found[1]["step"], found[1]["by"]["kind"]) == ("waiting", "checks_pending", "checks")
     assert (found[2]["kind"], found[2]["step"], found[2]["unknown"]) == ("idle", "unknown", "fork_head")
@@ -353,13 +359,20 @@ def test_the_next_step_of_every_open_pull_request(desk: Desk, seed: Seed) -> Non
         "until": None,
         "overdue": False,
     }
-    assert works(desk.scene.admin)[5]["step"] == "checks_pending"
+    assert works(desk, desk.scene.admin)[5]["step"] == "checks_pending"
+    assert (found[4]["kind"], found[4]["step"]) == ("idle", "not_led")
     assert (found[6]["kind"], found[6]["step"]) == ("idle", "no_task")
     assert (found[7]["kind"], found[7]["step"], found[7]["by"]) == ("owner", "merge", {"kind": "owner", "id": None})
-    # a task without the mode: its session writes the pull request, then rests
-    assert (found[4]["kind"], found[4]["step"]) == ("idle", "not_led")
+
+
+def test_the_next_step_follows_the_work_and_the_merge_of_the_hub(desk: Desk, seed: Seed) -> None:
+    """The field `work` while the session of a task without the mode, a test run and a review work, after all of it
+    ended, and with the merge in the hub's queue."""
+    world = work_world(desk, seed)
+    now, led, plain, main = seed.now, world["led"], world["plain"], world["main"]
     session = desk.fleet.rows("UPDATE hub.session SET state = 'working' WHERE task_id = %s RETURNING id", plain)[0][0]
-    assert (works()[4]["kind"], works()[4]["by"]) == ("running", {"kind": "session", "id": str(session)})
+    found = works(desk)[4]
+    assert (found["kind"], found["by"]) == ("running", {"kind": "session", "id": str(session)})
     # a test run the session waits for goes before its session
     operation = seed.id()
     seed.insert(
@@ -371,13 +384,13 @@ def test_the_next_step_of_every_open_pull_request(desk: Desk, seed: Seed) -> Non
             "task_id": led,
             "session_id": main,
             "device_id": seed.id(),
-            "actor_id": writer,
+            "actor_id": str(desk.scene.writer.id),
             "type": "test.run",
             "state": "executing",
             "created_at": now,
         },
     )
-    assert works()[3]["by"] == {"kind": "test_run", "id": operation}
+    assert works(desk)[3]["by"] == {"kind": "test_run", "id": operation}
     # a review works on the pull request it read
     review = seed.id()
     profile = json.dumps({"name": "review", "operations": [], "reads": "all"})
@@ -388,20 +401,22 @@ def test_the_next_step_of_every_open_pull_request(desk: Desk, seed: Seed) -> Non
         {"id": review, "now": now, "profile": profile, "main": main},
     )
     read_link = {"operation_id": seed.id(), "role": "read", "source": "operation", "at": now, "session_id": review}
-    row = {"id": seed.id(), "org_id": seed.org, "repo_id": app, "number": 2, "task_id": led}
+    row = {"id": seed.id(), "org_id": seed.org, "repo_id": world["app"], "number": 2, "task_id": led}
     seed.insert("core_pull_task", {**row, **read_link})
-    assert (works()[2]["kind"], works()[2]["by"]) == ("running", {"kind": "review", "id": review})
+    found = works(desk)[2]
+    assert (found["kind"], found["by"]) == ("running", {"kind": "review", "id": review})
     # nothing runs any more: the delivered job rests
     desk.fleet.rows("UPDATE hub.operation SET state = 'succeeded' WHERE id = %s RETURNING id", operation)
     desk.fleet.rows("UPDATE hub.session SET state = 'stopped' WHERE task_id = %s RETURNING id", led)
     desk.fleet.rows("UPDATE hub.session SET state = 'idle' WHERE task_id = %s RETURNING id", plain)
-    assert (works()[3]["kind"], works()[3]["step"], works()[3]["by"]) == ("idle", "review_1", None)
+    found = works(desk)[3]
+    assert (found["kind"], found["step"], found["by"]) == ("idle", "review_1", None)
     # the hub has the merge of a pull request in its queue, also one no task works on
     merge = {"org_id": seed.org, "wg_id": desk.scene.wg, "repo": "example-org/app", "number": 6, "base": "develop"}
     made_by = {"actor_kind": "hub", "origin": "coordinator", "idempotency_key": "next-step-1"}
     times = {"state": "queued", "created_at": now, "updated_at": now}
     seed.insert("merge_request", {"id": seed.id(), "head_sha": SHA_A, **merge, **made_by, **times})
-    queued = works()[6]
+    queued = works(desk)[6]
     assert (queued["kind"], queued["step"], queued["by"]) == ("waiting", "merge_queued", {"kind": "hub", "id": None})
     assert (queued["since"], queued["until"]) == (format_time(now), None)
 
