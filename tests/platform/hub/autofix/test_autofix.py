@@ -224,7 +224,7 @@ def test_a_consistent_conflict_orders_the_responsible_tasks_session(
         "base_ref": "develop",
         "base_sha": BASE,
     }
-    assert order["text"].startswith('Platform instruction "fix merge conflicts" (v2, priority 1) for pull request')
+    assert order["text"].startswith('Platform instruction "fix merge conflicts" (v3, priority 1) for pull request')
     assert order["text"].endswith(
         f"no longer merges into develop at {BASE[:12]} on head {HEAD[:12]} (order {order['id']})."
     )

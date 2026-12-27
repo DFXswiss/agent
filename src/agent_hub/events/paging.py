@@ -28,10 +28,11 @@ from agent_hub.events.routes import parse_count
 
 LIST_DEFAULT = 50
 LIST_MAX = 200
-CURSOR_MAX = 256
-"""The most characters of a cursor of `page` (`q_before` of contracts/common.json)."""
 CAP_LARGE = 10000
 """The cap of the device lists, the whiteboard history and the embedded platform log."""
+CURSOR_MAX = 256
+"""The longest cursor text `bounded_window` and `page` decode, as in the contract
+(`contracts/common.json#/$defs/q_before`): a huge or deeply nested text never reaches the JSON parser."""
 EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
 
@@ -73,12 +74,28 @@ class Window:
         return {} if last is None else {"truncated": True}
 
 
-def window(before: str | None, limit: str | None, cap: int, parse_key: Callable[[str], Any] = str) -> Window:
-    """The window of a request (`400 request_invalid` for a malformed cursor or limit)."""
+def window(
+    before: str | None, limit: str | None, cap: int, parse_key: Callable[[str], Any] = str, *, most: int = LIST_MAX
+) -> Window:
+    """The window of a request (`400 request_invalid` for a malformed cursor or limit); `most` is the largest page of
+    a list whose rows are too large for `LIST_MAX`."""
     if before is None and limit is None:
         return Window(paged=False, limit=cap)
-    count = parse_count(limit, LIST_DEFAULT, 1, LIST_MAX)
+    count = parse_count(limit, LIST_DEFAULT, 1, most)
     return Window(paged=True, limit=count, before=None if before is None else decode_cursor(before, parse_key))
+
+
+def bounded_window(
+    before: str | None, limit: str | None, cap: int, parse_key: Callable[[str], Any] = str, *, most: int = LIST_MAX
+) -> Window:
+    """`window` with the length of both texts bounded before they are read: thousands of digits, which Python refuses
+    to convert, or of brackets, which its JSON parser cannot nest, are a wrong request (`400 request_invalid`), never
+    an error of the hub."""
+    if limit is not None and len(limit) > len(str(most)):
+        raise HubError("request_invalid")
+    if before is not None and len(before) > CURSOR_MAX:
+        raise HubError("request_invalid", detail={"pointers": ["/before"]})
+    return window(before, limit, cap, parse_key, most=most)
 
 
 def page(before: str | None, limit: str | None, parse_key: Callable[[str], Any] = str) -> Window:

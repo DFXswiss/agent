@@ -1,8 +1,8 @@
 // The full list of one column of a topic's status board (ADR-906 sections 3 and 10; calm pages C3 and C4; work package
 // WM-20): route `/o/:org/topics/:topic/board/columns/:column`, below the board, whose columns show their first ten
 // cards. Every card of the column the hub answers to this reader - of the board of `?board=`, of one lane with `?lane=`,
-// under the quick filters of `?qf=` -, in the hub's order (the rank), read in pages of 50 by its cursor ("Load more" on
-// request), each with its key and title as the link to the task and its ticket parts, in the shared sub-page shell: the
+// under the quick filters of `?qf=` -, in the hub's order (the rank), read in pages of 50 by its cursor as it is
+// scrolled, each with its key and title as the link to the task and its ticket parts, in the shared sub-page shell: the
 // way back to the board and a search over key and title (titles are sealed: D-906-11, case 1). A card is moved on the
 // board; this list shows the column as the hub orders it.
 import { useEffect, useMemo, useState } from 'react';
@@ -162,7 +162,7 @@ function ColumnList({ column }: { readonly column: string }) {
             total: page.total,
           })),
         ),
-      // the cursor stays the one that failed: "Load more" (or "Try again" before the first page) reads it again
+      // the cursor stays the one that failed: "Try again" reads it again
       (failure: unknown) =>
         live &&
         setRead(onlyOf(readOf, (was) => ({ ...was, status: 'error', code: sendErrorCode(failure), next: cursor.at }))),
@@ -208,6 +208,7 @@ function ColumnList({ column }: { readonly column: string }) {
       ready={read.ids.length > 0 || read.status === 'ready'}
       hasMore={read.next !== null}
       loading={read.status === 'loading'}
+      failed={read.status === 'error'}
       onLoadMore={readOn}
       testId="board.page"
       rowAttributes={(row) => ({ 'data-testid': 'board.page.item', 'data-task': row.task_id })}

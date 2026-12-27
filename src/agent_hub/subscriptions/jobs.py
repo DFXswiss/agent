@@ -22,14 +22,15 @@ not summed, at the first one the whole past, before the hub serves a request (`a
 then a request reads it from the five-minute rows or, when it takes a partial answer, is told that it is missing
 (`prepared`, `usagedays.WHOLE`);
 `subscriptions.warm_signatures` makes the signature checks of the stored subscription records before the hub serves its
-first request (`at_start`, `agent_hub.jobs.runner.JobRunner.prepare`), again right after the start and every hour after
+first request (`at_start`, `agent_hub.jobs.runner.JobRunner.prepare`), again after the start window and every hour after
 (`agent_hub.subscriptions.verdict.warm`, ADR-1191: the access decision and the lists of an organization with both agent
 programs full find them made, ADR-1882). It only fills the kept checks, so a failure of it is logged and never stops the
 start; `subscriptions.prune_rotations` removes, every 5 minutes, the uploaded records no rotation of an organization's
 key can use any more (`agent_hub.subscriptions.orgowned.prune_uploads`). `subscriptions.fill_steps` is no job
-`at_start`: it begins right after the start, and the hub serves meanwhile. `subscriptions.check_newest` goes once after
-each start over the rows of the newest samples (`agent_hub.subscriptions.steps.check_newest`): a hub of an older release
-that ran once more on this database, a rollback, stored samples without them, and deleted samples without their rows."""
+`at_start`: it begins after the start window of the jobs (`OFFSET_MAX_SECONDS`), and the hub serves meanwhile.
+`subscriptions.check_newest` goes once after each start over the rows of the newest samples
+(`agent_hub.subscriptions.steps.check_newest`): a hub of an older release that ran once more on this database, a
+rollback, stored samples without them, and deleted samples without their rows."""
 
 from __future__ import annotations
 
@@ -40,6 +41,7 @@ from uuid import UUID
 
 from agent_hub.db.pool import transaction
 from agent_hub.jobs import Job
+from agent_hub.jobs.runner import OFFSET_MAX_SECONDS
 from agent_hub.subscriptions import orgowned, steps, usagedays, usagehours, verdict
 from agent_hub.subscriptions.history import SAMPLE_SECONDS, prune
 
@@ -285,11 +287,30 @@ def prune_rotations(context: Any) -> int:
 JOBS = (
     Job("subscriptions.prune_history", float(SAMPLE_SECONDS), prune_history, initial_delay_seconds=60.0),
     Job("subscriptions.prune_steps", float(SAMPLE_SECONDS), StepSweep(), initial_delay_seconds=90.0),
-    Job("subscriptions.fill_steps", FILL_SECONDS, fill_steps, initial_delay_seconds=0.0),
+    Job("subscriptions.fill_steps", FILL_SECONDS, fill_steps, initial_delay_seconds=OFFSET_MAX_SECONDS),
     Job("subscriptions.fill_gaps", GAP_SECONDS, fill_gaps, initial_delay_seconds=GAP_SECONDS),
-    Job("subscriptions.fill_usage_hours", FILL_SECONDS, fill_usage_hours, at_start=True),
-    Job("subscriptions.sum_usage_days", DAY_SECONDS, DaySums(), at_start=True),
-    Job("subscriptions.warm_signatures", WARM_SECONDS, warm_signatures, initial_delay_seconds=0.0, at_start=True),
+    # the pass at start of these three has just run, so the first one beside the requests comes after the start window
+    Job(
+        "subscriptions.fill_usage_hours",
+        FILL_SECONDS,
+        fill_usage_hours,
+        initial_delay_seconds=FILL_SECONDS,
+        at_start=True,
+    ),
+    Job(
+        "subscriptions.sum_usage_days",
+        DAY_SECONDS,
+        DaySums(),
+        initial_delay_seconds=OFFSET_MAX_SECONDS,
+        at_start=True,
+    ),
+    Job(
+        "subscriptions.warm_signatures",
+        WARM_SECONDS,
+        warm_signatures,
+        initial_delay_seconds=OFFSET_MAX_SECONDS,
+        at_start=True,
+    ),
     Job("subscriptions.prune_rotations", float(SAMPLE_SECONDS), prune_rotations, initial_delay_seconds=150.0),
-    Job("subscriptions.check_newest", FILL_SECONDS, NewestCheck(), initial_delay_seconds=0.0),
+    Job("subscriptions.check_newest", FILL_SECONDS, NewestCheck(), initial_delay_seconds=OFFSET_MAX_SECONDS),
 )

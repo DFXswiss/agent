@@ -73,8 +73,9 @@ answers `Waits`:
 - else the parent's device - never a candidate for a child of its own program - keeps the child while it is a
   candidate with room, not strained (`room_key`) and its `balance_key` (delayed runner, strain, occupancy
   once it takes the child, by ML-22 the free figure; a tie keeps it) is at most that of the first other candidate with
-  room whose runner announced `capacity.move`, which takes it otherwise; with none the parent's device, also a full
-  one, or None in both cases.
+  room whose runner announced `capacity.move`, which takes it otherwise; a strained one keeps it as well while that
+  other device's runner is delayed and its own is not; with none the parent's device, also a full one, or None in both
+  cases.
 
 The sweep places a first child that waits without a device only while the switch is on
 (`agent_hub.scheduler.reschedule`); off, no such child is created, and one left from a time the switch was on is
@@ -369,8 +370,8 @@ def _by_order(
         candidates = [item for item in candidates if item.device_id != str(parent_device)]
     if runtime is not None and not candidates:
         return None  # no other device of the workgroup runs the child's program: refused as ADR-1882 refuses it
-    # ADR-1452: the occupancy of now and the decision's round (the registration holds the audit lock already, so the
-    # lock costs nothing)
+    # ADR-1452: the occupancy of now and the decision's round, under the placement lock (the registration holds the
+    # audit lock before it already)
     candidates = load.refreshed(connection, candidates)
     eligible = order(candidates, now)
     ordered = usable(connection, eligible, parent_device, moving=moving)
@@ -600,7 +601,7 @@ def _beside_parent(
         candidates = load.with_runtime(connection, candidates, needs)
     if not parent_runs:
         candidates = [item for item in candidates if item.device_id != str(parent_device)]
-    # ADR-1452: the occupancy of now (the registration holds the audit lock already, so the lock costs nothing)
+    # ADR-1452: the occupancy of now, under the placement lock (the registration holds the audit lock already)
     candidates = load.refreshed(connection, candidates)
     # the least strained first (`strained_last`, ADR-1284), the scheduler's order among equals - the smallest
     # occupancy once it takes the child (ADR-1452) - (the sort is stable)
@@ -611,14 +612,7 @@ def _beside_parent(
     own = str(parent_device)
     # the bookings of every eligible candidate in one read (`with_room`, ADR-1191), then the decision of before ML-17
     roomy = {item.device_id for item in with_room(connection, [item for item, _fit in judged], now)}
-    parent = next(
-        (
-            (item, fit)
-            for item, fit in judged
-            if item.device_id == own and room_key(item, fit) == NOT_STRAINED and item.device_id in roomy
-        ),
-        None,
-    )
+    parent = next(((item, fit) for item, fit in judged if item.device_id == own and item.device_id in roomy), None)
     # a child elsewhere only on a device whose runner takes a remote child (`capacity.move`)
     older = set(outdated_devices(connection, [item.device_id for item, _fit in judged], CAPACITY_MOVE))
     other = next(
@@ -629,6 +623,10 @@ def _beside_parent(
         ),
         None,
     )
+    # a strained parent's device keeps the child only while the best other device is delayed and it is not
+    spared = other is not None and delayed(other[0]) and parent is not None and not delayed(parent[0])
+    if parent is not None and room_key(*parent) != NOT_STRAINED and not spared:
+        parent = None
     if parent is not None and (
         other is None or balance_key(parent, weights, by_free=by_free) <= balance_key(other, weights, by_free=by_free)
     ):

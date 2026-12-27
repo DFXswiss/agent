@@ -1,6 +1,6 @@
 // One whiteboard (06-web.md section 6.1; shared by the org and workgroup screens and the task tab) as the DFX Work
 // design's board: the entries newest first as sticky notes on a canvas (decrypted Markdown, author, time and "edited"),
-// below it the inline "New entry" with the optional notification; Edit and Delete (in each note's row menu) and the
+// above it the inline "New entry" with the optional notification; Edit and Delete (in each note's row menu) and the
 // form only with the board's write right (org level: admin; workgroup and task level: wg write) – without it the
 // controls are not rendered and a notice says so; and the history drawer with the line diff.
 // New entries of others appear live: their events arrive over the org channel and enter the projection.
@@ -8,7 +8,7 @@
 // Volume (ADR-086 section 1): the board selects only the whiteboard events of its scope (`select.ts`), so chat traffic
 // in a workgroup scope does not re-project it; the entries are a `WindowedList` (newest first, `WINDOW` rows at first,
 // `PAGE` more per move, at most `MAX_ROWS`: entries are heavy Markdown), memoized on their content; the hub's rows are
-// read page by page on demand ("Load more" when the window reaches the loaded end, `boardPaging`).
+// read page by page on demand (when the window reaches the loaded end, `boardPaging`).
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { boardPaging, createEntry, deleteEntry, editEntry, loadBoard } from '../../core/whiteboards/actions';
 import { type BoardLocation, boardKey, boardScope, canWriteBoard } from '../../core/whiteboards/location';
@@ -94,6 +94,20 @@ export function Board({ location, card = false }: BoardProps) {
           </button>
         </div>
       )}
+      {/* above the canvas: the entries read on while they are scrolled, so nothing stands below them */}
+      {writer && (
+        <Editor
+          key={round}
+          initial=""
+          withNotify
+          label={t('whiteboard.create')}
+          labelTestId="whiteboard.create"
+          onSave={async (text, notify) => {
+            await createEntry(app.tasks, location, text, notify);
+            setRound((value) => value + 1);
+          }}
+        />
+      )}
       {/* the design's canvas: the notes on the page's ground, side by side as far as the width allows */}
       <div className="min-w-0 rounded-xl border border-gray-200 bg-gray-50 p-4" data-testid="whiteboard.canvas">
         {view.items.length === 0 && load?.status === 'ready' && (
@@ -118,23 +132,11 @@ export function Board({ location, card = false }: BoardProps) {
             testId="whiteboard.list"
             hasMore={paging.hasMore}
             loading={paging.loading}
+            failed={paging.failed}
             onLoadMore={paging.loadMore}
           />
         </EntryContext.Provider>
       </div>
-      {writer && (
-        <Editor
-          key={round}
-          initial=""
-          withNotify
-          label={t('whiteboard.create')}
-          labelTestId="whiteboard.create"
-          onSave={async (text, notify) => {
-            await createEntry(app.tasks, location, text, notify);
-            setRound((value) => value + 1);
-          }}
-        />
-      )}
       {open !== null && <History location={location} entry={open} name={name} onClose={() => setHistory(null)} />}
     </>
   );

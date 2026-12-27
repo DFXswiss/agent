@@ -3,13 +3,15 @@ with DFX Agent's App through the shared provider's role `coordinator` and its ex
 `actions.runs` (`dfx_app.json`, ADR-1759), as the hub's other process writes (`agent_hub.coordinator.writes`,
 `agent_hub.prflow.dispatch`). It reads nothing at GitHub (KONZEPT E-93).
 
-`held` answers from memory why the hub cannot write for an organization now; the request then waits. `send` writes once
+`held` answers from memory why the hub cannot write in a repository of an organization now, also while GitHub's answer
+does not decide on that repository yet (`Coordination.decides`, ADR-2842); the request then waits. `send` writes once
 and answers the end of the request: `sent` for GitHub's `2xx`; `refused` when nothing was sent or GitHub refused, with
 the provider's code or `http_<status>`; `unsettled` when the sent request got no usable answer (`writes.SENT`, a `5xx`),
-which is never sent again. A start asks GitHub for the run it made (`return_run_details`, as the device does, ADR-1259
-section 4), so the request is bound to that run (`Outcome.run_id`). The hard deny (`catalog.denied`) is asked here once
-more, and `still` (the job's whole judgement of the claimed request, `jobs._gone`) after the scoped client was made:
-nothing but GitHub's own call follows it.
+which is never sent again. The one answer that is no end is `waiting`: the scope decided before the claim and no longer
+does, nothing was sent, and the job queues the request again. A start asks GitHub for the run it made
+(`return_run_details`, as the device does, ADR-1259 section 4), so the request is bound to that run (`Outcome.run_id`).
+The hard deny (`catalog.denied`) is asked here once more, and `still` (the job's whole judgement of the claimed request,
+`jobs._gone`) after the scoped client was made: nothing but GitHub's own call follows it.
 """
 
 from __future__ import annotations
@@ -22,7 +24,7 @@ from uuid import UUID
 from agent_hub.coordinator.writes import RATE_LIMITED, SENT, Coordination
 from agent_hub.dfx_app import shared
 from agent_hub.dfx_app.provider import DfxAppError, DfxAppProvider
-from agent_hub.prflow.dispatch import Dispatcher, _code
+from agent_hub.prflow.dispatch import SCOPE_UNKNOWN, Dispatcher, _code
 
 from . import catalog
 from .target import Target
@@ -30,6 +32,8 @@ from .target import Target
 ROLE = "coordinator"
 DISPATCH, RUNS = "actions.dispatch", "actions.runs"
 SENT_STATE, REFUSED, UNSETTLED = "sent", "refused", "unsettled"
+WAITING = "waiting"
+"""No state of a request but the answer that nothing was sent and the request goes back to `queued` (`Sender.send`)."""
 
 
 @dataclass(frozen=True)
@@ -79,33 +83,38 @@ class Sender:
         self._coordination = Coordination() if coordination is None else coordination
         self._source = source
 
-    def held(self, org: UUID) -> str | None:
-        """Why the hub cannot write for `org` now, from memory only (`prflow.dispatch.Dispatcher.held`)."""
-        return Dispatcher(self._coordination, self._source).held(org)
+    def held(self, org: UUID, repo: str) -> str | None:
+        """Why the hub cannot write in `repo` for `org` now, from memory only (`prflow.dispatch.Dispatcher.held`, and
+        `decides` of the repository)."""
+        dispatcher = Dispatcher(self._coordination, self._source)
+        return dispatcher.held(org) or (None if dispatcher.decides(repo) else SCOPE_UNKNOWN)
 
     def _client(self, order: Order, operation: str) -> Any:
-        """The scoped client of the write, or the reason (a text) nothing is sent."""
+        """The scoped client of the write, or the outcome when nothing is sent."""
         if catalog.denied(order.workflow.file):
-            return "not_permitted"
+            return Outcome(REFUSED, "not_permitted")
         tenant, repo = str(order.org).lower(), order.target.repository.name
-        if not self._coordination.permits(tenant, repo):
-            return "not_installed"
+        permitted = self._coordination.permission(tenant, repo)
+        if permitted is None:
+            return Outcome(WAITING, SCOPE_UNKNOWN)
+        if not permitted:
+            return Outcome(REFUSED, "not_installed")
         provider = self._source()
         if provider is None:
-            return _code(shared.refusal())
+            return Outcome(REFUSED, _code(shared.refusal()))
         try:
             # the token is minted here, before the write: a failure of it sent nothing
             return provider.role(ROLE).client(operation, repo, tenant=tenant)
         except DfxAppError as error:
-            return _code(error.code)
+            return Outcome(REFUSED, _code(error.code))
 
     def send(self, order: Order, still: Callable[[], str | None] = lambda: None) -> Outcome:
-        """The write of `order` (module docstring): the state the request ends in and its reason; `still` answers why
-        the order no longer applies, None while it does."""
+        """The write of `order` (module docstring): the state the request ends in and its reason, or `WAITING`;
+        `still` answers why the order no longer applies, None while it does."""
         operation, path, body = request_of(order)
         client = self._client(order, operation)
-        if isinstance(client, str):
-            return Outcome(REFUSED, client)
+        if isinstance(client, Outcome):
+            return client
         gone = still()
         if gone is not None:
             return Outcome(REFUSED, gone)

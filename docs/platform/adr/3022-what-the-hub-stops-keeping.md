@@ -28,10 +28,15 @@ It also amends [ADR-080](080-test-runs-as-operations.md), [ADR-325](325-dedicate
    No runner writes `workvm.run` or `workvm.state` any more, also not for a command on a dedicated Mac.
    The hub acknowledges the ones an older runner still sends and stores none: no event, no place in the scope, no audit row, only the receipt of the outbox (`agent_hub.outbox.process`, `UNLOGGED_KINDS`).
    - The runtime, CPU and memory of a work VM are what the hub measured of it (`workvms` of `GET /v1/tasks/{task}/consumption`, [ADR-477](477-what-every-task-has-consumed.md)); billing and monitoring never read the events.
-   - The page of a session, the consumption tab and the agent tool show these measured figures, and no list of commands.
+   - The page of a session, the consumption tab and the agent tool show these measured figures.
+     The hub lists at most the 1,000 work VMs of a task measured last, while its sums count all: beyond them the page and the tool name the time of a session "at least" (`runtime.partial`), never as its whole.
    - The runner's own log names every deletion of a work VM with its reason (`runner.workvm deleted`).
    - The kinds stay in the contracts, and the chat of a session and `agent-platform test show` still show the events stored before.
-     The consumption tab, `task usage` and `session workvm` list no commands any more, also not those stored before: a list and sums that end on the day of the release would read as the whole consumption of the task.
+     The consumption tab and `task usage` show the commands stored before as "Stored work VM jobs", with their number by result and their run time, and say that they end with the release that stopped recording them, so they never read as all the task ran.
+     The tab shows them as one figure without a row per command; `task usage` lists each.
+     Events the reader cannot open or check are counted and named beside the figure.
+     A task without stored commands shows nothing of them.
+     A command whose end is not known counts without a run time: it was never recorded, or the cleanup class `event-contents-2026-12` ([ADR-111](111-bounded-hub-storage.md)) removed its event.
      Whether the stored events go is not decided; nothing here removes one.
 2. **The archive of removed context chunks keeps 72 hours.**
    It is a safety window for a wrong removal: long enough to cover a weekend, and no reader of the hub ever loads a row of it except the export of an organization.
@@ -64,7 +69,7 @@ It also amends [ADR-080](080-test-runs-as-operations.md), [ADR-325](325-dedicate
 - A checkpoint removed by mistake can be taken from the archive for 72 hours, after that only from a backup.
   Take the chunks out before the restored hub starts: its job removes again what is older than 72 hours.
 - A session shows no hook records older than 14 days, in the normal chat no refusals either; its conversation, tool calls and files stay.
-- The commands of work VMs stored before are found in the chat of their session, no longer in the consumption of the task.
+- The commands of work VMs stored before are found in the chat of their session and, marked as ending with the release, in the consumption of the task.
 - A person sees no more the exit code, the time and the size of the output of a command in a work VM.
   The session's tool call (`session.tool`) still names its program, because sessions stay logged.
 - The first pass after the release starts on the backlog: at most 200 chunks per ten minutes and 2,000 events per minute, so both are at their bound after about a day.

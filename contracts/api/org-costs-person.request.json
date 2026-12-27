@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/org-costs-person.request.json",
   "title": "GET /v1/orgs/{org}/costs/people/{user} request",
-  "description": "query parameters (03-api.md section 4.11b)",
+  "description": "query parameters (03-api.md section 4.11b); limit shortens the lists, part with before and limit reads one page of one list (contracts/changes/LISTS-COSTS.md)",
   "type": "object",
   "properties": {
     "period": {
@@ -38,7 +38,7 @@
     },
     "before": {
       "$ref": "../common.json#/$defs/q_before",
-      "description": "the next of the previous page, an opaque cursor of the same sort"
+      "description": "the next of the previous page, an opaque cursor of the same sort; with part the next_before of the previous page of that list"
     },
     "sort": {
       "type": "string",
@@ -63,6 +63,18 @@
         "tokens_asc"
       ],
       "description": "the order of the person's models, as models_sort of the overview"
+    },
+    "part": {
+      "type": "string",
+      "enum": [
+        "tasks",
+        "models"
+      ],
+      "description": "one page of that list alone, in the order of its sort parameter"
+    },
+    "limit": {
+      "$ref": "../common.json#/$defs/q_limit_list",
+      "description": "without part: at most that many rows of each list; with part: the rows of the page, default 50"
     }
   },
   "additionalProperties": false

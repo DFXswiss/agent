@@ -15,6 +15,7 @@ import re
 import threading
 from collections.abc import Callable
 from datetime import timedelta
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
@@ -32,7 +33,7 @@ from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.tasks import kept_previous as previous
 from tests.platform.hub.tasks import query_cost_scene as large
-from tests.platform.hub.tasks.support import Desk, settle_counts
+from tests.platform.hub.tasks.support import Desk, run_until_settled, settle_counts
 
 TASKS = large.LINKS + 1
 """The fewest tasks of the seeded scene: its hub task links to the next `LINKS` tasks."""
@@ -577,18 +578,31 @@ def _same_split(desk: Desk, monkeypatch: pytest.MonkeyPatch, used: list[bool], *
             assert used == expected, (route, query, used)
 
 
-def _settle_previous(desk: Desk, passes: int = 200) -> None:
+def _settle_previous(desk: Desk) -> None:
     """Run the previous release's job (`kept_previous`, the code of `develop` before #2239) until every workgroup is
     ready and nothing is marked since its watermark, as a hub of that release does on the schema of #2239."""
-    context = _context(desk)
-    for _ in range(passes):
-        previous.run(context)
-        with context.pool.connection() as connection:
-            state = previous.status(connection, [UUID(desk.wg)])
-            building = connection.execute("SELECT count(*) FROM hub.task_count_wg WHERE state <> 'ready'").fetchone()
-        if state["job"]["marked"] == 0 and building == (0,):
-            return
-    raise AssertionError("the previous job did not settle")
+    run_until_settled(desk, previous)
+
+
+def test_settling_waits_for_an_older_transaction_of_another_database_and_fails_without_one(
+    scene: Desk, migrated_db: HubDatabase
+) -> None:
+    """The helper of these tests: a transaction open in another database of the server holds the job back, named when
+    the time is over; once it ended the job settles; a job that does nothing fails without any such transaction."""
+    write = "UPDATE hub.task SET urgency = CASE urgency WHEN 'low' THEN 'high' ELSE 'low' END WHERE number %% 19 = 2"
+    with psycopg.connect(**{**migrated_db.admin_params, "dbname": "postgres"}) as other:
+        other.execute("SELECT pg_current_xact_id()")
+        scene.execute(write)
+        with pytest.raises(AssertionError, match=r"held back: .* in database postgres"):
+            run_until_settled(scene, previous, seconds=0.2)
+        ended = threading.Timer(0.5, other.rollback)
+        ended.start()
+        _settle_previous(scene)
+        ended.join()
+    scene.execute(write)
+    idle = SimpleNamespace(run=lambda _context: None, status=previous.status)
+    with pytest.raises(AssertionError, match=r"did not settle in 3 passes .* [1-9]\d* tasks marked"):
+        run_until_settled(scene, idle, passes=3)
 
 
 def test_a_workgroup_the_previous_release_counted_is_never_read_per_person(

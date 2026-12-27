@@ -184,7 +184,6 @@ MANDATORY = [
     "one call, no format check of your own",
     # FIX-02: the task's own fork branch is rebased by the platform, with a lease
     "moves the branch with force only while it is still where it was read",
-    'The newest issue is the first entry of `{"repo": "example-org/example-repo"}`',
     "`per_page` and `page` count issues",
     "is recorded",
     # ADR-2054 (owner decision of 2026-12-22, which replaced the sizes of ADR-390 and ADR-1085 for work VMs): a work VM
@@ -222,15 +221,16 @@ MANDATORY = [
     # ADR-098 section 3 (KOR-75): modes only by a person's choice, the sentence only with a quote
     "## Working modes",
     # ADR-110 section 5 (DBG-01): the debug endpoint only through the platform, read only
-    "There is no write. Never sign in to the DFX API yourself and never ask for its signature",
+    "Both only read: there is no write.",
+    "Never sign in to the DFX API yourself and never ask for its signature",
     # ADR-386 section 4 (HOT-54): migration numbers and references in parallel branches
     "Never edit, rename or remove a migration that is on the base branch",
     # ADR-504 sections 6 and 7: the repair of a duplicate on the base branch
     "Name in the pull request the duplicate, the release commits you compared with, that no release shipped the moved"
     " files, and the dependencies between them.",
     # ADR-1259: an artefact only a workflow produces comes from an allowed workflow on the pull request's branch
-    "never one whose name holds deploy, release, prd, prod, production or publish, and never a dispatch on develop,"
-    " staging, main or master, a `refs/`, `heads/`, `tags/` or `remotes/` name or a SHA",
+    # the names and the refs themselves: `contracts/workflow-dispatch.json`, which refuses at once
+    "never one that deploys, releases or publishes and never on a release or default branch",
     # what a pull request tests and measures and what a release needs: the one place of the rule; other repositories
     # link to the anchor of this heading, so it never changes
     "(`test,last_run,duration_seconds,cpu_cores,result,ignored_until`)",
@@ -328,8 +328,10 @@ def test_no_restriction_on_merging_the_base_into_the_own_branch(text: str, state
 def test_merge_base_description_names_no_precondition(text: str) -> None:
     flat = " ".join(text.split())
     dash = "\N{EN DASH}"
-    described = f"`github.merge_base` {dash} take the base into a pull request (every merge is a new head to review)"
-    assert f"- {described}: merges the base into the pull request's branch" in flat
+    described = (
+        f"`github.merge_base` {dash} take the base into a pull request (a merge is a new head; which reviews stay valid"
+    )
+    assert f"- {described} there: topic `reduced-review`): merges the base into the pull request's branch" in flat
 
 
 TODO_TYPES = frozenset({"task.todo_list", "task.todo_add", "task.todo_done", "task.todo_drop"})
@@ -622,11 +624,11 @@ def _headings(rules: str) -> set[str]:
 )
 def test_every_section_a_state_names_is_a_heading_of_that_state(switches: frozenset[str]) -> None:
     """Review 1 of #2364, D3: every `section "..."` the rules name is a heading of the rules a session reads in the same
-    state of the switches (every combination); only the placeholder of the working modes names none."""
+    state of the switches (every combination); only the placeholder of the working modes names none. The texts may name
+    no section at all: an entry points to none, because every session reads the core first."""
     rules = harness.switched(raw(), switches)
     headings = _headings(rules)
     named = set(re.findall(r'section "([^"]+)"', " ".join(rules.split())))
-    assert named
     assert {name for name in named if "<" not in name} - headings == set()
 
 

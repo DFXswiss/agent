@@ -210,7 +210,7 @@ def test_the_order_is_handed_as_priority_1_with_the_hubs_text_hold_and_chat_and_
             "head_sha": HEAD,
             "base_ref": "main",
             "base_sha": BASE,
-            "instruction_version": 2,
+            "instruction_version": 3,
             "priority": 1,
             "session_id": sid,
         }
