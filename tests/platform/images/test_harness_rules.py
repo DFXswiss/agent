@@ -871,8 +871,8 @@ SWITCHED = {
         "This holds in every repository whose reviews are records, never for a release pull request, while a person"
         " requests changes, after a change or a rewrite of the base or while the newest earlier record of either run"
         " names a merge blocker.",
-        "The base commit is the one the platform's job, or else that review, names; never compute it from the present"
-        " base.",
+        "The base commit and the proved tip are those the platform's job names; without a job both are the commit that"
+        " review names as its base; never compute one from the present base.",
         "for every other class, or when the command fails, run the full review.",
         "give no review record either, in no job;",
         "the review subagents give `review.verdict` with their records, and no review comment is posted.",
