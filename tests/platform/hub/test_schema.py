@@ -279,6 +279,8 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("subscription_own_use_mark",),
             ("subscription_records_adopted",),
             ("subscription_unnamed",),
+            # #3290, migration 20261227164500_credit_account_refilled: when a change by hand filled up used up credit
+            ("credit_account_refilled",),
             ("device_presence_kept",),
             # a write of the previous hub code keeps a login request's binding (Review 2 of #2401, migration
             # 20261224012514_request_binding_kept)

@@ -41,12 +41,15 @@ delayed, as before the first measurement.
    long the oldest of them waits, on which the alert rule `agent-hub-device-prompts-late` fires. The textfile is
    written once a minute and the rule needs two minutes, so it names the largest figures of the last `ALARM_SECONDS`
    (`State.worst`): a delay between two writes is not lost. It also counts the prompts that waited longer than
-   `SLOW_SECONDS` and were taken up between two measurements (`delivered`); the placement does not, since nothing waits
+   `SLOW_SECONDS` and were taken up between two measurements (`delivered`), also when their session ended or was
+   paused right after (each step keeps since when its session could have taken the prompt, `READY_SINCE_SQL`); the
+   placement does not, since nothing waits
    for them any more.
 """
 
 from __future__ import annotations
 
+import functools
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -72,15 +75,21 @@ ALARM_SECONDS = 240
 """How long a measurement counts for the alarm: four writes of the textfile, whose rule fires after two minutes."""
 OVERLAP_SECONDS = 5
 """How far `delivered` reads back behind the last measurement: a transition received before it may commit after it."""
+_PAID_SINCE = "CASE WHEN {paused} THEN (SELECT a.refilled_at FROM hub.credit_account a WHERE a.org_id = s.org_id) END"
+"""SQL over `hub.session s`: when the used up credit of its organization was last filled up again, for a session
+suspended for model quota, which waits for that as well (`watchdog.QUOTA_PAUSED`). The account keeps that time from the
+moment of the change (`billing.credit`, `refilled_at`), whoever changed the balance; the history of the credits cannot
+tell it (Reviews 2 of #3290)."""
 _BEGAN = (
-    "GREATEST({state}, p.connected_at, s.wait_at, s.release_closed_at,"
-    " (SELECT o.decided_at FROM hub.session_access o WHERE o.session_id = s.id))"
+    "GREATEST(n.received_at, p.connected_at, s.wait_at, s.release_closed_at,"
+    " (SELECT o.decided_at FROM hub.session_access o WHERE o.session_id = s.id),"
+    f" {_PAID_SINCE})"
 )
-"""SQL over `hub.session s` and `hub.device_presence p`: since when the session could take a prompt - the latest of its
-state (`state`), the connection of its device, the last change of its wait, its access order and the end of its mark for
-a move. None of these times is a delay of the runner."""
+"""SQL over `hub.session s`, its newest transition `n` and `hub.device_presence p`: since when the session could take a
+prompt - the latest of its state, the connection of its device, the last change of its wait, its access order, the end
+of its mark for a move and the end of its used up credit. None of these times is a delay of the runner."""
 READY_SQL = (
-    f"SELECT s.device_id::text, s.id::text, s.depth, s.state, {_BEGAN.format(state='n.received_at')},"
+    f"SELECT s.device_id::text, s.id::text, s.depth, s.state, {_BEGAN},"
     " CASE WHEN {paused} THEN s.org_id::text END FROM hub.device_presence p"
     " JOIN hub.session s ON s.device_id = p.device_id AND s.state NOT IN ('stopped', 'failed')"
     " CROSS JOIN LATERAL (SELECT t.received_at FROM hub.session_transition t WHERE t.session_id = s.id"
@@ -88,30 +97,62 @@ READY_SQL = (
     " WHERE p.disconnected_at IS NULL AND p.last_heartbeat_at > %(after)s"
     " AND (s.state = 'prompt_delivering' OR (s.state IN ('idle', 'suspended') AND s.depth = 0))"
     " AND NOT {holds} AND NOT {waits} AND NOT {moving} AND NOT {interrupted}"
-    f" AND {_BEGAN.format(state='n.received_at')} < %(slow)s ORDER BY s.device_id, s.id"
+    f" AND {_BEGAN} < %(slow)s ORDER BY s.device_id, s.id"
 )
 """The sessions of the connected devices that could take a prompt now and have been able to for longer than
 `SLOW_SECONDS` (module docstring): device, session, depth, state, since when, and the organization of one
 suspended for model quota, whose credit `measure` still has to ask. Its cost follows the live sessions (the
 partial index `session_device_open`, the primary key of `hub.session_transition`), never the history."""
+READY_SINCE_SQL = (
+    "CASE WHEN k.state IN ('working', 'resuming') AND {counted}"
+    " AND (s.state = 'prompt_delivering' OR (s.state IN ('idle', 'suspended') AND s.depth = 0))"
+    " AND NOT {holds} AND NOT {waits} AND NOT {moving} AND NOT {interrupted} THEN GREATEST("
+    "(SELECT y.received_at FROM hub.session_transition y WHERE y.session_id = s.id ORDER BY y.seq DESC LIMIT 1),"
+    " s.wait_at, s.release_closed_at,"
+    " (SELECT o.decided_at FROM hub.session_access o WHERE o.session_id = s.id),"
+    " (SELECT p.connected_at FROM hub.device_presence p WHERE p.device_id = s.device_id),"
+    f" {_PAID_SINCE}) END"
+)
+"""SQL over a step `k` (`state`, `reason`) and the row `s` of its session as it was before it: since when the session
+could have taken the prompt with which this step may begin (`hub.session_transition.ready_since`), NULL for a step that
+begins with none: another state, a turn no prompt began (`prompts.UNCOUNTED_TURNS`), a session that held its prompts
+until then. The hub stores it with the step (`agent_hub.sessions.transitions`), since the step or a later one overwrites
+what it is made of: a session that ends or is paused again takes the end of its last hold with it (Review 2 of
+#3212)."""
 TAKEN_SQL = (
-    "SELECT s.device_id::text, s.id::text, s.depth, t.state, t.received_at, b.began FROM hub.device_presence p"
-    " JOIN hub.session s ON s.device_id = p.device_id AND s.state NOT IN ('stopped', 'failed')"
-    " AND s.active_at > %(since)s"
-    " CROSS JOIN LATERAL (SELECT x.seq, x.state, x.received_at FROM hub.session_transition x WHERE x.session_id = s.id"
-    " AND x.received_at > %(since)s AND x.state IN ('working', 'resuming')"
-    " AND NOT COALESCE(x.reason = ANY(%(uncounted)s), false)) t"
-    f" JOIN LATERAL (SELECT y.state, y.reason, {_BEGAN.format(state='y.received_at')} AS began"
-    " FROM hub.session_transition y WHERE y.session_id = s.id AND y.seq = t.seq - 1) b"
-    " ON b.state = 'prompt_delivering' OR (b.state IN ('idle', 'suspended') AND s.depth = 0)"
-    " WHERE p.disconnected_at IS NULL AND p.last_heartbeat_at > %(after)s"
-    " AND NOT COALESCE(b.reason = ANY(%(holding)s), false) AND t.received_at - b.began > %(late)s"
+    "SELECT s.device_id::text, s.id::text, s.depth, t.state, t.received_at, t.ready_since"
+    " FROM hub.session_transition t JOIN hub.session s ON s.id = t.session_id"
+    " JOIN hub.device_presence p ON p.device_id = s.device_id"
+    " WHERE t.ready_since IS NOT NULL AND t.received_at > %(since)s AND t.received_at - t.ready_since > %(late)s"
+    " AND p.disconnected_at IS NULL AND p.last_heartbeat_at > %(after)s"
     " ORDER BY s.device_id, s.id, t.seq DESC"
 )
 """The steps since `since` with which a session of a connected device may have taken a prompt up (`working`, or
-`resuming` for one in a stopped VM) after it could have for longer than `SLOW_SECONDS`: device, session, depth, the
-step's state and time, and since when it could have been. A turn no prompt began (`prompts.UNCOUNTED_TURNS`) and one
-after a hold count not; whether a step of a main session took a prompt says `_taken_up`."""
+`resuming` for one in a stopped VM) after it could have for longer than `SLOW_SECONDS`, also of a session that ended
+since: device, session, depth, the step's state and time, and since when it could have been. Whether a step of a main
+session took a prompt says `_taken_up`. Its cost follows the steps of these seconds, never the sessions nor their
+history (the partial index `session_transition_ready`)."""
+
+
+@functools.cache
+def ready_since_sql() -> str:
+    """`READY_SINCE_SQL` with its conditions, those of `READY_SQL`."""
+    from agent_hub.failover import watchdog  # noqa: PLC0415 - the failover area imports the scheduler
+    from agent_hub.sessions import prompts  # noqa: PLC0415 - the sessions area imports the scheduler
+
+    return READY_SINCE_SQL.format(
+        counted=f"NOT COALESCE(k.reason, '') = ANY({_array(prompts.UNCOUNTED_TURNS)})",
+        holds=watchdog.HOLDS_SQL.replace("%s", _array(watchdog.HOLDING_REASONS)),
+        waits=watchdog.ORDER_WAITS,
+        moving=prompts.HELD_FOR_MOVE,
+        interrupted=INTERRUPTED_SQL,
+        paused=watchdog.QUOTA_PAUSED,
+    )
+
+
+def _array(words: Sequence[str]) -> str:
+    """The words of the platform's own closed lists as an SQL array."""
+    return "ARRAY[" + ", ".join(f"'{word}'" for word in words) + "]"
 
 
 @dataclass(frozen=True)
@@ -255,19 +296,10 @@ def delivered(connection: Connection, online_after: datetime, since: datetime) -
     session once with its longest wait. A step of a main session counts from the arrival of the prompt it took up at the
     earliest, and not at all when it took none (`_taken_up`)."""
     from agent_hub.failover import watchdog  # noqa: PLC0415 - the failover area imports the scheduler
-    from agent_hub.sessions import prompts, transitions  # noqa: PLC0415 - the sessions area imports the scheduler
+    from agent_hub.sessions import prompts  # noqa: PLC0415 - the sessions area imports the scheduler
 
     late = timedelta(seconds=SLOW_SECONDS)
-    rows = connection.execute(
-        TAKEN_SQL,
-        {
-            "since": since,
-            "after": online_after,
-            "late": late,
-            "uncounted": list(prompts.UNCOUNTED_TURNS),
-            "holding": [*watchdog.HOLDING_REASONS, transitions.MODEL_QUOTA],
-        },
-    ).fetchall()
+    rows = connection.execute(TAKEN_SQL, {"since": since, "after": online_after, "late": late}).fetchall()
     mains: dict[str, set[str]] = {}
     for device, session, depth, *_rest in rows:
         if depth == 0:
@@ -296,7 +328,7 @@ def lines(found: Mapping[str, Waits]) -> list[str]:
     its series ends `ALARM_SECONDS` after the prompts arrived."""
     listed = sorted(found.items())
     return [
-        "# HELP agent_hub_device_prompts_waiting Most prompts that waited too long at once.",
+        "# HELP agent_hub_device_prompts_waiting Most prompts that waited too long at once, delivered late ones too.",
         "# TYPE agent_hub_device_prompts_waiting gauge",
         *(f'agent_hub_device_prompts_waiting{{device="{device}"}} {waits.count}' for device, waits in listed),
         "# HELP agent_hub_device_prompt_wait_seconds How long the oldest of them waited.",

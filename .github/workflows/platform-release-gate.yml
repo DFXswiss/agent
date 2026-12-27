@@ -60,9 +60,10 @@
 # It starts nothing, and no other workflow, no schedule and no controller starts a heavy suite either (ADR-2559). The
 # gate only reads docs/platform/test-results.csv and docs/platform/measurements/response-times.csv, at exactly the
 # head, so no heavy suite runs on a staging head; what the release needs of them says "What a pull request tests and
-# measures":
-# https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures
-# The
+# measures": https://github.com/DFXswiss/agent/blob/develop/images/harness/topics/tests.md
+# This gate is not the first to read them: platform-pr-check runs the checks of both lists on every pull request into
+# develop and on develop itself, whose red `check` holds develop -> staging (scripts/list_checks.py, ADR-2559, amendment
+# of 2026-12-27). Here every row counts, whoever caused it, at the moment of judging. The
 # item `heavy results` comes from scripts/heavy_results_check.py `--commit <head>`, which fetches the files of the head
 # as data and runs nothing of them, and which finds each heavy test in the source of the head, so a run without a
 # fresh pass and a test that belongs to no run hold the release. The script itself is checked out from the commit of

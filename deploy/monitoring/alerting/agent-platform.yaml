@@ -85,8 +85,8 @@
 # machine is free, or a suspended session waits for room in its own full VM (the
 # runner's log names it). On 2026-12-26 a ready session of a
 # device with 128 sessions got its first prompt after 4 minutes 38 seconds.
-# With 3 such prompts the hub gives no new work there while another device can
-# take it.
+# With 3 such prompts still waiting the hub gives no new work there while
+# another device can take it; one delivered late counts for this alert alone.
 #
 # agent-hub-restarts-unclean (warning, 0m). More than one start of the hub
 # process within 24 hours followed a process that ended without its orderly
@@ -2919,8 +2919,9 @@ groups:
           description: >-
             agent_hub_device_prompt_wait_seconds of a device is above 10: a
             session that is ready got its prompt late or not yet (the hub names
-            the worst wait of the last 4 minutes). With 3 or
-            more such prompts (agent_hub_device_prompts_waiting) the hub places
+            the worst wait of the last 4 minutes).
+            agent_hub_device_prompts_waiting counts them, also those delivered
+            late since. While 3 or more still wait, the hub places
             no new work there while another device can take it (03-api.md 4.6.2
             point 9). Look at the runner process of the device (its CPU and
             agent-runner-loop-stalls), not at the load of the machine; a single

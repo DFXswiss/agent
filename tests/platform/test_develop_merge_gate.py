@@ -9,9 +9,10 @@ test fails as soon as the two gates diverge again:
   their jobs (`lifecycle.required_checks`), as auto-merge and every merge of the platform read them;
 - the gate `ci-after-review-1.yml` dispatches every one of them for every pull request after Review 1 (`LIGHT`, no
   path prefix), so a required job never waits for a run that nothing starts;
-- no rule file of `docs/platform/runbooks/ci-rules/` that targets develop requires a status check or a merge queue:
-  by the owner's order of 2026-12-21 (the correction of ADR-1921) GitHub never blocks a person's merge by hand into
-  develop on a check, so `develop.json` and `develop-merge-queue.json` are gone and must not come back;
+- the rule file `docs/platform/runbooks/ci-rules/develop.json` requires the commit statuses the dispatched runs of
+  exactly those jobs post, never the jobs' check runs, which GitHub does not count for a dispatched run (ADR-2111): a
+  rule that names `check` or `static` would block every pull request forever (owner order of 2026-12-27, the amendment
+  of ADR-1921). No other rule file reaches develop with a check, and none requires a merge queue;
 - both light workflows still name the merge queue's `merge_group`, which stays dormant while no queue is applied;
 - the jobs of a feature pull request's dispatch run every command a push to develop, staging or main runs in them.
 
@@ -42,12 +43,14 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 RELEASE_GATE = "platform-release-gate.yml"
 REVIEW_GATE = "ci-after-review-1.yml"
 CI_RULES = ROOT / "docs" / "platform" / "runbooks" / "ci-rules"
-"""The rule files a person may apply as rulesets; none of them may hold develop (the correction of ADR-1921)."""
-WITHDRAWN_RULES = ("develop.json", "develop-merge-queue.json")
-"""The develop rule files withdrawn on the owner's order of 2026-12-21."""
+"""The rule files a person applies as rulesets."""
+DEVELOP_RULES = "develop.json"
+"""The one rule file that holds develop on checks (the amendment of ADR-1921 of 2026-12-27)."""
+GITHUB_ACTIONS = 15368
+"""The App whose workflow token posts the statuses of the dispatched runs."""
 DEVELOP_REF = "refs/heads/develop"
 BLOCKING_RULES = {"required_status_checks", "merge_queue"}
-"""The rule types that would block a person's merge by hand into develop on a check."""
+"""The rule types that block a merge into develop on a check."""
 
 GATE_TABLES = ("LIGHT",)
 """The table of the release gate's script whose workflows the develop merge gate requires and the gate
@@ -162,12 +165,21 @@ def blocking_develop_rules(directory: Path = CI_RULES) -> list[str]:
     return found
 
 
-def test_no_rule_file_requires_a_check_or_a_queue_on_develop() -> None:
-    """The owner's order of 2026-12-21 (the correction of ADR-1921): no ruleset or branch rule of develop requires a
-    status check or a merge queue, so a person's merge by hand into develop is never blocked on a check."""
-    for name in WITHDRAWN_RULES:
-        assert not (CI_RULES / name).exists(), f"{name} was withdrawn on the owner's order of 2026-12-21"
-    assert blocking_develop_rules() == []
+def dispatched_contexts() -> set[str]:
+    """The commit status of each required light workflow on a dispatched head (`dispatch_status.GATE_CONTEXTS`)."""
+    return {dispatch_status.GATE_CONTEXTS[name] for name in release_gate_workflows()}
+
+
+def test_the_develop_rule_file_requires_the_statuses_of_exactly_the_light_jobs() -> None:
+    """The owner's order of 2026-12-27: nobody merges into develop without green light checks on exactly that head. The
+    contexts are the statuses of the dispatched runs, no job name (module docstring), and no queue is required."""
+    assert blocking_develop_rules() == [f"{DEVELOP_RULES}: ['required_status_checks']"]
+    rule = json.loads((CI_RULES / DEVELOP_RULES).read_text(encoding="utf-8"))
+    (checks,) = rule["rules"]
+    required = checks["parameters"]["required_status_checks"]
+    assert {check["context"] for check in required} == dispatched_contexts()
+    assert {check["integration_id"] for check in required} == {GITHUB_ACTIONS}
+    assert not dispatched_contexts() & {job for jobs in expected_checks().values() for job in jobs}
     assert (CI_RULES / "staging.json").is_file()
     assert (CI_RULES / "main.json").is_file()
 
@@ -258,6 +270,10 @@ def _run_steps(steps: list[dict[str, Any]], event: str, ref: str, work: Path) ->
         # the commit status of a dispatched run (ADR-2111) checks nothing; its script has tests of its own
         # (tests/platform/test_dispatch_status.py)
         if "run" not in step or step["run"] in (dispatch_status.STATUS_RUN, dispatch_status.LIGHT_RUN):
+            continue
+        # the step of the two lists reads the verdict its script writes, which a stub leaves out: it runs on a feature
+        # branch and on develop alone, with tests of its own (tests/platform/test_list_checks.py)
+        if step.get("name") == dispatch_status.LISTS_STEP:
             continue
         if "if" in step and not step_runs(step["if"], outputs):
             continue

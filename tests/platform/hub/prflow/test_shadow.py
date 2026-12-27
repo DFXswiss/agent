@@ -410,7 +410,10 @@ def test_with_records_the_pass_assesses_by_the_review_columns(
 
 
 def test_review_orders_follow_the_assessment(hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock) -> None:
-    _pull(owner, _repo(owner), 7)
+    repo = _repo(owner)
+    _pull(owner, repo, 7)
+    # just opened: an older one without a task gets its light checks before a review (`unled`)
+    owner.execute("UPDATE hub.core_pull SET created_at = now() WHERE repo_id = %s", (repo,))
     jobs.ASSESSOR[0] = Fixed(review1="missing", review2="missing", light="missing")
     jobs.sweep(_context(hub_pool, clock))
     clock.advance(60)
