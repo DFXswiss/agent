@@ -31,6 +31,7 @@ from agent_hub.mergepolicy import inputs
 from agent_hub.prflow import jobs, live, plan, store
 from agent_hub.prflow.live import GitHubWriter, OrgWriters, Unconfigured, Write, WriteRefused, state_of
 from agent_hub.prflow.plan import Assessment
+from agent_hub.prflow.routes import Chain
 from tests.platform.hub.conftest import FixedClock, HubDatabase
 
 REPO = "invented-org/invented-core"
@@ -1629,6 +1630,7 @@ def test_a_recovery_counts_the_unclear_dispatch_of_its_head_and_open_cycle(
     """It sends the same requests as the dispatch, so it starts only what the mirror shows no run of."""
     files = ("pr-check.yml", "static.yml")
     repo = _seed(owner)
+    _reopened(owner, repo, clock())
     _trusted(owner, repo, *files)
     _ran(owner, _intent(owner, repo, "ci_dispatch", clock(), cycle="1"), "refused:again_timeout", clock())
     _kept(monkeypatch, _dispatched(1, clock() + timedelta(seconds=2)))
@@ -1656,6 +1658,7 @@ def test_a_recovery_counts_no_unclear_dispatch_of_another_cycle_or_head(
     cycle: str,
 ) -> None:
     repo = _seed(owner)
+    _reopened(owner, repo, clock())
     _trusted(owner, repo, "pr-check.yml")
     unclear = _intent(owner, repo, "ci_dispatch", clock(), head=head, cycle=cycle)
     _ran(owner, unclear, "refused:again_timeout", clock())
@@ -1665,6 +1668,38 @@ def test_a_recovery_counts_no_unclear_dispatch_of_another_cycle_or_head(
     writer = _org(GitHubWriter(fake, {REPO: ("pr-check.yml",)}))
     assert live.run_pass(hub_pool, clock(), writer, Assessing()) == {"done": 1}
     assert _posts(fake) == [f"/repos/{REPO}/actions/workflows/pr-check.yml/dispatches"]
+
+
+@pytest.mark.parametrize("kind", ["ci_dispatch", "ci_recover"])
+def test_a_pending_retry_of_a_start_is_stale_once_the_pull_request_was_reopened(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """Closed and reopened at the same commit while the retry waits: the planner plans the dispatch of the new cycle,
+    and that one alone is sent."""
+    repo = _seed(owner)
+    _trusted(owner, repo, "pr-check.yml")
+    owner.execute("UPDATE hub.core_pull_facts SET facts = facts || '{\"fork\": false}' WHERE repo_id = %s", (repo,))
+    _kept(monkeypatch)  # the mirror shows no run, so nothing but the cycle holds the retry back
+    unclear = _intent(owner, repo, kind, clock() - EARLIER, cycle="0")
+    _ran(owner, unclear, "refused:again_timeout", clock())
+    retry = _intent(owner, repo, kind, clock(), cycle="0")
+    _reopened(owner, repo, clock())
+    pull = store.read_pull(owner, repo, 7)
+    assert pull is not None
+    missing = dataclasses.replace(ALLOWING, holds=())
+    chain = Chain.of(["develop", "staging", "main"])
+    planned = plan.plan(pull.view, missing, chain, _done(owner, repo, clock()), now=clock(), budget=10)
+    starts = [intent for intent in planned.intents if intent.kind in live.START_KINDS]
+    assert [(start.kind, start.detail["cycle"]) for start in starts] == [("ci_dispatch", "1")]
+    store.record_new(owner, pull, starts, clock(), store.LIVE)
+    fake = Fake()
+    writer = _org(GitHubWriter(fake, {REPO: ("pr-check.yml",)}))
+    later = clock() + timedelta(seconds=121)
+    found = live.run_pass(hub_pool, later, writer, Assessing(missing))
+    assert _posts(fake) == [f"/repos/{REPO}/actions/workflows/pr-check.yml/dispatches"]
+    assert found == {"stale": 1, "done": 1}
+    assert _runs(owner) == {unclear: "refused:again_timeout", retry: "stale", starts[0].key: "done"}
+    assert _claims(owner) == {unclear, starts[0].key}  # refused before its claim
 
 
 def test_a_start_that_may_be_repeated_starts_no_wait_for_its_run_and_names_no_recovery(

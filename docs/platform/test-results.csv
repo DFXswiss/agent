@@ -85,7 +85,7 @@ hub/contexts: pull request links and people,2026-12-26T11:57:58Z,387.933,2,pass,
 
 hub/contexts: pull request watch,2026-12-26T23:40:46Z,332.157,2,pass,
 
-hub/coordinator,2026-12-27T04:56:09Z,342.095,4,pass,
+hub/coordinator,2026-12-27T05:37:19Z,525.531,4,pass,
 
 hub/core,2026-12-26T23:50:28Z,408.065,4,fail,2027-01-10T00:00:00Z
 
@@ -183,7 +183,7 @@ hub/platform,2026-12-27T03:08:26Z,121.792,4,pass,
 
 hub/profiles and reports,2026-12-26T20:20:24Z,169.956,2,pass,
 
-hub/pull request flow,2026-12-27T04:35:33Z,157.178,4,pass,
+hub/pull request flow,2026-12-27T06:12:01Z,196.151,4,pass,
 
 hub/pulls,2026-12-27T04:39:13Z,247.293,4,fail,2027-01-10T00:00:00Z
 

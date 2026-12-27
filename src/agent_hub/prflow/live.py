@@ -59,7 +59,8 @@ Each intent is carried out at most once:
    light checks (the second start after a time limit, a recovery with the detail `reason` =
    `plan.TIME_LIMIT`, needs light checks that only their time limit ended instead, `_time_limited`), a re-run failed
    light checks that may be re-run, a clean Review 1 and no hold (`_rerunnable`), the approval of a fork's held runs
-   `fork_approval_allowed`, no hold and the open cycle it was planned in (`_left`). A re-run the coordinator ordered of
+   `fork_approval_allowed` and no hold. An approval, a dispatch or a recovery of an earlier open cycle is `stale`
+   (`CYCLE_KINDS`, `_left`): reopened, the pull request gets one of its own. A re-run the coordinator ordered of
    a session is `stale` as well (`_ordered`): a red head is re-run on one path. An assessment of exactly the head that
    refuses makes the intent `stale`; without one (the facts are not fresh, the assessor failed or answered another head)
    nothing is recorded and the intent is tried again by the next pass, until `LIVE_WINDOW` ends (`deferred`). The write
@@ -168,6 +169,8 @@ LIGHT_KINDS = frozenset({"ci_dispatch", "ci_recover", "ci_rerun", "ci_cancel"})
 """The writes that need the light workflows of the repository (`_light_files`)."""
 START_KINDS = LIGHT_KINDS - RUN_KINDS
 """The writes that start the light workflows (`_restarted`)."""
+CYCLE_KINDS = START_KINDS | {"ci_approve"}
+"""The writes that belong to the open cycle they were planned in (`_left`)."""
 ORDER: tuple[tuple[str, ...], ...] = (tuple(sorted(KINDS - {"status"})), ("status",))
 """The kinds of a pass in their order: what moves a pull request goes before what only explains it."""
 PACE_BURST = 20
@@ -696,8 +699,8 @@ def _left(row: Sequence[Any], view: Any, now: datetime) -> str | None:
     # a cancellation is for a head the pull request left or a closed one: stale once it is open at that head again
     if at_head == (kind == "ci_cancel") or (kind == "draft_hold" and view.draft):
         return "stale"
-    # an approval is of the open cycle it was planned in: reopened, the pull request gets one of its own
-    if kind == "ci_approve" and str(dict(row[6]).get("cycle", "0")) != str(view.cycle):
+    # an approval or a start is of the open cycle it was planned in: reopened, the pull request gets one of its own
+    if kind in CYCLE_KINDS and str(dict(row[6]).get("cycle", "0")) != str(view.cycle):
         return "stale"
     return DEFERRED if _gated(row, now) else None
 

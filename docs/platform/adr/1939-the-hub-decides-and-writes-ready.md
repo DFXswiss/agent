@@ -158,8 +158,8 @@ The fallback records a compensation only for a Ready that may have written and t
 claim older than `readying.CLAIM_WINDOW` without an outcome, before `prflow.ready._unsettled` closes it.
 
 A Ready whose answer or outcome does not say whether it reached a newer head counts as an answer without the head:
-`done` answered without the head (a 2xx whose body names none), `failed` (an error the writer did not name; a timeout
-after the POST is `refused:timeout`, see below), `refused:github_5xx` (a gateway status after the mutation) and a claim older than `readying.CLAIM_WINDOW`
+`done` answered without the head (a 2xx whose body names none), `failed` (an error the writer did not name; those
+the provider names after the POST are listed below), `refused:github_5xx` (a gateway status after the mutation) and a claim older than `readying.CLAIM_WINDOW`
 without an outcome (the hub stopped after the write).
 GitHub may have carried such a Ready out, so it is never settled for its outcome alone; clear refusals (4xx,
 `graphql_error`) and `stale` are.
@@ -254,7 +254,8 @@ The next one waits after it 1, 2, 4, 8 and 16 minutes, then 30 each time (`prflo
 While the provider waits out a rate limit, `prflow.ready` leaves a pending Ready unclaimed only with the full writer (`prflow.full_writer`); with the Ready-only writer (`prflow.ready_writer`) it is claimed, ends `refused:unsent_throttled` and uses up no attempt.
 Such a Ready needs no compensation, because GitHub never got it; one whose request was sent counts as an attempt as before.
 Of those that were sent, a Ready that ended `failed` or `refused:github_5xx` keeps its compensation, as above.
-A Ready that timed out after it was sent is recorded `refused:timeout` and gets no compensation today, although GitHub may have carried it out.
+A Ready gets no compensation today when, after it was sent, the answer did not come in time (`refused:timeout`), the connection broke (`refused:unreachable`) or the answer could not be read (`refused:invalid_answer`).
+GitHub may have carried out each of them.
 Amended on 2026-12-24 ([KONZEPT E-60](../KONZEPT.md#e-60), switch `hub_self_merge`): the hub's own pass without a device (`automerge.hubdecide`) wants such a Ready again by itself before the bound, so a finished draft needs no device's report for it.
 It does so only while the facts of the head still want the Ready (`conditions.ready_wanted`), as for the first attempt.
 The task is not told of that attempt; its audited `readied` names the code of the one before, and the failure that reaches the bound is still told through a device's report.

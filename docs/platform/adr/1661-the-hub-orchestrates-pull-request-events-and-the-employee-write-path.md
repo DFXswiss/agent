@@ -401,6 +401,7 @@ The second review of this ADR's first pull request found seven defects, and the 
   - `ci_dispatch` and `ci_recover` wait as long and leave out every workflow of which the mirror shows a dispatched run of the head since the first of those attempts (`runs.begun`).
     A recovery counts the attempts of the dispatch as its own, within the same head and open cycle (`live.START_KINDS`).
     With none left the write sends nothing and is `done`; while the mirror is off, behind or without the row, nothing is started.
+    One planned in an earlier open cycle is `stale` before its claim, also when marked `records`, since the reopened pull request gets a dispatch of its own (`live.CYCLE_KINDS`).
 - A start marked `records` keeps its one key and its own recovery (`prflow.dispatch`), as before.
 - **A Ready that never left the hub uses up none of its three attempts**; [ADR-1939](1939-the-hub-decides-and-writes-ready.md) says how it waits.
 - **A re-run and an approval are judged again right before the write** (`live.RECHECK`), on the hub's newest facts of the head, by what the planner asked of them.

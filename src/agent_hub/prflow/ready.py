@@ -454,7 +454,8 @@ def _written(writers: live.OrgWriters, write: live.Write) -> tuple[str, str | No
 def unclear(outcome: str) -> bool:
     """An outcome that is compensated because GitHub may have carried out the Ready (Review 1 of 72ab7f8, ADR-1298):
     `failed` (an error the writer did not name) or `refused:github_5xx` (a gateway status after the mutation). The
-    provider names a timeout after the POST, so that one is `refused:timeout` and is not among them."""
+    provider names what else can happen after the POST, so `refused:timeout`, `refused:unreachable` (the connection
+    broke) and `refused:invalid_answer` (an answer it could not read) are not among them."""
     return outcome == "failed" or outcome.startswith("refused:github_5")
 
 
