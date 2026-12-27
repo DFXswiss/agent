@@ -427,8 +427,8 @@ def without_size_codes(answer: Mapping[str, Any]) -> dict[str, Any]:
 
 
 RELEASES = Change("MERGE-RELEASE-BASE")
-"""The guest change that knows the operation error code `merge_release_base` (`github.merge` of a release, which a
-person merges)."""
+"""The guest change that knows the operation error code `merge_release_base` (`github.merge` of a release, which that
+operation never merges)."""
 RELEASE_CODES = {"merge_release_base": "rights_denied"}
 """The operation error code of `RELEASES` -> the code a guest without it knows (the message stays)."""
 

@@ -69,7 +69,12 @@ def hub(monkeypatch: pytest.MonkeyPatch) -> Hub:
     found = Hub()
     monkeypatch.setattr(delivery, "runtime", lambda _context: SimpleNamespace(client=found))
     monkeypatch.setattr(delivery, "bound", Bound().read)  # no continuation bound in the runner's store
+    monkeypatch.setattr(delivery, "accepted", untaken)  # no prompt accepted before in the runner's store
     return found
+
+
+async def untaken(_context: Any, _notice: delivery.Notice) -> bool:
+    return False
 
 
 class Bound:
@@ -537,7 +542,7 @@ def test_a_refusal_that_holds_is_reported_again_after_the_hub_s_time(
         await delivery.run_once(ctx)  # told: nothing more
         await delivery.run_once(ctx)
         kept = delivery.memory(ctx)
-        assert (kept.reported, kept.delivered, kept.not_before) == ({}, set(), {})
+        assert (kept.reported, kept.delivered, kept.not_before) == ({}, {}, {})
 
     asyncio.run(body())
     assert len(handed) == 2  # once, and once more after it was told (the hub still listed it)
@@ -625,7 +630,7 @@ def test_a_held_back_report_is_forgotten_with_its_notice(
 
     asyncio.run(body())
     kept = delivery.memory(ctx)
-    assert (kept.delivered, kept.not_before) == (set(), {})
+    assert (kept.delivered, kept.not_before) == ({}, {})
 
 
 MOVED = {**ITEM, "kind": "moved_target", "covers": [KEY]}
@@ -646,7 +651,7 @@ def test_a_moved_target_answer_is_handed_as_a_branch_notice(hub: Hub, handed: li
     posts = [call[2] for call in hub.calls if call[0] == "POST"]
     assert posts == [{"kind": "moved_target", "outcome": "delivered", "session_id": SESSION, "covers": [KEY]}]
     kept = delivery.memory(ctx)
-    assert (kept.delivered, kept.unreported) == (set(), {})
+    assert (kept.delivered, kept.unreported) == ({}, {})
 
 
 @pytest.mark.parametrize(
@@ -682,7 +687,7 @@ def test_a_lost_delivery_of_a_moved_target_answer_reaches_the_hub_after_its_list
     posts = [call[2] for call in hub.calls if call[0] == "POST"]
     assert posts == [{"kind": "moved_target", "outcome": "delivered", "session_id": SESSION, "covers": [KEY]}] * 2
     kept = delivery.memory(ctx)
-    assert (kept.reported, kept.delivered, kept.unreported, kept.not_before) == ({}, set(), {}, {})
+    assert (kept.reported, kept.delivered, kept.unreported, kept.not_before) == ({}, {}, {}, {})
 
 
 @pytest.mark.parametrize("second", ["0193000c-0000-7000-8000-0000000000f9", OLDER], ids=["newer-id", "older-id"])
@@ -710,6 +715,7 @@ def test_a_note_whose_delivery_was_lost_is_not_handed_again_with_a_further_note(
 
     monkeypatch.setattr(delivery, "runtime", lambda _context: SimpleNamespace(client=Notes()))
     monkeypatch.setattr(delivery, "bound", Bound().read)
+    monkeypatch.setattr(delivery, "accepted", untaken)
     RESULTS[:] = [True, True]
     ctx = context()
 
@@ -876,5 +882,5 @@ def test_an_unlisted_delivery_the_hub_keeps_refusing_is_given_up_after_its_tries
     asyncio.run(body())
     assert len([call for call in hub.calls if call[0] == "POST"]) == 3
     kept = delivery.memory(ctx)
-    assert (kept.unreported, kept.tries, kept.delivered, kept.not_before) == ({}, {}, set(), {})
+    assert (kept.unreported, kept.tries, kept.delivered, kept.not_before) == ({}, {}, {}, {})
     assert f"runner.notices report_given_up id={KEY}" in ctx.log.lines

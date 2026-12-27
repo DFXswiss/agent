@@ -137,6 +137,22 @@ def gate_passed(runtime: Runtime, source: Source) -> dict[str, str] | None:
     return attested
 
 
+UNPACK_SCRIPT = 'rm -rf "$1" && mkdir -m 0700 "$1" && tar -xf "$2" -C "$1" --no-same-owner && rm -f "$2"'
+"""Step `bundle`, as root in the guest (`sh -c UNPACK_SCRIPT sh GUEST_BUNDLE_DIR GUEST_BUNDLE`): the bundle unpacked;
+also the chroot builder's (`agent_runner.vm.golden_chroot`)."""
+CONTRACTS_SCRIPT = (
+    'rm -rf "$2" && cp -R "$1" "$2" && chown -R root:root "$2"'
+    ' && find "$2" -type d -exec chmod 0755 {} + && find "$2" -type f -exec chmod 0644 {} +'
+)
+"""Step `install`, after the installer (`sh -c CONTRACTS_SCRIPT sh <bundle>/contracts <guest root>/contracts`): the
+contracts the guest validates against; also the chroot builder's."""
+SEAL_SCRIPT = (
+    "systemctl stop agent-guest-api.service agent-guest-control.service"
+    ' && rm -f "$1" /var/lib/agent-guest/journal.db /var/lib/agent-guest/journal.db-wal'
+    ' /var/lib/agent-guest/journal.db-shm && rm -rf "$2" && sync'
+)
+"""Step `seal` (`sh -c SEAL_SCRIPT sh TOKEN_FILE GUEST_BUNDLE_DIR`): the build-only state removed; also the chroot
+builder's, where the stop of the services that never started is a no-op."""
 TOKEN_FILE = "/etc/agent-guest/control-token"
 NO_AUTO_UPDATES_CHECK = "images/no-auto-updates-check.sh"
 """The smoke step `updates` (HOT-60): no automatic package update is on in the built image."""
@@ -778,12 +794,7 @@ class Builder:
                 self.lima.copy_to(str(bundle), name, GUEST_BUNDLE)
             finally:
                 bundle.unlink(missing_ok=True)
-            self._root(
-                name,
-                'rm -rf "$1" && mkdir -m 0700 "$1" && tar -xf "$2" -C "$1" --no-same-owner && rm -f "$2"',
-                GUEST_BUNDLE_DIR,
-                GUEST_BUNDLE,
-            )
+            self._root(name, UNPACK_SCRIPT, GUEST_BUNDLE_DIR, GUEST_BUNDLE)
         with self._step("install"):
             port = [] if options.test_model_port is None else ["--test-model-port", str(options.test_model_port)]
             self.lima.shell(
@@ -791,13 +802,7 @@ class Builder:
                 ["sudo", "bash", f"{GUEST_BUNDLE_DIR}/images/provision/install.sh", *port],
                 timeout=INSTALL_TIMEOUT_S,
             )
-            self._root(
-                name,
-                'rm -rf "$2" && cp -R "$1" "$2" && chown -R root:root "$2"'
-                ' && find "$2" -type d -exec chmod 0755 {} + && find "$2" -type f -exec chmod 0644 {} +',
-                f"{GUEST_BUNDLE_DIR}/contracts",
-                f"{GUEST_ROOT}/contracts",
-            )
+            self._root(name, CONTRACTS_SCRIPT, f"{GUEST_BUNDLE_DIR}/contracts", f"{GUEST_ROOT}/contracts")
         with self._step("inspect"):
             probe = self._json(
                 self.lima.shell(
@@ -824,14 +829,7 @@ class Builder:
         self._smoke(name, source, info)
         self._write_build_file(name, info)
         with self._step("seal"):
-            self._root(
-                name,
-                "systemctl stop agent-guest-api.service agent-guest-control.service"
-                ' && rm -f "$1" /var/lib/agent-guest/journal.db /var/lib/agent-guest/journal.db-wal'
-                ' /var/lib/agent-guest/journal.db-shm && rm -rf "$2" && sync',
-                TOKEN_FILE,
-                GUEST_BUNDLE_DIR,
-            )
+            self._root(name, SEAL_SCRIPT, TOKEN_FILE, GUEST_BUNDLE_DIR)
         return info
 
     def _probe_runtime(self, name: str, source: Source, runtime: Runtime, info: dict[str, Any]) -> None:
