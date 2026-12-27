@@ -80,13 +80,14 @@ async def _refused(
 ) -> None:
     """The guest took an instruction and could not hand it to the agent: it ends without a turn, so the child rests, its
     parent is pinged and reads `texts.NOT_TAKEN`, and the next instruction is handed over. The marks of a child whose
-    parent runs on another device begin and end it there, a turn without an answer (`remote.turn_end_of`). A child
-    still in its start is left to the watch over starts, as before."""
+    parent runs on another device begin and end it there with the ceiling of a turn without an answer
+    (`remote.NO_ANSWER`), so a turn typed into the pane later is not its result. A child still in its start is left to
+    the watch over starts, as before."""
     if session.state in records.START_CHAIN or not await _awaited(conn, session, prompt_id):
         return
     await instructions.refused(conn, str(prompt_id), at)
     await remote.mark_accepted(env, conn, session, str(prompt_id))
-    await remote.mark_ended(env, conn, session, [(str(prompt_id), None)])
+    await remote.mark_ended(env, conn, session, [(str(prompt_id), remote.NO_ANSWER)])
 
 
 OBSERVERS = [StateObserver("subagents.children", observe)]

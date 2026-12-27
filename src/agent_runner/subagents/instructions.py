@@ -223,9 +223,11 @@ async def delivered(conn: AsyncConnection[Any], operation_id: str, at: datetime)
 
 async def undelivered(conn: AsyncConnection[Any], operation_id: str) -> None:
     """A prompt marked as handed over that the guest refused or never got: pending again (it stays live only while
-    its operation executes, `LIVE`, so a failed one blocks no later instruction)."""
+    its operation executes, `LIVE`, so a failed one blocks no later instruction). One the guest had taken, its answer
+    lost, and refused since (`refused`) stays handed over and ended: it is not registered again."""
     await conn.execute(
-        "UPDATE runner.subagent_instruction SET delivered_at = NULL WHERE operation_id = %s AND accepted_at IS NULL",
+        "UPDATE runner.subagent_instruction SET delivered_at = NULL WHERE operation_id = %s AND accepted_at IS NULL"
+        " AND ended_at IS NULL",
         (operation_id,),
     )
 

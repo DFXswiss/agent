@@ -699,6 +699,14 @@ def test_a_typed_prompt_is_no_part_of_a_remote_turn_and_an_error_no_retry_helps_
             turns.ping_id(child, third),
         ]
         assert (await view())["final_text"] == "Partial."
+        # an instruction the agent did not take: what a person types into the pane afterwards is not its result
+        fourth = await instruct()
+        await events.mark(child, fourth)
+        await events.end(child, fourth, ceiling=remote.NO_ANSWER)
+        await events.output(child, "Typed afterwards.", "msg_r", turn=6)
+        await settle_remote(found)
+        assert [p.ping_id for p in found.pinged][-1] == turns.ping_id(child, fourth)
+        assert (await view())["final_text"] == ""
 
     run(rig, body)
 
@@ -1283,7 +1291,7 @@ def test_the_childs_device_marks_an_instruction_the_agent_did_not_take(rig: Rig)
         await asyncio.wait([found.controller.remote.placing[child]])
         await found.state(child, "prompt_refused", reason="delivery_failed", prompt_id=first)
         assert await marks(found, child) == [request, first]
-        assert await ends(found, child) == [(request, None), (first, None)]
+        assert await ends(found, child) == [(request, None), (first, remote.NO_ANSWER)]
 
     run(rig, body)
 

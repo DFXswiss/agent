@@ -462,13 +462,13 @@ class Turns:
 
     def ended_unhandled(self, child: LocalSession, newest: Instruction | None) -> bool:
         """A `working` child whose newest instruction's turn ended and was not handled: a person typed into its pane
-        before the end was handled (KONZEPT E-56); `work` handles the end at once."""
-        return (
-            child.state == "working"
-            and newest is not None
-            and newest.ended_at is not None
-            and self.key(child.id, newest) not in self.turned
-        )
+        before the end was handled (KONZEPT E-56); `work` handles the end at once. Also a `suspended` one whose agent
+        did not take the instruction: its VM stopped before it was `idle` (`Resumer.rest`); after a restart of the
+        daemon within `store.RECENT_S`, like `ping_earlier`."""
+        if newest is None or newest.ended_at is None or self.key(child.id, newest) in self.turned:
+            return False
+        recent = self.env.wall() - newest.ended_at.timestamp() < store.RECENT_S
+        return child.state == "working" or (child.state == "suspended" and newest.not_taken and recent)
 
     async def work(self, child: LocalSession, newest: Instruction | None) -> None:
         """What `due` found: the end of the newest turn when it was not handled yet, else the suspension."""
@@ -651,7 +651,7 @@ class Turns:
         not this instruction's result; an instruction from before these columns has the child's newest message, as
         before. One the agent did not take has no answer, never the one before it (`texts.NOT_TAKEN`)."""
         if newest.not_taken:
-            return texts.NOT_TAKEN
+            return texts.NOT_TAKEN if row.state in ENDING else f"{texts.NOT_TAKEN} {texts.AGAIN}"
         text = self.texts.get(key)
         if text is None:
             async with store_session(reader(self.env.db)) as conn:

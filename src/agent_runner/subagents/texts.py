@@ -9,5 +9,7 @@ from __future__ import annotations
 NOT_CHILD = "The session is no running subagent of this session."
 ENDED = "The subagent ended before it received the instruction."
 REFUSED = "The computer of the subagent refused the instruction."
-NOT_TAKEN = "The subagent did not take this instruction, so it has no answer. Give the instruction again."
+NOT_TAKEN = "The subagent did not take this instruction, so it has no answer."
 """The `final_text` of an instruction the guest took and could not hand to the agent (`Instruction.not_taken`)."""
+AGAIN = "Give the instruction again."
+"""What follows `NOT_TAKEN` while the subagent has not ended."""

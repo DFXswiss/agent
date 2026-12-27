@@ -142,6 +142,9 @@ END_REASON = "instruction_ended"
 order, written where the child's device ends the turn (`instructions.turn_ended`): never for a turn a retryable model
 error ended while the platform continues it (`model.retry`). `turn_ceiling` is the transcript turn of a prompt the
 child accepted during the instruction's turn (`instructions.ceiling`): no part of the instruction's result."""
+NO_ANSWER = 1
+"""The `turn_ceiling` of an instruction the agent did not take (`session_state`): transcript turns count from 1, so no
+message is its result, neither one of the turn before nor of one typed into the pane later."""
 MARK_REASONS = frozenset({MARK_REASON, END_REASON})
 EVENT_KINDS = frozenset({"session.output", MARK})
 ENDING = FINAL | {"stopping"}

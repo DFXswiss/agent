@@ -636,7 +636,8 @@ class Subagents:
                 self._spawn_end(child.id, self.turns.work(child, newest.get(child.id)))
         elif self.turns.ended_unhandled(child, newest.get(child.id)):
             # a person typed into its pane right after the instruction's turn ended (KONZEPT E-56): the parent is
-            # told of its instruction's end now, not when the typed turn ends
+            # told of its instruction's end now, not when the typed turn ends; or its VM stopped before the end of an
+            # instruction its agent did not take was handled
             self._spawn_end(child.id, self.turns.work(child, newest.get(child.id)))
 
     def _prune(self, watched: set[str]) -> None:

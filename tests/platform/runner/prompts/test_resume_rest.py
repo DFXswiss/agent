@@ -234,6 +234,26 @@ def test_the_ready_report_ends_with_a_move_to_another_vm(rig: Rig) -> None:
     run(rig, body)
 
 
+def test_the_ready_report_ends_with_a_restart_of_the_vm(rig: Rig) -> None:
+    """The VM stopped after the agent was ready, and the next resume starts it again: the new agent is awaited."""
+
+    async def body(env: Any) -> None:
+        pk, sid, event_id = await waiting(env)
+        await pk.advance(sid)
+        await ready(pk, sid)
+        async with env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.vm SET state = 'stopped'")
+        await pk.age(event_id, int(TYPED_RETRY_S) + 1)
+        pk.guest.prompt_errors = [refusal()]
+        await pk.advance(sid)
+        assert creates(pk) == 2
+        assert (await pk.session(sid)).resume_reason is None
+        await rounds(pk)
+        assert (await pk.session(sid)).state == "resuming"
+
+    run(rig, body)
+
+
 def test_the_ready_report_is_remembered_over_another_resume(rig: Rig) -> None:
     """A prompt still `typed` after `TYPED_RETRY_S` resumes the session again. The guest's agent runs already and does
     not report ready a second time, so the note stays; refused then, the prompt leaves an `idle` session."""

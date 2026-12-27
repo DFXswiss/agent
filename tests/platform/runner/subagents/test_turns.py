@@ -675,6 +675,10 @@ def test_an_instruction_the_agent_did_not_take_ends_without_a_turn(rig: Rig) -> 
         await found.state(child, "prompt_refused", reason="delivery_failed", prompt_id=op.id)
         refused = (await rows(found, child))[-1]
         assert refused.not_taken
+        # the answer to the registration was lost and arrives as a failure only now: nothing is registered again
+        async with env.pool.connection() as conn:
+            await instructions.undelivered(conn, op.id)
+        assert (await rows(found, child))[-1] == refused
         # an operation taken up again after a restart does not register it a second time
         kit = found.ops.kit.session_env
         again = OperationContext(env.context, op, await found.stored(parent), op.params, {}, 2, kit, resumed=True)
@@ -687,13 +691,45 @@ def test_an_instruction_the_agent_did_not_take_ends_without_a_turn(rig: Rig) -> 
         await settle_turn(found)
         assert found.pinged[-1].ping_id == turns.ping_id(child, op.id)
         answer = await result(found, parent, child)
-        assert (answer["state"], answer["final_text"]) == ("idle", texts.NOT_TAKEN)
+        assert (answer["state"], answer["final_text"]) == ("idle", f"{texts.NOT_TAKEN} {texts.AGAIN}")
+        # a child that ended takes no instruction any more
+        ended = dataclasses.replace(await found.stored(child), state="stopped")
+        assert await found.controller.turns._text("-", ended, refused) == texts.NOT_TAKEN
         assert answer["instruction_id"] == op.id
         # the next instruction gets its turn and its own answer
         later = await instruct(found, parent, child)
         assert later.state == "succeeded"
         await found.state(child, "prompt_accepted", prompt_id=later.id)
         assert (await found.stored(child)).state == "working"
+
+    run(rig, body)
+
+
+def test_the_parent_is_told_of_an_instruction_not_taken_when_the_vm_stops_before_the_child_rests(rig: Rig) -> None:
+    """The child goes from `resuming` to `suspended` without being `idle`: its parent is pinged once all the same."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        found.controller.idle_seconds = 60
+        parent, child, _first = await full_child(found)
+        await turn_ends(found, child)
+        await settle_turn(found)
+        found.env.clock.now += 60
+        await found.tick()
+        op = await instruct(found, parent, child)
+        await found.state(child, "prompt_delivering")
+        await found.state(child, "prompt_refused", reason="delivery_failed", prompt_id=op.id)
+        await found.tick()
+        async with env.pool.connection() as conn:
+            vm_id = (await found.stored(child)).vm_id
+            await conn.execute("UPDATE runner.vm SET state = 'stopped' WHERE id = %s", (vm_id,))
+        found.env.clock.now += REST_S
+        await found.tick()
+        assert (await found.stored(child)).state == "suspended"
+        for _ in range(3):
+            await settle_turn(found)
+        assert [ping.ping_id for ping in found.pinged].count(turns.ping_id(child, op.id)) == 1
+        assert (await found.stored(child)).state == "suspended"
 
     run(rig, body)
 

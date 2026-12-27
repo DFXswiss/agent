@@ -374,10 +374,13 @@ class Resumer:
         self.env.line(f"resume_not_needed session_id={session.id} state={current.state}")
         return True
 
-    async def _move(self, sid: str, reason: str | None, vm_id: str | None) -> LocalSession | None:
+    async def _move(
+        self, sid: str, reason: str | None, vm_id: str | None, *, restarted: bool = False
+    ) -> LocalSession | None:
         """Step 1: a `suspended` session to `resuming` with `reason` (noted in `opened`); the session as it is then.
         One that is `resuming` already only takes the reason - unless its agent was reported ready on the VM it stays on
-        (`vm_id`, None: not known): the guest does not report that again, so the note stays (`records.AGENT_READY`).
+        (`vm_id`, None: not known): the guest does not report that again, so the note stays (`records.AGENT_READY`); in
+        a VM `restarted` for this resume no agent runs yet, and the new one reports ready itself.
         Any other state is left as it is, read under the row's lock: the session came back or ended after its caller
         read it."""
         env = self.env
@@ -388,7 +391,8 @@ class Resumer:
                 return current
             # the reason stays on the row until the next resume: the journal reads it when the agent is ready
             ready = (current.state, current.resume_reason) == ("resuming", records.AGENT_READY)
-            fields = {"resume_reason": records.AGENT_READY if ready and vm_id in {None, current.vm_id} else reason}
+            stays = ready and not restarted and vm_id in {None, current.vm_id}
+            fields = {"resume_reason": records.AGENT_READY if stays else reason}
             moved = await records.advance(conn, env.outbox, sid, "resuming", at=env.at(), reason=reason, fields=fields)
             current = await records.get(conn, sid)
         if moved is not None:
@@ -443,7 +447,9 @@ class Resumer:
         sid = session.id
         desired = await child_model(env, desired_of(env, session))
         placed: VmRow | Exception
+        ran = False
         try:
+            ran = await vm_running(env, session) is not None
             placed = await self._place(session, desired)
         except StartFailed as exc:
             if exc.reason == VM_FULL:
@@ -460,7 +466,8 @@ class Resumer:
         except Exception as exc:
             placed = exc  # failed below like any other failure of the resume
         try:
-            current = await self._move(sid, reason, None if isinstance(placed, Exception) else placed.id)
+            vm_id = None if isinstance(placed, Exception) else placed.id
+            current = await self._move(sid, reason, vm_id, restarted=vm_id is not None and not ran)
             if current is None or current.state != "resuming":
                 return self._not_moved(sid, current)
             if sid not in self.opened:
