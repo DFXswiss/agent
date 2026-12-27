@@ -33,8 +33,28 @@ reader."""
 FLOWS = 25
 FILL = "x" * 30_000
 """What makes a workflow run's delivery as large as GitHub's, which carries both repositories and the commit."""
-TABLES = ("gh_check_run", "gh_status", "gh_workflow_run", "github_delivery_raw", "gh_pull", "core_pull", "core_branch")
+TABLES = (
+    "gh_delivery_gap",
+    "gh_check_run",
+    "gh_status",
+    "gh_workflow_run",
+    "github_delivery_raw",
+    "gh_pull",
+    "core_pull",
+    "core_branch",
+)
+GAPS = 100_000
+"""Deliveries the hub never stored, of the events the reads ask for, all older than the pull request: a
+third each of the repository, of another one and of none GitHub's list named."""
 VOLUME = f"""
+INSERT INTO hub.gh_delivery_gap (hook, delivery_id, event, http_status, reason, delivered_at, listed_at, closed_at,
+  closed_by, repository_id)
+SELECT 'app:1', 'gap-' || n,
+  (ARRAY['pull_request', 'issue_comment', 'pull_request_review', 'workflow_run',
+    'check_run', 'status'])[mod(n, 6) + 1],
+  0, 'failed', '1960-01-01'::timestamptz + n * interval '1 second', now(), now(), 'expired',
+  CASE mod(n / 6, 3) WHEN 0 THEN 7 WHEN 1 THEN 8 END
+  FROM generate_series(1, {GAPS}) n;
 INSERT INTO hub.gh_check_run (id, repository_id, head_sha, name, suite_id, app_id, app_slug, status, conclusion,
   fact_digest, seq, as_of, written_at, source, owner)
 SELECT 1000000 + h * 100 + k, 7, lpad(to_hex(h), 40, '0'), 'check-' || k, 1000000 + h, 15368, 'github-actions',

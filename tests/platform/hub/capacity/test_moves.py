@@ -52,8 +52,6 @@ MIB = 1024 * 1024
 SHORT = {
     "vm_memory_budget_mib": 65536,
     "vm_memory_used_mib": 60000,
-    "vm_slots_total": 8,
-    "vm_slots_free": 1,
     "pool_ready": 0,
     "memory_free_mib": 1000,
 }
@@ -61,8 +59,6 @@ SHORT = {
 ROOM = {
     "vm_memory_budget_mib": 32768,
     "vm_memory_used_mib": 8192,
-    "vm_slots_total": 8,
-    "vm_slots_free": 7,
     "pool_ready": 2,
     "memory_free_mib": 40000,
 }
@@ -2036,8 +2032,8 @@ def test_four_devices_the_second_candidate_takes_a_task_when_the_best_one_is_boo
         moves.desk.hub.clock.advance(1)
 
     def report() -> None:
-        moves.desk.online(moves.room, {**ROOM, "memory_free_mib": 9000, "vm_slots_free": 7}, load=(20, 10))
-        moves.desk.online(second, {**ROOM, "memory_free_mib": 13000, "vm_slots_free": 3}, load=(30, 40))
+        moves.desk.online(moves.room, {**ROOM, "memory_free_mib": 9000}, load=(20, 10))
+        moves.desk.online(second, {**ROOM, "memory_free_mib": 13000}, load=(30, 40))
         moves.desk.online(full, {**ROOM, "memory_free_mib": 4000}, load=(5, 5))
         moves.make_short()
 

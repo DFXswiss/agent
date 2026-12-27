@@ -1231,7 +1231,7 @@ covers that.
   - Verdict: moves
   - Kind: threshold, fallback, measure-decide
   - Where: `src/agent_runner/vm/capacity.py` `host_cpu_ratio` (313), `cpu_percents` (329); `src/agent_runner/vm/lifecycle.py` `VmManager.report` (379)
-  - Decides: the load per core up to which VMs start when `CPU_LOAD_MAX_PERCENT` is unset; and it clamps `cpu_load_pct` and zeroes `room`/`vm_slots_free` so that the hub arrives at the device's own verdict.
+  - Decides: the load per core up to which VMs start when `CPU_LOAD_MAX_PERCENT` is unset; and it clamps `cpu_load_pct` and zeroes `room` so that the hub arrives at the device's own verdict.
   - Package: WP-LOAD
 - ID: VM-05
   - Risk: high
@@ -1375,7 +1375,7 @@ covers that.
   - Verdict: moves
   - Kind: admit, measure-decide, threshold
   - Where: `src/agent_runner/workvm/manager.py` `WorkVms._fits` (1726), `WorkVms._disk_fits` (2005), `WorkVms.can_start` (1714), `WorkVms._obtain.attempt` (1311), `WorkVms._resume_queued.attempt` (2573); `service.py` `workvms_for.free_memory_mib` (686)
-  - Decides: whether a VM may start now: RAM above the reserve with overcommit, the CPU bound, the measured disk (no quota since #1855), a free slot.
+  - Decides: whether a VM may start now: RAM above the reserve with overcommit, the CPU bound, the measured disk (no quota since #1855), a free slot account.
   - Package: WP-LOAD
 - ID: WV-12
   - Risk: high
@@ -2773,7 +2773,7 @@ covers that.
   - Verdict: moves
   - Kind: admit, measure-decide
   - Where: `src/agent_runner/vm/lifecycle.py` `VmManager.report` (397-399), `VmManager._golden_awaited` (425)
-  - Decides: that a device without ready golden reports `vm_slots_free: 0` (so nothing is placed), except an own device without demand, which reports its room to attract the placement.
+  - Decides: that a device without ready golden reports no free RAM (`memory_free_mib: 0`, so nothing is placed), except an own device without demand, which reports its room to attract the placement.
   - Package: WP-LOAD
 - ID: VM-11
   - Risk: medium
@@ -5672,7 +5672,7 @@ covers that.
 - Module: `src/agent_runner/github/executors.py`
   - Items: none - registry table only (it fixes which `github.*` types this device executes; the routing is ADR-538 P1/P4)
 - Module: `src/agent_runner/github/fix_instruction.py`
-  - Items: none - the fixed text of the platform instruction "fix merge conflicts" v2 that the agent tool sends (ADR-1088 section 9; no choice, no device code uses it)
+  - Items: none - the fixed text of the platform instruction "fix merge conflicts" v3 that the agent tool sends (ADR-1088 section 9; no choice, no device code uses it)
 - Module: `src/agent_runner/github/fork.py`
   - Items: GA-29
 - Module: `src/agent_runner/github/gitdata.py`
