@@ -26,6 +26,8 @@ from agent_hub.crypto.errors import CryptoError
 from agent_hub.errors import HubError
 
 _ORIGIN = datetime(1970, 1, 1, tzinfo=UTC)
+_START = datetime.min.replace(tzinfo=UTC)
+"""The first time there is: the part of seven days that holds it begins before it."""
 _END = datetime.max.replace(tzinfo=UTC)
 """The last time there is: no whole part begins after it."""
 
@@ -52,8 +54,9 @@ def bounds(since: datetime | None, before: datetime | None, clauses: list[str], 
 
 
 def floor(at: datetime, width: timedelta) -> datetime:
-    """The start of the part of `width` that holds `at`."""
-    return at - (at - _ORIGIN) % width
+    """The start of the part of `width` that holds `at`, or the first time there is when the part begins before it."""
+    step = (at - _ORIGIN) % width
+    return at - step if step <= at - _START else _START
 
 
 def ceil(at: datetime, width: timedelta) -> datetime:
