@@ -1293,13 +1293,13 @@ def test_a_vm_lima_did_not_delete_is_tried_again_in_the_next_round(scene: dict[s
         world.fail.add("delete")
         await runs.untaken_pass()
         assert rows(scene[DEVICE_B], VMS) == [("deleting", "restart")]
-        assert not runs.placed_here[placement].gone
+        assert list(runs.placed_here) == [placement]  # else nothing here would try again
         world.fail.discard("delete")
         if swept:
             assert await runs.workvms.delete(here.vm, reason="restart")
         await runs.untaken_pass()
         assert rows(scene[DEVICE_B], VMS) == [("deleted", "restart")]
-        assert runs.placed_here[placement].gone
+        assert not runs.placed_here  # its VM is gone and its `LOST_SECONDS` are over
 
     carried(scene, hub, then)
 
