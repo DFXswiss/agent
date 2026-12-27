@@ -95,7 +95,7 @@ REASON_TEXTS: dict[str, str] = {
     "switch_off": "The workgroup's auto-merge switch is off.",
     "order_ended": "The merge order of the request ended.",
     "opt_out": "A link of the pull request is set off for auto-merge.",
-    "task_closed": "Every task of the workgroup linked to the pull request is closed.",
+    "task_closed": "No open task of the workgroup holds a link that auto-merge would still take.",
     "no_merge_account": "The workgroup has no merge account.",
     "link_conditions": "A link of the pull request has conditions of its own, which auto-merge judges.",
     "pull_unknown": "The hub no longer keeps the pull request linked to the workgroup.",
@@ -534,24 +534,40 @@ OPT_OUT = (
 )
 """The person's opt-outs `for_task` honours, in one statement: any link of the pull request set `off` (`PULL_OFF`), or
 the link the registration names (`epoch`, `tag`) set `off`; and the workgroup's switch, by its primary key."""
+OPEN_LINK = (
+    "hub.core_pull_task ct JOIN hub.pr_involvement i ON i.id = ct.id"
+    " JOIN hub.pr_link l ON l.wg_id = i.wg_id AND l.epoch = i.epoch AND l.tag = i.tag"
+    " JOIN hub.task t ON t.id = l.task_id"
+    " WHERE ct.repo_id = {repo} AND ct.number = {number} AND t.state <> 'closed' AND l.outcome IS NULL"
+    " AND NOT EXISTS (SELECT 1 FROM hub.auto_merge_state e WHERE e.wg_id = l.wg_id AND e.epoch = l.epoch"
+    " AND e.tag = l.tag AND e.state IN ('merged', 'stopped'))"
+)
+"""The links of a pull request (`{repo}`, `{number}`) auto-merge would still take, as `FROM` and `WHERE`: the task that
+owns the link is open, the link has no outcome and auto-merge of it has not ended (`agent_hub.automerge.store.Link`:
+`task_open`, `ended`, `done`; the joins of `agent_hub.automerge.hubfacts._CANDIDATE`). A task that only read the pull
+request or commented on it has an involvement of the link and does not own it, so it lends no order to merge."""
 COORDINATOR_HOLD = (
-    "SELECT EXISTS (SELECT 1 FROM hub.core_pull_task ct JOIN hub.task t ON t.id = ct.task_id"
-    " WHERE ct.repo_id = r.id AND ct.number = %(number)s AND t.wg_id = %(wg)s AND t.state <> 'closed'),"
+    f"SELECT EXISTS (SELECT 1 FROM {OPEN_LINK.format(repo='r.id', number='%(number)s')} AND l.wg_id = %(wg)s),"
     " EXISTS (SELECT 1 FROM hub.auto_merge_release s JOIN hub.credential k ON k.id = s.identity_id"
     " JOIN hub.github_enablement g ON g.identity_id = k.id AND g.wg_id = s.wg_id"
     " WHERE s.wg_id = %(wg)s AND k.kind = 'github' AND k.owner_kind = 'org' AND k.owner_id = r.org_id),"
     " EXISTS (SELECT 1 FROM hub.pr_link_auto_merge a JOIN hub.pr_link l ON l.wg_id = a.wg_id AND l.epoch = a.epoch"
     " AND l.tag = a.tag AND l.outcome IS DISTINCT FROM 'merged'"
-    " WHERE a.repo_id = r.id AND a.number = %(number)s"
+    " WHERE a.repo_id IN (SELECT o.id FROM hub.core_repo o WHERE o.org_id = r.org_id AND o.full_name = r.full_name)"
+    " AND a.number = %(number)s"
     " AND (COALESCE((a.conditions ->> 'github_approvals')::integer, 0) > 0"
     " OR COALESCE((a.conditions ->> 'quiet_minutes')::integer, 0) > 0"
     " OR COALESCE(a.conditions -> 'checks', '[]'::jsonb) <> '[]'::jsonb))"
-    " FROM hub.core_repo r WHERE r.org_id = %(org)s AND r.full_name = %(repo)s"
+    " FROM hub.core_repo r"
+    " WHERE r.org_id = %(org)s AND r.full_name = %(repo)s AND r.unlisted_at IS NULL AND r.coordinated"
 )
 """What `coordinator_hold` judges, in one statement by the keys of the pull request (`pr_link_auto_merge_by_pull`):
-whether a task of the workgroup linked to it is open, whether the workgroup has its merge account (as
-`agent_hub.automerge.store.Link.account`), and whether a link of it that is not `merged` has conditions of its own - of
-every session, task and workgroup, as an opt-out holds for the pull request (`off_at`)."""
+whether the workgroup has a link of it that auto-merge would still take (`OPEN_LINK`), whether the workgroup has its
+merge account (as `agent_hub.automerge.store.Link.account`), and whether a link of it that is not `merged` has
+conditions of its own - of every session, task and workgroup, as an opt-out holds for the pull request (`off_at`). The
+link auto-merge would take counts only in the
+listed, coordinated repository (`PULL`): an unlisted row of the same name keeps its old task links. A link's conditions
+count in every row of the name, as `PULL_OFF` takes an opt-out: a link tagged before the listing still asks for them."""
 
 
 def coordinator_hold(connection: Connection, *, org: UUID, wg: UUID, repo: str, number: int) -> str | None:
@@ -562,8 +578,8 @@ def coordinator_hold(connection: Connection, *, org: UUID, wg: UUID, repo: str, 
     row = connection.execute(COORDINATOR_HOLD, {"org": org, "wg": wg, "repo": repo, "number": number}).fetchone()
     if row is None:
         return "pull_unknown"
-    task_open, account, conditions = row
-    if not task_open:
+    open_link, account, conditions = row
+    if not open_link:
         return "task_closed"
     if not account:
         return "no_merge_account"
