@@ -32,6 +32,7 @@ import {
   workStartsView,
 } from '../../../core/platform/work-starts';
 import { Disclosure } from '../../calm/Disclosure';
+import { Info, InfoRow } from '../../calm/Info';
 import { type Column, ResponsiveTable } from '../../calm/ResponsiveTable';
 import { useI18n } from '../../i18n';
 import type { RowProps } from '../../lists/WindowedList';
@@ -156,13 +157,13 @@ export function Unreported({ view }: { readonly view: WorkStartsView<FleetDevice
   );
 }
 
-/** Where the figures come from and that they are no value of the host. */
+/** The (i) of the heading: where the figures come from and that they are no value of the host. */
 export function WorkStartsSource() {
   const { t } = useI18n();
   return (
-    <p className="text-sm text-gray-700" data-testid="platform-fleet.work-starts.source">
+    <Info topic={t('platform-fleet.work-starts.title')} testId="platform-fleet.work-starts.info">
       {t('platform-fleet.work-starts.source')}
-    </p>
+    </Info>
   );
 }
 
@@ -214,6 +215,7 @@ export function WorkStartsSection({ devices }: { readonly devices: readonly Name
         hint={view.reported === 0 ? '–' : units.number(rows.length)}
         heading={2}
         lockId="platform.fleet.work-starts"
+        aside={<WorkStartsSource />}
         testId="platform-fleet.work-starts.section"
         lead={
           <p className="text-sm text-gray-700" data-testid="platform-fleet.work-starts.summary">
@@ -221,7 +223,6 @@ export function WorkStartsSection({ devices }: { readonly devices: readonly Name
           </p>
         }
       >
-        <WorkStartsSource />
         <Unreported view={view} />
         {shown.length > 0 && (
           <ResponsiveTable
@@ -288,10 +289,11 @@ export function DeviceWorkStarts({ device }: { readonly device: FleetDevice }) {
       data-testid="platform-fleet.device.work-starts"
       data-state={state}
     >
-      <h2 id={headingId} className="font-semibold">
-        {t('platform-fleet.work-starts.title')}
-      </h2>
-      <WorkStartsSource />
+      <InfoRow info={<WorkStartsSource />}>
+        <h2 id={headingId} className="font-semibold">
+          {t('platform-fleet.work-starts.title')}
+        </h2>
+      </InfoRow>
       {starts === null || starts === 'none' ? (
         <p className="text-sm text-gray-700" data-testid="platform-fleet.work-starts.summary">
           {t(starts === null ? 'platform-fleet.work-starts.unreported' : 'platform-fleet.work-starts.device.none')}

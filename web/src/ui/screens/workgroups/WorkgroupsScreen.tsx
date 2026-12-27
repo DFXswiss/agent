@@ -432,6 +432,12 @@ function PlacementDialog(props: {
           {t('workvm.size.session')}: {t('workvm.size.option', { cpus: current })}
         </p>
       )}
+      {/* saving clears the stored default for good (nobody can store one again): a warning, never behind the (i) */}
+      {devices?.stale === true && (
+        <p className="text-sm text-amber-800" data-testid="workgroups.placement.clears">
+          {t('workgroups.placement.clears')}
+        </p>
+      )}
       {code !== null && (
         <p role="alert" className="text-red-800" data-testid="workgroups.placement.error" data-code={code}>
           {error(code).title}

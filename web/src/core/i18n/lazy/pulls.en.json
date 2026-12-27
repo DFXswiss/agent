@@ -381,7 +381,7 @@
   "every.info": "Every pull request GitHub lists as open in the repositories of this organization's overview setting, as the hub keeps them: drafts, every author and base, with or without a task. Each row says its state, what keeps it from its merge and who acts next. A repository the hub holds no current read of has no row until it reads it again.",
   "every.feature.title": "Feature pull requests",
   "every.release.title": "Release pull requests",
-  "every.release.intro": "A release pull request carries develop to staging or staging to main. A person merges it.",
+  "every.release.intro": "A release pull request carries develop to staging, staging to main, or develop directly to main. A person merges it.",
   "every.release.badge": "Release into {base}",
   "every.total": "{count} open",
   "every.total.one": "1 open",

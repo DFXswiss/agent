@@ -2,7 +2,8 @@
 // on as quiet rows (no chips) – the title in the user's language,
 // the tooltip says who chose it (the member's name where known) and how ("in the web", "with the agent tool", "from the
 // instruction", "passed on from task #n") – each with "Switch off" for writers (no confirmation: every mode fails safe
-// when it stops). Writers may switch on a further mode of the catalogue; a mode that needs another that is off offers
+// when it stops). Writers may switch on a further mode of the catalogue (what each does stands behind the i symbol
+// beside the choice, one paragraph per mode); a mode that needs another that is off offers
 // to switch on both in one step (E-05), and a `409 mode_needs` names the needed modes; a `403` says the right is
 // missing. The chat renders no audit lines, so the newest choice is the notice line below the chips, read from the task
 // row ("A38 switched on by <name> – from the instruction"); the row follows the live `task` frame. Nothing is shown
@@ -23,6 +24,7 @@ import { HubError } from '../../../core/net/signedFetch';
 import type { TaskRow } from '../../../core/store/slices/tasks';
 import type { Directory } from '../../../core/tasks/directory';
 import { isReviewRunning, sendErrorCode } from '../../../core/tasks/send';
+import { Info, InfoField } from '../../calm/Info';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { PickerSelect } from '../../lists/PickerSelect';
@@ -149,25 +151,29 @@ export function TaskModes({
       )}
       {offered.length > 0 && (
         <div className="flex flex-wrap items-center gap-2">
-          <PickerSelect
-            className="min-h-11 min-w-0 rounded-[10px] border border-gray-300 bg-white px-4 text-sm text-gray-900"
-            label={t('modes.on.label')}
-            options={[
-              { value: '', label: t('modes.on.choose') },
-              ...offered.map((entry) => ({
-                value: entry.name,
-                label: entry.title[locale],
-                title: entry.summary[locale],
-              })),
-            ]}
-            value={choice}
-            disabled={busy}
-            onChange={(mode) => {
-              setFailed(null);
-              setChoice(mode);
-            }}
-            testId="task.modes.select"
-          />
+          <InfoField
+            info={
+              <Info topic={t('modes.on.label')} testId="task.modes.info">
+                {offered.map((entry) => `${entry.title[locale]}: ${entry.summary[locale]}`)}
+              </Info>
+            }
+          >
+            <PickerSelect
+              className="min-h-11 max-w-full min-w-0 rounded-[10px] border border-gray-300 bg-white px-4 text-sm text-gray-900"
+              label={t('modes.on.label')}
+              options={[
+                { value: '', label: t('modes.on.choose') },
+                ...offered.map((entry) => ({ value: entry.name, label: entry.title[locale] })),
+              ]}
+              value={choice}
+              disabled={busy}
+              onChange={(mode) => {
+                setFailed(null);
+                setChoice(mode);
+              }}
+              testId="task.modes.select"
+            />
+          </InfoField>
           {choice !== '' && missing.length === 0 && (
             <button
               type="button"
