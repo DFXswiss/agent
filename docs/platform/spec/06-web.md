@@ -3827,7 +3827,8 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
   Then the tasks, then the other records of the head.
   Last "Earlier heads", folded, which reads the newest ten of `…/records` and shows the records of every head but the current one by their clear facts.
   With more, "Show all" leads to their list page, which hands the answer's `next` back as `before` while scrolling (§12.3c C3).
-  With `task_todos` on, each task that links the pull request shows its compact to-do list, folded behind its count of open to-dos (§5.2b "To-dos": the task's list is the canonical view, here the same list presented with the to-dos this pull request left marked, "Left by this pull request"), whose "Show all" leads to the task's full list `/o/:org/t/:task/todos`; "Mark done" names this pull request at the head the hub keeps.
+  With `task_todos` on, each task that links the pull request shows its compact to-do list, folded behind its count of open to-dos (§5.2b "To-dos": the task's list is the canonical view, here the same list presented with the to-dos this pull request left marked, "Left by this pull request").
+  Its "Show all" leads to the task's full list `/o/:org/t/:task/todos`; "Mark done" names this pull request at the head the hub keeps.
   At most ten tasks stand on the page; the others are named by their count with a link to the full list of every link of the pull request (`…/all`, the list `pulls.deeplink`), each with the way to its task.
   With only `task_todos` on, the card is named "To-dos of the linked tasks" and its information says only that.
   While the hub has `pull_records_all_repositories` on as well (`features` of `GET /v1/config`), a pull request of which `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}` answers `404` is read as one outside the core repositories (`core/records/api.ts` `readOutside`).
