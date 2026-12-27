@@ -1893,6 +1893,10 @@
                 },
                 "primary": {
                   "type": "boolean"
+                },
+                "provider": {
+                  "$ref": "#/$defs/provider_family",
+                  "description": "ADR-1882 (amendment of 2026-12-27): the provider family of the record's agent program: `claude` for a claude_subscription, `openai` for an openai_subscription; absent from an older hub"
                 }
               },
               "required": [
@@ -1921,6 +1925,10 @@
               },
               "primary": {
                 "type": "boolean"
+              },
+              "provider": {
+                "$ref": "#/$defs/provider_family",
+                "description": "ADR-1882 (amendment of 2026-12-27): the provider family of the record's agent program: `claude` for a claude_subscription, `openai` for an openai_subscription; absent from an older hub"
               },
               "first_at": {
                 "$ref": "../common.json#/$defs/time"

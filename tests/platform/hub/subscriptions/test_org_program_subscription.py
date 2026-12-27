@@ -988,6 +988,11 @@ def test_a_release_ends_only_an_item_that_is_still_pending(desk: Any) -> None:
         [("failed", "released")],
         1,
     )
+    # the item names the provider of its record (SUB-PROVIDER), and none once the record is gone
+    assert [item["provider"] for item in view["items"]] == ["openai"]
+    studio.execute("DELETE FROM hub.credential WHERE id = %s", record_id)
+    view = admin.browser.get(f"/v1/orgs/{studio.org}/subscription-transfers/{job}").json()
+    assert [(item["subscription_id"], item["provider"]) for item in view["items"]] == [(record_id, None)]
 
 
 # --- one lock order for every write of a record (Review 2 of #2266 at 9974eb5) ----------------------------------------
