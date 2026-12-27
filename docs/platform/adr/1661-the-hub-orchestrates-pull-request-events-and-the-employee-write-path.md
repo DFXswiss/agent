@@ -424,7 +424,7 @@ The second review of this ADR's first pull request found seven defects, and the 
   - When a session already got the job for the head, the hub's recorded re-run is `stale` (`coordinator.machine.ordered_rerun`).
   - A decision of the coordinator locks the driver state of its task, and the claim of a re-run holds the same rows, so of the two one is always first and the other one reads it; a claim that finds a row locked waits for the next pass.
 
-## Addendum: the parity comparison (section 6 step 3, pull request #3287)
+## Addendum: the parity comparison (section 6 step 3, pull requests #3287 and #3354)
 
 This addendum gives the means of step 3, not its evidence: no parity is shown until the released comparison has run in production and its result was read.
 DEV and STG cannot give it, since they have no access to the core repositories (ADR-1759 section 0).
@@ -432,23 +432,34 @@ DEV and STG cannot give it, since they have no access to the core repositories (
 - The job `prflow.parity` (`agent_hub.prflow.parity_store`) compares, per listed and coordinated repository, one ended UTC day after another, each at least six hours after its end.
   It runs outside every request while `hub_pr_orchestration` is on, reads the hub's own tables alone and changes no decision.
 - `agent_hub.prflow.parity` compares in both directions: a recorded intent without what it asks for, and something that happened without an intent.
-  - A review is compared with the reviews of the head and the coordinator's jobs, a fix or a conflict with those jobs and the auto-fix orders.
+  - A review is compared with the reviews of the head and the coordinator's jobs, a fix or a conflict with those jobs and the auto-fix orders issued for the pull request.
+  - A review the hub carried over from an earlier head (ADR-2930) is no review of the head: it explains an intent (`review_carried`) and is no case without one.
   - A start, re-run or cancel is compared with the mirrored runs of the light workflows.
+    A start has to dispatch every light workflow, and each departure from a head is a cancel of its own; one that did only a part is `partly_followed`, never an agreement.
   - Ready and a draft hold are compared with the draft changes the reader kept, a merge request with the merge of exactly its head.
+  - A fact stands for one intent at most, and only when it came after the intent, in the same open cycle, before the pull request left the head and before the step was undone or planned again.
+    Only a job of the coordinator may come first, unless a review had answered it already.
 - Every case is one of four results:
   - `agree`, with the cause `own_write` where the hub carried the intent out itself, which shows the write and not that another path decided the same;
     an intent whose own write ended `stale`, refused or failed never agrees with a fact and is judged by that end;
   - `explained`, only by an entry of the closed catalogue `parity.EXPLAINED`, which names the rule that intends the difference and which the kept rows must prove;
   - `unexplained`, every other difference;
   - `not_judged`, where the hub keeps no fact that decides, never counted as agreement.
+    While the mirror is not current, that holds for every run and for who set Ready, returned a pull request to draft or merged it.
 - Never judged are `status` (nobody else writes it), `ask` (the coordinator's row keeps no reason) and `ci_approve` (the mirror keeps no approval).
 - A step whose state lasted less than one pass of the planner is not judged either (`between_passes`): the hub often merges within seconds of Ready, and the planner looks once a minute.
   It is no explained difference, so a day with many of them shows few compared cases instead of parity.
+  A Review 2 that follows a merge (ADR-1153) is judged by the same rule: the planner orders it once the light checks are green, so it is a difference only when they were green for a pass before the merge.
+- The planner orders no review and no fix of a release pull request and writes nothing to its runs, so what happens there is explained (`release_step`).
 - The result is recorded as audit rows `pr.parity` in the default workgroup of the repository's organization, whose members read the same intents already; so a session of that workgroup reads it with `list_audit`.
   - Per day and repository: the count of every kind, result and cause, at most 100 unexplained cases with number, head, kind, cause and time, and last the totals (`compared`).
   - `no_data` marks a day without a compared case, and `unread` counts the pull requests that were not judged since they have more rows than a statement reads; neither is parity.
-  - Any other error records nothing: the repository's day stays due, and a later pass compares it whole, up to seven days back.
-- Limits: the mirror does not keep who started, re-ran or cancelled a run, so such an act without an intent stays unexplained where no rule covers it, and a session's act under a person's account reads as the person's.
+  - Any other error records nothing of the day: it stays due, and a later pass compares it whole, up to seven days back.
+    The first day of a repository is recorded before it is compared (`begun`), so it stays due like every other one.
+- Limits: the mirror does not keep who started, re-ran or cancelled a run.
+  A start without an intent is therefore a difference only where a clean Review 1 had stood at the head for a pass, or where an intent of the hub was lost; every other start and every re-run without an intent is not judged (`starter_not_kept`).
+  A re-run the planner failed to plan is one of them, so the evidence of `ci_rerun` rests on its recorded intents alone.
+  A session's act under a person's account reads as the person's, and a pull request of a fork is judged like any other, although the planner writes nothing to its runs.
 
 ## Consequences
 
