@@ -385,9 +385,15 @@ def test_the_entries_of_a_list_count_and_are_read_when_they_change(held: Scene) 
     assert _files(held)["develop", TESTS][0] != seen
 
 
-def test_a_file_in_place_of_the_folder_holds_no_list_back(held: Scene) -> None:
+@pytest.mark.parametrize("text", ["no folder\n", ""], ids=["a text", "empty"])
+def test_a_file_in_place_of_the_folder_holds_no_list_back(held: Scene, text: str) -> None:
     """It has no entries, as for the scripts, and both lists of the query are taken over."""
-    held.github.repos[NAME].files["develop", TEST_PATH.removesuffix(".csv")] = "no folder\n"
+    folder = TEST_PATH.removesuffix(".csv")
+    held.github.repos[NAME].files["develop", folder] = text
+    named = {"cursor": None, "first": False, "guard": False, "entries0": f"refs/heads/develop:{folder}"}
+    named["entries1"] = f"{named['entries0']}-none"
+    answer = held.github._reconcile(held.github.repos[NAME], named)
+    assert (answer["entries0"], answer["entries1"]) == ({"oid": blob_id(text)}, None)
     held.run()
     assert [row[0] for row in _rows(held, "develop", TESTS)] == ["a", "b"]
     for kind in (TESTS, TIMES):
