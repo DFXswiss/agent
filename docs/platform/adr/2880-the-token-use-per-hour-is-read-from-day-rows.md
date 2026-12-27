@@ -43,7 +43,7 @@ Amended by #3097 (2026-12-27): the first pass tries again what is held, a reques
 5. **One statement reads everything**: the day rows, the five-minute rows of the hours that are not summed, the late rows, and the five-minute rows of the hour the span's end cuts.
    So the answer equals the sum of the five-minute rows of one moment.
    Of the past that is not summed and of the hours after the summed ones it reads only the newest six each (`usagedays.RAW_HOURS`), whatever the volume and the span.
-   When others are left, their tokens are missing in every figure, and the answer says so: `prepared` is false ([SUB-HOURS-PREPARED](../../../contracts/changes/SUB-HOURS-PREPARED.md)), as the course of "net free" says it ([ADR-2721](2721-read-the-course-from-prepared-rows-only.md)).
+   When others are left, their tokens are missing in every figure, and the answer says so: `prepared` is false (`contracts/changes/SUB-HOURS-PREPARED.md`), as the course of "net free" says it ([ADR-2721](2721-read-the-course-from-prepared-rows-only.md)).
    The web names it above the bars, the command line adds a note, and the state ends by itself with the passes of the job.
 6. **Nothing received is deleted** ([E-66](../KONZEPT.md#e-66)): the five-minute rows stay, and a late row is a derived difference that goes once it is in the day rows.
    A subscription's day rows and late rows go with its record, as its five-minute rows do.

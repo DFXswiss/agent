@@ -3,8 +3,8 @@ from which `GET /v1/orgs/{org}/usage/hours` and `GET /v1/me/subscriptions/usage/
 value for value, the sums of the five-minute rows they were read from before (`_org_reference`, `_me_reference`: the
 former statements and their answers, kept here) - before, during and after the back-fill, for every minute an hour can
 begin at, before and after 1970, with late rows and corrections -, without the older hours that are neither summed nor
-read, which the answer then names (`_gone`); a push waits for no other push, only for a step that sums its own hour right
-then, and the job for no push."""
+read, which the answer then names (`_gone`); a push waits for no other push, only for a step that sums its own hour
+right then, and the job for no push."""
 
 from __future__ import annotations
 

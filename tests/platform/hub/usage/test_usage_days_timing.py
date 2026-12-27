@@ -5,8 +5,8 @@ that sums the hours and every write of a five-minute row (ADR-2880, ADR-1191).
 Volume: 90 days of use of 40 people, `SESSIONS` sessions at a time, so `DAYS` x 288 x `SESSIONS` five-minute rows of
 each source, on `RECORDS` subscriptions of the caller. Each route is read for 1 h, 5 h, 24 h, 7, 30 and 90 days, with
 hours that begin at :00, :30 and :45, by one reader: while no hour is summed, then, once the job summed them all step by
-step, each step measured, beside late rows. Every request and every statement must hold the bound, no percentile (ADR-1191 section 2). Marked
-`timing`: CI runs it without coverage tracing."""
+step, each step measured, beside late rows. Every request and every statement must hold the bound, no percentile
+(ADR-1191 section 2). Marked `timing`: CI runs it without coverage tracing."""
 
 from __future__ import annotations
 
@@ -127,7 +127,8 @@ def _late(meter: Meter) -> float:
 
 
 def _read(meter: Meter, *, unsummed: bool = False) -> None:
-    """Every case once; `unsummed`: no hour is summed yet, so an answer over more than a few hours says it lacks some."""
+    """Every case once; `unsummed`: no hour is summed yet, so an answer over more than a few hours says it lacks
+    some."""
     writer, now = meter.scene.writer, meter.hub.clock()
     for path in (f"/v1/orgs/{meter.desk.org}/usage/hours", "/v1/me/subscriptions/usage/hours"):
         for span in SPANS:

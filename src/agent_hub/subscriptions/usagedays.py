@@ -306,8 +306,8 @@ estimate of the rows is a guess, so it may ask for one)."""
 
 @dataclass(frozen=True)
 class Span:
-    """The hours of an answer: `count` of them from `since`, of which the first `whole` end by `until`; `now` the time of
-    the request (None: the span does not end after it)."""
+    """The hours of an answer: `count` of them from `since`, of which the first `whole` end by `until`; `now` the time
+    of the request (None: the span does not end after it)."""
 
     since: datetime
     until: datetime

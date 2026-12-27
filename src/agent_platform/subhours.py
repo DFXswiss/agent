@@ -22,8 +22,8 @@ else null) - all figures the hub's, checked and given as they are. Any active me
 while the hub has the feature `workspace_usage` off, the hub answers `404 not_found`.
 
 While the hub still sums hours of the span (`prepared` false, SUB-HOURS-PREPARED), tokens of older hours may be missing
-in every figure of either answer: it is given with `note` then. An older hub sends no `prepared`, and nothing is missing.
-"""
+in every figure of either answer: it is given with `note` then. An older hub sends no `prepared`, and its figures miss
+nothing."""
 
 from __future__ import annotations
 
