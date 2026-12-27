@@ -3009,12 +3009,12 @@ The tab is the design's card "What this task has consumed" (the prototype's `pag
   - AI tokens (input, output, cache read, cache write; thinking) and requests.
   - The comparison value with its bases ("provider price", "list price", "subscription equivalent"), named as a comparison value, not charged.
   - The runtime of the sessions, of the work VMs and of the dedicated Macs.
-    The last two come from their sealed `workvm.state` and `mac.state` events, which the tab pulls for the task (`core/consumption/runtime.ts`): "loading" until they are read, never 0, ticking while one runs.
-    Since [ADR-3022](../adr/3022-what-the-hub-stops-keeping.md) the runtime of the work VMs is the one the hub measured (`workvms` of the task's consumption); only the Macs keep their events.
+    The runtime of the work VMs is the one the hub measured (`workvm_measured_ms` of the task's consumption, [ADR-3022](../adr/3022-what-the-hub-stops-keeping.md)).
+    The one of the Macs comes from their sealed `mac.state` events, which the tab pulls for the task (`core/consumption/runtime.ts`): "loading" until they are read, never 0, ticking while one runs.
   - CPU (core time, mean and peak in cores) and memory (mean, peak, GiB-hours), each "not measured" when it never was.
     The measured CPU and memory are never shown in money (the equivalent prices the reservation).
-  - Test runs and work VM jobs (ADR-477 section 6, `core/consumption/machines.ts`, from the sealed `test.run`, `workvm.run` and `workvm.state` events the tab pulls with the others): their number by result (lost named "lost"), the summed waiting time for a VM apart from the summed run time (a running test run or job grows).
-    Since [ADR-3022](../adr/3022-what-the-hub-stops-keeping.md) only the test runs show here; the work VM jobs stored before are in the chat of their session.
+  - Test runs (ADR-477 section 6, `core/consumption/machines.ts`, from the sealed `test.run` events the tab pulls with the others): their number by result (lost named "lost"), the summed waiting time for a VM apart from the summed run time (a running test run grows).
+    Work VM jobs are not listed since [ADR-3022](../adr/3022-what-the-hub-stops-keeping.md); those stored before are in the chat of their session.
   - "Reserved capacity" (`consumption.reserved`): a note without numbers that the reserved vCPUs and memory of the USD equivalent are a reservation, not use, with "not measured" for the use inside test VMs and unmeasured work VMs.
     The USD equivalent is the one place of their vCPU-hours and GiB-hours, the hub's `vcpu` and `memory` quantities, never computed by the web.
     It reads "loading" or "could not be read" until the events are known, never 0.
