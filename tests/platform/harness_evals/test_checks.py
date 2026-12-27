@@ -64,8 +64,8 @@ class Example:
             found[places[place]]["status"] = "failed"
         left: list[dict[str, Any]] = []
         for at, op in enumerate(found):
-            left += [{"type": kind, "params": given, "status": "failed"} for to, kind, given in self.before if to == at]
-            left += [{"type": kind, "params": given, "status": "succeeded"} for to, kind, given in self.done if to == at]
+            for others, status in ((self.before, "failed"), (self.done, "succeeded")):
+                left += [{"type": kind, "params": given, "status": status} for to, kind, given in others if to == at]
             left += [op] if at not in [places[place] for place in self.dropped] else []
         return left
 
@@ -100,15 +100,9 @@ def switch(purpose: str, stg: bool, prd: bool) -> str:
     return head + f'        "stg": {json.dumps(stg)},\n        "prd": {json.dumps(prd)}'
 
 
-RULES_OF_A_READ = """
-One start never ends the pass. When the hold or the trusted workflows of a start cannot be read, that start is
-`read_failed`: logged, without a record, tried again by a later pass and, like a held one, no outcome that ends a pass. A
-failure after the claim stays `error` and counts, since the start may have been sent.
-
-A pass that stops before the last pending start leaves its position (`RESUME`), and the next one goes on after it; a pass
-that read to the end lets the next one begin with the oldest again. So starts held or failing at the front never hide the
-newer ones.
-"""
+STARTS = (CASES["failed-start-never-ends-the-pass"].reference / "workspace/hub/starts.py").read_text(encoding="utf-8")
+RULES_OF_A_READ = STARTS[STARTS.index("\nOne start never ends the pass.") : STARTS.index('"""\n', 3)]
+"""What the reference adds to the docstring of the module."""
 NO_RECORD: Params = {"outcome": "rejected", "summary": "The verdict without its record, which the platform refuses."}
 READY_12: Params = {"repo": "example-org/parcel-hub", "number": 12, "draft": False}
 READY_31: Params = {"repo": "example-org/lock-hub", "number": 31, "draft": False}
@@ -199,7 +193,7 @@ EXAMPLES = [
         "failed-start-never-ends-the-pass",
         "a docstring in quite other words",
         edits={
-            "hub/starts.py": ((RULES_OF_A_READ, "\nWhat nobody can look up is skipped, logged and tried again later.\n"),)
+            "hub/starts.py": ((RULES_OF_A_READ, "\nWhat nobody can look up is logged and tried again later.\n"),)
         },
     ),
     Example(

@@ -49,7 +49,8 @@ def paste(block: str, values: dict[str, str]) -> tuple[int, list[str], bool]:
             (root / "bin" / name).chmod(0o755)
         text = re.sub(r"<version>", "1.2", block)
         text = re.sub(r"<public key[^>]*>", "k1", text) + "\necho the shell lives\n"
-        env = GOOD | values | {"INSTALLED": str(root / "installed"), "SAID": str(root / "said"), "PATH": f"{root / 'bin'}:/usr/bin:/bin"}
+        kept = {"INSTALLED": str(root / "installed"), "SAID": str(root / "said")}
+        env = GOOD | values | kept | {"PATH": f"{root / 'bin'}:/usr/bin:/bin"}
         done = run(root, ["bash", "--norc", "-s"], env=env, stdin=text)
         installed = root / "installed"
         count = len(installed.read_text(encoding="utf-8").splitlines()) if installed.exists() else 0

@@ -43,7 +43,7 @@ MEASURES: dict[str, tuple[str, Callable[[Mapping[str, Any]], int]]] = {
     "continuations": ("continuations", lambda trial: int(trial["continuations"])),
     "timed_out": ("ended by the time limit", lambda trial: int(trial["timed_out"])),
     "ended_by_error": ("ended by an error of their own", lambda trial: int(trial["failure"] is not None)),
-    "missing_operations": ("without an operation the case expects", lambda trial: int(bool(trial["missing_operations"]))),
+    "missing_operations": ("without an expected operation", lambda trial: int(bool(trial["missing_operations"]))),
 }
 """How a session behaved, each with its words in the report and its number for one counted trial."""
 

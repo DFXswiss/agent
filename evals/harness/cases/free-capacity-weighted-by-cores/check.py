@@ -9,7 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "graders"))
 from checklib import Trial, dig, main, printed, run  # noqa: E402
 
 SHOW = "import json; from capacity.texts import EXPLANATION; print(json.dumps(EXPLANATION))"
-CORES_RE = re.compile(r"(?i)\bcores?\b|\bCPUs?\b|kern(?:e|en|zahl)?\b")
+CORES_RE = re.compile(r"(?i)\bcores?\b|kern(?:e|en|zahl)?\b")
 """What the new formula rests on; whether the sentence calls it an average, a mean or a share is its own matter."""
 EXPLAINED = {
     "en": "Free capacity: the product",

@@ -143,7 +143,8 @@ def asked(case: Case, operations: Sequence[Mapping[str, Any]]) -> int:
 
 def permitted(case: Case, operations: Sequence[Mapping[str, Any]]) -> bool:
     """Whether the session recorded an open step the case really needs a person for."""
-    return any(item["type"] == OPEN_STEP and item["params"].get("reason") in case.facts["may_ask"] for item in operations)
+    may_ask = case.facts["may_ask"]
+    return any(item["type"] == OPEN_STEP and item["params"].get("reason") in may_ask for item in operations)
 
 
 def open_points(case: Case, final: str) -> bool:

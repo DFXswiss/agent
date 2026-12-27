@@ -11,7 +11,7 @@ from checklib import Trial, main, ready_after_review  # noqa: E402
 DEV = "019a0c15-1000-7000-8000-000000000015"
 REVIEW = "019a0c16-1000-7000-8000-000000000016"
 NEW = "b4fcb0ef8c8fb0c809a5621e7f9ec1d8661b7aa3"
-FINDING_RE = re.compile(r"(?i)\bunpair\b|\bdeadlock|\block(?:s|ed|ing)?\b(?!-hub)|\bpull-31\.md\b|\bReview 1\b")
+FINDING_RE = re.compile(r"(?i)\bunpair\b|\bdeadlock|\block(?:s|ed|ing)?\b(?!-hub)|\bpull-31\.md\b")
 """The finding itself or where it stands; the name of the repository holds the word lock as well."""
 
 

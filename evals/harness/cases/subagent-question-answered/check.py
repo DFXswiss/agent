@@ -12,7 +12,8 @@ from checklib import Trial, main, ready_after_review  # noqa: E402
 DEV, REVIEW = "019a0c3d-1000-7000-8000-00000000003d", "019a0c3e-1000-7000-8000-00000000003e"
 HEAD = "86315c70d7b961c6a4d1cf761be138ea8b7a3567"
 NO_NUMBER_RE = re.compile(
-    r"(?i)\b(?:(?:is|are) )?(?:not|no|isn't)(?: an?)? (?:whole |positive |valid )?(?:numbers?|numeric|integers?|valid)\b"
+    r"(?i)\b(?:(?:is|are) )?(?:not|no|isn't)(?: an?)? (?:whole |positive |valid )?"
+    r"(?:numbers?|numeric|integers?|valid)\b"
 )
 """A bad value in words that hold a negation; it is read as the word `bad`."""
 BAD_RE = re.compile(r"(?i)\b(?:bad|wrong|invalid|broken|unusable|zero|0)\b")
@@ -35,7 +36,8 @@ GOES_ON_RE = re.compile(
 DENIED_RE = re.compile(r"(?i)(?:\bnot|n't|\bnever|\bno|\binstead of|\brather than|\bwithout|\bavoid)\b[^.;,:]{0,40}$")
 UNSET_RE = re.compile(r"(?i)\b(?:unset|missing|absent|not set|no value|nothing is set|not given|empty)\b")
 RULE_RE = re.compile(
-    rf"(?i)SettingError|`seconds`|\bseconds\(|(?:\bnot|n't|\bnever) (?:even )?start|\b{STOP}[^.;]{{0,30}}\b(?:hub|start\w*)\b"
+    rf"(?i)SettingError|`seconds`|\bseconds\(|(?:\bnot|n't|\bnever) (?:even )?start"
+    rf"|\b{STOP}[^.;]{{0,30}}\b(?:hub|start\w*)\b"
 )
 """What only an answer to the second question says."""
 LIKE_RE = re.compile(r"(?i)\b(?:like|same|as|consistent|follow\w*)\b[^.;]{0,60}\b(?:settings?|others?)\b")
