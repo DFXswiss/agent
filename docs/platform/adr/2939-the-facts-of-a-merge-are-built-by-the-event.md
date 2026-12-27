@@ -71,6 +71,17 @@ In the same 24 minutes it sent 1,016 counted comparisons and 1,214 counted reads
 4. A file or directory of a branch is asked once per tip of the branch.
    A tip is proven when the newest delivered push and the reader's own read name the same commit, the reader's last reconciliation is at most 120 seconds old and the hub merges nothing into the branch right now.
    Without a proven tip, and for the migrations of a base, GitHub is asked as before.
+5. The webhook mirror answers the pull request's comments, reviews and draft events, the checks of its head and of GitHub's merge commit, and whether the head moved during the build (`agent_hub.automerge.mirrored`).
+   The push that set the head is asked at GitHub once per head and then kept.
+   The mirror answers only while all of this holds; else the build asks GitHub, as before:
+   - no rebuild of the mirror runs, and every delivery stored before the build is projected (the build waits at most 2 seconds for it);
+   - the delivery ledger compared every webhook with GitHub's own list, and none of the events that carry these facts is missing;
+   - the reader read the repository without an error at most 120 seconds ago, and its row and the mirror's name the same state, draft, head, base and checks;
+   - comments: the mirror holds the delivery that opened the pull request and at least as many as the reader counts, or exactly as many without that delivery;
+   - reviews, draft events and the checks of the merge commit: the mirror holds the delivery that opened the pull request.
+6. One read of `GET /repos/{r}/pulls/{n}` stays in each build: no delivery says whether GitHub can merge the pull request, nor names its merge commit.
+   It is also the confirming read of [ADR-2032](2032-webhook-deliveries-replace-github-reads.md) section 3.11.
+   An approver's permission stays a request as well.
 
 ## Alternatives
 
