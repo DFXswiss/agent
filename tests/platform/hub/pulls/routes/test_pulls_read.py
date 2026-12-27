@@ -885,7 +885,7 @@ def test_the_change_feed_keeps_the_changes_of_an_unlisted_repository(desk: Desk,
         ("", {"repo": "dfxswiss/agent", "counted_as": "open", "ignored": "0"}),
         ("/changes", {"since": "yesterday"}),
         ("/changes", {"after": "x"}),
-        ("/summary", {"repo": "api"}),
+        ("/summary", {"repos": "api"}),
     ],
 )
 def test_a_malformed_query_is_refused(desk: Desk, path: str, params: dict[str, str]) -> None:
