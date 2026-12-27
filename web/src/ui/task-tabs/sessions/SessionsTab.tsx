@@ -516,7 +516,6 @@ export function TaskSessionTree({
         listId="task.sessions"
         items={items}
         getKey={key}
-        Row={Unused}
         newest="start"
         size={WINDOW}
         page={PAGE}
@@ -545,11 +544,6 @@ export function TaskSessionTree({
       {open !== undefined && <NodeSheet item={open} onClose={() => setSheet(null)} />}
     </div>
   );
-}
-
-/** The rows of the window are the cells of `ResponsiveTable` (`renderWindow`): no row component of its own. */
-function Unused(): null {
-  return null;
 }
 
 export function SessionsTab({ orgId, taskId }: TaskTabProps) {

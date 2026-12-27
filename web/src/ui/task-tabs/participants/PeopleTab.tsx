@@ -41,7 +41,7 @@ export function participants(
   const rank = (roles: ReadonlySet<Role>) => ROLES.findIndex((role) => roles.has(role));
   return [...found.entries()]
     .map(([user, roles]) => ({ user, roles }))
-    .sort((a, b) => rank(a.roles) - rank(b.roles) || (a.user < b.user ? -1 : a.user > b.user ? 1 : 0));
+    .sort((a, b) => rank(a.roles) - rank(b.roles) || (a.user < b.user ? -1 : 1));
 }
 
 export function PeopleTab({ orgId, taskId }: TaskTabProps) {
