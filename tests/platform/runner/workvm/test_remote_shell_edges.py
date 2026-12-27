@@ -12,17 +12,21 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import threading
 import time
 from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 from typing import Any, BinaryIO
 
 import pytest
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from agent_runner import sealfile, taskkeys
 from agent_runner.crypto.errors import CryptoError
+from agent_runner.vm.lima import EXIT_TIMEOUT
 from agent_runner.workvm import browser_helper, jobmemory, jobs, remote
 from agent_runner.workvm.jobs import ShellResult
+from agent_runner.workvm.shell import SlotCommand, VmShell
 from tests.platform.runner.workvm.test_remote_shell import JOBS, TASK, SimVm, placed, seal
 
 HELPER = jobs.HELPER
@@ -44,6 +48,13 @@ class Recorder:
         if argv[3] in self.raises:
             raise OSError("limactl went away")
         return ShellResult(0, " ".join(argv[2:]).encode() + b"|" + (data or b"")[:16], False)
+
+
+async def until(condition: Callable[[], bool]) -> None:
+    """Wait until `condition` holds, at most five seconds."""
+    async with asyncio.timeout(5.0):
+        while not condition():
+            await asyncio.sleep(0.01)
 
 
 def write_out(out: Path | BinaryIO | None, data: bytes) -> None:
@@ -386,7 +397,8 @@ def test_a_target_whose_task_was_wiped_takes_no_call(tmp_path: Path) -> None:
 
 def test_a_wipe_during_a_call_leaves_its_output_sealed(tmp_path: Path) -> None:
     """The wipe drops the seal of the scratch directory while the VM runs the call: the output that comes after it is
-    still sealed, because the target opened its file before the call and not the shell by its path."""
+    still sealed, because the target opened its file before the call and not the shell by its path. The target can read
+    it no more, so the source hears `call_refused` instead of waiting for an answer."""
     answered = b"the command's answer " * 20_000
 
     async def vm(_argv: Any, *, out: Path | BinaryIO | None = None, **_options: Any) -> ShellResult:
@@ -396,20 +408,149 @@ def test_a_wipe_during_a_call_leaves_its_output_sealed(tmp_path: Path) -> None:
 
     async def scene() -> None:
         shell, hub = placed(vm, tmp_path)  # type: ignore[arg-type]
-        call = asyncio.ensure_future(shell(argv_of("browser.call"), stdin=b"in", timeout=5.0, limit=1 << 20))
-        for _ in range(500):
-            await asyncio.sleep(0.01)
-            if hub.server.kept:
-                break
+        call = shell(argv_of("browser.call"), stdin=b"in", timeout=5.0, limit=1 << 20)
+        assert await asyncio.wait_for(call, 10.0) == ShellResult(125, b"", False)
         [kept] = hub.server.kept.values()
         raw = kept.output.read_bytes()
         assert raw.startswith(sealfile.MAGIC)
         assert answered[:20] not in raw
-        call.cancel()
-        await asyncio.gather(call, return_exceptions=True)
         await shell.close()
 
     asyncio.run(scene())
+
+
+def test_a_wipe_while_the_input_comes_refuses_the_call(tmp_path: Path) -> None:
+    """The wipe drops the seal of the scratch directory after the target took the call and before its input is whole:
+    the call is refused `call_refused` as one that comes later, the VM sees nothing and no input stays."""
+    vm = Recorder()
+    scratch = tmp_path / "kept"
+
+    async def scene() -> None:
+        shell, hub = placed(vm, tmp_path)  # type: ignore[arg-type]
+        keys = hub.server.seal
+        call = "5" * 32
+        argv = argv_of("browser.call")
+        header = {"call": call, "kind": "browser.call", "argv": argv, "timeout": 5.0, "limit": 64, "input": True}
+        async with hub.opener() as link:
+            await link.send(remote.sealed(keys, "source", 0, remote.OPEN, header))
+            await link.send(remote.sealed(keys, "source", 1, remote.DATA, {"call": call, "more": True}, body=b"x" * 99))
+            await until(lambda: any(scratch.rglob("in")))
+            sealfile.forget(TASK)
+            await link.send(remote.sealed(keys, "source", 2, remote.DATA, {"call": call, "more": False}, body=b"y"))
+            message = await asyncio.wait_for(link.recv(), 5.0)
+            assert isinstance(message, bytes)
+            kind, answer, _body, number = remote.opened(keys, "target", message)
+        assert (kind, answer["error"], number) == (remote.REFUSED, "call_refused", 0)
+        await shell.close()
+
+    asyncio.run(scene())
+    assert vm.calls == []
+    assert list(scratch.rglob("*")) == []
+
+
+def test_a_stream_that_ends_while_the_input_file_opens_leaves_no_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The open of the input's file runs on in its thread when the stream's end cancels the call: the target waits for
+    it, then closes the file and removes it. A removal before the open ended could miss the file it makes."""
+    vm = Recorder()
+    scratch = tmp_path / "kept"
+    begun, go = threading.Event(), threading.Event()
+    files: list[BinaryIO] = []
+    open_write = sealfile.open_write
+
+    def slowed(path: Path, seal: sealfile.Seal) -> BinaryIO:
+        files.append(open_write(path, seal))
+        begun.set()
+        go.wait(5.0)
+        return files[-1]
+
+    async def scene() -> None:
+        shell, hub = placed(vm, tmp_path)  # type: ignore[arg-type]
+        monkeypatch.setattr(sealfile, "open_write", slowed)
+        argv = argv_of("browser.call")
+        header = {"call": "6" * 32, "kind": "browser.call", "argv": argv, "timeout": 5.0, "limit": 64, "input": True}
+        async with hub.opener() as link:
+            await link.send(remote.sealed(hub.server.seal, "source", 0, remote.OPEN, header))
+            await until(begun.is_set)
+        await asyncio.sleep(0.1)
+        assert any(scratch.rglob("in")), "nothing is removed while the open still runs"
+        go.set()
+        await until(lambda: not any(scratch.iterdir()))
+        await shell.close()
+
+    asyncio.run(scene())
+    assert vm.calls == []
+    assert [file.closed for file in files] == [True]
+
+
+def test_a_call_that_times_out_while_its_output_is_written_answers_what_it_wrote(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The real shell of a VM ends at its time-out while a write of its output runs in a pool thread: the target closes
+    the file only after that write, so the source gets the time-out's exit and the output written so far. Before, both
+    threads sealed the segment 0 and the kept answer did not open."""
+    limactl = tmp_path / "limactl"
+    limactl.write_text("#!/bin/sh\nhead -c 4000000 /dev/zero\nexec sleep 30\n", encoding="utf-8")
+    limactl.chmod(0o700)
+    real = VmShell(SlotCommand((), limactl=str(limactl)), 0, "wvm-0a1b2c3d")
+    begun, go = threading.Event(), threading.Event()
+
+    class Slowed:
+        """The cipher of the scratch files; the first segment of an output takes until after the time-out."""
+
+        def __init__(self, key: bytes) -> None:
+            self.aead = AESGCM(key)
+
+        def encrypt(self, nonce: bytes, data: bytes, aad: bytes) -> bytes:
+            if not begun.is_set():
+                begun.set()
+                go.wait(10.0)
+            return self.aead.encrypt(nonce, data, aad)
+
+        def decrypt(self, nonce: bytes, data: bytes, aad: bytes) -> bytes:
+            return self.aead.decrypt(nonce, data, aad)
+
+    async def vm(argv: Any, **options: Any) -> ShellResult:
+        result = await real(argv, **options)
+        assert begun.is_set()
+        assert not go.is_set()
+        asyncio.get_running_loop().call_later(0.2, go.set)  # after the target began to close the file
+        return result
+
+    async def scene() -> ShellResult:
+        shell, _hub = placed(vm, tmp_path)  # type: ignore[arg-type]
+        try:
+            call = shell(argv_of("packfile"), stdin=None, timeout=2.0, limit=1 << 23)
+            return await asyncio.wait_for(call, 15.0)
+        finally:
+            await shell.close()
+
+    monkeypatch.setattr(sealfile, "AESGCM", Slowed)
+    result = asyncio.run(scene())
+    assert (result.returncode, result.truncated) == (EXIT_TIMEOUT, False)
+    assert len(result.stdout) > sealfile.SEGMENT
+    assert result.stdout == bytes(len(result.stdout))
+
+
+def test_a_kept_answer_is_closed_off_the_event_loop(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every file step of an answer runs in the pool, its close as well."""
+    closed: list[threading.Thread] = []
+    close = sealfile._Reader.close
+
+    def noted(self: sealfile._Reader) -> None:
+        closed.append(threading.current_thread())
+        close(self)
+
+    async def scene() -> None:
+        shell, _hub = placed(Recorder(), tmp_path)  # type: ignore[arg-type]
+        monkeypatch.setattr(sealfile._Reader, "close", noted)
+        assert (await shell(argv_of("crypt"), stdin=None, timeout=5.0, limit=64)).returncode == 0
+        await shell.close()
+
+    asyncio.run(scene())
+    assert closed
+    assert threading.current_thread() not in closed
 
 
 def test_the_target_checks_every_call_before_the_vm(tmp_path: Path) -> None:

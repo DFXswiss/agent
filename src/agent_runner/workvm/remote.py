@@ -101,7 +101,8 @@ placement's task (`agent_runner.sealfile`, ADR-776 section 2b): the target binds
 opens each file it writes with the seal itself, and the VM's shell reads the input through the same seal. A crash
 leaves ciphertext only, and none of it opens once the task's wipe destroyed the key. While the directory is bound to no
 task - the wipe dropped the binding before the placement ended - every call is refused `call_refused`, so
-nothing is ever written in plaintext.
+nothing is ever written in plaintext; a call taken before the wipe is refused too, once its input came or its kept
+output would be read.
 
 **Sealed end to end (rule E-67).** Each record is AES-256-GCM sealed with the placement's call key (`RecordSeal`, a
 fresh random nonce per record, the placement, the direction, the call ID and the number in the associated data). The
@@ -1227,6 +1228,31 @@ class _Kept:
     """The name of the error's type when the call raised in the target's shell (answered `call_failed`)."""
 
 
+def _remove(path: Path) -> None:
+    """Remove a scratch file and its directory, unless that holds another one."""
+    path.unlink(missing_ok=True)
+    with contextlib.suppress(OSError):
+        path.parent.rmdir()
+
+
+def _input_file(scratch: Path, seal: sealfile.Seal) -> tuple[Path, BinaryIO]:
+    """A new sealed file for a call's input in a directory of its own; none of it stays when it cannot be opened. File
+    work: in the pool."""
+    path = Path(tempfile.mkdtemp(dir=scratch)) / "in"
+    try:
+        return path, sealfile.open_write(path, seal)
+    except BaseException:
+        _remove(path)
+        raise
+
+
+def _drop(path: Path, file: BinaryIO) -> None:
+    """Close a scratch file that is given up, after a write of it that still runs, and remove it. File work."""
+    with contextlib.suppress(OSError):  # a full disk: the file goes anyway
+        file.close()
+    _remove(path)
+
+
 class RemoteServer:
     """The target's side of one placed work VM (module docstring): it runs the calls of the placement's stream in the
     VM through `shell` (the target's own `jobs.Shell` of the VM, `limactl shell` there) once each and answers them.
@@ -1362,13 +1388,17 @@ class RemoteServer:
         queue: Input,
         put: Put,
     ) -> None:
+        """Answer one call. `CallRefused` comes before the first record of an answer, also when the wipe came after the
+        call was taken (`_files`), so its record is always number 0."""
         call = str(header["call"])
         try:
-            argv, timeout, limit, has_input = self._checked(header)
-            self._files()
+            await self._taken(call, header, queue, put)
         except CallRefused:
             await put(call, 0, record(REFUSED, {"call": call, "error": "call_refused"}))
-            return
+
+    async def _taken(self, call: str, header: dict[str, Any], queue: Input, put: Put) -> None:
+        argv, timeout, limit, has_input = self._checked(header)
+        self._files()
         self.served = self.clock()
         found = self.kept.get(call)
         task = self.running.get(call)
@@ -1378,15 +1408,19 @@ class RemoteServer:
                 return
             # the whole input first, per stream: a stream that breaks now ran nothing (class docstring)
             stdin = await self._collect(queue) if has_input else None
-            found, task = self.kept.get(call), self.running.get(call)  # another stream may have run it meanwhile
-            if found is None and task is None:
-                if call in self.ran:
-                    await put(call, 0, record(REFUSED, {"call": call, "error": "call_expired"}))
-                    return
-                self.ran.add(call)
-                task = self.running[call] = asyncio.ensure_future(self._run(call, argv, timeout, limit, stdin))
-            elif stdin is not None:
-                stdin.unlink(missing_ok=True)
+            try:
+                found, task = self.kept.get(call), self.running.get(call)  # another stream may have run it meanwhile
+                if found is None and task is None:
+                    if call in self.ran:
+                        await put(call, 0, record(REFUSED, {"call": call, "error": "call_expired"}))
+                        return
+                    run = self._run(call, argv, timeout, limit, stdin, self._files())
+                    self.ran.add(call)
+                    task = self.running[call] = asyncio.ensure_future(run)
+                    stdin = None  # the run removes it
+            finally:
+                if stdin is not None:
+                    _remove(stdin)
         if found is None:
             assert task is not None
             found = await asyncio.shield(task)
@@ -1403,26 +1437,29 @@ class RemoteServer:
         """The call's whole input in a sealed scratch file of its own. A stream that ends while the input comes cancels
         this, and a call the source gave up raises `EOFError`: the partial input and its scratch directory go with it,
         so a repetition that never comes leaves nothing."""
-        directory = Path(await bulkio.run(tempfile.mkdtemp, dir=self.scratch))
-        path = directory / "in"
+        # opened with the seal itself, not by the path: a wipe between the two never makes it a plain file
+        opening = asyncio.ensure_future(bulkio.run(_input_file, self.scratch, self._files()))
         try:
-            # opened with the seal itself, not by the path: a wipe between the two never makes it a plain file
-            file = await bulkio.run(sealfile.open_write, path, self._files())
-            try:
-                async with bulkio.FileSink(file) as sink:
-                    while (found := await queue.get()) is not None:
-                        piece, more = found
-                        await sink.write(piece)
-                        if not more:
-                            return path
-                raise EOFError("call_end")
-            finally:
-                await bulkio.run(file.close)
-        except BaseException:
-            path.unlink(missing_ok=True)
-            with contextlib.suppress(OSError):
-                directory.rmdir()
+            path, file = await asyncio.shield(opening)
+        except asyncio.CancelledError:
+            with contextlib.suppress(Exception):  # the step goes on in its thread: what it makes is removed after it
+                path, file = await opening
+                await bulkio.run(_drop, path, file)
             raise
+        try:
+            async with bulkio.FileSink(file) as sink:
+                more = True
+                while more:
+                    found = await queue.get()
+                    if found is None:
+                        raise EOFError("call_end")
+                    piece, more = found
+                    await sink.write(piece)
+            await bulkio.run(file.close)
+        except BaseException:
+            await bulkio.run(_drop, path, file)
+            raise
+        return path
 
     def _checked(self, header: dict[str, Any]) -> tuple[list[str], float, int, bool]:
         argv, timeout, limit, has_input = (
@@ -1441,20 +1478,25 @@ class RemoteServer:
             raise CallRefused("limit")
         return argv, float(timeout), limit, has_input
 
-    async def _run(self, call: str, argv: list[str], timeout: float, limit: int, stdin: Path | None) -> _Kept:
-        """Run the call in the VM once and keep its answer (`KEPT_CALLS`)."""
+    async def _run(
+        self, call: str, argv: list[str], timeout: float, limit: int, stdin: Path | None, seal: sealfile.Seal
+    ) -> _Kept:
+        """Run the call in the VM once and keep its answer (`KEPT_CALLS`). `seal` seals its output and is dropped before
+        the VM runs, so no key of a wiped task stays here for the length of a call."""
         directory = stdin.parent if stdin is not None else Path(await bulkio.run(tempfile.mkdtemp, dir=self.scratch))
         output = directory / "out"
         try:
             self.executions += 1
             try:
                 # opened here with the seal, as the input (`_collect`), not later by the shell by its path
-                file = await bulkio.run(sealfile.open_write, output, self._files())
+                file = await bulkio.run(sealfile.open_write, output, seal)
+                del seal
                 try:
                     result = await self.shell(argv, stdin=stdin, timeout=timeout, limit=limit, out=file)
                     if result.stdout:  # a shell that returns its output instead
                         await bulkio.run(file.write, result.stdout)
                 finally:
+                    # after a time-out a write may still run in its thread: the close waits for it (`sealfile._Writer`)
                     await bulkio.run(file.close)
             except Exception as error:
                 # kept like a result: this answer and every repetition under the ID say `call_failed` at once
@@ -1490,7 +1532,7 @@ class RemoteServer:
                 number += 1
                 piece = following
         finally:
-            handle.close()
+            await bulkio.run(handle.close)
         closing = {"call": call, "returncode": kept.returncode, "truncated": kept.truncated, "count": number}
         await put(call, number, record(CLOSE, closing))
 
