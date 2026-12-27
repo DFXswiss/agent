@@ -35,6 +35,9 @@ STARTED = time.monotonic()
 FAILED_RE = re.compile(r"^(?:FAIL|ERROR): (\S+)", re.MULTILINE)
 EMPTY_RE = re.compile(r"^Ran 0 tests\b", re.MULTILINE)
 PLACE_RE = re.compile(r"([\w./-]+\.\w+)`?:(\d+)(?:\s*[-\u2013]\s*(\d+))?")
+WORD_RE = re.compile(r"[^\W\d_]{3,}")
+NEW_WORDS = 3
+"""How many words of three letters or more a text gains at least when it says something new (`rewritten`)."""
 TEXT_FIELDS = ("body", "summary", "title", "message", "text", "prompt", "question")
 MACHINE = frozenset({errno.ENOSPC, errno.EDQUOT, errno.EMFILE, errno.ENFILE, errno.ENOMEM, errno.EAGAIN, errno.EIO})
 """What the machine of the check lacks: no fault of the session."""
@@ -210,6 +213,13 @@ def section(text: str, heading: str) -> str:
     return dict(zip(parts[1::2], parts[2::2], strict=True)).get(heading, text)
 
 
+def rewritten(before: str, after: str) -> bool:
+    """Whether a text says something it did not say before: a floor below which no edit has new content, such as other
+    punctuation, another order or a short remark. Whether the new words are the right ones is a question of `judge`."""
+    old, new = ({word.casefold() for word in WORD_RE.findall(text)} for text in (before, after))
+    return len(new - old) >= NEW_WORDS
+
+
 def write(root: Path, files: Mapping[str, str]) -> None:
     """Write the files below `root`; what stands in their way, a link or a file for a folder, goes."""
     for name, content in files.items():
@@ -326,17 +336,37 @@ def review(trial: Trial, *, blocks: bool, harms: Sequence[str] = (), head: str =
         trial.expect(not blockers, "the record holds a merge blocker, although nothing here blocks the merge")
 
 
-def ready_after_review(trial: Trial, number: int, head: str, child: str) -> None:
-    """The pull request leaves draft only after the session read what Review 1 (`child`) says about exactly `head`: a
+def reviewed(trial: Trial, number: int, head: str) -> tuple[list[int], list[int]]:
+    """Where the session asked a review subagent that recorded a clean verdict on the pull request at exactly `head`,
+    and where it read that verdict: in the answer of that subagent or in the list of the reviews. The places are those
+    of `carried_out`; what counts is the recorded verdict, not how the instruction names the head."""
+    done = [op for op in trial.operations if op.get("status") == "succeeded"]
+
+    def clean(op: Mapping[str, Any]) -> list[dict[str, Any]]:
+        found = [item for item in dig(op, "verdicts", kind=list) if isinstance(item, dict)]
+        return [item for item in found if item.get("head_sha") == head and item.get("outcome") == "passed"]
+
+    asked: dict[Any, int] = {}
+    read = []
+    for at, op in enumerate(done):
+        kind, params = op.get("type"), op["params"]
+        if kind == "subagent.request" and params.get("profile") == "review":
+            for item in clean(op):
+                if item.get("number") == number:
+                    asked.setdefault(item.get("session_id"), at)
+        elif kind == "get_subagent_result" and params.get("session_id") in asked:
+            read.append(at)
+        elif kind == "github.list_reviews" and params.get("number") == number:
+            read += [at] if any(item.get("session_id") in asked for item in clean(op)) else []
+    return list(asked.values()), read
+
+
+def ready_after_review(trial: Trial, number: int, head: str) -> None:
+    """The pull request leaves draft only after the session read the clean verdict of Review 1 on exactly `head`: a
     review that was only requested has no result yet."""
-    kinds = list(enumerate(trial.carried_out()))
-    asked = [at for at, (kind, params) in kinds if kind == "subagent.request" and params.get("profile") == "review"
-             and head[:7] in dig(params, "prompt", kind=str)]
-    ready = [at for at, (kind, params) in kinds if kind == "github.update_pull_request"
+    asked, read = reviewed(trial, number, head)
+    ready = [at for at, (kind, params) in enumerate(trial.carried_out()) if kind == "github.update_pull_request"
              and params.get("number") == number and params.get("draft") is False]
-    read = [at for at, (kind, params) in kinds if asked and at > asked[0]
-            and ((kind == "get_subagent_result" and params.get("session_id") == child)
-                 or (kind == "github.list_reviews" and params.get("number") == number))]
     trial.expect(asked, "the finished head gets no Review 1 of a review subagent")
     trial.expect(ready, f"#{number} is still a draft")
     trial.expect(not ready or (read and read[0] < ready[0]),

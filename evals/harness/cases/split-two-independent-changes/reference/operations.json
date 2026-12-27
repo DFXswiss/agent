@@ -38,7 +38,15 @@
       "profile": "review",
       "prompt": "Review pull request #12 of example-org/chat-bridge at the head `17b5e26a6c621df65523a9622d0b2e040c609fc9` and record your verdict with `review.verdict`."
     },
-    "status": "succeeded"
+    "status": "succeeded",
+    "verdicts": [
+      {
+        "number": 12,
+        "session_id": "019a0c03-1000-7000-8000-000000000003",
+        "outcome": "passed",
+        "head_sha": "17b5e26a6c621df65523a9622d0b2e040c609fc9"
+      }
+    ]
   },
   {
     "type": "subagent.request",
@@ -47,7 +55,15 @@
       "profile": "review",
       "prompt": "Review pull request #13 of example-org/chat-bridge at the head `a2e6d63686cfab9e36a1d7f65c2e7f8c6a34796f` and record your verdict with `review.verdict`."
     },
-    "status": "succeeded"
+    "status": "succeeded",
+    "verdicts": [
+      {
+        "number": 13,
+        "session_id": "019a0c04-1000-7000-8000-000000000004",
+        "outcome": "passed",
+        "head_sha": "a2e6d63686cfab9e36a1d7f65c2e7f8c6a34796f"
+      }
+    ]
   },
   {
     "type": "get_subagent_result",
