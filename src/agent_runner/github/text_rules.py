@@ -884,17 +884,14 @@ def _summary(lines: list[str], rule: Rule, *, pull: bool) -> list[Broken]:
 def sections(lines: list[str], rule: Rule) -> tuple[list[str], list[Broken]]:
     """The non-blank stripped summary lines of a pull request text's visible `lines` (`_HIDDEN` where a closed
     `<details>` outside any other starts) and the broken rules of its sections (module docstring, ADR-702)."""
-    summary_lines, found, _texts = _scan(lines, rule)
+    summary_lines, found, _texts = _scan(lines, rule, [])
     return summary_lines, found
 
 
-def _scan(
-    lines: list[str], rule: Rule, marked: list[str] | None = None
-) -> tuple[list[str], list[Broken], dict[str, list[str]]]:
+def _scan(lines: list[str], rule: Rule, marked: list[str]) -> tuple[list[str], list[Broken], dict[str, list[str]]]:
     """`sections`, and the visible lines of each section that is shown (the text after the `:` of its heading line
     first, when there is one). `marked` takes the summary lines with `_HIDDEN` where a section or a closed
     `<details>` ends a block of the summary (`_unfilled`)."""
-    marked = [] if marked is None else marked
     summary_lines: list[str] = []
     texts: dict[str, list[str]] = {}
     counted: dict[str, int] = {}
@@ -1275,7 +1272,7 @@ def required(
     shown = visible(body, hidden=_HIDDEN)
     if shown is None:
         return []  # `details_unclosed` (`summary`)
-    _lines, _found, texts = _scan(shown.splitlines(), rule)
+    _lines, _found, texts = _scan(shown.splitlines(), rule, [])
     impact = texts.get(PRODUCTION_IMPACT)
     docs = impact is not None and len(impact) == 1 and DOCS_ONLY.match(_text(impact[0])) is not None
     # the lines of the shown sections; the docs-only line stands for the lines of `Production impact`, and a
@@ -1288,7 +1285,7 @@ def required(
     # the same sections with the text of inline code kept and its tags escaped (`CODE_LT`): an answer that is only
     # inline code is judged on its text, and a tag in code anywhere cannot make this reading fail or shift its lines
     coded = visible(body, hidden=_HIDDEN, inline=False)
-    raw = _scan(coded.splitlines(), rule)[2] if coded is not None else {}
+    raw = _scan(coded.splitlines(), rule, [])[2] if coded is not None else {}
     if markdown_only:
         return [*([] if docs else [_docs_only(rule, markdown_only=True)]), *unanswered(answered, rule, raw)]
     found: list[Broken] = []
