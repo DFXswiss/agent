@@ -4,11 +4,16 @@
 A daemon start empties `<runner home>/tmp`, where a run has its scratch directory, so these files lie next to the result
 files in `<runner home>/run-files` (`resultfiles.directory`), one of each kind per operation:
 
-- `workspace`: the exported workspace as it was when the run was requested - a hard link to the run's scratch file, no
-  second copy. A run the platform starts again tests exactly that state, not what the session changed since;
+- `workspace`: the exported workspace as it was when the run was requested, with the files of the earlier runs it names
+  (`files_from`) - a hard link to the run's scratch file, no second copy. A run the platform starts again tests exactly
+  that state, not what the session changed since;
+- `snapshot`: the digest of that workspace, against which it is checked before it is used again, and the `files_from` of
+  the result; written before the workspace;
 - `begun`: what the next runner needs to go on with the run whose job is about to start (`testrun.TestRuns._begin`): the
   job in its VM with its start and time limit, the VM's lifetime as it was fixed, the hash of the duplicate key and the
-  result files the run names and got;
+  result files the run names and got; of a placed run the ticket at the hub instead of the job;
+- `tail`: the end of the output of the run that goes on, its length and the job's time by then, renewed while the output
+  grows and when the runner stops: the last lines of a run whose VM did not outlive the restart;
 - `result`: the result of a run that ended, with its tail, written before its row says so. The row keeps no output
   (ADR-776 section 2a), so without this file a restart between the end of the run and the end of its operation would
   lose the result of a finished run;
@@ -36,11 +41,15 @@ from agent_runner.errors import RunnerError
 from agent_runner.identity import ensure_private_dir
 
 WORKSPACE = "workspace"
+SNAPSHOT = "snapshot"
 BEGUN = "begun"
+TAIL = "tail"
 RESULT = "result"
 LOST = "lost"
 PART = ".part"
-_NAME_RE = re.compile(r"^[0-9a-f-]{36}\.([0-9a-f-]{36})\.(?:workspace|begun|result|lost)(?:\.part)?$")
+_NAME_RE = re.compile(
+    r"^[0-9a-f-]{36}\.([0-9a-f-]{36})\.(?:workspace|snapshot|begun|tail|result|lost)(?:\.part)?$"
+)
 
 
 def _names(root: Path) -> list[str]:
@@ -109,7 +118,7 @@ class Folder:
         return True
 
     async def put(self, kind: str, task_id: str, operation_id: str, record: Mapping[str, Any]) -> bool:
-        """Keep a record of a run (`BEGUN`, `RESULT` or `LOST`), in place of an earlier one of the operation; False
+        """Keep a record of a run (every kind but `WORKSPACE`), in place of an earlier one of the operation; False
         when it could not be written."""
         try:
             await bulkio.run(

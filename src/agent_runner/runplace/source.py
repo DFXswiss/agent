@@ -29,6 +29,9 @@ follows the answer. One path for every placement, also one on this device itself
    and a result whose files did not arrive before the hub closed it, the run was stopped or an ask was refused is
    taken without them (`_Follow.held`).
 
+A restart of the daemon ends none of this where the caller kept the ticket (`Source.run`, PR 3021): the next daemon asks
+for the same ticket and goes on from the attempt's state.
+
 The export is read from the run's scratch directory (sealed with the task's key, `bulkio.scratch_dir`); nothing of it
 reaches the hub but sealed parts in flight. No credential leaves this device: vault items named by the run are opened
 by the target through the platform's own per-task release (`agent_runner.vaultuse.vm`), as on this device.
@@ -63,6 +66,20 @@ RESULT_EXPIRED = "result_expired"
 """The hub's reason of an ended attempt whose result is no longer open (`agent_hub.runplace.store.REASON_EXPIRED`)."""
 WORK_START = "/v1/device/work-start"
 CANCEL = "/v1/device/run-placements/cancel"
+LIVE = frozenset({"placed", "accepted", "running"})
+"""The states of an attempt that goes on (`agent_hub.runplace.store.LIVE`)."""
+GONE = "The exported workspace of this test run is no longer on its device; its command did not start."
+CARRIED = "Another start of this test run carries it; it does not run twice."
+STARTED = (
+    "The command of this test run had started before the platform's runner lost it, and it never runs twice: request"
+    " this run again."
+)
+"""The sentence of a start whose operation had an attempt that started and ended under a ticket this device lost."""
+
+
+def new_ticket() -> str:
+    """A fresh ticket of a run at the hub (`Source.run`)."""
+    return secrets.token_hex(8)
 
 
 @dataclass(frozen=True)
@@ -139,6 +156,8 @@ class Source:
         *,
         stopped: Callable[[], str | None],
         record: Callable[[Mapping[str, Any]], Awaitable[None]] | None = None,
+        ticket: str | None = None,
+        goes_on: bool = False,
     ) -> dict[str, Any]:
         """The run's result as the target sealed it (`state`, `exit_code`, `duration_ms`, `summary`, `log`, `tail`,
         `reason`, `ready_ms`, `resources`), or `OperationFailed` when it could not be placed. `record` stores a target's
@@ -146,11 +165,14 @@ class Source:
         restart or a lost answer between the two loses nothing - the target offers it again. A run that ended without
         a target's result (cancelled, lost, its transfer or its result lost) is returned unrecorded. A run whose result
         only waited for its files (`_Follow.held`) ends with that result instead of any such end and of an
-        `OperationFailed`; a cancel of the daemon and every other error go on to the caller."""
-        ticket = secrets.token_hex(8)
+        `OperationFailed`; a cancel of the daemon and every other error go on to the caller.
+
+        `ticket` is the run's ticket at the hub (`new_ticket`; None: a fresh one). With `goes_on` the caller kept it
+        over a restart: a cancel of the daemon then ends neither the attempt nor the ticket, and the next daemon calls
+        this again with the same ticket, which the hub answers with the same attempt."""
         body = {
             "session_id": order.session_id,
-            "ticket": ticket,
+            "ticket": ticket or new_ticket(),
             "cpus": order.cpus,
             "kind": "run",
             "operation_id": order.operation_id,
@@ -161,6 +183,8 @@ class Source:
         try:
             ended = await self._placed_run(run_id, order, exported, body, follow, stopped=stopped, record=record)
         except BaseException as error:
+            if goes_on and isinstance(error, asyncio.CancelledError):
+                raise
             # whatever ends the run here (a refusal of the hub, an empty export, a broken transfer, a cancel of the
             # daemon) ends its live attempt and its ticket as well, so no target keeps a VM for a run nobody follows
             if follow.attempt is not None and not follow.attempt.get("duplicate"):
@@ -242,9 +266,7 @@ class Source:
         placement, target = str(answer["placement_id"]), str(answer["device_id"])
         state = str(answer["placement_state"])
         if answer.get("duplicate"):
-            raise OperationFailed(
-                "upstream_error", message="Another start of this test run carries it; it does not run twice."
-            )
+            raise OperationFailed("upstream_error", message=CARRIED if state in LIVE else STARTED)
         if placement not in follow.known:
             follow.known.add(placement)
             if self.placed is not None:
@@ -346,7 +368,10 @@ class Source:
         if keys is None:  # the hub's lease or transfer window ends the attempt; this device decides nothing
             self.log(f"runner.runplace target_unverified placement_id={placement} device_id={target}")
             return False
-        size, sha = await bulkio.run(_measure, exported)
+        try:
+            size, sha = await bulkio.run(_measure, exported)
+        except FileNotFoundError:  # a run taken up after a restart whose workspace this device could not keep
+            raise OperationFailed("upstream_error", retryable=True, message=GONE) from None
         if size == 0:
             raise OperationFailed("upstream_error", retryable=True, message="The exported workspace is empty.")
         parts = -(-size // seal.PART_BYTES)

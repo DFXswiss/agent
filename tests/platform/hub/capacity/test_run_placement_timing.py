@@ -27,6 +27,7 @@ Measured, `TRIES` calls each, at the hub (`HubTime`):
   granted` (the ciphertext read), `run grant stored`, `100 run grants stored` (the most one call takes), `20 run usage
   items pushed` and `device state, executor` (the list of runs at its bound of 100);
 - `run admission, ineligible`: no device announced `run.placed`; the ticket waits `ineligible`;
+- `run poll during a rollout` (PR 3021): the same tickets judged again while a release request holds the caller closed;
 - `device state, caller` and `device state, target`: `GET /v1/device/state` with the section `run_placements`;
 - `occupancy counted, before` and `occupancy counted, after`: the work units of every device of the workgroup
   (`agent_hub.scheduler.occupancy.counts` under the placement lock, which every placement path reads), once with the
@@ -61,6 +62,7 @@ from tests.platform import feature_switches
 from tests.platform.hub import statement_budget
 from tests.platform.hub.capacity.test_work_start_timing import (
     _CLOSED,
+    _ROLLOUT,
     _WAITING,
     BOUND,
     CLOSED,
@@ -508,6 +510,14 @@ def _measure(
         lambda index: str(poll(mains[3 * TRIES + index], 4000 + index).get("reason")),
     )
     assert set(answers["run admission, ineligible"]) == {"ineligible"}, answers
+    with hub.pool.connection() as connection, connection.transaction():
+        connection.execute(_ROLLOUT, {"now": hub.clock(), "caller": scene.device.id})
+    hub.clock.advance(4)  # every ticket is due again
+    at_hub(
+        "run poll during a rollout",
+        lambda index: str(poll(mains[3 * TRIES + index], 4000 + index).get("rollout")),
+    )
+    assert set(answers["run poll during a rollout"]) == {"True"}, answers
     _occupancy(desk, figures=figures, answers=answers)
 
 
