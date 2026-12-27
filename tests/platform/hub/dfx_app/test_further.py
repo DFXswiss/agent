@@ -14,7 +14,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import threading
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
 from types import SimpleNamespace
 from typing import Any
@@ -301,6 +301,65 @@ def test_an_installation_another_check_ends_meanwhile_has_its_definite_result(
     assert not made.further_pending()
     assert _code(made) == "repo_outside_account"
     assert _rest(_reader(world, made), "third-org/site").data == {}
+
+
+@pytest.mark.parametrize("ends_by", ["withdrawn", "ambiguous", "removed"])
+def test_an_older_check_never_brings_back_what_a_newer_one_ended(
+    world: World, key: rsa.RSAPrivateKey, ends_by: str
+) -> None:
+    """GitHub is still asked for an installation here while another check ends it there: the good answer comes too
+    late."""
+    made = _provider(world, key)
+    made.verify()
+    answer = world.gifts.handler
+
+    def ended_meanwhile(request: httpx.Request) -> httpx.Response:
+        world.gifts.handler = answer  # type: ignore[method-assign]
+        if ends_by == "withdrawn":
+            world.named = ()
+            assert made.verify_further() == {}
+        elif ends_by == "ambiguous":
+            world.named = (Binding(ambiguous=True),)
+            with pytest.raises(DfxAppError, match="further_ambiguous"):
+                made.verify_further()
+        else:
+            world.gifts.installation_status = 404
+            assert made.verify_further() == {7373: "further_installation_missing"}
+            world.gifts.installation_status = 200
+        return answer(request)
+
+    world.gifts.handler = ended_meanwhile  # type: ignore[method-assign]
+    assert made.verify_further() == {7373: "further_ended"}
+    assert not made.further_pending()
+    assert _code(made) == "repo_outside_account"
+    assert made.installed_repositories() == frozenset(repo.lower() for repo in REPOS)
+    _own_works(world, made)
+
+
+def test_the_list_read_last_is_the_list_in_force(world: World, key: rsa.RSAPrivateKey) -> None:
+    """A list read before the organization withdrew the name never replaces the one read after it."""
+    reads: list[tuple[Binding, ...]] = []
+    made = _provider(world, key)
+    made.verify()
+    with ThreadPoolExecutor(max_workers=1) as threads:
+
+        def further(_org: str, _app: int) -> tuple[Binding, ...]:
+            read = world.named
+            reads.append(read)
+            if len(reads) == 1:
+                world.named = ()
+                newer.append(threads.submit(made.verify_further))
+                wait(newer, timeout=0.5)  # it waits until this list is taken
+                assert len(reads) == 1
+            return read
+
+        newer: list[Future[dict[int, Further | str]]] = []
+        made._further_binding = further
+        made.verify_further()
+        assert newer[0].result(timeout=30) == {}
+    assert reads == [(GIFTS,), ()]
+    assert _code(made) == "repo_outside_account"
+    assert not made.further_pending()
 
 
 def test_the_providers_own_installation_or_account_is_never_a_further_one(world: World, key: rsa.RSAPrivateKey) -> None:

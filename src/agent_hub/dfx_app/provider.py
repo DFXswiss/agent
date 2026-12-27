@@ -435,6 +435,13 @@ class DfxAppProvider:
         self._further_settled = False
         """Whether `verify_further` had a definite answer for every named installation, or keeps its verification, since
         the provider's own binding was last refused (`further_pending`)."""
+        self._further_naming = threading.Lock()
+        """Held by `verify_further` while it reads the organization's list and takes it, never during a request to
+        GitHub: the list read last is the list in force. Only the hub's jobs wait for it."""
+        self._further_named: Mapping[int, int] = {}
+        """The list in force: the account's ID by the ID of each installation the organization names."""
+        self._further_ends: dict[int, int] = {}
+        """How often each further installation ended (`_end_further`): a check that saw it change is dropped."""
         self._guards: dict[int, RateGuard] = {}
         """The rate guard of each further installation (`guard_of`), kept over its verifications."""
         self._refusals = 0
@@ -1105,39 +1112,53 @@ class DfxAppProvider:
     def _end_further(self, installation_id: int) -> None:
         """End one further installation and drop its tokens; every other installation stays as it is."""
         with self._lock:
+            self._further_ends[installation_id] = self._further_ends.get(installation_id, 0) + 1
             self._further = {kept: found for kept, found in self._further.items() if kept != installation_id}
             for key in [key for key in self._tokens if key.installation_id == installation_id]:
                 del self._tokens[key]
+
+    def _name_further(self, listed: Callable[[str, int], tuple[Binding, ...]]) -> tuple[Mapping[int, int], int]:
+        """Read the organization's list, put it in force and end what it no longer names (`verify_further`): the list
+        and the count of refusals (`_refusals`) at that moment."""
+        with self._further_naming:
+            try:
+                chosen = listed(self.tenant, self.identity.app_id)
+            except Exception:  # nothing of a failed read is named
+                raise DfxAppError("binding_unavailable") from None
+            ambiguous = any(item.ambiguous for item in chosen)
+            wanted = {
+                item.installation_id: item.account_id
+                for item in chosen
+                if not ambiguous and item.installation_id is not None and item.account_id is not None
+            }
+            with self._lock:
+                refusals = self._refusals
+                self._further_named = wanted
+                for kept in list(self._further.values()):
+                    if wanted.get(kept.installation_id) != kept.account.id:
+                        self._end_further(kept.installation_id)
+                for installation_id in wanted.keys() - {self._app.installation_id}:
+                    self._guards.setdefault(installation_id, RateGuard())
+                if ambiguous:
+                    self._further_settled = self._refusal is None
+        if ambiguous:
+            raise DfxAppError("further_ambiguous")
+        return wanted, refusals
 
     def verify_further(self) -> dict[int, Further | str]:
         """Verify the further installations the organization named (module docstring, "Further installations"), each on
         its own, outside the provider's lock while GitHub is asked: by its ID the verification that passed or the code
         of its failure. `further_ambiguous` ends all of them; a list that could not be read (`binding_unavailable`)
-        changes nothing. Used by the hub's jobs only, never in a request (ADR-1191)."""
+        changes nothing. Two checks may run at once (the job and a scope): one that passed here is `further_ended` and
+        not kept when the other took it off the list or ended it since this one asked GitHub, so an older answer never
+        brings an ended installation back. Used by the hub's jobs only, never in a request (ADR-1191)."""
         if self._further_binding is None:
             return {}
-        try:
-            chosen = self._further_binding(self.tenant, self.identity.app_id)
-        except Exception:  # nothing of a failed read is named
-            raise DfxAppError("binding_unavailable") from None
-        ambiguous = any(item.ambiguous for item in chosen)
-        wanted = {
-            item.installation_id: item.account_id
-            for item in chosen
-            if not ambiguous and item.installation_id is not None and item.account_id is not None
-        }
-        with self._lock:
-            refusals = self._refusals
-            for kept in list(self._further.values()):
-                if wanted.get(kept.installation_id) != kept.account.id:
-                    self._end_further(kept.installation_id)
-            for installation_id in wanted.keys() - {self._app.installation_id}:
-                self._guards.setdefault(installation_id, RateGuard())
-        if ambiguous:
-            self._further_settled = True
-            raise DfxAppError("further_ambiguous")
+        wanted, refusals = self._name_further(self._further_binding)
         outcome: dict[int, Further | str] = {}
         for installation_id, account_id in wanted.items():
+            with self._lock:
+                ends = self._further_ends.get(installation_id, 0)
             try:
                 account, granted = self._named("further", installation_id, account_id)
                 repos = self._installed(installation_id, account.login)
@@ -1151,11 +1172,16 @@ class DfxAppProvider:
             with self._lock:  # no `_refuse` falls between the check and the store (as `verify_head_read`)
                 if self._refusals != refusals or self._refusal is not None or self._verified is None:
                     raise DfxAppError(self._refusal or "unverified")
+                ended = self._further_ends.get(installation_id, 0) != ends
+                if ended or self._further_named.get(installation_id) != account_id:
+                    outcome[installation_id] = "further_ended"
+                    continue
                 found = Further(installation_id, account, granted, repos, self._clock())
                 self._further = {**self._further, installation_id: found}
                 outcome[installation_id] = found
         with self._lock:
-            if self._refusals == refusals:
+            # a check of an older list says nothing about the list in force
+            if self._refusals == refusals and self._further_named == wanted:
                 # one that passed here and that another thread's check ended since has its definite result as well
                 self._further_settled = all(
                     installation_id in self._further or isinstance(result, Further) or result not in TRANSIENT
