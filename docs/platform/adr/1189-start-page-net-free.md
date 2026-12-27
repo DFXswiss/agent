@@ -177,7 +177,7 @@ So the start page shows the summary of the situation view again (`home.netfree.t
 
 - the heading "All tasks" (level 2) and the hub's number of every open task over every organization of the user ("n open – across all your organizations and workgroups", `home.netfree.tasks.total`);
 - the first five of the six situations that need a person ("Waiting for an answer", "With a person", "Waiting for the merge", "Needs a decision", "Stuck") as the figures of the building block `Overview` of `web/src/ui/calm/` (`home.netfree.tasks.overview`, `START_TILES`);
-- "Result ready" first, then the other situations ("Paused", "No agent started", "Running") and "Finished today", behind the closed control "More situations" (`home.netfree.tasks.more`, `START_MORE`), each with what it means (`MoreTiles`, `TileHint`).
+- "Result ready" first, then the other situations ("Pull request open", "Paused", "No agent started", "Running") and "Finished today", behind the closed control "More situations" (`home.netfree.tasks.more`, `START_MORE`), each with what it means (`MoreTiles`, `TileHint`).
 
 So the page opens with six figures (C14): "Net free (DFX Workspace)" and the five situations.
 C14 counts the figures of a summary, the entries of the building block `Overview` (`OVERVIEW_FIGURES`); the open total is the sentence in the line of the heading "All tasks", as on the situation view, which opens with its six figures beside the same sentence, and no figure.

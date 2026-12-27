@@ -21,7 +21,10 @@ It amends [ADR-084](084-fix-conflicts-by-merge-commit.md) section 4 and [ADR-277
 
 1. `github.merge_base` and `github.rebase` merge a generated list by its rows when its lines conflict (`agent_runner.github.merge_lists`).
    The file is then no conflict: the merge holds the merged list, and only other conflicts are left to the session.
-2. The rule for the list of the test runs is the one of `--resolve` of its script ([ADR-2777](2777-a-row-of-the-two-lists-can-be-ignored-until-a-time.md) point 7): each row keeps its newer run, and `ignored_until` follows it.
+2. The rule for the list of the test runs is the one of `--resolve` of its script ([ADR-2777](2777-a-row-of-the-two-lists-can-be-ignored-until-a-time.md) point 7), and `ignored_until` follows the row.
+   A row keeps the run of the side that changed it since the common ancestor, also when that side set it back to an older run, such as the revert of a pull request with its row.
+   When both sides changed it, or the ancestor is not known, the newer run stays.
+   A run with a time in the future that did not fail gives way to a real run of the other side, whichever side it is.
 3. In the list of the response times a row keeps the measurement of the side that measured it.
    When both sides measured the same endpoint, the conflict stays one for the session.
    A value measured in production goes before a newer one of a test (`CONTRIBUTING.md`, "Every hub call within 100 ms"), and no row says where it was measured.
