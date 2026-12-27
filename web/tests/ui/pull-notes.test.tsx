@@ -149,6 +149,22 @@ describe('the card', () => {
     expect(screen.queryByTestId('notes.failed')).toBeNull();
   });
 
+  it('takes the message of a failed read away once a later look succeeds', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const t = await taskWorld();
+    let broken = true;
+    t.client.on(ROUTE(t), () => {
+      if (broken) throw new HubError('unavailable', 503);
+      return { notes: [note(t, 1)], next: null, total: 1 };
+    });
+    show(t);
+    expect(await screen.findByTestId('notes.failed')).toBeVisible();
+    broken = false;
+    await act(() => vi.advanceTimersByTimeAsync(NOTES_FRESH_MS));
+    expect(await screen.findByTestId('notes.note')).toBeVisible();
+    expect(screen.queryByTestId('notes.failed')).toBeNull();
+  });
+
   it('shows the notes of a pull request without a task, and no failed read of such an organization', async () => {
     const t = await taskWorld();
     const none = { hits: [], tasks: [] } as unknown as DeepLinkFound;

@@ -103,7 +103,9 @@ function OrgNotes({ org, pull, named, several }: OrgNotesProps) {
       newest().then(
         (page) => {
           const id = page.notes[0]?.id ?? null;
-          if (!live || id === null || id === top) return;
+          if (!live) return;
+          setCode(null); // a failed first read is over
+          if (id === null || id === top) return;
           if (top === null) setShown(page);
           else setFresh(page);
         },
