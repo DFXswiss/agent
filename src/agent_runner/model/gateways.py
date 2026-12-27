@@ -586,8 +586,9 @@ async def taken(
     (`access.remember`, with the session's agent program, which a row keeps once) whenever they differ from the stored
     ones - an order of the same kind moves a session in
     place between the owner's own subscription and a subscription of the organization, which are both `subscription`
-    (`_ordered_entry`), and the usage of its requests, the continuation sentence and its next pause name the access
-    by that label and key (`model.served`, `model.fallback`) -, and for a gateway that took an access of another
+    (`_ordered_entry`), and the continuation sentence and its next pause name the access
+    by that label and key (`model.fallback`) -, in the relay form the record of the order is noted for the usage of its
+    requests (`served.note_order`), and for a gateway that took an access of another
     kind in place (a subagent, `_other_kind`) the access kind as well. So the next renewal and the observations of
     its requests speak of the access it runs on now. A session without an order - it keeps what it holds, renewed by
     the rules of its kind -, and one whose gateway held this order's access already and whose row followed this order
@@ -610,9 +611,10 @@ async def taken(
         program = getattr(wanted, "agent_program", None) or provision.FIRST_PROGRAM
         await access.remember(env, session.id, label, key, program=program)
         _line(env, f"order_access session_id={session.id} seq={order.seq} access={label}")
-    # two records of one access have the same label and key: the record its usage names is kept on its own
-    program = getattr(wanted, "agent_program", None)
-    await served.keep(env, session.id, session.owner_id or "", order, stamp, program=program)
+    if stamp.grant is not None:
+        # two records of one access have the same label and key, so this never depends on them
+        program = getattr(wanted, "agent_program", None)
+        await served.note_order(env, session.id, session.owner_id, order, program=program)
     if stamp.access == session.model_access:
         return session
     async with env.transaction() as conn:
@@ -743,13 +745,12 @@ async def _opened_target(env: SessionEnv, session: LocalSession, wanted: Any, fa
             return KEEP
         body = access.own_body(env, wanted, str(kind), opened, family)
         return Stamp(access=str(kind), owner_id=owner, version=opened.version, record=opened.record), body
-    secret_version = await access.owner_secret(env, owner, credential_kind)
-    if secret_version is None:
+    first = await access.owner_opened(env, owner, credential_kind)
+    if isinstance(first, str):
         return KEEP
-    secret, version = secret_version
     upstream = access.upstream_anthropic(env.context)
-    body = provision.owner_credential(kind=str(kind), secret=secret, upstream=upstream, catalog=env.catalog)
-    return Stamp(access=str(kind), owner_id=owner, version=version), body
+    body = provision.owner_credential(kind=str(kind), secret=first.secret, upstream=upstream, catalog=env.catalog)
+    return Stamp(access=str(kind), owner_id=owner, version=first.version, opened=first.source), body
 
 
 async def bound_target(
@@ -1113,8 +1114,10 @@ async def _deliver(env: SessionEnv, session: LocalSession, stamp: Stamp, body: M
     so neither a lost answer nor a stop of the daemon nor a store failure between the delivery and its record leaves the
     former holder named while the guest may hold the new one. Once the guest took it, its holder is kept. Only a
     refusal the guest made before it took anything (`Provisions.put_refused`, `guestlink.errors.credential_not_taken`)
-    puts the former value and stamp back."""
+    puts the former value and stamp back. The body names the subscription record it was opened from, for the usage of
+    the requests it serves (`served.marked`)."""
     found = provisions(env.context)
+    body = await served.marked(env, session.id, session.vm_id, stamp, body)
     holder = access.holder_of(stamp)
     known = found.stamps.get(session.id)
     before = await access.before_delivery(env, session.id, holder, stamp.access)

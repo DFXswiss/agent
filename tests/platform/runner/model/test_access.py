@@ -194,7 +194,7 @@ def test_a_record_this_device_cannot_use_refuses_the_order(store_dsn: str) -> No
         store_record(env, "claude_subscription", {**subscription_body(), "use": {"pool": False, "orgs": []}}, version=2)
         await cache.refresh_owner(env.context, desired().owner_id)
         unusable = "\n".join(found.lines).count("credential_unusable")
-        assert await access.owner_status(found.session_env, desired().owner_id, "claude_subscription") == access.MISSING
+        assert await access.owner_opened(found.session_env, desired().owner_id, "claude_subscription") == access.MISSING
         assert "\n".join(found.lines).count("credential_unusable") == unusable
 
     run(store_dsn, body)
@@ -210,7 +210,9 @@ def test_a_hub_failure_while_fetching_refuses_the_order_and_never_falls_back_sil
         assert "error=HubRefusal" in "\n".join(found.lines)
         assert credentials(found) == []
         assert await found.of_kind("access_refused") == [{"session_id": session_id(), "seq": 1, "reason": "unreadable"}]
-        assert await access.owner_secret(found.session_env, desired().owner_id, "claude_subscription") is None
+        # the hub answers again and has no such record: still no secret
+        again = await access.owner_opened(found.session_env, desired().owner_id, "claude_subscription")
+        assert again == access.MISSING
 
     run(store_dsn, body)
 
