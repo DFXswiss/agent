@@ -258,14 +258,15 @@ def entered(root: Path, base: str, names: Iterable[str]) -> dict[str, Any]:
     file = times.FILE.relative_to(times.ROOT)
 
     @functools.cache
-    def before() -> Mapping[str, Any]:
-        text = base_text(root, base, [file.as_posix()])[file.as_posix()]
-        rows: Mapping[str, Any] = times.values_of(rows_of_base(root, base, text).values())
+    def list_at(commit: str) -> Mapping[str, Any]:
+        texts = times.entries_at(asked(root), root, file, commit, times.entries.TIMES)
+        held = times.with_entries(rows_at(root, [commit])[commit], texts)
+        rows: Mapping[str, Any] = times.values_of(held.values())
         return rows
 
     found: dict[str, Any] = {}
     added = times.branch_entries(asked(root), root, file, times.entries.TIMES, start=base, base=base)
-    for name, values in times.runs_in(times.entries.TIMES, added, before):
+    for name, values in times.runs_in(times.entries.TIMES, added, list_at):
         row = times.row_of((name, *values))
         if name in names and row is not None and times.newer(row, found.get(name)):
             found[name] = row

@@ -242,9 +242,10 @@ Why a pull request waits is recorded on its task: every new head or new first mi
 
 ## What a person still merges
 
-Every release pull request (`develop` -> `staging`, `staging` -> `main`), every pull request from a fork, every pull
+Every release pull request into a production branch (`staging` -> `main`), every pull request from a fork, every pull
 request that changes a protected path of ADR-695 §4 (every file below `.github/`, `.agent/ci.json`, the guard, the auto-merge code and its contracts, ADR-695, `docs/pull-request-lifecycle.md`), and
 every pull request a person set `off`.
+The hub merges no release pull request by itself: an agent merges `develop` -> `staging` with `agent-platform merge request --release` (`docs/a38.md`, "Ready and who merges").
 
 ## Faults
 

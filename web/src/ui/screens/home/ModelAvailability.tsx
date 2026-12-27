@@ -5,7 +5,7 @@
 // below the other over the full width (`NetFreeChart` in its compact form): "Net free over time" and "Token use per
 // hour", with one switch of the range and one time axis for both, first the last 24 hours.
 //
-// The figures come from the reads "My subscriptions" makes, with the same rights (`useSubscriptionsRead`,
+// The figures come from the reads the list `/subscriptions/all` makes, with the same rights (`useSubscriptionsRead`,
 // `useTokenUse`); no figure of its own: the share is the hub's headline, the counts and the release the hub's totals of
 // the category (rule E-58). While the reads run the card says "Loading the subscriptions…", a failed read its reason
 // with "Reload"; a user without a subscription sees the empty text of that page and the token use per hour alone, with
@@ -17,7 +17,7 @@ import { Link } from 'react-router-dom';
 import { dayClock } from '../../../core/calm/time';
 import { formatNumber, localTimeZone } from '../../../core/i18n';
 import { formatPercent } from '../../../core/monitoring/units';
-import { overviewCounts } from '../../../core/subscriptions/overview-view';
+import { workspaceOf } from '../../../core/subscriptions/overview-view';
 import { DEFAULT_HISTORY_RANGE, historyRange } from '../../../core/subscriptions/summary';
 import { CARD } from '../../calm/Card';
 import { useChartCode } from '../../charts/Chart';
@@ -54,7 +54,7 @@ export function ModelAvailability({
   const { page, now, rangeId, onRange, use } = state;
   const at = page === null ? null : (state.read.summary?.at ?? null);
   const timeZone = localTimeZone();
-  const workspace = page === null ? null : overviewCounts(page.entries, page.variant, page.asking).workspace;
+  const workspace = page === null ? null : workspaceOf(page.variant);
   const headline = workspace?.headline ?? null;
   const clock = (unixMs: number) => dayClock(unixMs, { locale, timeZone, now });
   return (

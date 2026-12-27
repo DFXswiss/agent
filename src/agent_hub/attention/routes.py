@@ -1,8 +1,9 @@
 """Routes of the attention area (03-api.md section 4.6, ADR-076): `GET /v1/orgs/{org}/attention`,
 `GET /v1/orgs/{org}/attention/summary` and `GET /v1/me/attention/summary` (the counters of every org of the caller and
 their sums, right `user`; rule E-58; with `subscription_requests`, the caller's subscriptions that ask their owner to
-act, `agent_hub.subscriptions.summary.owner_requests`), and `GET /v1/me/open-steps` (the steps that wait for the caller
-across all their organizations, right `user`, ADR-2911, `agent_hub.attention.steps`).
+act, `agent_hub.subscriptions.summary.owner_requests`, and those of the organizations they are an admin of, which
+`org_subscription_requests` names alone as well, `org_requests`), and `GET /v1/me/open-steps` (the steps that wait
+for the caller across all their organizations, right `user`, ADR-2911, `agent_hub.attention.steps`).
 
 The two routes of an org need `org:member` (`404 not_found` for an unknown org, a malformed ID and a non-member
 alike); all four answer only records of the workgroups the caller reads (`agent_hub.attention.read`). Query values
@@ -137,12 +138,13 @@ def _summary_across(context: HubContext, user: UUID, since: datetime | None) -> 
         platform = platform_state(connection, context.config.platform_root_key)
         # with the switch `multi_agent` on also the caller's own subscription login of the second agent program
         programs = context.config.features.enabled(MULTI_AGENT)
-        requests = owner_requests(connection, user, platform, now, programs=programs)
+        own = owner_requests(connection, user, platform, now, programs=programs)
         # with the switch `org_subscriptions` on also those of the organizations the caller is an admin of (ADR-1892),
         # of both programs by the same switch
-        if context.config.features.enabled(ORG_SUBSCRIPTIONS):
-            requests += org_requests(connection, user, platform, now, programs=programs)
-        return {**found, "subscription_requests": requests}
+        switched = context.config.features.enabled(ORG_SUBSCRIPTIONS)
+        orgs = org_requests(connection, user, platform, now, programs=programs) if switched else 0
+        # the part of the organizations by itself (SUB-OVERVIEW-COUNTS): no client derives it from two counts
+        return {**found, "subscription_requests": own + orgs, "org_subscription_requests": orgs}
 
 
 @router.get("/v1/me/attention/summary", auth="browser", right="user", read_resource="me.attention.summary")

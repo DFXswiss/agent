@@ -313,10 +313,10 @@ describe('model access and quotas', () => {
     expect(t.client.of(`GET /v1/orgs/${t.org}/quotas`)).toHaveLength(0);
     act(() => setActiveOrg(t.store, t.org));
     const rows = await screen.findAllByTestId('model-quotas.subscription');
-    // the subscriptions with what is left, the own one included, are on the overview only (rule E-61, ADR-642): a link,
-    // never the card "My subscriptions", the own subscription's windows or a count of this answer (an older hub still
+    // the subscriptions with what is left, the own one included, are on their list only (rule E-61, ADR-796 section
+    // 13): a link, never the card "My subscriptions", the own subscription's windows or a count of this answer (an older hub still
     // sends one)
-    expect(screen.getByTestId('model-quotas.subscriptions')).toHaveAttribute('href', '/subscriptions');
+    expect(screen.getByTestId('model-quotas.subscriptions')).toHaveAttribute('href', '/subscriptions/all');
     expect(screen.getByTestId('model-quotas.subscriptions')).toHaveTextContent('Go to your AI subscriptions');
     expect(screen.queryByTestId('subscriptions.card')).toBeNull();
     expect(screen.queryByTestId('model-quotas.own.bars')).toBeNull();
