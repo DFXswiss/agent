@@ -358,7 +358,8 @@ State on 2026-12-24 (`develop` 0081b9a; ML-15 and the switches at `develop` 6be6
 - Package: ML-05
   - Title: Images are built in a build VM the hub orders and fetched by their digest (`vm/golden.py`, `workvm/image.py` leave the device)
   - State: the first part, the hub's side, merged (#2231, `develop` 7e9a1ad), behind the switch `central_images` (its environments in `src/agent_hub/features.json`); #2579 (merged, `develop` f0ca32c) shortens the audit-lock span of its place pass (ADR-1191, [F-PR2579](hub-call-inventory/F-PR2579.md))
-  - Left, second part: the runner that carries out `vm.image_build`, the central executor that keeps the images (`central.images`) and the release step ([contracts/changes/ML-05.md](../../contracts/changes/ML-05.md)); not started
+  - Second part, step 1 in work (#3200, open draft): `GET /v1/device/state` carries the field `vm_images`, the answer of `GET /v1/device/images`, for a platform device that announces `vm.image_build` or `central.images` (`agent_hub/images/device_state.py`); inert while no runner announces either feature (`agent_runner/sync/ws.py`)
+  - Left, second part: the runner that carries out `vm.image_build`, the central executor that keeps the images (`central.images`), the root signature of an image order (unsigned today, `contracts/api/platform-image-builds.request.json`) and the release step; the steps are a plan in [contracts/changes/ML-05.md](../../contracts/changes/ML-05.md)
   - Open: the timing scenes of the twelve request paths that count the occupancy run in the heavy test runs of their directories (`docs/platform/test-results.csv` holds the last result of each run)
   - Of these scenes, the hub call inventory names figures with `central_images` on only for `POST /v1/device/work-start` ([V23](hub-call-inventory/V23.md)); #2588, which changed the environments of the switch, named the scenes as not run
   - Depends on: ML-03; with ADR-538 section 4c and WP-02

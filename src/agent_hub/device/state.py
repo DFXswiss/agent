@@ -82,6 +82,7 @@ SECTION_FIELDS: Mapping[str, Callable[[], Any]] = {
     "contexts": lambda: OMIT,  # ADR-111: the object limits; `size` of a chunk upload is accepted
     "central": lambda: OMIT,  # ADR-538 step P1: always provided by the central area (`agent_hub.central`)
     "central_builds": lambda: OMIT,  # ADR-538 section 4c: a runner of `ci.central_build` (`agent_hub.centralbuilds`)
+    "vm_images": lambda: OMIT,  # ML-05: a runner of `vm.image_build` or `central.images` (`agent_hub.images`)
     "capacity_move": lambda: OMIT,  # ADR-631: `agent_hub.capacity`, for a runner of `capacity.move` (ADR-1284)
     "run_placements": lambda: OMIT,  # rule E-92, ADR-1776: `agent_hub.runplace`, for a runner of `run.placed`
     "work_placements": lambda: OMIT,  # ML-18: `agent_hub.workplace`, for a runner of `work.placed`
