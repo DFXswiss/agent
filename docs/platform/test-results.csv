@@ -21,7 +21,7 @@ hub volume/calls,2026-12-24T13:32:14Z,2289.544,4,fail,2027-01-24T00:00:00Z
 
 hub volume/tasks and topics,2026-12-24T13:32:14Z,2213.124,4,fail,2027-01-24T00:00:00Z
 
-hub/agents,2026-12-26T16:51:30Z,140.181,2,pass,
+hub/agents,2026-12-26T22:59:41Z,190.932,2,pass,
 
 hub/analysis and attachments,2026-12-26T16:36:50Z,194.749,2,pass,
 
@@ -71,7 +71,7 @@ hub/ci start,2026-12-26T18:39:00Z,284.644,4,pass,
 
 hub/community and invites,2026-12-26T16:52:48Z,55.358,2,pass,
 
-hub/contexts,2026-12-26T12:40:22Z,110.354,4,pass,
+hub/contexts,2026-12-26T23:01:40Z,97.675,2,pass,
 
 hub/contexts: core reads and reviews,2026-12-26T09:50:14Z,120.968,4,pass,
 
@@ -99,7 +99,7 @@ hub/credentials: program login,2026-12-25T02:30:06Z,248.329,4,pass,
 
 hub/crypto and db,2026-12-26T18:21:24Z,114.329,4,pass,
 
-hub/dates and events,2026-12-26T17:32:48Z,464.046,4,pass,
+hub/dates and events,2026-12-26T22:45:00Z,259.076,2,fail,2027-01-10T00:00:00Z
 
 hub/deploy and release,2026-12-26T12:32:54Z,1349.460,4,fail,2027-01-24T00:00:00Z
 
@@ -131,7 +131,7 @@ hub/merging: merge managers,2026-12-25T02:47:11Z,113.112,4,pass,
 
 hub/messages,2026-12-25T02:49:14Z,80.655,4,pass,
 
-hub/milestones and modes,2026-12-25T01:35:05Z,89.430,4,pass,
+hub/milestones and modes,2026-12-26T22:57:56Z,142.807,2,pass,
 
 hub/models,2026-12-26T18:08:42Z,331.091,2,fail,2027-01-10T00:00:00Z
 
@@ -161,7 +161,7 @@ hub/monitoring: github,2026-12-26T12:03:42Z,233.589,2,pass,
 
 hub/moved target,2026-12-24T18:01:54Z,113.140,8,pass,
 
-hub/operations,2026-12-26T18:22:04Z,239.049,2,pass,
+hub/operations,2026-12-26T22:52:08Z,270.933,2,pass,
 
 hub/operations: central,2026-12-26T18:36:03Z,173.349,4,fail,2027-01-24T00:00:00Z
 
@@ -169,11 +169,11 @@ hub/operations: child sessions,2026-12-26T17:00:28Z,438.743,2,fail,2026-12-28T00
 
 hub/operations: records,2026-12-26T18:31:59Z,386.834,4,fail,2027-01-24T00:00:00Z
 
-hub/operations: register and dispatch,2026-12-26T18:25:40Z,436.016,2,fail,2027-01-10T00:00:00Z
+hub/operations: register and dispatch,2026-12-26T22:47:45Z,316.529,2,pass,2027-01-10T00:00:00Z
 
 hub/organizations,2026-12-26T16:53:23Z,171.568,2,pass,
 
-hub/outbox,2026-12-26T18:13:52Z,347.415,4,pass,
+hub/outbox,2026-12-26T23:54:23Z,280.609,2,pass,
 
 hub/placement,2026-12-26T18:06:51Z,67.711,4,fail,2027-01-10T00:00:00Z
 
@@ -199,7 +199,7 @@ hub/scheduler: occupancy,2026-12-25T03:45:44Z,77.904,4,pass,
 
 hub/scheduler: placement and reach,2026-12-26T18:48:31Z,221.051,2,fail,2027-01-09T00:00:00Z
 
-hub/sessions,2026-12-26T18:33:00Z,54.010,2,pass,
+hub/sessions,2026-12-26T22:57:00Z,72.417,2,pass,
 
 hub/sessions: device state and recovery,2026-12-25T17:36:39Z,115.404,2,pass,
 
@@ -231,7 +231,7 @@ hub/usage,2026-12-25T18:37:28Z,105.401,2,pass,
 
 hub/watchers and whiteboards,2026-12-25T14:37:54Z,66.177,2,pass,
 
-hub/work items,2026-12-25T07:29:32Z,102.671,4,pass,
+hub/work items,2026-12-26T22:55:26Z,149.833,2,pass,
 
 hub/workflows,2026-12-26T18:29:17Z,283.183,4,pass,
 

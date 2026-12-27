@@ -44,7 +44,7 @@ EVENTS = "SELECT id::text, scope_seq FROM hub.event WHERE scope_id = %s ORDER BY
 ALERT = {"alert": "vm_budget_exceeded", "value": 2}
 ROUNDS = 10
 HOLD_SECONDS = 0.04
-"""How long the other scope's writer holds the audit lock in a round of the measurement."""
+"""How long the other scope's writer still holds the audit lock once the audited push waits for it."""
 
 
 @pytest.fixture
@@ -52,36 +52,42 @@ def ops(outbox: Outbox, fleet: Fleet) -> Ops:
     return Ops(outbox, fleet)
 
 
-def _posted_event(ops: Ops) -> int:
+Send = Callable[[], int]
+"""The one request of a writer; what it needs is made before, since a new session waits for the audit lock as well."""
+
+
+def _posted_event(ops: Ops) -> Send:
     """`POST /v1/events` with an event that gets an audit row of its own."""
-    scene = ops.scene
-    return int(scene.post(scene.writer, scene.wg_event(scene.writer)).status_code)
+    event = ops.scene.wg_event(ops.scene.writer)
+    return lambda: int(ops.scene.post(ops.scene.writer, event).status_code)
 
 
-def _registration(ops: Ops) -> int:
-    return int(ops.register(ops.request(ops.session()[1])).status_code)
+def _registration(ops: Ops) -> Send:
+    body = ops.request(ops.session()[1])
+    return lambda: int(ops.register(body).status_code)
 
 
-def _push_with_an_audit_item(ops: Ops) -> int:
+def _push_with_an_audit_item(ops: Ops) -> Send:
     outbox = ops.outbox
     items = [outbox.output(1, outbox.session()[1]), outbox.audit(2, "runner.alert", ALERT, target_kind="device")]
-    return int(outbox.push(*items).status_code)
+    return lambda: int(outbox.push(*items).status_code)
 
 
-def _push_with_an_audited_event(ops: Ops) -> int:
+def _push_with_an_audited_event(ops: Ops) -> Send:
     outbox = ops.outbox
     task, session = outbox.session()
     status = outbox.scene.wg_event(outbox.device, "session.status", task=task, session=session)
-    return int(outbox.push(outbox.event(1, status), outbox.output(2, session)).status_code)
+    items = [outbox.event(1, status), outbox.output(2, session)]
+    return lambda: int(outbox.push(*items).status_code)
 
 
-def _push_with_a_refused_item(ops: Ops) -> int:
+def _push_with_a_refused_item(ops: Ops) -> Send:
     outbox = ops.outbox
     items = [outbox.output(1, outbox.session()[1]), outbox.audit(2, "runner.alert", {**ALERT, "value": "many"})]
-    return int(outbox.push(*items, extensions={"contract": False}).status_code)
+    return lambda: int(outbox.push(*items, extensions={"contract": False}).status_code)
 
 
-WRITERS: list[Callable[[Ops], int]] = [
+WRITERS: list[Callable[[Ops], Send]] = [
     _posted_event,
     _registration,
     _push_with_an_audit_item,
@@ -91,14 +97,15 @@ WRITERS: list[Callable[[Ops], int]] = [
 
 
 @pytest.mark.parametrize("writer", WRITERS, ids=lambda writer: writer.__name__.strip("_"))
-def test_a_writer_that_waits_for_the_audit_lock_holds_no_scope_head(ops: Ops, writer: Callable[[Ops], int]) -> None:
+def test_a_writer_that_waits_for_the_audit_lock_holds_no_scope_head(ops: Ops, writer: Callable[[Ops], Send]) -> None:
     """Another scope's writer holds the audit lock. Before, the waiting writer held its workgroup's scope head
     meanwhile (`LockNotAvailable` here), so every other append of the workgroup waited for that other scope."""
     outbox = ops.outbox
     # the first event of the workgroup makes the row of its head
     outbox.scene.append(outbox.device, outbox.scene.session_event(outbox.device, outbox.session()[1]))
+    send = writer(ops)
     answers: list[int] = []
-    waiting = threading.Thread(target=lambda: answers.append(writer(ops)))
+    waiting = threading.Thread(target=lambda: answers.append(send()))
     with outbox.hub.pool.connection() as other, other.transaction():
         other.execute(HOLD_AUDIT, (AUDIT_LOCK,))
         waiting.start()
@@ -269,9 +276,9 @@ def test_a_push_beside_a_writer_that_waits_for_another_scope(outbox: Outbox, mon
         beside = threading.Thread(target=push, args=(answers, batched), kwargs={"device": other_device})
         with outbox.hub.pool.connection() as other, other.transaction():
             other.execute(HOLD_AUDIT, (AUDIT_LOCK,))
-            until = time.monotonic() + HOLD_SECONDS
             waiting.start()
             until_waiting(outbox.hub.pool, what="the audited push (for the audit lock)")
+            until = time.monotonic() + HOLD_SECONDS
             beside.start()
             beside.join(max(0.0, until - time.monotonic()))
             early += not beside.is_alive()
