@@ -18,8 +18,9 @@
 - `POST /v1/orgs/{org}/pulls/ignores/{id}/remove` (members): ends the caller's own row (`404` otherwise).
 - `GET /v1/orgs/{org}/merge-rules` (members): the rules of when the hub merges (`repos(hub).rules`) and the
   repositories one may name (`repos(hub).listed`; ADR-1153, amendment of 2026-12-26).
-- `PUT /v1/orgs/{org}/merge-rules` (admins, else `403`): one whole rule; a release branch as its base and a repository
-  that is not listed are `400 params_invalid`.
+- `PUT /v1/orgs/{org}/merge-rules` (admins, else `403`): one whole rule; `staging`, a value the base does not take
+  (`release_gate` is for `main` alone, `review1` for every other) and a repository that is not listed are
+  `400 params_invalid`.
 """
 
 from __future__ import annotations
@@ -136,8 +137,9 @@ def _install_merge_rules(hub: HubFake, role: Callable[[Request, str], str | None
         if role(request, org) != "admin":
             return 403, {"error": "forbidden"}
         rule = {**body, "repo": body["repo"].lower()}
+        taken = ("both", "release_gate") if rule["base"] == "main" else ("review1", "both")
         for name, refused in (
-            ("base", rule["base"] in ("staging", "main")),
+            ("base", rule["base"] == "staging" or rule["merge_after"] not in taken),
             ("repo", rule["repo"] not in repos(hub).listed),
         ):
             if refused:

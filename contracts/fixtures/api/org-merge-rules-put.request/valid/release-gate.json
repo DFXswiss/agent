@@ -1,0 +1,6 @@
+{
+  "repo": "example-org/app",
+  "base": "main",
+  "merge_after": "release_gate",
+  "pulls": "all"
+}

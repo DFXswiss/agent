@@ -1466,6 +1466,7 @@ agent-platform repo ignore list --org <org_id>                       # your igno
 With `review1` the hub merges a finished pull request after a clean Review 1 and Review 2 follows; with `both`, and without a rule, after both reviews.
 `--pulls admins` lets `review1` hold only for the pull requests of the organization's admins.
 A change counts with the hub's next decision; a merge blocker recorded at the head, conflicts, checks, protected paths, `staging` and `main` keep their conditions.
+For `main` a rule only adds one: with `--base main --merge-after release_gate` a release waits until the status `release gate` passed on its head, from the hub's next build of its facts on; `both` takes that rule back.
 
 ```sh
 agent-platform repo merge-rule list --org <org_id>                   # the rules and the repositories a rule may name
