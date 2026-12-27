@@ -19,6 +19,7 @@ import httpx
 import pytest
 
 from agent_hub.audit.chain import AuditRow, append_audit
+from agent_hub.db.pool import configure_warm
 from tests.platform.contracts.audit_details import valid_detail
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.events.support import Scene
@@ -217,7 +218,8 @@ class Reads:
     def timed(self, monkeypatch: pytest.MonkeyPatch) -> Callable[..., tuple[float, dict[str, Any]]]:
         """`ok` with the time of its one request at the hub in ms (ADR-1191 section 2, `HubTime`): from the request
         handed to the application to the last byte of its answer. The check of the contract, which the test client makes
-        around each call and loads on its first one, is no part of it."""
+        around each call and loads on its first one, is no part of it. Every connection is warmed before (`warm`)."""
+        warm(self.hub.pool)
         hub_time = HubTime(self.hub.app.middleware_stack)
         monkeypatch.setattr(self.hub.app, "middleware_stack", hub_time)
 
@@ -235,6 +237,17 @@ class Reads:
             f"/v1/device/workgroups/{wg or self.wg}/{resource}", params=query, extensions=NOT_CONTRACT
         )
         return response.status_code, dict(response.json())
+
+
+def warm(pool: Any) -> None:
+    """Every connection of the scene's pool opened and warmed (`configure_warm`), as the served hub opens and warms
+    every connection of its lanes before it serves (`agent_hub.db.pool.open_served_pool`); the scene's pool opens them
+    cold, during its first requests. No statement of a request is prepared by it."""
+    opened = [pool.getconn() for _ in range(pool.max_size)]
+    for connection in opened:
+        configure_warm(connection)
+    for connection in opened:
+        pool.putconn(connection)
 
 
 def invalid(pointer: str) -> tuple[int, dict[str, Any]]:
