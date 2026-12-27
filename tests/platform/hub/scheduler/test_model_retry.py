@@ -69,10 +69,25 @@ def test_a_stored_model_credential_continues_the_task(desk: Desk, published: Mem
     found = mains(desk, task)
     assert [(state, reason) for _, state, _, reason in found] == [("failed", None), ("requested", REASON)]
     second = found[1][0]
+    assert desk.rows(
+        "SELECT result, target_kind, target_id, detail->>'reason' FROM hub.audit WHERE action = 'session.requested'"
+        " AND session_id = %s",
+        second,
+    ) == [("ok", "session", str(second), REASON)]
     assert pending(desk, task) == {first: [first_prompt(desk, task)], second: [first_prompt(desk, task)]}
     assert hints(published, kind="session.start") == [{"type": "session.start", "session_id": second}]
     assert desk.task(task)["state"] == "starting"
     assert _store(desk, desk.scene.writer.id, kind) == 0  # the task is no longer failed: nothing more
+
+
+def test_a_stored_login_of_the_second_program_continues_no_task_until_part_a_adds_it(desk: Desk) -> None:
+    """The gap part A of the owner order of 2026-12-27 closes (`model_retry.MODEL_KINDS`): both programs' subscriptions
+    act alike and leave the same audit rows. This test turns red then; that change removes it and adds the kind to
+    `test_a_stored_model_credential_continues_the_task`, which holds the audit row of the next attempt."""
+    task, _first = _failed(desk)
+    started = _store(desk, desk.scene.writer.id, "openai_subscription")
+    assert started == 0, "part A: the second program has this now, add its kind to the test above and remove this one"
+    assert len(mains(desk, task)) == 1
 
 
 def test_other_credentials_and_other_owners_start_nothing(desk: Desk) -> None:
