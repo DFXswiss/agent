@@ -10,9 +10,13 @@ import json
 import os
 import pwd
 import shlex
+import shutil
+import socket
 import subprocess
 import textwrap
+import threading
 import uuid
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -184,6 +188,97 @@ def test_the_second_programs_unit_keeps_protected_names_and_its_configuration_re
         for name in ("work/.git/config", "work/.codex/config.toml", "work/AGENTS.md"):
             assert Path(f"{base}/{name}").read_text() == "original\n"
     finally:
+        sessions.remove()
+
+
+SCREEN = textwrap.dedent(
+    """
+    import json, os, socket, sys
+    sys.path.insert(0, sys.argv[1])
+    import probe
+    base, screen = sys.argv[2:4]
+
+    def attach():
+        with socket.socket(socket.AF_UNIX) as client:
+            client.connect(screen)
+            client.sendall(b"hello")
+            return client.recv(8).decode()
+
+    tries = {
+        "attach": attach,
+        "own_state": lambda: probe._write(f"{base}/terminal/state.json"),
+        "own_config": lambda: probe._write(f"{base}/terminal/config.toml"),
+        "workspace": lambda: probe._write(f"{base}/work/notes.md"),
+        "home": lambda: probe._write(f"{base}/home/notes.md"),
+        "program_state": lambda: probe._write(f"{base}/codex/state.json"),
+        "platform": lambda: probe._connect("127.0.0.1", 7700),
+        "internet": lambda: probe._connect("1.1.1.1", 443),
+    }
+    out = {name: probe.observe(check) for name, check in tries.items()}
+    out["env"] = sorted(os.environ)
+    cgroup = open("/proc/self/cgroup").read().strip().split("::", 1)[1]
+    for name in ("memory.max", "pids.max"):
+        out[name] = open(f"/sys/fs/cgroup{cgroup}/{name}").read().strip()
+    print(json.dumps(out))
+    """
+)
+
+
+def test_the_second_programs_terminal_client_reaches_its_socket_and_nothing_else(guest: Guest) -> None:
+    """ADR-544 "Both agent programs": the terminal client runs in a unit of its own as the session's user. It reaches
+    the session over the one socket of its directory; it has no network, no token, and writes only its own state."""
+    sessions = ThrowawaySessions("codex")
+    shown = Path(unit.terminal_sockets(sessions.own))
+    listener = socket.socket(socket.AF_UNIX)
+    try:
+        sessions.create()
+        entry = pwd.getpwnam(sessions.user)
+        home = Path(unit.terminal_home(sessions.own))
+        home.mkdir()
+        os.chown(home, entry.pw_uid, entry.pw_gid)
+        (home / unit.CODEX_CONFIG_TARGET).touch()
+        Path(unit.terminal_config_source(sessions.own)).write_text("")
+        shown.mkdir(parents=True)
+        os.chmod(shown, 0o755)
+        listener.bind(str(shown / unit.TERMINAL_SOCKET))
+        os.chown(shown / unit.TERMINAL_SOCKET, entry.pw_uid, entry.pw_gid)
+        listener.listen()
+        listener.settimeout(60)
+
+        def answer() -> None:
+            with listener.accept()[0] as client:
+                client.sendall(client.recv(8))
+
+        serving = threading.Thread(target=answer, daemon=True)
+        serving.start()
+        spec = unit.SessionSpec(
+            session_id=sessions.own,
+            token="T" * 43,
+            python=guest.python,
+            lib_dynload=guest.lib_dynload,
+            exec_paths=guest.exec_paths,
+            agent="codex",
+            codex=guest.claude,
+            launcher=str(LAUNCHER),
+        )
+        spec = replace(spec, terminal=True)
+        base = f"/srv/sessions/{sessions.own}"
+        place = str(shown / unit.TERMINAL_SOCKET)
+        program = [guest.python, "-I", "-c", SCREEN, str(Path(spec.launcher).parent), base, place]
+        command = unit.launcher_command(spec, program, extra_exec=[guest.python], extra_ro=[str(SANDBOX_DIR)])
+        result = run_unit(unit.systemd_run(spec, command, unit_name=f"agent-unit-test-{uuid.uuid4().hex}", mode="pipe"))
+        assert result.returncode == 0, result.stderr
+        seen = json.loads(result.stdout)
+        assert (seen["attach"], seen["own_state"]) == ("hello", "ok")
+        for name in ("own_config", "workspace", "home", "program_state"):
+            assert seen[name] in ("errno:EACCES", "errno:EROFS"), (name, seen[name])
+        for name in ("platform", "internet"):
+            assert seen[name].startswith("errno:"), (name, seen[name])  # not even a socket of that family
+        assert set(seen["env"]) - SYSTEMD_ENV == {key for key, _ in unit.environment(spec)}
+        assert (seen["memory.max"], seen["pids.max"]) == (str(512 * 1024**2), "64")
+    finally:
+        listener.close()
+        shutil.rmtree(shown, ignore_errors=True)
         sessions.remove()
 
 
