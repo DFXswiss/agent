@@ -600,7 +600,7 @@ States and steps (`04-crypto.md` §5.1–§5.3):
     the name is the account's, "Use another name in this organization" opens the field (asked for only when no org of the account has a name); side paths "Use another account", "Create a new account instead" (KOR-36)
   - Calls: login ceremony §3.4 if locked, in the same action; then `accept` with the registered identity (`04-crypto.md` §5.2a); `invite_registered` → error state
 - State: `create_passkey`
-  - UI: gesture 1 explained ("Your device will ask you to create a passkey")
+  - UI: gesture 1: the button "Create passkey" says "Waiting for your device…" while the browser asks for the passkey
   - Calls: `POST /v1/passkeys/register/begin` (ES256 only), `navigator.credentials.create()`, `POST /v1/passkeys/register/finish` (incl. the self-wrap of the user's new `CK_1`)
 - State: `unlock_passkey`
   - UI: gesture 2 explained ("Confirm once more to sign in")
@@ -717,7 +717,7 @@ code per §3.3) → load `GET /v1/me`, verify logs of all orgs (§11.3), fetch w
 → route.
 Unlock failure after a valid login (`decrypt_failed`) shows §3.3 options.
 
-The page shows the heading, one line of instruction and the button, nothing else; its header has the brand but no
+The page shows the heading and the button, nothing else; its header has the brand but no
 "Sign in" link (the other signed-out pages keep that link).
 Only after a sign-in the user started has failed (the passkey dialog dismissed, or the sign-in refused) does the page
 show the link **"Recover your account"** (`/recover`, §3.5; `login.recover`) beside the error; a new attempt, a
@@ -3956,7 +3956,7 @@ Both pages are calm pages (ADR-796): a landing page (the newest ten conversation
 - Accounts and access, for admins only ([ADR-1811](../adr/1811-accounts-and-access-of-the-members.md), `GET /v1/orgs/{org}/access`): the card "Konten und Zugänge" ("Accounts and access") stands above the member card.
   It opens with five figures of the hub's totals as its job counted them (`Overview`, C14): accounts with the roles as their hint, permanent access, sign-in passkeys (a disc), connected agents (a square, the active agent pairings) and valid browser sessions.
   The labels take the terms of the agents page (C10): "Agenten" ("Agents"), "verbundene Agenten" ("connected agents"), "getrennt" ("disconnected").
-  The split of the permanent access, the removed passkeys and the disconnected or uncompleted agents, the organization's devices (with a link to §7.3) and why other members' times are private stay closed until asked for (C6); the time of the count stands below, and before the first count the card says the totals are being counted.
+  The split of the permanent access, the removed passkeys and the disconnected or uncompleted agents, and the organization's devices (with a link to §7.3) stay closed until asked for (C6); why other members' times are private stands behind the (i) of the card's title; the time of the count stands below, and before the first count the card says the totals are being counted.
   The member table gains one column of the hub's figures of each person, "permanent (passkeys + agents) · sessions", ordered by the permanent access; on a phone the cell names itself ("Access").
   The row menu's "Show access" opens the person's details in a read-only dialog: the figures in a sentence, registration where the hub gives it, membership since, each numbered passkey and agent with how it is connected and its times, the valid browser sessions per passkey with the hub's count of the unlisted ones.
   Both lists of the dialog are card tables of `ResponsiveTable`; on a phone each time names its column.
@@ -4237,6 +4237,14 @@ all still shown, in these places:
   The figure VMs reads "VMs in total" with "with reserve, stopped and set aside" below it: the hub's `summary.vms`, the whole inventory.
   A figure an older hub does not send (active sessions) reads "–", never zero.
   A line above the tiles says that the page is read again every 15 s ("Live: updated every 15 s").
+  The hub keeps the answer ready and builds a new one with every read; every page of the overview reads it the same way (`ui/screens/platform-fleet/useFleet.ts`).
+  An answer the hub marks `outdated` (built more than 5 s before the request, after a pause in reading) is shown, but not as live: in place of the live line a quiet status says that the page is updating and names the hub's `built_at` as the page shows times ("Data as of 3 min. ago" / "Stand vor 3 Min.").
+  Such an answer is read again after 1 s, at most five times in a row, then with the 15 s poll; the line stays while the answer is outdated, and a current answer brings the live line back.
+  The page judges no age of its own, and an answer without a valid `built_at` (an older hub) reads as live.
+  While the hub has no answer stored (before its first one, or when the stored one is gone) it refuses with `503 unavailable` and `Retry-After`: that is no failure, the page keeps what it shows (before the first answer "Loading…") and reads again after the given time, at most ten such answers in a row, the tenth shows the failure with its code and the poll goes on.
+  A shown answer with a `built_at` no longer reads as live from the first such answer on, also after the tenth: it shows the quiet status with its `built_at` in place of the live line until a current answer brings the live line back; one without a `built_at` (an older hub) stays as it is.
+  An `unavailable` without `Retry-After`, `forbidden`, a network failure and every other failure show "The overview could not be loaded." with its code at once.
+  Nothing is read again while the page is hidden, one wait runs at a time, the poll skips its read while such a read is scheduled (it comes within 15 s) or while a read that left within the last 15 s is still out, a page shown again reads at once in place of the scheduled read, and a late answer of an older read never replaces a newer one.
   The figure active sessions is the hub's `summary.active_sessions`, with `summary.active_vms` below it as "n active VMs" (agent VMs with a session and running work VMs, which run no session of their own).
   The hub's `work_state` (contracts/changes/FLEET-ASSIGNMENT.md) adds no tile: its figures are lines of the tiles (C14).
   Below active sessions: "work executing: n · queued: n · waiting for a VM - work: n, CI: n, sessions: n" (work VMs executing, central starts queued at the hub, and the hub's counts of the starts waiting on a device for a VM per kind; the page adds nothing up).
@@ -4509,8 +4517,9 @@ A private organization shows instead that every GitHub action uses the own
 account of the task owner (where the owner released it to the workgroup, ADR-636), and offers no company account.
 The
 workgroup's default and the composer's "GitHub account" offer only company accounts enabled for the workgroup, none in a
-private organization, where a line says that commits, pushes, pull requests and comments always use the task owner's
+private organization, where the (i) beside the composer's choice says that commits, pushes, pull requests and comments always use the task owner's
 released own account.
+With a company account chosen, the composer says in the open below the choice who is named as co-author: the person who gives the instruction (when that person has an own GitHub account), for text typed into the task's window the task owner.
 The card "Agent" of the task page names the account that acts – the chosen one or, for "Automatic", the enabled
 workgroup or organization default, else "the task owner's own GitHub account (where released to this workgroup)" – and,
 behind the (i) of its title (no sentence below the value, the DFX Work design), for a company account that it commits and opens the pull requests (GitHub signs a GitHub App's commits, ADR-681) and
@@ -4659,7 +4668,7 @@ German addresses the person as "du" and says "Session".
   heading); a settings page opened with the anchor of a section scrolls that section into view once it is on the page,
   and again while the page's lazy sections render, until the user scrolls, touches, clicks or types
   (`settings/useHashScroll.ts`).
-- A user's own `kas` record from before ([ADR-418](../adr/418-subscription-mailboxes-from-kas.md) as amended on 2026-12-23), while the hub has the organization's KAS login on: its row says "Login {login} (the agent tool takes subscription mailboxes over with it)" and that it must move (`KasMove` of `OrgKas.tsx`).
+- A user's own `kas` record from before ([ADR-418](../adr/418-subscription-mailboxes-from-kas.md) as amended on 2026-12-23), while the hub has the organization's KAS login on: its row says "Login {login}" and that it must move (`KasMove` of `OrgKas.tsx`).
   - The organization's KAS login is on exactly while both `org_kas` and `org_subscriptions` are on (`orgKasOn`, the one rule of hub, agent tool and web); with either off the row is the one of before, without a notice or a move.
   - The notice (catalog `credentials.list.kas.*`): `move-needed` while the user is an active admin of an organization ("This KAS login belongs to the organization now: move it there.", and that until then only the user reads and deletes it).
   - `no-admin` without such an organization: only an admin of the organization moves it, after storing it for the organization; the user then deletes the own one.
@@ -4993,8 +5002,8 @@ The core is
   A choice by name: "Personal" (sealed under the user's `CK`), each organization of `GET /v1/me` with
   a verified log ("Organization <name>", its `OK`) and each workgroup of it the user reads ("Workgroup <name>", its
   `WK`).
-  A sentence says what the collection is: personal (only the user opens it; its items serve only the user's
-  tasks in the private organization), shared (every reader opens it; the policy decides the sessions) or read-only.
+  A visible sentence says who can use or open the items: personal (only the user's own tasks can use them), shared (everyone who reads the collection can open them) or read-only (only its writers can change it).
+  Behind the i symbol beside the heading (C15) stands the rest: that a personal collection is sealed under the user's own key and works only in workgroups of the private organization where only the user writes, and that the policy of a shared item decides which sessions may use it.
 - **Items.**
   `GET /v1/vault/items` page by page (200 per page, along `next_before`), each record opened and checked in
   the browser (ADR-101 section S1e).
@@ -6544,6 +6553,7 @@ The rules of the DFX Work design for every page of the app (the parts with a loo
 - **Dialogs.**
   Every dialog is the one sheet of `ui/responsive/Sheet.tsx`, as the prototype's dialog: up to 560 px wide it rises from the lower edge, as wide as the screen, at most 85 % of its height, rounded above and without a line below; wider it is the centred card, at most 560 px wide, radius 12 and a 1 px line without a shadow.
   Its title stands in a head with a line below it, with an inset of 24 px (16 px below `md`).
+  An i symbol that explains the whole dialog stands beside the title (`info`, C15).
   Its actions stand at its end, left-aligned, Cancel first and then the primary action (`DialogActions`); there is no Close link in the head.
   A dialog that only shows something is the same sheet with `dismiss`: its body, then the one button that closes it.
   Its first field takes the focus when it opens (its first control when it has no field).

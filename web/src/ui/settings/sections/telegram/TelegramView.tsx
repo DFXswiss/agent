@@ -296,6 +296,10 @@ function Accounts({
   return (
     <div className="flex flex-col gap-2" data-testid="telegram.accounts">
       <p className="font-medium">{t('telegram-bot.accounts.title')}</p>
+      {/* what linking an account gives away is a consent: it stays in the open (C15) */}
+      <p className="text-sm text-gray-700" data-testid="telegram.accounts.about">
+        {t('telegram-bot.accounts.about')}
+      </p>
       {record.accounts.length === 0 ? (
         <p data-testid="telegram.accounts.empty">{t('telegram-bot.accounts.empty')}</p>
       ) : (
