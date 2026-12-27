@@ -8,8 +8,9 @@
 // a choice, or with `always` (a task with a stored choice, which stays listed as the current value when it is not
 // offered, so a writer can keep or clear it). In a private organization only the owner's own accounts are offered and
 // the (i) beside the label says that GitHub actions always use the task owner's released own account. With a company
-// account chosen the same (i) says what that means: the company account commits and opens the pull request, the person who gave the instruction is
-// named as co-author (when that person has an own GitHub account). That naming also stands in the open below the choice.
+// account chosen the same (i) says that the company account commits and opens the pull request. Who is named as co-author
+// stands in the open below the choice: the person who gave the instruction (when that person has an own GitHub account),
+// for text typed into the task's window the task owner (ADR-636).
 import { useId } from 'react';
 import { usableIdentities } from '../../core/github/identities';
 import { Info, InfoRow } from '../calm/Info';
@@ -78,7 +79,7 @@ export function IdentityChoice({
           (isPrivate || company) && (
             <Info topic={t('identities.task.label')} testId={`${testId}.info`}>
               {isPrivate && t('identities.task.private')}
-              {company && t('identities.task.company')}
+              {company && t('identities.task.company.about')}
             </Info>
           )
         }

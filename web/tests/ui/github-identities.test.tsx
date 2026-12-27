@@ -752,10 +752,15 @@ describe('which account writes (ADR-113)', () => {
     expect(screen.queryByTestId('composer.identity.info')).toBeNull();
     expect(screen.queryByTestId('composer.identity.co-author')).toBeNull();
     fireEvent.change(select, { target: { value: COMPANY } });
-    // whose name the choice shows at GitHub is said in the open, the rest behind the (i)
-    expect(screen.getByTestId('composer.identity.co-author')).toHaveTextContent('is named as co-author');
+    // whose name the choice shows at GitHub is said in the open, also for a typed text, the rest behind the (i)
+    expect(screen.queryByTestId('composer.identity.info.text')).toBeNull();
+    const named = screen.getByTestId('composer.identity.co-author');
+    expect(named).toHaveTextContent('Whoever gives the instruction is named as co-author');
+    expect(named).toHaveTextContent("For text typed into the task's window it is the task owner, whoever types it.");
     fireEvent.click(screen.getByTestId('composer.identity.info'));
-    expect(screen.getByTestId('composer.identity.info.text')).toHaveTextContent('co-author');
+    const text = screen.getByTestId('composer.identity.info.text');
+    expect(text).toHaveTextContent('The company account commits and opens the pull requests.');
+    expect(text).not.toHaveTextContent('co-author');
   });
 });
 

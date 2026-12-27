@@ -714,7 +714,7 @@ code per §3.3) → load `GET /v1/me`, verify logs of all orgs (§11.3), fetch w
 → route.
 Unlock failure after a valid login (`decrypt_failed`) shows §3.3 options.
 
-The page shows the heading, one line of instruction and the button, nothing else; its header has the brand but no
+The page shows the heading and the button, nothing else; its header has the brand but no
 "Sign in" link (the other signed-out pages keep that link).
 Only after a sign-in the user started has failed (the passkey dialog dismissed, or the sign-in refused) does the page
 show the link **"Recover your account"** (`/recover`, §3.5; `login.recover`) beside the error; a new attempt, a
@@ -4499,6 +4499,7 @@ The
 workgroup's default and the composer's "GitHub account" offer only company accounts enabled for the workgroup, none in a
 private organization, where the (i) beside the composer's choice says that commits, pushes, pull requests and comments always use the task owner's
 released own account.
+With a company account chosen, the composer says in the open below the choice who is named as co-author: the person who gives the instruction (when that person has an own GitHub account), for text typed into the task's window the task owner.
 The card "Agent" of the task page names the account that acts – the chosen one or, for "Automatic", the enabled
 workgroup or organization default, else "the task owner's own GitHub account (where released to this workgroup)" – and,
 as the value's tooltip (no sentence below it, the DFX Work design), for a company account that it commits and opens the pull requests (GitHub signs a GitHub App's commits, ADR-681) and
