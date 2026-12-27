@@ -10,7 +10,7 @@ The hub decides on its central pull request state (ADR-1088, interface I-1 to I-
 ## Device: `GET /v1/device/fix-orders`
 - `device:wg`; answers `{orders}` (`device-fix-orders.response.json`), the open orders (`ordered`, `handed`) of the tasks whose newest main session runs on the calling device.
 - An order is `{id, task_id, session_id, priority, prompt_id, text, chat, rehand_after_s, hold_s}` (`objects.json#/$defs/fix_order`).
-- `priority` is 1, `text` is the hub's instruction v2 with its last line.
+- `priority` is 1, `text` is the hub's instruction v3 with its last line.
 - `prompt_id` is a UUIDv7 derived from the order and the session (the order's time, and bits of SHA-256 over `id` and `session_id`): the same for every hand-over to that session, another one for a session the hub woke for the same order.
 - `chat` `{repo, number, head_sha, base_ref, base_sha}` holds the facts of the sealed chat event the device writes with the hand-over.
 - `rehand_after_s` (300) is the time after which the device hands a handed order again whose prompt was not taken.
@@ -59,7 +59,7 @@ The hub decides on its central pull request state (ADR-1088, interface I-1 to I-
 - `read.device.fix_orders`: the device's read of its fix orders; `read.org.pulls_auto_fix`: a person's read of auto-fix by repository and number.
 
 ## Event kind
-- `pr.fix_instruction` (scope `wg`, author the device of the session, `device_assigned_wg_session`): `{order_id, repo, number, head_sha, base_ref, base_sha, instruction_version: 2, priority: 1, session_id}` with the full commits of the order, sealed like the session's other events.
+- `pr.fix_instruction` (scope `wg`, author the device of the session, `device_assigned_wg_session`): `{order_id, repo, number, head_sha, base_ref, base_sha, instruction_version: 2 or 3 (a hub before version 3 sends 2), priority: 1, session_id}` with the full commits of the order, sealed like the session's other events.
 
 ## Enums
 - `enums/auto-fix-states.json` (order states) and `enums/auto-fix-reasons.json`.

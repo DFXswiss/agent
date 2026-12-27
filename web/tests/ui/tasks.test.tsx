@@ -30,6 +30,7 @@ import { FROM, moveRow, TO } from '../core/sessions/move-rows';
 import { sessionRow, taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
 import { appStandIn } from './app-stand-in';
 import { closeSessionSheet, sessionSheet } from './session-sheet';
+import { readOn } from './reach';
 
 /** The chat reads newest first (the DFX Work design's conversation card): its rows in the order they happened. */
 const oldestFirst = <T,>(nodes: readonly T[]): T[] => [...nodes].reverse();
@@ -691,20 +692,20 @@ describe('task list and home', () => {
     expect(screen.getAllByTestId('tasks.row')[0]!.querySelector('a button')).toBeNull();
     // the landing page shows the first rows only, without paging and without filters: those are the sub-page's
     expect(within(screen.getByTestId('tasks.list')).getAllByTestId('tasks.row')).toHaveLength(2);
-    expect(screen.queryByTestId('tasks.more')).toBeNull();
+    expect(screen.queryByTestId('tasks.list.older')).toBeNull();
     expect(screen.queryByTestId('calm.filter')).toBeNull();
     await act(() => router.navigate(`${base_}/all`));
     expect(screen.getByTestId('tasks.all.title')).toHaveTextContent(/^All tasks of Default$/);
     expect(screen.getByTestId('tasks.all.back')).toHaveAttribute('href', base_);
     expect(screen.getByTestId('tasks.all.back')).toHaveTextContent('Tasks of Default');
     await waitFor(() => expect(screen.getAllByTestId('tasks.row')).toHaveLength(2));
-    fireEvent.click(screen.getByTestId('tasks.more'));
+    readOn('tasks.list');
     await waitFor(() => expect(screen.getAllByTestId('tasks.row')).toHaveLength(3));
     const last = screen.getAllByTestId('tasks.row')[2]!;
     // a row without the hub's task state shows none: the client never guesses a state
     expect(last.querySelector('[data-testid="tasks.row.state"]')).toHaveTextContent(/^$/);
     expect(last.querySelector('[data-testid="tasks.row.state"]')).toHaveAttribute('data-work-state', '');
-    expect(screen.queryByTestId('tasks.more')).toBeNull();
+    expect(screen.queryByTestId('tasks.list.older')).toBeNull();
     act(() =>
       putTasks(t.store, [
         taskRow(t, { task_id: 'u', title_event_id: 'bad', created_at: '2026-11-22T00:00:00.000Z' }) as TaskRow,
@@ -795,7 +796,7 @@ describe('task list and home', () => {
     // one way to the full list: the plain link gave way to the one with the number
     expect(screen.queryByTestId('tasks.summary.remainder')).toBeNull();
     expect(screen.queryByTestId('tasks.summary.error')).toBeNull();
-    expect(screen.queryByTestId('tasks.more')).toBeNull();
+    expect(screen.queryByTestId('tasks.list.older')).toBeNull();
     // the pages of the workgroup
     expect(screen.getByTestId('tasks.pulls')).toHaveAttribute('href', `${base}/pulls`);
     expect(screen.getByTestId('tasks.pulls')).toHaveTextContent(/^Pull requests$/);

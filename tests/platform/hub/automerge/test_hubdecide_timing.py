@@ -103,21 +103,29 @@ def reviewed_once(
     owner: psycopg.Connection[Any],
     hub: Any,
     now: datetime,
-    org: str,
+    scene_: Any,
     *,
     measured: dict[str, list[float]],
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Review 2 follows the merge: 12,500 pull requests with a clean Review 1 are read as well (`_REVIEWED_ONCE`)."""
-    rows = owner.execute("SELECT full_name FROM hub.core_repo WHERE org_id = %s", (org,)).fetchall()
-    named = ", ".join(f"('{name.lower()}', 'develop')" for (name,) in rows)
-    once = hubdecide._REVIEWED_ONCE.replace("('dfxswiss/agent', 'develop')", named)
-    monkeypatch.setattr(hubdecide, "_REVIEWED_ONCE", once)
-    with hub.pool.connection() as connection:
-        assert hubdecide._candidates(connection, now, None)
-        measured["every clean Review 1"] = timed(lambda: hubdecide._candidates(connection, now, None))
+    """Review 2 follows the merge: 12,500 pull requests with a clean Review 1 are read as well (`_REVIEWED_ONCE`), by a
+    rule of every repository for everyone's pull requests or for those of admins; where none is an admin's, the
+    statement asks of as many as it may (`hubdecide.ASKED_LIMIT`; without that bound it took up to 105 ms)."""
+    org = str(scene_.org)
+    for pulls_of, person in (("all", "admin"), ("all", "member"), ("admins", "admin"), ("admins", "member")):
+        role(owner, scene_, person)
+        owner.execute(
+            "INSERT INTO hub.core_merge_rule (org_id, repo, base, merge_after, pulls, set_at)"
+            " SELECT org_id, lower(full_name), 'develop', 'review1', %s, now() FROM hub.core_repo WHERE org_id = %s"
+            " ON CONFLICT (org_id, repo, base) DO UPDATE SET pulls = EXCLUDED.pulls",
+            (pulls_of, org),
+        )
+        owner.execute("ANALYZE hub.core_merge_rule")
+        with hub.pool.connection() as connection:
+            assert bool(hubdecide._candidates(connection, now, None)) is (person == "admin")
+            name = f"every clean Review 1 of one {person}, a rule for {pulls_of}"
+            measured[name] = timed(lambda connection=connection: hubdecide._candidates(connection, now, None))
     plan = owner.execute(
-        "EXPLAIN " + once.replace("{pulls}", ""),
+        "EXPLAIN " + hubdecide._REVIEWED_ONCE.replace("{pulls}", ""),
         {"fresh": now - timedelta(seconds=hubfacts.MAX_AGE_S), "limit": hubdecide.SCAN_LIMIT},
     ).fetchall()
     assert "core_pull_review1_clean" in "\n".join(row[0] for row in plan)
@@ -199,7 +207,7 @@ def test_the_statement_of_the_hubs_decision_stays_below_100_ms(
         {"fresh": now - timedelta(seconds=hubfacts.MAX_AGE_S), "limit": hubdecide.SCAN_LIMIT},
     ).fetchall()
     assert "core_pull_finished_draft" in "\n".join(row[0] for row in plan)
-    reviewed_once(owner, hub, now, str(scene_.org), measured=measured, monkeypatch=monkeypatch)
+    reviewed_once(owner, hub, now, scene_, measured=measured)
     for name, durations in measured.items():
         print("ms max/p99/median", name, [round(value, 1) for value in figures(durations)])
     over = {

@@ -304,7 +304,7 @@ export async function inviteHints(
  * The user invitations of the hub's rows read so far (`listed`, pages of `inviteHints`) with the hub's status, newest
  * first by the log's seq: open ones and accepted ones until their expiry ("did they accept?"); revoked and expired ones
  * are not listed. Only rows the verified log confirms are shown (`confirmed`); rows of hub pages not read yet wait for
- * "Load more" (ADR-086 section 2).
+ * their page (ADR-086 section 2).
  */
 export function inviteStatuses(state: OrgState, listed: readonly InviteRow[]): InviteStatusRow[] {
   return listed

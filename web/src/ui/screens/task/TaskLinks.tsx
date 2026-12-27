@@ -456,6 +456,7 @@ export function TaskLinks({ row, writer }: { readonly row: TaskRow; readonly wri
           rowClassName="flex flex-wrap items-center gap-2 text-sm"
           rowHeight="sm"
           rowAttributes={linkAttributes}
+          byHand
           testId="task.links.list"
         />
       </section>

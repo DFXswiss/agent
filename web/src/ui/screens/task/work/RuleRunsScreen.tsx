@@ -1,7 +1,7 @@
 // The full list of the runs of the rules on a task (ADR-906 sections 8 and 10; calm pages C4; work package WM-15b):
 // route `/o/:org/t/:task/rule-runs`, the sub-page of the task page, whose detail column shows the newest runs and "Show
 // all runs on this task" to here (`AutomationField.tsx`). Every run the hub answers on the task, newest first, read in
-// pages of 200 ("Load more" on request), each with its rule by name, its outcome, its step in a chain and its time, in
+// pages of 200 as it is scrolled, each with its rule by name, its outcome, its step in a chain and its time, in
 // the shared sub-page shell; the hub names no total of a task's runs, so the page names none and counts none
 // (invariant 7). Only the people of the task's workgroup read them: the hub answers `404` to anybody else, which the page
 // says as the failed read it is (invariant 16). The route belongs to work management (`WORK_ROUTE`): while the hub has it
@@ -88,6 +88,7 @@ function RuleRunsPage({ row }: { readonly row: TaskRow }) {
       ready={read.items.length > 0 || read.status === 'ready'}
       hasMore={read.next !== null}
       loading={read.status === 'loading'}
+      failed={read.status === 'error'}
       onLoadMore={readOn}
       testId="task.rule-runs.page"
       rowAttributes={(item) => ({ 'data-testid': 'task.rule-runs.item', 'data-run': item.id })}

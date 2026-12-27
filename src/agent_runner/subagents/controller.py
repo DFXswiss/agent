@@ -144,6 +144,7 @@ from agent_runner.subagents.extensions import (
     finished_notifier,
     query_tools,
 )
+from agent_runner.subagents.guest_features import HARNESS_CORE, current_guest
 from agent_runner.subagents.instructions import Instruction
 from agent_runner.subagents.rules import child_limits, harness_line, initial_prompt
 from agent_runner.subagents.turns import Turns, passed_on
@@ -525,16 +526,21 @@ class Subagents:
             )
         request["initial_prompt"] = InitialPrompt(prompt_id=spec.operation_id, text=text, speaker=line).body()
         request["limits"] = child_limits(subagent_limits.of(self.env.desired)).body()
-        harness = request["harness"]
         line = harness_line(spec.parent_id, spec.task_id, current=await self.turns.current(session))
-        harness["context_markdown"] = str(harness["context_markdown"]).rstrip("\n") + "\n" + line
+        await self._add_line(session, request, line)
 
     async def resume_request(self, session: LocalSession, request: dict[str, Any]) -> None:
         """The `POST /v1/sessions` request of a resumed full child (`turns.py`): its limits and harness line."""
         request["limits"] = child_limits(subagent_limits.of(self.env.desired)).body()
-        harness = request["harness"]
         assert session.parent_id is not None
-        line = harness_line(session.parent_id, session.task_id, current=True)
+        await self._add_line(session, request, harness_line(session.parent_id, session.task_id, current=True))
+
+    async def _add_line(self, session: LocalSession, request: dict[str, Any], line: str) -> None:
+        """Add the harness line of a child, except for a guest with the change HARNESS-CORE, whose rules and session
+        block say the same."""
+        if await current_guest(self.env.db, session.vm_id, HARNESS_CORE):
+            return
+        harness = request["harness"]
         harness["context_markdown"] = str(harness["context_markdown"]).rstrip("\n") + "\n" + line
 
     # -- life of the children ------------------------------------------------------------------------------------

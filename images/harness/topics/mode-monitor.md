@@ -1,4 +1,4 @@
-<!-- when: the working mode monitor is on for this task: before you write its check or answer a hit -->
+<!-- when: that working mode is on for this task, or a prompt starts with "Platform job" -->
 <!-- for: main !hosted !analysis -->
 # Working mode: monitor
 

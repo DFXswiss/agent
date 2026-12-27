@@ -202,8 +202,8 @@ def reschedule(context: Any, wg_ids: Iterable[UUID]) -> int:
             LOG.info("reschedule.held session=%s", session_id)  # rolled back, left for a later pass
             _unjudged(context, session_id)
         except psycopg.errors.LockNotAvailable:
-            # a first child whose task or session row another transaction holds: rolled back, never waited for, left
-            # for a later pass; the sessions behind it are placed in this one
+            # a waiting child whose task or session row, or the placement lock, another transaction holds: rolled back,
+            # left for a later pass; the sessions behind it are placed in this one
             LOG.info("reschedule.child_held session=%s", session_id)
             _unjudged(context, session_id)
     return placed
@@ -402,7 +402,9 @@ def _one(
     1 when it got a device."""
     session_id, wg, waiting_child = waiting
     # ADR-1452: the occupancy of now, after the placement lock (the task and session rows are held; for a child with the
-    # switch on `_waiting` took it already, so this waits for nothing; else the wait of `develop`)
+    # switch on the audit lock is held already, so this waits only for a work start's judgement, which holds the
+    # placement lock alone, and at most `BRIEF_WAIT_MS`: `LockNotAvailable`, which `reschedule` catches; else the wait
+    # of `develop`)
     occupancy.lock(connection)
     # the disk reservations are read once, after the lock (`load.refreshed`): the read of `candidates` was always
     # replaced unread (V7 of the hub call inventory, as `load.decide`)

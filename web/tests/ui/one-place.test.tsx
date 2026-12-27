@@ -54,6 +54,8 @@ const OUTSIDE: Readonly<Record<string, string>> = {
   '/github/:owner/:repo/pull/:number/all': 'every link of that pull request, below its overview: "Show all {n}"',
   '/github/:owner/:repo/pull/:number/ci-starts/:wg':
     'every start of checks of that pull request in one workgroup, below its section "Heavy checks": "Show all starts"',
+  '/github/:owner/:repo/pull/:number/notes/:org':
+    'every note of tasks about that pull request in one organization, below its notes card: "Show all {n} notes"',
   '/github/:owner':
     'the overview page of a GitHub owner, reached by its address: that of the owner on GitHub with this host',
   '/github/:owner/tests': 'the test runs behind the figures of that page',
@@ -116,6 +118,9 @@ const VIEWS: Readonly<Record<string, string>> = {
   // their sub-pages lead there then, so every view of the pull requests has this one place
   OnePullsPage: 'src/ui/screens/open-pulls/routes.tsx',
   PullOverviewScreen: 'src/ui/screens/pull-overview/routes.tsx',
+  // ADR-1153 (amendment of 2026-12-26): when the hub merges, on its page of the category "Organization"
+  MergeRulesScreen: 'src/ui/screens/merge-rules/routes.tsx',
+  MergeRulesAllScreen: 'src/ui/screens/merge-rules/routes.tsx',
   // ADR-1811: the accounts and access of the members (`screens/members/AccessParts.tsx`), on the members page only - the
   // summary above the member card and a person's details in the dialog of its row's menu, no second list
   AccessSummary: 'src/ui/screens/members/MembersScreen.tsx',
@@ -131,6 +136,8 @@ const VIEWS: Readonly<Record<string, string>> = {
   // starts, on that pull request's page only; every start is its sub-page (`CiStartsAllScreen`)
   CiStartSection: 'src/ui/screens/github-pull/PullDeepLinkScreen.tsx',
   CiStartsAllScreen: 'src/ui/screens/github-pull/routes.tsx',
+  // ADR-2925: every note of tasks about one pull request, the list page of the notes card of its page
+  PullNotesAllScreen: 'src/ui/screens/github-pull/routes.tsx',
   MergeGrantsSection: 'src/ui/screens/wg-settings/WgSettingsScreen.tsx',
   MergeManagersSection: 'src/ui/merges/MergeGrantsSection.tsx',
   // ADR-1821: the first use of the one-step production release of DFXswiss/agent - the card on the workgroup's pull
@@ -951,6 +958,11 @@ const SUB_PAGES: Readonly<
     landing: '/o/:org/settings/issue-types',
     module: 'src/ui/screens/work-config/IssueTypesScreen.tsx',
   },
+  // every rule of when the hub merges, with the form that sets one (ADR-1153, amendment of 2026-12-26)
+  '/o/:org/settings/merge-rules/all': {
+    landing: '/o/:org/settings/merge-rules',
+    module: 'src/ui/screens/merge-rules/MergeRulesScreen.tsx',
+  },
   '/o/:org/settings/resolutions/all': {
     landing: '/o/:org/settings/resolutions',
     module: 'src/ui/screens/work-config/ResolutionsScreen.tsx',
@@ -1051,6 +1063,11 @@ const SUB_PAGES: Readonly<
   '/github/:owner/:repo/pull/:number/ci-starts/:wg': {
     landing: '/github/:owner/:repo/pull/:number',
     module: 'src/ui/cistart/CiStartsAll.tsx',
+  },
+  // every note of tasks about that pull request in one organization (ADR-2925): its notes card shows the newest five
+  '/github/:owner/:repo/pull/:number/notes/:org': {
+    landing: '/github/:owner/:repo/pull/:number',
+    module: 'src/ui/records/PullNotesAll.tsx',
   },
   // the rows behind the figures of a GitHub owner's page (ADR-2895)
   '/github/:owner/tests': {

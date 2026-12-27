@@ -377,3 +377,39 @@ def test_the_proposed_hardware_name_is_kept_until_a_new_one_comes(hub: HubHarnes
         assert _name_hint(hub, device) == expected
         client.close()
         assert wait_for(lambda: _presence(hub, device) == [])
+
+
+def _host_name(hub: HubHarness, device: uuid.UUID) -> str | None:
+    found: str | None = _rows(hub, "SELECT host_name FROM hub.device WHERE id = %s", device)[0][0]
+    return found
+
+
+@pytest.mark.parametrize("kind", ["platform", "org"])
+def test_the_host_name_is_kept_for_a_platform_device_only(hub: HubHarness, live: LiveHub, kind: str) -> None:
+    """ADR-3033: the header `Agent-Host-Name` of the upgrade; a platform device keeps its newest well-formed value, a
+    missing or malformed header keeps it, and an organization's own device never stores one."""
+    key = hub.keys.device(kind=kind)
+    device = key.principal.principal_id
+    assert device is not None
+    if kind == "org":  # an organization's own device connects only while it is a member of its organization
+        with hub.pool.connection() as connection:
+            connection.execute(
+                "INSERT INTO hub.org_member (org_id, principal_id, kind, role, joined_seq)"
+                " SELECT owner_org, id, 'device', 'device', 1 FROM hub.device WHERE id = %s",
+                (device,),
+            )
+    kept = "runner-07" if kind == "platform" else None
+    for header, expected in (
+        ("runner-07", kept),
+        (None, kept),  # no header: the stored name stays
+        ("runner-07.example.org", kept),  # not one label: ignored
+        ("localhost", kept),
+        ("runner-08", "runner-08" if kind == "platform" else None),
+    ):
+        headers = signed_headers(key, live.clock, "/v1/device/ws") | {"Agent-Device-Name": "Mac%20mini%20M6"}
+        client = live.device(key, headers=headers if header is None else headers | {"Agent-Host-Name": header})
+        assert client.hint() == HELLO
+        assert _host_name(hub, device) == expected
+        assert _name_hint(hub, device) == "Mac mini M6"  # the hardware name keeps its meaning
+        client.close()
+        assert wait_for(lambda: _presence(hub, device) == [])

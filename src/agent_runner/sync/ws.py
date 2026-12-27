@@ -52,6 +52,11 @@ while it is open (attached for the session, detached at its end).
 - The same request names the device's hardware (`agent_runner.hardware`, determined once per daemon) in the header
   `Agent-Device-Name` (percent-encoded UTF-8; left out when nothing is known): the proposal for the device's label,
   which an admin's client writes once while the device has none and the web shows while no label is known.
+- The same request names the device's own name, the first label of its host name
+  (`agent_runner.hardware.this_host_name`, read again for every connection), in the header `Agent-Host-Name`
+  (percent-encoded UTF-8; left out for none, an empty one or `localhost`; ADR-3033), whatever the hardware name is.
+  It is a display name only, never a choice of the runner: the hub keeps it for a platform device and drops it for an
+  organization's own device (E-76, E-78).
 - Reconnect backoff 1 s doubling to 30 s with ±20 % jitter, reset after a connection that stayed up 30 s
   (legacy `cmd_sync` rule). Redirects are never followed; no proxy is used.
 """
@@ -85,6 +90,7 @@ from agent_runner.vm import golden, records
 WS_TARGET = "/v1/device/ws"
 FEATURES_HEADER = "Agent-Features"
 NAME_HEADER = "Agent-Device-Name"
+HOST_HEADER = "Agent-Host-Name"
 VERSION_HEADER = "Agent-Runner-Version"
 COMMIT_HEADER = "Agent-Runner-Commit"
 FROZEN_VERSION = 11
@@ -508,6 +514,13 @@ def name_headers(name: str | None) -> dict[str, str]:
     return {} if proposal is None else {NAME_HEADER: quote(proposal, safe="")}
 
 
+def host_headers(host: str | None) -> dict[str, str]:
+    """The header `Agent-Host-Name` with the percent-encoded first label of the host name (none without one, for an
+    empty one or `localhost`; ADR-3033)."""
+    label = None if host is None else hardware.host_name(lambda: host)
+    return {} if label is None else {HOST_HEADER: quote(label, safe="")}
+
+
 HEARTBEAT_S = 15.0
 EARLY_BEAT_S = 0.25
 STABLE_S = 30.0
@@ -612,6 +625,7 @@ class WsClient:
         backoff: Backoff | None = None,
         connect: Connector = websocket_connect,
         device_name: Callable[[], str | None] = hardware.suggestion,
+        host_name: Callable[[], str | None] = hardware.this_host_name,
     ) -> None:
         self.context = context
         self.signer = signer
@@ -626,6 +640,7 @@ class WsClient:
         self.backoff = backoff or Backoff()
         self.connect = connect
         self.device_name = device_name
+        self.host_name = host_name
         self._name_headers: dict[str, str] | None = None
         self.connects = 0
         # True while a socket is open (metric `agent_runner_device_hub_connected`, RUN-15).
@@ -652,6 +667,16 @@ class WsClient:
                 name = None
             self._name_headers = name_headers(name)
         return self._name_headers
+
+    async def host_headers(self) -> dict[str, str]:
+        """`host_headers` of the host name, read again for every connection (a renamed computer reports its new name
+        with its next connection); a failure counts as unknown."""
+        try:
+            host = await asyncio.to_thread(self.host_name)
+        except Exception as exc:
+            self.line(f"host_name_failed error={type(exc).__name__}")
+            host = None
+        return host_headers(host)
 
     async def announcement(self) -> tuple[str, ...]:
         """`connection_features` of the context: `features` is computed in a thread, because `login_ready` looks the
@@ -812,7 +837,7 @@ class WsClient:
         """Keep the socket connected until `stopping`."""
         while not stopping.is_set():
             started: float | None = None
-            named = await self.name_headers()
+            named = {**await self.name_headers(), **await self.host_headers()}
             signed = self.signer.sign("GET", WS_TARGET, b"")
             try:
                 self.announced = await self.announcement()

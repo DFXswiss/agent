@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/pr.note.json",
+  "title": "audit detail pr.note",
+  "description": "detail of audit rows with action pr.note (ADR-2925): the device of the newest main session of the task responsible for a pull request reported the notice of the notes other tasks wrote about it delivered; the number of notes the notice covered, with the device as actor and the task as target. Metadata only (02-data-model.md section 2.9); every value is flat.",
+  "type": "object",
+  "properties": {
+    "step": {
+      "type": "string",
+      "enum": [
+        "delivered"
+      ]
+    },
+    "notes": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 10
+    }
+  },
+  "required": [
+    "step",
+    "notes"
+  ],
+  "additionalProperties": false
+}
