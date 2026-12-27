@@ -10,7 +10,7 @@ import logging
 import select
 import threading
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from typing import Any, LiteralString
 
@@ -64,6 +64,16 @@ class HubPool(ConnectionPool[psycopg.Connection[Any]]):
     general: HubPool | None = None
     opener: Opener | None = None
     """The thread that opens the connections of the served hub's lanes, one for both (`agent_hub.db.opener`)."""
+    carrier: Callable[[Sequence[str]], object] | None = None
+    """Who sends the event notifications of the lent connections after their commits (`carry`)."""
+
+    def carry(self, carrier: Callable[[Sequence[str]], object] | None) -> None:
+        """From the next lending on, `carrier` sends the event notifications of this pool's transactions, in both
+        lanes, once they are committed (`agent_hub.http.timing.TimedConnection.hold`); None: each storing transaction
+        notifies itself. The live bus of the process sets itself while it runs (`agent_hub.stream.service`)."""
+        self.carrier = carrier
+        if self.general is not None:
+            self.general.carry(carrier)
 
     def getconn(self, timeout: float | None = None) -> psycopg.Connection[Any]:
         general = self.general
@@ -81,6 +91,8 @@ class HubPool(ConnectionPool[psycopg.Connection[Any]]):
                     connection.close()
                     super().putconn(connection)
                 else:
+                    if isinstance(connection, TimedConnection):
+                        connection.carrier, connection.held = self.carrier, ()
                     return connection
         finally:
             pool_waited(time.perf_counter() - begun)

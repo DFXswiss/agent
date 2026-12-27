@@ -68,7 +68,7 @@ registration runs in one transaction:
    - H3c a release (ADR-695 addendum of 2026-12-14, `agent_hub.operations.releases`): a `github.merge` is `rejected`
      with `runner_outdated` when its registration names no `merge_release` (a device that does not know the code reads
      `rights_denied`, `agent_hub.compat`), and with `merge_release_base` when its base
-     or head is a release branch or could not be read - a person merges releases;
+     or head is a release branch or could not be read - a session merges no release;
    - H3d a session's merge is the hub's merge request (ADR-1905, the owner's decision of 2026-12-21, superseding the
      session refusal of ADR-1433): a `github.merge` whose registration names no `merge_target` is `rejected` with
      `runner_outdated` (a runner before it would merge on the device: fail closed); an accepted one asks the hub's
