@@ -207,3 +207,8 @@ The amendment of 2026-12-24 stood in the code as such a constant; it is now one 
   A pull request that adds or widens a constant with such a rule has a merge blocker (`REVIEW.md`, "Three classes of finding").
   The constants that stood in the code before are listed in the pull request of this amendment (#2951) for the owner's decision.
 - Contract: `contracts/changes/ADR-1153-merge-rules.md`.
+
+## Amendment (2026-12-26): a reduced Review 2 of a conflict resolution counts for the merge
+
+While the review records decide, a head whose line holds nothing but merges of the base since its last clean reviews gets a Review 1 and a Review 2 that read only the conflict resolutions ([ADR-3099](3099-the-review-of-a-conflict-resolution-reads-only-the-resolution.md)).
+Both are records that name exactly the merged head, so decision 1 holds unchanged and both count for the merge.
