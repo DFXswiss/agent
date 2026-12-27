@@ -446,14 +446,23 @@ def test_an_answer_above_its_bound_is_logged_never_cut(
     assert "subscriptions_usage_over_answer" not in caplog.text
 
 
-def test_the_use_of_another_organization_and_outside_the_workspace_stays_hidden(meter: Meter) -> None:
+@pytest.mark.parametrize("kind", BOTH)
+def test_the_use_of_another_organization_and_outside_the_workspace_stays_hidden(meter: Meter, kind: str) -> None:
     """The use of a workspace subscription by another organization's sessions is not the member's to see (ADR-896
-    section 2); another owner's subscription outside the workspace keeps the caller's row only (ADR-103 section 3)."""
+    section 2); another owner's subscription outside the workspace keeps the caller's row only (ADR-103 section 3).
+    The workspace has a subscription of the first program by its owner's release, one of the second by holding it."""
     writer, reader, admin = meter.scene.writer, meter.scene.reader, meter.scene.admin
     elsewhere = new_id()
-    shared = _record(meter, reader, primary=False)
-    _use(meter, shared, reader, orgs=[meter.desk.org])
-    theirs = _record(meter, reader, primary=True)  # the reader's own sessions only: no workspace subscription
+    if kind == FIRST:
+        holder = reader.id
+        shared = _record(meter, reader, primary=False)
+        _use(meter, shared, reader, orgs=[meter.desk.org])
+    else:
+        holder = meter.desk.org
+        shared = _second(meter, holder, primary=False, organization=True)
+    # the reader's own sessions only: no workspace subscription
+    theirs = _record(meter, reader, primary=True, kind=kind)
+    owners = {shared: holder, theirs: reader.id}
     now = meter.hub.clock()
     for record, person, org, tokens in (
         (shared, reader, meter.desk.org, 100),
@@ -467,7 +476,7 @@ def test_the_use_of_another_organization_and_outside_the_workspace_stays_hidden(
             " input_tokens, output_tokens, cache_read_tokens, cache_write_tokens)"
             " VALUES (%s, %s, %s, %s, %s, %s, 1, %s, 0, 0, 0)",
             record,
-            reader.id,
+            owners[record],
             person.id,
             org,
             new_id(),
@@ -475,7 +484,10 @@ def test_the_use_of_another_organization_and_outside_the_workspace_stays_hidden(
             tokens,
         )
     found = {entry["subscription_id"]: entry for entry in _usage(writer, "period=week")["subscriptions"]}
-    assert set(found) == {shared, theirs}
+    assert {record: (entry["owner_id"], entry["provider"]) for record, entry in found.items()} == {
+        shared: (holder, BOTH[kind]),
+        theirs: (reader.id, BOTH[kind]),
+    }
     entry = found[shared]
     assert (entry["workspace"], entry["total"]["tokens"]) == (True, 110)
     # the shares stay those of all tokens on the subscription

@@ -18,7 +18,7 @@ from agent_hub.subscriptions import sessions, usage
 from agent_hub.subscriptions.outbox import SLOT, slot_of
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.usage.support import Meter
-from tests.platform.hub.usage.test_subscription_usage import COUNTS, _prompts, _push, _record, _second, _use
+from tests.platform.hub.usage.test_subscription_usage import BOTH, COUNTS, _prompts, _push, _record, _second, _use
 
 TOKENS = sum(COUNTS.values())
 """The tokens of one pushed request (input + output + cache read + cache write)."""
@@ -215,9 +215,10 @@ KEY = "01930050-0000-7000-8000-000000000060"
 OWNER = "01930050-0000-7000-8000-000000000061"
 
 
-def test_the_usage_lists_every_session_per_person(meter: Meter) -> None:
+@pytest.mark.parametrize("kind", BOTH)
+def test_the_usage_lists_every_session_per_person(meter: Meter, kind: str) -> None:
     writer, reader = meter.scene.writer, meter.scene.reader
-    primary = _record(meter, writer, primary=True)
+    primary = _record(meter, writer, primary=True, kind=kind)
     first_task, first = meter.session("subscription")
     second_task, second = meter.session("subscription")
     _prompts(meter, first_task, writer, reader)
@@ -226,6 +227,7 @@ def test_the_usage_lists_every_session_per_person(meter: Meter) -> None:
     assert _push(meter, second, primary, triggered_by=writer.id) == ("ok", None)
     assert _push(meter, second, primary, triggered_by=writer.id) == ("ok", None)
     [entry] = _get(writer, f"/v1/me/subscriptions/usage?period=week&subscription={primary}")["subscriptions"]
+    assert entry["provider"] == BOTH[kind]
     mine, theirs = entry["people"]
     assert (mine["user_id"], theirs["user_id"]) == (writer.id, reader.id)
     newest = format_time(slot_of(meter.hub.clock()) + timedelta(minutes=5))
