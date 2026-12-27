@@ -54,7 +54,8 @@ Amended by #3305 (2026-12-27): the figures are ordered and fetched (point 9), ev
    Until #3305 such a rest was left out and made `prepared` false for every reader, so another organization's late rows changed an answer that held none of them.
    The read lies outside the request (point 9), so it may take several statements; it is longer the more the job left (Measured), and the orders behind it wait that long.
    Only a past that is not summed is still left out, because a whole one can hold millions of rows.
-   When it holds use of the answer, the answer says so: `prepared` is false (`contracts/changes/SUB-HOURS-PREPARED.md`), as the course of "net free" says it ([ADR-2721](2721-read-the-course-from-prepared-rows-only.md)).
+   Only use that counts in the answer itself decides that, by the rule of its sums ([ADR-896](896-workspace-members-see-the-use-of-the-workspace.md) §2); neither other use nor how far back the job has still to sum does.
+   When the past holds such use, the answer says so: `prepared` is false (`contracts/changes/SUB-HOURS-PREPARED.md`), as the course of "net free" says it ([ADR-2721](2721-read-the-course-from-prepared-rows-only.md)).
    Otherwise it equals the sum of the five-minute rows of that moment.
    The web names the state above the bars and `agent-platform` in a `note`; it ends by itself with the passes of the job.
    Until #3305 only a request with `partial=true` was read this way, and every other one read all that was not summed, however long that took, because a client from before the field would have shown a part as the whole.

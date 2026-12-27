@@ -139,6 +139,7 @@ The workflow files of the other core repositories are not scanned here; part 5 c
 1. Pure code, unreachable (this pull request so far): nothing calls `agent_hub.prflow`.
 2. Shadow: a hub job records the intents of every pull request of the core repositories in an append-only table, behind the switch `hub_pr_orchestration` (`src/agent_hub/features.json`); it writes nothing on GitHub.
 3. Parity: part 1's shadow comparison lists every difference between the recorded intents and what the guard, the CI gate and the coordinator did; zero unexplained differences per repository before step 4.
+   How the comparison works is the addendum "The parity comparison"; its evidence is still missing.
 4. Live per repository: the executor of part 2 carries out the intents of a migrated repository; part 5 moves people to Triage; part 6 retires the guard.
 5. Rollback at every step: switching the repository or the switch off stops the intents; the guard and the gate stay installed until part 6 removes them.
 
@@ -212,7 +213,8 @@ The second review of this ADR's first pull request found seven defects, and the 
 - Step 3 was planned as an adapter of `agent_hub.mergepolicy.assess`; as built in pull request #1674 it is the assessor of the hub's own facts (`facts.FactsAssessor`, the addendum below), and the decision engine keeps its own shadow comparison until it shows parity.
 - Step 4, now that #1660 is on `develop`: a recorded `merge_request` enters the executor's queue with `agent_hub.merging.requests.enqueue_automatic` (origin `coordinator`, the intent's key as the idempotency key), only after the parity of section 6 step 3, and still in the shadow while the executor's switch `merge_executor` is off.
 - The queue takes a workgroup, which a core pull request has only through its linked task: an unlinked pull request is never enqueued automatically and stays with a person's request.
-  Since 2026-12-27 a pull request whose linked tasks are all closed counts as unlinked as well.
+  Since 2026-12-27 a pull request counts as unlinked as well while it has no link auto-merge would still take: one owned by an open task, without an outcome and not ended.
+  A task that only read the pull request or commented on it owns no link, so its workgroup orders no merge.
 - The queue refuses a release base, so a merge request with `needs_person` never enters it automatically; it stays a person's request through the Agent.
 - The executor revalidates every request with its own assessor, which stays `Unassessed` (every request refused `assessment_unavailable`) until the decision engine of ADR-1658 is wired into it.
 - As built in pull request #1674: the switch `hub_pr_merge_handoff` (set in `src/agent_hub/features.json`, read only while `hub_pr_orchestration` is on) makes the job hand each merge request it has just recorded to the queue (`agent_hub.prflow.handoff`), in a savepoint of the pull request's transaction.
@@ -227,7 +229,7 @@ The second review of this ADR's first pull request found seven defects, and the 
 - The facts count only while auto-merge itself may decide on them (`hubfacts.fresh`); otherwise there is no assessment and the job plans only what needs none.
 - The merge is allowed when `first_missing` names nothing under the link's default conditions, with the switch and the merge account taken as given; a head in no class stays a person's request through the Agent.
 - A person's merge order, the link's own conditions, the workgroup's switch and the merge account are not read by the assessor: the executor of ADR-1660 revalidates every request against them before it merges.
-  Since 2026-12-27 it does so for the link's own conditions and the merge account as well, and for a closed task (`link_conditions`, `no_merge_account`, `task_closed`; ADR-1660 section 4); a pull request whose link has conditions of its own stays with auto-merge.
+  Since 2026-12-27 it does so for the link's own conditions and the merge account as well, and for a pull request without a link auto-merge would still take (`link_conditions`, `no_merge_account`, `task_closed`; ADR-1660 section 4); a pull request whose link has conditions of its own stays with auto-merge.
 - `light` follows the facts the CI gate of ADR-902 decides by (`red_checks`, `light_missing`, `checks`), and only a person's hold (`draft_hold` `held`) is a hold; an unread timeline never sends a pull request back to draft.
 - The hub's own status `agent/hub` is no check of the head (`hubfacts.HUB_STATUS`), so the explanation never counts against the head it explains.
 - Its delivery back to the hub moves no `hub.core_pull.changed_at`, so the facts stay fresh after the hub's own write and the explanation is not followed by `assessment_pending` and back again.
@@ -422,6 +424,32 @@ The second review of this ADR's first pull request found seven defects, and the 
   - When a session already got the job for the head, the hub's recorded re-run is `stale` (`coordinator.machine.ordered_rerun`).
   - A decision of the coordinator locks the driver state of its task, and the claim of a re-run holds the same rows, so of the two one is always first and the other one reads it; a claim that finds a row locked waits for the next pass.
 
+## Addendum: the parity comparison (section 6 step 3, pull request #3287)
+
+This addendum gives the means of step 3, not its evidence: no parity is shown until the released comparison has run in production and its result was read.
+DEV and STG cannot give it, since they have no access to the core repositories (ADR-1759 section 0).
+
+- The job `prflow.parity` (`agent_hub.prflow.parity_store`) compares, per listed and coordinated repository, one ended UTC day after another, each at least six hours after its end.
+  It runs outside every request while `hub_pr_orchestration` is on, reads the hub's own tables alone and changes no decision.
+- `agent_hub.prflow.parity` compares in both directions: a recorded intent without what it asks for, and something that happened without an intent.
+  - A review is compared with the reviews of the head and the coordinator's jobs, a fix or a conflict with those jobs and the auto-fix orders.
+  - A start, re-run or cancel is compared with the mirrored runs of the light workflows.
+  - Ready and a draft hold are compared with the draft changes the reader kept, a merge request with the merge of exactly its head.
+- Every case is one of four results:
+  - `agree`, with the cause `own_write` where the hub carried the intent out itself, which shows the write and not that another path decided the same;
+    an intent whose own write ended `stale`, refused or failed never agrees with a fact and is judged by that end;
+  - `explained`, only by an entry of the closed catalogue `parity.EXPLAINED`, which names the rule that intends the difference and which the kept rows must prove;
+  - `unexplained`, every other difference;
+  - `not_judged`, where the hub keeps no fact that decides, never counted as agreement.
+- Never judged are `status` (nobody else writes it), `ask` (the coordinator's row keeps no reason) and `ci_approve` (the mirror keeps no approval).
+- A step whose state lasted less than one pass of the planner is not judged either (`between_passes`): the hub often merges within seconds of Ready, and the planner looks once a minute.
+  It is no explained difference, so a day with many of them shows few compared cases instead of parity.
+- The result is recorded as audit rows `pr.parity` in the default workgroup of the repository's organization, whose members read the same intents already; so a session of that workgroup reads it with `list_audit`.
+  - Per day and repository: the count of every kind, result and cause, at most 100 unexplained cases with number, head, kind, cause and time, and last the totals (`compared`).
+  - `no_data` marks a day without a compared case, and `unread` counts the pull requests that were not judged since they have more rows than a statement reads; neither is parity.
+  - Any other error records nothing: the repository's day stays due, and a later pass compares it whole, up to seven days back.
+- Limits: the mirror does not keep who started, re-ran or cancelled a run, so such an act without an intent stays unexplained where no rule covers it, and a session's act under a person's account reads as the person's.
+
 ## Consequences
 
 - No GitHub command, label or bot comment starts or permits anything in a migrated repository; the hub alone decides from validated facts.
@@ -431,6 +459,7 @@ The second review of this ADR's first pull request found seven defects, and the 
 
 ## Open points and handoffs
 
+- Step 3: the evidence of parity from production, read from the audit rows `pr.parity` (addendum "The parity comparison").
 - Part 1: the fields of `plan.Assessment` (review state per run, light state with `not_required`, holds, Ready and merge allowance) for exactly one head.
 - Part 2: the record behind `writepath.Grant`, the installation that carries out an allowed write, and the intake of `merge_request` with `needs_person`.
 - Part 4: the explanation of `agent/hub` and the deferred intents shown through the Agent API.

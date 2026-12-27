@@ -257,16 +257,17 @@ async def get_subscriptions_usage(
     until: str | None = None,
     session: str | None = None,
     task: str | None = None,
-) -> dict[str, Any]:
+    subscription: str | None = None,
+) -> Response:
     user, now = user_id(principal), context.clock()
     name, fixed = usage.checked(period, since, until, now)
-    narrow = usage.narrowed(session, task)
+    narrow = usage.narrowed(session, task, subscription)
 
     def work(connection: Any) -> dict[str, Any]:
         platform = platform_state(connection, context.config.platform_root_key)
         return usage.answer(connection, user, name, fixed, now, narrow=narrow, platform=platform)
 
-    return await _in_transaction(context, work)
+    return await _encoded(await _in_transaction(context, work))
 
 
 @router.get(

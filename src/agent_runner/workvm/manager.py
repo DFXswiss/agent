@@ -158,7 +158,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from functools import cached_property, partial
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 from agent_runner import bulkio, sealfile, vm_size
 from agent_runner.admission import (
@@ -348,7 +348,8 @@ HELD_SECONDS = 30.0
 STORE_SECONDS = 2.0
 """How long the boundary guard waits for the store before it ends VMs without its answer (`_in_time`)."""
 END_AGAIN_SECONDS = 5.0
-"""How long the boundary guard waits between two tries to end a VM it deletes, while Lima refuses (`_guard_one`)."""
+"""How long the boundary guard waits before it asks Lima again: for the end of a VM it deletes (`_end_and_delete`) and
+for the VMs of a slot Lima could not list."""
 NOT_THE_VOLUME = frozenset({"instance_present", "relist_failed", "not_relisted"})
 """The causes of `WorkVms.instance_held` that do not say the volume is away: answered with `NOT_RESUMED`."""
 UNAVAILABLE = {"boundary": NO_BOUNDARY, "volume": NO_VOLUME}
@@ -1385,6 +1386,8 @@ class WorkVms:
         """The last failed implicit start per scope that no waiting call saw: its failure goes once to the next call."""
         self.base_locks: dict[int, asyncio.Lock] = {}
         """Per slot: held while a clone is made from the slot's base and while its bases are deleted (`_base_lock`)."""
+        self.guarding = False
+        """A round of the network guard ends VMs and has not renewed every keep time yet (`guard_pass`)."""
         self.parked_deleting: set[str] = set()
         """Stopped VMs being deleted while another VM holds their slot (`_mark_deleting`): their resume waits."""
         self.places: dict[tuple[str, str], Place] = {}
@@ -2770,15 +2773,16 @@ class WorkVms:
 
     async def _drop_one_stopped(self) -> bool:
         """Give the disk of a stopped VM back to a waiting request (the disk room is short; a stopped VM holds no
-        slot): the oldest that held nothing unsaved (`_saved`), else the oldest. The reason of the deletion is
-        `idle`. True when it left the stopped VMs: a stopped VM whose slot another VM holds and that Lima
-        did not delete stays stopped (`_delete_parked`), so the request waits for the next wake instead of asking Lima
-        again at once."""
-        stopped = await records.live(self.deps.db, "stopped")
+        slot): the oldest that held nothing unsaved (`_saved`), else the oldest, none a call waits for (`_resuming`).
+        The reason of the deletion is `idle`. True when it left the stopped VMs: a stopped VM whose slot another VM
+        holds and that Lima did not delete stays stopped (`_delete_parked`), and one a call started again meanwhile
+        stays as well, so the request waits for the next wake instead of asking Lima again at once. None goes while the
+        network boundary does not hold: its session cannot fetch its files then (`delete`, `claim`)."""
+        stopped = [vm for vm in await records.live(self.deps.db, "stopped") if not self.resuming[vm.id]]
         if not stopped:
             return False
         oldest = next((vm for vm in stopped if self._saved(vm)), stopped[0])
-        await self.delete(oldest, reason="idle")
+        await self.delete(oldest, reason="idle", claim="disk")
         return not await self._still_usable(oldest.id)
 
     async def can_start(self, cpus: int, *, kind: str = WORK) -> bool:
@@ -3579,6 +3583,7 @@ class WorkVms:
         saved_for: Mapping[str, str | None] | None = None,
         began: str | None = None,
         ask: bool = True,
+        claim: Literal["age", "disk"] | None = None,
     ) -> bool:
         """Tear the VM down (temporary VMs, ADR-059 decision 8): record its runs, keep their logs, delete it, record
         its runtime. Shielded: a cancelled caller never leaves a VM half torn down. True when this call deleted it (a
@@ -3594,7 +3599,11 @@ class WorkVms:
         since the same stop with nothing unsaved and without a call, while exactly these sessions could still use it and
         are suspended - looked at under the VM's lock, in one step with the mark (`_mark_deleting`); else False. With
         `began` (the cleanup of a failed start) nothing is deleted once a newer start of the VM began
-        (`_newer_start`). `ask` False: its processes ended already, so its jobs are settled without asking it."""
+        (`_newer_start`). `ask` False: its processes ended already, so its jobs are settled without asking it. With
+        `claim` (a stopped VM that goes for its `age` or for its `disk`) only a VM goes that is still stopped since the
+        stop the caller read and that no call waits for, while the network boundary holds and no round of its guard
+        runs: a call may have started it again meanwhile, and the guard renews its keep time (`_mark_deleting`). For its
+        age it must still be past its keep time then (`_expired`)."""
         work = self._delete(
             vm,
             reason=reason,
@@ -3605,6 +3614,7 @@ class WorkVms:
             saved_for=saved_for,
             began=began,
             ask=ask,
+            claim=claim,
         )
         return await asyncio.shield(asyncio.create_task(work, name=f"{TEARDOWN}{vm.id}"))
 
@@ -3620,14 +3630,17 @@ class WorkVms:
         saved_for: Mapping[str, str | None] | None = None,
         began: str | None = None,
         ask: bool = True,
+        claim: Literal["age", "disk"] | None = None,
     ) -> bool:
         found: set[str] = set() if holders is None else holders
         async with self._lock(vm.id):
-            current = await records.get(self.deps.db, vm.id)
+            # the boundary may have failed while this waited for the lock
+            current = None if claim and not await self._boundary_holds() else await records.get(self.deps.db, vm.id)
             if (
                 current is None
                 or current.state == "deleted"
                 or self._newer_start(vm, began)
+                or (claim and (current.state != "stopped" or current.stopped_at != vm.stopped_at))
                 or (saved_for is not None and (current.stopped_at != vm.stopped_at or not self._saved(current)))
             ):
                 return False
@@ -3640,7 +3653,7 @@ class WorkVms:
             # that begins now finds the VM not running and starts nothing in it (`ensure_running`). The mark and the
             # look at the slot are one step under the slot lock (store work only): a stopped VM whose slot another VM
             # holds is not marked (`_mark_deleting`, `_delete_parked`)
-            marked = await self._mark_deleting(current, reason, saved_for)
+            marked = await self._mark_deleting(current, reason, saved_for, claim)
             if not marked:  # None: it started or its session came back meanwhile, and it stays
                 return marked is False and await self._delete_parked(current, reason=reason, by=by)
             if (unless_busy or keep_for is not None) and self.calls[vm.id]:
@@ -3702,7 +3715,11 @@ class WorkVms:
         return current is not None and current.state not in ("deleting", "deleted")
 
     async def _mark_deleting(
-        self, vm: WorkVm, reason: str, saved_for: Mapping[str, str | None] | None = None
+        self,
+        vm: WorkVm,
+        reason: str,
+        saved_for: Mapping[str, str | None] | None = None,
+        claim: Literal["age", "disk"] | None = None,
     ) -> bool | None:
         """Mark the VM `deleting` (True) - one step with the look at its slot under the slot lock, store work only, so
         no start takes the slot of a stopped VM between the look and the mark. A stopped VM whose slot another VM holds
@@ -3710,21 +3727,49 @@ class WorkVms:
         unique violation and every release, replacement or sweep of such a VM ended in an error, the VM kept for good
         (2026-12-16). It is remembered in `parked_deleting` instead - its resume waits meanwhile (`_resume_queued`) -
         and False returned. None: the stopped VM started meanwhile, or - with `saved_for` - a session that may use it
-        came back (it may be idle, waiting for a test run or a review, without a call)."""
+        came back (it may be idle, waiting for a test run or a review, without a call), or - with `claim` - it was
+        stopped again, its keep time renewed or a call waits for its start. The guard renews it without this lock, so
+        the mark itself asks for the same stop (`_mark_stopped`), nothing is awaited between that look and
+        `parked_deleting`, and a round of the guard that ran during the look may have renewed it after the store read
+        it."""
         async with self.slot_lock:
             if vm.state == "stopped":
+                held = vm.slot in await records.vm_slots(self.deps.db)  # taken only under this lock
+                guard = (self.guarding, self.guard_rounds)
                 current = await records.get(self.deps.db, vm.id)
                 if current is None or current.state != "stopped":
+                    return None
+                guarded = self.guarding or guard != (False, self.guard_rounds)  # one runs, or ran during the look
+                same = current.stopped_at == vm.stopped_at and (claim != "age" or self._expired(current))
+                if claim and (guarded or not same or self.resuming[vm.id]):
                     return None
                 if saved_for is not None:
                     users = await records.suspended_users(self.deps.db, vm.task_id, session_id=vm.session_id)
                     if users != saved_for or not self._saved(current):
                         return None
-                if vm.slot in await records.vm_slots(self.deps.db):
+                if held:
                     self.parked_deleting.add(vm.id)
                     return False
+                if claim:
+                    return await self._mark_stopped(vm, reason)
             await records.update(self.deps.db, vm.id, state="deleting", delete_reason=reason)
             return True
+
+    async def _mark_stopped(self, vm: WorkVm, reason: str) -> bool | None:
+        """Mark the stopped VM `deleting` while its stop is still the same one (True), under the slot lock. None: it is
+        not, or a call began to wait for the VM during the mark - its start still waits for this lock, so the row goes
+        back to `stopped` before that start looks at it."""
+        if not await records.claim_stopped(self.deps.db, vm, reason):
+            return None
+        if self.resuming[vm.id]:
+            await records.update(self.deps.db, vm.id, expect=("deleting",), state="stopped", delete_reason=None)
+            return None
+        return True
+
+    def _expired(self, vm: WorkVm) -> bool:
+        """Whether the stopped VM was kept for its whole time (`decisions.idle.workvm_keep_stopped_s`)."""
+        keep = timedelta(seconds=self.deps.settings.keep_stopped_seconds)
+        return self.deps.now() - (vm.stopped_at or vm.last_used_at) >= keep
 
     async def _delete_parked(self, vm: WorkVm, *, reason: str, by: str | None) -> bool:
         """Delete a stopped VM whose slot another VM holds (`_mark_deleting`; called under the VM's lock), outside the
@@ -4575,21 +4620,24 @@ class WorkVms:
         (`idle`); run and browser VMs belong to their run or browser session. Returns the IDs of both. Nothing while
         the volume of the slot homes is away (`volume_away`); a VM whose job list cannot be read is stopped only after
         a fresh look at it, and not when a look found it away since the list was asked for (`volume_gone`). A stopped VM
-        is kept while the network boundary does not hold: no session can fetch its files then (`guard_pass`)."""
+        is kept while the network boundary does not hold: no session can fetch its files then (`guard_pass`). One a call
+        started again or whose keep time the guard renewed since this pass read it stays too (`delete`, `claim`)."""
         if await self.volume_away():
             return []
         changed: list[str] = []
-        keep = timedelta(seconds=self.deps.settings.keep_stopped_seconds)
         for vm in await records.live(self.deps.db, "stopped"):
-            if self.deps.now() - (vm.stopped_at or vm.last_used_at) < keep or not await self._boundary_holds():
+            if not self._expired(vm) or not await self._boundary_holds():
                 continue
-            if await self._step("idle_pass", f"workvm_id={vm.id}", self.delete(vm, reason="idle")):
-                changed.append(vm.id)
+            await self._step("idle_pass", f"workvm_id={vm.id}", self._expire(vm, changed))
         for vm in await records.live(self.deps.db, "running"):
             if vm.scope in OWNED_SCOPES or self.calls[vm.id]:
                 continue
             await self._step("idle_pass", f"workvm_id={vm.id}", self._idle_one(vm, changed))
         return changed
+
+    async def _expire(self, vm: WorkVm, changed: list[str]) -> None:
+        if await self.delete(vm, reason="idle", claim="age"):
+            changed.append(vm.id)
 
     async def _idle_one(self, vm: WorkVm, changed: list[str]) -> None:
         await self._settle_runs(vm, ended=None)
@@ -5188,13 +5236,17 @@ class WorkVms:
             return []
         stopped: list[str] = []
         removed: list[str] = []
+        self.guarding = True
         try:
-            await _to_the_end(asyncio.create_task(self._guard_all(stopped, removed), name=f"{TEARDOWN}guard"))
+            try:
+                await _to_the_end(asyncio.create_task(self._guard_all(stopped, removed), name=f"{TEARDOWN}guard"))
+            finally:
+                if stopped or removed:
+                    self.deps.log(f"runner.workvm boundary_failed stopped={len(stopped)} deleted={len(removed)}")
+            for vm in await _in_time(records.live(self.deps.db, "stopped")):
+                await _in_time(records.update(self.deps.db, vm.id, expect=("stopped",), stopped_at=self.deps.now()))
         finally:
-            if stopped or removed:
-                self.deps.log(f"runner.workvm boundary_failed stopped={len(stopped)} deleted={len(removed)}")
-        for vm in await _in_time(records.live(self.deps.db, "stopped")):
-            await _in_time(records.update(self.deps.db, vm.id, expect=("stopped",), stopped_at=self.deps.now()))
+            self.guarding = False
         return stopped + removed
 
     async def _guard_all(self, stopped: list[str], removed: list[str]) -> None:

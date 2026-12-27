@@ -26,6 +26,7 @@ from tests.platform.hub.merging.support import (
     grants_path,
     managers_path,
     open_order,
+    own,
     pull,
     requests_path,
     session_client,
@@ -180,7 +181,7 @@ def test_neither_a_session_nor_the_hubs_own_paths_need_a_merge_manager(checkpoin
     policy.configure(assessor=engine)  # each request is pinned to the engine's policy version
     made: dict[str, Any] = {}
     for number, origin in ((74, "auto_merge"), (75, "merge_order"), (76, "coordinator")):
-        pull(checkpoints, number)
+        own(checkpoints, number, pull(checkpoints, number))
         extra = {"order": order} if origin == "merge_order" else {}
         with hub.pool.connection() as connection, connection.transaction():
             made[origin] = requests.enqueue_automatic(

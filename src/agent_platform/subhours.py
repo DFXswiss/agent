@@ -217,7 +217,7 @@ def _workspace_hours(account: Account, args: Any, _context: Context) -> dict[str
 
 
 def register(tree: Tree) -> None:
-    group = tree.group("subscriptions", "Claude subscriptions logged in on a platform device")
+    group = tree.group("subscriptions", "Claude and ChatGPT subscriptions logged in on a platform device")
     sub = tree.command(
         group,
         "hours",

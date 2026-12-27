@@ -326,8 +326,7 @@ LATE_PAGE = 10_000
 """The late rows each further statement takes at most (`rest`)."""
 BOUNDED = (
     "f AS MATERIALIZED (SELECT coalesce(min(folded_from), 'infinity'::timestamptz) AS lo,"
-    " coalesce(min(folded_to), 'infinity'::timestamptz) AS hi,"
-    " coalesce(min(fill_to), 'infinity'::timestamptz) AS goal FROM hub.usage_day_fill WHERE source = '{source}'),"
+    " coalesce(min(folded_to), 'infinity'::timestamptz) AS hi FROM hub.usage_day_fill WHERE source = '{source}'),"
     " r AS MATERIALIZED (SELECT v.begins, greatest(v.begins, v.newest - interval"
     f" '{RAW_HOURS} hours') AS lo, v.hi FROM f CROSS JOIN LATERAL (VALUES"
     " (greatest(f.hi, %(since)s::timestamptz), %(newest)s::timestamptz, %(cut)s::timestamptz),"
@@ -340,16 +339,16 @@ every state: of the hours after the summed ones the newest `RAW_HOURS` up to `ne
 (from `cut`), and nothing of the past, which the job sums (without a mark nothing is summed, and all of the span is
 past); `l`: the oldest late rows. What this leaves out names `WHOLE`."""
 WHOLE = (
-    "ARRAY[(SELECT greatest(f.goal, %(since)s::timestamptz) >= least(f.lo, %(cut)s::timestamptz)"
-    " AND NOT coalesce({first} < least(f.goal, %(cut)s::timestamptz), false) FROM f)::int::bigint,"
+    "ARRAY[(SELECT NOT coalesce({first} < least(f.lo, %(cut)s::timestamptz), false) FROM f)::int::bigint,"
     " (SELECT extract(epoch FROM r.begins)::bigint FROM r WHERE r.lo > r.begins),"
     f" (SELECT max(l.id) FROM l HAVING count(*) = {LATE_READ})]"
 )
-"""What the first statement leaves out, of the same moment as its figures (`Left`): 1 when no slot of the span lies in
-the past that is not summed, else 0, which ends by itself; where the hours after the summed ones begin when it did not
-read them all, else null; the last late row it read when there may be more, else null. `rest` reads the last two.
-`first`: the asker's first slot of the span, by an index, which tells whether there is use older than the past the job
-knows: most spans begin before the use does, and nothing is missing there."""
+"""What the first statement leaves out, of the same moment as its figures (`Left`): 1 when no slot that counts in the
+answer lies in the past that is not summed, else 0, which ends by itself; where the hours after the summed ones begin
+when it did not read them all, else null; the last late row it read when there may be more, else null. `rest` reads the
+last two. `first`: the first slot of the span that counts in the answer, by an index: only such a slot before the summed
+hours is missing, whether the job knows of it yet or not. How far back the job has still to sum (`fill_to`) says nothing
+here, as any organization's use moves it (ADR-896 section 2)."""
 Left = tuple[int, int | None, int | None]
 SNAPSHOT = "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"
 """The first statement of an answer's transaction: all of its statements read one moment, so a late row or an hour the

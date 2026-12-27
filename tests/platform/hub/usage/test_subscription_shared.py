@@ -81,6 +81,9 @@ def test_only_the_subscriptions_the_callers_sessions_may_use_are_listed(meter: M
         (both, {"pool": False, "orgs": [org]}, reader.id),
         (shared, {"pool": False, "orgs": [org]}, reader.id),
     ]
+    # each names its provider, although the caller can open none of these records
+    assert [row["provider"] for row in _shared(writer)] == ["claude", "claude"]
+    assert writer.browser.get(f"/v1/subscriptions/{shared}").status_code == 404
     # the caller's own record is another member's shared one
     assert own in {row["id"] for row in _shared(reader)}
     # somebody who is no member of the organization sees none of them
@@ -294,8 +297,8 @@ def test_a_shared_subscription_with_its_reading_state_and_the_callers_use(meter:
     ]
     assert row["tasks"][0]["last_used_at"] > row["tasks"][1]["last_used_at"]
     # the last use is the end of the newest slot, as `last_at` of the usage overview's `by_session` says it
-    overview = writer.browser.get("/v1/me/subscriptions/usage", params={"period": "week"}).json()
-    [entry] = [item for item in overview["subscriptions"] if item["subscription_id"] == shared]
+    asked = {"period": "week", "subscription": shared}
+    [entry] = writer.browser.get("/v1/me/subscriptions/usage", params=asked).json()["subscriptions"]
     # a subscription of the writer's workspace (ADR-896): the overview lists the reader's use as well
     assert {person["user_id"] for person in entry["people"]} == {writer.id, reader.id}
     [mine] = [person for person in entry["people"] if person["user_id"] == writer.id]
@@ -356,7 +359,7 @@ def test_many_shared_subscriptions_are_read_at_once_each_with_its_own_reading_us
     def one_by_one(*_args: object, **_kwargs: object) -> None:
         raise AssertionError("read per subscription")
 
-    monkeypatch.setattr(usage, "reading_of", one_by_one)
+    monkeypatch.setattr(usage, "readings_for", one_by_one)
     monkeypatch.setattr(usage, "subscription_usage", one_by_one)
     rows = {row["id"]: row for row in _shared(writer)}
     assert next(iter(rows)) == busy  # the newest change first

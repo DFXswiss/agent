@@ -110,11 +110,18 @@ _DAYS = (
     + " UNION ALL "
 )
 _FIRST = (
-    "(SELECT min(s.slot) FROM (SELECT o.slot FROM unnest(%(listed)s::uuid[]) AS c(id) CROSS JOIN LATERAL"
+    "(SELECT min(s.slot) FROM (SELECT o.slot FROM unnest(%(own)s::uuid[]) AS c(id) CROSS JOIN LATERAL"
     " (SELECT u.slot FROM hub.subscription_usage u WHERE u.credential_id = c.id AND u.slot >= %(since)s"
-    " ORDER BY u.slot LIMIT 1) o UNION ALL (SELECT u.slot FROM hub.subscription_usage u WHERE u.user_id = %(caller)s"
+    " ORDER BY u.slot LIMIT 1) o UNION ALL SELECT o.slot FROM seen CROSS JOIN LATERAL"
+    " (SELECT u.slot FROM hub.subscription_usage u WHERE u.org_id = seen.org AND u.credential_id = seen.id"
+    " AND u.slot >= %(since)s ORDER BY u.slot LIMIT 1) o UNION ALL"
+    " (SELECT u.slot FROM hub.subscription_usage u WHERE u.user_id = %(caller)s"
     " AND u.slot >= %(since)s ORDER BY u.slot LIMIT 1)) s)"
 )
+"""The first slot of the span that counts in the answer: of the rows `_single` counts and no other, so nothing tells of
+use the asker does not see (ADR-896 section 2). The caller's records, the workspace's by the same pairs `seen` as the
+sums, the caller's rows on every record; each by one look into an index (`subscription_usage_org_credential` for a
+pair), so other organizations' rows of a shared record are not even read."""
 _SOURCE = usagedays.SUBSCRIPTION_USAGE.name
 HOURS = (
     f"WITH {usagedays.BOUNDED.format(source=_SOURCE)},"
