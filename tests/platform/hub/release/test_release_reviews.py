@@ -49,6 +49,8 @@ from tests.platform.hub.tasks.support import audit_rows
 RELEASE, SECURITY = "release_review", "security_review"
 NEXT, LATER = "9" * 40, "8" * 40
 """The heads the release pull request moves to."""
+SECOND = NUMBER + 1
+"""Another release pull request of the same head."""
 MOVED = "7" * 40
 """The tip `main` moves to."""
 RECORDS_OFF = Switches("dev", frozenset(features.FEATURES) - {features.PULL_RECORDS_RELEASE})
@@ -189,14 +191,16 @@ class Page:
 
     # --- the result ---
 
-    def result(self, session: str, kind: str = RELEASE, *, head: str = HEAD, findings: int = 0) -> None:
+    def result(
+        self, session: str, kind: str = RELEASE, *, head: str = HEAD, findings: int = 0, number: int = NUMBER
+    ) -> None:
         """The main session gives its result: passed without findings, else failed."""
         device = self.device(session)
         body = self.ops.request(session, "github.comment", device=device)
         outcome = "fail" if findings else "pass"
         body["release_record"] = {
             "repo": REPO,
-            "number": NUMBER,
+            "number": number,
             "head_sha": head,
             "type": kind,
             "outcome": outcome,
@@ -304,6 +308,75 @@ def test_a_failed_review_may_run_again_at_the_same_head_and_the_newest_decides(p
     page.result(again)
     assert (page.shown()["state"], page.shown()["task"]["id"]) == ("passed", second)
     assert [row[::3] for row in page.runs()] == [(first, "failed"), (second, "passed")]
+
+
+def second_pull(page: Page) -> None:
+    """A second open release pull request of the same head, `SECOND`."""
+    page.desk.execute(
+        "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
+        " created_at, updated_at, class, counted, merge_ready, release, read_at, written_by) SELECT %s, org_id,"
+        " repo_id, %s, title, author, draft, state, base, head, head_sha, created_at, updated_at, class, counted,"
+        " merge_ready, release, read_at, written_by FROM hub.core_pull WHERE repo_id = %s AND number = %s",
+        *(new_id(), SECOND, repo_id(page.checkpoints), NUMBER),
+    )
+
+
+def of_second(page: Page) -> tuple[str, bool, str | None]:
+    """The release review the page of `SECOND` shows: its state, whether it may start, and its task."""
+    status, body = page.get(number=SECOND)
+    assert status == 200, body
+    shown = body["reviews"][0]
+    return shown["state"], shown["can_start"], (shown["task"] or {}).get("id")
+
+
+def given_to_second(page: Page, task: str) -> None:
+    """The review is one the person started from the page of `SECOND`."""
+    page.desk.execute("UPDATE hub.release_review_run SET number = %s WHERE task_id = %s", SECOND, task)
+
+
+def test_the_result_of_the_commit_counts_on_the_page_of_every_release_of_it(page: Page) -> None:
+    """A release gate reads the result from the commit: a failure of the other pull request is shown and may be reviewed
+    again from here although this one's own review passed, and the pass started after it counts on both pages."""
+    second_pull(page)
+    failed, slow = page.start()
+    given_to_second(page, failed)
+    page.desk.hub.clock.advance(MINUTE)
+    passed, session = page.start()
+    page.result(session)
+    assert (page.shown()["state"], page.shown()["task"]["id"]) == ("passed", passed)
+    assert of_second(page) == ("running", False, failed)
+    page.desk.hub.clock.advance(MINUTE)
+    page.result(slow, findings=1, number=SECOND)
+    assert (page.shown()["state"], page.shown()["can_start"], page.shown()["findings"]) == ("failed", True, 1)
+    assert (page.shown()["task"]["id"], of_second(page)) == (failed, ("failed", True, failed))
+    page.desk.hub.clock.advance(MINUTE)
+    again, session = page.start()
+    assert (page.shown()["state"], of_second(page)) == ("running", ("failed", True, failed))
+    page.result(session)
+    assert (page.shown()["state"], page.shown()["task"]["id"]) == ("passed", again)
+    assert of_second(page) == ("passed", False, again)
+    assert page.refused(page.body(page.asked())) == conflict("exists")
+
+
+def test_a_release_without_a_review_of_its_own_shows_the_result_of_the_commit(page: Page) -> None:
+    second_pull(page)
+    task, session = page.start()
+    assert of_second(page) == ("not_started", True, None)  # what runs on the other page is no result
+    page.result(session)
+    assert of_second(page) == ("passed", False, task)
+
+
+def test_an_unfinished_review_of_this_pull_request_stands_before_the_result_of_the_commit(page: Page) -> None:
+    """A person sees that it hangs and starts it again, as without the other pull request."""
+    second_pull(page)
+    other, session = page.start()
+    given_to_second(page, other)
+    task, hanging = page.start()
+    page.result(session, number=SECOND)
+    assert (page.shown()["state"], page.shown()["task"]["id"]) == ("running", task)
+    page.session_state(hanging, "failed")
+    assert (page.shown()["state"], page.shown()["can_start"], page.shown()["task"]["id"]) == ("unfinished", True, task)
+    assert of_second(page) == ("passed", False, other)
 
 
 def test_a_new_head_outdates_every_result(page: Page) -> None:

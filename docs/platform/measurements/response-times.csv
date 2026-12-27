@@ -1009,7 +1009,7 @@ GET /v1/orgs/{org}/quotas,3.6,2026-12-26T11:05:23.115Z,
 
 GET /v1/orgs/{org}/records/{record}/findings,4.9,2026-12-26T22:46:07.321Z,
 
-GET /v1/orgs/{org}/release-reviews,4.0,2026-12-26T22:16:19.038Z,
+GET /v1/orgs/{org}/release-reviews,3.3,2026-12-27T04:50:51.568Z,
 
 GET /v1/orgs/{org}/repairs/{owner}/{name},3.1,2026-12-25T14:54:40.206Z,
 
@@ -1112,6 +1112,12 @@ POST /v1/orgs/{org}/topics/{topic}/workflow/move/retry,5.0,2026-12-26T11:11:24.1
 PUT /v1/orgs/{org}/unique-name,2.4,2026-12-26T17:22:04.557Z,
 
 GET /v1/orgs/{org}/usage/hours,14.1,2026-12-27T06:31:01.789Z,
+
+POST /v1/orgs/{org}/workflow-run-requests,3.5,2026-12-27T07:15:39.472Z,
+
+GET /v1/orgs/{org}/workflow-run-requests/{request},1.1,2026-12-27T07:16:05.196Z,
+
+GET /v1/orgs/{org}/workflow-runs,2.0,2026-12-27T07:16:30.728Z,
 
 GET /v1/orgs/{org}/workflows,5.3,2026-12-26T11:03:30.655Z,
 
