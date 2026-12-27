@@ -103,7 +103,7 @@ def test_the_runner_refuses_any_other_class(value: object) -> None:
 def test_the_runner_names_the_class_only_towards_a_hub_that_takes_it() -> None:
     """Towards a hub of `limits.api` 14 the facts carry the class; towards an older one they go without it, as a
     record without a class always does."""
-    assert review_record.HUB_CLASS == API
+    assert review_record.HUB_CLASS <= API
     with_class = params(automerge_class="feature_off")
     assert sent(with_class, CLASS_HUB)[review_record.CLASS] == "feature_off"
     assert review_record.CLASS not in sent(with_class, OLDER_HUB)

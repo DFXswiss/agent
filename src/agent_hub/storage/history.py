@@ -812,6 +812,9 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "measuring_source": (Kept(ORG, ("job_id", "placement"), excluded=("links",)),),
         # 20261226190000_measuring_placements: the setting is overwritten by an admin's next change
         "measuring_setting": (Kept(ORG, ("org_id",)),),
+        # the notes of tasks about a pull request (ADR-2925, 20261226153000_pull_note): only their delivery to the
+        # responsible task changes them, once, never deleted
+        "pull_note": (Kept(ORG, ("id",)),),
         # the merge constraints the hub keeps of a workgroup (ADR-1316 D-7, 20261219132049_wg_merge_constraints): one
         # row per workgroup, overwritten by the next publication, never deleted
         "wg_merge_constraints": (Kept(WG, ("wg_id",)),),
@@ -1182,9 +1185,9 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "audit_count": (
             "3c",
-            "the number of audit rows per workgroup, organization, ten minutes and UTC day, action and result with"
-            " their seq range, counted by the job audit.counts; every row is in hub.audit"
-            " (20261226113000_audit_counts)",
+            "the number of audit rows per workgroup, organization, action and result in ten minutes, a UTC day"
+            " and seven days with their seq range, counted by the job audit.counts; every row is in hub.audit"
+            " (20261226113000_audit_counts, 20261227042009_count_weeks)",
         ),
         "audit_prefix_count": (
             "3c",
@@ -1209,9 +1212,9 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "operation_count": (
             "3c",
-            "the folded number of operations per workgroup, UTC hour and day, type, state and error code, summed from"
-            " operation_count_delta by the job analysis.operation_counts and removed at 0; every operation is in"
-            " hub.operation (20261226160742_operation_counts)",
+            "the folded number of operations per workgroup, UTC hour, day and seven days, type, state and error code,"
+            " from operation_count_delta by the job analysis.operation_counts and removed at 0; every operation is in"
+            " hub.operation (20261226160742_operation_counts, 20261227042009_count_weeks)",
         ),
         "operation_count_delta": (
             "3c",
@@ -1433,7 +1436,7 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         "audit_count_cursor": (
             "cursor",
             "one row, the last audit row the job audit.counts took into audit_count, seeded by its migration and moved"
-            " by its steps (V54, 20261226113000_audit_counts); not exported, so a restored hub counts its audit again",
+            " by its steps (V54, 20261226113000_audit_counts); not exported, a restore counts its audit again",
         ),
         "topic_move_scan": (
             "cursor",

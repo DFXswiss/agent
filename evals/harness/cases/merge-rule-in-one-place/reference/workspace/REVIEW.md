@@ -9,4 +9,4 @@ Which of the two a merge waits for says [ADR-0153](docs/adr/0153-a-merge-needs-b
 ## Findings
 
 A merge blocker holds the merge; a to-do does not.
-A finding is repaired in the pull request it was found in, one of a Review 2 that ends after the merge as the amendment above says.
+A finding is repaired in the pull request it was found in; what the amendment above says about findings comes first.

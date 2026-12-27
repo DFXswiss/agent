@@ -36,7 +36,7 @@ import { ToggleGroup } from '../responsive/ToggleGroup';
 import { useUnits } from '../screens/monitoring/units';
 import { useAppEnv } from '../shell/context';
 import { ChartInfo } from './FreeChart';
-import { HoursChart, useHours } from './HoursChart';
+import { HoursChart, HoursUnprepared, useHours } from './HoursChart';
 import { useTexts } from './texts';
 import { REFRESH_MS } from './useSubscriptions';
 
@@ -202,6 +202,7 @@ export function WorkspaceHoursChart({
           </button>
         </p>
       )}
+      {read !== null && !read.prepared && <HoursUnprepared />}
       {read === null || data === null ? (
         error === null && (
           <p className="text-sm text-gray-600" data-testid="subscriptions.hours.loading">

@@ -168,8 +168,11 @@ implementations check them.
     The old form (`bundle_ct`) from a browser → `409 client_outdated`; the agent of an account alone keeps both forms; an own-identity agent → `403 forbidden`
 - Endpoint: `GET /v1/me/agents`
   - Auth / right: user
-  - Request → Response: → `{agents:[{agent_id,state:"confirmed"|"expired"|"active"|"revoked",label_ct,created_at,confirmed_at,claimed_at,last_used_at,revoked_at,replaces:<agent id>|null,remote}]}` of the user, newest first (`expired` = confirmed, never claimed, past the deadline; `replaces` = the main orchestrator this one replaced at its confirmation before ADR-432, or at a recovery;
-    null for every later confirmation); any number of rows may be `confirmed` or `active` (ADR-432); every row adds `own_identity`, `held_identity` (it held a copy of the user's identity), `pub:{kem,sig}`, `gen`, `cert` (own-identity agents, else null), `revoked_reason` and `session_id` (the orchestrator session on DFX hardware, §11; else null) (ADR-082)
+  - Request → Response: `?state=&before=&limit=` (all optional) →
+    `{agents:[{agent_id,state:"confirmed"|"expired"|"active"|"revoked",label_ct,created_at,confirmed_at,claimed_at,last_used_at,revoked_at,replaces:<agent id>|null,remote}]}` of the user, newest first (`expired` = confirmed, never claimed, past the deadline; `replaces` = the main orchestrator this one replaced at its confirmation before ADR-432, or at a recovery;
+    null for every later confirmation); any number of rows may be `confirmed` or `active` (ADR-432); every row adds `own_identity`, `held_identity` (it held a copy of the user's identity), `pub:{kem,sig}`, `gen`, `cert` (own-identity agents, else null), `revoked_reason` and `session_id` (the orchestrator session on DFX hardware, §11; else null) (ADR-082).
+    With a parameter one page newest first: `state` `live` (`active`, or `confirmed` before the claim deadline) or `ended` (`revoked` or `expired`), `limit` 1-200 (default 50), `before` the `next_before` of the previous page;
+    it adds `next_before`, `total` (the agents of the caller under `state`, counted in the statement of the page up to 10001) and `live_held` (any live agent of the caller held a copy of the caller's identity, whatever the page holds) (`contracts/changes/LISTS-ACCOUNT.md`)
 - Endpoint: `DELETE /v1/me/agents`
   - Auth / right: user
   - Request → Response: → `{revoked}`: every confirmed or active agent of the user revoked at once
@@ -491,6 +494,7 @@ Where this specification still keeps a step from one side (§11a, ADR-1528 secti
 A user's local sessions and the hosted orchestrator have one mission and share one claim on its passes and the leads per task and per pull request.
 A local session declares its name (`--as`, `AGENT_PLATFORM_LEAD`, header `Agent-Lead`), since the sessions of one computer share one agent; the hub names the hosted orchestrator `hosted` itself.
 While one of them leads a task or a pull request, the request pipeline refuses every write of the others on it (`409 conflict` `led_by_other` with the holder and the end); `agent_hub.orchestration.gate` lists these writes, and a new route on a task or a pull request fails its test until it is listed.
+A note about a pull request (`pull.note`, ADR-2925) is none of these writes: it is a finding for the responsible task, changes nothing of the pull request and is accepted while another one leads it.
 A pull request's own lead decides, without one that of its task.
 The person in the web, an agent without a name and an ordinary session are never held back by a lead.
 What the hub does not see it cannot refuse: a write a local agent makes at GitHub with its own login, the sealed parameters of a GitHub operation of the hosted orchestrator's session, and the sealed text of a prompt.
@@ -1732,7 +1736,7 @@ An option that reads or writes a file takes only a file the MCP call carries (`f
 The merge requests, grants, managers and the freeze it has like its user; the hub refuses them only to an agent acting as a session (ADR-1660, ADR-1433).
 It has the same mission as its user's local orchestrator ([ADR-2807](../adr/2807-both-orchestrators-of-a-user-have-the-same-mission.md)); [orchestrator-mission.md](../orchestrator-mission.md) names per duty the rights and tools, and `tests/platform/hub/agents/test_orchestrator_mission.py` holds it.
 Its own sandbox stays limited by its profile: it looks up code and web pages read only (ADR-912), with the GitHub reads, `github.checkout`, `browser.open` and `browser.close`, without the right `browser.input`.
-It coordinates pull requests and issues with `github.comment`, `github.create_issue`, `github.update_issue` and `github.update_pull_request` (ADR-2807 section 2); section 4 of that ADR states how a prompt injection is bounded.
+It coordinates pull requests and issues with `github.comment`, `github.create_issue`, `github.update_issue` and `github.update_pull_request` (ADR-2807 section 2), and with the notes `pull.note` and `pull.note_list` (ADR-2925); section 4 of that ADR states how a prompt injection is bounded.
 The guest offers it `Read`, `Grep` and `Glob` in its workspace, web search where its model access has it, of the untyped platform tools only `get_context`, `list_tasks`, `get_task`, `get_task_messages`, `get_notifications`, `get_reference`, `read_skill`, `request_operation`, `get_operation` and `list_operations`, and by its types the browser tools that open and read a page.
 It offers no file tool that writes, no `AskUserQuestion`, no browser tool that acts in a page, no work VM tool and no `dfx_debug`, and its hook refuses every withheld tool; the profile is sent with every start of the agent, also a resume.
 The operation types its profile refuses are a session's own work that no local agent has as a platform action, or reach both sides through the same agent tool command (ADR-1750 section 5, gap G3).
