@@ -721,6 +721,62 @@ def test_a_response_of_a_member_of_two_orgs_deleted_without_audit_refuses_the_re
         assert admin.execute("SELECT 1 FROM hub.device_response WHERE request_id = %s", (request,)).fetchall() == []
 
 
+def test_a_step_gap_of_a_member_of_two_orgs_deleted_without_audit_refuses_the_restore(
+    estate: Estate, target: HubDatabase
+) -> None:
+    """`subscription_step_gap` is selected through a subquery on the samples by a key of two columns (`_selected_by`):
+    the gap of a sample of a user of both orgs is in both files; removed between the exports without an audit row, it
+    is missing only from the newer file, so the restore refuses in either order."""
+    scene = estate.scene
+    scene.world.join(scene.draft, scene.stranger)
+    [(record,)] = estate.rows("SELECT credential_id FROM hub.subscription_step_gap")
+    with estate.hub.pool.connection() as connection, connection.transaction():
+        connection.execute(
+            "UPDATE hub.subscription_sample SET owner_id = %s WHERE credential_id = %s",
+            (UUID(str(scene.stranger.id)), record),
+        )
+    first = estate.export()
+    assert _holds(estate.export(estate.other_org), "subscription_step_gap", "credential_id", record)
+    estate.hub.clock.advance(60)
+    with estate.hub.pool.connection() as connection, connection.transaction():
+        connection.execute("DELETE FROM hub.subscription_step_gap WHERE credential_id = %s", (record,))
+    second = estate.export(estate.other_org)
+    assert _same_heads(first, second)
+    assert _holds(first, "subscription_step_gap", "credential_id", record)
+    assert _holds(second, "subscription_sample", "credential_id", record)
+    assert not _holds(second, "subscription_step_gap", "credential_id", record)
+    assert run(target, [first, second]) == "failed conflict"
+    assert run(target, [second, first]) == "failed conflict"
+    assert table_rows(target, "subscription_step_gap") == []
+
+
+@pytest.mark.parametrize("order", [1, -1])
+def test_the_step_gap_of_a_returned_record_is_expected_only_with_its_sample(
+    estate: Estate, target: HubDatabase, order: int
+) -> None:
+    """A record an org gave back to a user of both orgs is in both files, but its samples keep the org as the owner of
+    their time (`orgowned.MIRRORS`): the sample and its gap are in that org's file only, and the files restore
+    together, whichever comes first."""
+    scene = estate.scene
+    scene.world.join(scene.draft, scene.stranger)
+    [(record,)] = estate.rows("SELECT credential_id FROM hub.subscription_step_gap")
+    with estate.hub.pool.connection() as connection, connection.transaction():
+        connection.execute(
+            "UPDATE hub.credential SET owner_id = %s WHERE id = %s", (UUID(str(scene.stranger.id)), record)
+        )
+        connection.execute(
+            "UPDATE hub.subscription_sample SET owner_id = %s WHERE credential_id = %s", (UUID(estate.org), record)
+        )
+    first, second = estate.export(), estate.export(estate.other_org)
+    assert _holds(first, "credential", "id", record)
+    assert _holds(second, "credential", "id", record)
+    assert _holds(first, "subscription_step_gap", "credential_id", record)
+    assert not _holds(second, "subscription_step_gap", "credential_id", record)
+    assert run(target, [first, second][::order]).startswith("restored ")
+    with target.admin() as admin:
+        assert admin.execute("SELECT credential_id FROM hub.subscription_step_gap").fetchall() == [(record,)]
+
+
 def test_a_row_of_a_member_of_one_org_deleted_without_audit_has_the_state_of_its_file(
     estate: Estate, target: HubDatabase
 ) -> None:
@@ -763,7 +819,7 @@ def test_the_conditions_of_one_org_name_only_the_org_and_its_workgroups() -> Non
         assert " OR " not in condition
 
 
-SUBSET_TEST = re.compile(r"\(SELECT restore_file, id FROM pg_temp\.restore_subset_[0-9]+\)")
+SUBSET_TEST = re.compile(r"\(SELECT restore_file, (?:id|credential_id, bucket) FROM pg_temp\.restore_subset_[0-9]+\)")
 
 
 def test_no_compared_condition_runs_a_subquery_per_row_and_file() -> None:
@@ -789,6 +845,8 @@ def test_no_compared_condition_runs_a_subquery_per_row_and_file() -> None:
     assert subsets["ceremony"] == ["invite", "agent", "session", "agent", "invite"]
     # a nonce of an orchestrator pairing by the org of its session (M2)
     assert subsets["request_nonce"] == subsets["request_nonce_removed"] == ["session"]
+    # the gap of a subscription's steps by its sample, a key of two columns
+    assert subsets["subscription_step_gap"] == ["subscription_sample"]
     assert {name for name, tables in subsets.items() if tables} == {
         "ceremony",
         "device_response",
@@ -796,6 +854,7 @@ def test_no_compared_condition_runs_a_subquery_per_row_and_file() -> None:
         "request_nonce",
         "request_nonce_removed",
         "row_history",
+        "subscription_step_gap",
     }
 
 

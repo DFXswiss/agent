@@ -7,12 +7,13 @@ from __future__ import annotations
 import contextlib
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from uuid import UUID
 
 import psycopg
 import pytest
 
-from agent_hub.audit import verification
-from agent_hub.audit.chain import AuditRow, append_audits, read_audit, row_verifies
+from agent_hub.audit import pieces, readwait, verification
+from agent_hub.audit.chain import AuditRow, append_audits, prepare, read_audit, row_verifies
 from agent_hub.audit.query import EMPTY_HASH
 from agent_hub.audit.verification import (
     SWEEP_INTERVAL,
@@ -25,6 +26,7 @@ from agent_hub.audit.verification import (
     verify_step,
 )
 from agent_hub.crypto.encoding import format_time
+from agent_hub.crypto.ids import uuid7
 from tests.platform.hub.conftest import HubDatabase
 
 T0 = datetime(2026, 12, 15, 12, 0, tzinfo=UTC)
@@ -293,6 +295,45 @@ def test_a_pass_runs_steps_with_a_pause_until_none_moves_or_its_time_is_over(wri
     assert (moved, pauses) == (5, [verification.PAUSE_SECONDS] * 4)  # the fifth step ends the pass's five seconds
     assert read_verification(writer).sweep_seq == 6
     assert verify_pass(lambda: contextlib.nullcontext(writer), lambda: T0, sleep=pauses.append) == 0
+
+
+def pieces_at(writer: psycopg.Connection[Any], at: datetime, *indexes: int) -> None:
+    """The accepted pieces `indexes` of an object of their own, recorded at `at` (`agent_hub.audit.pieces.record`)."""
+    ids = [UUID(uuid7()) for _ in range(4)]
+    upload = pieces.Upload(
+        route=pieces.ATTACHMENT, object_id=ids[0], actor_kind="user", actor_id=ids[1], org_id=ids[2], wg_id=ids[3]
+    )
+    with writer.transaction():
+        for index in indexes:
+            pieces.record(writer, upload, index, at)
+
+
+def waits(writer: psycopg.Connection[Any], opened_by: datetime | None = None) -> tuple[int, bool, str | None]:
+    found = stored_verification(writer, KEY_ID, bytes(32), pieces_opened_by=opened_by)["reads_waiting"]
+    return found["waiting"], found["more"], found["oldest_at"]
+
+
+def test_windows_of_pieces_wait_once_they_are_over(
+    writer: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    later, second = T0 + timedelta(seconds=10), timedelta(seconds=1)
+    pieces_at(writer, later, 0)
+    pieces_at(writer, T0, 0, 1)
+    assert waits(writer) == waits(writer, T0 - second) == (0, False, None)  # both are open
+    assert waits(writer, T0) == (1, False, format_time(T0))
+    assert waits(writer, later) == (2, False, format_time(T0))
+    # a window that is full is over whatever its age
+    pieces_at(writer, later, *range(0, 2 * pieces.MAX_PARTS, 2))
+    assert waits(writer) == (1, False, format_time(later))
+    # beside a row that is stored and waits for its place: one count, and the time of the older one of both
+    row = AuditRow(at=T0 + second, actor_kind="hub", action="read.me", result="ok")
+    with writer.transaction():
+        readwait.store(writer, prepare(row))
+    assert waits(writer) == (2, False, format_time(T0 + second))
+    assert waits(writer, T0) == (3, False, format_time(T0))
+    monkeypatch.setattr(readwait, "STATUS_LIMIT", 3)
+    assert waits(writer, T0) == (3, False, format_time(T0))
+    assert waits(writer, later) == (3, True, format_time(T0))
 
 
 def test_every_cursor_uses_the_one_per_row_check(writer: psycopg.Connection[Any]) -> None:

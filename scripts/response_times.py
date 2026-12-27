@@ -665,8 +665,8 @@ def entry_at(git: Callable[..., str], root: Path, commit: str, name: str, reads:
     entry, so one that is still here is read here: the light check has the history without the contents of its files."""
     try:
         return (root / name).read_text(encoding="utf-8")
-    except FileNotFoundError:
-        pass
+    except (FileNotFoundError, NotADirectoryError, IsADirectoryError):
+        pass  # also when a file took the place of the folder, or a folder the one of the entry
     try:
         text = git("show", f"{commit}:{name}")
         reads({}, {Path(name).name: text})
@@ -707,27 +707,56 @@ def branch_entries(
     }
 
 
-def ran_at(git: Callable[..., str], file: Path, form: Any, base: str, run: tuple[str, str]) -> bool:
-    """Whether the list `file` held this `run`, a name and a time, at any time in the history of `base`, in the file
-    or in an entry. No commit from before the run holds it, so only the later ones are read."""
-    name, at = map(re.escape, run)
-    lines = rf'^("?{name}"?,([^,]*,){{{form.time}}}{at}|[0-9a-f]{{8}},{at},(.*,)?"?{name}"?$)'
-    later = ("--full-history", "-m", "--no-renames", "--text", f"--since={run[1]}", f"-G{lines}")
+def since(ran: datetime) -> str:
+    """The option of `git log` that leaves out the commits from before a run of the time `ran`, none of which holds it.
+    The clock of the run may be `CLOCKS` ahead of the one of the commit (`list_entries`)."""
+    return f"--since={(ran - entries.CLOCKS).replace(microsecond=0).isoformat()}"
+
+
+def fetch(git: Callable[..., str], blobs: Iterable[str]) -> None:
+    """Fetch these blobs at once into a clone without the contents of its files, as `read_blobs` of the check of the
+    runner raises does: git fetches each one it lacks on its own."""
+    wanted = sorted(set(blobs))
+    if wanted and git("config", "--default", "false", "--get", "remote.origin.promisor").strip() == "true":
+        negotiation = ("-c", "fetch.negotiationAlgorithm=noop")
+        git(*negotiation, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "origin", *wanted)
+
+
+def held_by(
+    git: Callable[..., str], file: Path, form: Any, base: str, runs: Iterable[tuple[str, str]]
+) -> set[tuple[str, str]]:
+    """Those of the `runs`, each a name and a time, that the list `file` held at any time in the history of `base`, in
+    the file or in an entry. No commit from before a run holds it (`since`), so only the later ones are read."""
+    ran = {run: at for run in runs if (at := entries.moment(run[1])) is not None}
+    if not ran:
+        return set()
     places = (file.as_posix(), f"{entries.folder(file).as_posix()}/")
-    return bool(git("log", "-1", "--format=%H", *later, base, "--", *places))
+    every = ("--full-history", "-m", "--no-renames")
+    changed = git("log", "--format=", "--raw", "--no-abbrev", *every, since(min(ran.values())), base, "--", *places)
+    fetch(git, (blob for line in changed.splitlines() if line for blob in line.split()[2:4] if blob.strip("0")))
+    found = set()
+    for run, moment in ran.items():
+        name, at = map(re.escape, run)
+        lines = rf'^("?{name}"?,([^,]*,){{{form.time}}}{at}|[0-9a-f]{{8}},{at},(.*,)?"?{name}"?$)'
+        search = (*every, "--text", since(moment), f"-G{lines}")
+        if git("log", "-1", "--format=%H", *search, base, "--", *places):
+            found.add(run)
+    return found
 
 
-def runs_in(form: Any, added: Mapping[str, str], of_base: Callable[[tuple[str, str]], bool]) -> list[Any]:
+def runs_in(
+    form: Any, added: Mapping[str, str], of_base: Callable[[set[tuple[str, str]]], set[tuple[str, str]]]
+) -> list[Any]:
     """The runs these entries bring, as pairs of name and values. A line that sets or takes back `ignored_until` repeats
     the run of its row, so it brings none that the base ever held (`of_base`), whatever the lists between say."""
-    found = []
-    for file, text in sorted(added.items()):
-        for name, values in entries.read(form, file, text).items():
-            if entries.moment(values[form.time]) is None or values[-1] == entries.GONE:
-                continue
-            if not values[-1] or not of_base((name, values[form.time])):
-                found.append((name, values))
-    return found
+    lines = [
+        (name, values)
+        for file, text in sorted(added.items())
+        for name, values in entries.read(form, file, text).items()
+        if entries.moment(values[form.time]) is not None and values[-1] != entries.GONE
+    ]
+    repeated = of_base({(name, values[form.time]) for name, values in lines if values[-1]})
+    return [(name, values) for name, values in lines if not values[-1] or (name, values[form.time]) not in repeated]
 
 
 def save(path: Path, rows: Sequence[Row], now: datetime | None = None) -> None:

@@ -235,6 +235,10 @@ jobs:
           python-version: "3.12"
           cache: pip
           cache-dependency-path: pyproject.toml
+      # The disk's queue stays short, so no COMMIT waits behind a burst of other writes (the reasons stand in the script)
+      - name: Write out file changes in small amounts
+        working-directory: .
+        run: bash scripts/ci_small_writeback.sh
       # Observability only, no durability option (scripts/ci_postgres_observe.sql): the service records its I/O and
       # WAL flush times, lock waits and statements of 50 ms or more.
       - name: Observe the test database's I/O
