@@ -145,6 +145,23 @@ def test_the_figures_the_hub_makes_after_the_request(
         assert tool.run("subscriptions", *command, "--minute", "0")[1]["reason"] == "response_invalid"
 
 
+def test_slow_answers_end_the_wait_within_a_minute(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The limit is the time from the first request on, not the number of requests: here each step takes 500 ms more
+    than its pause, as with an answer that slow."""
+    now = [0.0]
+    monkeypatch.setattr(subsummary, "ELAPSED", lambda: now[0])
+    monkeypatch.setattr(subsummary, "SLEEP", lambda seconds: now.__setitem__(0, now[0] + seconds + 0.5))
+    _figures(hub)
+    state = state_of(hub)
+    state.hours_orders = [{"id": "a" * 22, "state": "waiting"}] * (subsummary.ORDER_ASKS + 1)
+    found = tool.run("subscriptions", "hours", "--minute", "0")[1]
+    assert (found["error"], found["reason"]) == ("hub_refused", "hours_waiting")
+    assert 58 < now[0] <= subsummary.ORDER_SECONDS + 0.5
+    assert len(state.hours_queries) < 65  # 121 without the limit of time
+
+
 @pytest.mark.parametrize("command", COMMANDS)
 def test_hours_the_hub_still_sums_are_named(tool: Tool, hub: HubFake, account: User, command: tuple[str, ...]) -> None:
     """SUB-HOURS-PREPARED: figures that may miss tokens say so; an older hub, whose figures miss none, names nothing."""

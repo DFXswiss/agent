@@ -60,7 +60,6 @@ import contextlib
 import secrets
 import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -141,9 +140,14 @@ class Target:
     """The attempts whose carry ended under this daemon and the hub still lists (`follow`): each is carried once."""
     kept: set[str] = field(default_factory=set)
     """The attempts whose sealed result this device keeps (`runner.placed_result`): never carried out again."""
+    before: set[str] = field(default_factory=set)
+    """The attempts whose sealed result the daemon before this one kept (`resume`), also once it was taken: `kept` no
+    longer names one the source took before `_take_up` looked."""
     resumed: asyncio.Future[None] | None = None
     taking: asyncio.Future[None] | None = None
     """The one task that takes up the runs of the daemon before this one (`_take_up`)."""
+    sweeping: asyncio.Future[None] | None = None
+    """The one task that removes the result files the daemon before this one left (`_sweep`)."""
     left: set[str] = field(default_factory=set)
     """The attempts this daemon stopped with a record of their job: their VM is the next daemon's."""
     stopped: bool = False
@@ -155,7 +159,8 @@ class Target:
         """The daemon stops (module docstring): leave every attempt to the next one, or bring it to its result, within
         `STOP_S`. What is not done by then ends with the daemon's other tasks (`lifecycle`)."""
         self.stopped = True
-        going = {task for task in (*self.tasks.values(), self.taking, self.resumed) if task and not task.done()}
+        started = (*self.tasks.values(), self.taking, self.resumed, self.sweeping)
+        going = {task for task in started if task and not task.done()}
         for task in going:
             task.cancel()
         if going and (late := (await asyncio.wait(going, timeout=STOP_S))[1]):
@@ -203,12 +208,27 @@ class Target:
         self.runs.placed_here.clear()
         self.runs.carrying |= found.keys()  # a repeated look (`TestRuns.reconcile`) never finds them again
         for placement, here in found.items():
-            if placement not in self.kept:
+            if placement not in self.before:
                 work = self._guarded(placement, here.task_id, self._carry_on(placement, here))
                 self.tasks[placement] = asyncio.ensure_future(work)
+        if not resumed.cancelled() and resumed.exception() is None:  # else the kept results are unknown
+            self.sweeping = asyncio.ensure_future(self._sweep())
         for placement, here in found.items():
-            if placement in self.kept:
+            if placement in self.before:
                 await self._forget(here.task_id, placement)
+
+    async def _sweep(self) -> None:
+        """Remove the result files of attempts this device neither keeps a result of nor carries, in a task of its own:
+        no lease waits for the disk. Every attempt of the daemon before this one is known by then (`_take_up`), and a
+        new one is in `tasks` before it writes a file."""
+
+        def needed(placement: str) -> bool:
+            return placement in self.tasks or placement in self.kept
+
+        try:
+            await bulkio.run(_sweep_parts, resultfiles.directory(self.scratch), needed)
+        except OSError as error:  # files nobody asks for: the next start tries again
+            self.log(f"runner.runplace files_left error={type(error).__name__}")
 
     # -- one attempt ---------------------------------------------------------------------------------------------
 
@@ -756,6 +776,15 @@ class Target:
             )
 
     async def _drop(self, placement: str) -> None:
+        """Delete the kept result and its files. Its time is over first, before the disk is asked for anything: from
+        then on it is never offered again, not after a restart either. A record a restart left of its run goes next:
+        without the result it would look like a run to go on with (`_take_up`). While that record cannot be removed the
+        result stays, and the next start tries again (`resume`)."""
+        await self._until(placement, self.runs.store.now())
+        if self.runs.keep is not None and not await self.runs.keep.retire(placement):
+            self.log(f"runner.runplace record_left placement_id={placement}")
+            self.kept.discard(placement)
+            return
         async with self.runs.store.db.connection() as conn:
             await conn.execute("DELETE FROM runner.placed_result WHERE placement_id = %s", (placement,))
         await bulkio.run(_remove_parts, resultfiles.directory(self.scratch), placement)
@@ -764,18 +793,21 @@ class Target:
     async def resume(self) -> None:
         """After a start of the daemon: every kept result whose time the hub gave has not passed (or that the hub has
         not answered yet) is reported `ended` again (the report may have been lost) and offered until taken; one whose
-        time passed is deleted (module docstring, step 5)."""
+        time passed is deleted (module docstring, step 5), beside the runs `_take_up` goes on with: their lease does not
+        wait for that."""
         now = self.runs.store.now()
         async with self.runs.store.db.connection() as conn:
-            await conn.execute("DELETE FROM runner.placed_result WHERE keep_until < %s", (now,))
             cursor = await conn.execute(
-                "SELECT placement_id::text, sealed, sig, outcome FROM runner.placed_result ORDER BY kept_at"
+                "SELECT placement_id::text, sealed, sig, outcome, coalesce(keep_until <= %s, false)"
+                " FROM runner.placed_result ORDER BY kept_at",
+                (now,),
             )
             rows = await cursor.fetchall()
-        await bulkio.run(_remove_parts, resultfiles.directory(self.scratch), None, {str(row[0]) for row in rows})
-        for placement, sealed, sig, outcome in rows:
+        for placement, sealed, sig, outcome, passed in rows:
             self.kept.add(placement)
-            self.tasks[placement] = asyncio.ensure_future(self._resumed(placement, bytes(sealed), sig, outcome))
+            self.before.add(placement)
+            work = self._drop(placement) if passed else self._resumed(placement, bytes(sealed), sig, outcome)
+            self.tasks[placement] = asyncio.ensure_future(work)
 
     async def _resumed(self, placement: str, sealed: bytes, sig: str, outcome: str) -> None:
         ended = await self._report(placement, "ended", outcome=outcome)
@@ -855,10 +887,15 @@ def _parts_of(root: Path, placement: str) -> list[Path]:
     return sorted(root.glob(f"{placement}.*.parts"))
 
 
-def _remove_parts(root: Path, placement: str | None, kept: AbstractSet[str] = frozenset()) -> None:
-    """Remove the parts of `placement`; with None those of every placement that is not in `kept`."""
-    for path in root.glob("*.parts") if placement is None else _parts_of(root, placement):
-        if path.name.split(".")[0] not in kept:
+def _remove_parts(root: Path, placement: str) -> None:
+    for path in _parts_of(root, placement):
+        path.unlink(missing_ok=True)
+
+
+def _sweep_parts(root: Path, needed: Callable[[str], bool]) -> None:
+    """Remove the parts of every placement that is not `needed`, asked right before each removal."""
+    for path in root.glob("*.parts"):
+        if not needed(path.name.split(".")[0]):
             path.unlink(missing_ok=True)
 
 

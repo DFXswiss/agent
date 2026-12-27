@@ -53,7 +53,7 @@ from tests.platform.hub.models.test_review_child import (
     _record_of,
 )
 from tests.platform.hub.models.test_review_child_org import _holds_key, _no_relay, _org_record
-from tests.platform.hub.operations import test_person_request, test_task_capture
+from tests.platform.hub.operations import test_task_capture
 from tests.platform.hub.operations.test_task_todos import _repo
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.usage.support import window
@@ -634,36 +634,32 @@ def test_only_the_files_a_platform_device_reports_to_a_granted_organization_take
 # --- a task a session captures ---
 
 
-def _captured(keys: Keys, operation: str) -> str:
-    """The task a session captures with `operation`."""
+def _captured(keys: Keys) -> str:
+    """The task a session captures with `task.capture`."""
     ops = keys.bill.meter.ops
     _asking, session = ops.session()
     keys.hub.clock.advance(1)  # after every reading and placement before it (`_new`)
-    if operation == "person.request":
-        return str(test_person_request._ask(ops, session, keys.bill.scene.admin.id)[1])
     return str(test_task_capture._capture(ops, session, f"hub/{new_id()}")[1])
 
 
 @both
-@pytest.mark.parametrize("operation", ["person.request", "task.capture"])
-def test_a_task_a_session_captures_takes_part_like_every_new_task(keys: Keys, kind: str, operation: str) -> None:
+def test_a_task_a_session_captures_takes_part_like_every_new_task(keys: Keys, kind: str) -> None:
     """No captured task is left without a program: it takes the best free subscription's, else the admin's default with
     its model."""
     _repo(keys.bill.meter.ops)
     _shared(keys, kind, 10)
     _shared(keys, OTHER[kind], 60)
-    assert _pin(keys, _captured(keys, operation)) == (PROGRAM[kind], "subscription", True)
+    assert _pin(keys, _captured(keys)) == (PROGRAM[kind], "subscription", True)
     family = "openai" if kind == SECOND else "claude"
     default = {"agent_program": PROGRAM[kind], "provider_family": family, "access_kind": "subscription"}
     assert _put(keys, {**default, "model_id": MODEL[kind]}).status_code == 200
-    task = _captured(keys, operation)
+    task = _captured(keys)
     assert _pin(keys, task) == (PROGRAM[kind], "subscription", False)
     assert keys.rows("SELECT model_id FROM hub.task WHERE id = %s", task) == [(MODEL[kind],)]
 
 
 @both
-@pytest.mark.parametrize("operation", ["person.request", "task.capture"])
-def test_a_captured_task_never_keeps_a_model_the_catalog_no_longer_has(keys: Keys, kind: str, operation: str) -> None:
+def test_a_captured_task_never_keeps_a_model_the_catalog_no_longer_has(keys: Keys, kind: str) -> None:
     """The admin's default is checked as for `POST /v1/tasks` (`pinning.for_new_task`)."""
     ops = keys.bill.meter.ops
     _repo(ops)
@@ -672,26 +668,19 @@ def test_a_captured_task_never_keeps_a_model_the_catalog_no_longer_has(keys: Key
     assert _put(keys, {**default, "model_id": MODEL[kind]}).status_code == 200
     keys.execute("UPDATE hub.wg_agent_default SET model_id = 'gone-model' WHERE wg_id = %s", keys.bill.scene.wg)
     _asking, session = ops.session()
-    if operation == "person.request":
-        body = test_person_request._body(ops, session, keys.bill.scene.admin.id)[0]
-    else:
-        body = test_task_capture._body(ops, session, f"hub/{new_id()}")[0]
+    body = test_task_capture._body(ops, session, f"hub/{new_id()}")[0]
     before = keys.rows("SELECT count(*) FROM hub.task")
     response = ops.register(body)
     assert (response.status_code, response.json()["detail"]) == (400, {"pointers": ["/model_id"]})
     assert keys.rows("SELECT count(*) FROM hub.task") == before
 
 
-@pytest.mark.parametrize("operation", ["person.request", "task.capture"])
-def test_a_repeated_capture_gets_its_first_answer_whatever_the_default_says_since(keys: Keys, operation: str) -> None:
+def test_a_repeated_capture_gets_its_first_answer_whatever_the_default_says_since(keys: Keys) -> None:
     """The hub holds the registration already: its repetition captures nothing anew, so nothing is chosen for it."""
     ops = keys.bill.meter.ops
     _repo(ops)
     _asking, session = ops.session()
-    if operation == "person.request":
-        body, task = test_person_request._body(ops, session, keys.bill.scene.admin.id)
-    else:
-        body, task = test_task_capture._body(ops, session, f"hub/{new_id()}")
+    body, task = test_task_capture._body(ops, session, f"hub/{new_id()}")
     assert ops.register(body).json()["state"] == "accepted"
     kept = _pin(keys, task)
     assert _put(keys, {**CODEX_LOGIN, "model_id": MODEL[SECOND]}).status_code == 200

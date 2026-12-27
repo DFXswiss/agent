@@ -346,7 +346,8 @@ In this order, the first failure refused and counted by reason
    names the same owner (a delivery whose two fields differ speaks for nobody); without a repository
    `organization.login`, else `sender.login`.
    Whoever holds one owner's secret cannot announce events of another
-   owner's repositories;
+   owner's repositories.
+   Amended on 2026-12-27 (intern#800): a delivery that speaks for nobody is malformed (`owner_unread`, `400`);
 5. its delivery ID was not stored before (`replay`, `409`): the replay guard.
    GitHub's own redelivery of a delivery the
    hub kept is answered the same way; the hub has it already.

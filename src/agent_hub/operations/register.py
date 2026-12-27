@@ -140,9 +140,9 @@ registration runs in one transaction:
      main session may turn to a person or book its task as done: `human.question` / `human.approval` /
      `person.request` / `task.complete` of a subagent (depth > 0) is `denied` (`rights_denied`, ADR-076 section 3,
      HOT-53);
-   - H4a no session asks a question (ADR-2911): `human.question` and `human.approval` of a main session are `rejected`
-     (`question_needs_reason`, a code every published runner knows), with or without a reason and whatever the switch
-     `work_through`; what only a person can do is an open step, a `person.request`;
+   - H4a no session hands anything to a person (ADR-2911 as amended by #3282): `human.question`, `human.approval` and
+     `person.request` of a main session are `rejected` (`question_needs_reason`, a code every published runner knows),
+     with or without a reason and whatever the switch `work_through`; the session does the work;
    - H5/H6 with a dedupe slot: a held slot makes the operation a `duplicate` of its holder, otherwise the operation
      takes the slot for the type's window (`agent_hub.operations.dedupe`); without a slot it is accepted directly.
    - Routing (rule E-62, ADR-538 section 4b point 1, `limits.api` 6; `agent_hub.central.store.route_operation`): an
@@ -160,9 +160,8 @@ registration runs in one transaction:
    transition 2 (`at` = hub time, `by_id` NULL = the hub) and the audit row `operation.<state>` (actor: the
    requesting session as `main_agent`/`subagent` on behalf of the registration's `triggered_by` when it names an
    active member of the org, else of nobody; `device_id` the device, ADR-095 section 4; detail with the local check,
-   `github_identity` and `triggered_by`). An accepted `person.request` captures the task for the person
-   (`agent_hub.tasks.requests`, ADR-351; refused `params_invalid` before by H4a when its `person_request` is missing or
-   names nobody it may reach) and answers its ID (`request_task_id`). An accepted `task.capture` answers the open
+   `github_identity` and `triggered_by`). A repetition of a `person.request` accepted before H4a refused it answers the
+   task it captured (`request_task_id`). An accepted `task.capture` answers the open
    target of its ignored entry (`capture`), else assigns the one it names or a task it captures
    (`agent_hub.tasks.repairs`, ADR-2778). An accepted `pull.note` stores its note and tells the task responsible for
    the pull request, a `pull.note_list` answers a page of the notes (`note`, `agent_hub.records.notes`, ADR-2925). A
@@ -317,11 +316,11 @@ from agent_hub.operations.children import Parent
 from agent_hub.operations.steps import OperationRef, add_transition, audit_step, on_behalf_of
 from agent_hub.operations.types import (
     FEATURE_TYPES,
+    HUMAN_TYPES,
     MAIN_ONLY,
     OPERATION_TYPES,
     PERSON_REQUEST,
     QUESTION_REFUSED,
-    QUESTIONS,
     SUBAGENT_REQUEST,
     TASK_CAPTURE,
     window,
@@ -1110,9 +1109,9 @@ def _person_refusal(
     entry: repairs.Entry | None,
     switches: Switches,
 ) -> tuple[str, str] | None:
-    """H4a: a question (`human.question`, `human.approval`) is `rejected` `question_needs_reason`, whatever its reason
-    and whatever the switch `work_through` (ADR-2911), and so is, `params_invalid`, a `person.request` without its
-    request or for nobody it may reach (ADR-351); H4b: a
+    """H4a: whatever turns to a person (`HUMAN_TYPES`: `human.question`, `human.approval`, `person.request`) is
+    `rejected` `question_needs_reason`, whatever its reason and whatever the switch `work_through` (ADR-2911 as amended
+    by #3282): the session does the work; H4b: a
     `milestone.*` type without its clear field, or with one of another type, is `rejected` `params_invalid`
     (ADR-1049 section 8, `agent_hub.milestones.operations.refusal`); so is a `task.todo_*` type, and a `task.todo_drop`
     is `denied` `rights_denied` - only a person drops a to-do (`agent_hub.records.operations.refusal`); a `task.capture`
@@ -1120,7 +1119,7 @@ def _person_refusal(
     `agent_hub.tasks.repairs.refusal`, which judges the `entry` the registration read once, and a `pull.note` or
     `pull.note_list` without its pull request or for one the hub keeps no row of by `agent_hub.records.notes.refusal`.
     """
-    if request.type in QUESTIONS:
+    if request.type in HUMAN_TYPES:
         return "rejected", QUESTION_REFUSED
     refused_milestone = milestone_ops.refusal(request.type, request.milestone_query, request.milestone_link)
     if refused_milestone is not None:
@@ -1132,12 +1131,10 @@ def _person_refusal(
         return repairs.refusal(connection, request.task_capture, entry, task)
     if request.type in notes.TYPES:
         return notes.refusal(connection, request.type, request.pull_note, task, switches)
-    asks = request.type == PERSON_REQUEST
-    refused = requests.refusal(connection, request.person_request, task) if asks else None
-    return None if refused is None else ("rejected", refused)
+    return None
 
 
-def _answer_person_request(
+def _answer_capture(
     connection: Connection,
     outcome: Outcome,
     request: RegistrationRequest,
@@ -1150,10 +1147,9 @@ def _answer_person_request(
     switches: Switches,
     chosen: tuple[combinations.Combination | None, str | None],
 ) -> None:
-    """An accepted `person.request` captures its task for the person (ADR-351) and answers its ID; an accepted
-    `task.capture` answers the entry's open target, else the one it assigns (ADR-2778). `chosen`: what a captured task
-    runs (`requests.combination`)."""
-    if not accepted or request.type not in {PERSON_REQUEST, TASK_CAPTURE}:
+    """An accepted `task.capture` answers the entry's open target, else the one it assigns (ADR-2778). `chosen`:
+    what a captured task runs (`requests.combination`)."""
+    if not accepted or request.type != TASK_CAPTURE:
         return
     by: dict[str, Any] = {
         "operation": UUID(request.operation_id),
@@ -1166,13 +1162,9 @@ def _answer_person_request(
         "depth": parent.depth,
         "chosen": chosen,
     }
-    # the refusal checks required the field of the type, and the entry of a `task.capture`
-    if request.type == PERSON_REQUEST:
-        captured = requests.create(connection, task, cast(requests.PersonRequest, request.person_request), **by)
-        outcome.body["request_task_id"] = str(captured)
-    else:
-        capture = cast(repairs.TaskCapture, request.task_capture)
-        outcome.body[CAPTURE] = repairs.assign(connection, task, capture, cast(repairs.Entry, entry), **by)
+    # the refusal checks required the field of the type and its entry
+    capture = cast(repairs.TaskCapture, request.task_capture)
+    outcome.body[CAPTURE] = repairs.assign(connection, task, capture, cast(repairs.Entry, entry), **by)
 
 
 def _answer_note(
@@ -2024,12 +2016,12 @@ def _answer_work(
     switches: Switches,
     origin: str | None = None,
 ) -> None:
-    """The work an accepted operation does in its registration: a `person.request` captures its task, a `task.capture`
+    """The work an accepted operation does in its registration: a `task.capture`
     assigns its entry, a `pull.note` stores its note (ADR-2925), a `milestone.*` answers its work, a `mac.request` or
     `mac.release` whose registration decides a booking (step 5c, ADR-1106) answers its order (`mac_booking`), and a pull
     request write that named its repository answers the page address (`pull_page`, PR-2279, with `origin` the hub's
     public address)."""
-    _answer_person_request(
+    _answer_capture(
         connection,
         outcome,
         request,
@@ -2295,14 +2287,16 @@ def _captures(
     """The events the registration stores, the task it may capture with its workgroup, and what that task runs
     (`requests.combination`), read here before the audit lock, so that no other registration waits for it (ADR-1191).
     A refusal of that combination is answered, not raised: the repetition of a registration the hub holds already
-    captures nothing anew and gets its first answer, whatever the workgroup's default says since."""
+    captures nothing anew and gets its first answer, whatever the workgroup's default says since. A `person.request`
+    captures no task (H4a refuses it), so nothing is chosen for it."""
     asked = _new_task(request)
     if asked is None or request.local_check != "passed":
         return [request.params_event], {}, (None, None)
     requests.check_meta(asked, session.wg_id)
-    chosen: tuple[combinations.Combination | None, str | None] | HubError
+    chosen: tuple[combinations.Combination | None, str | None] | HubError = (None, None)
     try:
-        chosen = requests.combination(connection, session.task_id, root_key=root_key, switches=switches, now=now)
+        if request.type == TASK_CAPTURE:
+            chosen = requests.combination(connection, session.task_id, root_key=root_key, switches=switches, now=now)
     except HubError as refused:
         chosen = refused
     return [request.params_event, asked.meta_event], {asked.task_id: str(session.wg_id)}, chosen
@@ -2375,7 +2369,7 @@ def register(
     presence window of a central executor (routing, step 4); a moving task refuses a registration and a child may
     start on another device (ADR-631, `agent_hub.operations.children`). `switches` are the hub's features: the types
     of a feature that is off are unknown (H3), and with `work_management` on, the task an accepted
-    `person.request` captures gets its watchers
+    `task.capture` captures gets its watchers
     (`agent_hub.tasks.requests.create`). `origin` is the hub's public address, the host of the page address an accepted
     pull request write answers (`pullpage.answer`, PR-2279; None answers none).
 

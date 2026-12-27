@@ -1,6 +1,6 @@
 """The two list checks of the release gate, early: on a pull request into develop and on develop itself.
 
-    python3 -I scripts/list_checks.py --hold all|own [--base <commit>] [--json <file>]
+    python3 -I scripts/list_checks.py --hold all|own [--base <commit>] [--rows] [--json <file>]
 
 The release `staging` -> `main` needs a fresh row of every heavy test run and of every endpoint (ADR-2559). This script
 judges the files of its own checkout by the same code (`scripts/heavy_results_check.py`,
@@ -19,15 +19,21 @@ It starts no test and measures nothing. The part `platform tests` of `platform-p
     made the row of the base old as well.
   Every other reason is named and holds nothing: the row was old or red without the change.
 
-`scripts/due_tests.py check` and `scripts/response_times_touched.py` judge beside it that the change renewed what it
-touches.
+`scripts/response_times_touched.py` judges beside it that the change renewed the endpoints it touches.
+
+`--rows` (with `own`, on the branch of a pull request) judges the rows of the heavy runs apart, as the check
+`heavy test rows` (ADR-3478): a heavy run starts only after fully green light checks, so no light check may ask for its
+row. The check fails while a run the change touches has no renewed row that passed or is ignored
+(`scripts/due_tests.py check`), and while the change brings a run without a row or with a row that does not pass. It
+is written to `--json` as an entry of its own and holds the pull request by its commit status alone: it never fails
+this call, unless it could not be judged.
 
 The report names the rows that pass today and are over 72 hours old within the next 24 hours, so that they are renewed
 before they hold a release. They fail nothing.
 
-Output: the reports in Markdown. `--json` writes one entry per list: the context, the state and the description of its
-commit status, the level of its annotation and the text about the rows that end soon. Exit code: 0 nothing holds, 1 a
-list holds, 2 a list could not be judged.
+Output: the reports in Markdown. `--json` writes one entry per list, and with `--rows` one for that check: the context,
+the state and the description of its commit status, the level of its annotation and the text about the rows that end
+soon. Exit code: 0 nothing holds, 1 a list holds, 2 a list or the rows could not be judged.
 """
 
 from __future__ import annotations
@@ -70,8 +76,14 @@ times = due.times
 HEAVY = "heavy results check"
 TIMES = "response times check"
 """The contexts of the two commit statuses."""
+ROWS = "heavy test rows"
+"""The context of the check of the rows of the heavy runs (`--rows`), which is no light check."""
+APART = f"Judged by `{ROWS}`. "
+"""What the description of the list starts with when only that check holds the pull request."""
 BY_ROW = {"failed", "too_old", "never_ran", "not_measured", "future", "unreadable", *times.times.IGNORE_REASONS}
 """The reasons a row itself gives; every other one comes from a change of the source or of the list's names alone."""
+ONLY_A_RUN = frozenset({*BY_ROW, "no_row"})
+"""The reasons of the list of the heavy runs that `--rows` judges apart: they are about a row, which a run gives."""
 MESSAGE: int = heavy.MESSAGE
 
 
@@ -90,8 +102,10 @@ class Judged(NamedTuple):
 
 
 def holds_nothing(row: Any, reason: str | None, now: datetime) -> bool:
-    """Whether a row passes or is ignored at `now`; both lists read `ignored_until` the same way."""
-    return reason is None or (row is not None and times.times.ignored(row.ignored_until, now)[0] is not None)
+    """Whether a row passes or is ignored at `now`; both lists read `ignored_until` the same way, and a value that is
+    never valid holds the release whatever the row's result says."""
+    until, wrong = times.times.ignored(row.ignored_until, now) if row is not None else (None, "")
+    return until is not None or (reason is None and not wrong)
 
 
 def of_heavy(root: Path, now: datetime) -> Judged:
@@ -166,8 +180,9 @@ def lists_only(files: Sequence[str]) -> bool:
     return all(file == tests.as_posix() or file.startswith(folders) for file in files)
 
 
-def own(judged: Judged, before: Mapping[str, Any], entered_only: bool) -> list[str]:
-    """The names whose reason the change itself brings (module docstring); `before` has the rows of the base."""
+def own(judged: Judged, before: Mapping[str, Any], entered_only: bool) -> list[tuple[str, str]]:
+    """The reasons the change itself brings, each with its name (module docstring); `before` has the rows of the
+    base."""
     found = []
     for reason, names in judged.problems.items():
         for name in names:
@@ -179,7 +194,7 @@ def own(judged: Judged, before: Mapping[str, Any], entered_only: bool) -> list[s
                 changed = name not in before or judged.rows[name] != before[name]
                 holds = changed and not (reason == "failed" and entered_only)
             if holds:
-                found.append(name)
+                found.append((reason, name))
     return found
 
 
@@ -192,17 +207,22 @@ def entry(context: str, state: str, description: str, level: str, soon: str = ""
     return {"context": context, "state": state, "description": description[:MESSAGE], "level": level, "soon": soon}
 
 
-def result(judged: Judged, root: Path, base: str | None, before: Before) -> tuple[dict[str, str], str]:
-    """The entry of a list for `--json` and its report. Without a `base` every reason holds."""
-    names = [name for found in judged.problems.values() for name in found]
-    held = names
-    if names and base is not None:
+def result(
+    judged: Judged, root: Path, base: str | None, before: Before, apart: frozenset[str] = frozenset()
+) -> tuple[dict[str, str], str, list[str]]:
+    """The entry of a list for `--json`, its report and the names that hold for a reason of `apart` alone, which hold
+    nothing here. Without a `base` every reason holds."""
+    reasons = [(reason, name) for reason, found in judged.problems.items() for name in found]
+    held = reasons
+    if reasons and base is not None:
         start, files = due.changed(root, base)
         held = own(judged, before(root, start), lists_only(files))
+    names = [name for reason, name in held if reason not in apart]
+    left = [name for reason, name in held if reason in apart]
     report = judged.report
-    if base is not None and names:
-        report += f"\n## {len(held)} of this change\n\nOnly these hold this pull request.\n\n"
-        report += "".join(f"- `{name}`\n" for name in held)
+    if base is not None and reasons:
+        report += f"\n## {len(names)} of this change\n\nOnly these hold this pull request.\n\n"
+        report += "".join(f"- `{name}`\n" for name in names)
     soon = ""
     if judged.soon:
         hours = f"{SOON.total_seconds() / 3600:.0f} hours"
@@ -210,34 +230,72 @@ def result(judged: Judged, root: Path, base: str | None, before: Before) -> tupl
         report += f"\n## {title}\n\n" + "".join(f"- `{name}`\n" for name in judged.soon)
         more = f" and {len(judged.soon) - NAMED} more (job summary)" if len(judged.soon) > NAMED else ""
         soon = f"{title}: {', '.join(judged.soon[:NAMED])}{more}"
-    if held:
-        return entry(judged.context, "failure", judged.message, "error", soon), report
     if names:
-        return entry(judged.context, "success", OTHERS + judged.message, "warning", soon), report
-    return entry(judged.context, "success", judged.message, "notice", soon), report
+        return entry(judged.context, "failure", judged.message, "error", soon), report, left
+    if reasons:
+        begins = APART if left else OTHERS
+        return entry(judged.context, "success", begins + judged.message, "warning", soon), report, left
+    return entry(judged.context, "success", judged.message, "notice", soon), report, left
+
+
+def of_rows(root: Path, base: str, now: datetime, brought: Sequence[str]) -> tuple[dict[str, str], str]:
+    """The entry and the report of the check `ROWS`; `brought`: the runs whose missing or red row the change itself
+    brings, as the list of the heavy runs says it."""
+    text, lacking, valid = due.touched_text(root, base, now)
+    held = list(dict.fromkeys([*lacking, *brought]))
+    report = f"# {ROWS}\n\n{text}\n"
+    if held:
+        report += f"\n## {len(held)} without a row that passed or is ignored\n\nOnce every light check of this head is"
+        report += " green, start each of these runs and commit its row.\n\n" + "".join(f"- `{name}`\n" for name in held)
+        message = f"{len(held)} heavy runs without a row that passed or is ignored: {', '.join(held)}"
+        return entry(ROWS, "failure", message, "warning"), report
+    if not valid:
+        return entry(ROWS, "failure", "An `ignored_until` that may not stand there (job summary)", "warning"), report
+    return entry(ROWS, "success", text.partition("\n")[0], "notice"), report
+
+
+UNJUDGED = (OSError, ValueError, TypeError, csv.Error, subprocess.SubprocessError)
+
+
+def unjudged(context: str, error: Exception) -> tuple[dict[str, str], str]:
+    """The entry and the report of a check that could not be judged."""
+    why = f"{error} {getattr(error, 'stderr', None) or ''}".replace("\n", " ").strip()
+    return entry(context, "error", f"Not judged: {why}", "error"), f"# {context}: not judged\n\n{why}\n"
 
 
 def main(argv: Sequence[str] | None = None, root: Path = ROOT, now: datetime | None = None) -> int:
     parser = argparse.ArgumentParser(description="Judge the two lists of the release gate before the release.")
     parser.add_argument("--hold", choices=("all", "own"), required=True, help="which reasons fail the call")
     parser.add_argument("--base", default=due.BASE, help="what `own` compares with (default: %(default)s)")
+    parser.add_argument("--rows", action="store_true", help=f"with `own`: judge the heavy rows apart, as `{ROWS}`")
     parser.add_argument("--json", type=Path, help="write the commit statuses to this file")
     args = parser.parse_args(argv)
+    if args.rows and args.hold != "own":
+        parser.error("--rows needs --hold own")
     now = now or datetime.now(UTC).replace(microsecond=0)
     base = args.base if args.hold == "own" else None
     entries = []
+    brought: list[str] = []
     for context, read, before in LISTS:
+        apart = ONLY_A_RUN if args.rows and context == HEAVY else frozenset()
         try:
-            found, report = result(read(root, now), root, base, before)
-        except (OSError, ValueError, TypeError, csv.Error, subprocess.SubprocessError) as error:
-            why = f"{error} {getattr(error, 'stderr', None) or ''}".replace("\n", " ").strip()
-            found = entry(context, "error", f"Not judged: {why}", "error")
-            report = f"# {context}: not judged\n\n{why}\n"
+            found, report, left = result(read(root, now), root, base, before, apart)
+            brought += left
+        except UNJUDGED as error:
+            found, report = unjudged(context, error)
+        entries.append(found)
+        print(report)
+    states = {found["state"] for found in entries}
+    if args.rows:
+        try:
+            found, report = of_rows(root, args.base, now, brought)
+        except UNJUDGED as error:
+            found, report = unjudged(ROWS, error)
+            states.add("error")
         entries.append(found)
         print(report)
     if args.json:
         args.json.write_text(json.dumps(entries, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    states = {found["state"] for found in entries}
     return 2 if "error" in states else int("failure" in states)
 
 

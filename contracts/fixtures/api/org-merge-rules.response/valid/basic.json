@@ -5,6 +5,7 @@
       "base": "develop",
       "merge_after": "review1",
       "pulls": "admins",
+      "repair_ignores": false,
       "set_by": "0193002d-0000-7000-8000-000000000001",
       "set_at": "2026-12-26T12:00:00.000Z"
     },
@@ -13,6 +14,7 @@
       "base": "develop",
       "merge_after": "both",
       "pulls": "all",
+      "repair_ignores": true,
       "set_by": null,
       "set_at": "2026-12-26T12:00:00.000Z"
     }

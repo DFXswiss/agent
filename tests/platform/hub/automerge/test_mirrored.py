@@ -304,17 +304,20 @@ def gap(
     event: str | None,
     *,
     closed_by: str | None = None,
-    minute: int = 3,
+    minute: float = 3,
     repository: int | None = checks.REPO_ID,
+    reason: str = "size",
 ) -> None:
-    """A delivery of the pull request's life that never arrived: its gap is open, or closed without it."""
+    """A delivery of the pull request's life that never arrived: its gap is open, or closed without it; `reason`: why
+    the route refused a `settled` one."""
     settled = closed_by == "settled"
+    status = {"size": 413, "owner": 403, "request": 400}[reason] if settled else 500
     scene.execute(
         "INSERT INTO hub.gh_delivery_gap (hook, delivery_id, event, http_status, reason, delivered_at, listed_at,"
         " repository_id, closed_at, closed_by) VALUES (%s, gen_random_uuid()::text, %s, %s, %s, %s, now(), %s,"
         " CASE WHEN %s::text IS NOT NULL THEN now() END, %s)",
-        HOOK, event, 413 if settled else 500, "size" if settled else "failed", checks.when(minute), repository,
-        closed_by, closed_by,
+        HOOK, event, status, reason if settled else "failed",
+        checks.when(0) + timedelta(minutes=minute), repository, closed_by, closed_by,
     )  # fmt: skip
     if closed_by is None:
         scene.execute("UPDATE hub.gh_hook_health SET open_failed = 1 WHERE hook = %s", HOOK)
@@ -452,6 +455,77 @@ def test_what_was_lost_before_the_opening_or_is_of_no_fact_changes_nothing(
     gap(scene, "pull_request_review", closed_by="stored")
     scene.execute("UPDATE hub.gh_hook_health SET unlisted_until = %s", checks.when(-1))
     assert not unproven(scene)
+
+
+def own_hook_only(scene: Scene) -> None:
+    """The route holds one hook since long before the pull request: an `owner` hook of the repository's owner."""
+    scene.execute(
+        "INSERT INTO hub.github_hook (id, owner, secret, created_at, created_by)"
+        " VALUES (gen_random_uuid(), %s, decode(repeat('ab', 32), 'hex'), %s, gen_random_uuid())",
+        STORED.partition("/")[0], checks.when(0) - timedelta(days=30),
+    )  # fmt: skip
+
+
+@pytest.mark.parametrize("event", mirrored.EVENTS)
+def test_a_refusal_of_a_repository_github_names_as_another_one_is_no_loss(
+    stored: Desk, monkeypatch: pytest.MonkeyPatch, event: str
+) -> None:
+    """The App's webhook also brings the deliveries of its other installations, which the route refuses; the only
+    evidence that one is another repository's is the repository GitHub's list names."""
+    scene = Scene(stored, monkeypatch, STATES["reviewed"])
+    own_hook_only(scene)
+    for reason in ("owner", "request"):
+        gap(scene, event, closed_by="settled", reason=reason, repository=checks.REPO_ID + 1)
+    assert not unproven(scene)
+    assert scene.held().whole
+    assert scene.held().merge_of(MERGE) is not None
+
+
+@pytest.mark.parametrize("event", [*mirrored.EVENTS, None])
+@pytest.mark.parametrize("repository", [checks.REPO_ID, None])
+@pytest.mark.parametrize("reason", ["owner", "request"])
+def test_a_refusal_that_may_be_of_the_repository_counts_whatever_hook_the_route_held(
+    stored: Desk, monkeypatch: pytest.MonkeyPatch, event: str | None, repository: int | None, reason: str
+) -> None:
+    """Review 2 of #3406: the one hook, of the repository's own owner, shows who signed and not whose repository the
+    delivery names - the route also refused an own review whose owner it could not read, `403` until 2026-12-27 and
+    `400` since. So a refusal that names this repository or none leaves the lists to GitHub."""
+    scene = Scene(stored, monkeypatch, STATES["reviewed"])
+    own_hook_only(scene)
+    assert not unproven(scene)
+    gap(scene, event, closed_by="settled", reason=reason, repository=repository)
+    assert unproven(scene)
+    assert not scene.held().whole
+
+
+@pytest.mark.parametrize("repository", [checks.REPO_ID, None])
+def test_a_push_too_large_to_store_counts_until_the_reader_read_the_repository(
+    stored: Desk, monkeypatch: pytest.MonkeyPatch, repository: int | None
+) -> None:
+    scene = Scene(stored, monkeypatch, STATES["reviewed"])
+    pushed = scene.clock()
+    minute = (pushed - checks.when(0)) / timedelta(minutes=1)
+    gap(scene, "push", closed_by="settled", repository=repository, minute=minute)
+    scene.clock.advance(mirrored.PROVEN_S + 1)
+    scene.healthy()
+    stored.reconciled(pushed + timedelta(seconds=mirrored.PROVEN_S))
+    assert unproven(scene)
+    stored.reconciled(pushed + timedelta(seconds=mirrored.PROVEN_S + 1))
+    assert not unproven(scene)
+    assert scene.held().whole
+
+
+@pytest.mark.parametrize(
+    ("event", "closed_by"), [("pull_request", "settled"), (None, "settled"), ("push", "expired"), ("push", "import")]
+)
+def test_only_a_push_refused_for_its_size_is_made_good_by_the_reader(
+    stored: Desk, monkeypatch: pytest.MonkeyPatch, event: str | None, closed_by: str
+) -> None:
+    scene = Scene(stored, monkeypatch, STATES["reviewed"])
+    gap(scene, "push", closed_by="settled")
+    assert not unproven(scene)
+    gap(scene, event, closed_by=closed_by)
+    assert unproven(scene)
 
 
 def test_a_loss_the_ledger_has_not_looked_for_yet_leaves_the_lists_to_github(

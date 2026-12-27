@@ -15,6 +15,7 @@ from __future__ import annotations
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime
+from functools import partial
 from types import SimpleNamespace
 from typing import Any, cast
 from uuid import UUID
@@ -26,7 +27,7 @@ from psycopg.types.json import Jsonb
 from agent_hub.autofix import store as autofix
 from agent_hub.coordinator import carry, enrol, machine, store
 from agent_hub.crypto.ids import uuid7
-from agent_hub.db.pool import transaction
+from agent_hub.db.pool import HubPool, transaction
 from agent_hub.modes import catalog
 from agent_hub.prflow.facts import time_limited
 from agent_hub.sessions.effects import Effects
@@ -601,6 +602,12 @@ OPERATIONS = 1_000
 """Ended operations of the measured task."""
 
 
+def _read_links(pool: HubPool, task_id: UUID) -> None:
+    """The read of what a review works on (ADR-3364): no link of the task has such a role, so it passes them all."""
+    with transaction(pool) as connection:
+        assert connection.execute(store._WRITTEN, (task_id, list(store.READING_ROLES))).fetchall() == []
+
+
 @pytest.mark.timing
 def test_what_a_hub_that_leads_reads_stays_below_100_ms(
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase
@@ -716,6 +723,7 @@ def test_what_a_hub_that_leads_reads_stays_below_100_ms(
             ("time_limited", limited, unchanged),
             ("repairing", repairing, unchanged),
             ("working_of and work_on", worked, unchanged),
+            ("the links of what the task's reviews read", partial(_read_links, pool, task_id), unchanged),
             ("the task's pull request (_PULL, one task alone)", pulls, unchanged),
         )
     )

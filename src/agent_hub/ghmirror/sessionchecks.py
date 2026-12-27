@@ -14,8 +14,11 @@ The rows are `ci.head_checks`, under all its rules. **Two witnesses** agree on e
 per result of the mirror must be the reader's, which compares them with GitHub every 60 seconds, so a delivery one of
 the two missed shows as a difference. Both follow the same deliveries on their own, one a moment before the other: while
 they differ the answer is `projecting`, the device asks again shortly, and a difference that stays sends it to GitHub. A
-head without any check is answered as such when the reader found none either and the mirror holds the delivery that
-opened the pull request, so nothing came before the hook.
+head without any check is answered as such when the reader found none either, the mirror holds the delivery that opened
+the pull request, so nothing came before the hook, and it stores nothing at all of the commit: no check run, no status,
+not even one that does not count, and no workflow run. `ci.head_checks` says `not_held` also for a commit with a
+workflow run alone, whose check runs are still to come, and names none of its rows: such a commit is `incomplete`, and
+the device reads GitHub (ADR-2032; the rule `agent_hub.automerge.mirrored` keeps for the facts of a merge).
 
 **A check that runs again** is one neither witness may show, since both follow the same deliveries: the old green
 result would stand. So a commit is `incomplete` while a workflow run of it is under way whose check runs may not be held
@@ -81,10 +84,19 @@ BY_NUMBER = sessionread.gate_of(_COLUMNS, _PULL)
 BY_SHA = sessionread.gate_of(_COLUMNS, _HEAD + "q.head_sha = %(ref)s" + _BRANCH.format(by="head_sha", order="ASC"))
 BY_NAME = sessionread.gate_of(_COLUMNS, _HEAD + _OWN + _BRANCH.format(by="name", order="DESC"))
 OPENED = (
-    "SELECT g.created_at FROM hub.gh_pull g WHERE g.repository_id = %s AND g.number = %s AND g.owner = %s"
-    " AND g.head_sha = %s AND EXISTS (SELECT 1 FROM hub.gh_pull_event e WHERE e.pull_id = g.id AND e.owner = g.owner"
+    "SELECT g.created_at FROM hub.gh_pull g WHERE g.repository_id = %(repository)s AND g.number = %(number)s"
+    " AND g.owner = %(owner)s AND g.head_sha = %(sha)s"
+    " AND EXISTS (SELECT 1 FROM hub.gh_pull_event e WHERE e.pull_id = g.id AND e.owner = g.owner"
     " AND e.action = 'opened')"
+    " AND NOT EXISTS (SELECT 1 FROM hub.gh_check_run c WHERE c.repository_id = %(repository)s"
+    " AND c.head_sha = %(sha)s AND c.owner = %(owner)s)"
+    " AND NOT EXISTS (SELECT 1 FROM hub.gh_status t WHERE t.repository_id = %(repository)s"
+    " AND t.sha = %(sha)s AND t.owner = %(owner)s)"
+    " AND NOT EXISTS (SELECT 1 FROM hub.gh_workflow_run w WHERE w.repository_id = %(repository)s"
+    " AND w.head_sha = %(sha)s AND w.owner = %(owner)s)"
 )
+"""When the pull request at this head was created, where the mirror holds the delivery that opened it and nothing of the
+commit's checks, by the indexes `ci.head_checks` reads."""
 RUNS = (
     "SELECT w.id, w.attempt, w.status, w.conclusion, d.body FROM unnest(%s::bigint[], %s::integer[]) n (id, attempt)"
     " JOIN hub.gh_workflow_run w ON w.id = n.id AND w.attempt = n.attempt AND w.owner = %s AND w.repository_id = %s"
@@ -180,10 +192,12 @@ def head(
 def _opened(
     connection: Connection, asked: sessionread.Asked, repository: int, number: int | None, sha: str
 ) -> datetime | None:
-    """When the pull request of the head `sha` was created, None without one whose opening the mirror holds."""
+    """When the pull request of the head `sha` was created, None without one whose opening the mirror holds, and while
+    it stores anything of the commit."""
     if number is None:
         return None
-    row = connection.execute(OPENED, (repository, number, asked.owner, sha)).fetchone()
+    values = {"repository": repository, "number": number, "owner": asked.owner, "sha": sha}
+    row = connection.execute(OPENED, values).fetchone()
     return None if row is None else cast(datetime, row[0])
 
 

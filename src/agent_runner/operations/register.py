@@ -419,6 +419,7 @@ async def build(
     extra: Mapping[str, object],
     attribution: Mapping[str, Any] | None = None,
     label_facts: bool = False,
+    label_person: bool = False,
     review_facts: bool = False,
     review_models: bool = False,
     mac_facts: bool = False,
@@ -433,7 +434,8 @@ async def build(
     mirror_targets: bool = False,
 ) -> Built:
     """The registration body (`NoKey` while the device holds no workgroup key); `label_facts`: the hub takes
-    `label_ci` (`github.label_ci.hub_takes_facts`); `review_facts`: the hub takes `review_once`
+    `label_ci` (`github.label_ci.hub_takes_facts`); `label_person`: it takes `person` in it
+    (`github.label_ci.hub_takes_person`); `review_facts`: the hub takes `review_once`
     (`github.review_once.hub_takes_facts`); `review_models`: the hub takes `model` in `review_once`
     (`github.review_once.hub_takes_models`); `mac_facts`: the hub decides bookings of dedicated Macs
     (`hub_books_macs`); `release_names`: the release branches the hub sends (`github.merge_release.release_names`),
@@ -509,7 +511,16 @@ async def build(
             body["params_event"] = sealed
             return Built(body=body, size_exceeded=False, key_conflict=True)
         body.update({"local_check": "passed", "dedupe": slot})
-        body.update(hub_facts(op.type, params, noted, label_facts=label_facts, release_names=release_names))
+        body.update(
+            hub_facts(
+                op.type,
+                params,
+                noted,
+                label_facts=label_facts,
+                label_person=label_person,
+                release_names=release_names,
+            )
+        )
         body.update(target_field(op.type, params, workgroup_key=key, epoch=epoch) if merge_targets else {})
         reviews = review_field(
             op.type,
@@ -543,14 +554,17 @@ def hub_facts(
     noted: Mapping[str, Any],
     *,
     label_facts: bool,
+    label_person: bool = False,
     release_names: tuple[frozenset[str], frozenset[str]] | None,
 ) -> dict[str, Any]:
     """The facts a checked registration names in plaintext for the hub's refusals (module docstring): `label_ci` of a
-    type that sets labels (`label_facts`) and `merge_release` of a `github.merge` (`release_names`)."""
+    type that sets labels (`label_facts`, with `person` for a hub that takes it, `label_person`) and `merge_release` of
+    a `github.merge` (`release_names`)."""
     found: dict[str, Any] = {}
     facts = label_ci.web_facts(params).registration() if op_type == label_ci.WEB else noted.get(label_ci.DATA)
     if label_facts and isinstance(facts, Mapping) and op_type in label_ci.HUB_TYPES:
-        found[label_ci.DATA] = {name: facts.get(name) for name in ("requested", "present", "review1")}
+        names = ("requested", "present", "review1", *(("person",) if label_person else ()))
+        found[label_ci.DATA] = {name: facts.get(name) for name in names}
     if release_names is not None and op_type == merge_release.TYPE:
         found[merge_release.FACTS] = merge_release.release_facts(noted.get(merge_release.BRANCHES), release_names)
     return found
