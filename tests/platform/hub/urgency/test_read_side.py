@@ -36,11 +36,11 @@ QUOTA = "model_quota_exhausted"
 
 
 @pytest.fixture
-def hub_config(migrated_db: HubDatabase, start_credit: str, switches: Switches | None) -> HubConfig:
+def hub_config(scene_db: HubDatabase, start_credit: str, switches: Switches | None) -> HubConfig:
     """The billing suites' hub configuration with the feature switches of the test (`switched_off`)."""
     config = load_config(
         hub_environ(
-            migrated_db,
+            scene_db,
             AGENT_HUB_BILLING_START_CREDIT_USD=start_credit,
             AGENT_HUB_PLATFORM_BUDGET_USD_PER_ORG_DAY="",
         )

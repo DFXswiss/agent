@@ -654,12 +654,18 @@ def switches() -> Switches | None:
 
 
 @pytest.fixture
-def hub_config(migrated_db: HubDatabase, switches: Switches | None) -> HubConfig:
-    """The hub configuration for the migrated test database, which completes the addresses of the subscriptions a test
-    writes itself (`subscription_addresses`)."""
+def scene_db(migrated_db: HubDatabase) -> HubDatabase:
+    """The migrated test database that completes the addresses of the subscriptions a test writes itself
+    (`subscription_addresses`); every `hub_config` is built on it, also one a suite defines itself."""
     with migrated_db.connect(migrated_db.owner_role, autocommit=True) as connection:
         connection.execute(subscription_addresses.FIXTURES)  # one round trip
-    config = load_config(hub_environ(migrated_db))
+    return migrated_db
+
+
+@pytest.fixture
+def hub_config(scene_db: HubDatabase, switches: Switches | None) -> HubConfig:
+    """The hub configuration for the migrated test database."""
+    config = load_config(hub_environ(scene_db))
     return config if switches is None else dataclasses.replace(config, features=switches)
 
 

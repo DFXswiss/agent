@@ -60,11 +60,11 @@ def clock() -> FixedClock:
 
 
 @pytest.fixture
-def hub_config(migrated_db: HubDatabase, switches: Switches | None, director_module: ModuleType) -> HubConfig:
+def hub_config(scene_db: HubDatabase, switches: Switches | None, director_module: ModuleType) -> HubConfig:
     """The test hub with the double's platform root key (`ROOT_SEED`, the key `scripts/hub_test_server.py` compiles in),
     so the double enrolls and certifies its devices as in the web suite."""
     root = director_module.ed25519_private(director_module.ROOT_SEED).public_key().public_bytes_raw()
-    config = load_config(hub_environ(migrated_db, AGENT_HUB_PLATFORM_ROOT_KEY=b64url_encode(root)))
+    config = load_config(hub_environ(scene_db, AGENT_HUB_PLATFORM_ROOT_KEY=b64url_encode(root)))
     return config if switches is None else dataclasses.replace(config, features=switches)
 
 

@@ -4,7 +4,7 @@ sealed address of its account and names none in an organization that holds no ad
 Hundreds of tests write a subscription as a mere scene, in a statement of their own or through a route. They get the
 addresses every real writer sends from here:
 
-- `FIXTURES`: triggers in the test database of a hub (`hub_config`) that complete a row a test inserts itself - the
+- `FIXTURES`: triggers in the test database of a hub (`scene_db`) that complete a row a test inserts itself - the
   owner's address of the record, and an address for each organization a use, the ownership or a use figure names.
 - `addressed`: the test client completes the body of a subscription write that names none.
 

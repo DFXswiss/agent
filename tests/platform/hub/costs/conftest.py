@@ -48,7 +48,7 @@ __all__ = [
 
 
 @pytest.fixture
-def hub_config(migrated_db: HubDatabase, switches: Switches | None) -> HubConfig:
+def hub_config(scene_db: HubDatabase, switches: Switches | None) -> HubConfig:
     """The billing suites' hub (no platform budget) with the features of the test's mark."""
-    config = load_config(hub_environ(migrated_db, AGENT_HUB_PLATFORM_BUDGET_USD_PER_ORG_DAY=""))
+    config = load_config(hub_environ(scene_db, AGENT_HUB_PLATFORM_BUDGET_USD_PER_ORG_DAY=""))
     return config if switches is None else dataclasses.replace(config, features=switches)
