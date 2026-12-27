@@ -21,7 +21,8 @@
   ],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
   "triggers": [
-    ["subscription_usage_hour", "A", ["row", "insert", "update"], "subscription_usage_hour"]
+    ["subscription_usage_hour", "A", ["row", "insert", "update"], "subscription_usage_hour"],
+    ["subscription_usage_late", "A", ["row", "insert", "update"], "subscription_usage_late"]
   ],
   "notes": {
     "columns": [
@@ -33,7 +34,8 @@
       "the AI value overview (ADR-1164, migration 20261215104012_subscription_usage_org_credential)"
     ],
     "triggers": [
-      "the sums per hour in subscription_usage_hour, for every writer (migration 20261225031248_subscription_usage_hour)"
+      "the sums per hour in subscription_usage_hour, for every writer (migration 20261225031248_subscription_usage_hour)",
+      "what is added to an hour in the day sums, for every writer (ADR-2880, migration 20261226115432_usage_day)"
     ]
   }
 }
