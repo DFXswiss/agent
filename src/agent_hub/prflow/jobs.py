@@ -16,6 +16,7 @@ environment's own organizations and fixtures hold. A pass:
    (`assessor_failed`), so the planner plans only what needs none -
    the cancellation of a head the pull request left or of a closed one, and the explaining status
    (`assessment_pending`, or the route's explanation for a pull request off its chain; none for a closed one);
+   the pull request with the results of a measuring run needs no review and gets its light checks alone (`measured`);
 4. reads what the hub recorded (`store.read_done`), plans (`plan.plan`) with the pass's write budget `WRITE_BUDGET`, and
    records the planned intents; deferred intents are planned again by a later pass.
 
@@ -67,7 +68,7 @@ from agent_hub.features import (
 from agent_hub.jobs import Job
 from agent_hub.pulls import core_repos
 
-from . import cistatus, dispatch, handoff, live, plan, ready, routes, start, store
+from . import cistatus, dispatch, handoff, live, measured, plan, ready, routes, start, store
 from .assessors import Assessor
 from .facts import FactsAssessor
 
@@ -148,12 +149,16 @@ def decide(
         assessment, outcome = None, "assessor_failed"
     if assessment is not None and assessment.head_sha != pull.view.head_sha:
         assessment, outcome = None, "stale_assessment"
+    if pull.measured and assessment is not None:
+        assessment = measured.assessed(assessment)
     writing = mode == store.LIVE
     done = store.read_done(connection, pull, now, records=records, leads=leads, live=writing)
     planned = plan.plan(pull.view, assessment, chain, done, now=now, budget=budget)
     intents = planned.intents
     if records:
         intents = (*intents, *_start(connection, pull, chain, assessment, planned=intents, done=done, now=now))
+    if pull.measured:
+        intents = measured.kept(intents)
     if writing and waits is not None and waits(pull.org_id):
         intents = tuple(intent for intent in intents if not _waiting(intent))
     added = store.record_new(connection, pull, intents, now, mode)

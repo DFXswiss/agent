@@ -181,6 +181,7 @@ def test_the_task_serves_and_passes(store_dsn: str, monkeypatch: pytest.MonkeyPa
             if found.host.rounds == 1:
                 relay = getattr(found, tasks.ATTRIBUTE)
                 monkeypatch.setattr(relay.book, "replace", lambda *args: replaced.append(args))
+                relay.run_entries = ({b"digest": ("grant", "run:1")}, {})
                 service.desired = {"central": {}}
 
         found.host.sleep = sleep
@@ -195,7 +196,9 @@ def test_the_task_serves_and_passes(store_dsn: str, monkeypatch: pytest.MonkeyPa
         assert "runner.relay central_executor named=false" in text
         assert "runner.relay relay_listening port=" in text
         assert "runner.relay relay_pass_failed error=RuntimeError" in text
-        assert isinstance(getattr(found, tasks.ATTRIBUTE), loop.Relay)
+        relay = getattr(found, tasks.ATTRIBUTE)
+        assert isinstance(relay, loop.Relay)
+        assert relay.run_entries == ({}, {})  # a certificate that comes back brings no run of before with it
 
     in_world(store_dsn, body)
 

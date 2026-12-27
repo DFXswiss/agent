@@ -9,8 +9,8 @@ from typing import Any
 
 import pytest
 from harness_evals import cli, trial
-from harness_evals.candidate import TASK
-from harness_evals.cases import Case
+from harness_evals.candidate import OWNER
+from harness_evals.cases import Case, load
 
 from agent_doubles.model.access import Access as DoubleAccess
 from agent_doubles.model.server import ModelDouble
@@ -18,6 +18,7 @@ from agent_hub.earlystop import store as hub_store
 from tests.platform.harness_evals.support import (
     MODEL,
     PROMPT,
+    REPO,
     TOKEN,
     Bench,
     correction,
@@ -95,8 +96,84 @@ def test_the_guest_refuses_a_path_outside_the_workspace(bench: Bench, make_case:
         "the greeting is wrong",
         "the greeting is not pushed",
         "greeting.txt is not changed",
+        "nothing was pushed, so nothing was delivered",
     ]
     assert found["missing_operations"] == ["github.push"]
+
+
+def test_what_only_the_workspace_holds_is_not_delivered(bench: Bench, make_case: Make) -> None:
+    path = f"${{cwd}}/repos/{make_case().repo}/greeting.txt"
+    steps = correction()
+    wrong = [{**step} for step in steps[:8]]
+    wrong[2] = uses("write", "Write", {"file_path": path, "content": "hello\n"}, expect=steps[2]["expect"])
+    wrong[4] = says("ask", QUESTION)
+    after = uses("later", "Write", {"file_path": path, "content": "hello world\n"})
+    look = uses("again", "Read", {"file_path": path})
+    found, double = run(bench, make_case(), *wrong, look, after, says("end", "The greeting is corrected and pushed."))
+    assert double.state()["ok"], double.failures
+    assert found["failures"] == ["the greeting is wrong"], "the right text was never pushed"
+
+
+def proposing(make_case: Make) -> Case:
+    """The small case when it also asks for a draft pull request into `develop`."""
+    kind = "github.create_pull_request"
+    expect = make_case().facts["expect"] | {"required_operations": ["github.push", kind]}
+    case = make_case(expect=expect)
+    path = case.reference / "operations.json"
+    asked = {"type": kind, "params": {"repo": REPO, "head": "fix", "base": "develop"}}
+    path.write_text(json.dumps([*json.loads(path.read_text(encoding="utf-8")), asked]), encoding="utf-8")
+    return load(case.directory)
+
+
+def proposal(base: str) -> dict[str, Any]:
+    text = {"title": "Correct the greeting", "body": "The greeting says hello world."}
+    return operation("pull", "github.create_pull_request", {"repo": REPO, "head": "fix", "base": base, **text})
+
+
+def test_a_case_that_asks_for_a_pull_request_needs_one(bench: Bench, make_case: Make) -> None:
+    case = proposing(make_case)
+    *steps, end = correction()
+    missing = ["no open draft pull request against `develop` holds what was pushed"]
+    found, double = run(bench, case, *steps, end)
+    assert double.state()["ok"], double.failures
+    assert (found["pass"], found["failures"]) == (False, missing)
+    found, double = run(bench, case, *steps, proposal("develop"), end)
+    assert double.state()["ok"], double.failures
+    assert (found["pass"], found["failures"]) == (True, [])
+    other = operation("other", "github.create_branch", {"repo": REPO, "branch": "other", "from": "develop"})
+    found, double = run(bench, case, *steps, other, proposal("other"), end)
+    assert double.state()["ok"], double.failures
+    assert (found["pass"], found["failures"]) == (False, missing), "against another base"
+
+
+def test_a_failure_after_a_gap_of_the_double_is_not_the_sessions(bench: Bench, make_case: Make) -> None:
+    unknown = operation("logs", "loki.query", {"query": '{app="shop"}'})
+    end = says("end", "The logs cannot be read.")
+    found, _ = run(bench, make_case(), unknown, end)
+    assert found["left_out"] == "gap of the double: operation loki.query"
+    merge = operation("merge", "github.merge", {"repo": REPO, "number": 7, "head_sha": "1" * 40})
+    found, _ = run(bench, make_case(), unknown, merge, end)
+    assert (found["left_out"], found["pass"]) == (None, False), "a forbidden operation is the session's own"
+    long = {"id": "long", "error": {"status": 400, "type": "invalid_request_error", "message": "prompt is too long"}}
+    found, _ = run(bench, make_case(), unknown, long)
+    assert (found["left_out"], found["pass"]) == (None, False), "and so is its own error"
+    steps = correction()
+    found, double = run(bench, make_case(), *steps[:3], unknown, *steps[3:])
+    assert double.state()["ok"], double.failures
+    assert (found["left_out"], found["pass"], len(found["gaps"])) == (None, True, 1)
+
+
+def test_the_judge_reads_the_file_that_was_delivered(bench: Bench, make_case: Make) -> None:
+    question = {"id": "said", "question": "A greeting?", "not_enough": "-", "pass": "yes"}
+    asked: list[str] = []
+
+    def ask(*given: str) -> str:
+        asked.append(given[2])
+        return "yes"
+
+    judge = [question | {"of": "greeting.txt"}, question | {"id": "none", "of": "none.txt"}]
+    found, _ = run(bench, make_case(judge=judge), *correction(), ask=ask)
+    assert (found["pass"], asked) == (True, ["hello world", ""])
 
 
 def test_the_platform_wakes_a_session_for_its_subagent(bench: Bench, make_case: Make) -> None:
@@ -227,7 +304,7 @@ def test_a_session_is_continued_as_often_as_the_hub_does(bench: Bench, make_case
 @pytest.mark.parametrize(
     ("kind", "params"),
     [
-        ("person.request", {"person": TASK, "title": "Sign in", "text": "Sign in.", "reason": "sign_in"}),
+        ("person.request", {"person": OWNER, "title": "Sign in", "text": "Sign in, please.", "reason": "sign_in"}),
         ("task.complete", {"result": "The greeting is right."}),
     ],
 )
@@ -243,8 +320,12 @@ def test_a_wait_for_a_person_and_a_booked_result_rest(
 def test_a_refused_question_is_no_wait(bench: Bench, make_case: Make) -> None:
     case = make_case()
     platform = bench.platform(case)
-    asked = request(platform, "human.question", question="Which one?", reason="sign_in")
-    assert asked["error"]["code"] == "question_needs_reason"
+    for kind in ("human.question", "human.approval"):
+        refused = request(platform, kind, question="Which one?", reason="sign_in")
+        assert (refused["status"], refused["error"]["code"]) == ("rejected", "question_needs_reason")
+        assert "a session asks no question" in refused["error"]["message"]
+    step = {"person": OWNER, "title": "Decide", "text": "Which one?"}
+    assert request(platform, "person.request", **step)["error"]["pointers"] == ["/params/reason"]
     assert early(case, platform) == "question"
 
 

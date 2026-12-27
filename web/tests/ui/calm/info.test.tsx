@@ -34,7 +34,6 @@ import '../../../src/core/i18n/lazy/profiles';
 import '../../../src/core/i18n/lazy/pulls';
 import '../../../src/core/i18n/lazy/query';
 import '../../../src/core/i18n/lazy/records';
-import '../../../src/core/i18n/lazy/release';
 import '../../../src/core/i18n/lazy/repos';
 import '../../../src/core/i18n/lazy/sublimits';
 import '../../../src/core/i18n/lazy/subscription-login';

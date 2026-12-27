@@ -24,7 +24,7 @@ from pydantic import Field
 from agent_hub.auth.fields import Strict, Uuid7
 from agent_hub.device import runner_version
 from agent_hub.device.keys import ActiveDevice, device_id
-from agent_hub.features import FINDING_CLASSES, WORK_THROUGH, Switches
+from agent_hub.features import FINDING_CLASSES, RECORDS_DECIDE, WORK_THROUGH, Switches
 from agent_hub.http.context import Context, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.monitorops.notices import LIST_MAX
@@ -89,7 +89,7 @@ def _listed(connection: Any, device: UUID, switches: Switches, now: datetime) ->
     # room left after all three, the answers of the moved-target check (ADR-1316 P9b) the room left after all four, the
     # continuations of the early-stop check (#2194) the room left after all five, and the rest are listed with a later
     # fetch once these are delivered
-    found = monitor.listed(connection, device)
+    found = monitor.listed(connection, device, now)
     found += coordinator.listed(
         connection,
         device,
@@ -97,6 +97,7 @@ def _listed(connection: Any, device: UUID, switches: Switches, now: datetime) ->
         classes=switches.enabled(FINDING_CLASSES),
         outside=outside.on(switches),
         hub=outside_read.acting(switches),
+        records=switches.enabled(RECORDS_DECIDE),
         continued=now if switches.enabled(WORK_THROUGH) else None,
     )
     found += pull.listed(connection, device, LIST_MAX - len(found), switches)

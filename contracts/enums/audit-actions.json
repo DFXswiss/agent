@@ -1950,6 +1950,10 @@
       "group": "read"
     },
     {
+      "action": "read.me.orchestration_passes",
+      "group": "read"
+    },
+    {
       "action": "read.me.step_confirmations",
       "group": "read"
     },
@@ -2274,6 +2278,18 @@
       "group": "read"
     },
     {
+      "action": "read.milestone.prs",
+      "group": "read"
+    },
+    {
+      "action": "read.milestone.tasks",
+      "group": "read"
+    },
+    {
+      "action": "read.milestone.items",
+      "group": "read"
+    },
+    {
       "action": "workflow.put",
       "group": "settings"
     },
@@ -2595,6 +2611,10 @@
     },
     {
       "action": "orchestration.lead",
+      "group": "orchestration"
+    },
+    {
+      "action": "orchestration.pass",
       "group": "orchestration"
     },
     {

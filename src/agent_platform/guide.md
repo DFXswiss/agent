@@ -1931,6 +1931,34 @@ with `hub_error: peer_outdated` names the execution `devices` that need a newer 
 `task operations` names the account each operation acted with (`github_account`; an App by its bot login) and who
 triggered it (`triggered_by`).
 
+**The shared mission of the orchestrators**
+
+```sh
+agent-platform mission show                                      # all four documents, or --doc mission|repositories|instructions|state
+agent-platform mission set --doc state --file state.md --base-version 3 --base-record <record>
+agent-platform mission repositories add --repo example-org/example-repo
+agent-platform mission repositories remove --repo example-org/example-repo
+agent-platform mission instructions add --text "Ask one question at a time." --date 2026-12-26
+agent-platform mission history --doc state                       # who wrote which version when, never the content
+```
+
+Every orchestrator of your user - a local one and the hosted one - works from the same four documents, sealed under your user's credential key.
+The hub never reads them.
+`mission` is the mission text (at most 20000 characters), `repositories` the repositories to look after (at most 200), `instructions` the user's standing instructions in the user's own words with their dates (at most 100 of 4000 characters), and `state` what the next pass needs (at most 40000 characters).
+A document also fits one record of 65520 bytes.
+While your user has stored no mission, `mission show` prints a general one with `status` `default` and `version` 0.
+`mission set` replaces a whole document: read it first and name the `version` and the `record` you read with `--base-version` and `--base-record`; only a document nobody has stored needs none.
+When another orchestrator wrote meanwhile, or deleted the document and created it again, the call is refused (`mission_base_stale`) with the present `version` and `record`, and nothing is changed.
+A write answers its `version` and `record`, the base of your next one.
+A change of a list that changes nothing answers `stored` false with the present ones; while nothing is stored they are 0 and null, and the next `mission set` needs no base.
+`--text -` reads the content from stdin; `repositories` takes one `owner/name` per line, `instructions` the JSON list `mission show` prints.
+`add` and `remove` need no version: they change the stored list, and an entry that is there already, or gone already, changes nothing.
+`mission history` lists the writes; a rotation of the credential key raises the version too and is not listed.
+It lists no version from before a deletion: a document created again is a new record.
+A document with `status` `unverifiable` has a `code` and no content; `header_invalid` means the hub answered with a record of another kind, and nothing is written on it.
+`agent-platform credentials delete --kind orchestrator_state` removes a document (`orchestrator_mission`, `orchestrator_repositories` and `orchestrator_instructions` likewise).
+The session of a task reads and writes none of them (`orchestrator_only`).
+
 **Personal rules**
 
 ```sh
@@ -3085,6 +3113,21 @@ agent-platform mission watch add --task <task_id>
 agent-platform mission watch remove --task <task_id>
 agent-platform mission watch list
 ```
+
+The platform starts the passes of the hosted orchestrator by itself: every 10 minutes while a watched task works, else every 25 minutes, and at once when a watched task goes idle, asks, fails or stops.
+It starts none before your user watches at least one task (`mission watch add`).
+Each pass begins with `mission show`, which reads the four documents every orchestrator of your user works from; while your user has stored no mission, the general one it prints holds.
+While you hold the claim it starts none; after your release, a handover to `hosted` or the expiry the hosted orchestrator goes on.
+
+```sh
+agent-platform mission passes show      # state, reason and its end, the last and the next pass
+agent-platform mission passes pause     # no more passes until they are resumed; one that runs goes on
+agent-platform mission passes resume
+```
+
+`state` is `scheduled` (see `next_at`), `ordered`, `running`, `waiting` (the session starts, moves or connects), `held` (another orchestrator holds the claim, `until`), `paused`, `stopped` or `none` (no hosted orchestrator).
+`stopped` names the `reason`: no watched task (`no_watched_task`; `mission watch add` ends it), a used-up model quota with its end in `until`, credit or cost bound (new credit ends it), a session a person stopped or a closed task (the next prompt ends it).
+Tell your user the reason and the next time; pause and resume only on your user's word.
 
 **Telegram channel of the hosted orchestrator (ADR-706).**
 Your user's own Telegram bot carries the hosted

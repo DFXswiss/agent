@@ -6,6 +6,11 @@
 - `POST /v1/me/orchestration/leads`: `set`, `handover` or `end` the lead of a task or a pull request. `force` is the
   user's word against another orchestrator's lead, and is audited as such.
 - `POST /v1/me/orchestration/watched`: `add` or `remove` a watched task.
+- `GET /v1/me/orchestration/passes`: where the passes of the user's hosted orchestrator stand (`passes.view`).
+- `POST /v1/me/orchestration/passes`: `pause` or `resume` them; `409 conflict` (reason `no_orchestrator`) without one.
+
+A write on a claim, a lead, a watched task or the passes takes the global audit lock before its row, as the sweep of the
+passes and the writer of the events do.
 
 They serve every local agent of the user and the hosted orchestrator alike, each for its own user; a person in the web
 reads them and may end or hand over a lead with `force`. The agent of an ordinary session is refused every one of them
@@ -24,18 +29,20 @@ import psycopg
 from fastapi import Query, Request
 from pydantic import Field, StringConstraints, model_validator
 
-from agent_hub.audit.chain import AuditRow, append_audit
+from agent_hub.audit.chain import AUDIT_LOCK, WAIT_AUDIT_LOCK, AuditRow, append_audit
 from agent_hub.audit.recorder import unchanged
 from agent_hub.auth.fields import Strict, Uuid7
 from agent_hub.auth.keys import Principal
 from agent_hub.automerge.models import Repo, Time
 from agent_hub.crypto.encoding import format_time, parse_time
+from agent_hub.crypto.errors import CryptoError
 from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.modes.choice import session_agent
-from agent_hub.orchestration import store
+from agent_hub.monitorops.messages import has_orchestrator
+from agent_hub.orchestration import passes, store
 from agent_hub.orchestration.gate import NUMBER_MAX, REPO_RE, lead_of_pull
 from agent_hub.orchestration.holder import HOSTED, HOSTED_NAME, Holder, holder_of
 from agent_hub.orchestration.store import Target
@@ -111,6 +118,12 @@ class WatchRequest(Strict):
 
     action: Literal["add", "remove"]
     task_id: Uuid7
+
+
+class PassesRequest(Strict):
+    """Body of `POST /v1/me/orchestration/passes`."""
+
+    action: Literal["pause", "resume"]
 
 
 def _admitted(connection: psycopg.Connection[Any], principal: Principal) -> UUID:
@@ -228,6 +241,7 @@ def _claim(context: HubContext, principal: Principal, caller: Holder | None, bod
     with transaction(context.pool) as connection:
         user = _admitted(connection, principal)
         holder, to = _named(caller), None
+        connection.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))
         if body.action == "take":
             store.take_claim(connection, user, holder, until, now)
         elif body.action == "renew":
@@ -257,9 +271,13 @@ def _end(text: str | None, now: datetime) -> datetime | None:
     """The end a lead names: after now, at most `LEAD_MAX` ahead."""
     if text is None:
         return None
-    until = parse_time(text)
+    refused = HubError("request_invalid", detail={"pointers": ["/until"]})
+    try:
+        until = parse_time(text)
+    except CryptoError:  # a day the calendar does not have
+        raise refused from None
     if not now < until <= now + LEAD_MAX:
-        raise HubError("request_invalid", detail={"pointers": ["/until"]})
+        raise refused
     return until
 
 
@@ -276,6 +294,8 @@ def _lead(context: HubContext, principal: Principal, caller: Holder | None, body
                 _readable(connection, user, cast(UUID, target.task))
         # with the user's word a lead ends or changes hands without the caller being an orchestrator itself
         holder = caller if caller is None and body.force and body.action != "set" else _named(caller)
+        # before the lead is read: the row of the audit names the lead this change really replaced
+        connection.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))
         if body.action == "set":
             before = store.set_lead(
                 connection, user, target, _named(holder), cast(datetime, until), now, force=body.force
@@ -308,6 +328,8 @@ def _watch(context: HubContext, principal: Principal, caller: Holder | None, bod
         user = _admitted(connection, principal)
         if body.action == "add":
             _readable(connection, user, task)
+        connection.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))
+        if body.action == "add":
             changed = store.watch(connection, user, task, now)
         else:
             changed = store.unwatch(connection, user, task, now)
@@ -325,3 +347,32 @@ async def post_orchestration_watched(
 ) -> dict[str, Any]:
     holder = holder_of(principal, request.scope["headers"])
     return await asyncio.to_thread(_watch, context, principal, holder, body)
+
+
+def _passes(context: HubContext, principal: Principal) -> dict[str, Any]:
+    with context.pool.connection() as connection:
+        return passes.view(connection, _admitted(connection, principal), context.clock())
+
+
+@router.get(PATH + "/passes", auth="browser", right="user", read_resource="me.orchestration_passes")
+async def get_orchestration_passes(context: Context, principal: CurrentPrincipal) -> dict[str, Any]:
+    return await asyncio.to_thread(_passes, context, principal)
+
+
+def _steer(context: HubContext, principal: Principal, body: PassesRequest) -> dict[str, Any]:
+    now = context.clock()
+    with transaction(context.pool) as connection:
+        user = _admitted(connection, principal)
+        if not has_orchestrator(connection, user):
+            raise HubError("conflict", detail={"reason": "no_orchestrator"})
+        connection.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))
+        if not (passes.pause if body.action == "pause" else passes.resume)(connection, user, now):
+            unchanged()
+        return passes.view(connection, user, now)
+
+
+@router.post(PATH + "/passes", auth="browser", right="user")
+async def post_orchestration_passes(
+    context: Context, principal: CurrentPrincipal, body: PassesRequest
+) -> dict[str, Any]:
+    return await asyncio.to_thread(_steer, context, principal, body)

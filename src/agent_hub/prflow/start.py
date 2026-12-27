@@ -9,7 +9,8 @@ on what cannot go out of date, or on rows the hub always holds:
 
 - the head and the base, no conflict, and that no light check of the head ran (`store.Pull.light_seen`): the reader's
   own rows, as before;
-- the clean Review 1 of exactly the head: the review columns, which the record itself writes;
+- the clean Review 1 of exactly the head: the review columns, which the record itself writes; the pull request with the
+  results of a measuring run needs none (`measured`);
 - that the pull request is no fork's: GitHub fixes the head repository when a pull request is opened, so kept facts of
   any of its heads answer it, whatever their age. Without any the hub does not know it and starts nothing;
 - that the base requires light checks: kept facts of exactly the head say whether they were missing; facts of an earlier
@@ -51,7 +52,7 @@ from agent_hub.automerge.rules import checks
 from agent_hub.coordinator import light
 from agent_hub.mergepolicy import inputs
 
-from . import facts, plan, routes
+from . import facts, measured, plan, routes
 from .plan import Assessment, Intent, LightState
 from .store import Pull
 
@@ -117,7 +118,7 @@ def kept(connection: Any, pull: Pull) -> Assessment | None:
     columns = row[_COLUMNS]
     first, second = review_columns.words(columns)
     held = found.get("draft_hold") == "held" and not review_columns.released(found.get(review_columns.HELD_AT), columns)
-    return Assessment(
+    found_now = Assessment(
         head_sha=str(row[0]),
         review1=facts._review(first),
         review2=facts._review(second),
@@ -126,6 +127,12 @@ def kept(connection: Any, pull: Pull) -> Assessment | None:
         merge_allowed=False,
         holds=("draft_hold:held",) if held else (),
     )
+    return _own(pull, found_now)
+
+
+def _own(pull: Pull, found: Assessment) -> Assessment:
+    """The assessment as it is, without the reviews for the results of a measuring run (`measured`)."""
+    return measured.assessed(found) if pull.measured else found
 
 
 def settled(pull: Pull, found: Assessment) -> Assessment:
@@ -141,7 +148,7 @@ class StartAssessor:
 
     def assess(self, connection: Any, pull: Pull) -> Assessment | None:
         fresh = facts.FactsAssessor(records=True).assess(connection, pull)
-        found = kept(connection, pull) if fresh is None else settled(pull, fresh)
+        found = kept(connection, pull) if fresh is None else settled(pull, _own(pull, fresh))
         return None if found is None or found.light == "unreadable" else found
 
 
