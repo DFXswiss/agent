@@ -2,7 +2,8 @@
 
 * op ``session.notice {session_id} -> {notice: string | null}``: the pending notice of a resumed or restored
   conversation - what changed and the session facts it does not know yet -, handed out once
-  (``SessionManager.take_notice``); ``null`` when nothing is pending.
+  (``SessionManager.take_notice``), and the next part of the session rules when it began under other ones
+  (``rules_notice.py``); ``null`` when nothing is pending.
 """
 
 from __future__ import annotations

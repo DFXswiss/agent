@@ -19,7 +19,7 @@ from typing import Any
 
 import pytest
 
-from agent_guest import delivery, harness, sessions, skills
+from agent_guest import delivery, harness, rules_notice, sessions, skills
 from agent_guest.apisock import ApiClient, ApiSockError
 from agent_guest.control import ControlContext
 from agent_guest.driver import ClaudeCodeDriver
@@ -29,7 +29,7 @@ from agent_guest.schema import SchemaSet
 from agent_guest.state import Session
 from tests.platform.guest.conftest import ControlClient
 from tests.platform.guest.hooks.conftest import HookClient, bodies, hook_body, tool_body
-from tests.platform.guest.sessions.conftest import CONTEXT, RESUME, SESSION, VERSION, FakeSystem, request
+from tests.platform.guest.sessions.conftest import CONTEXT, RESUME, RULES, SESSION, VERSION, FakeSystem, request
 from tests.platform.guest.sessions.test_contexts import CID, OBJECT, context_json, stage_raw, tar_of
 
 NOTE = (
@@ -90,6 +90,8 @@ UNKNOWN = {"digests": NONE, "change": {"present": False, "whole": True, "listed"
 
 
 NO_SKILLS = harness.SkillsChange((), whole=True, present=False)
+WITH_RULES = f"\n\n{harness.NOTICE_PREFIX}{rules_notice.REPLACE_SENTENCE}\n\n{RULES.strip()}"
+"""What follows the notice of a conversation that knows nothing certain: the session rules (ADR-3132)."""
 
 
 def a_set(*names: str, body: str = "Do it.") -> skills.Decoded:
@@ -274,7 +276,7 @@ def test_a_restore_tells_its_note_and_every_fact_once(
     assert reply.status == 200, reply.body
     facts = current(manager, restore_request())
     assert f"- Session ID: `{SESSION}`" in facts
-    expected = harness.notice([NOTE], facts, None, NO_SKILLS)
+    expected = harness.notice([NOTE], facts, None, NO_SKILLS) + WITH_RULES
     assert api_client.call("session.notice", {"session_id": SESSION}) == {"notice": expected}
     assert expected.startswith(f"{harness.NOTICE_PREFIX}{NOTE}\n\n{harness.FACTS_HEADING}\n")
     assert api_client.call("session.notice", {"session_id": SESSION}) == {"notice": None}
@@ -286,14 +288,15 @@ def test_a_restore_without_note_and_a_resume_into_a_new_sandbox_say_so(
 ) -> None:
     stage(control_client)
     manager.create(restore_request(note=None))
-    assert manager.take_notice(SESSION) == harness.notice(
-        [sessions.CONTINUED_SENTENCE], current(manager, restore_request()), None, NO_SKILLS
-    )
+    facts = current(manager, restore_request())
+    expected = harness.notice([sessions.CONTINUED_SENTENCE], facts, None, NO_SKILLS)
+    assert manager.take_notice(SESSION) == expected + WITH_RULES
     other = "01a1ee56-5e00-7003-8f1b-340691d99f0a"
     resumed = request(session_id=other, resume_claude_session_id=RESUME)
     manager.create(resumed)
     text = manager.take_notice(other)
-    assert text == harness.notice([sessions.CONTINUED_SENTENCE], current(manager, resumed), None, NO_SKILLS)
+    expected = harness.notice([sessions.CONTINUED_SENTENCE], current(manager, resumed), None, NO_SKILLS)
+    assert text == expected + WITH_RULES
     assert f"- Session ID: `{other}`" in str(text)
 
 
@@ -341,9 +344,8 @@ def test_a_pending_notice_survives_a_suspend_and_a_restart_of_the_control_proces
     )
     text = restarted.take_notice(SESSION)
     # the restore note stays; the resume sentence joins it because nothing of the conversation is known yet
-    assert text == harness.notice(
-        [NOTE, sessions.RESUMED_SENTENCE], current(manager, changed_request()), None, NO_SKILLS
-    )
+    facts = current(manager, changed_request())
+    assert text == harness.notice([NOTE, sessions.RESUMED_SENTENCE], facts, None, NO_SKILLS) + WITH_RULES
     assert restarted.take_notice(SESSION) is None
     assert manager.take_notice(SESSION) is None
 
@@ -355,7 +357,8 @@ def test_a_replayed_create_of_a_lost_restore_start_keeps_the_notice_unchanged(
     manager.create(restore_request())
     manager._starts.clear()  # what a restart of the control process loses
     manager.create(restore_request())
-    assert manager.take_notice(SESSION) == harness.notice([NOTE], current(manager, restore_request()), None, NO_SKILLS)
+    expected = harness.notice([NOTE], current(manager, restore_request()), None, NO_SKILLS)
+    assert manager.take_notice(SESSION) == expected + WITH_RULES
 
 
 def test_a_suspended_session_without_conversation_starts_fresh_and_knows_its_facts(
@@ -383,7 +386,8 @@ def test_a_suspended_session_restored_under_its_own_id_is_told_everything(
     stage_tar = tar_of(("context.json", context_json(session_id=SESSION, cwd=work)))
     assert stage_raw(control_client, stage_tar).status == 200
     manager.create(restore_request())
-    assert manager.take_notice(SESSION) == harness.notice([NOTE], current(manager, restore_request()), None, NO_SKILLS)
+    expected = harness.notice([NOTE], current(manager, restore_request()), None, NO_SKILLS)
+    assert manager.take_notice(SESSION) == expected + WITH_RULES
 
 
 def test_a_damaged_pending_notice_and_a_failed_write(

@@ -104,7 +104,8 @@ conversation keeps what it knows and gets ``RESUMED_SENTENCE`` with the changed 
 organization's skills (ADR-433 section 4) are told the same way: the meta file keeps one digest per skill the
 conversation knows (``skills``), and a start whose set differs puts what changed into the notice (``notice.skills``):
 the new and changed skills with their descriptions and the removed ones by name, or the whole set when what the
-conversation knows is unknown. The session reads the skills themselves with ``read_skill``.
+conversation knows is unknown. The session reads the skills themselves with ``read_skill``. A conversation that began
+under other session rules gets the current ones the same way, in parts (``rules_notice.py``, ADR-3132).
 ``take_notice`` (api.sock op ``session.notice``, ``hook_addons/notice.py``) hands the notice out once - the first
 decorated hook answer after the start - and records its facts as known; the meta file is root-only and replaced
 atomically, so a restart of the control process neither loses nor repeats it. Repeating the request of an
@@ -169,6 +170,7 @@ from agent_guest import (
     questions,
     registry,
     relay,
+    rules_notice,
     screenshots,
     skills,
     tmux,
@@ -176,7 +178,7 @@ from agent_guest import (
     turn_rules,
 )
 from agent_guest.clock import iso_ms
-from agent_guest.codex_stdio import CodexStdioSession, FailureCode, ThreadConfig
+from agent_guest.codex_stdio import MAX_PROMPT, CodexStdioSession, FailureCode, ThreadConfig
 from agent_guest.control import ControlContext
 from agent_guest.driver import AgentDriver, ClaudeCodeDriver, DriverError, Launch
 from agent_guest.journal import JournalError, canonical
@@ -609,8 +611,6 @@ class _CodexRunning:
     unit_process: codex_runtime.RunningProcess | None = None
     protocol: PipedSession | None = None
     thread: threading.Thread | None = None
-    noticed: bool = False
-    """The session notice of a continued thread was handed to the program (``_codex_turn``)."""
     handed: list[tuple[str, str]] = field(default_factory=list)
     """Registered prompts this worker did not run because a reload told it to stop: for the next worker
     (``_hand_over``)."""
@@ -776,19 +776,21 @@ class SessionManager:
     def _fact_lines(self, data: Mapping[str, Any]) -> list[str]:
         return harness.fact_lines(self._facts(data, restarted=False), data["harness"]["context_markdown"])
 
-    def _prepare(self, data: Mapping[str, Any], restarted: bool, resume: str | None) -> tuple[_Start, str]:
-        """Token, harness text and a checked unit definition; ``sandbox_failed`` when the image is incomplete."""
+    def _prepare(self, data: Mapping[str, Any], restarted: bool, resume: str | None) -> tuple[_Start, str, str]:
+        """Token, harness text, its rules alone and a checked unit definition; ``sandbox_failed`` when the image is
+        incomplete."""
         try:
             rules = harness.load_rules(self.paths.rules_file)
         except harness.HarnessError:
             raise SessionError("sandbox_failed") from None
+        facts, switches = self._facts(data, restarted), frozenset(data["harness"].get("rule_switches", ()))
         text = harness.render(
             rules,
-            self._facts(data, restarted),
+            facts,
             data["harness"]["context_markdown"],
             data["harness"].get("personal_rules"),
             skills.listed(skills.check(data["harness"].get("skills"))),
-            switches=frozenset(data["harness"].get("rule_switches", ())),
+            switches=switches,
         )
         model, prompt = data["model"], data.get("initial_prompt")
         agent = _agent(data)
@@ -815,7 +817,7 @@ class SessionManager:
             raise SessionError("request_invalid") from None
         except (unit.UnitError, OSError, ValueError):
             raise SessionError("sandbox_failed") from None
-        return start, text
+        return start, text, harness.selected(rules.text, facts.audience, switches)
 
     def _create(
         self, session_id: str, data: Mapping[str, Any], digest: str, staged: contexts.Staged | None = None
@@ -824,7 +826,7 @@ class SessionManager:
         if staged is not None:
             resume = data["restore"]["claude_session_id"]
         try:
-            start, text = self._prepare(data, restarted=resume is not None, resume=resume)
+            start, text, rules = self._prepare(data, restarted=resume is not None, resume=resume)
         except SessionError as error:
             if staged is not None:
                 contexts.discard(staged)
@@ -849,10 +851,11 @@ class SessionManager:
             self._layout(base, uid, start, data, staged)
             harness.write(self.paths.harness_file(session_id), text)
             undo.append(lambda: Path(self.paths.harness_file(session_id)).unlink(missing_ok=True))
+            start_kind = "fresh" if resume is None else "replaced"
             keys = notice_keys(
                 {},
                 self._fact_lines(data),
-                start="fresh" if resume is None else "replaced",
+                start=start_kind,
                 sentence=_note(data),
                 skill_set=skills.check(data["harness"].get("skills")),
             )
@@ -874,6 +877,7 @@ class SessionManager:
                 early_stop.FIELD: data.get(early_stop.FIELD),
                 "stopped_at": None,
                 **keys,
+                **rules_notice.keys({}, rules, start=start_kind),
             }
             self._write_meta(session_id, meta)
         except (OSError, SessionError):
@@ -1014,7 +1018,7 @@ class SessionManager:
         resume = data.get("resume_claude_session_id") or existing.claude_session_id
         if staged is not None:
             resume = data["restore"]["claude_session_id"]
-        start, text = self._prepare(data, restarted=restarted, resume=resume)
+        start, text, rules = self._prepare(data, restarted=restarted, resume=resume)
         name = unit.user_name(existing.id)
         if self.system.user_uid(name) != existing.uid:
             raise SessionError("sandbox_failed")
@@ -1025,8 +1029,9 @@ class SessionManager:
         else:
             # this sandbox's own conversation; a start lost with a restart of the control process adds no sentence
             start_kind, sentence = "kept", RESUMED_SENTENCE if existing.state == "suspended" else None
+        previous = self._meta(existing.id)
         keys = notice_keys(
-            self._meta(existing.id),
+            previous,
             self._fact_lines(data),
             start=start_kind,
             sentence=sentence,
@@ -1060,6 +1065,7 @@ class SessionManager:
                 early_stop.FIELD: data.get(early_stop.FIELD),
                 "stopped_at": None,
                 **keys,
+                **rules_notice.keys(previous, rules, start=start_kind),
             }
             self._write_meta(existing.id, meta)
         except OSError:
@@ -1429,7 +1435,8 @@ class SessionManager:
     ) -> None:
         """One registered prompt as a turn. The first accepted prompt of a run that continues a thread (``resume``:
         a resume or a restore) carries the pending session notice first (``take_notice``: the runner's restore note
-        and the current facts) - the piped program has no hook that would hand it over, as the first program's
+        and the current facts, and all of the current rules, which wait for the next prompt when the program would
+        refuse the text as too long) - the piped program has no hook that would hand it over, as the first program's
         ``notice`` hook does. The check that the worker still serves the session and the prompt's acceptance (which
         makes the session ``working``) happen under the lock, so a ``reload`` either sees the session ``working`` and
         refuses, or has told this worker to stop before: then the prompt goes to the session's next worker
@@ -1452,9 +1459,8 @@ class SessionManager:
         turn_rules.prompt_accepted(self.context, self._meta(session_id), session_id, submitted, speaker)
         if speaker is not None:
             submitted = f"{submitted}\n\n{speaker}"
-        if running is not None and running.start.resume is not None and not running.noticed:
-            running.noticed = True
-            notice = self.take_notice(session_id)
+        if running is not None and running.start.resume is not None:
+            notice = self.take_notice(session_id, room=MAX_PROMPT - len(submitted.encode()) - 2)
             if notice:
                 submitted = f"{notice}\n\n{submitted}"
         result = protocol.turn(prompt_id, submitted)
@@ -1738,25 +1744,24 @@ class SessionManager:
             Path(self._deferred_file(session_id)).unlink(missing_ok=True)
             return self._deferred.pop(session_id, None)
 
-    def take_notice(self, session_id: str) -> str | None:
+    def take_notice(self, session_id: str, room: int | None = None) -> str | None:
         """The pending session notice (see the module docstring), handed out once; its facts and the skills it tells
-        become known."""
+        become known. The pending rules follow it, part by part, or whole in a prompt with ``room`` bytes left
+        (``rules_notice.take``)."""
         with self._lock:
             meta = self._meta(session_id)
-            pending = meta.get("notice")
-            if not isinstance(pending, dict):
-                return None
-            current = _lines(pending.get("facts")) or []
-            told = pending.get("skills")
-            told = told if isinstance(told, dict) else None  # an earlier guest kept a text: unknown to the next start
-            change = None if told is None else harness.SkillsChange(**told["change"])
-            text = harness.notice(_lines(pending.get("sentences")) or [], current, _lines(meta.get("facts")), change)
-            del meta["notice"]
-            meta["facts"] = current
-            if told is not None:
-                meta["skills"] = told["digests"]
-            self._write_meta(session_id, meta)
+            text = rules_notice.take(meta, _take_facts(meta), room)
+            if text is not None:
+                self._write_meta(session_id, meta)
             return text
+
+    def compacted(self, session_id: str) -> None:
+        """The session's conversation was compacted (hook ``PostCompact``): one that runs on an old system prompt gets
+        the current rules again (``rules_notice.compacted``)."""
+        with self._lock:
+            meta = self._meta(session_id)
+            if rules_notice.compacted(meta):
+                self._write_meta(session_id, meta)
 
     # -- end of the agent ---------------------------------------------------------------------------------
 
@@ -2552,6 +2557,23 @@ def notice_keys(
         if skills_changed:
             keys["notice"]["skills"] = {"digests": digests, "change": _skills_change(known_skills, digests, skill_set)}
     return keys
+
+
+def _take_facts(meta: dict[str, Any]) -> str | None:
+    """The pending notice of the facts and skills of a meta file, which then holds them as known; None for none."""
+    pending = meta.get("notice")
+    if not isinstance(pending, dict):
+        return None
+    current = _lines(pending.get("facts")) or []
+    told = pending.get("skills")
+    told = told if isinstance(told, dict) else None  # an earlier guest kept a text: unknown to the next start
+    change = None if told is None else harness.SkillsChange(**told["change"])
+    text = harness.notice(_lines(pending.get("sentences")) or [], current, _lines(meta.get("facts")), change)
+    del meta["notice"]
+    meta["facts"] = current
+    if told is not None:
+        meta["skills"] = told["digests"]
+    return text
 
 
 def _known_skills(previous: Mapping[str, Any]) -> dict[str, str] | None:

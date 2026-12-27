@@ -12,7 +12,8 @@ conversation in its transcript and reuses it on ``--resume``, ignoring a new ``-
 resumed or restored conversation still sees the facts of its first start (KOR-33 E2E). What changed since then
 reaches it as a session notice instead (``notice``; ``sessions.py`` keeps it pending in the session's root-only meta
 file, ``hook_addons/notice.py`` attaches it once to the first decorated hook answer): the sentence about what
-changed and every fact line (``fact_lines``) the conversation does not know yet.
+changed and every fact line (``fact_lines``) the conversation does not know yet. Rules that changed reach it the same
+way (``rules_notice.py``, ADR-3132).
 
 The context block has a fixed structure (decisions/GST-02.md):
 

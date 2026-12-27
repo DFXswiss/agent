@@ -3239,6 +3239,17 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   descriptions and the removed ones, in at most 3 000 characters and never more than the facts leave of 5 000 (Claude
   Code adds at most 10 000 characters of a hook's context, which the sender line, the draft pull request notice, the
   waiting instruction and a ping notice of the same answer share); the meta file keeps one digest per known skill.
+- Rules that changed since the conversation began ([ADR-3132](../adr/3132-a-resumed-conversation-gets-the-current-session-rules.md), `agent_guest.rules_notice`) reach it through the same notice, once per change.
+  The rules are `RULES.md` as the session reads it, without the generated context, the skills and the personal rules.
+  - The meta file keeps one digest per section of the rules in the system prompt and of the rules told last.
+    A fresh start knows the current rules; a restore, a resume into a new sandbox and an old meta file know none.
+  - The whole text goes out in parts of at most 5 000 characters with their head, one per decorated hook answer, whole sections where they fit.
+    The first part follows the facts and skills in the same answer when both fit 5 000 characters, else it comes with the next answer.
+    The rules are known only once the last part was handed out.
+  - Rules above 24 000 bytes are never handed over: the notice then says that the rules of the instructions may be out of date and names the sections that differ, when they are known and fit.
+  - After a compaction (`PostCompact`) a conversation whose system prompt holds other rules gets them again.
+  - The second agent program gets all of them in front of the first prompt after which they fit its limit of 64 KiB.
+    The third one resumes no conversation.
 
 ## 9. Pings (ADR-020)
 
