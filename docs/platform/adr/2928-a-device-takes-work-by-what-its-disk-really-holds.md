@@ -41,7 +41,8 @@ It amends [ADR-2020](2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-mac
 5. **No count.**
    `vm_slots_free`, `vm_slots_total`, `pool_ready`, `sessions_per_vm`, `vms_max` and `vms_queued` decide no placement: not of a session, a work VM or a test run, and since DFXswiss/agent#3013 not of a central build or a placed CI check either.
    The build of a VM image, the refill of the warm pool and the order of the devices to assign read RAM and disk as well.
-   The figures are still reported and shown; a later pull request of the same task takes them out of the contract, the storage, the metrics and the views.
+   The counters of VM slots and the two limits are neither reported nor shown any more: DFXswiss/agent#3088 took them out of the heartbeat, the API, the metrics and the views (`contracts/changes/VM-SLOTS.md`, with what is left for its step 2).
+   A runner that reports no free RAM is named as that (`unreported`), never as short of slots.
 6. **A promise ends.**
    A placed session without a VM, or a stopped VM it restarts, reserves room for at most 120 seconds after its placement (`diskroom.PENDING_SECONDS`).
    After that the hub's watchdog gives the session to another device.

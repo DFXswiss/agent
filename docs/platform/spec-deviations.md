@@ -292,7 +292,7 @@ ADRs exist in both repositories and are cited by number only.
   - Source: agent-core: decisions/HOT-02.md case A
   - Handling: as built
 - §: §4.5 `GET …/device-candidates`
-  - As built: Lists only certified, active platform devices not yet assigned to the workgroup (none without platform access of the org), online devices first, then free slots, free memory and device ID; extra field `capacity_low` (agent-core: `src/agent_hub/workgroups/read.py:83-110`).
+  - As built: Lists only certified, active platform devices not yet assigned to the workgroup (none without platform access of the org), online devices first, then free memory and device ID (the free slots left with `contracts/changes/VM-SLOTS.md`); extra field `capacity_low` (agent-core: `src/agent_hub/workgroups/read.py:83-110`).
   - Source: agent-core: decisions/HUB-09.md #7
   - Handling: as built
 - §: §4.6.1 step 1 (also 04 §5.9 step 4, 06 §4.3 step 1)
@@ -672,7 +672,7 @@ ADRs exist in both repositories and are cited by number only.
   - Source: agent: decisions/VM-02.md #3
   - Handling: as built
 - §: §3.4 (no slot)
-  - As built: If `vm_slots_free = 0` a pool VM is deleted first, then the LRU idle VM of another workgroup is stopped, else `capacity_exhausted` (agent: `src/agent_runner/vm/lifecycle.py:264-286`).
+  - As built: If the device has no room for the VM a pool VM is deleted first, then the LRU idle VM of another workgroup is stopped, else `capacity_exhausted` (agent: `src/agent_runner/vm/lifecycle.py:264-286`).
   - Source: agent: decisions/VM-02.md #11
   - Handling: as built
 - §: §3.5 (lifecycle)
@@ -1074,6 +1074,7 @@ ADRs exist in both repositories and are cited by number only.
   - Handling: spec updated
 - §: §3 (`vm_slots`)
   - As built: The gauge is exported as `agent_runner_device_vm_slots` (no `_total` suffix on gauges, promtool lint) (agent: `src/agent_runner/metrics/textfile.py:13,128`, `deploy/monitoring/README.md:24`).
+    The gauge left with `contracts/changes/VM-SLOTS.md`.
   - Source: agent: decisions/RUN-15.md #12; ADR-042
   - Handling: as built
 - §: §3 (`model_spend_usd`)

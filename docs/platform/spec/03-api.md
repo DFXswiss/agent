@@ -1615,7 +1615,7 @@ The placement log names the figures (`free=`).
 For a new session the room test of a device with a figure also asks for the work VM of 1 core (KONZEPT E-84 point 2) that it and every session placed there without its session VM yet lets expect: their disk beside the session VMs' and their RAM within the free RAM less the queue (`core.Candidate.expected_work_vms`); the targets of a move or a child keep their own room test.
 A new session goes to the **eligible device with the smallest occupancy once it takes the work** - its active and reserved work units across every organization (occupying sessions, children included, running central builds, handed runs; `agent_hub.scheduler.occupancy.counts`) plus one, per its CPU cores when every eligible device reports them, else per device;
 **among equal occupancies the lowest stored score; among equal scores the devices take turns** (`occupancy.turn`: the rank of the device ID moved back by the decision's round, the next value of the sequence `hub.placement_turn`).
-That is the whole order (ADR-1452 amending ADR-819 §4; `core.judge`, `core.order`, `core.choose`): no level, no CPU bound, no free RAM or free slots as a rank, no inbox catch-up.
+That is the whole order (ADR-1452 amending ADR-819 §4; `core.judge`, `core.order`, `core.choose`): no level, no CPU bound, no free RAM as a rank, no inbox catch-up.
 A workgroup's running VM on one device is no reason to prefer that device.
 Each decision reads the occupancy after the global audit lock in its own transaction (`load.refreshed`), so the sessions placed between two measurements count one after another and spread over the eligible devices; the stored score stays as measured (ADR-1452 §3, replacing ADR-819 §7).
 The job `capacity.rebalance` also moves idle main sessions where that makes the occupancy clearly more even (ADR-1452 §6, `agent_hub.capacity.balance`).
@@ -1672,9 +1672,8 @@ default, so a device that never reported a measurement, a device of a runner rel
 measurement fails take no new session; (5) **room for the session** (`Candidate.fit`, below): a VM of the workgroup
 on the device with room, or a new VM is possible; (6) **not refused since its last report** (below); (7) for a new session only
 (`core.choose`; ADR-819 §5 point 8, ADR-910) **room for the session's work while another device has it**: a
-*strained* device (`Capacity.strain`: `queue` - VMs wait in its queue, `vms_queued` above 0 or the warning's reason
-`queued`; `slots` - no free VM slot after its pending sessions' new VMs and no ready pool VM, or an older runner's
-reason `slots`; `memory` - the reasons `memory` or `promised`) is no candidate while a device that passed points (1)-(6)
+*strained* device (`Capacity.strain`: `queue` - work VMs wait there for their RAM, `memory_queued_mib` above 0;
+`memory` - its really free RAM is short; `disk` - its disk holds not even the smallest work VM) is no candidate while a device that passed points (1)-(6)
 is not strained; when every such device is strained, all stay eligible; (8) **its starts do not keep failing while
 another device's do not** (rule E-78 point 6, `agent_hub.scheduler.health`): a device with at least three start
 failures in the last 30 minutes - main or child sessions that ended `failed` with `vm_start_failed`, `sandbox_failed`,
@@ -1777,13 +1776,11 @@ the browser shows the real reason.
 A device has room for the session while its really free CPU, RAM and disk hold the session's VM ([ADR-2928](../adr/2928-a-device-takes-work-by-what-its-disk-really-holds.md)); else it is not eligible (`full`).
 No number of VMs, pool VMs or slots is asked.
 No fixed number bounds the sessions of a VM or the VMs of a workgroup
-(ADR-075 addendum 2): a current runner reports no `sessions_per_vm`, so every running VM has room for the hub and
-the runner measures it itself (`05-runner.md` §3.3); only for an older runner that still reports `sessions_per_vm`
-the room is that number minus its occupying sessions (states `requested` … `stopping` without `suspended`, after the
-workgroup's sessions placed there without a VM yet).
+(ADR-075 addendum 2): every running VM has room for the hub and the runner measures it itself (`05-runner.md` §3.3);
+the hub drops the `sessions_per_vm` and `vms_max` an older runner still sends (`contracts/changes/VM-SLOTS.md`).
 The former `AGENT_HUB_VMS_PER_WG` is ignored.
 Each placement of
-a re-scheduling round is booked on its device (a pending session and, when it needs a new VM, a slot): that is room,
+a re-scheduling round is booked on its device (a pending session and, when it needs a new VM, that VM's size): that is room,
 not order - no start in flight is counted for the order (ADR-819 §7).
 A task with a chosen
 device (`placement`, a platform operator's preference, rule E-78 point 6) takes that device while it is eligible
@@ -1867,16 +1864,16 @@ carries `capacity_reasons`, what the hub found short (`scheduler.core.Capacity.r
 tenth of the RAM above the reserve): `memory` – the RAM really free (`memory_measured_free_mib`) is short; `promised` – the RAM
 is free, but the room the promise to the VMs leaves (`memory_free_mib` below the measured figure) is not; `queued` –
 the work and CI VMs waiting in the device's queue leave too little once they have their RAM (beside `memory` or
-`promised` as well; alone when the RAM itself is free); `slots` – see below.
+`promised` as well; alone when the RAM itself is free); `unreported` – see below.
 Web and agent tool show these reasons;
 they decide none themselves.
-A runner that does not report these inputs yet is judged by its VM slots: `vm_slots_free /
-vm_slots_total < 0.1` (`slots`); a runner before CAPACITY-STATE reports `memory_free_mib` already less its queue and no
-`memory_measured_free_mib` (a short figure is `memory`).
-Such a runner (ADR-364) derives both counters from the bytes of the real host -
-`vm_slots_total` the VMs of its default size the RAM above the reserve holds, `vm_slots_free` those that fit into what
-is really free now (what the RAM holds; the CPU takes no slot, ADR-819 §8) - so that warning says that the host is
-really short as well, but not why; `vm_memory_used_mib` is the memory the host really uses.
+A runner that reports no `memory_free_mib` has the reason `unreported` and `capacity_low:true`: nobody can say how much
+room the device has, so no shortage is claimed (`memory_use.short` is false) and the reason decides nothing.
+A runner before CAPACITY-STATE reports `memory_free_mib` already less its queue and no `memory_measured_free_mib` (a
+short figure is `memory`).
+`vm_memory_used_mib` is the memory the host really uses.
+A device has no number of VMs it could hold: its capacity is its RAM, CPU and disk, and the hub drops the counters of VM
+slots an older runner still sends (`contracts/changes/VM-SLOTS.md`).
 The metric of the same warning (alert
 rule, `08-monitoring.md`) is the runner's own.
 Every device row of every device list (`GET /v1/workgroups/{wg}`, `…/device-candidates`, `GET /v1/orgs/{org}/devices`,
@@ -1894,8 +1891,7 @@ three decimals, the smallest of the three `free_shares` `{cpu, memory, disk}` (e
 reservations, relative to the container's size), and `free_binding` the resource that binds it (`cpu`, `memory` or
 `disk`); `free` and `free_binding` are null, and `free_shares.disk` too, for a device that reports no disk figures or
 no container size (no fallback), and all of them for a measurement from before the figure; the hub computes the figure
-with every heartbeat and the request reads it stored; `agent_hub.scheduler.load.load_json`)
-and `session_limit` (an older runner's `sessions_per_vm`, null without a limit).
+with every heartbeat and the request reads it stored; `agent_hub.scheduler.load.load_json`).
 The former `cpu_use` (the load
 average against the admission's bound) is removed; a row that carries it is invalid.
 The rows of `GET /v1/orgs/{org}/devices` and `GET /v1/platform/fleet` also carry `start_failures`
@@ -1939,7 +1935,7 @@ A waiting subagent is placed by the 15 s job once a device has room, or ended `s
 `PUT /v1/tasks/{task}/placement` runs no pass of the scheduler itself, with the switch on or off (ADR-2431, "Placements after the answer" in §4.6.2): after its commit its workgroup goes to the scheduler's signal thread (`agent_hub.scheduler.signals.on_waiting`, `on_workgroup`).
 While it is off (`agent_hub.operations.placement._beside_parent`, ADR-1284, ADR-1452), the request is denied when the parent's device does not run the task's chosen model or, for a subagent that takes the subagent setting, has not announced `model.access_order`.
 A task bound to its device, or a parent's device whose runner does not take a remote child (`capacity.move`), keeps the subagent on the parent's device, except in the two cases of denial named below.
-Otherwise the parent's device - never for a subagent that runs another program than its task - keeps it only while it has room and is not strained (`room_key`: a free VM slot or a ready pool VM, RAM that is not short and no VM waiting in its queue).
+Otherwise the parent's device - never for a subagent that runs another program than its task - keeps it only while it has room and is not strained (`room_key`: RAM that is not short, a disk that holds a work VM and no RAM its queue waits for).
 Even then the subagent goes elsewhere when the first other device with room whose runner takes a remote child - the least strained first - is as little strained and less occupied once it takes the subagent, or, at equal occupancy, freer when every eligible device reports its free figure (ML-22).
 When the parent's device does not keep it, the subagent goes to that other device; without one it stays on its parent's device, and the request is denied when the parent's device runs below the minimum runner version (KONZEPT E-89) or the subagent runs another program than its task (ADR-1882).
 That the parent's device comes first at all while the switch is off is today's state, an open deviation of E-78 (sharpened 2026-12-22) that ML-17 of ADR-2020 ends, never a rule.
@@ -3925,7 +3921,7 @@ Follow-up requests
   - Right: org:member
   - Request → Response:
     `?org=` →
-    `{devices:[{device_id,online,capacity,capacity_low,capacity_reasons,memory_use,load,session_limit,latest}],vms:[{vm_id,device_id,wg_id,state,latest,cpu_state}] (only own wgs),sessions:[{session_id,task_id,wg_id,state,vm_id,latest,usage,context_share}] (wg:read),workvms:[{workvm_id,device_id,session_id,task_id,wg_id,state,latest,cpu_state}] (the work VMs of those
+    `{devices:[{device_id,online,capacity,capacity_low,capacity_reasons,memory_use,load,latest}],vms:[{vm_id,device_id,wg_id,state,latest,cpu_state}] (only own wgs),sessions:[{session_id,task_id,wg_id,state,vm_id,latest,usage,context_share}] (wg:read),workvms:[{workvm_id,device_id,session_id,task_id,wg_id,state,latest,cpu_state}] (the work VMs of those
     sessions),sessions_total,truncated,devices_truncated,summary:{capacity_low,memory_alarms,unassigned}}`; at most 2 000 sessions, the most recently active first; the devices of the org's device list (cap 10 000, `devices_truncated` when cut);
     every sample (`latest`, also in the SSE `metrics` frames) carries `net_rx_rate`/`net_tx_rate`, the bytes per second since the entity's sample before (null without one or after a counter reset;
     computed on read, so older samples have them too), `mem_share`/`disk_share`/`guest_mem_available_share` (used over present, null without both, without a positive present value or when the used value exceeds it, `agent_hub.monitoring.read.share`) and `stale_at` (60 s after `ts`: a client greys the sample once its clock is past it);
@@ -4029,7 +4025,7 @@ row a reader does not see.
   - Right: platform:admin
   - Request → Response:
     →
-    `{devices:[{device_id,kind,state,owner_org,org_ids,org_ids_truncated?,online,last_seen_at,agent_version,pause,capacity,capacity_low,capacity_reasons,memory_use,load,session_limit,name_hint?,latest,stale,cpu_share,group_counts,active:{sessions,vms},vm_queue}],vms:[{vm_id,device_id,kind,state,broken,size:{cpus,memory_bytes,disk_bytes},org_id,wg_id,sessions,session_id,task_id,assignment,latest,stale,memory_share,group}],orgs:[{org_id,private,owner_id}],summary:{devices,online,paused,vms,memory_alarms,active_vms,active_sessions},hardware_total:{devices,cpus,cpus_devices,memory_total_mib,memory_devices,pool_ready},work_state:{queued,waiting_for_vm,queues_unknown,vms},images,assignment_cap,hub_starts?,ci_pulls:[{vm_id,session_id,sha,repo,number}],built_at?,outdated?,devices_truncated?,vms_truncated?,orgs_truncated?}`
+    `{devices:[{device_id,kind,state,owner_org,org_ids,org_ids_truncated?,online,last_seen_at,agent_version,pause,capacity,capacity_low,capacity_reasons,memory_use,load,name_hint?,latest,stale,cpu_share,group_counts,active:{sessions,vms},vm_queue}],vms:[{vm_id,device_id,kind,state,broken,size:{cpus,memory_bytes,disk_bytes},org_id,wg_id,sessions,session_id,task_id,assignment,latest,stale,memory_share,group}],orgs:[{org_id,private,owner_id}],summary:{devices,online,paused,vms,memory_alarms,active_vms,active_sessions},hardware_total:{devices,cpus,cpus_devices,memory_total_mib,memory_devices,pool_ready},work_state:{queued,waiting_for_vm,queues_unknown,vms},images,assignment_cap,hub_starts?,ci_pulls:[{vm_id,session_id,sha,repo,number}],built_at?,outdated?,devices_truncated?,vms_truncated?,orgs_truncated?}`
     (`group` of a VM: `broken`, `stopped` for a stopping or stopped one, else its kind; `group_counts` the device's listed VMs per group; `cpu_share` the `cpu_ratio` of the device's newest sample over its CPUs and a VM's `memory_share` the `mem_used_bytes` of its newest sample over its `size.memory_bytes`, each null without both or above 100 % (`agent_hub.monitoring.read.share`);
     every sample with the figures of `GET /v1/monitoring/overview`; `summary` counted over the whole platform before any cap; `agent_hub.platform.fleet`):
     every device that is not removed - a retired device is removed, ADR-1006 - (platform and org devices of every org, newest enrolment first, at most 10 000), the VMs of these devices (`kind` `agent` = workgroup VM, `pool` = reserve without a workgroup, `work` = work VM sampled within 15 min;

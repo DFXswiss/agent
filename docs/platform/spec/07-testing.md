@@ -279,7 +279,7 @@ and the agent tool.
 - ID: E2E-38
   - Name: Device assignment and scheduling
   - Topology: T1
-  - Steps (summary): Two devices (second runner instance with its own home on the runner device) assigned to one wg; a second wg with first one of them, then both; a device with one VM slot for two wgs
+  - Steps (summary): Two devices (second runner instance with its own home on the runner device) assigned to one wg; a second wg with first one of them, then both; a device with RAM for one VM for two wgs
   - Asserted outcomes: Scheduler order of 03 §4.6.2 (ADR-1452, ADR-819): the device is one the order allows by the database as it stood at the placement - the fewest work units, then the lowest stored load score (`hub.device.load_score`), both devices on a full tie (they take turns by `hub.placement_turn`);
     only assigned devices are candidates; the estimate follows the wg's VM on the chosen device (running 2500 ms, stopped 6500 ms, a pool VM 3000 ms);
     a running VM of the wg attracts nothing when the other device's score is not higher; a device that refused for lack of capacity is left out until its next heartbeat
@@ -534,7 +534,7 @@ and the agent tool.
 - ID: PERF-06
   - Name: Device capacity (KOR-60)
   - Pass criterion: Stepwise load on one runner device with the model double, only with `E2E_PERF_CAPACITY=1` in the exclusive measuring mode:
-    sessions in one workgroup VM, then workgroup VMs with one session each, until a fixed bound breaks (start p95 ≤ 30 s, first answer p95 ≤ 45 s, hub health p95 ≤ 1 s, runner status p95 ≤ 10 s, device memory ≤ 85 %, session memory of one VM ≤ 80 % of the VM, every new session answered, every sample present) or no VM slot is left.
+    sessions in one workgroup VM, then workgroup VMs with one session each, until a fixed bound breaks (start p95 ≤ 30 s, first answer p95 ≤ 45 s, hub health p95 ≤ 1 s, runner status p95 ≤ 10 s, device memory ≤ 85 %, session memory of one VM ≤ 80 % of the VM, every new session answered, every sample present) or no RAM for a VM is left.
     Records the capacity statement (section 2.2.1), no target: fails only when no step stayed within the bounds.
     Its bound of the hub's health (p95 ≤ 1 s) is open as a place under rule [E-87](../KONZEPT.md#e-87) until the owner decides or its repair is merged ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) sections 6 and 9)
 
@@ -555,18 +555,18 @@ The settings below are those of the measurement; since [ADR-1085](../adr/1085-vm
 - Dimension: Workgroup VMs on the device
   - Setting: `VM_MEMORY_MIB` 8192
   - Capacity within every bound: 24 VMs (start p95 8.2 s, device memory 30 %)
-  - Next step: no free slot (28 slots)
-  - Bottleneck: the slot budget, not the load: 0.7 GiB device memory per VM with one idle session
+  - Next step: no RAM left (it holds 28 VMs of this size)
+  - Bottleneck: the RAM promised to the VMs, not the load: 0.7 GiB device memory per VM with one idle session
 - Dimension: Workgroup VMs on the device
   - Setting: `VM_MEMORY_MIB` 4096
   - Capacity within every bound: 50 VMs (start p95 8.9 s, device memory 37 %)
-  - Next step: no free slot (56 slots)
-  - Bottleneck: the slot budget
+  - Next step: no RAM left (it holds 56 VMs of this size)
+  - Bottleneck: the RAM promised to the VMs
 - Dimension: Workgroup VMs on the device
   - Setting: `VM_MEMORY_MIB` 2048
   - Capacity within every bound: 100 VMs (start p95 12.8 s, device memory 51 %)
-  - Next step: no free slot (112 slots)
-  - Bottleneck: the slot budget
+  - Next step: no RAM left (it holds 112 VMs of this size)
+  - Bottleneck: the RAM promised to the VMs
 
 In every step the hub answered `GET /v1/health` with p95 ≤ 23 ms and `agent-runner status` with p95 ≤ 260 ms; no
 session failed; CPU stayed below 5 cores of 36 (load average ≤ 10 at 100 VMs).

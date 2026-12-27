@@ -947,7 +947,7 @@ point 9).
   older contracts (an operation type added later, e.g. `github.bundle`, is `unknown_type` there), and a VM that keeps
   taking tasks never drains to move to the newest golden (§3.6); it keeps its sessions and the preferences (2) of
   resumes and main sessions - not of a new subagent, which passes it over like a new task (ADR-075 addendum 9).
-  No VM with room: the order goes on - a stopped VM, then a further VM of the workgroup on a free slot of the
+  No VM with room: the order goes on - a stopped VM, then a further VM of the workgroup in the free room of the
   device (§3.4, §3.8); only when that ends `capacity_exhausted` does a running VM of an older golden with room take
   the task (for a new subagent its parent's VM first, where it stays with `stay=capacity_exhausted`), else
   `capacity_exhausted` and the hub places the next attempt, ADR-013, ADR-049;
@@ -1246,8 +1246,8 @@ they gave way the workgroup VM's start reads the room again and is refused with 
 Stopped VMs hold nothing (RAM is returned on stop; Spike A
 high-water-mark finding).
 Reported in every heartbeat (`capacity`, `02-data-model.md` §2.1) with true values:
-`vm_memory_used_mib` the real use, `vm_slots_total`/`vm_slots_free` the VMs of the default size the budget holds and
-the room takes now (derived from the bytes; the free slots follow the RAM only, the CPU never sets them to zero, ADR-819 §8).
+`vm_memory_budget_mib` the RAM above the reserve, `vm_memory_used_mib` the real use and `pool_ready` the warm VMs that are ready.
+It names no number of VMs the device could hold (`contracts/changes/VM-SLOTS.md`).
 **Disk (#1855, `contracts/changes/DISK-MEASURED.md`, ADR-1085 addendum of 2026-12-19 to D3):** the device measures and the hub decides (rule E-76), the same on every class: no host reserve, no class exception and no quota of the device's own.
 The runner reports per volume the free space of the APFS container of the VM storage (the one of `$LIMA_HOME`, which the volume of the work VM slot homes shares); what the host holds (macOS, the images, the store) is already out of it.
 The room of a new VM is that free space less a reserve and less the VMs being made since the measurement ([ADR-2928](../adr/2928-a-device-takes-work-by-what-its-disk-really-holds.md), `vm.diskfit.Figures.room_mib`):
@@ -1271,7 +1271,7 @@ request fails with `capacity_exhausted` and the reason `memory` (the hub then
 re-schedules: a new main session of the task, `03-api.md` §4.6.2, ADR-049; the refused session ID is never started
 again).
 A device without a ready golden and without a VM (a new one that
-still builds its first golden, ADR-074 amendment KOR-67) reports no free RAM (`memory_free_mib` and `memory_measured_free_mib` 0), `vm_slots_free = 0` and
+still builds its first golden, ADR-074 amendment KOR-67) reports no free RAM (`memory_free_mib` and `memory_measured_free_mib` 0) and
 `pool_ready = 0`, so the hub places nothing on it until the golden is ready.
 
 **Own devices build on demand** (rule of HOT-50: a VM when one is needed; `agent_runner/vm/on_demand.py`).
@@ -1296,17 +1296,19 @@ The capacity report also carries (all optional for the hub, ADR-075): `cpus` and
 `work_vms_running` (VMs of other runner areas, e.g. work VMs; areas report them through
 `<area>/capacity.py:USAGE`, which returns their VM count and the memory they hold, both counted against the
 budget), and every input of the capacity warning (`contracts/changes/CAPACITY-STATE.md`):
-`memory_free_mib` (the room as far as the memory goes, at most the RAM above the reserve - the room
-`vm_slots_free` is derived from; the CPU takes no slot), `memory_measured_free_mib` (the real room alone),
+`memory_free_mib` (the room as far as the memory goes, at most the RAM above the reserve), `memory_measured_free_mib`
+(the real room alone),
 `memory_promised_mib` with its bound `memory_promise_max_mib`, and the work and CI VMs waiting in this device's queue
 with their RAM (`vms_queued`, `memory_queued_mib` - `Admission.queued`, `Admission.queued_mib`; the hub names the
 queue as a reason of the capacity warning when it leaves too little, and orders no devices by it).
 The former
-settings `sessions_per_vm` and `vms_max` are no longer reported (the hub treats their absence as no limit), and the
+settings `sessions_per_vm` and `vms_max` and the counters `vm_slots_total` and `vm_slots_free` are no longer reported
+(the hub drops those of an older runner, `contracts/changes/VM-SLOTS.md`), and the
 two counters of DEVICE-CPU, `cpu_load_pct` and `cpu_load_max_pct` (the 1-minute load average per core and the
 admission's bound), left the heartbeat with ADR-819: the runner sends no verdict of its own about its CPU.
 The
-enrollment body keeps the five base counters.
+signed enrollment body keeps the five former counters, with 0 for `vm_slots_total` and `vm_slots_free`, until every
+runner verifies the form with three (`agent_runner.decisions.UNKNOWN_SLOTS`, `contracts/changes/VM-SLOTS.md` step 2).
 The live channel announces `log.org_assign` and `vm.choice`
 (`Agent-Features`, ADR-075).
 
@@ -1546,8 +1548,8 @@ counts only while its VM is needed, and **the free resources, not a fixed number
   slot under the device's lock and gives room back (Lima stops, pool deletions, idle work VMs) outside it, under its
   own `room_lock`: no work VM start waits for another VM's stop.
 - **Idle and speculative VMs give way**: the running task and session work VMs and the work VM pool are reported as yielding
-  (`Usage.yielding_vms`/`yielding_mib`, `workvm/capacity.py:USAGE`): they take no workgroup slot (`vm_slots_free` of
-  the capacity report is not reduced by them; `work_vms_running` still counts them).
+  (`Usage.yielding_vms`/`yielding_mib`, `workvm/capacity.py:USAGE`): they take no room of a workgroup VM (`memory_free_mib` of
+  the capacity report counts what they give back as free; `work_vms_running` still counts them).
   A workgroup VM start (§3.4
   `_free_slot`) whose slot is free only because of them asks the areas' `RECLAIM` for the RAM of a pool VM (`decisions.vm_size.cpus`)
   (`vm.slot_from_work_vms released_mib=`): `WorkVms.give_way` drops ready work VM pool entries (not while the volume of
