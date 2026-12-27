@@ -8,13 +8,15 @@ oldest first, each at most once.
    changed meanwhile: `refused` with the reason (`rights_lost` for a lost right, `run_changed` for a run with a newer
    attempt, `no_open_pull` when the branch belongs to another pull request than the one the request names,
    `led_by_other` when another orchestrator leads that one by now, `expired` after `store.OPEN_FOR`). While the hub
-   cannot write for the organization (`sender.Sender.held`) the request waits. Otherwise the claim is committed before
-   the call.
+   cannot write in the repository (`sender.Sender.held`: no writer for the organization, or GitHub's answer does not
+   decide on the repository yet) the request waits. Otherwise the claim is committed before the call.
 3. Outside every transaction the write (`sender.Sender.send`). Once it holds its token, right before the call to
    GitHub, the whole judgement of step 2 runs once more on the claimed row (`_gone`), since the token may have taken its
    time: the right, the repository, the pull request with its review and lead, the exact attempt of a re-run and the
    slot, which the claimed request itself does not hold. What no longer applies ends `refused` with the reason of
-   step 2, and nothing is sent. Another transaction records the end on the claimed row.
+   step 2, and nothing is sent. Another transaction records the end on the claimed row. When the writer answers
+   `sender.WAITING` (GitHub's answer no longer decides on the repository, nothing was sent), that transaction gives the
+   claim back instead (`RELEASE`): the request is `queued` again and waits as in step 2, without an audit row.
 
 Every end is audited with the user and the agent that asked.
 """
@@ -36,7 +38,7 @@ from agent_hub.orchestration.holder import Holder
 from agent_hub.orchestration.store import Target as Led
 
 from . import catalog, routes, store, target
-from .sender import REFUSED, UNSETTLED, Order, Outcome, Sender
+from .sender import REFUSED, UNSETTLED, WAITING, Order, Outcome, Sender
 
 LOG = logging.getLogger("agent_hub.workflowruns")
 INTERVAL_SECONDS = 5.0
@@ -50,6 +52,8 @@ HELD = (
     " FOR NO KEY UPDATE SKIP LOCKED"
 )
 CLAIM = "UPDATE hub.workflow_run_request SET state = 'claimed', claimed_at = %s, head_sha = %s WHERE id = %s"
+RELEASE = "UPDATE hub.workflow_run_request SET state = 'queued', claimed_at = NULL WHERE id = %s AND state = 'claimed'"
+"""A claim whose write sent nothing and may still be sent (`sender.WAITING`)."""
 END = (
     "UPDATE hub.workflow_run_request SET state = %s, reason = %s, made_run_id = %s, ended_at = %s"
     " WHERE id = %s AND state = %s"
@@ -150,8 +154,8 @@ def _claim(connection: Any, ident: UUID, now: datetime, switches: store.Switches
     row = connection.execute(HELD, (ident,)).fetchone()
     if row is None:
         return "locked", None, None
-    if sender.held(row[1]) is not None and row[17] > now - store.OPEN_FOR:
-        return "waiting", None, None
+    if sender.held(row[1], row[2]) is not None and row[17] > now - store.OPEN_FOR:
+        return WAITING, None, None
     order = _judged(connection, row, now, switches)
     if isinstance(order, str):
         return _end(connection, row, Outcome(REFUSED, order), now, before="queued"), None, None
@@ -178,6 +182,9 @@ def _one(pool: Any, ident: UUID, clock: Callable[[], datetime], switches: store.
             LOG.exception("workflowruns.send request=%s: the write failed", ident)
             outcome = Outcome(UNSETTLED, "failed")
         with transaction(pool) as connection:
+            if outcome.state == WAITING:
+                connection.execute(RELEASE, (ident,))
+                return WAITING
             return _end(connection, row, outcome, clock(), before="claimed")
     except Exception:  # one request's failure never stops the others; a claim is never sent again
         LOG.exception("workflowruns.send request=%s failed", ident)
