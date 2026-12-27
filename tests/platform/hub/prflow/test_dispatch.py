@@ -704,4 +704,5 @@ def test_the_job_is_registered_beside_the_other_jobs_of_the_flow() -> None:
         "prflow.ready",
         "prflow.dispatch",
         "prflow.ci_status",
+        "prflow.parity",
     ]

@@ -168,6 +168,7 @@ AUDIT_ACTIONS = frozenset(
         "pr.auto_merge_setting",
         "pr.auto_merge",
         "pr.merge_request",  # ADR-1660
+        "pr.parity",  # ADR-1661 section 6 step 3
         "pr.ci_start",  # pull-request-records.md "The comments end"
         "pr.workflow_run",  # contracts/changes/WORKFLOW-RUNS.md
         "pr.release_approval",  # ADR-1821
