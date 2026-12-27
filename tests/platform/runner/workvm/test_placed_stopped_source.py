@@ -19,7 +19,7 @@ from agent_runner.operations.extensions import OperationFailed
 from agent_runner.sync.http import HubRefusal
 from agent_runner.workvm import manager as manager_module
 from agent_runner.workvm import placed_source, records, remote
-from agent_runner.workvm.manager import NOT_THERE, CallFailed, WorkVms
+from agent_runner.workvm.manager import ASK_AGAIN_S, NOT_THERE, STILL_ENDING, CallFailed, WorkVms
 
 from .kit import SESSION, START, World, session
 from .test_placed_source import ID, OTHER, HubSide, answer, recorded, rows, wire, world
@@ -314,6 +314,96 @@ def test_a_call_is_told_the_end_of_its_placement_and_never_a_stop(world: World) 
     world.run(body)
 
 
+def test_a_resume_goes_on_while_the_hub_gives_no_word(world: World) -> None:
+    """`closed` names no placement: the caller asks on, and has its VM once the hub says that it runs."""
+
+    async def body(vms: WorkVms) -> None:
+        hub = Keeping()
+        wire(world, vms, hub)
+        await vms.stop(await recorded(vms), reason="credit_exhausted")
+        asked = len(hub.asked)
+        hub.answers = ["closed", "closed"]
+        assert (await vms.request(session(), {"cpus": 4}))["workvm_id"] == ID
+        assert (len(hub.asked) - asked, hub.told) == (3, ["stop", "resume"])
+        assert rows(world) == [("running", None, PLACEMENT, True)]
+
+    world.run(body)
+
+
+def test_a_lost_disk_whose_end_the_hub_did_not_take_is_no_kept_vm(world: World) -> None:
+    """The row still waits for that end, so the call says so and not that the files are kept."""
+
+    async def body(vms: WorkVms) -> None:
+        over = {"state": "ended", "reason": "keep_expired"}
+        hub = Keeping(resume=[over])
+        placed = wire(world, vms, hub)
+        await vms.stop(await recorded(vms), reason="credit_exhausted")
+        hub.words["stop"] = [over]
+
+        async def unheard(_placement: str, _reason: str) -> bool:
+            return False
+
+        cast(Any, placed)._cancel = unheard
+        with pytest.raises(OperationFailed) as caught:
+            await vms.request(session(), {"cpus": 4})
+        assert (caught.value.message, caught.value.retryable) == (STILL_ENDING, True)
+        assert rows(world)[0][0] == "deleting"
+
+    world.run(body)
+
+
+def test_the_jobs_of_a_stop_that_was_cut_off_are_lost_once_the_vm_is_stopped(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The stop is cancelled while it asks for the jobs; the pass then stops the VM, and the job names that stop."""
+
+    async def body(vms: WorkVms) -> None:
+        placed = wire(world, vms, Keeping())
+        vm = await recorded(vms)
+        await vms.call(None, session(), "workvm_exec", {**RUN, "command": "sleep 600"})
+        (job,) = vms.runs
+
+        async def cut_off(*_: Any, **__: Any) -> None:
+            raise asyncio.CancelledError
+
+        with monkeypatch.context() as patched:
+            patched.setattr(vms, "_settle_runs", cut_off)
+            with pytest.raises(asyncio.CancelledError):
+                await vms.stop(vm, reason="credit_exhausted")
+        assert (rows(world)[0][0], list(vms.runs)) == ("stopping", [job])
+        assert await placed.settle(vms) == []
+        assert rows(world) == [KEPT]
+        assert vms.runs == {}
+        assert vms.lost_jobs[job] == manager_module.Ended(ID, vm.task_id, "stopped", "failed")
+
+    world.run(body)
+
+
+def test_a_call_cancelled_while_its_row_is_written_leaves_the_vm_stopped(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def body(vms: WorkVms) -> None:
+        hub = Keeping()
+        wire(world, vms, hub)
+        await vms.stop(await recorded(vms), reason="credit_exhausted")
+        update = records.update
+
+        async def written(db: Any, workvm_id: str, **changes: Any) -> Any:
+            found = await update(db, workvm_id, **changes)
+            if changes.get("state") == "starting":
+                raise asyncio.CancelledError
+            return found
+
+        with monkeypatch.context() as patched:
+            patched.setattr(manager_module.records, "update", written)
+            with pytest.raises(asyncio.CancelledError):
+                await vms.request(session(), {"cpus": 4})
+        assert rows(world) == [KEPT]
+        assert hub.told == ["stop", "stop"]  # never resumed
+
+    world.run(body)
+
+
 def test_a_vm_that_went_while_its_resume_waited_is_not_asked_for(world: World) -> None:
     async def body(vms: WorkVms) -> None:
         hub = Keeping()
@@ -363,6 +453,7 @@ def test_a_stop_the_hub_did_not_hear_is_told_again(world: World, silence: Except
         with pytest.raises(OperationFailed) as caught:
             await vms.request(session(), {"cpus": 4})
         assert caught.value.message == NOT_THERE
+        assert (caught.value.retryable, caught.value.retry_after) == (True, ASK_AGAIN_S)
         assert rows(world) == [("stopping", None, PLACEMENT, True)]
         assert (await vms.request(session(), {"cpus": 4}))["workvm_id"] == ID
         assert hub.told == ["stop"] * 4 + ["resume"]

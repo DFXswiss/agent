@@ -1406,6 +1406,9 @@ machine-id at first boot (cloud-init new instance-id).
   The row is written before the hub is asked (`stopping`, then `starting` with `stopped_at` set), so after a crash or without an answer the pass or the next call tells the hub to stop again.
   The row keeps the newest resume the hub named (`remote_resumed_at`), and every stop and resume names it: one that arrives late changes nothing.
   A resume without an answer is repeated until the hub answers it, and only then the VM is stopped.
+  The 180 s bound only the wait of that caller: a caller that stops waiting tells the hub `stop`, and the next call starts the VM again.
+  The device asks with the ticket of the session that requested the VM, which the hub answers while that session is suspended as well (03-api.md §6.1), so another session of the task can start the VM.
+  A job a stop that was cut off left open is `lost` once the VM is stopped.
   A hub that knows no `stop` (400) or does not hold the placement (404) keeps no disk: then the stop ends the VM with its placement; the VM of a test run or a browser always ends, as on this device.
   The idle end looks at the last use again under the VM's lock, so a call that ended just before keeps the VM; the end for missing credit and the end of an idle or orphaned browser VM do not wait while this device's volume is away.
   Every end of the VM ends its placement at the hub (`POST /v1/device/work-placements/cancel`); while the hub does not take that, the row stays `deleting` and the daemon task `workvm_placed` tells it again.
@@ -1876,6 +1879,8 @@ Example, two parts and their combination:
 - Listed `placed` again with `kept_until`, the VM starts from that disk by the same physical check as every stopped VM of the device; a start that fails is `refused` and leaves the disk, and a disk that is gone is reported `ended` with the reason `disk_gone`, never replaced by an empty one.
 - Every start of the disk is an attempt of its own: the order names it (`resumed_at`), and every report of the device repeats it.
   To a report of an older attempt the hub answers `stopped`, also when the session needs the VM again already: the VM stops, so no call from before goes on, and the newer attempt starts from the disk.
+  A VM that still runs when an attempt begins, because its stop failed or a restart of the runner found it running, stops first; while its end is not confirmed the attempt is `refused` with `workvm_unavailable`.
+  After a restart of the runner an attempt waits until the VM of its own placement was taken up, not for any other VM.
 - The disk goes when the hub lists the placement no more, and at the latest after the device's own keep time for a stopped VM, counted from the stop, also while the hub is not reachable.
 - A stopped disk outlives a restart of the runner like a stopped VM of the device's own sessions: nothing runs in it, and the calls after a resume have a key of their own, so none from before is repeated.
   Its row names the placement (`runner.workvm.placement`, set before `accepted`), and the new runner deletes every disk no listed placement keeps, also when the list is empty.

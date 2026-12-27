@@ -4273,7 +4273,7 @@ class WorkVms:
                     await self.keep_placed(current, reason="failed")
                     current = await records.get(self.deps.db, vm.id)
             if current is not None and current.state == "stopping":
-                raise OperationFailed("workvm_unavailable", message=NOT_THERE)
+                raise OperationFailed("workvm_unavailable", retryable=True, retry_after=ASK_AGAIN_S, message=NOT_THERE)
             return None if current is None or current.state == "deleted" else current
         async with lock:
             current = await records.get(self.deps.db, vm.id)
@@ -4488,7 +4488,9 @@ class WorkVms:
     async def keep_placed(self, vm: WorkVm, *, reason: str) -> bool:
         """Under the VM's lock: the hub stops the VM on its device and keeps the disk there (`placed_source`), and the
         row says so; where no disk is kept the VM ends. False while the hub gives no word: the row stays `stopping`, and
-        the pass of the placed VMs or the next call tells the hub again. The time of the first stop stays."""
+        the pass of the placed VMs or the next call tells the hub again. The time of the first stop stays. A job a
+        stop that was cut off left open is `lost` once the VM is stopped (`_settle_runs`), as for a VM of this
+        device."""
         assert self.deps.placed is not None
         kept = await self.deps.placed.stop(vm, reason)
         if kept is None:
@@ -4496,6 +4498,7 @@ class WorkVms:
             return False
         if kept != "stopped":
             return await self._remove(vm, reason=kept)
+        await self._settle_runs(vm, ended=Ended(vm.id, vm.task_id, "stopped", reason), ask=False)
         stopped_at = vm.stopped_at or self.deps.now()
         await records.update(self.deps.db, vm.id, state="stopped", stopped_at=stopped_at)
         self.deps.log(f"runner.workvm stopped workvm_id={vm.id} reason={reason} placed=1")
@@ -4504,8 +4507,9 @@ class WorkVms:
     async def _resume_placed(self, vm: WorkVm) -> WorkVm | None:
         """`_resume` of a VM on another device: it starts there from its disk (`placed_source.resume`). None once its
         disk is gone, so the caller gets a new VM as after a kept time here; while its device is away, has no room or
-        did not start it, `workvm_unavailable` with `NOT_THERE`, the VM stopped with its disk. The row is `starting`
-        meanwhile and goes back on every other way out, also of a cancelled caller."""
+        did not start it, `workvm_unavailable` with `NOT_THERE`, the VM stopped with its disk. With `STILL_ENDING`
+        while the hub has not taken the end of a VM whose disk is gone. The row is `starting` meanwhile and goes back
+        on every other way out, also of a caller cancelled while the row is written."""
         placed = self.deps.placed
         assert placed is not None  # `_settled` or the pass of `placed` wrote the row `stopped`
         with self._resuming(vm.id):
@@ -4513,8 +4517,8 @@ class WorkVms:
                 current = await records.get(self.deps.db, vm.id)
                 if current is None or current.state != "stopped":
                     return None if current is None or current.state == "deleted" else current
-                await records.update(self.deps.db, vm.id, state="starting")
                 try:
+                    await records.update(self.deps.db, vm.id, state="starting")
                     cause = await placed.resume(self, current)
                     if cause is None:
                         running = await records.update(
@@ -4527,9 +4531,11 @@ class WorkVms:
                     raise
                 self.deps.log(f"runner.workvm resume_kept workvm_id={vm.id} cause={cause}")
                 await _to_the_end(self.keep_placed(current, reason="failed"))
-            if await self.gone(vm.id):
+            left = await records.get(self.deps.db, vm.id)
+            if left is None or left.state == "deleted":
                 return None
-        raise OperationFailed("workvm_unavailable", retryable=True, retry_after=ASK_AGAIN_S, message=NOT_THERE)
+            message = STILL_ENDING if left.state == "deleting" else NOT_THERE
+            raise OperationFailed("workvm_unavailable", retryable=True, retry_after=ASK_AGAIN_S, message=message)
 
     async def _unsaved(self, vm: WorkVm) -> str | None:
         """Why the running VM may hold work its session's workspace lacks (`unsaved`), None when it holds none; called

@@ -87,7 +87,12 @@ TEARDOWN = {"keep_expired": "idle", "session_ended": "session_ended", "task_clos
 """The teardown reason of a stopped VM whose placement the hub ended, by the hub's reason."""
 RESUME_SECONDS = 180.0
 """How long a call waits for its stopped VM to run again: a boot, and a lease of the hub (90 s) of a target that fell
-silent, after which the hub itself says that the VM is stopped."""
+silent, after which the hub itself says that the VM is stopped.
+
+It bounds the wait of this caller alone and decides nothing about the VM or where it runs (rule E-76). The hub's own end
+of a resume (300 s) is longer on purpose and ends one nobody waits for. A caller that stops waiting tells the hub
+`stop`, as one that is cancelled does, so no VM boots for nobody; the disk stays, and the next call resumes it again.
+Without a bound a hub that gives no word would hold the call for ever."""
 START_ENDED = "The central VM request ended."
 
 
