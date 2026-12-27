@@ -310,6 +310,28 @@ def test_an_unknown_value_never_passes() -> None:
     assert missing(account=1) == "no_merge_account"  # type: ignore[arg-type]
 
 
+@pytest.mark.parametrize(
+    ("review2", "after", "holds"),
+    [
+        ("clean", False, False),
+        ("missing", False, True),
+        ("missing", True, False),
+        ("waived", True, False),
+        ("defects", False, True),
+        ("defects", True, True),
+        ("skipped", True, True),
+        (None, True, True),
+    ],
+)
+def test_a_review_2_that_follows_the_merge_holds_it_unless_it_is_not_there_yet(
+    review2: str | None, after: bool, holds: bool
+) -> None:
+    """ADR-1153, amendment of 2026-12-27; red before for `defects`, `skipped` and None with `after`: Review 2 was thrown
+    away there whatever it said."""
+    found = missing(broken(review2=review2), Conditions(review2_after=after))
+    assert found == ("review2" if holds else None)
+
+
 def test_only_an_admins_merge_order_lifts_the_author() -> None:
     """The switch `hub_self_merge` and a class say nothing about the person; an order was given by an admin."""
     member = broken(from_admin=False)

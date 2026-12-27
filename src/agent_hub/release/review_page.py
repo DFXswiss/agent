@@ -2,9 +2,12 @@
 release is recorded"): `view` answers `GET /v1/orgs/{org}/release-reviews`, `start` makes the new task of a
 `POST /v1/tasks` with `release_review` one review, in the task's transaction.
 
-**The state of a review** is the one of exactly the pull request's present head. The newest review of the type at that
-head decides. Without one, the newest finished review of an older head is `outdated`, and without that it is
-`not_started`. Only a release record makes a review `passed` or `failed`.
+**The state of a review** is the one of exactly the pull request's present head. While the newest review of the type the
+pull request has at that head has no result, it is shown: running or unfinished. Else the finished review that decides
+for the commit is, whichever pull request it was started from (`review_runs.DECIDES`): a release gate reads the result
+from the commit, so the page shows what the gate counts, and a failure of another release pull request of the same head
+is reviewed again from here too. Without one, the newest finished review of an older head of the pull request is
+`outdated`, and without that it is `not_started`. Only a release record makes a review `passed` or `failed`.
 
 **Unfinished** is read, never stored (`_why`): a running review whose task is closed, whose newest main session failed
 or was stopped, or which rests - the main session is idle, no subagent works, no operation is open and nothing happened
@@ -25,7 +28,7 @@ own `staging` (`_Pull.own`).
 **The start** (`start`): the person has a live grant to merge the repository into `main` in the task's workgroup (`403
 forbidden`, `no_grant`), the pull request is open and known to be the repository's own (`409 conflict`, `not_open`), the
 request names the present head (`stale_head`) and the base, the range and the earlier review `view` answers now
-(`stale_base`), no review of the type runs or passed at the head (`exists`), and the hub takes release records
+(`stale_base`), the state is none of `running` and `passed` (`exists`), and the hub takes release records
 (`records_off`: without them the session could only post its text). An unfinished review is ended in the same
 transaction, so it takes no result any more; its row is marked, and a job closes its task (`review_close`, ADR-1191).
 Who may ask at all - a person, never an agent - is the caller's check (`agent_hub.tasks.service`).
@@ -55,7 +58,7 @@ from agent_hub.orgs import rights
 from agent_hub.pulls import frames
 from agent_hub.records import kinds
 from agent_hub.release import review_runs
-from agent_hub.release.review_runs import ENDED, FAILED, PASSED, RUNNING, Run
+from agent_hub.release.review_runs import DECIDES, ENDED, FAILED, PASSED, RUNNING, Run
 from agent_hub.sessions.derive import CLOSED, SUSPENDED
 from agent_hub.sessions.derive import FAILED as SESSION_FAILED
 from agent_hub.sessions.derive import IDLE as SESSION_IDLE
@@ -97,13 +100,16 @@ _NEWEST = (
     " AND v.type = k.type AND {which} ORDER BY v.created_at DESC, v.task_id DESC LIMIT 1"
 )
 _RUNS = (
-    "SELECT h.*, e.* FROM unnest(%(types)s::text[]) WITH ORDINALITY AS k(type, place)"
+    "SELECT h.*, e.*, d.* FROM unnest(%(types)s::text[]) WITH ORDINALITY AS k(type, place)"
     f" LEFT JOIN LATERAL ({_NEWEST.format(which='v.head_sha = %(head)s')}) h ON true"
     " LEFT JOIN LATERAL ("
     + _NEWEST.format(which="v.head_sha <> %(head)s AND v.state IN ('passed', 'failed')")
-    + ") e ON true ORDER BY k.place"
+    + f") e ON true LEFT JOIN LATERAL (SELECT {_COLUMNS} FROM hub.release_review_run v WHERE v.repo_id = %(repo)s"
+    f" AND v.head_sha = %(head)s AND v.type = k.type AND {DECIDES}) d ON true ORDER BY k.place"
 )
-"""Per type the newest review at the head and the newest finished one of another head (`release_review_run_newest`)."""
+"""Per type the pull request's newest review at the head and its newest finished one of another head
+(`release_review_run_newest`), and the finished one that decides for the commit, of any pull request
+(`release_review_run_head`)."""
 _ALIVE = (
     "SELECT t.state, m.state,"
     " EXISTS (SELECT 1 FROM hub.session c WHERE c.task_id = t.id AND c.state NOT IN ('stopped', 'failed')"
@@ -223,8 +229,10 @@ def _reviews(connection: Connection, pull: _Pull, now: datetime, types: Sequence
     found = []
     width = len(_COLUMNS.split(", "))
     for kind, row in zip(types, connection.execute(_RUNS, params).fetchall(), strict=True):
-        present = None if row[0] is None else _Row(*row[:width])
-        earlier = None if row[width] is None else _Row(*row[width:])
+        parts = [row[at : at + width] for at in (0, width, 2 * width)]
+        present, earlier, decides = (None if part[0] is None else _Row(*part) for part in parts)
+        if present is None or present.state in (PASSED, FAILED):
+            present = decides
         why = _why(connection, present.task, now) if present is not None and present.state == RUNNING else None
         if present is None:
             state = NOT_STARTED if earlier is None else OUTDATED

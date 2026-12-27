@@ -1,5 +1,6 @@
 """Device request `github.release_review` (ADR-1821 section 7): the GitHub approval of a release of DFXswiss/agent by
-the person who just approved it with their approval passkey, through that person's own connected account.
+the person who just approved it with a passkey they sign in with or a dedicated approval passkey, through that person's
+own connected account.
 
 Only the central executor carries it out (rule E-62): a device no valid central certificate names - every runner device,
 of the platform or of an organization - answers `failed` `forbidden` before it reads anything (`central.role.current`,

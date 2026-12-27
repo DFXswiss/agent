@@ -77,8 +77,9 @@ the merge writer, the coordination writes and the approval check - takes its tok
   (`binding.FURTHER_BOUND`). The installation of a repository is the one on its owner's account; its permissions, its
   tokens and its rate guard are its own (`guard_of`). `verify_further` checks each of them in the job `dfx_app.verify`
   after the provider's own verification, and before each answer of `installed_repositories` while one is open
-  (`further_pending`): it had no definite result since the start, a refusal or its naming, or two checks at once
-  contradicted each other (`_take_further`). With the App JWT GitHub must name it as an
+  (`further_pending`): it had no definite result since the start, a refusal or its naming, or an earlier one of two
+  checks at once contradicted the later one after it had ended, or was refused while it still asked (`_take_further`).
+  With the App JWT GitHub must name it as an
   installation of this App on exactly the named account (by its ID, of type Organization), not suspended, and the
   repositories its account's owners selected are read. A definite refusal, and a name the
   organization took off, end that installation alone and drop its tokens; an answer GitHub did not give
@@ -359,7 +360,8 @@ class Answer:
     """A REST or GraphQL answer the client passes on: the status, the JSON and GitHub's message (`_rest_message`);
     `json` false for a body that is no JSON (an empty one included), `etag` and `link` GitHub's headers of that name
     (empty without one), `size` the bytes of the body as it arrived (what a kept answer counts in the reader's ETag
-    cache, `agent_hub.pulls.github_app.KeptAnswers`)."""
+    cache, `agent_hub.pulls.github_app.KeptAnswers`), `location` where a redirect points, which the client never
+    follows: it may open a private repository to whoever holds it (`measuring.source`), so no repr shows it."""
 
     status: int
     data: Any
@@ -368,6 +370,7 @@ class Answer:
     etag: str = ""
     link: str = ""
     size: int = 0
+    location: str = field(default="", repr=False)
 
 
 def _account(value: object) -> Account | None:
@@ -545,13 +548,6 @@ class DfxAppProvider:
         if installation is None or installation == self._app.installation_id:
             return self.meter_identity
         return hub_meter.identity_of(installation)
-
-    def meter_identity_on(self, repo: str) -> str | None:
-        """The meter's identity of the installation on the account of `repo` (`owner/name`), from memory: a verified
-        further one's own, else the provider's (`meter_identity`). For the requests a caller sends with its own client
-        (`agent_hub.dfx_app.tokens.HubTokens`)."""
-        found = self.further_on(repo.partition("/")[0])
-        return self._meter_of(False, None if found is None else found.installation_id)
 
     def guard_of(self, installation: int | None) -> RateGuard:
         """The rate guard of a request for `installation`, also of the App's JWT for it: a further installation's own,
@@ -948,11 +944,18 @@ class DfxAppProvider:
         counts. None when the provider is refused or not verified,
         or GitHub gives no complete answer (the scope keeps its last answer and asks again). Used by the hub's jobs
         only, never in a request (ADR-1191).
-        With them, the repositories of the verified further installations as their last verification read them; an
-        answer after a start or a refusal asks for these first (`verify_further`) until each has a definite result, so
-        it does not leave them out. A failure of theirs never takes away this answer (module docstring, "Further
-        installations"); `further_pending` then says that it may lack repositories. None also when the provider's own
-        binding was refused meanwhile."""
+        With them, the repositories of the verified further installations (`reach`)."""
+        found = self.reach()
+        return None if found is None else found[0]
+
+    def reach(self) -> tuple[frozenset[str], bool] | None:
+        """`installed_repositories` and whether it may lack the repositories of a further installation
+        (`further_pending`), both of one moment: a check that ends right after it never makes an answer without an
+        installation look complete.
+        The further repositories are those their last verification read; an answer after a start or a refusal asks for
+        these first (`verify_further`) until each has a definite result, so it does not leave them out. A failure of
+        theirs never takes away this answer (module docstring, "Further installations"). None also when the provider's
+        own binding was refused meanwhile."""
         try:
             self._fresh()
             with self._lock:
@@ -970,7 +973,7 @@ class DfxAppProvider:
         with self._lock:
             if self._refusal is not None or self._verified is None:
                 return None
-            return own.union(*(found.repos for found in self._further.values()))
+            return own.union(*(found.repos for found in self._further.values())), self.further_pending()
 
     def _installed(self, installation_id: int, login: str) -> frozenset[str] | None:
         """What installation `installation_id` reaches of the repositories of account `login`, as GitHub reports it
@@ -1104,7 +1107,7 @@ class DfxAppProvider:
 
     def further_pending(self) -> bool:
         """Whether a further installation the organization named may be missing from `installed_repositories`: it has no
-        definite answer yet (`TRANSIENT`), or two checks at once contradicted each other, from memory."""
+        definite answer yet (`TRANSIENT`), or two checks at once left it open (`_take_further`), from memory."""
         still = self._further_open  # read once: another thread may replace it meanwhile
         return self._further_binding is not None and (still is None or bool(still))
 
@@ -1207,6 +1210,7 @@ class DfxAppProvider:
         outcome: dict[int, Further | str] = {}
         for installation_id, account_id in wanted.items():
             with self._lock:
+                self._unrefused(refusals)  # also when none of them is asked for any more
                 if self._further_named.get(installation_id) != account_id:
                     # taken off the list while an installation before it was asked for: GitHub is not asked under a
                     # name that no longer holds, so its answer never counts once the name is back
@@ -1223,10 +1227,15 @@ class DfxAppProvider:
             except DfxAppError as error:
                 result = error.code
             with self._lock:  # no `_refuse` falls between the check and the store (as `verify_head_read`)
-                if self._refusals != refusals or self._refusal is not None or self._verified is None:
-                    raise DfxAppError(self._refusal or "unverified")
+                self._unrefused(refusals)
                 outcome[installation_id] = self._take_further(installation_id, account_id, ask, result)
         return outcome
+
+    def _unrefused(self, refusals: int) -> None:
+        """Under the lock: raises when the provider's own binding was refused since its count of refusals was
+        `refusals`, or is not verified (`verify_further`)."""
+        if self._refusals != refusals or self._refusal is not None or self._verified is None:
+            raise DfxAppError(self._refusal or "unverified")
 
     # --- the head read installation --------------------------------------------------------------------------------
 
@@ -1569,4 +1578,5 @@ class ScopedClient:
             etag=headers.get("etag") or "",
             link=headers.get("link") or "",
             size=len(body),
+            location=(headers.get("location") or "") if 300 <= status < 400 else "",
         )

@@ -9,7 +9,6 @@ import asyncio
 from collections.abc import Awaitable, Callable
 
 from agent_runner.credentials.cache import _store
-from agent_runner.github import text_gate
 from agent_runner.github.client import GitHubOptions
 from agent_runner.github.executors import EXECUTORS
 from agent_runner.github.op_prechecks import PRECHECKS
@@ -20,6 +19,7 @@ from ..credentials.kit import ALICE, CLIENT_ID, ck, github_body, make_record
 from ..operations.kit import OKit, setup
 from ..reconcile.rig import Rig, standard_world
 from .conftest import REPO, TOKEN, GitHub
+from .run10_kit import rest
 
 
 def pipeline_run(dsn: str, github: GitHub, body: Callable[[OKit], Awaitable[None]], *, connected: bool = True) -> None:
@@ -87,12 +87,10 @@ def test_an_open_pull_request_at_github_succeeds_as_existing_and_is_answered_dup
         assert op.answer["result"]["existing"] is True
         assert op.answer["result"]["number"] == 1
         # the comment gate reads the rule of the text at the base branch first (ADR-382)
-        # the listing of `.github` names no `CONTRIBUTING.md`, so that path is not asked (`pull_text._named`)
-        rule = [f"GET /repos/{REPO}/contents/{path}?ref=main" for path in (".github", *text_gate.CONTRIBUTING[1:])]
-        assert github.journal() == [
+        # over the Git protocol (`absent.contents`), which costs no counted request
+        assert rest(github.journal()) == [
             "GET /user",
             f"GET /repos/{REPO}",
-            *rule,
             f"GET /repos/{REPO}/pulls?head=octo-org%3Afeature&base=main&state=open",
         ]
 

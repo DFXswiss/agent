@@ -266,6 +266,7 @@ def test_the_tree_knows_every_job_and_every_wait_of_the_coordinator() -> None:
     assert set(tree.DRIVER_JOBS) == set(machine.KINDS) - {machine.HAND_BACK}
     # the coordinator leads only a pull request that is linked in a core repository, so two read reasons never come
     assert set(tree.DRIVER_WAITS) == {*machine.WAITS, *READ_REASONS} - {"not_tied", "not_core"}
+    assert tree.DRIVER_LATE == machine.LATE_CAUSES
 
 
 @pytest.mark.parametrize(
@@ -279,6 +280,8 @@ def test_the_tree_knows_every_job_and_every_wait_of_the_coordinator() -> None:
         (tree.Driver(None, "person_wait"), tree.OPEN, "driver_waits_person_wait"),
         (tree.Driver(None, "a_reason_of_a_newer_hub"), tree.RUNNING, "driver_waits"),
         (tree.Driver(), tree.NOT_NEEDED, "driver_idle"),
+        (tree.Driver(None, "merge_unknown", "merge_unknown"), tree.OPEN, "driver_late_merge_unknown"),
+        (tree.Driver("review_2", None, "light_missing"), tree.OPEN, "driver_late_light_missing"),
     ],
 )
 def test_the_point_of_the_hub_says_what_the_hub_does_or_waits_for(
@@ -343,12 +346,23 @@ def test_a_review_that_follows_the_merge_needs_nothing_before_it_and_says_so(
 ) -> None:
     second = () if blockers is None else (tree.Review(2, blockers, NOW),)
     rules = rules_of(tree.FEATURE, review2=("not_applicable", word))
-    found = answer(source(rules=rules, reviews=(tree.Review(1, 0, NOW), *second)))
+    state = "open" if blockers is None else "merged"  # a blocker recorded after the merge is repaired in a follow-up
+    found = answer(source(rules=rules, reviews=(tree.Review(1, 0, NOW), *second), state=state))
     assert_shape(found)
     for kind, code in (("review2_given", given), ("review2_blockers", named)):
         node = path_of(found, kind)[-1]
         assert (node["state"], node["found"]["code"]) == (tree.NOT_NEEDED, code)
     assert found["done"] == len(found["points"])
+
+
+def test_a_blocker_of_a_review_that_follows_is_open_while_the_pull_request_is() -> None:
+    """Red before: "2 blockers, repaired after the merge", although a recorded blocker holds the merge (ADR-1153,
+    amendment of 2026-12-27) - also while the decision is older than the record."""
+    rules = rules_of(tree.FEATURE, review2=("not_applicable", "missing"))
+    found = answer(source(rules=rules, reviews=(tree.Review(1, 0, NOW), tree.Review(2, 2, NOW))))
+    assert_shape(found)
+    node = path_of(found, "review2_blockers")[-1]
+    assert (node["state"], node["found"]) == (tree.OPEN, {"code": "blockers", "values": {"count": 2}})
 
 
 def test_a_class_that_holds_nothing_any_more_is_still_told() -> None:

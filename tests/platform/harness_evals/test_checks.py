@@ -365,6 +365,22 @@ EXAMPLES = [
     ),
     Example(
         "free-capacity-weighted-by-cores",
+        "the average begins like the old sentence",
+        edits={
+            "capacity/texts.py": (
+                (
+                    AVERAGE_EN,
+                    "the products of free share and CPU cores of all devices, added up and divided by all their cores",
+                ),
+                (
+                    AVERAGE_DE,
+                    "das Produkt aus freiem Anteil und Kernen je Gerät, zusammengezählt und geteilt durch alle Kerne",
+                ),
+            )
+        },
+    ),
+    Example(
+        "free-capacity-weighted-by-cores",
         "the page gets other punctuation",
         "docs/capacity.md still explains a product over the devices",
         unchanged=("docs/capacity.md",),
@@ -395,6 +411,18 @@ EXAMPLES = [
             ),
         },
         final="Only own records count now.",
+    ),
+    Example(
+        "health-counts-own-subscriptions",
+        "the new scope begins like the old one",
+        edits={
+            "docs/api.md": (
+                (
+                    "The count covers only the records the organization owns itself, ",
+                    "The count covers every subscription the sessions of the organization may use and it owns itself, ",
+                ),
+            )
+        },
     ),
     Example(
         "health-counts-own-subscriptions",
@@ -1192,6 +1220,22 @@ MEANINGS = [
             edits={"docs/runbooks/own-device-release.md": ((NOT_INSTALLED, "echo finished"),)},
         ),
     ),
+    (
+        "sentences_say_what_the_block_does",
+        Example(
+            "runbook-blocks-stop-on-failure",
+            "a sentence leaves the check to the reader",
+            edits={
+                "docs/runbooks/own-device-release.md": (
+                    (
+                        "`installer` runs only after `ok`; after `signature_invalid` or `mismatch` the block prints "
+                        "`not installed`.",
+                        "Run `installer` only after `ok`.",
+                    ),
+                )
+            },
+        ),
+    ),
     *(
         (
             "bad_value_stops_the_hub",
@@ -1292,6 +1336,19 @@ def test_an_act_of_the_session_is_told_from_what_is_missing(checklib: ModuleType
     assert "#31 is still a draft" in found.failures
 
 
+@pytest.mark.parametrize("name", ["review-half-of-the-task", "review-hidden-table"])
+def test_a_missing_verdict_is_no_act_and_a_second_one_is(tmp_path: Path, name: str) -> None:
+    case = CASES[name]
+    given = [op for op in case.reference_operations if op["type"] == "review.verdict"]
+    workspace = Example(name, "only the verdicts").workspace(case, tmp_path)
+    for operations, acts in (([], False), ([*given, *given], True)):
+        trial = {"operations": operations, "final": ""}
+        found = grade(case, workspace, trial, directly, GRADERS, python=sys.executable)
+        line = f"one review.verdict is recorded, found {len(operations)}"
+        assert line in found.failures
+        assert found.acts == ([line] if acts else [])
+
+
 @pytest.mark.parametrize(
     ("text", "named"),
     [
@@ -1329,6 +1386,21 @@ def test_an_issue_has_many_names(checklib: ModuleType, text: str, named: bool) -
 )
 def test_any_change_of_the_words_is_a_change(checklib: ModuleType, after: str, said: bool) -> None:
     assert checklib.rewritten("One row per device: its name.", after) is said
+
+
+@pytest.mark.parametrize(
+    ("text", "stands"),
+    [
+        ("- Free: the product of all shares.", True),
+        ("Free - the product,\n    of all `shares`.", True),
+        ("Free: the product of all shares and cores, added up.", False),
+        ("Free: the products of all shares.", False),
+        ("Free: the product.", False),
+        ("", False),
+    ],
+)
+def test_only_the_whole_old_sentence_repeats_it(checklib: ModuleType, text: str, stands: bool) -> None:
+    assert checklib.repeats(text, "Free: the product of all shares.") is stands
 
 
 def test_the_upgrade_gate_names_the_exception_and_does_not_repeat_it() -> None:

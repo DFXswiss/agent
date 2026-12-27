@@ -173,7 +173,6 @@ def test_a_run_is_measured_and_entered_on_the_devices(scene: Moves) -> None:
         "cpus": 4,
         "timeout_seconds": 5280,
         "head": HEAD,
-        "url": f"https://codeload.github.com/{CORE}/tar.gz/{HEAD}",
         "rows": [{"list": "test-results", "entry": "other"}, {"list": "test-results", "entry": "unit"}],
         "results": [],
     }
