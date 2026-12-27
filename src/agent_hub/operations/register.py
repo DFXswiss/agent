@@ -302,6 +302,7 @@ from agent_hub.operations import (
     placement,
     pullpage,
     readying,
+    rehearsal,
     release_records,
     releases,
     remote,
@@ -2263,8 +2264,10 @@ def _one_read(connection: Connection) -> Iterator[None]:
     """The registration of a `subagent.request`: its statements in pipeline mode, and the rows it does not write read
     once (V33 of the hub call inventory) - the parent's device (`agent_hub.device.row`, kept by `_held_state` once it
     is read) and what `agent_hub.db.kept.once_registered` keeps: the task's pin and model, the profiles and the
-    scheduler's inputs."""
+    scheduler's inputs. Its transaction keeps one plan per statement: the reads whose planning weighs were prepared
+    before the connection was lent (`agent_hub.operations.rehearsal`)."""
     with connection.pipeline(), kept_reads.registration(connection), device_row.kept(None):
+        connection.execute(rehearsal.KEEP_PLANS)
         yield
 
 
