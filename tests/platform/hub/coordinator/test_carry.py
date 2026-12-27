@@ -660,6 +660,8 @@ RECORDS_ON = Switches("local", frozenset({RECORDS_DECIDE}))
 
 GITHUB_REPO, GITHUB_PULL = 71, 7100
 """GitHub's IDs of the repository and the pull request in the mirror (`_delivered`)."""
+TIP = "7" * 40
+"""The proved tip of the base: the newest delivered push left it, and the reader keeps it (`_delivered`)."""
 
 
 def _delivered(
@@ -677,15 +679,18 @@ def _delivered(
     if "previous" in more:
         extra = {"changes": {"base": {"ref": {"from": more["previous"]}, "sha": {"from": MB}}}}
     payload = gh.pull_request(side, pull, action, int(at.timestamp()), **extra)
-    # the listed base only moved by pushes that were not forced since the day before the first delivery
+    # the listed base only moved by pushes that were not forced since the day before the first delivery, and the reader
+    # keeps the head the newest one left
     ops.desk.execute(
-        "INSERT INTO hub.core_branch (id, org_id, repo_id, name, listed_at, linear_since) VALUES (%s, %s, %s,"
-        " 'develop', %s, %s) ON CONFLICT (repo_id, name) DO NOTHING",
+        "INSERT INTO hub.core_branch (id, org_id, repo_id, name, listed_at, linear_since, pushed_sha, head_sha)"
+        " VALUES (%s, %s, %s, 'develop', %s, %s, %s, %s) ON CONFLICT (repo_id, name) DO NOTHING",
         str(uuid7()),
         ops.desk.org,
         repo,
         at,
         at - timedelta(days=1),
+        TIP,
+        TIP,
     )
     with ops.hub.pool.connection() as connection, connection.transaction():
         mirrored.deliver(connection, [mirrored.Sent("pull_request", payload)], at)
@@ -721,6 +726,14 @@ def _named(ops: Ops, task: str, now: datetime, switches: Switches = RECORDS_ON) 
     return found[0].reviewed
 
 
+def _waits(ops: Ops, task: str, now: datetime) -> bool:
+    """Whether a new review job waits for what the earlier head still lacks (`machine.Facts.reviewed_unread`)."""
+    with ops.hub.pool.connection() as connection:
+        found = store.facts(connection, UUID(task), RECORDS_ON, now)
+    assert found is not None
+    return found[0].reviewed_unread
+
+
 @pytest.mark.usefixtures("model_a")
 def test_the_facts_name_the_last_clean_record_of_each_run(ops: Ops) -> None:
     """ADR-3099 (`store.reviewed_of`): per run the newest record on another head, each run for itself; a run without a
@@ -730,12 +743,13 @@ def test_the_facts_name_the_last_clean_record_of_each_run(ops: Ops) -> None:
     _proved(ops, repo, now, OLD, "e" * 40)
     assert _named(ops, task, now) == (None, None)  # the review comments of `OLD` are no records
     first = _record(ops, ids, 1, OLD, blockers=0, at=now - timedelta(minutes=9))
-    assert _named(ops, task, now) == ((OLD, first, MB), None)
+    assert _named(ops, task, now) == ((OLD, first, MB, TIP), None)
     second = _record(ops, ids, 2, OLD, blockers=0, at=now - timedelta(minutes=8))
     newer = _record(ops, ids, 1, "e" * 40, blockers=0, at=now - timedelta(minutes=7))
-    assert _named(ops, task, now) == (("e" * 40, newer, MB), (OLD, second, MB))
+    assert _named(ops, task, now) == (("e" * 40, newer, MB, TIP), (OLD, second, MB, TIP))
     _record(ops, ids, 1, HEAD, blockers=0, at=now)
-    assert _named(ops, task, now) == (("e" * 40, newer, MB), (OLD, second, MB))  # Review 2 of the head still lacks
+    # Review 2 of the head still lacks
+    assert _named(ops, task, now) == (("e" * 40, newer, MB, TIP), (OLD, second, MB, TIP))
     _record(ops, ids, 2, HEAD, blockers=0, at=now)
     assert _named(ops, task, now) == (None, None)  # both runs of the head are there: no job is left to name it
     assert _named(ops, task, now, Switches("local")) == (None, None)
@@ -771,7 +785,7 @@ def test_an_earlier_review_2_of_a_model_that_does_not_count_is_none(
     monkeypatch.setattr(carry, "_model", lambda _repo, _base: policy_model)
     monkeypatch.setattr(carry, "_fallback", lambda _repo, _base: fallback)
     monkeypatch.setattr(review2_fallback, "for_pull", for_pull)
-    assert _named(ops, task, now) == ((OLD, record[1], MB), (OLD, record[2], MB) if counts else None)
+    assert _named(ops, task, now) == ((OLD, record[1], MB, TIP), (OLD, record[2], MB, TIP) if counts else None)
     assert asked == ([(repo, NUMBER)] if fallback == "model-a" else [])
 
 
@@ -789,7 +803,7 @@ def test_an_open_merge_blocker_of_either_run_names_no_reviewed_head(ops: Ops, ru
     _record(ops, ids, run, "e" * 40, blockers=1, at=now - timedelta(minutes=8), row=row)
     assert _named(ops, task, now) == (None, None)
     fixed = _record(ops, ids, run, "f" * 40, blockers=0, at=now - timedelta(minutes=7))
-    assert _named(ops, task, now)[run - 1] == ("f" * 40, fixed, MB)
+    assert _named(ops, task, now)[run - 1] == ("f" * 40, fixed, MB, TIP)
 
 
 @pytest.mark.usefixtures("model_a")
@@ -812,15 +826,15 @@ def test_a_change_request_or_a_release_base_names_no_reviewed_head(
     ops.desk.execute(f"UPDATE hub.core_pull SET {column} = %s WHERE repo_id = %s", value, repo)
     if value in {"staging", "main"}:  # the mirror agrees with the reader: the release base alone holds it
         ops.desk.execute("UPDATE hub.gh_pull SET base_ref = %s", value)
-        monkeypatch.setattr(basehold, "held", lambda *_args, **_named: {OLD: MB})
-    assert _named(ops, task, now) == ((None, None) if held else ((OLD, record[1], MB), (OLD, record[2], MB)))
+        monkeypatch.setattr(basehold, "held", lambda *_args, **_named: {OLD: (MB, TIP)})
+    assert _named(ops, task, now) == ((None, None) if held else ((OLD, record[1], MB, TIP), (OLD, record[2], MB, TIP)))
 
 
 def _clean(ops: Ops) -> tuple[str, str, datetime, tuple[Any, Any]]:
     """The task, the repository, the time and what the facts name for clean records of both runs on `OLD`."""
     task, session, repo, now = _observed(ops)
     record = {run: _record(ops, (task, session, repo), run, OLD, blockers=0, at=now) for run in (1, 2)}
-    return task, repo, now, ((OLD, record[1], MB), (OLD, record[2], MB))
+    return task, repo, now, ((OLD, record[1], MB, TIP), (OLD, record[2], MB, TIP))
 
 
 @pytest.mark.usefixtures("model_a")
@@ -900,6 +914,35 @@ def test_a_rewritten_base_names_no_reviewed_head(ops: Ops, owner: psycopg.Connec
     else:
         owner.execute("UPDATE hub.core_branch SET name = 'other' WHERE repo_id = %s", (repo,))
     assert _named(ops, task, now) == (named if case == "rewritten before" else (None, None))
+
+
+@pytest.mark.usefixtures("model_a")
+@pytest.mark.parametrize(
+    ("pushed", "kept"),
+    [(None, TIP), (TIP, None), (None, None), (TIP, "8" * 40), ("8" * 40, TIP)],
+    ids=["no push", "no head", "neither", "the reader is ahead", "the push is ahead"],
+)
+def test_a_base_whose_tip_is_not_proved_names_no_reviewed_head(
+    ops: Ops, owner: psycopg.Connection[Any], pushed: str | None, kept: str | None
+) -> None:
+    """ADR-3099 point 3: the newest delivered push and the head the reader keeps must be known and the same: else a
+    push, perhaps a forced one, is late or lost. Once both agree again the job names the new tip. While both are known
+    and differ only the tip is not proved, and a new job waits for it; a head the hub never had is no wait."""
+    task, repo, now, named = _clean(ops)
+    _proved(ops, repo, now)
+    assert _named(ops, task, now) == named
+    change = "UPDATE hub.core_branch SET pushed_sha = %s, head_sha = %s WHERE repo_id = %s"
+    owner.execute(change, (pushed, kept, repo))
+    assert _named(ops, task, now) == (None, None)
+    differ = pushed is not None and kept is not None
+    assert _waits(ops, task, now) is differ
+    since = "UPDATE hub.core_branch SET linear_since = %s WHERE repo_id = %s"
+    owner.execute(since, (now, repo))
+    assert not _waits(ops, task, now)  # rewritten since the reviewed head came: more than the tip is not proved
+    owner.execute(since, (now - timedelta(days=1), repo))
+    owner.execute(change, ("8" * 40, "8" * 40, repo))
+    assert not _waits(ops, task, now)
+    assert _named(ops, task, now) == tuple((*found[:3], "8" * 40) for found in named)
 
 
 @pytest.mark.usefixtures("model_a")

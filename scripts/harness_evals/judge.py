@@ -89,11 +89,14 @@ class Judge:
         return FAILED
 
 
-def verdicts(questions: Sequence[Mapping[str, Any]], text: str, ask: Ask) -> list[dict[str, Any]]:
-    """The answers to a case's questions, one call each; `ok` is None for an answer that counts for nothing."""
+def verdicts(
+    questions: Sequence[Mapping[str, Any]], text: str, ask: Ask, file: Callable[[str], str]
+) -> list[dict[str, Any]]:
+    """The answers to a case's questions about the last answer (`text`) or about the delivered file a question names
+    (`of`), one call each; `ok` is None for an answer that counts for nothing."""
     found = []
     for item in questions:
-        answer = ask(item["question"], item["not_enough"], text)
+        answer = ask(item["question"], item["not_enough"], file(item["of"]) if "of" in item else text)
         ok = answer == item["pass"] if answer in ("yes", "no") else None
         found.append({"id": item["id"], "answer": answer, "ok": ok})
     return found

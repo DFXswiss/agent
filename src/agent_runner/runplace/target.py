@@ -16,7 +16,9 @@ of its own (`Target.carry`); an attempt the list no longer names (cancelled, los
    refused (`X`) and the attempt reported `refused` - nothing ran.
    A run that asked for **model access** (ADR-2970) then gets its grant (`modelaccess`): the VM's key goes with the
    report `alive`, the sealed grant comes back in its answer, and only the VM can open it. Without one the run still
-   starts by step 3 and ends `error` before its command, with the reason as its tail.
+   starts by step 3 and ends `error` before its command, with the reason as its tail. An attempt whose key was bound
+   before a restart of this daemon is given back (`refused`, `run_key_taken`) before its start: the new VM cannot open
+   a grant for the old key, and the hub places the run again.
 3. **Start, exactly once**: `started` with a fresh token; only the hub's `go: true` starts the command
    (`agent_hub.runplace.store`), and a lost answer is asked again with the same token. A `go: false` (the attempt
    ended, or the operation started under another attempt) deletes the VM without running anything.
@@ -162,6 +164,8 @@ class Target:
                 if refused.status == 429 or refused.status >= 500:
                     await asyncio.sleep(2.0)
                     continue
+                if "run_key" in body and refused.code == "id_conflict":  # the attempt lives, bound to another key
+                    return {"state": modelaccess.KEY_TAKEN, "go": False}
                 return {"state": "gone", "go": False}
         return {"state": "unknown", "go": False}
 
@@ -286,7 +290,12 @@ class Target:
             if received is None:
                 await self._report(placement, "refused", reason="transfer_refused")
                 return None
-            access = await self._model_access(vm, placement) if received.get("model") else None
+            try:
+                access = await self._model_access(vm, placement) if received.get("model") else None
+            except modelaccess.KeyTaken:  # given back before `started`, so the operation keeps its one start
+                self.log(f"runner.runplace refused placement_id={placement} cause={modelaccess.KEY_TAKEN}")
+                await self._report(placement, "refused", reason=modelaccess.KEY_TAKEN)
+                return None
             started = await self._report(placement, "started", token=secrets.token_hex(16))
             if not started.get("go"):
                 self.log(f"runner.runplace not_started placement_id={placement} state={started.get('state')}")
