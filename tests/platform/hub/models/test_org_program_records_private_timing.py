@@ -73,7 +73,11 @@ def test_the_reviewer_and_the_model_picker_of_a_private_organization_answer_with
     assert found[2 * TRIES :] == [False] * TRIES
     # no release of the first program and 180 records: exactly the bound
     with migrated_db.admin() as admin:
-        admin.execute("DELETE FROM hub.subscription_use WHERE orgs ? %s", (org,))
+        admin.execute(
+            "DELETE FROM hub.subscription_use u USING hub.credential c WHERE c.id = u.credential_id AND u.orgs ? %s"
+            " AND c.kind = 'claude_subscription'",
+            (org,),
+        )
         admin.execute(
             "DELETE FROM hub.credential WHERE id IN (SELECT id FROM hub.credential WHERE owner_id = %s"
             " AND kind = 'openai_subscription' AND id <> %s LIMIT %s)",
