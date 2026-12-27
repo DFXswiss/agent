@@ -21,7 +21,7 @@ named with that time; one further ahead or unreadable, in any row, is refused. `
 endpoints, one per line. Exit code: 0 every touched endpoint is measured again or ignored, 1 one is not, 2 not judged
 (no git history of the base, a file of another form).
 
-The rule itself is in `images/harness/RULES.md`, section "What a pull request tests and measures". This script
+The rule itself is in `images/harness/topics/tests.md`. This script
 runs in the light check of every pull request (`scripts/light_consistency.py platform`) and imports the app for its
 routes; it starts no hub and measures nothing.
 """
