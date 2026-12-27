@@ -14,6 +14,7 @@ from collections.abc import Callable
 from contextlib import suppress
 from datetime import datetime, timedelta
 from importlib.resources import files
+from pathlib import Path
 from typing import Any
 from uuid import UUID
 
@@ -936,3 +937,65 @@ def test_the_migration_repairs_the_rows_a_backfill_left_of_a_replaced_sample(
     assert _file_table(meter, device, "seat-a") == _kept(_file_reference(meter, device, "seat-a"), now)
     assert _newest_table(meter) == _newest_expected(meter)
     assert _file_table(meter, device, "seat-b") == packed
+
+
+ADR = Path(__file__).resolve().parents[4] / "docs/platform/adr/3046-pack-the-steps-of-the-subscription-course.md"
+CURSOR_ONLY = (
+    "UPDATE hub.subscription_step_fill SET record_id = NULL, record_bucket = NULL, records_done = false,"
+    " device_id = NULL, label = NULL, file_bucket = NULL, file_read = NULL, done = false WHERE id = 1"
+)
+"""The reset of the backfill's cursor alone, which ADR-3046 decision 5 named for the roll forward before Review 2 of
+#3046 at 959f4cd2."""
+
+
+def test_the_roll_forward_after_a_rollback_gives_the_steps_of_the_stored_samples(
+    keys: Keys, migrated_db: HubDatabase
+) -> None:
+    """Review 2 of #3046 at 959f4cd2 (merge blocker, harm false_rule): after a rollback to the code before the packed
+    rows, that code stores samples without writing the packed rows. A read sample of a token file that a sample never
+    read replaced in its bucket meanwhile kept its steps in the packed rows, and a reset of the cursor alone left them
+    there, because an element keeps a read sample against one never read. The statement of the roll forward
+    (`steps.ROLL_FORWARD`, quoted in ADR-3046 decision 5) empties the packed rows first: the backfill then writes the
+    steps the stored samples give, of the token file and of a record whose sample came during the rollback."""
+    meter, rng, now = keys.bill.meter, random.Random(3046), keys.hub.clock()
+    writer = meter.scene.writer
+    start = bucket_start(now) - timedelta(hours=3)
+    device, record = new_id(), _further(meter, writer)
+    meter.execute("DELETE FROM hub.subscription_step_fill")
+    _start(meter)
+    for minutes in (0, 40, 90):
+        moment = start + timedelta(minutes=minutes, seconds=20)
+        with transaction(keys.hub.pool) as connection:
+            assert history.store_file_sample(connection, UUID(device), "seat-a", moment, _entry(rng, moment, True))
+        assert _store(keys, record, writer.id, moment, _record_sample(rng, moment, meter.low.id))
+    _fill(keys, now, samples=100)
+    assert _file_table(meter, device, "seat-a") == _kept(_file_reference(meter, device, "seat-a"), now)
+    # the rollback: the previous code replaces the read sample of minute 40 by one never read in its bucket, and keeps a
+    # new sample of the record, without a packed row for either
+    replaced, moment = start + timedelta(minutes=40, seconds=20), start + timedelta(minutes=40, seconds=50)
+    meter.execute(
+        "UPDATE hub.operator_sample SET at = %s, entry = %s WHERE device_id = %s AND at = %s",
+        moment,
+        Jsonb(_entry(rng, moment, False)),
+        device,
+        replaced,
+    )
+    later = start + timedelta(minutes=150, seconds=20)
+    _raw(meter, record, writer.id, later, _record_sample(rng, later, meter.low.id))
+    # the reset of the cursor alone leaves the steps of the replaced sample
+    meter.execute(CURSOR_ONLY)
+    _fill(keys, now, samples=100)
+    assert _file_table(meter, device, "seat-a") != _kept(_file_reference(meter, device, "seat-a"), now)
+    stale = "SELECT count(*) FROM hub.operator_course s, unnest(s.at) AS e(at) WHERE s.device_id = %s AND e.at = %s"
+    assert meter.rows(stale, device, replaced)[0][0] > 0
+    # the roll forward as ADR-3046 decision 5 names it, as the owner of the schema with the hub stopped
+    assert steps.ROLL_FORWARD in ADR.read_text(encoding="utf-8")
+    with migrated_db.admin() as admin:
+        admin.execute(steps.ROLL_FORWARD)
+    assert meter.rows("SELECT count(*) FROM hub.operator_course") == [(0,)]
+    assert meter.rows("SELECT count(*) FROM hub.subscription_course") == [(0,)]
+    _fill(keys, now, samples=100)
+    assert meter.rows(stale, device, replaced) == [(0,)]
+    assert _file_table(meter, device, "seat-a") == _kept(_file_reference(meter, device, "seat-a"), now)
+    assert _table(meter, record, writer.id) == _kept(_reference(meter, record, writer.id), now)
+    assert max(ts for _length, ts in _table(meter, record, writer.id)) >= summary.ms_of(later) - 300_000

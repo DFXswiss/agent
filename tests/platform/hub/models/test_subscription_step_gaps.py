@@ -730,7 +730,7 @@ def test_a_pass_of_the_sweep_waits_for_no_request_and_leaves_what_it_holds_to_th
     assert ended
     assert during == ({held}, {held_device})
     assert results[0].removed > 0
-    assert (results[0].credential, results[0].device) == (None, None)  # the batch reached the end: from the first again
+    assert (results[0].credential, results[0].file) == (None, None)  # the batch reached the end: from the first again
     with transaction(keys.hub.pool) as connection:
         assert steps.prune(connection, clock, None, None).removed > 0
     assert _stale(meter, clock, records, devices) == (set(), set())

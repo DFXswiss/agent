@@ -44,14 +44,21 @@ The owner's rule (ADR-1191) is priority 1: every request and every statement wit
    `UPDATE hub.subscription_step_fill SET record_id = NULL, record_bucket = NULL, records_done = false, device_id = NULL, label = NULL, file_bucket = NULL, file_read = NULL, done = false WHERE id = 1;`
    Its backfill (`subscriptions.fill_steps`) then writes every kept step again from the stored samples; until it is done the course says it is not complete (`history_page.prepared`).
    The newest samples are not moved, so their part of the cursor stays.
-   After a roll forward to this code the steps the previous code wrote meanwhile are only in the step tables; the same statement makes the backfill of this code write them into the packed rows.
-   No migration does this, because a rollback runs no migration.
-   A later change drops them.
+   After a roll forward to this code the packed rows are those of the time before the rollback, and the steps the previous code wrote meanwhile are only in the step tables.
+   A reset of the cursor alone does not repair the packed rows (Review 2 of #3046 at 959f4cd2): a read sample of a token file that a sample never read replaced in its bucket during the rollback keeps its steps, because an element keeps a read sample against one never read, and the previous code deleted the samples of a user without their packed rows.
+   So before this code starts again an operator runs, as the owner of the schema and with the hub stopped, the statement `steps.ROLL_FORWARD`, which empties the packed rows and the step tables and resets the cursor:
+   `TRUNCATE hub.subscription_course, hub.operator_course, hub.subscription_step, hub.operator_step; UPDATE hub.subscription_step_fill SET record_id = NULL, record_bucket = NULL, records_done = false, device_id = NULL, label = NULL, file_bucket = NULL, file_read = NULL, done = false WHERE id = 1;`
+   The backfill of this code then writes every kept step from the stored samples into the packed rows, the same steps the write path gives them, and the course says it is not complete until then.
+   The newest rows stay: the previous code keeps them, and the check after each start (`subscriptions.check_newest`) brings them up to the stored samples.
+   `test_the_roll_forward_after_a_rollback_gives_the_steps_of_the_stored_samples` runs this statement on the case of the review and compares the rows with the stored samples.
+   No migration does either reset, because a rollback runs no migration.
+   A later change drops the step tables.
 6. **Autovacuum by fixed thresholds** as for the step tables, sized for few rows that each sample rewrites: the heap after 1,000 dead rows and analyzed after 1,000 changes, the TOAST table after 5,000 dead chunks.
 7. **No writer outside a request waits for a request** (Review 2 of #3046 at b1b14b44).
    A request locks the packed rows of the lengths of a record (token file) in its own order, under the record's (file's) transaction lock of the class `steps.STEP_LOCK`, which it holds to its commit.
    A job that changed the same rows in another order could wait in a circle with it, so every writer outside a request takes that lock first, without waiting.
    The sweep (`steps.prune`) prunes only the records and token files of its batch whose lock it gets and leaves the others to their own request, which prunes them itself, and to its next round.
+   Its batch is at most ten records and ten token files per transaction, and a pass of the job runs ten such steps (`jobs.SWEEP_STEPS`), so it holds the locks of a few rows briefly (Review 2 of #3046 at 959f4cd2: one transaction of 100 devices with two token files each took 245.6 ms; figures in F-PR3046).
    A step of the backfill whose record or token file is held ends its pass and does that step in the next one; the gap job does as before.
    The deletion of an orphaned registration tries the locks of every record it changes first and leaves the registration to the job's next pass when one is held; the user's own withdrawal waits for them in the order of the records, as a request does.
 

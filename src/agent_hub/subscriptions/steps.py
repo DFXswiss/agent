@@ -56,10 +56,12 @@ file's newest read row back to the read sample before it.
   `subscriptions.fill_gaps` and the backfill use.
 - Every lookup of a sample reads at most two index rows (100 ms per statement, ADR-1191): the read samples of a file
   along `operator_sample_read` and an owner's samples of a record along `subscription_sample_owner_bucket`.
-- `prune(connection, now, credential, device, batch=BATCH)`: the job `subscriptions.prune_steps` - the steps older than
-  their length keeps of the next `batch` records after `credential` and devices after `device` (each found by one
-  probe of the primary key), so a subscription no longer measured loses them too, of those whose lock of `STEP_LOCK`
-  it gets without waiting (`TAKEN_RECORDS`, `TAKEN_FILES`); the place to go on from.
+- `prune(connection, now, credential, file, batch=BATCH)`: one step of the job `subscriptions.prune_steps` - the steps
+  older than their length keeps of the next `batch` records after `credential` and token files after `file` (each
+  found by one probe of the primary key), so a subscription no longer measured loses them too, of those whose lock of
+  `STEP_LOCK` it gets without waiting (`TAKEN_RECORDS`, `TAKEN_FILES`); the place to go on from. A step is one
+  transaction of at most ten records and ten token files, and a pass of the job runs several steps
+  (`jobs.SWEEP_STEPS`), so no statement and no hold of the locks grows with the number of subscriptions (ADR-1191).
 - `fill(connection, now, samples=FILL_SAMPLES)`: one step of the backfill, the job `subscriptions.fill_steps`
   (migration 20261224093006_subscription_step_fill): the steps of the samples kept before the write path existed, from
   the oldest step any length keeps at `now` on. A step reads, forwards through the primary key, the sample of one
@@ -156,8 +158,10 @@ STEPS = (300, 1800, 7200, 21600)
 """The step lengths of the chart's ranges `24h`, `7d`, `30d` and `90d` (the lengths of `device_capacity_step`)."""
 KEPT = {300: 290, 1800: 338, 7200: 362, 21600: 362}
 """The steps each length keeps up to the one that holds the newest time: its range and two lead steps."""
-BATCH = 100
-"""The records and the devices one pass of the sweep takes (`prune`)."""
+BATCH = 10
+"""The records and the token files one step of the sweep takes (`prune`), in one transaction that holds their locks of
+`STEP_LOCK` to its commit (Review 2 of #3046 at 959f4cd2: a batch of 100 devices with two token files each took
+245.6 ms in one statement, with the locks of the whole batch held). The job runs `jobs.SWEEP_STEPS` steps a pass."""
 NIL = UUID(int=0)
 LAST = UUID(int=2**128 - 1)
 """After every ID: where the backfill of the newest samples begins, backwards."""
@@ -381,7 +385,16 @@ NEXT = (
 )
 """The next `batch` records (devices) of the table after `after`, one probe of the primary key each."""
 NEXT_RECORDS = NEXT.format(key="credential_id", table="subscription_course")
-NEXT_DEVICES = NEXT.format(key="device_id", table="operator_course")
+NEXT_FILES = (
+    "WITH RECURSIVE found(device_id, label, n) AS ("
+    "(SELECT s.device_id, s.label, 1 FROM hub.operator_course s"
+    " WHERE (s.device_id, s.label) > (%(device)s, %(label)s) ORDER BY s.device_id, s.label LIMIT 1)"
+    " UNION ALL SELECT g.device_id, g.label, f.n + 1 FROM found f CROSS JOIN LATERAL (SELECT s.device_id, s.label"
+    " FROM hub.operator_course s WHERE (s.device_id, s.label) > (f.device_id, f.label)"
+    " ORDER BY s.device_id, s.label LIMIT 1) g WHERE f.n < %(batch)s) SELECT device_id, label FROM found"
+)
+"""The next `batch` token files (device and label) after (`device`, `label`), one probe of the primary key each: a
+step of the sweep counts token files, not devices, so a device with many files does not make it longer."""
 TAKEN_RECORDS = (
     "SELECT d.id FROM unnest(%(ids)s::uuid[]) AS d(id)"
     " WHERE pg_catalog.pg_try_advisory_xact_lock(%(lock)s, hashtext('record:' || d.id::text))"
@@ -389,11 +402,10 @@ TAKEN_RECORDS = (
 """The records of a batch of the sweep whose lock of `STEP_LOCK` the sweep gets without waiting (the key of
 `_record_key`); a record a request (or a step of a job) holds is left out."""
 TAKEN_FILES = (
-    "SELECT f.device_id, f.label FROM (SELECT DISTINCT s.device_id, s.label FROM hub.operator_course s"
-    " WHERE s.device_id = ANY(%(ids)s::uuid[])) f"
+    "SELECT f.device_id, f.label FROM unnest(%(devices)s::uuid[], %(labels)s::text[]) AS f(device_id, label)"
     " WHERE pg_catalog.pg_try_advisory_xact_lock(%(lock)s, hashtext('file:' || f.device_id::text || ':' || f.label))"
 )
-"""The token files of a batch of devices whose lock the sweep gets the same way (the key of `_file_key`)."""
+"""The token files of a batch whose lock the sweep gets the same way (the key of `_file_key`)."""
 SWEEP_RECORDS = _expire(_RECORD_DELETE, _RECORD_UPDATE, "s.credential_id = ANY(%(ids)s::uuid[])", False)
 SWEEP_FILES = _expire(
     _FILE_DELETE,
@@ -404,6 +416,19 @@ SWEEP_FILES = _expire(
 )
 FILL_SAMPLES = 100
 """The samples one step of the backfill reads (`fill`): one record's or token file's, in the order of their buckets."""
+ROLL_FORWARD = (
+    "TRUNCATE hub.subscription_course, hub.operator_course, hub.subscription_step, hub.operator_step;"
+    " UPDATE hub.subscription_step_fill SET record_id = NULL, record_bucket = NULL, records_done = false,"
+    " device_id = NULL, label = NULL, file_bucket = NULL, file_read = NULL, done = false WHERE id = 1;"
+)
+"""What an operator runs as the owner of the schema, with the hub stopped, before this code starts again after a rollback
+to the code before ADR-3046 (decision 5; run by no code of the hub, as a rollback runs no migration): it empties the
+packed rows and the step tables and lets the backfill (`fill`) write every kept step again from the stored samples, so
+the course is again what the samples give. Resetting the cursor alone is not enough: a read sample that a sample never
+read replaced during the rollback keeps its steps in the packed rows, because an element keeps a read sample against one
+never read (Review 2 of #3046 at 959f4cd2); and the previous code deleted the samples of a user without their packed
+rows. The newest rows (`hub.subscription_newest`, `hub.operator_newest`) stay: the previous code keeps them, and the
+check after each start (`check_newest`) brings them up to the stored samples."""
 FILLED = "SELECT done AND newest_done FROM hub.subscription_step_fill WHERE id = 1"
 """Whether every sample kept before the write path has its steps and its newest row (no row: not started)."""
 FILL_STATE = (
@@ -557,11 +582,12 @@ FILL_NEWEST_FILE = (
 
 @dataclass(frozen=True)
 class Pruned:
-    """One pass of the sweep: the steps removed and where the next pass goes on (None: from the first)."""
+    """One step of the sweep: the steps removed and where the next step goes on (None: from the first) - the last record
+    and the last token file (device and label) of its batch."""
 
     removed: int
     credential: UUID | None
-    device: UUID | None
+    file: tuple[UUID, str] | None
 
 
 def _summary() -> Any:
@@ -920,11 +946,20 @@ def _reset_held(connection: Connection, params: dict[str, Any], replaced: dateti
 
 
 def prune(
-    connection: Connection, now: datetime, credential: UUID | None, device: UUID | None, *, batch: int = BATCH
+    connection: Connection,
+    now: datetime,
+    credential: UUID | None,
+    file: tuple[UUID, str] | None,
+    *,
+    batch: int = BATCH,
+    records: bool = True,
+    files: bool = True,
 ) -> Pruned:
-    """One pass of the sweep (module docstring): the next `batch` records and devices after `credential` and `device`,
-    of which it prunes the records and token files whose lock of `STEP_LOCK` it gets without waiting (`TAKEN_RECORDS`,
-    `TAKEN_FILES`), holding them to its commit.
+    """One step of the sweep (module docstring): the next `batch` records after `credential` and token files after
+    `file` (without `records` or `files` none of that kind), of which it prunes the records and token files whose lock
+    of `STEP_LOCK` it gets without waiting (`TAKEN_RECORDS`, `TAKEN_FILES`), holding them to its commit. The step is
+    one transaction; its batch is small (`BATCH`), so it holds the locks briefly and each statement stays short, and the
+    job runs several steps a pass (`jobs.StepSweep`).
 
     The sweep waits for no request (Review 2 of #3046 at b1b14b44): a request holds the lock of the record (token file)
     from before it writes the record's packed rows to its commit (`lock_record`, `lock_file`), and every other writer of
@@ -934,19 +969,31 @@ def prune(
     rows itself (`EXPIRED_RECORD`, `EXPIRED_FILE`), and the next round of the sweep comes to it again."""
     removed = 0
     params = {"lock": STEP_LOCK}
-    records = [row[0] for row in connection.execute(NEXT_RECORDS, {"after": credential or NIL, "batch": batch})]
-    taken = [row[0] for row in connection.execute(TAKEN_RECORDS, {**params, "ids": records})] if records else []
+    found_records: list[UUID] = []
+    if records:
+        after = {"after": credential or NIL, "batch": batch}
+        found_records = [row[0] for row in connection.execute(NEXT_RECORDS, after)]
+    taken: list[UUID] = []
+    if found_records:
+        taken = [row[0] for row in connection.execute(TAKEN_RECORDS, {**params, "ids": found_records})]
     if taken:
         found = connection.execute(SWEEP_RECORDS, {"ids": taken, **_expired(now)}).fetchone()
         removed += 0 if found is None else int(found[0])
-    devices = [row[0] for row in connection.execute(NEXT_DEVICES, {"after": device or NIL, "batch": batch})]
-    files = connection.execute(TAKEN_FILES, {**params, "ids": devices}).fetchall() if devices else []
+    found_files: list[tuple[UUID, str]] = []
     if files:
-        pairs = {"devices": [row[0] for row in files], "labels": [row[1] for row in files]}
+        device, label = file or (NIL, "")
+        place = {"device": device, "label": label, "batch": batch}
+        found_files = [(row[0], row[1]) for row in connection.execute(NEXT_FILES, place)]
+    pairs = {"devices": [row[0] for row in found_files], "labels": [row[1] for row in found_files]}
+    got = connection.execute(TAKEN_FILES, {**params, **pairs}).fetchall() if found_files else []
+    if got:
+        pairs = {"devices": [row[0] for row in got], "labels": [row[1] for row in got]}
         found = connection.execute(SWEEP_FILES, {**pairs, **_expired(now)}).fetchone()
         removed += 0 if found is None else int(found[0])
     return Pruned(
-        removed, records[-1] if len(records) == batch else None, devices[-1] if len(devices) == batch else None
+        removed,
+        found_records[-1] if len(found_records) == batch else None,
+        found_files[-1] if len(found_files) == batch else None,
     )
 
 

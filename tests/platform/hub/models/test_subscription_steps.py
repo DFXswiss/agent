@@ -322,12 +322,13 @@ def test_expired_steps_go_with_the_next_sample_and_the_sweep(keys: Keys) -> None
         assert history.store_file_sample(connection, UUID(keys.issuer.id), "seat-a", gone, entry)
     assert "subscriptions.prune_steps" in [job.name for job in jobs.JOBS]
     removed = 0
-    after_record = after_device = None
+    after_record: UUID | None = None
+    after_file: tuple[UUID, str] | None = None
     for _ in range(4):
         with transaction(keys.hub.pool) as connection:
-            pruned = steps.prune(connection, clock, after_record, after_device, batch=1)
+            pruned = steps.prune(connection, clock, after_record, after_file, batch=1)
         removed += pruned.removed
-        after_record, after_device = pruned.credential, pruned.device
+        after_record, after_file = pruned.credential, pruned.file
     assert removed > 0
     for subscription in (record, stopped):
         for length, ts in _table(meter, subscription, writer.id):
@@ -529,9 +530,63 @@ def test_the_job_prune_steps_runs_a_pass_from_where_the_last_one_ended(keys: Key
     sweep = jobs.StepSweep()
     context = SimpleNamespace(pool=keys.hub.pool, clock=lambda: clock)
     assert sweep(context) >= len(expired)
-    assert (sweep.credential, sweep.device) == (None, None)  # one pass reached the end of both tables
+    assert (sweep.credential, sweep.file) == (None, None)  # one pass reached the end of both tables
     assert all(ts >= _kept_from(length, clock) for length, ts in _table(meter, stopped, writer.id))
     assert sweep(context) == 0
+
+
+def test_a_pass_of_the_sweep_runs_its_steps_each_in_its_own_transaction(keys: Keys, monkeypatch: Any) -> None:
+    """Review 2 of #3046 at 959f4cd2 (merge blocker, harm rule): one pass of the sweep pruned 100 records and 100
+    devices in one transaction, and its statement for 100 devices with two token files each took 245.6 ms while it held
+    the locks of the whole batch. A pass is now at most `jobs.SWEEP_STEPS` steps of at most `steps.BATCH` records and
+    token files, each its own transaction with a pause after it; it goes on where the step before ended, takes no kind
+    again once its batch reached the end, ends when both did, and the next pass goes on from where it stopped."""
+    meter = keys.bill.meter
+    writer = meter.scene.writer
+    clock = meter.hub.clock()
+    rng = random.Random(30463)
+    gone = clock - timedelta(days=2)
+    records = [_further(meter, writer) for _ in range(steps.BATCH * 2 + 5)]
+    for record in records:
+        assert _store(keys, record, writer.id, gone, _record_sample(rng, gone, meter.low.id), drain=False)
+    device = new_id()
+    labels = [f"seat-{index:02}" for index in range(steps.BATCH * 2 + 4)]
+    for label in labels:
+        entry = _subscription(label, "usable", fetched_at=format_time(gone))
+        assert _store_file(keys, device, label, gone, entry, drain=False)
+    drained(keys.hub)
+    # only these records and token files have packed rows, and each of them a step the sweep removes
+    assert meter.rows("SELECT count(DISTINCT credential_id) FROM hub.subscription_course") == [(len(records),)]
+    assert meter.rows("SELECT count(DISTINCT (device_id, label)) FROM hub.operator_course") == [(len(labels),)]
+    for record in records:
+        assert any(ts < _kept_from(length, clock) for length, ts in _table(meter, record, writer.id))
+    commits: list[int] = []
+    pauses: list[float] = []
+    transaction_of = jobs.transaction
+
+    def counted(pool: Any) -> Any:
+        commits.append(1)
+        return transaction_of(pool)
+
+    monkeypatch.setattr(jobs, "SWEEP_STEPS", 2)
+    monkeypatch.setattr(jobs, "transaction", counted)
+    context = SimpleNamespace(pool=keys.hub.pool, clock=lambda: clock)
+    sweep = jobs.StepSweep()
+    assert sweep(context, sleep=pauses.append) > 0
+    # two steps of ten records and ten token files, each its own transaction with its pause; both go on after them
+    assert (len(commits), pauses) == (2, [jobs.FILL_PAUSE_SECONDS] * 2)
+    assert sweep.credential is not None and sweep.file is not None
+    commits.clear()
+    pauses.clear()
+    assert sweep(context, sleep=pauses.append) > 0
+    # the last five records and four token files in the first step of this pass, which ends there
+    assert (len(commits), pauses) == (1, [])
+    assert (sweep.credential, sweep.file) == (None, None)
+    for record in records:
+        assert all(ts >= _kept_from(length, clock) for length, ts in _table(meter, record, writer.id))
+    rows = meter.rows(f"SELECT step, ts FROM {FILE_STEPS} s WHERE device_id = %s", device)
+    assert rows and all(summary.ms_of(ts) >= _kept_from(step, clock) for step, ts in rows)
+    assert sweep(context, sleep=pauses.append) == 0
 
 
 def _sample_reads(keys: Keys, statement: str, params: dict[str, Any]) -> list[dict[str, Any]]:
