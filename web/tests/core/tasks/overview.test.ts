@@ -287,7 +287,11 @@ describe('loads', () => {
       '10',
     ]);
     const { merged } = overview(t.store.getState(), query(t, ['w1', 'w2']));
-    expect(ids(merged)).toEqual(rowsOf('w1', 1000).slice(0, 10).map((item) => item.task_id));
+    expect(ids(merged)).toEqual(
+      rowsOf('w1', 1000)
+        .slice(0, 10)
+        .map((item) => item.task_id),
+    );
   });
 
   it('loads pages of the binding list until a page more is shown or nothing more comes', async () => {
