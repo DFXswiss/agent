@@ -294,7 +294,7 @@ Size limits from `04-crypto.md` E8.
   - Columns: title only in `task.meta` events, the main agent's name only in `task.agent_name` events
   - Columns: `open_todos` integer NOT NULL default 0, CHECK `task_open_todos` 0 to 200 (migration `20261223134000_pull_records`, [pull request records](../pull-request-records.md)): the open rows of `task_todo_item` of the task, changed only by `agent_hub.records.store` in the transaction of the to-do, so no read counts
   - Column `opener_id` uuid NULL (ADR-1010 section 3, hub migration `20261226141110_task_opener`): the author of the task's first `task.meta` by a user or an agent in its workgroup, written with the task and never changed; no foreign key, as `owner_id`.
-    NULL for a task captured by `person.request` or `task.capture`, for one without such an event and for an older one until the job `costs.openers` has entered it (`agent_hub.costs.openers`, 200 tasks per transaction); the reads of the costs then look the event up.
+    NULL for a task captured by `person.request` or `task.capture`, for one without such an event and for an older one until the job `costs.openers` has entered it (`agent_hub.costs.openers`, 200 tasks per step); the reads of the costs then look the event up.
     Exported with the task.
 - Table: `org_task_handling`
   - Columns: `org_id` PK (no FK), `orchestrator_model`, `executor_model`, `session_model` (model IDs, 1-128 characters), `default_handling` CHECK in (`todo`,`session`,`orchestrator`), `set_by`, `set_at`; writer grants SELECT, INSERT, UPDATE; history trigger `org_task_handling_history` (hub migration `20261212092241_task_handling`, ADR-1012 §4)
@@ -1774,7 +1774,7 @@ The backup exports none of them: a restored hub projects its audit again.
     An admin of the organization sets and ends it, never a session but the admin's hosted orchestrator for the admin (ADR-1528); at most 50 open per workgroup; ended, never deleted (rule E-66), every update kept in `row_history`
 - Table: `merge_grant`
   - Columns: `id` PK, `org_id`, `wg_id`, `person_id`, `repo` text (`owner/name` in lower case; used only within the organization's scope), `base` text (1-255 of `[A-Za-z0-9._/-]`, as typed), `release` boolean (true exactly when `lower(base)` is `staging` or `main`), `until` timestamptz NULL, `set_by`, `set_at`, `revoked_by` uuid NULL, `revoked_at` timestamptz NULL (both or neither);
-    indexes (`wg_id`, `set_at` DESC, `id` DESC) and the open grants (`wg_id`, `person_id`, `repo`, `base`)
+    indexes (`wg_id`, `set_at` DESC, `id` DESC), the revoked ones of it (hub migration `20261227134100_merge_list_ended`) and the open grants (`wg_id`, `person_id`, `repo`, `base`)
   - Notes: a merge grant (ADR-1660 section 1, hub migration `20261218170000_merge_requests`): deny by default, `person_id` may request merges of pull requests of `repo` into exactly `base` until `until` (`agent_hub.merging.grants`).
     A live merge manager of the organization (`merge_manager`, appointed and ended by an admin of the organization) sets and revokes it, never a session but the manager's hosted orchestrator (ADR-1528, owner decision of 2026-12-18).
     At most 200 are open per workgroup; a grant stays valid when its setter stops being a manager; revoked, never deleted (rule E-66), every update kept in `row_history`
@@ -1786,7 +1786,7 @@ The backup exports none of them: a restored hub projects its audit again.
     `enqueued_at` timestamptz NULL (while it waits in its base's merge queue, ADR-1660 section 4), `looked_at` timestamptz NULL (the executor's last look at it there; a bump column of its row history), `blockers` text[] NULL (exactly when `refused` and kept: 1-20 codes of `[a-z0-9_]`, every rule that blocked the head in the order of the assessment, else the one reason; ADR-1822);
     `actor_kind` is `user` exactly when `actor_id` is set, a person's request has a `grant_id` and the origin `api`, a request of the hub never the origin `api`;
     unique indexes of one live request per (`org_id`, `repo`, `number`), one running request per (`org_id`, `repo`, `base`) and one key per (`wg_id`, `actor_id`, `idempotency_key`) of a person and (`wg_id`, `origin`, `idempotency_key`) of the hub;
-    indexes (`wg_id`, `created_at` DESC, `id` DESC), the live ones of it, the queued ones per (`org_id`, `repo`, `base`, `created_at`, `id`) and per (`org_id`, `repo`, `base`, whether enqueued, `created_at` or for an enqueued one `looked_at`, `id`), and (`lease_until`) of the running ones
+    indexes (`wg_id`, `created_at` DESC, `id` DESC), the live ones of it, the ended ones of it (hub migration `20261227134100_merge_list_ended`), the queued ones per (`org_id`, `repo`, `base`, `created_at`, `id`) and per (`org_id`, `repo`, `base`, whether enqueued, `created_at` or for an enqueued one `looked_at`, `id`), and (`lease_until`) of the running ones
   - Notes: one pinned merge (ADR-1660 sections 2 to 4, `agent_hub.merging.requests`, `agent_hub.merging.executor`): asked by a person under a grant or by the hub's own paths, carried out by the hub's single executor, which claims it under `claim_id` (its fencing token) and a lease; ended, never deleted (rule E-66), every update kept in `row_history`
 - Table: `merge_freeze`
   - Columns: `org_id` PK, `frozen` boolean, `set_by`, `set_at`
@@ -1855,7 +1855,7 @@ The backup exports none of them: a restored hub projects its audit again.
     One row per request and device, never deleted (rule E-66), every update kept in `row_history`
 - Table: `merge_manager`
   - Columns: `id` PK, `org_id`, `person_id`, `set_by`, `set_at`, `ended_by` uuid NULL, `ended_at` timestamptz NULL (both or neither);
-    unique index of one live manager per (`org_id`, `person_id`) WHERE `ended_at` IS NULL, index (`org_id`, `set_at` DESC, `id` DESC)
+    unique index of one live manager per (`org_id`, `person_id`) WHERE `ended_at` IS NULL, indexes (`org_id`, `set_at` DESC, `id` DESC) and the ended ones of it (hub migration `20261227134100_merge_list_ended`)
   - Notes: a merge manager of an organization (ADR-1660 amendment of 2026-12-18, hub migration `20261218190121_merge_managers`, `agent_hub.merging.managers`): the dedicated right to set and revoke merge grants and to freeze and thaw merges.
     An admin of the organization appoints and ends one, never a session; the person is an active member, and only a live manager who is still an active member holds the right; at most 100 live per organization.
     Ending a manager ends no grant the manager set; ended, never deleted (rule E-66), every update kept in `row_history`
