@@ -28,7 +28,7 @@ import pytest
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
 from agent_hub.http import timing
-from agent_hub.subscriptions import hours, shared, tokens, usagedays
+from agent_hub.subscriptions import hours, tokens, usagedays
 from agent_hub.subscriptions.outbox import slot_of
 from agent_platform import subsummary
 from tests.platform.hub.conftest import HubDatabase
@@ -279,8 +279,7 @@ def _report(figures: timing.Timings) -> None:
     assert (ORG_WORK, timing.shape_of(tokens.HOURS).digest) in shapes
     assert (ME_WORK, timing.shape_of(hours.HOURS).digest) in shapes
     # the fetch checked again what the answer shows, the caller's records and the released ones
-    assert (ME_ROUTE, timing.shape_of(hours.OWNED).digest) in shapes
-    assert (ME_ROUTE, timing.shape_of(shared.STILL_USABLE).digest) in shapes
+    assert (ME_ROUTE, timing.shape_of(hours.STILL_SHOWN).digest) in shapes
     for route, work in ((ORG_ROUTE, ORG_WORK), (ME_ROUTE, ME_WORK)):
         hub = max(found.largest for found in snapshot.routes if f"{found.method} {found.route}" == route)
         longest = max(

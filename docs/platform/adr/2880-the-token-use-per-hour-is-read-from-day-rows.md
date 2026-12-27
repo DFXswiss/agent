@@ -75,9 +75,10 @@ Amended by #3305 (2026-12-27): the figures are ordered and fetched (point 9), ev
    - The membership in the organization is checked in every request, when it orders and when it fetches.
    - What the workspace's answer shows depends on nothing but that membership, because it counts every session whatever it ran on.
      The caller's answer holds other people's use of the listed subscriptions, so an order keeps which ones it shows (`hours.Shown`).
-     Before a made answer is handed out, `hours.still_shown` checks them again: the records are still the caller's, and each shared one still counts for its organization by the one rule of the workspace (`shared.still_usable`, beside the rule and held to it by a test).
+     Before a made answer is handed out, `hours.still_shown` checks them again: the records are still the caller's, and each shared one still counts for its organization by the one rule of the workspace (`shared.STILL_USABLE`, beside the rule and held to it by a test).
      When one is lost, the request leaves a new order, and the figures made before are given to nobody; one that came on top needs none, because the figures are those of the time the work began.
-     That costs two statements over the subscriptions shown and hands over two numbers, no figure (Measured).
+     That is one statement over the subscriptions shown, which hands over two numbers and no figure, and the head of the platform log before it when a shared one is among them.
+     It runs like the check of the membership on a connection without a transaction around it (`db.pool.single`): ten fetches at once wait for each other at every round trip, and `BEGIN`, `COMMIT` and the reset of the connection are one each (Measured).
    - An order is one for its span as well: `since`, `until` and `minute` as the request names them.
      The span is checked when the order is left, and its fetch goes by that check: a start exactly 92 days back would otherwise be too long ago at the first fetch.
      The same ID with another span is unknown, and that span is checked as any other.

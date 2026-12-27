@@ -330,17 +330,11 @@ STILL_USABLE = (
 test holds both to the same pairs."""
 
 
-def still_usable(
-    connection: Connection, user: UUID, pairs: Collection[tuple[UUID, str]], platform: PlatformState | None
-) -> bool:
-    """Whether `usable_by` still lists every one of `pairs`, each a subscription and an organization whose sessions may
-    use it (`Shared.workspace`), for the caller. For a request that asks this beside many others (`hours.still_shown`):
-    one statement, which reads nothing but these pairs and hands over one number. The caller's transaction runs without
-    JIT compilation, as `released_in` explains."""
-    if not pairs:
-        return True
+def usable_names(user: UUID, pairs: Collection[tuple[UUID, str]], platform: PlatformState | None) -> dict[str, Any]:
+    """The values of `STILL_USABLE` for `pairs`, each a subscription and an organization whose sessions may use it
+    (`Shared.workspace`): `usable_by` still lists all of them for the caller when it counts as many as there are."""
     orgs = [org for _record, org in pairs]
-    names = {
+    return {
         "user": user,
         "records": [record for record, _org in pairs],
         "orgs": orgs,
@@ -348,8 +342,6 @@ def still_usable(
         "operators": [] if platform is None else [holder for holder, role in platform.roles if role == OPERATOR],
         "kinds": sorted(ORG_PROGRAM_FAMILIES),
     }
-    row = connection.execute(STILL_USABLE, names).fetchone()
-    return row is not None and row[0] == len(pairs)
 
 
 def without_device(reading: Mapping[str, Any] | None) -> dict[str, Any] | None:

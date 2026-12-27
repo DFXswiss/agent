@@ -19,7 +19,8 @@ from agent_hub.db.pool import transaction
 from agent_hub.orgs import rights
 from agent_hub.orgs.logs import platform_state
 from agent_hub.subscriptions import history, stepcourse, store, usage
-from agent_hub.subscriptions.shared import still_usable, usable_by
+from agent_hub.subscriptions.hours import Shown, still_shown
+from agent_hub.subscriptions.shared import usable_by
 from tests.platform.hub.models.test_subscription_summary import _record as sealed_record
 from tests.platform.hub.orgs.support import Actor, PlatformLog, insert_platform_entries, new_id
 from tests.platform.hub.usage.support import Meter, window
@@ -60,7 +61,7 @@ def _later(meter: Meter, record: str) -> None:
 
 
 def test_the_check_of_single_pairs_is_the_rule_of_the_list(meter: Meter) -> None:
-    """`still_usable` says of every subscription and organization what the list (`usable_by`) says, in each state the
+    """`still_shown` says of every subscription and organization what the list (`usable_by`) says, in each state the
     rule knows, before and after a membership, a release or the grant of the pool ended."""
     writer, reader, admin, org = meter.scene.writer, meter.scene.reader, meter.scene.admin, meter.desk.org
     stranger, elsewhere = meter.scene.stranger, new_id()
@@ -95,10 +96,13 @@ def test_the_check_of_single_pairs_is_the_rule_of_the_list(meter: Meter) -> None
                 caller = UUID(str(person.id))
                 items = usable_by(connection, caller, platform)
                 listed = {(item.id, place) for item in items for place in item.workspace()}
-                single = {pair for pair in pairs if still_usable(connection, caller, [pair], platform)}
-                assert single == listed, person
-                assert still_usable(connection, caller, listed, platform)
-                assert still_usable(connection, caller, pairs, platform) is (listed == set(pairs))
+
+                def still(shown: set[tuple[UUID, str]], caller: UUID = caller) -> bool:
+                    return still_shown(connection, caller, Shown(shared=frozenset(shown)), platform)
+
+                assert {pair for pair in pairs if still({pair})} == listed, person
+                assert still(listed)
+                assert still(set(pairs)) is (listed == set(pairs))
                 if person is writer:
                     found = len(listed)
         return found

@@ -86,6 +86,7 @@ from agent_hub.credentials import notices, orgkas, records, renewal
 from agent_hub.credentials.eligibility import holds, is_org, writes_for
 from agent_hub.credentials.routes import user_author
 from agent_hub.crypto.encoding import b64u_decode, format_time
+from agent_hub.db.pool import single
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
 from agent_hub.features import (
@@ -163,6 +164,18 @@ class DevicePutBody(BaseModel):
 async def _in_transaction[T](context: HubContext, work: Callable[[Any], T]) -> T:
     def run() -> T:
         with context.pool.connection() as connection, connection.transaction():
+            return work(connection)
+
+    return await asyncio.to_thread(run)
+
+
+async def _checked[T](context: HubContext, work: Callable[[Any], T]) -> T:
+    """`work`, a check that only reads and whose statements need no common snapshot, without a transaction around it
+    (`db.pool.single`): no `BEGIN`, no `COMMIT` and no reset of the connection, each of which is a round trip the
+    requests beside it wait for (ADR-2880 point 9)."""
+
+    def run() -> T:
+        with single(context.pool) as connection:
             return work(connection)
 
     return await asyncio.to_thread(run)
@@ -301,9 +314,11 @@ async def get_subscriptions_usage_hours(
         return _json(hours.answer(connection, user, begun, platform, listed))
 
     def still(connection: Any) -> bool:
-        return hours.still_shown(connection, user, asked.kept.shown, platform_state(connection, root))
+        shown = asked.kept.shown
+        # only the pool's use of a shared subscription depends on the platform log
+        return hours.still_shown(connection, user, shown, platform_state(connection, root) if shown.shared else None)
 
-    if asked.made and not await _in_transaction(context, still):
+    if asked.made and not await _checked(context, still):
         asked = asked.anew()
     return _hours(context, user, asked, read)
 
@@ -413,7 +428,7 @@ async def get_workspace_usage_hours(
     user, found = user_id(principal), path_id(org)
     scope = orders.Scope("org.usage.hours", found)
     asked = _asked(context, user, order, partial, scope=scope, named=(since, until, minute), figures=tokens.FIGURES)
-    await _in_transaction(context, lambda c: rights.require(c, user, rights.ORG_MEMBER, org_id=found))
+    await _checked(context, lambda c: rights.require(c, user, rights.ORG_MEMBER, org_id=found))
     return _hours(context, user, asked, lambda connection, begun, _kept: tokens.answer(connection, found, begun))
 
 
