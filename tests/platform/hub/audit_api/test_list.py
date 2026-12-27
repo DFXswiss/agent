@@ -21,6 +21,7 @@ from agent_hub.audit.query import (
     NO_JIT,
     READ_AHEAD,
     SEQ_MAX,
+    TARGET_SCAN,
     Window,
     account_rows_statement,
     account_statement,
@@ -30,10 +31,11 @@ from agent_hub.audit.query import (
     list_account_audit,
     list_audit,
     parse_window,
+    task_window_statement,
 )
 from agent_hub.crypto.encoding import b64u_encode, format_time
 from agent_hub.errors import HubError
-from agent_hub.events import paging, tally
+from agent_hub.events import paging, tally, totals
 from tests.platform.contracts.audit_details import valid_detail
 from tests.platform.hub.agents.support import stored_agent
 from tests.platform.hub.monitoring.support import Watch
@@ -884,3 +886,43 @@ def test_the_total_of_a_task_goes_with_the_first_page_of_a_task_alone(watch: Wat
         {"total": "true", "task": task, "target": task},
     ):
         assert refused(watch.admin.browser, path, **asked) == ["/total"], asked
+
+
+OLD_TASK = """
+INSERT INTO hub.audit (seq, at, actor_kind, action, result, org_id, task_id, detail, prev_hash, hash)
+SELECT 1000000 + n, date_trunc('milliseconds', now()), 'user', 'operation.accepted', 'ok', %(org)s,
+  CASE WHEN n <= 5000 THEN %(task)s::uuid END, '{}'::jsonb, repeat('a', 64), repeat('b', 64)
+  FROM generate_series(1, 60000) n
+"""
+"""The 5,000 rows of a task, all older than 55,000 others of its organization."""
+
+
+def _audit_rows(found: dict[str, Any]) -> int:
+    """The rows and index entries every scan of `hub.audit` below a plan read."""
+    own = 0
+    if found.get("Relation Name") == "audit" or found["Node Type"] == "Bitmap Index Scan":
+        removed = found.get("Rows Removed by Filter", 0) + found.get("Rows Removed by Index Recheck", 0)
+        own = round((found["Actual Rows"] + removed) * found["Actual Loops"])
+    return own + sum(_audit_rows(part) for part in found.get("Plans", ()))
+
+
+def test_the_first_page_of_an_old_task_reads_its_window_alone(watch: Watch, owner: psycopg.Connection[Any]) -> None:
+    """At most `TARGET_SCAN` rows of the audit, before the table has statistics and after, with a plan for the task and
+    with one for every task. Red on the old state: it walked the whole table backwards to the rows of the old task."""
+    org, task = UUID(watch.mine.id), UUID(new_id())
+    owner.execute("ALTER TABLE hub.audit SET (autovacuum_enabled = false)")
+    owner.execute(OLD_TASK, {"org": org, "task": task})
+    statement, values = task_window_statement(
+        org, task, clauses=["org_id = %s", HIDDEN, "task_id = %s"], params=[org, task], limit=10
+    )
+    for analyzed in (False, True):
+        if analyzed:
+            owner.execute("ANALYZE hub.audit")
+        for mode in ("force_custom_plan", "force_generic_plan"):
+            with watch.hub.pool.connection() as connection:
+                connection.execute(totals.PINNED)
+                connection.execute(sql.SQL("SET LOCAL plan_cache_mode = {}").format(sql.Identifier(mode)))
+                explained = f"EXPLAIN (ANALYZE, FORMAT JSON) {statement}"
+                line = connection.execute(explained, values, prepare=True).fetchone()
+            assert line is not None
+            assert _audit_rows(line[0][0]["Plan"]) == TARGET_SCAN, (analyzed, mode, line)

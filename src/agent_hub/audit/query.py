@@ -98,7 +98,7 @@ from agent_hub.audit.checkpoint import AuditCheckpoint, checkpoint_valid, newest
 from agent_hub.crypto.encoding import MAX_SAFE_INTEGER, b64u_decode, b64u_encode, canonical, format_time
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.errors import HubError
-from agent_hub.events import paging, tally
+from agent_hub.events import paging, tally, totals
 from agent_hub.orgs.rights import org_role
 
 Connection = psycopg.Connection[Any]
@@ -307,7 +307,9 @@ def list_audit(
         found, full_window_low = _target_window(records, limit)
     elif counted_task:
         statement, values = task_window_statement(org, filters["task"], clauses=clauses, params=params, limit=limit)
+        connection.execute(totals.PINNED)
         found, full_window_low, total = _task_window(connection.execute(statement, values).fetchall())
+        connection.execute(totals.RELEASED)
     else:
         found, full_window_low = _plain(connection, clauses, params, limit), None
     rows = [row(record) for record in found[:limit]]
@@ -466,16 +468,21 @@ def task_window_statement(
     """The one statement of a task's first page with its `total` and its parameters (module docstring, "Total of a
     task"): the newest `TARGET_SCAN` rows of the task by the index `audit_task`, of these the ones that pass every
     clause, and the first `limit` + 1 of them, each behind the size of the window, its oldest `seq` and the number of
-    the rows that passed. Without such a row one record with these three alone."""
+    the rows that passed. Without such a row one record with these three alone.
+
+    The window names the task as a range of one value and orders by `task_id` and `seq`: only `audit_task` returns that
+    order, and `totals.PINNED` keeps the planner from sorting. With `task_id = ...` the task is a constant and the
+    order `seq` alone, which `audit_pkey` returns as well: for a task whose rows are older than most others the planner
+    walked the whole table backwards."""
     return (
-        f"WITH newest AS MATERIALIZED (SELECT {COLUMNS} FROM hub.audit WHERE task_id = %s AND org_id = %s"
-        f" ORDER BY seq DESC LIMIT %s), kept AS MATERIALIZED (SELECT {COLUMNS} FROM newest"
+        f"WITH newest AS MATERIALIZED (SELECT {COLUMNS} FROM hub.audit WHERE task_id >= %s AND task_id <= %s"
+        f" AND org_id = %s ORDER BY task_id, seq DESC LIMIT %s), kept AS MATERIALIZED (SELECT {COLUMNS} FROM newest"
         f" WHERE {' AND '.join(clauses)})"
         f" SELECT w.n, w.low, k.n, {_PAGE_COLUMNS} FROM (SELECT count(*) AS n, min(seq) AS low FROM newest) AS w"
         " CROSS JOIN (SELECT count(*) AS n FROM kept) AS k"
         f" LEFT JOIN (SELECT {_KEPT_COLUMNS} FROM kept ORDER BY kept.seq DESC LIMIT %s) AS page ON true"
         " ORDER BY page.seq DESC",
-        [task, org, TARGET_SCAN, *params, limit + 1],
+        [task, task, org, TARGET_SCAN, *params, limit + 1],
     )
 
 
