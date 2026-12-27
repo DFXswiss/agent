@@ -22,7 +22,7 @@ collector ignores, the complete body in one write, mode 0644, `rename`).
 | `agent_hub_github_handoff_failures_total` | counter | `event` (failed hand-offs to the pull reader, ADR-1137) |
 | `agent_hub_github_handoff_skipped_total` | counter | `reason` (`app_hook`: left out on purpose, ADR-2032 S2) |
 | `agent_hub_device_start_failures` | gauge | `device` (failed starts there in the window, `scheduler.health`) |
-| `agent_hub_device_prompts_waiting` | gauge | `device` (prompts waiting over 10 s, worst of 4 min) |
+| `agent_hub_device_prompts_waiting` | gauge | `device` (prompts over 10 s late, waiting or delivered, worst of 4 min) |
 | `agent_hub_device_prompt_wait_seconds` | gauge | `device` (how long the oldest of them waited) |
 | `agent_hub_github_budget_limit`, `_remaining` | gauge | `identity`, `resource` (the view of ADR-1051) |
 | `agent_hub_github_budget_reset_timestamp_seconds` | gauge | `identity`, `resource` |
