@@ -3488,6 +3488,7 @@ and `other` (the caller's own use of subscriptions the page does not list) last,
 A token file of a platform device has no rows there, adds nothing and makes no line.
 The span as `range` of the usage overview (`since` required, `until` default now, at most 92 days); `minute` (`0` to `55` in steps of 5, default `0`) the minute after the full UTC hour at which the viewer's hours begin (`30` at UTC+05:30).
 `since` of the answer is the start of the hour that holds the requested `since`; every hour from it that begins before `until` is listed, oldest first, also an hour without use (`tokens` 0); a five-minute slot lies in exactly one hour, the last hour counts only the slots before `until`.
+The figures are read from the stored day rows and equal the sums of the five-minute rows at every moment (ADR-2880).
 Numbers only: no person, session or subscription.
 Malformed query: `400 request_invalid` with the pointer.
 While the feature `workspace_usage` is on the web client reads `GET /v1/orgs/{org}/usage/hours` of the active organization instead, which counts every session of the workspace on any access, token files included (ADR-896 §8) |
@@ -3498,7 +3499,7 @@ Per hour the sum of the four token counts of every row of `hub.token_usage` of t
 `unknown` (an older runner that names no access); every line one value per hour of `hours` and its `total`; the lines of each split add up to `hours[].tokens`, the hours to `total`.
 A bar has at most four parts (the four series colours of the web theme): `people_rest` / `categories_rest` is the hub's sum of every line after the first three of a split with more than four lines (`count` ≥ 2 lines, their `total` and tokens per hour), null while the split has at most four; the first three lines and it add up to the hours as well.
 Per organization: the subscription part equals the use by this organization's sessions that `GET /v1/me/subscriptions/usage` shows (that answer has no organization filter, so for a person active in several organizations it shows more); the use on any other access comes on top.
-The span, `minute` and the hours as `GET /v1/me/subscriptions/usage/hours`.
+The span, `minute`, the hours and the stored day rows as `GET /v1/me/subscriptions/usage/hours`.
 Every active member reads it; anybody else, an unknown or a malformed organization `404 not_found`.
 Read log `read.org.usage.hours`.
 Malformed query: `400 request_invalid` with the pointer |
@@ -4073,10 +4074,13 @@ row a reader does not see.
     `unclean_24h` counts the starts whose process before ended without its orderly stop, `oom_kill` the kills for memory in the hub's container since its cgroup was created (null where the hub cannot read `memory.events`).
     The hub builds the answer outside the request and stores it in the database (contracts/changes/FLEET-BUILT-AT.md, ADR-1191 §4 and §7, `hub.fleet_answer`, `agent_hub.platform.fleet_store`): a request reads the stored answer with the right in one statement and never waits for a build.
     Each stored answer has a number: a hub process keeps the bytes of the answer it read last, and the statement sends them only when the stored number differs, so a request transfers and decodes the answer once per process and answer stored, and the database decides every time which answer is current.
-    A platform admin's read asks for the next build, and without a reader nothing is built; the builds of every hub process begin at most once a second and never two at once (a session advisory lock).
+    A hub that runs its jobs builds the answer once when it starts serving, outside every request, so the answer is stored before the first reader comes and the answer of an earlier release is replaced.
+    A platform admin's read asks for the next build and keeps the answer current for 20 s after it: a new build begins once the newest build of any hub process is 3 s old by the database's clock, so a reader who polls every 15 s gets an answer whose `built_at` is at most 3 s and one build before the request; after that span without a reader nothing is built.
+    The builds of every hub process begin at most once a second and never two at once (a session advisory lock), and the builder runs on a thread of its own, never on a thread of the requests.
     `built_at` names the hub time the answer was built for: a change committed to the database is in the answer once a build that began after it is stored, after at most two builds.
-    While no answer was ever stored (the first read of a new database), the read answers `503 unavailable` with `Retry-After: 1` and has asked for the first build.
+    While no answer was ever stored (a new database before its first build), the read answers `503 unavailable` with `Retry-After: 1` and has asked for the first build.
     `outdated` is true when `built_at` is more than 5 s before the request; the hub logs it once per stored answer, and a build that fails is logged with its cause while the answer stored before stays, its age visible - never hidden.
+    The first read after a pause in reading gets the answer stored last with its old `built_at` and `outdated` true, and asks for a build at once: a read about a second later gets the current answer.
     What a platform operator changes through the hub - a device's `pause`, its `vm_class` and its retirement - is read with each request, with the right and the reader's orgs in one statement, and laid over the answer: whoever made the change never sees the value from before, and a retired device leaves the lists with its VMs.
     These counts show what the devices run now; they are not the scheduler's occupancy, which also counts work reserved on a device before it has a VM.
     `pause` of a device: null while it is open for new sessions, else `{at,by,reason}` (since when, which platform operator, the operator's reason; `online` stays the presence, the scheduler counts a closed device as offline, §4.6.2).
@@ -6123,7 +6127,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     else the notice is kept for the task (`pr_link_notice`, one per link, a new key replaces it) and `wake` is `live` (the newest main session lives:
     it gets the notice through `notices`), `started` (the newest main session ended `failed` or `stopped`, no person stopped it, for a failure HOT-51 would start an attempt itself and has not given up on the task, the closing of the task did not end it (ADR-608 §3), that session was not itself started for a notice, and the task is open:
     a new main session is created like a follow-up, its first transition `requested` with the reason `platform_branch`, no `triggered_by`; like HOT-51's attempt it takes over the prompts its predecessor did not deliver, §4.6.3, and HOT-51's count of attempts goes on across it) or `waits` (it waits for the next main session of the task).
-    One report starts at most 2 tasks (ADR-2431), the first in the order of the items among the tasks the conditions of `started` above allow: the report decides them for every item with a notice before it takes any lock, and again under the task's lock before the start; a task they refuse takes no place, so its notice waits for the task's next session and never keeps a later task from its start.
+    One report starts at most 1 task (ADR-2431), the first in the order of the items among the tasks the conditions of `started` above allow: the report decides them for every item with a notice before it takes any lock, and again under the task's lock before the start; a task they refuse takes no place, so its notice waits for the task's next session and never keeps a later task from its start.
     The notice of a further allowed task is kept, answered `waits` and started by one of the device's next reports, which name the untold conflict again; a started session is placed right after the answer (§4.6.2, ADR-2431).
     A closed task answers `found:false` (its conflict stays visible from the last report; it is never reopened) - except a link whose auto-merge outcome is pending (assigned above):
     only its `auto_merge` is decided and its place in the assignment order is renewed (`polled_at`) - no other merge state is stored, no notice kept, no session started and no `pr.conflict` audited, so a conflict it reported counts as new (`detected`) once the task is reopened.
@@ -6993,11 +6997,13 @@ Integers reject booleans.
   - A name that is unknown, or whose text holds for other sessions only, answers `{found:false,entries:[{name,when}]}`: every topic, or the types closest to it (every type when none is close)
   - The guest answers it alone from the installed files (ADR-2944): nothing goes to the runner or the hub, and what the caller sends is only looked up in the loaded index
 - Tool: `read_skill` (ADR-433 §4)
-  - Arguments: `{skill?,path?,offset?}`
+  - Arguments: `{skill?,path?,offset?,files_offset?}`
   - Result: without `skill` `{skills:[{name,description}],next_offset}`, the organization's skills of this start (`offset` counts skills);
-    with it `{skill,path,text,next_offset,files?}`, a page of its `SKILL.md` or of the file `path` from the character `offset` on, `files` (every file of the skill) with the first page of `SKILL.md`
+    with it `{skill,path,text,next_offset,files?,next_files_offset?,encoding?}`, a page of its `SKILL.md` or of the file `path` from the character `offset` on
   - A page holds at most 20 000 characters and 36 000 bytes; `next_offset` is null with the last one.
-  - Answered by the guest from the set it installed; an unknown skill or path is `not_found` with one sentence for every case, a file that is not UTF-8 text or a `path` without `skill` is `params_invalid`
+  - The first page of `SKILL.md` names the skill's files in `files` (at most 17 000 bytes of them); `next_files_offset` is null when that is all, else `{skill,files_offset}` with it answers the next ones, `{skill,files,next_files_offset}`
+  - A file that is not UTF-8 has `encoding` `base64`: `text` is the base64 of at most 15 000 bytes, and its offsets count bytes; the pages joined are the base64 of the file
+  - Answered by the guest from the set it installed; an unknown skill or path is `not_found` with one sentence for every case, a `path` without `skill` or a `files_offset` next to anything but `skill` is `params_invalid`
 - Tool: `request_operation`
   - Arguments: `{type,params,idempotency_key?:string≤128}`; instead of `params` the same object as JSON text `params_json` (a model path that sends an object of free keys empty;
     the guest parses it strictly - no duplicate keys, no `NaN`/`Infinity` - and applies the storable rule of the object form before every check, an empty `params` next to it is ignored, both with content or text that is no such JSON object are `params_invalid`)
@@ -7094,7 +7100,8 @@ PreToolUse / PostToolUse / UserPromptSubmit with pending pings (never `Stop`) �
 `{"hookSpecificOutput":{"hookEventName":<event>,"additionalContext":"agent.dfx.swiss notice: <n> new item(s) available (<kinds>). Use mcp__platform__get_notifications to see them."}}`;
 the first of these answers after a resume or restore carries the session notice once (`additionalContext` starting
 with `agent.dfx.swiss session notice: `, the sentence about what changed and the session facts the conversation does
-not know; a ping notice follows after a blank line; KOR-33, 05-runner.md §§5.5, 8);
+not know; what does not fit follows in the next of these answers, each a session notice of its own; a ping notice
+follows after a blank line; KOR-33, 05-runner.md §§5.5, 8);
 all others → `{}`.
 
 ### 8.3 Operation registration (runner → hub)
