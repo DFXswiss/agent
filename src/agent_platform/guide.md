@@ -1046,7 +1046,7 @@ agent-platform task prompt --task <task_id> --cancel <event_id>  # withdraw your
 agent-platform session show --session <session_id>             # also which Claude subscriptions served it (subscriptions) and why it runs on its subscription (subscriptions.decision: quote its text and figures, never compute one)
 agent-platform session interrupt --session <session_id>        # stop the current turn
 agent-platform session stop --session <session_id>
-agent-platform session workvm --session <session_id>          # its work VMs as measured: start, runtime, CPU, memory
+agent-platform session workvm --session <session_id>          # its work VMs as measured: start, runtime, CPU, memory (runtime.partial: at least)
 agent-platform session mac --session <session_id>             # its dedicated Macs: waiting, assigned (box), released
 agent-platform wg mac-booking --wg <wg_id>                    # the workgroup's booked Mac (24 h minimum); --book, --assign, --end
 agent-platform wg mac-booking --wg <wg_id> --book <session_id> --hours 48  # a member books it for an agent, 24 to 168 hours
@@ -2942,12 +2942,14 @@ one in use or `none` beside `access`; `unattributed_tokens`), as `session show` 
 `subscriptions
 usage` lists per person every session (`by_session`: session, task, `title` where you read the task, first and last
 use, requests, tokens); `--session` and `--task` keep only those.
-`runtime` adds the work VM and dedicated Mac runtime from their sealed events.
+`runtime` adds the measured runtime of the work VMs and that of the dedicated Macs from their sealed events.
 `machines`
-lists every test run and work VM job (`test_runs`, `jobs`: requested at, `waiting_ms` for the VM apart from `run_ms`,
-`result` - `lost` when its VM was lost or released -, the reserved size `cpus`/`memory_mib`, null for a Mac) and their
-`summary` (counts by result, summed waiting and run times; `unmeasured`: the test runs and the work VMs without a
-measured row - the use inside them is not measured).
+lists every test run (`test_runs`: requested at, `waiting_ms` for the VM apart from `run_ms`, `result` - `lost` when
+its VM was lost -, the reserved size `cpus`/`memory_mib`) and the `summary` (counts by result, summed waiting and run
+times; `unmeasured`: the test runs - the use inside them is not measured).
+`machines.jobs` holds the commands of work VMs and Macs stored before these stopped being logged (ADR-3022), each with
+its machine, start, `run_ms` and `result` (`unended`: its end and run time are not known), summed as `jobs`, `job_results` and
+`job_run_ms`; an event of them that could not be read counts in `locked`, `invalid` or `unverified` alone: they end with that release, as `jobs_note` says, so never read them as all the task ran.
 The reserved capacity is the hub's: the `vcpu` and `memory`
 quantities of `total.equivalent.resources` (vCPU-hours and GiB-hours), a reservation, never use - the web shows them
 once, in the equivalent.

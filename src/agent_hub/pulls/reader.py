@@ -326,19 +326,21 @@ class Reader:
 
     def _failed(self, context: Any, repo: store.Repo, error: GitHubAppError) -> None:
         """Record the failed read (`store.set_read_failure`, ADR-1316 P5): the code, status and message of GitHub's
-        answer, and the remaining points and reset of the guard of the repository's installation (`_guard_on`) - the
-        time a rate limit names, else the window's."""
-        guard = self._guard_on(repo)
-        reset = error.reset_at if error.reset_at is not None else guard.reset_at
+        answer, and the remaining points and reset of the guard of the repository's installation (`_guard_on`), of the
+        tightest live window of its two quotas (`RateGuard.tightest`) - the time a rate limit names, else the
+        window's."""
+        now = context.clock()
+        reading = self._guard_on(repo).tightest(now.timestamp())
+        reset = error.reset_at if error.reset_at is not None else reading.reset_at
         failure = store.Failure(
             code=error.code,
             status=error.status,
             message=error.message,
-            remaining=guard.remaining,
+            remaining=reading.remaining,
             reset_at=None if reset is None else datetime.fromtimestamp(reset, UTC),
         )
         with transaction(context.pool) as connection:
-            store.set_read_failure(connection, repo, failure, context.clock())
+            store.set_read_failure(connection, repo, failure, now)
         metrics.READ_FAILURES.count(error.code)  # after the record, which is the durable one
 
     async def reconcile(self, context: Any, repo: store.Repo) -> bool:

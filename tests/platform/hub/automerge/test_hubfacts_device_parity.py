@@ -30,6 +30,7 @@ from agent_runner.github.client import GitHubError
 from agent_runner.github.quota import ResponseCache
 from agent_runner.operations.settings import WorkgroupSettings
 from tests.platform.hub.automerge.rules import device_original as automerge
+from tests.platform.runner.github.run10_kit import NoGit
 
 REPO = "DFXswiss/app"
 NUMBER = 5
@@ -105,7 +106,7 @@ class Answer:
     headers: dict[str, str] = field(default_factory=dict)
 
 
-class DeviceClient:
+class DeviceClient(NoGit):
     """The device's GitHub client on the world (`GitHubClient`'s `request`, `items` and the guard's attributes)."""
 
     api_url = "https://api.github.com"
