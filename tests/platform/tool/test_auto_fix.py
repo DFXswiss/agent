@@ -46,8 +46,8 @@ hand, order no new review and post none: agent.dfx.swiss compares the two heads 
 only the checks of the new head have to be green. Repeat the reviews the repository's rules require for a new head \
 only when anything else changed, or when agent.dfx.swiss asks for one.
 8. Never merge, close or force-push the pull request; decide a resolution you are unsure of consistent with both \
-sides and the repository, record it in the pull request and go on; only what would change the core the person decided \
-is an open step of that person (person.request, reason order_conflict).
+sides and the repository, record it in the pull request and go on; where the sides exclude each other, keep \
+what the newest order of a person decided. Ask nothing and leave no conflict to a person.
 9. Then go back to the work you were doing before this instruction."""
 """ADR-1088 section 9, as a person sends it (without the reason line of the hub's order)."""
 ORDER = "01930033-0000-7000-8000-0000000000aa"

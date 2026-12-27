@@ -29,6 +29,8 @@ read; twin of the web client's pages `web/src/core/repos/` and `web/src/ui/scree
   rule (org admins, never a session): `--merge-after review1` (Review 2 follows the merge) or `both`, and with `review1`
   `--pulls` `all` or `admins`; the hub's next decision follows it. For `--base main` the value is `release_gate`: a
   release waits for the status `release gate` of its head, from the next build of its facts on; `both` takes that back.
+  `--repair-ignores on` lets the hub merge a pull request that ignores a test run only when its entry names the repair
+  or the overrun (ADR-3374), never for `main`; without the option that value stays.
 
 A pull request's task carries the link of its page `url` (`agent_platform.weblinks`); the pull request's own `url` is
 its address at GitHub; a hub that joins no task names none.
@@ -491,6 +493,8 @@ def merge_rule_set(account: Account, args: Any) -> dict[str, Any]:
     """`repo merge-rule set` (module docstring); the hub checks the repository, the base and the right."""
     org = member_org(account, args.org)
     rule = {"repo": args.repo, "base": args.base, "merge_after": args.merge_after, "pulls": args.pulls}
+    if args.repair_ignores is not None:
+        rule["repair_ignores"] = args.repair_ignores == "on"
     return _rules_of(account.call("PUT", f"/v1/orgs/{segment(org)}/merge-rules", rule))
 
 
@@ -625,4 +629,9 @@ def register(tree: Tree) -> None:
         default="all",
         choices=("all", "admins"),
         help="with review1: everyone's pull requests (default) or only those of the organization's admins",
+    )
+    sub.add_argument(
+        "--repair-ignores",
+        choices=("on", "off"),
+        help="whether an ignored test run must name its repair task or overrun (without: as stored)",
     )

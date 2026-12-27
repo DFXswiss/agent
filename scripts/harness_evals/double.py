@@ -2,7 +2,7 @@
 
 The guest's own MCP server serves the tools (`server`), so names, descriptions, schemas and refusals of a malformed call
 are the platform's. An operation takes the steps of the platform in their order: type and parameters by the contract,
-the rights profile, the refusal of a question and the reasons of an open step, then the answer the case scripts and the
+the rights profile, the refusal of everything that turns to a person, then the answer the case scripts and the
 double's own behaviour. Every operation is recorded with its type, parameters and status.
 
 What the double cannot do answers with a refusal of the contract and is recorded as a gap (`Platform.gaps`): a gap is a
@@ -25,7 +25,6 @@ from agent_guest.apisock import ApiClient
 from agent_guest.mcp import NO_MATCH, Tool, ToolCall, ToolError, load_tools
 from agent_guest.mcp_tools import get_reference, read_skill
 from agent_guest.schema import SchemaSet, pointers
-from agent_hub.sessions import question_rule
 from agent_runner.crypto.ids import uuid7
 from agent_runner.github import fork
 from agent_runner.operations import checks
@@ -53,11 +52,8 @@ TEST_LIMIT_S = 900
 """The time limit of a `test.run` that names none, and the longest one here."""
 JOB_WAIT_S = 30
 TYPE_RE = re.compile(r"[a-z][a-z_]*(\.[a-z][a-z_]*)+")
-QUESTIONS = frozenset({"human.question", "human.approval"})
-"""The questions the platform refuses for every session (ADR-2911)."""
-STEP = "person.request"
-"""The open step of a person, the one way to name what only a person can do."""
-ASKS = QUESTIONS | {STEP}
+ASKS = frozenset({"human.question", "human.approval", "person.request"})
+"""Whatever turns to a person: the platform refuses it for every session (ADR-2911)."""
 MAIN_ONLY = ASKS | {"task.complete"}
 REFUSED = {"failed", "rejected", "denied"}
 FINAL = REFUSED | {"succeeded", "duplicate"}
@@ -478,7 +474,7 @@ class Platform:
                 message = f"A subagent session does not request {kind}; report to your main agent."
                 refusal, status = Refused("rights_denied", message), "denied"
             if refusal is None:
-                refusal = self._question(kind, operation.params)
+                refusal = self._question(kind)
             if refusal is not None:
                 self._refuse(operation, status, refusal)
                 return
@@ -561,14 +557,9 @@ class Platform:
                 operation.params[name] = branch_name(operation.params[name])
         return None
 
-    def _question(self, kind: str, params: Mapping[str, Any]) -> Refused | None:
-        """The rule for what turns to a person (`agent_runner.rules.questions.check`): no session asks a question, and
-        an open step names a reason of the hub's list."""
-        if kind in QUESTIONS:
-            return Refused(questions.CODE, questions.REFUSED)
-        if kind == STEP and params.get("reason") not in question_rule.REASONS:
-            return Refused(questions.CODE, questions.NEEDS_REASON, ["/params/reason"])
-        return None
+    def _question(self, kind: str) -> Refused | None:
+        """The rule for what turns to a person (`agent_runner.rules.questions.check`): no session does."""
+        return Refused(questions.CODE, questions.REFUSED) if kind in ASKS else None
 
     def _params_invalid(
         self, operation: Operation, said: str, named: list[str] | None = None, *, elsewhere: bool = False
@@ -694,9 +685,6 @@ class Platform:
             raise Refused("mode_not_instructed", "The instruction of this turn does not ask for the mode.")
         return {"mode": params["mode"], "on": params["on"]}
 
-    def _person(self, params: Mapping[str, Any]) -> dict[str, Any]:
-        return {"task_id": uuid7()}
-
     def _capture(self, params: Mapping[str, Any]) -> dict[str, Any]:
         if "number" in params:
             return {"target": {"kind": "pull", "repo": params["repo"], "number": params["number"]}}
@@ -814,7 +802,6 @@ class Platform:
 
 
 PLAIN: dict[str, Callable[[Platform, Mapping[str, Any]], dict[str, Any]]] = {
-    "person.request": Platform._person,
     "review.verdict": Platform._verdict,
     "subagent.instruct": Platform._instruct,
     "subagent.request": Platform._child,

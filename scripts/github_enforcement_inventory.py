@@ -10,10 +10,11 @@ a ruleset with a bypass for the owner is wanted is the owner's open decision (AD
   one JSON snapshot. A read GitHub refuses (401, 403, 404) is recorded as `unreadable` with its status, never as "none":
   an anonymous read of a private repository and an admin-only read look exactly like a missing object. A list longer
   than `PAGES_MAX` pages is recorded as unreadable too, never as complete.
-- `findings`: judges a snapshot against the earlier target of the runbook and lists the gaps per repository, each with
-  the least admin action that clears it, or with `UNDECIDED` where only the owner's open decision could. GitHub shows a
-  ruleset's bypass actors only to a caller who may write rulesets, so the bypass lists come from the rulesets an owner
-  exported on GitHub (`--ruleset-export`); an empty or missing list of the API counts as unreadable.
+- `findings`: judges a snapshot against the earlier target of the runbook and lists the gaps per repository. They are
+  information, not work: none asks for a change on GitHub (`UNDECIDED`, `KEPT`), at most for something to read or to
+  name, such as an admin read, an inventory of the push allowances or `--hub-app-id`.
+  GitHub shows a ruleset's bypass actors only to a caller who may write rulesets, so the bypass lists come from the
+  rulesets an owner exported on GitHub (`--ruleset-export`); an empty or missing list of the API counts as unreadable.
 - `scan`: a heuristic over the workflow files of local clones that names workflows which look like they push a ref,
   merge, approve or run on `pull_request_target`; a person reads every workflow it does not name as well.
 
@@ -49,6 +50,8 @@ UPDATE_RULESET = "hub-only ref updates"
 """The name of the separate ruleset of the earlier target; its only rule is `update`."""
 UNDECIDED = "no change: the owner decides (ADR-1921)"
 """The action of a gap that a ruleset or a bypass would close: nobody applies one before the owner's decision."""
+KEPT = "no change: GitHub stays as it is (runbook)"
+"""The action of a gap that a role, a key or a setting would close: the owner decided that none of them changes."""
 PAGES_MAX = 10
 NOT_A_LIST = 0
 """The status of a list read whose answer was no list, or that had more than `PAGES_MAX` full pages."""
@@ -268,7 +271,7 @@ def _judge_outage(snapshot: Mapping[str, Any]) -> list[Finding]:
         return [Finding("org", "outage_team_unreadable", str(entry.get("slug")), "admin read (Members: read)")]
     size = len(entry["members"]["data"])
     if size > OUTAGE_MAX:
-        return [Finding("org", "outage_team_too_large", f"{size} members", f"owner keeps at most {OUTAGE_MAX}")]
+        return [Finding("org", "outage_team_too_large", f"{size} members", KEPT)]
     return []
 
 
@@ -286,15 +289,14 @@ def judge(snapshot: Mapping[str, Any], target: Target) -> list[Finding]:
     found.extend(_judge_outage(snapshot))
     owners = {str(person.get("login")) for person in _data(snapshot["organization"]["admins"]) or []}
     found.extend(
-        Finding("org", "owner_not_outage_admin", login, "owner keeps only the outage administrators as owners")
-        for login in sorted(owners - target.outage_admins)
+        Finding("org", "owner_not_outage_admin", login, KEPT) for login in sorted(owners - target.outage_admins)
     )
     if target.hub_app_id is None:
         found.append(
-            Finding("org", "hub_app_missing", "no isolated hub App with a write key", "owner decides ADR-1316 D-1")
+            Finding("org", "hub_app_missing", "the hub's App is not named", "name it with --hub-app-id (runbook)")
         )
     if target.outage_team_id is None:
-        found.append(Finding("org", "outage_team_missing", "no named outage administrators", "owner names them"))
+        found.append(Finding("org", "outage_team_missing", "no named outage administrators", KEPT))
     for repo, data in snapshot["repositories"].items():
         found.extend(_judge_settings(repo, data))
         found.extend(_judge_rulesets(repo, data, target))
@@ -314,15 +316,15 @@ def _judge_org(org: Mapping[str, Any]) -> list[Finding]:
         if base is None:
             found.append(Finding("org", "base_permission_unreadable", "base role not in the answer", "admin read"))
         elif base not in {"read", "none"}:
-            found.append(Finding("org", "base_permission", f"base role {base}", "owner sets base role to read"))
+            found.append(Finding("org", "base_permission", f"base role {base}", KEPT))
     workflow = _data(org["workflow_permissions"])
     if workflow is None:
         found.append(Finding("org", "workflow_permissions_unreadable", "Actions token defaults", "admin read"))
     else:
         if workflow.get("can_approve_pull_request_reviews"):
-            found.append(Finding("org", "actions_can_approve", "Actions may approve PRs", "owner turns it off"))
+            found.append(Finding("org", "actions_can_approve", "Actions may approve PRs", KEPT))
         if workflow.get("default_workflow_permissions") != "read":
-            found.append(Finding("org", "actions_token_write", "default token writes", "owner sets it to read"))
+            found.append(Finding("org", "actions_token_write", "default token writes", KEPT))
     for key in ("admins", "outside_collaborators", "teams", "custom_repository_roles", "installations", "rulesets"):
         if org[key].get("unreadable"):
             found.append(Finding("org", f"{key}_unreadable", f"status {org[key]['status']}", "admin read"))
@@ -336,7 +338,7 @@ def _judge_settings(repo: str, data: Mapping[str, Any]) -> list[Finding]:
     if meta.get("allow_auto_merge") is None:
         return [Finding(repo, "merge_settings_unreadable", "needs push or admin read", "admin read")]
     if meta.get("allow_auto_merge"):
-        return [Finding(repo, "native_auto_merge", "GitHub auto-merge allowed", "admin turns it off")]
+        return [Finding(repo, "native_auto_merge", "GitHub auto-merge allowed", KEPT)]
     return []
 
 
@@ -361,7 +363,7 @@ def _judge_rulesets(repo: str, data: Mapping[str, Any], target: Target) -> list[
         return [Finding(repo, "rulesets_unreadable", f"status {data['rulesets']['status']}", "admin read")]
     found: list[Finding] = []
     if not any(r.get("enforcement") == "active" for r in rulesets):
-        found.append(Finding(repo, "no_active_ruleset", "every ruleset disabled or none", "owner decision"))
+        found.append(Finding(repo, "no_active_ruleset", "every ruleset disabled or none", UNDECIDED))
     exports = target.exports.get(repo, {})
     for rid, detail in data["ruleset_details"].items():
         body = _data(detail)
@@ -408,7 +410,7 @@ def _judge_keys(repo: str, data: Mapping[str, Any]) -> list[Finding]:
     if keys is None:
         return [Finding(repo, "deploy_keys_unreadable", f"status {data['keys']['status']}", "admin read")]
     return [
-        Finding(repo, "deploy_key_write", f"key {key.get('id')}", "owner decides its removal")
+        Finding(repo, "deploy_key_write", f"key {key.get('id')}", KEPT)
         for key in keys
         if not key.get("read_only", True)
     ]
@@ -430,7 +432,7 @@ def _judge_people(repo: str, data: Mapping[str, Any], target: Target, owners: fr
             if person.get("login") in keep:
                 continue
             if person.get("type") == "User" and _writes(person, role):
-                found.append(Finding(repo, "human_write", f"{person.get('login')} ({role})", "admin sets Triage"))
+                found.append(Finding(repo, "human_write", f"{person.get('login')} ({role})", KEPT))
     teams = _data(data["teams"])
     if teams is None:
         found.append(Finding(repo, "teams_unreadable", f"status {data['teams']['status']}", "admin read"))
@@ -443,7 +445,7 @@ def _judge_people(repo: str, data: Mapping[str, Any], target: Target, owners: fr
                 parent = (team.get("parent") or {}).get("slug")
                 via = f", nested in {parent}" if parent else ""
                 subject = f"{team.get('slug')} ({permission}{via})"
-                found.append(Finding(repo, "team_write", subject, "admin sets Triage"))
+                found.append(Finding(repo, "team_write", subject, KEPT))
     return found
 
 

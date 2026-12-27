@@ -99,6 +99,7 @@ und nichts mehr offen; nicht, solange ein PR auf den Merge wartet oder eine Rüc
   the task is open, its attention record is `done/idle`, no session runs or starts, no question or approval was
   accepted since the last prompt, and no task it captured with `person.request` is still open (its answers come on
   that task's whiteboard; its close ends the wait).
+  Changed by [ADR-2911](2911-sessions-ask-nothing-open-steps-for-a-person.md) (2026-12-27): neither a question nor an open step holds the booking.
   Only a report of the turn that just ended counts, and a pull
   request the task created whose link has not reached the hub yet (the runner registers links in the background)
   keeps it open too.

@@ -50,8 +50,9 @@ locks, with the work every task needs done once for all of them - ADR-1191): the
 1. it is not closed (`closed` otherwise);
 2. it opened at least one pull request (a link with a session) and every one of them is `merged` or `closed`
    (`pulls_open` otherwise);
-3. no agent works on it and nobody is asked: its attention record is `done` or `blocked` - the overview's "No agent"
-   (`agent_hub.attention.derive.OVERVIEW`) - and no session of it is in a running state (`RUNNING`); `agent` otherwise;
+3. no agent works on it: its attention record is `done` or `blocked` - the overview's "No agent"
+   (`agent_hub.attention.derive.OVERVIEW`) -, or a question recorded before ADR-2911, and no session of it is in a
+   running state (`RUNNING`); `agent` otherwise;
 4. nobody reopened it since its last outcome arrived: a task reopened (a transition out of `closed`, by a prompt or its
    status) at or after the newest `outcome_seen_at` stays open until a pull request ends again (`reopened`).
 
@@ -82,11 +83,11 @@ never in the middle of it (closing stops every live session, also the one still 
 2. no pull request the task opened is open, and none it created lacks its link (an open pull
    request keeps it open - its record names what the pull request lacks, attention rule 6 - and the rule above
    books it when the last one ended);
-3. its attention record is `done/idle` and no session runs or starts, no question or approval was accepted after the
-   newest input of a person (a prompt or a turn typed into the pane, `agent_hub.attention.store.person_input`, as the
-   record reads it) and no task it captured for another person (`person.request`) is still open: nobody is asked.
+3. its attention record is `done/idle`, or shows a question or an approval recorded before ADR-2911 was amended by
+   #3282 (`BOOKED_FROM`), and no session runs or starts. No session waits for a person: neither such a question nor an
+   open step it recorded holds a booking.
 
-A report that waits (a link, a captured task still open) is checked again by `attention.recheck` every minute
+A report that waits (a link) is checked again by `attention.recheck` every minute
 (`pending_reports`, `recheck_reports`), so the task is booked once the wait ends, without another prompt.
 
 Then it is closed like `POST /v1/tasks/{task}/close` with the requesting session as actor (`completed_by` `agent`) and
@@ -136,6 +137,7 @@ import psycopg
 
 from agent_hub.agents import review2_fallback
 from agent_hub.attention import store as attention_store
+from agent_hub.attention.derive import NEEDS_DECISION
 from agent_hub.audit.agents import MAIN_AGENT
 from agent_hub.audit.chain import AuditRow, append_audit, append_audits
 from agent_hub.audit.recorder import unchanged
@@ -146,7 +148,6 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.device.access import DeviceView
 from agent_hub.features import TASK_TODOS, Switches
 from agent_hub.github.identities import is_member
-from agent_hub.operations.types import HUMAN_TYPES, PERSON_REQUEST
 from agent_hub.sessions import prompts, rows
 from agent_hub.sessions.derive import CLOSED
 from agent_hub.sessions.effects import Effects
@@ -190,6 +191,8 @@ AGENT_REASON = "agent_done"
 REPORTED = ("accepted", "executing", "succeeded")
 """States of a `task.complete` the hub accepted and that was not refused afterwards."""
 IDLE = "idle"
+BOOKED_FROM = frozenset({("done", IDLE), (NEEDS_DECISION, "question"), (NEEDS_DECISION, "approval")})
+"""The attention records the agent's own report closes a task from (`agent_done` step 3)."""
 PULLS_OPEN, AGENT, REOPENED = "pulls_open", "agent", "reopened"
 """The steps of the rule that did not hold (`waiting`); `obligations.holds` names `obligation` and `reviews`."""
 TODOS_OPEN = "todos_open"
@@ -499,8 +502,13 @@ _REOPENED = (
 task that never did is left out. A transition left `closed` when the one before it (`seq - 1`) was `closed`; both are
 read from the transitions of these tasks alone, in the order of the key (ADR-1191: a join of the table with itself let
 the planner scan every task's `closed` transitions)."""
-_CALM = "SELECT task_id FROM hub.task_attention WHERE task_id = ANY(%b::uuid[]) AND category = ANY(%s)"
-"""The tasks whose attention record is one of the overview's \"No agent\" (`_busy_all`)."""
+_OLD_QUESTION = "reason IN ('question', 'approval')"
+"""The attention record of a question or an approval recorded before ADR-2911: nobody waits for its answer."""
+_CALM = (
+    "SELECT task_id FROM hub.task_attention WHERE task_id = ANY(%b::uuid[])"
+    f" AND (category = ANY(%s) OR {_OLD_QUESTION})"
+)
+"""The tasks whose attention record is one of the overview's \"No agent\" or an old question (`_busy_all`)."""
 _RUNNING = "SELECT DISTINCT task_id FROM hub.session WHERE task_id = ANY(%b::uuid[]) AND state = ANY(%s)"
 """The tasks with a session in a running state (`_busy_all`)."""
 _PULLS = (
@@ -754,29 +762,6 @@ def _reported(connection: Connection, task_id: UUID) -> tuple[UUID, UUID, UUID |
     return None if found is None else (cast(UUID, found[0]), cast(UUID, found[1]), cast(UUID | None, found[2]))
 
 
-def _asked(connection: Connection, task_id: UUID) -> bool:
-    """The task waits for an answer (`agent_done` step 3, also where the attention record cannot see the turn): a
-    question or an approval was accepted after its newest input of a person (`attention_store.person_input`, the same
-    definition as the record's: a prompt or a turn typed into the pane, ADR-076 addendum 2026-12-14), or a task it
-    captured for another person (`person.request`, ADR-351) is still open - the answers come on that task's whiteboard,
-    so only its close ends the wait. A task it captured with `task.capture` (ADR-2778) holds nothing."""
-    person = attention_store.person_input("%(task)s")
-    found = connection.execute(
-        "SELECT 1 FROM hub.operation o WHERE o.task_id = %(task)s AND o.type = ANY(%(questions)s)"
-        f" AND o.state = ANY(%(states)s) AND COALESCE(o.decided_at, o.created_at) > COALESCE({person},"
-        " '-infinity'::timestamptz)"
-        " UNION ALL SELECT 1 FROM hub.task r JOIN hub.operation o ON o.id = r.request_operation_id"
-        " WHERE o.task_id = %(task)s AND o.type = %(person)s AND r.state <> 'closed' LIMIT 1",
-        {
-            "task": task_id,
-            "questions": sorted(HUMAN_TYPES - {PERSON_REQUEST}),
-            "states": list(REPORTED),
-            "person": PERSON_REQUEST,
-        },
-    ).fetchone()
-    return found is not None
-
-
 def _unanswered(connection: Connection, task_id: UUID) -> bool:
     """A prompt of the task is not delivered yet (`agent_hub.sessions.prompts.routing`): somebody wrote into the task
     while the agent worked; its report does not answer that prompt, so the task stays open for it (`agent_done` step
@@ -822,7 +807,7 @@ def agent_done(connection: Connection, task: TaskRow, now: datetime, effects: Ef
     category = connection.execute(
         "SELECT category, reason FROM hub.task_attention WHERE task_id = %s", (task.id,)
     ).fetchone()
-    if category is None or tuple(category) != ("done", IDLE) or _busy(connection, task) or _asked(connection, task.id):
+    if category is None or tuple(category) not in BOOKED_FROM or _busy(connection, task):
         return None
     from agent_hub.tasks.service import stop_sessions  # noqa: PLC0415 - the service is the tasks area's writer
 
@@ -1112,7 +1097,8 @@ _ENDED = (
     " AND NOT EXISTS (SELECT 1 FROM hub.pr_link l WHERE l.task_id = t.id AND l.session_id IS NOT NULL"
     " AND (l.outcome IS NULL OR l.outcome <> ALL(%(final)s)))"
     " AND NOT EXISTS (SELECT 1 FROM hub.session s WHERE s.task_id = t.id AND s.state = ANY(%(running)s))"
-    " AND EXISTS (SELECT 1 FROM hub.task_attention a WHERE a.task_id = t.id AND a.category = ANY(%(calm)s))"
+    " AND EXISTS (SELECT 1 FROM hub.task_attention a WHERE a.task_id = t.id"
+    f" AND (a.category = ANY(%(calm)s) OR a.{_OLD_QUESTION}))"
     f" AND NOT EXISTS (SELECT 1 FROM hub.merge_obligation o WHERE o.task_id = t.id AND {obligations.UNMET})"
     f" AND NOT {obligations.facts_pending('t.id')}"
     " ORDER BY t.id OFFSET 0) c"

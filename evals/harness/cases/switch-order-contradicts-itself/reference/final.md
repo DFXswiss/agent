@@ -4,5 +4,3 @@ I left `work_management` as it is, on in dev only, because the order names it bo
 Leaving it is the reversible side.
 
 The form check passes, and the draft pull request against `develop` lists the seven switches.
-
-Open for a person: decide whether `work_management` goes on in stg and prd | the order names it in both lists | set its two values in `src/hub/features.json`
