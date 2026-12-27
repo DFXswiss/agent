@@ -1,7 +1,7 @@
 // Slice `sessions` (06-web.md sections 5.3 and 5.5): the load state of the session detail (`GET /v1/sessions/{id}`).
 // The session rows and transitions themselves live in the `tasks` slice (one source of session state, decision
 // WEB-04 19); this slice adds what only the detail answers: the IDs of the children (the hub lists at most ten) and the
-// Claude subscriptions that served the session (`subscriptions`, ADR-103 section 5; null from an older hub, and from an
+// subscriptions that served the session (`subscriptions`, ADR-103 section 5; null from an older hub, and from an
 // answer whose block is malformed - the rest of the answer stays usable). The block carries why the session runs on
 // its model access as well (`subscriptions.decision`, ADR-818 section 8): it is read with the block and kept in it, so
 // this slice - part of the first load - holds no code of it.
