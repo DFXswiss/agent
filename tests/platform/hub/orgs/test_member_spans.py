@@ -41,6 +41,15 @@ START = "INSERT INTO hub.org_member_span_fill (id, after_org) VALUES (1, %s)"
 """A cursor row that stands after the given org (the fill went that far)."""
 
 
+@contextmanager
+def storing(world: World) -> Iterator[psycopg.Connection[Any]]:
+    """A transaction with which a test stores its own state. Its commit does not wait for the disk, so a stall of the
+    disk under the test is no slow statement of the hub; what the job's commits wait for is tested with `slow_flush`."""
+    with world.hub.pool.connection() as connection, connection.transaction():
+        connection.execute("SELECT pg_catalog.set_config('synchronous_commit', 'off', true)")
+        yield connection
+
+
 def leave_and_rejoin(world: World, draft: OrgDraft, member: Actor) -> None:
     """The member (a plain member of the default workgroup) is removed by the founder, with the rotations of the org
     and its default workgroup, and joins again."""
@@ -60,7 +69,7 @@ def leave_and_rejoin(world: World, draft: OrgDraft, member: Actor) -> None:
 def as_migrated(world: World) -> None:
     """The state right after migration `20261215074814_org_member_span`: only the newest membership of every member,
     and the fill not yet run."""
-    with world.hub.pool.connection() as connection, connection.transaction():
+    with storing(world) as connection:
         connection.execute("DELETE FROM hub.org_member_span")
         connection.execute(
             "INSERT INTO hub.org_member_span (org_id, principal_id, kind, joined_seq, removed_seq)"
@@ -103,7 +112,7 @@ def test_a_member_that_left_and_joined_again_keeps_both_spans_and_a_rebuild_writ
     ]
     incremental = world.rows(SPANS)
     assert rebuilt(world) == incremental
-    with world.hub.pool.connection() as connection, connection.transaction():
+    with storing(world) as connection:
         assert rebuild_orgs(connection, world.hub.config) == 1
     assert world.rows(SPANS) == incremental
 
@@ -142,7 +151,7 @@ def test_a_stopped_fill_restarts_after_the_last_org_done(world: World) -> None:
     as_migrated(world)
     first, second = sorted(draft.id for draft in orgs)
     # one org done, then the process stopped: its transaction committed the cursor with its rows
-    with world.hub.pool.connection() as connection, connection.transaction():
+    with storing(world) as connection:
         connection.execute(START, (None,))
         assert jobs.fill_next(connection, world.hub.config.platform_root_key)
     assert world.rows(CURSOR) == [(first, False)]
@@ -167,7 +176,7 @@ def test_a_join_during_the_fill_of_its_org_waits_for_it_and_is_kept(world: World
     as_migrated(world)
     found = world.rows("SELECT id::text FROM hub.org WHERE id < %s ORDER BY id DESC LIMIT 1", draft.id)
     earlier = found[0][0] if found else None
-    with world.hub.pool.connection() as connection, connection.transaction():
+    with storing(world) as connection:
         connection.execute(START, (earlier,))
         assert jobs.fill_next(connection, world.hub.config.platform_root_key)
         newcomer = world.user()
@@ -186,7 +195,7 @@ def test_without_a_cursor_row_the_first_pass_writes_it_and_an_unknown_org_is_ski
     draft = world.public_org()
     rows = world.rows(SPANS)
     key = world.hub.config.platform_root_key
-    with world.hub.pool.connection() as connection, connection.transaction():
+    with storing(world) as connection:
         # an org that is not there is left alone: no row written, nothing raised
         fill_spans(connection, UUID(new_id()), key)
         assert connection.execute(SPANS).fetchall() == rows
@@ -228,8 +237,7 @@ def test_a_damaged_log_between_two_good_ones_is_recorded_and_filled_once_it_veri
     as_migrated(world)
     newest = spans_of(world, damaged.id)
     (head,) = world.rows("SELECT log_head_hash FROM hub.org WHERE id = %s", damaged.id)
-    with world.hub.pool.connection() as connection, connection.transaction():
-        connection.execute("UPDATE hub.org SET log_head_hash = %s WHERE id = %s", ("0" * len(head[0]), damaged.id))
+    set_head(world, damaged, "0" * len(head[0]))
     # the start: the job at start runs as the app runs it, and succeeds
     runner = JobRunner(jobs.JOBS, context(world))
     asyncio.run(runner.prepare())
@@ -242,8 +250,7 @@ def test_a_damaged_log_between_two_good_ones_is_recorded_and_filled_once_it_veri
         assert jobs.fill_member_spans(context(world)) == 0
         assert world.rows("SELECT pending::text[] FROM hub.org_member_span_fill") == [([damaged.id],)]
     # the log verifies again: the next pass fills the org and forgets it, the one after reads the cursor only
-    with world.hub.pool.connection() as connection, connection.transaction():
-        connection.execute("UPDATE hub.org SET log_head_hash = %s WHERE id = %s", (head[0], damaged.id))
+    set_head(world, damaged, head[0])
     assert jobs.fill_member_spans(context(world)) == 1
     assert spans_of(world, damaged.id) == expected[damaged.id]
     assert world.rows("SELECT done, pending::text[] FROM hub.org_member_span_fill") == [(True, [])]
@@ -255,10 +262,9 @@ def test_a_stop_after_a_recorded_org_restarts_after_it(world: World) -> None:
     damaged, last = orgs_with_a_rejoin(world, 2)
     expected = spans_of(world, last.id)
     as_migrated(world)
-    with world.hub.pool.connection() as connection, connection.transaction():
-        connection.execute("UPDATE hub.org SET log_head_hash = %s WHERE id = %s", ("0" * 64, damaged.id))
+    set_head(world, damaged, "0" * 64)
     found = world.rows("SELECT id::text FROM hub.org WHERE id < %s ORDER BY id DESC LIMIT 1", damaged.id)
-    with world.hub.pool.connection() as connection, connection.transaction():
+    with storing(world) as connection:
         connection.execute(START, (found[0][0] if found else None,))
         # the damaged org is recorded and passed; the process stops right after
         assert jobs.fill_next(connection, world.hub.config.platform_root_key) == (UUID(damaged.id), False)
@@ -368,7 +374,7 @@ def test_a_pass_that_fills_waits_for_the_disk_in_no_statement(world: World, migr
 
 
 def set_head(world: World, draft: OrgDraft, head: str) -> None:
-    with world.hub.pool.connection() as connection, connection.transaction():
+    with storing(world) as connection:
         connection.execute("UPDATE hub.org SET log_head_hash = %s WHERE id = %s", (head, draft.id))
 
 
@@ -405,8 +411,7 @@ def test_a_pass_that_wrote_ends_once_it_is_on_the_disk_and_a_vain_retry_writes_n
 
 def test_until_durable_looks_again_until_the_log_is_on_the_disk(world: World) -> None:
     """After its return a commit that did not wait is on the disk."""
-    with world.hub.pool.connection() as connection, connection.transaction():
-        connection.execute("SELECT pg_catalog.set_config('synchronous_commit', 'off', true)")
+    with storing(world) as connection:
         connection.execute("UPDATE hub.org_member_span_fill SET done = done WHERE id = 1")
         ((end,),) = connection.execute("SELECT pg_catalog.pg_current_wal_insert_lsn()::text").fetchall()
     jobs.until_durable(world.hub.pool)
@@ -433,7 +438,7 @@ def test_the_migration_finishes_the_fill_only_where_there_is_no_org(world: World
     text = Path(migrate.__file__).with_name("migrations").joinpath(f"{SEED}.sql").read_text(encoding="utf-8")
 
     def run() -> list[tuple[Any, ...]]:
-        with world.hub.pool.connection() as connection, connection.transaction():
+        with storing(world) as connection:
             connection.execute(text)
         return world.rows(CURSOR)
 
@@ -443,7 +448,7 @@ def test_the_migration_finishes_the_fill_only_where_there_is_no_org(world: World
     expected = world.rows(SPANS)
     as_migrated(world)
     assert run() == []
-    with world.hub.pool.connection() as connection, connection.transaction():
+    with storing(world) as connection:
         connection.execute(START, (None,))
     assert run() == [(None, False)]
     assert jobs.fill_member_spans(context(world)) == 1
