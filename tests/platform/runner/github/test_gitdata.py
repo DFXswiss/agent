@@ -241,7 +241,7 @@ def test_two_best_ancestors_stay_open_while_one_may_descend_from_the_other() -> 
 
 
 def test_the_known_commits_stay_within_their_bound(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The graph of the repository used least recently goes first; a question goes on with the one it has."""
+    """The graph of the repository used least recently goes first, and one beyond the bound by itself alone."""
     cache = quota.ResponseCache()
     monkeypatch.setattr(quota, "GRAPH_KEPT", 3)
     for name, number in (("o/a", 2), ("O/B", 1), ("o/a", 2), ("o/c", 1)):
@@ -250,7 +250,7 @@ def test_the_known_commits_stay_within_their_bound(monkeypatch: pytest.MonkeyPat
     assert list(cache.graphs) == ["o/a", "o/c"]
     cache.graph("o/c").update({f"{index}": quota.Commit("t", (), 0) for index in range(9)})
     cache.trim_graph("o/c")
-    assert cache.graphs == {}
+    assert list(cache.graphs) == ["o/a"]
 
 
 def test_histories_without_a_common_commit_have_no_merge_base() -> None:
@@ -452,3 +452,63 @@ def test_the_double_refuses_what_github_refuses() -> None:
     lost = gitobj.tree_content([(gitobj.FILE_MODE, "a", "a" * 40)])
     with pytest.raises(gitpack.FetchError, match="nobody has"):
         gitpack.unpack(ObjectStore(), gitsend.pack([("tree", lost)]))
+
+
+# -- what other operations and odd repositories do -------------------------------------------------------------------
+
+
+def test_a_commit_another_operation_learns_meanwhile_does_not_hide_a_cut_history(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The graph of a repository is shared: what comes in while a question reads it belongs to the next look."""
+    served = Served()
+    base = served.commit(time=1)
+    ours = served.commit(served.commit(base, time=2), time=3)
+    theirs = served.commit(base, time=4)
+    monkeypatch.setattr(gitdata, "DEPTHS", (1, None))
+    real = gitdata._reached
+
+    async def main(github: GitHubClient) -> str | None:
+        shared = github.cache.graph("o/r")
+
+        def reached(known: dict[str, quota.Commit], head: str) -> set[str]:
+            seen = real(known, head)
+            for sha in (base, *served.store.commit(ours).parents):  # another operation learns them after the walk
+                commit = served.store.commit(sha)
+                shared[sha] = quota.Commit(commit.tree, tuple(commit.parents), commit.committer.time)
+            return seen
+
+        monkeypatch.setattr(gitdata, "_reached", reached)
+        return await gitdata.merge_base(github, "o/r", ours, theirs)
+
+    assert served.ask(main) == base
+
+
+def test_a_listing_with_too_long_paths_is_not_made(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A few small trees nested deep enough name more than the memory holds: GitHub's own listing is asked then."""
+    served = Served()
+    tree = served.tree
+    for _ in range(20):
+        tree = served.store.put_tree([TreeEntry("d" * 50, gitobj.TREE_MODE, tree)])
+    head = served.commit(tree=tree)
+
+    async def main(github: GitHubClient) -> bool:
+        await gitdata.listings(github, "o/r", [head])
+        return await gitdata.kept(github, "o/r", head) is not None
+
+    assert served.ask(main) is True
+    monkeypatch.setattr(gitdata, "LISTING_PATHS", 5000)
+    assert served.ask(main) is False
+
+
+def test_a_history_beyond_the_bound_costs_the_other_repositories_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(quota, "GRAPH_KEPT", 2)
+    cache = quota.ResponseCache()
+    commit = quota.Commit("t", (), 0)
+    cache.graph("o/small")["a"] = commit
+    cache.graph("o/large").update(dict.fromkeys("abc", commit))
+    cache.trim_graph("o/large")
+    assert (len(cache.graph("o/small")), len(cache.graph("o/large"))) == (1, 0)
+    cache.graph("o/other").update(dict.fromkeys("ab", commit))
+    cache.trim_graph("o/other")
+    assert (len(cache.graph("o/other")), len(cache.graph("o/small"))) == (2, 0)

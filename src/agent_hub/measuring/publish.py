@@ -7,7 +7,7 @@ result of the night before. Only the newest `RUNS` count: an older result no lon
 
 The hub reads its rows and keeps the end each in a transaction of its own, and asks GitHub outside of every transaction
 (ADR-1191 section 3). A pass that fails is repeated by the next one; `GIVE_UP` after its last VM a run fails with the
-reason, so that it never holds a later start.
+reason, so that it never holds a later start. A reason that no wait changes ends it at once (`_ends`).
 """
 
 from __future__ import annotations
@@ -25,11 +25,16 @@ from uuid import UUID
 from agent_hub.db.pool import transaction
 from agent_hub.dfx_app.provider import DfxAppError
 from agent_hub.dfx_app.results import BASE
-from agent_hub.measuring import rules, store, text, writer
+from agent_hub.measuring import night, rules, store, text, writer
 from agent_hub.pulls import lists
 
 LOG = logging.getLogger("agent_hub.measuring")
 GIVE_UP = timedelta(hours=6)
+FINAL = frozenset({writer.NOTHING_CHANGED, "commit_unverified", "body_refused"})
+"""The codes a further pass would only get again."""
+NO_WRITER = frozenset({"not_configured", "environment_refused"})
+"""The codes of a hub without DFX Agent's App: for good outside production, where no real credential exists (point 9),
+but in production also those of a hub that has just started."""
 RUNS = 5
 BOUND_MS = 100.0
 _RUNS = (
@@ -164,6 +169,12 @@ def _reason(code: str) -> str:
     return ("github_" + re.sub(r"[^a-z0-9_]", "_", code.lower()))[:64]
 
 
+def _ends(context: Any, run: Run, code: str, now: datetime) -> bool:
+    """Whether the run ends with this code, or waits for the next pass."""
+    alone = code in NO_WRITER and context.config.features.environment != night.ENVIRONMENT
+    return code in FINAL or alone or now - run.ended_at >= GIVE_UP
+
+
 def publish_waiting(context: Any) -> int:
     """One pass of the job `measuring.publish` (module docstring); the number of runs that ended."""
     with transaction(context.pool) as connection:
@@ -184,7 +195,7 @@ def publish_waiting(context: Any) -> int:
             continue
         LOG.warning("measuring.publish run=%s not_written=%s", run.id, code)
         now = context.clock()
-        if code == writer.NOTHING_CHANGED or now - run.ended_at >= GIVE_UP:
+        if _ends(context, run, code, now):
             with transaction(context.pool) as connection:
                 reason = code if code == writer.NOTHING_CHANGED else _reason(code)
                 count += store.unpublished(connection, run.id, reason, now)

@@ -222,6 +222,11 @@ def test_a_missing_german_block_is_its_own_fact_and_leaves_the_wording(label: st
     for early in ("Early.\n\n", "Review 1: no defects.\n\n"):
         assert facts(early + GOOD) == (False, False)
         assert facts(early + both) == (False, True)
+    # and one with an unclosed <details>
+    assert facts(GOOD + "\n<details>\n") == (False, False)
+    assert facts(both + "\n<details>\n") == (False, True)
+    # a block without a word is missing
+    assert facts(both.replace("Der Hub lehnt solche Texte ab.", "<span></span>")) == (True, False)
 
 
 @pytest.mark.parametrize(

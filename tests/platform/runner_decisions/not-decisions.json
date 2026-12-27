@@ -234,6 +234,8 @@
       "_common": "format"
     },
     "agent_runner.github.gitsend": {
+      "DROP_S": "transport",
+      "HELD_S": "transport",
       "STALE_MAX": "transport",
       "STALE_S": "transport"
     },

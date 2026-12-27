@@ -266,6 +266,23 @@ def test_one_request_takes_its_ciphertext_and_names_the_way_for_more(
     assert _key_epoch(studio, 2, readers, sealed).json() == {"epoch": 2, "records": 3}
 
 
+def test_a_ciphertext_that_is_no_text_counts_nothing_and_is_refused(desk: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The other records fill the bound, so the wrong one is not refused for its size but by the check of the records,
+    and nothing changes; with its ciphertext it passes the bound."""
+    studio = _studio(desk)
+    readers = [studio.scene.device, studio.scene.other_device, studio.scene.admin]
+    first, *others = [_again(studio, record_id) for record_id in _held(studio)]
+    monkeypatch.setattr(orgowned, "MAX_ROTATED_CHARS", sum(len(record["ct"]) for record in others))
+    wraps = [studio.wrap(studio.scene.admin, 2, reader) for reader in readers]
+    url, before = f"/v1/orgs/{studio.org}/credentials/rotate", _rotation_state(studio)
+    without = {name: value for name, value in first.items() if name != "ct"}
+    for wrong in (without, *({**first, "ct": value} for value in (None, 7, [first["ct"]], {"ct": first["ct"]}))):
+        body = {"epoch": 2, "wraps": wraps, "records": [wrong, *others]}
+        _refused(studio.scene.admin.browser.post(url, json=body, extensions=UNCHECKED), 400, "header_invalid")
+        assert (_rotation_state(studio), studio.org_epoch()) == (before, 1)
+    _refused(_key_epoch(studio, 2, readers, [first, *others]), 400, "size_exceeded")
+
+
 def test_a_longer_list_is_refused_before_its_items_are_read() -> None:
     """The model ends at the first item too many: the wrong items behind it are not read, or each would be named."""
     assert orgowned.MAX_FULL == 422

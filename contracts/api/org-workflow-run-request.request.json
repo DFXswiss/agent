@@ -1,0 +1,9 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-workflow-run-request.request.json",
+  "title": "GET /v1/orgs/{org}/workflow-run-requests/{request} request",
+  "description": "GET /v1/orgs/{org}/workflow-run-requests/{request} carries no body and no query (contracts/changes/WORKFLOW-RUNS.md).",
+  "type": "object",
+  "properties": {},
+  "additionalProperties": false
+}
