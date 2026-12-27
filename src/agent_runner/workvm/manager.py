@@ -3729,8 +3729,9 @@ class WorkVms:
         and False returned. None: the stopped VM started meanwhile, or - with `saved_for` - a session that may use it
         came back (it may be idle, waiting for a test run or a review, without a call), or - with `claim` - it was
         stopped again, its keep time renewed or a call waits for its start. The guard renews it without this lock, so
-        the mark itself asks for the same stop (`_claim`), nothing is awaited between that look and `parked_deleting`,
-        and a round of the guard that ran during the look may have renewed it after the store read it."""
+        the mark itself asks for the same stop (`_mark_stopped`), nothing is awaited between that look and
+        `parked_deleting`, and a round of the guard that ran during the look may have renewed it after the store read
+        it."""
         async with self.slot_lock:
             if vm.state == "stopped":
                 held = vm.slot in await records.vm_slots(self.deps.db)  # taken only under this lock
@@ -3750,11 +3751,11 @@ class WorkVms:
                     self.parked_deleting.add(vm.id)
                     return False
                 if claim:
-                    return await self._claim(vm, reason)
+                    return await self._mark_stopped(vm, reason)
             await records.update(self.deps.db, vm.id, state="deleting", delete_reason=reason)
             return True
 
-    async def _claim(self, vm: WorkVm, reason: str) -> bool | None:
+    async def _mark_stopped(self, vm: WorkVm, reason: str) -> bool | None:
         """Mark the stopped VM `deleting` while its stop is still the same one (True), under the slot lock. None: it is
         not, or a call began to wait for the VM during the mark - its start still waits for this lock, so the row goes
         back to `stopped` before that start looks at it."""
