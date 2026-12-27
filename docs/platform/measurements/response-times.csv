@@ -567,7 +567,7 @@ GET /v1/device/sessions/{session}/orchestrator,3.7,2026-12-26T10:55:07.151Z,
 
 GET /v1/device/state,2.3,2026-12-27T09:54:31.071Z,
 
-GET /v1/device/subscriptions,3.0,2026-12-26T11:03:02.172Z,
+GET /v1/device/subscriptions,5.1,2026-12-27T10:22:38.839Z,
 
 GET /v1/device/subscriptions/{id},2.2,2026-12-26T10:55:35.940Z,
 
@@ -609,7 +609,7 @@ POST /v1/device/work-placements/cancel,2.0,2026-12-26T10:16:59.340Z,
 
 POST /v1/device/work-placements/report,2.7,2026-12-26T09:25:00.329Z,
 
-POST /v1/device/work-start,2.1,2026-12-26T20:56:42.102Z,
+POST /v1/device/work-start,2.6,2026-12-27T12:55:40.777Z,
 
 GET /v1/device/workgroups/{wg}/audit,12.6,2026-12-27T03:16:00.887Z,
 
