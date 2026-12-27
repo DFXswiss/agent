@@ -16,23 +16,23 @@
 - `org_models(connection, org, user, *, now, window, platform, catalog)`: `GET /v1/orgs/{org}/models` - the caller's
   default (`user_settings`), every model of the catalog in catalog order with its label, retirement day, limits and list
   prices and, per access, whether it offers the model now and why not:
-  * `subscription` (the caller's own primary `claude_subscription` record, not a duplicate of an organization's
-    subscription, HOT-39) and `operator` (the organization's pool as the runner serves it: the token files of the
-    platform devices the verified platform log grants the organization, ADR-079, and the further subscriptions the one
-    rule of list and placement releases for the organization, ADR-788, `shared_with`; for an admin's private
+  * `subscription` (the caller's `claude_subscription` records that serve the own sessions, none a duplicate of an
+    organization's subscription, HOT-39) and `operator` (the organization's pool as the runner serves it: the token
+    files of the platform devices the verified platform log grants the organization, ADR-079, and the subscriptions the
+    one rule of list and placement releases for the organization, ADR-788, `shared_with`; for an admin's private
     organization also those of the organizations its owner is an active admin of, as the decision places its
     sessions, ADR-1907):
     `not_offered` when the catalog does not allow the model for `subscription`,
     `no_access` without the access, `quota_used_up` with `until` when every subscription of it has used up a window
     that counts for the model (`quotas.subscription_state` with the model's family: the 5 hours, the week and the week
     of that family; for Fable the week of Fable) - the earliest release among them, null when none is known; the own
-    subscription whose current version its provider refused or that needs a login is `no_access`, and a further
+    subscription whose current version its provider refused or that needs a login is `no_access`, and any other
     subscription that needs a login offers nothing, as the hub's decision excludes them (`access.own_refusal`,
     `access.NEEDS_LOGIN`); an
     operator file the device reports `blocked` or `ignored` offers nothing, and a `deferred` one counts as used up
     until its deferral ends - or until the release of a window it has used up -: a task on the model waits for that
     time, as the hub's decision orders it (`agent_hub.models.access.pool`, ADR-818 section 3);
-  * `api_key` (the caller's own primary `anthropic_api_key` record; never limited): `not_offered` or `no_access`;
+  * `api_key` (the caller's own `anthropic_api_key` record; never limited): `not_offered` or `no_access`;
   * `platform` (`quotas.platform_available`): `not_offered` or `no_access`.
   The caller's access preference (`user_settings.model_access`, the person's default) decides which accesses a task
   of the caller walks, by the hub's own decision (`agent_hub.models.access.plan`, ADR-818 section 2; `PREFERRED`):
@@ -345,7 +345,7 @@ def shared_with(
     now: datetime,
     admin: Sequence[str] = (),
 ) -> list[dict[str, Any]]:
-    """The further subscriptions the organization's pool serves besides the operator's token files: those the one rule
+    """The subscriptions the organization's pool serves besides the operator's token files: those the one rule
     of the list and of the placement releases for the organization (`agent_hub.subscriptions.shared.released_in`,
     ADR-788) - for an admin's private organization also for the organizations `admin` it is served for (ADR-1907,
     `shared.admin_orgs`) -, as pool entries with their newest reading (`subscription_quota`). One without a reading, or

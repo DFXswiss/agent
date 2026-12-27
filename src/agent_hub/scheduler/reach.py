@@ -53,7 +53,7 @@ rule for every candidate at once (`shared.admin_orgs_by_device`, `ON_DEVICE` in 
 once over the union of the devices' sets, `shared.withheld_sets`, fail closed: a union above it leaves every device with
 the private organization's own accesses). Each device then opens what the decision there may take:
 
-- for a walk of the first program, the further subscriptions the rule releases for the private organization and for
+- for a walk of the first program, the subscriptions the rule releases for the private organization and for
   the organizations served on that device (one `released_in` with `private` over all of them, which holds the volume
   bound again and fails closed to the private organization's own releases), and the owner's own records as above;
 - for a task pinned to the second program's subscription (`Walk.further`) - which the placement does not judge for any

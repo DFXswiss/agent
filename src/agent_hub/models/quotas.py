@@ -19,7 +19,7 @@ checks `org:member`):
   organization's devices holds a live per-device DFX key.
 
 There is no count here (ADR-091 section 3b): it listed only the own subscription and the token files, never the
-further subscriptions the pool uses, and so contradicted the one count of the subscriptions - the hub's `GET
+subscriptions the pool uses, and so contradicted the one count of the subscriptions - the hub's `GET
 /v1/me/subscriptions/summary` (`agent_hub.subscriptions.summary`, ADR-091 section 3e), over every own subscription and
 the token files of this answer (`operator_subscriptions`), by the states below.
 
@@ -176,7 +176,7 @@ def _usage(windows: list[dict[str, Any]], release: datetime | None, now: datetim
 
 
 def subscription_usage(windows: list[dict[str, Any]], now: datetime, *, fable: bool = False) -> dict[str, Any]:
-    """`state` (with `fable` `fable_state`) of a further subscription in `GET /v1/me/subscriptions`: whether it is
+    """`state` (with `fable` `fable_state`) of a subscription in `GET /v1/me/subscriptions`: whether it is
     usable, its binding window and the release of an exhausted one (null when unknown)."""
     return _usage(windows, subscription_state(windows, now, fable=fable), now, fable)
 
@@ -237,7 +237,7 @@ def own_release(
 def further_usage(
     windows: list[dict[str, Any]], now: datetime, limit: limits.Limit | None, *, fable: bool = False
 ) -> dict[str, Any]:
-    """`state` (with `fable` `fable_state`) of a further subscription with the limit the hub keeps centrally for it
+    """`state` (with `fable` `fable_state`) of a subscription with the limit the hub keeps centrally for it
     (`limit`: `agent_hub.models.limits.state` of its record ID, ADR-818 section 6; None: none holds):
     `subscription_usage`, not usable while a limit holds - until its end, for a block without a known release. "My
     subscriptions", the course of its figure and the decision of a session's model access read this one state."""
@@ -249,7 +249,7 @@ def further_usage(
 def further_state(
     windows: list[dict[str, Any]] | None, now: datetime, limit: limits.Limit | None, *, fable: bool = False
 ) -> dict[str, Any] | None:
-    """`further_usage` of a further subscription whose reading may be missing (`windows` None): None while nothing is
+    """`further_usage` of a subscription whose reading may be missing (`windows` None): None while nothing is
     known of it - no reading and no limit -, else its state. A subscription the hub limits before any reading of it
     (a refused login, a streak of `429` answers) is not usable for the decision of a session's model access, so the
     page shows that state as well: the page and the decision read one state (ADR-818 section 6)."""

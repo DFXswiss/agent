@@ -128,13 +128,13 @@ subscription and the organization's subscriptions (both of the kind `subscriptio
 themselves. Where such a walk finds nothing and nothing to wait for, the session gets no access with
 `combination_unavailable` and the detail `credential` (`_pinned_order`) instead of `model_access_unavailable`. A task
 pinned to the family of the second agent program (`openai`) takes, on the kind `subscription`, the organization's
-`openai_subscription` record first (`org_program_step`, ADR-1882 as amended on 2026-12-21 and 2026-12-23: held under
+`openai_subscription` records first (`org_program_steps`, ADR-1882 as amended on 2026-12-21 and 2026-12-23: held under
 the organization's credential key like its first-program subscriptions, ADR-1892; the order `SHARED` with the record's
 ID, its limits kept under that ID; released by the one rule of the organization's first-program subscriptions,
 `released_owners`: the session's device holds the organization's key), and
 as its fallback - and on the kind `api_key` - the one step `own` of its pinned kind exactly like the first program's
 own step (`_program_order`, `program_step`; the owner decision of 2026-12-14 recorded in ADR-1027 and ADR-538): the
-owner's own record of `openai_api_key` or `openai_subscription` under `CK`. Neither record: no access with
+owner's own `openai_api_key` or an own `openai_subscription` under `CK`. Neither record: no access with
 `combination_unavailable` and the detail `credential`; a record the session's device cannot open (no `CK`): not
 usable now, tried again after `RECHECK`; a record with a limit the hub keeps of it - under the family's own keys
 (`limits.own_key`, never the first program's) - as the first program's own record: refused by the device's runner,
@@ -177,7 +177,7 @@ admins are told once per outage that none of them is usable until the earliest t
 with a waiting session, whose order may stay as it is (`agent_hub.models.occasions.outage`).
 
 **Among the subscriptions the highest selection figure wins** (ADR-818 sections 3 and 4; `candidates`,
-`choose`). Candidates are the further subscriptions the one rule releases for the organization
+`choose`). Candidates are the subscriptions the one rule releases for the organization
 (`agent_hub.subscriptions.shared.released_in`) and, when the verified platform log grants the organization the
 operator's subscriptions, the token files the session's device reports (`hub.operator_quota`). Each excluded one keeps
 its reason: `not_eligible` (the device may not open the owner's records, or the record does not verify by the hub's
@@ -356,7 +356,7 @@ session that has an order - an observation of its runner, a new reading of the a
 order by the runner's own check, and a runner that announces for the first time that it obeys the orders."""
 SETTING, CONSENT, MODEL, STORED, RELEASE, TIMER = "setting", "consent", "model", "credential", "release", "timer"
 """The further occasions of ADR-818 section 6 (`agent_hub.models.occasions`): the owner's access settings, the task's
-consent, the task's model, an own credential record that changed, a further subscription whose record - and with it
+consent, the task's model, an own credential record that changed, a subscription whose record - and with it
 its release - changed, and the periodic job (a release time that passed without any event)."""
 RECONCILE_HINT = "reconcile"
 """The hint that announces a new order to the session's device (ADR-818 section 5)."""
@@ -695,7 +695,7 @@ class Scope:
 
 @dataclass(frozen=True)
 class OrgReads:
-    """The organization's further subscriptions as `_shared` reads them before it judges them for one session: the
+    """The organization's subscriptions as `_shared` reads them before it judges them for one session: the
     releases, the hub's verdict of each record (in the same order), every limit that holds for them (`limits.active`:
     the state each has for everybody, and the marks `candidates` reads for one session), those whose token needs a
     login, and their newest readings by record. Nothing of it depends on the session; the releases and
@@ -865,7 +865,7 @@ def _first(*found: tuple[bool, str]) -> str | None:
 
 
 def _org_reads(connection: Connection, scope: Scope) -> OrgReads:
-    """What `_shared` reads of the organization's further subscriptions, whatever session asks: the releases, verdicts,
+    """What `_shared` reads of the organization's subscriptions, whatever session asks: the releases, verdicts,
     readings and need marks from the organization's prepared candidate list (`candidate_rows.read`, ADR-1963), and the
     limits the hub keeps for them. For an admin's private organization (`Scope.admin`, ADR-1907) they are the union of
     the prepared lists of the organization and of the organizations it is served for (`candidate_rows.admin_read`,
@@ -888,7 +888,7 @@ def _org_key(scope: Scope) -> tuple[Any, ...]:
 
 
 def _active(connection: Connection, scope: Scope, keys: Sequence[str]) -> dict[str, list[limits.Limit]]:
-    """The limits that hold for the candidates `keys` (`limits.active`): those of the organization's further
+    """The limits that hold for the candidates `keys` (`limits.active`): those of the organization's
     subscriptions as `_shared` read them for this decision or pass (`OrgReads.active`), and of the other candidates -
     the token files, a subscription that is no longer released - read here (ADR-1191: no second read of the same
     rows)."""
@@ -905,7 +905,7 @@ def _no_row() -> summary.Row | None:
 
 
 def _shared(connection: Connection, scope: Scope) -> list[Draft]:
-    """The further subscriptions the one rule releases for the organization (ADR-788), each with the limit the hub
+    """The subscriptions the one rule releases for the organization (ADR-788), each with the limit the hub
     keeps centrally for it (`limits.state`) - the state "My subscriptions" shows of it. The reads that do not depend
     on the session are made once per organization in a pass of `decide_again` (`Scope.shared`, `OrgReads`), and the
     drafts with the owners the device may open once per device and model family; every read covers all subscriptions
@@ -1571,9 +1571,9 @@ def has_record(connection: Connection, owner: UUID, kind: str, kept: dict[Any, A
 def released_owners(connection: Connection, device: UUID, owners: Iterable[UUID | str]) -> set[UUID]:
     """The one rule that releases a subscription of an owner to a session on `device` (ADR-1882 amendment of
     2026-12-23): the owners among `owners` whose records the session's device opens (`eligibility.eligible_owners`:
-    users the device is eligible for, organizations whose credential key it holds, `ORG_KEY_HOLDER`). The further
+    users the device is eligible for, organizations whose credential key it holds, `ORG_KEY_HOLDER`). The
     subscriptions of an organization of the first program (`_shared`, `_served`) and the organization's subscription of
-    the second program's family (`org_program_step`) are released by exactly this function, so they change together -
+    the second program's family (`org_program_steps`) are released by exactly this function, so they change together -
     also when gate 3 of central-executor.md section 13.1 brings the relay of KONZEPT E-95: that change is made here,
     for both, never for one of them alone."""
     return eligible_owners(connection, device, owners)
@@ -2050,7 +2050,7 @@ OWNER_ORGS = (
 
 def _served(connection: Connection, facts: Facts, org: UUID) -> bool:
     """The organization has subscriptions for a session on the device: the operator's by the verified platform log,
-    or a further subscription released for it that the device may open."""
+    or a subscription released for it that the device may open."""
     if facts.platform is not None and facts.platform.operator_subscribed(str(org)):
         return True
     releases = released_in(connection, [str(org)], facts.platform)
@@ -2529,7 +2529,7 @@ class Outage:
 
 def org_outage(connection: Connection, org: UUID, now: datetime, platform: PlatformState | None) -> Outage | None:
     """The state of an organization's subscriptions as a whole, whatever any session runs or asks: an outage when it
-    has at least one subscription - a further subscription the one rule releases for it that the hub's verdict
+    has at least one subscription - a subscription the one rule releases for it that the hub's verdict
     verifies (`released_in`, `summary.shared_rows`), and the token files it is granted (`quotas.operator_files`, each
     label once by its newest reading on any device, `summary.newest_files`; a file its device cannot read is none) -
     and every one of them is used up by a window of the whole subscription

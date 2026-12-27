@@ -7,7 +7,7 @@ replaced token does not name the old account again).
 A measurement that names the account an upload named already leaves that naming as it is (`same`).
 An upload replaces the stored naming also when its `seen_at` is ahead of the hub's time (`UPLOADED`).
 
-An account is **an organization's subscription for a user** when a further subscription record (of any owner) names
+An account is **an organization's subscription for a user** when a subscription record (of any owner) names
 it and the plaintext mirror of its use (`hub.subscription_use`) lists an organization the user and the record's owner
 are both active members of - the membership condition of the one rule of list and placement
 (`agent_hub.subscriptions.shared.OWNER_IN_ORG`, ADR-788): a record the rule does not release for the user's
@@ -51,7 +51,7 @@ from agent_hub.subscriptions.shared import OWNER_IN_ORG
 Connection = psycopg.Connection[Any]
 DUPLICATE = "subscription_duplicate_account"
 
-# a further subscription naming the account that the one rule releases for an organization of the user (module
+# a subscription naming the account that the one rule releases for an organization of the user (module
 # docstring): its mirrored use lists an organization the user and its owner are both active members of
 _ORG_HOLDS = (
     "SELECT 1 FROM hub.subscription_account h"
@@ -139,7 +139,7 @@ SAME = (
     " FOR UPDATE OF p"
 )
 """The upload of the record's current version named the account: both times are the hub's (`UPLOADED`,
-kept current by a rotation, `agent_hub.credentials.records._NAMED_SINCE`). A measured naming carries a device's time,
+kept current by a rotation, `agent_hub.credentials.records`). A measured naming carries a device's time,
 which cannot be compared with the hub's write, so it never makes a login the same account. The naming row stays locked
 until the upload commits: a measurement of another account waits for it, or commits first and makes this read find
 nothing (`NAME` locks the row too), so the upload never keeps the marks on a naming a measurement replaced since. The
