@@ -78,11 +78,13 @@ describe('the page', () => {
       '0190f000-0000-7000-8000-00000000feed',
     ];
     const answers: string[] = [];
-    const refuse = () => {
+    const refuse = (): never => {
       throw new HubError('unavailable', 503);
     };
     let release = () => {};
     const waiting = new Promise<void>((resolve) => (release = resolve));
+    let refused = () => {};
+    const after = new Promise<void>((resolve) => (refused = resolve));
     t.client
       .on(`GET /v1/orgs/${late}/github/invented`, async () => {
         await waiting;
@@ -94,8 +96,16 @@ describe('the page', () => {
         release();
         return page();
       })
-      .on(`GET /v1/orgs/${first}/github/invented`, refuse)
-      .on(`GET /v1/orgs/${second}/github/invented`, refuse);
+      .on(`GET /v1/orgs/${first}/github/invented`, async () => {
+        await after;
+        // the refusal of the second organization has settled
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        refuse();
+      })
+      .on(`GET /v1/orgs/${second}/github/invented`, () => {
+        refused();
+        refuse();
+      });
     const found = await findOwner(t.context, [late, t.org, first, second], 'invented');
     expect(answers).toEqual([t.org, late]);
     expect(found.pages.map((item) => item.org)).toEqual([late, t.org]);

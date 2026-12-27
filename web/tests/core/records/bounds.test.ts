@@ -156,7 +156,7 @@ describe('the forms of a record', () => {
       { created_by: 'person' },
       { created_at: 'yesterday' },
       { state_at: null },
-      { dropped_by: 'person' },
+      { state: 'dropped', dropped_by: 'person' },
     ]);
   });
 
@@ -337,9 +337,10 @@ describe('the texts of the events', () => {
     expect(during.ingested).toEqual([]);
     const entering = await taskWorld();
     putVerdict(entering, 'A summary');
-    entering.client.on(eventsRoute(entering.wg), () => NO_EVENTS);
+    entering.client.on(eventsRoute(entering.wg), () => ({ events: [], next_before: 5, head: 0 }));
     entering.context.ingest.mockImplementation(async () => entering.store.reset());
     expect(await summary(entering)).toBeNull();
+    expect(entering.client.of(eventsRoute(entering.wg))).toHaveLength(1);
   });
 
   it("names no text of a release record while its session's events go on beyond the walk", async () => {

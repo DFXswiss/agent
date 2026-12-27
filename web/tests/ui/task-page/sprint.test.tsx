@@ -1,6 +1,7 @@
 // U-WEB-work-task-sprint (ADR-906 section 4; WM-21): the section "Sprint and story points" of the task page - why it
 // offers no sprint (no topic, no Scrum board, or no planned or active sprint on its Scrum boards), what it names of the
-// row, a change of both in one write and the ways out of its form, and a refusal of the sprint in its true words: a sub-task follows its parent, every other task meets a sprint that no longer takes tasks.
+// row, a change of both in one write and the ways out of its form, and a refusal of the sprint in its true words: a
+// sub-task follows its parent, every other task meets a sprint that no longer takes tasks.
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HubError } from '../../../src/core/net/signedFetch';
@@ -156,13 +157,13 @@ describe('the sprint and the points the row holds', () => {
     expect(screen.getByTestId('task.sprint.value')).toHaveTextContent(/^Sprint: Sprint$/);
   });
 
-  it('keeps the own sprint a choice when it is no longer open, whatever the reads answer after the page closed', async () => {
+  it('keeps the own sprint a choice when it is no longer open, and shows no late name of the sprint before', async () => {
     const { t, row } = await world('scrum', ['planned'], { sprint_id: OLD, points: 0 });
     const late = held<unknown>();
     t.client.on(`GET /v1/orgs/${t.org}/sprints/${OLD}`, () => late.promise);
     const boards = held<unknown>();
     t.client.on(`GET /v1/orgs/${t.org}/topics/${TOPIC}/boards`, () => boards.promise);
-    shown(t, row);
+    const view = shown(t, row);
     fireEvent.click(change());
     expect(screen.getByTestId('task.sprint.loading')).toHaveTextContent('Loading the sprints');
     expect(points()).toHaveValue('0');
@@ -171,9 +172,12 @@ describe('the sprint and the points the row holds', () => {
     const options = within(screen.getByTestId('task.sprint.input')).getAllByRole('option');
     expect(options.map((item) => item.textContent)).toEqual(['Backlog (no sprint)', 'Sprint', 'Sprint 1 (Planned)']);
     expect(screen.getByTestId('task.sprint.input')).toHaveValue(OLD);
-    cleanup();
-    await act(async () => late.resolve({ sprint: { ...sprintBody('active'), sprint_id: OLD } }));
-    expect(document.body).toHaveTextContent('');
+    // the task moved to another sprint, whose number is not read yet
+    t.client.on(`GET /v1/orgs/${t.org}/sprints/${S1}`, () => held<unknown>().promise);
+    view.update(<SprintSection row={{ ...row, sprint_id: S1 } as WorkRow} writer directory={EMPTY_DIRECTORY} />);
+    await act(async () => late.resolve({ sprint: { ...sprintBody('active'), sprint_id: OLD, number: 7 } }));
+    expect(screen.getByTestId('task.sprint.value')).toHaveAttribute('data-sprint', S1);
+    expect(screen.getByTestId('task.sprint.value')).toHaveTextContent(/^Sprint: Sprint$/);
   });
 
   it('says why the sprints could not be read, and nothing of a read that ended after the form closed', async () => {
@@ -193,9 +197,10 @@ describe('the sprint and the points the row holds', () => {
       opened(other.t, other.row);
       fireEvent.click(screen.getByTestId('task.sprint.cancel'));
       await act(async () => {
-        if (end === 'answered') read.resolve({ boards: [], live: 0, archived: 0 });
+        if (end === 'answered') read.resolve({ boards: [boardBody('kanban')], live: 1, archived: 0 });
         else read.reject(new HubError('unavailable', 503));
       });
+      await frame();
       // the form opened again reads anew
       const next = held<unknown>();
       other.t.client.on(`GET /v1/orgs/${other.t.org}/topics/${TOPIC}/boards`, () => next.promise);

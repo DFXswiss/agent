@@ -694,8 +694,10 @@ describe('the start of an agent from an offer, and the section kept fresh', () =
     });
     t.client.on(`GET /v1/tasks/${other}/rule-runs`, () => ({ runs: [], next_before: null }));
     view.update(<AutomationSection row={{ ...row, task_id: other } as WorkRow} writer directory={EMPTY_DIRECTORY} />);
+    expect(screen.queryByTestId('task.automation.run')).toBeNull();
     await screen.findByTestId('task.automation.failed');
     await act(async () => late.resolve({ offers: [offer()], next_before: null }));
+    expect(screen.getByTestId('task.automation.failed')).toBeInTheDocument();
     expect(screen.queryByTestId('task.automation.run')).toBeNull();
     expect(screen.queryByTestId('task.automation.offer')).toBeNull();
   });
