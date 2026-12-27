@@ -7,10 +7,11 @@ what is left the runner sends with its next push. These figures show whether tha
 - `agent_hub_outbox_pushes_limited_total`: the pushes that stored `process.PARTS` parts and still had items left.
 
 The route counts a push once, after the last commit of its parts and with no connection borrowed: one addition in
-memory, no statement. A push whose first part failed or was refused stored nothing and is not counted; one that a later
-part ended counts with the parts before it and did not end at the limit. A push of nothing but resends is one part. The
-counts stand in the memory of the hub process since its start; the job `storage.textfile` writes them every minute. They
-decide nothing.
+memory, no statement. A part counts when it stored an item (`Outcome.stores`), not when it only committed: the first new
+item of a part may name a work VM another push holds, or its first event may ask for a reseal. A push that stored
+nothing - also one whose first part failed or was refused - is not counted; one that a later part ended counts with the
+parts before it and did not end at the limit. A push of nothing but resends is one part. The counts stand in the memory
+of the hub process since its start; the job `storage.textfile` writes them every minute. They decide nothing.
 """
 
 from __future__ import annotations
