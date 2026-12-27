@@ -2249,7 +2249,7 @@ A row without it gets no line.
 - Session notice (KOR-33, addon `hook_addons/notice.py`): after a resume or restore the first `PreToolUse`,
   `PostToolUse` or accepted `UserPromptSubmit` answer (normally the resumed prompt itself) carries the pending
   notice of §8 once as `additionalContext` (`contracts/mcp/objects.json#/$defs/session_notice`), before a ping
-  notice (joined by a blank line).
+  notice (joined by a blank line); what is over its 5 000 characters goes with the next such answers.
   Claude Code 2.1.330 sends no `SessionStart` hook (ADR-029), so the first decorated
   answer is the earliest point.
 - Draft pull request before the code (contracts/changes/DRAFT-PR.md, addon `hook_addons/draft_pr.py`,
@@ -3238,10 +3238,19 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   by the api.sock op `session.notice` (§5.5) and its facts become known; the meta file is replaced atomically, so a
   restart of the control process neither loses nor repeats it.
   The conversation's history is never replaced.
-  When the organization's skills changed (ADR-433 section 4), the same notice names the new and changed ones with their
-  descriptions and the removed ones, in at most 3 000 characters and never more than the facts leave of 5 000 (Claude
-  Code adds at most 10 000 characters of a hook's context, which the sender line, the draft pull request notice, the
-  waiting instruction and a ping notice of the same answer share); the meta file keeps one digest per known skill.
+  A notice holds at most 5 000 characters: Claude Code adds at most 10 000 of a hook's context, which the sender line,
+  the draft pull request notice, the waiting instruction and a ping notice of the same answer share.
+  What does not fit follows in the next hook answers, each a notice of its own; the one before says so, and a fact line
+  of over 4 000 characters is told in pieces.
+  The meta file says what the conversation was last told and is renewed with every notice handed out: a resume with the
+  same facts goes on with what is still untold, also within a long line, and a fact that differs from what was last told
+  is told, also one that returned to an older value.
+  When a new start comes between two notices, unchanged facts of the older start may be told once more.
+  A program without hooks gets all of them with its first prompt.
+  When the organization's skills changed (ADR-433 section 4), the first notice names the new and changed ones with their
+  descriptions and the removed ones, and the meta file, which keeps one digest per known skill, records them with it.
+  Room for the two fixed sentences of this part - the first one, and the one that asks to list the set when a skill is
+  left out - is reserved before the facts; the part takes what the facts leave, at most 3 000 characters.
 
 ## 9. Pings (ADR-020)
 

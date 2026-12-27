@@ -6993,11 +6993,13 @@ Integers reject booleans.
   - A name that is unknown, or whose text holds for other sessions only, answers `{found:false,entries:[{name,when}]}`: every topic, or the types closest to it (every type when none is close)
   - The guest answers it alone from the installed files (ADR-2944): nothing goes to the runner or the hub, and what the caller sends is only looked up in the loaded index
 - Tool: `read_skill` (ADR-433 §4)
-  - Arguments: `{skill?,path?,offset?}`
+  - Arguments: `{skill?,path?,offset?,files_offset?}`
   - Result: without `skill` `{skills:[{name,description}],next_offset}`, the organization's skills of this start (`offset` counts skills);
-    with it `{skill,path,text,next_offset,files?}`, a page of its `SKILL.md` or of the file `path` from the character `offset` on, `files` (every file of the skill) with the first page of `SKILL.md`
+    with it `{skill,path,text,next_offset,files?,next_files_offset?,encoding?}`, a page of its `SKILL.md` or of the file `path` from the character `offset` on
   - A page holds at most 20 000 characters and 36 000 bytes; `next_offset` is null with the last one.
-  - Answered by the guest from the set it installed; an unknown skill or path is `not_found` with one sentence for every case, a file that is not UTF-8 text or a `path` without `skill` is `params_invalid`
+  - The first page of `SKILL.md` names the skill's files in `files` (at most 17 000 bytes of them); `next_files_offset` is null when that is all, else `{skill,files_offset}` with it answers the next ones, `{skill,files,next_files_offset}`
+  - A file that is not UTF-8 has `encoding` `base64`: `text` is the base64 of at most 15 000 bytes, and its offsets count bytes; the pages joined are the base64 of the file
+  - Answered by the guest from the set it installed; an unknown skill or path is `not_found` with one sentence for every case, a `path` without `skill` or a `files_offset` next to anything but `skill` is `params_invalid`
 - Tool: `request_operation`
   - Arguments: `{type,params,idempotency_key?:string≤128}`; instead of `params` the same object as JSON text `params_json` (a model path that sends an object of free keys empty;
     the guest parses it strictly - no duplicate keys, no `NaN`/`Infinity` - and applies the storable rule of the object form before every check, an empty `params` next to it is ignored, both with content or text that is no such JSON object are `params_invalid`)
@@ -7094,7 +7096,8 @@ PreToolUse / PostToolUse / UserPromptSubmit with pending pings (never `Stop`) �
 `{"hookSpecificOutput":{"hookEventName":<event>,"additionalContext":"agent.dfx.swiss notice: <n> new item(s) available (<kinds>). Use mcp__platform__get_notifications to see them."}}`;
 the first of these answers after a resume or restore carries the session notice once (`additionalContext` starting
 with `agent.dfx.swiss session notice: `, the sentence about what changed and the session facts the conversation does
-not know; a ping notice follows after a blank line; KOR-33, 05-runner.md §§5.5, 8);
+not know; what does not fit follows in the next of these answers, each a session notice of its own; a ping notice
+follows after a blank line; KOR-33, 05-runner.md §§5.5, 8);
 all others → `{}`.
 
 ### 8.3 Operation registration (runner → hub)
