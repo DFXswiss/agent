@@ -9,6 +9,7 @@ import { type ReactNode, useId } from 'react';
 import { WORK_STATES, type WorkState } from '../../../core/tasks/workStates';
 import { Disclosure } from '../../calm/Disclosure';
 import { useI18n } from '../../i18n';
+import { PickerSelect } from '../../lists/PickerSelect';
 import '../../../core/i18n/lazy/tasks';
 
 /** The label of a field of the card. */
@@ -86,25 +87,19 @@ export function TasksFilterCard(props: TasksFilterCardProps) {
           <label htmlFor={wgId} className={`${FIELD_LABEL} truncate`}>
             {t('tasks.filter.wg')}
           </label>
-          <select
+          <PickerSelect
             id={wgId}
             className={`${FIELD_CONTROL} truncate pr-10`}
+            options={[
+              { value: '', label: t('tasks.filter.all') },
+              ...(props.several != null ? [{ ...props.several, disabled: true }] : []),
+              ...props.workgroups,
+            ]}
             value={props.workgroup}
-            onChange={(event) => props.onWorkgroup(event.target.value)}
-            data-testid="tasks.filter.wg"
-          >
-            <option value="">{t('tasks.filter.all')}</option>
-            {props.several != null && (
-              <option value={props.several.value} disabled>
-                {props.several.label}
-              </option>
-            )}
-            {props.workgroups.map((item) => (
-              <option key={item.value} value={item.value}>
-                {item.label}
-              </option>
-            ))}
-          </select>
+            onChange={props.onWorkgroup}
+            testId="tasks.filter.wg"
+            overlay
+          />
         </span>
       )}
       <span className={SELECT_FIELD}>

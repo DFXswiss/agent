@@ -2075,6 +2075,18 @@
       "action": "Verlange die Arbeitsweise in deiner Anweisung an die Aufgabe."
     }
   },
+  "mode_stays_on": {
+    "en": {
+      "title": "The working mode stays on",
+      "body": "A session cannot switch the coordinator off while its task has an open pull request.",
+      "action": "Let the session work on, or switch the working mode off yourself on the task page."
+    },
+    "de": {
+      "title": "Die Arbeitsweise bleibt an",
+      "body": "Eine Session kann den Koordinator nicht ausschalten, solange ihre Aufgabe einen offenen Pull Request hat.",
+      "action": "Lass die Session weiterarbeiten oder schalte die Arbeitsweise selbst auf der Aufgabenseite aus."
+    }
+  },
   "mode_not_instructed": {
     "en": {
       "title": "Not asked for by a person",

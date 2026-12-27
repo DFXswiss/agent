@@ -1,6 +1,7 @@
 """U-HUB-scheduler (ADR-2928, KONZEPT E-84 point 1): one rule for every device. The really free CPU, RAM and disk decide
-whether a device takes a new session, with the same question for each of them: not where the workgroup runs already, not
-what the disks could grow to and no number of slots, sessions or VMs."""
+whether a device takes a new session VM, with the same question for each of them: not where the workgroup runs already,
+not what the disks could grow to and no number of slots, sessions or VMs. A running session VM with room asks the device
+for nothing (ADR-3028, `test_reuse.py`); the running VMs here have none."""
 
 from __future__ import annotations
 
@@ -80,8 +81,8 @@ CAPACITIES = [
 
 @pytest.mark.parametrize("pending", [0, 1, 25])
 @pytest.mark.parametrize("refused", [False, True])
-def test_the_workgroups_own_vm_changes_no_yes_or_no(pending: int, refused: bool) -> None:
-    """Nothing but where a VM of the workgroup runs differs, so nothing differs in the answer - for a new session and
+def test_a_vm_without_room_changes_no_yes_or_no(pending: int, refused: bool) -> None:
+    """Nothing but where a full VM of the workgroup is differs, so nothing differs in the answer - for a new session and
     for a move or a child, with room and without."""
     answers = set()
     for capacity, new_session in itertools.product(CAPACITIES, (True, False)):
@@ -131,10 +132,10 @@ def test_no_number_of_slots_sessions_or_vms_changes_the_eligibility(capacity: Ca
         assert answer(item) == expected, (counts, sessions, pending, vms, work)
 
 
-def test_the_vm_only_changes_the_countdown() -> None:
+def test_a_vm_without_room_only_changes_the_countdown() -> None:
     capacity = figures(661 * GIB, 126 * GIB)
     levels = {name: device(name, capacity, vms).fit().level for name, vms in BESIDE.items()}
-    assert levels == {"none": 3, "running": 1, "stopped": 2, "other": 3, "several": 1}
+    assert levels == {"none": 3, "running": 3, "stopped": 2, "other": 3, "several": 2}
 
 
 POOL = {
@@ -242,7 +243,7 @@ def test_the_refusal_names_what_is_full() -> None:
     assert "disk:full(disk need_mib=16384 free_mib=-94822)" in decision.detail
 
 
-def test_the_session_goes_to_the_least_occupied_device_not_to_the_one_with_its_workgroup() -> None:
+def test_the_session_goes_to_the_least_occupied_device_not_to_the_one_with_a_full_vm() -> None:
     capacity = figures(661 * GIB, 126 * GIB)
     own, free = device("a", capacity, BESIDE["running"], occupancy=9), device("b", capacity, occupancy=1)
     decision = choose([own, free], now=NOW)

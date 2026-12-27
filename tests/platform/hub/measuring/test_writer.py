@@ -89,6 +89,13 @@ def test_a_list_develop_does_not_have_is_named() -> None:
     beside = TESTS.replace("test-results.csv", "other.csv")
     assert refusal(GitHub({beside: RUNS}), A) == "list_missing"
     assert refusal(GitHub({"README.md": "of develop"}), A) == "list_http_404"
+    assert refusal(GitHub({TESTS.rpartition("/")[0]: "a file in place of the directory"}), A) == "list_missing"
+
+
+def test_a_list_that_is_no_text_is_named_before_anything_is_written() -> None:
+    github = GitHub({**FILES, TESTS: RUNS + "\udcff"})
+    assert refusal(github, A) == "list_unreadable"
+    assert github.writes == []
 
 
 def test_whatever_somebody_put_on_the_branch_never_reaches_the_pull_request() -> None:
