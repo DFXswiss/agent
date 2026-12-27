@@ -42,6 +42,7 @@ import {
 } from '../core/subscriptions/answer';
 import { sealedAddress } from './addresses-world';
 import { mount } from './chat-world';
+import { operatorOf } from './operator-world';
 
 const NOW = T0 + 10 * 60_000;
 const H = 3600_000;
@@ -535,6 +536,70 @@ describe('My subscriptions: the overview', () => {
     known();
     // the section the reader closed stays closed through the failure and the recovery
     expect(charts).toHaveAttribute('data-open', 'false');
+  });
+
+  it("keeps an operator's ways while the list or the figures after it fail, until the next good figures", async () => {
+    byMinutes();
+    const t = await manyWorld();
+    asking(t, 4);
+    await operatorOf(t);
+    const list = t.client.routes.get(LIST)!;
+    const figures = t.client.routes.get(SUMMARY)!;
+    const unavailable = () => {
+      throw new HubError('unavailable', 503);
+    };
+    const pending = () => new Promise(() => undefined);
+    /** The next minute, with the figures asked for `reads` times more (the records of the list are opened first). */
+    const next = async (reads: number) => {
+      const before = t.client.of(SUMMARY).length;
+      await minute();
+      while (t.client.of(SUMMARY).length < before + reads) await settled();
+      await settled();
+    };
+    const plain = () => {
+      const link = screen.getByTestId('subscriptions.all.link');
+      expect(link).toHaveTextContent(/^Go to the list of subscriptions$/);
+      expect(link).not.toHaveAttribute('data-total');
+      expect(screen.getByTestId('subscriptions.add')).toBeVisible();
+      expect(screen.queryByTestId('subscriptions.waiting')).toBeNull();
+    };
+    const known = () => {
+      expect(screen.getByTestId('subscriptions.waiting.link')).toHaveAttribute('data-total', '4');
+      expect(screen.getByTestId('subscriptions.all.link')).toHaveAttribute('data-total', '13');
+      expect(screen.queryByTestId('subscriptions.add')).toBeNull();
+      expect(screen.queryByTestId('subscriptions.load-failed')).toBeNull();
+    };
+    // the list fails first: the figures are never asked for
+    t.client.on(LIST, unavailable);
+    mount(t, PAGES, '/subscriptions');
+    await withoutFigures();
+    expect(t.client.of(SUMMARY)).toHaveLength(0);
+    // the list is there again, the figures are not answered yet, then fail, then are there
+    t.client.on(LIST, list);
+    t.client.on(SUMMARY, pending);
+    await next(1);
+    expect(screen.queryByTestId('subscriptions.load-failed')).toBeNull();
+    plain();
+    t.client.on(SUMMARY, unavailable);
+    await next(1);
+    await withoutFigures();
+    t.client.on(SUMMARY, figures);
+    await next(1);
+    known();
+    // a later list fails: the figures stay with their time; no number of them comes back before new figures
+    t.client.on(LIST, unavailable);
+    await next(0);
+    expect(screen.getByTestId('subscriptions.load-failed')).toBeVisible();
+    expect(figureOf('free')).toHaveTextContent('48.8%');
+    plain();
+    t.client.on(LIST, list);
+    t.client.on(SUMMARY, pending);
+    await next(1);
+    expect(screen.queryByTestId('subscriptions.load-failed')).toBeNull();
+    plain();
+    t.client.on(SUMMARY, figures);
+    await next(1);
+    known();
   });
 
   it('gives a reader without a subscription the ways as well once a refresh failed, and no claim about now', async () => {

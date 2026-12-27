@@ -37,6 +37,9 @@ import { account, asked, SUMMARY as FIGURES, variant } from '../core/subscriptio
 import { type TaskWorld, taskWorld } from '../core/tasks/world';
 import { appStandIn } from './app-stand-in';
 import { explained, infoTexts } from './explained';
+import { operatorOf } from './operator-world';
+
+const LIST = 'GET /v1/me/subscriptions';
 
 const SUMMARY = {
   needs_decision: 2,
@@ -624,6 +627,72 @@ describe('the numbers of a situation on its sub-page', () => {
     expect(link).toHaveTextContent(/^Go to the list of subscriptions$/);
     expect(link).toHaveAttribute('href', '/subscriptions/all');
     expect(link).not.toHaveAttribute('data-total');
+  });
+
+  /** A subscription starts to ask: the list and the figures are read again at once (`subscription.attention`). */
+  const signal = (t: TaskWorld, day: number) =>
+    act(() =>
+      t.store.update('notifications', (notifications) => ({
+        ...notifications,
+        rows: {
+          ...notifications.rows,
+          [`signal-${day}`]: {
+            notification_id: `signal-${day}`,
+            kind: 'subscription.attention',
+            created_at: `2099-01-0${day}T00:00:00.000Z`,
+          } as never,
+        },
+      })),
+    );
+  const unavailable = () => {
+    throw new HubError('unavailable', 503);
+  };
+  /** The way to the list without a number. */
+  const plain = () => {
+    const link = screen.getByTestId('home.situation.subscriptions');
+    expect(link).toHaveTextContent(/^Go to the list of subscriptions$/);
+    expect(link).toHaveAttribute('href', '/subscriptions/all');
+    expect(link).not.toHaveAttribute('data-total');
+  };
+
+  it('lead an operator to the list as well while the list the figures wait for cannot be read', async () => {
+    const t = await world(true);
+    await operatorOf(t);
+    t.client.on(LIST, unavailable);
+    mount(t, `/o/${t.org}/situation?show=decision`);
+    await screen.findByTestId('home.situation.subscriptions');
+    plain();
+    // the figures were never asked for: only the failed list says that their number is not known
+    expect(t.client.of(FIGURES)).toHaveLength(0);
+    // the list is there again: the way stays until the figures answer, and also when they fail
+    let fail: () => void = () => undefined;
+    t.client.on(LIST, () => ({ subscriptions: [] }));
+    t.client.on(FIGURES, () => new Promise((_, reject) => (fail = () => reject(new HubError('unavailable', 503)))));
+    signal(t, 1);
+    await waitFor(() => expect(t.client.of(FIGURES)).toHaveLength(1));
+    plain();
+    await act(async () => fail());
+    plain();
+    own(t, 2);
+    signal(t, 2);
+    await waitFor(() => expect(screen.getByTestId('home.situation.subscriptions')).toHaveAttribute('data-total', '2'));
+    // a later list fails: the number of before counts nothing any more
+    t.client.on(LIST, unavailable);
+    signal(t, 3);
+    await waitFor(plain);
+  });
+
+  it('lead to the list after a failed refresh, whatever number an earlier read named', async () => {
+    const t = await world(true);
+    own(t, 0);
+    mount(t, `/o/${t.org}/situation?show=decision`);
+    await waitFor(() => expect(tileSwitch('decision')).toHaveAttribute('data-count', '6'));
+    await waitFor(() => expect(t.client.of(FIGURES)).toHaveLength(1));
+    await act(() => new Promise<void>((done) => setTimeout(done, 50)));
+    expect(screen.queryByTestId('home.situation.subscriptions')).toBeNull();
+    t.client.on(FIGURES, unavailable);
+    signal(t, 1);
+    await waitFor(plain);
   });
 
   it('name no subscription where none needs its owner', async () => {

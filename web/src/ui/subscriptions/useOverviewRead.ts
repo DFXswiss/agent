@@ -48,7 +48,7 @@ export function useOverviewRead(rangeId: string, fable: boolean) {
   const named = useNamedSummary();
   const { rows, error, reload } = useSubscriptions(false, named);
   const now = useNow(true, TICK_MS);
-  const read = useSummary(rows, rangeId, fable ? 'fable' : 'general', false);
+  const read = useSummary(rows, rangeId, fable ? 'fable' : 'general', false, error);
   const { summary } = read;
   const variant = (fable ? summary?.fable : summary?.general) ?? null;
   // while a variant just switched to is read, the page holds the other one: it lists subscriptions all the same
@@ -56,8 +56,9 @@ export function useOverviewRead(rangeId: string, fable: boolean) {
   // each number is the hub's own: none is derived from another one, and one that is not known stays unknown
   const own = summary?.requests ?? null;
   const { orgs, current } = useOrgRequests();
-  // the newest read of the figures failed: what the page holds is of an earlier read (its time stands in the card)
-  const failed = error !== null || read.failed;
+  // the newest read of the figures failed, or that of the list they wait for: what the page holds is of an earlier read
+  // (its time stands in the card)
+  const { failed } = read;
   const last = useMemo<WaitingPlaces>(() => ({ own, orgs }), [own, orgs]);
   const waiting = useMemo<WaitingPlaces>(
     () => ({ own: failed ? null : own, orgs: current ? orgs : null }),

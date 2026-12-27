@@ -123,8 +123,9 @@ export interface SummaryState {
   /** The range of the chart its course was read for (null: read without a course). */
   readonly range: string | null;
   readonly error: string | null;
-  /** The newest answered read failed, so `summary` is an earlier one: true until a read succeeds, also while "Reload"
-   *  (which takes the `error` away at once) waits for its answer. */
+  /** The newest answered read failed, or the read of the list these figures wait for (`listError`), so `summary` is an
+   *  earlier one or null: true until a read of the figures succeeds, also while "Reload" (which takes the `error` away
+   *  at once) or the figures after a list that is there again wait for their answer. */
   readonly failed: boolean;
   readonly reload: () => void;
 }
@@ -147,12 +148,14 @@ const merged = (shown: Summary, other: Summary): Summary => ({
  *  with a granted organization sends the keys of the names (`summaryTarget`), so only then the figures wait for the
  *  opened `rows` (null or still `opening`: nothing is read yet) and are read again with every new list. An answer that
  *  arrives after the rows, the range or the view changed is dropped. `addressed` false: a page that names no
- *  subscription, so no address is opened for it (`loadSummary`). */
+ *  subscription, so no address is opened for it (`loadSummary`). `listError`: why the newest read of the list failed;
+ *  the figures that wait for its rows have failed with it (`failed`). */
 export function useSummary(
   rows: readonly SubscriptionRow[] | null,
   rangeId: string | null,
   only: VariantName | null = null,
   addressed = true,
+  listError: string | null = null,
 ): SummaryState {
   const { app } = useAppEnv();
   // `cycle`: the read whose answers `summary` holds (the shown variant, then the other one of the same read)
@@ -171,6 +174,12 @@ export function useSummary(
   const named = useNamedSummary();
   // the rows the figures are read with: the operator's opened ones (their names), else none
   const basis = named ? (rows === null || rows.some(opening) ? undefined : rows) : null;
+  // no read of the figures starts after a failed list, so none would ever say that they failed; kept until a read of
+  // them succeeds, also once the list is there again
+  const blocked = named && listError !== null;
+  useEffect(() => {
+    if (blocked) setFailed(true);
+  }, [blocked]);
   // without names the figures follow their own clock and the notifications; with names every new list reads them
   const signal = useStore(selectSubscriptionSignal, app.store);
   const trigger = basis === null ? signal : null;
@@ -227,5 +236,5 @@ export function useSummary(
       if (timer !== null) clearInterval(timer);
     };
   }, [app, basis, rangeId, round, trigger, only, addressed]);
-  return { summary: found?.summary ?? null, range: found?.range ?? null, error, failed, reload };
+  return { summary: found?.summary ?? null, range: found?.range ?? null, error, failed: failed || blocked, reload };
 }

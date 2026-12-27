@@ -109,18 +109,13 @@ export function movedToList(search: URLSearchParams): string | null {
 }
 
 /** The orders of "Sort by" on `/subscriptions/all`: the ones of the hub and the alphabetical one (`SORT_ORDERS`), and
- *  the ones the heads of the former table gave: the most left first, the next reset or release first, by the state. */
-export type ListOrder = SortOrder | 'most-free' | 'reset' | 'state';
-export const LIST_ORDERS: readonly ListOrder[] = [...SORT_ORDERS, 'most-free', 'reset', 'state'];
+ *  the ones the heads of the former table gave: the most left first, the next reset or release first, by the state, and
+ *  the names, the resets and the states the other way round (`-desc`, a second click there). */
+export type ListOrder = SortOrder | 'most-free' | 'reset' | 'state' | 'name-desc' | 'reset-desc' | 'state-desc';
+const TABLE_ORDERS: readonly ListOrder[] = ['most-free', 'reset', 'state', 'name-desc', 'reset-desc', 'state-desc'];
+export const LIST_ORDERS: readonly ListOrder[] = [...SORT_ORDERS, ...TABLE_ORDERS];
 /** The same of the waiting ones: the hub's "least free first" without a choice. */
-export const WAITING_ORDERS: readonly ListOrder[] = [
-  'least-free',
-  'name',
-  'usable-again',
-  'most-free',
-  'reset',
-  'state',
-];
+export const WAITING_ORDERS: readonly ListOrder[] = ['least-free', 'name', 'usable-again', ...TABLE_ORDERS];
 
 /**
  * The entries in `order` (sorting only, none is left out; within one place by name, `byName`). In every order the own
@@ -153,6 +148,10 @@ export function inOrder(
     ),
     reset: by((entry) => entry.account.figure?.at ?? last),
     state: (a, b) => label(a).localeCompare(label(b), locale) || byName(a.row, b.row),
+    // the user's own subscription stays first and one without a time last, as in the order they turn round
+    'name-desc': (a, b) => Number(b.row.primary) - Number(a.row.primary) || byName(b.row, a.row),
+    'reset-desc': by((entry) => -(entry.account.figure?.at ?? -last)),
+    'state-desc': (a, b) => label(b).localeCompare(label(a), locale) || byName(a.row, b.row),
   };
   return [...entries].sort((a, b) => {
     const [left, right] = [owner(a), owner(b)];

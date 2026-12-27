@@ -1009,7 +1009,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   The row menu holds the one login or check the subscription asks for ("Log in now", "Check now") and, for one of another owner, "Copy ID" (C9); a row without either has no menu.
   A row of another owner's subscription says through which organization it is usable ("Shared with the organization <name>") or that it is of the operator's pool.
   The search looks through the names and stays in the state of the page, never in the address, because the names are e-mail addresses (`localSearch`, C4).
-  "Sort by" (`?sort=`): "alphabetical" (the default, by name), "least free", "usable again" (the two orders of the hub), "most free", "next reset" and "state".
+  "Sort by" (`?sort=`): "alphabetical" (the default, by name), "least free", "usable again" (the two orders of the hub), "most free", "next reset" and "state", and the other way round "alphabetical, Z to A", "latest reset" and "state, Z to A" (`name-desc`, `reset-desc`, `state-desc`).
   In every order the own ones come first, then those of other owners by organization, the operator's pool last, as the agent tool lists them ([ADR-703](../adr/703-subscriptions-my-tasks-may-use.md)).
   The filters: "Action needed" (`?waiting=1`), the category (`?category=`) and the provider (`?provider=`), the last two only while there is more than one to choose from or one is chosen.
   While the page lists nothing (no subscription, a read that runs or failed), the chosen filters alone stand, each with its chip, and "Reset".
@@ -1136,7 +1136,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
      when by the hub's `fable_state` – a used-up 5 hours, week or week of Fable blocks Fable –, the third level showing the
      5 hours, the week and the week of Fable, the (i) naming which of the two weeks is multiplied) and the control "Sort by" ("Sortieren nach"; 2026-12-04 as "Sorted by", the shared control of a full list since ADR-796; sorting only: "alphabetical" – the default,
      the own subscription first, then by name –, "least free" – by the net free figure, none last – and "usable again" –
-     usable now first, then the soonest usable again; the two orders by a figure are the hub's `orders` -; since 2026-12-26 also "most free", "next reset" and "state", which the heads of the former table gave).
+     usable now first, then the soonest usable again; the two orders by a figure are the hub's `orders` -; since 2026-12-26 also "most free", "next reset" and "state", and the names, the resets and the states the other way round, which the heads of the former table gave).
      The pages show every subscription once (§12.3b, 2026-12-02), counted in two categories by its use alone – "DFX Workspace"
      (own sessions, the pool or organizations) and "View only" (the hub's category `view`, "Nur Ansicht") –, each with
      its own first level: its count, its "net x% free" (a subscription only to look at never counts in that of DFX Workspace nor in
@@ -1879,7 +1879,7 @@ While that feature is on, the pages around it also keep what the start page offe
 - that split line names no tile, which the sub-page has not, in the words of the start page's line without its end: "{here} here, {other} in other organizations – {total} together" (`attention.overview.list.split`), while the start page keeps "…, as in the tile";
 - where none has, it names there the hub's number of the situation's tasks in this organization, which "Show all {n}" named ("{n} in this organization", `mainagent.situation.here`), and nothing while the counters are unknown;
 - on the sub-page of "Needs a decision", below its numbers, "Show all {n} subscriptions that need you" (`attention.subscriptions.all`, `home.situation.subscriptions`, `data-total`) leads to `/subscriptions/all?waiting=1` with the hub's `count` of `owner_requests`, the own ones, while there is one: the figure "Needs a decision" of the start page counts these subscriptions beside the tasks;
-  while that number is not known and the tile counts one, the link is "Go to the list of subscriptions" to `/subscriptions/all`, without a number;
+  while that number is not known (its newest read failed, or the read of the list it waits for; an older hub) and the tile counts one, the link is "Go to the list of subscriptions" to `/subscriptions/all`, without a number;
 - for an admin beside it "Show the subscriptions of your organizations that need an admin" (`home.situation.subscriptions.orgs`) leads to `/subscriptions/orgs` while the hub's `org_subscription_requests` names one; from an older hub without that number the link is the plain "Subscriptions of your organizations" while the tile counts a subscription;
 - the sub-page `/o/:org/people` names above its list the other organizations with open tasks and the hub's `open_total` of each (`overview.elsewhere`), each a link to `/o/<other>/people`, as the view "By person" of the situation view did.
 

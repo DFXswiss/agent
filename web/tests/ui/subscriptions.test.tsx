@@ -1039,6 +1039,9 @@ describe('the page', () => {
       ['most-free', 'most free'],
       ['reset', 'next reset'],
       ['state', 'state'],
+      ['name-desc', 'alphabetical, Z to A'],
+      ['reset-desc', 'latest reset'],
+      ['state-desc', 'state, Z to A'],
     ]);
     // the ones without a figure or a time stand last, by name
     const rest = [id(7), id(4), id(6), id(3), 'operator:team-b'];
@@ -1067,6 +1070,31 @@ describe('the page', () => {
       id(1),
       'operator:team-a',
     ]);
+    // the other way round, as a second click on a head of the former table: the own one first and the ones without a
+    // time last all the same
+    expect(order('name-desc')).toEqual([
+      id(2),
+      'operator:team-b',
+      'operator:team-a',
+      id(1),
+      id(3),
+      id(5),
+      id(6),
+      id(4),
+      id(7),
+    ]);
+    expect(order('reset-desc')).toEqual([id(2), 'operator:team-a', id(5), id(1), ...rest]);
+    expect(order('state-desc')).toEqual([
+      id(2),
+      id(5),
+      id(1),
+      'operator:team-a',
+      id(7),
+      id(6),
+      id(3),
+      'operator:team-b',
+      id(4),
+    ]);
     expect(order('name')[0]).toBe(id(2));
     cleanup();
     mount(t, ALL, '/subscriptions/all', 'de');
@@ -1075,7 +1103,17 @@ describe('the page', () => {
       within(german)
         .getAllByRole('option')
         .map((option) => option.textContent),
-    ).toEqual(['alphabetisch', 'am wenigsten frei', 'wieder nutzbar', 'am meisten frei', 'nächster Reset', 'Zustand']);
+    ).toEqual([
+      'alphabetisch',
+      'am wenigsten frei',
+      'wieder nutzbar',
+      'am meisten frei',
+      'nächster Reset',
+      'Zustand',
+      'alphabetisch, Z bis A',
+      'spätester Reset',
+      'Zustand, Z bis A',
+    ]);
   });
 
   it('searches the subscriptions by name: the rows of the one list', async () => {

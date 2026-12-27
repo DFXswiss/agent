@@ -257,7 +257,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - State: done
 - Action: subscriptions-summary
   - Screen: screens/subscriptions, the one place of the subscriptions (ADR-642): every figure of the page – per category and provider the number of subscriptions, "usable now:
-    x of y", "net x% free", the next release, when free again and the subscriptions that do not recover without an action (`free_again`, `not_recovering`), per subscription its figure and windows, the control "Sort by" of the list `/subscriptions/all` (alphabetical, least free, usable again; the page also orders by most free, next reset and state, which the tool leaves to the reader of its data;
+    x of y", "net x% free", the next release, when free again and the subscriptions that do not recover without an action (`free_again`, `not_recovering`), per subscription its figure and windows, the control "Sort by" of the list `/subscriptions/all` (alphabetical, least free, usable again; the page also orders by most free, next reset and state, and names, resets and states the other way round, which the tool leaves to the reader of its data;
     until ADR-796 "Sorted by") – computed by the hub (`GET /v1/me/subscriptions/summary`, SUB-SUMMARY, ADR-091 §3e).
     Written exception: the tool's line and its `not_recovering` name each subscription behind a reason, and `not_recovering` also gives its login command as `next` where `subscriptions list` asks for it, while the page's sentence below the chart gives the count per reason – reason:
     the page names the subscriptions in a list of its own, `/subscriptions/all` (the ones that ask their owner for a login or a check with `?waiting=1`), each with its state and its facts on a click;

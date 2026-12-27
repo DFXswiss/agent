@@ -301,7 +301,7 @@ function SituationScope({
   readonly requests: number;
   /** The user is an active admin of an organization with subscriptions. */
   readonly admin: boolean;
-  /** The read of the own ones has ended. */
+  /** The read of the own ones has ended, also by a failure of it or of the list it waits for. */
   readonly settled: boolean;
 }) {
   const { t, locale } = useI18n();
@@ -390,7 +390,7 @@ function SituationPage({ org }: { readonly org: string }) {
   // loaded for "Needs a decision" (the subscriptions that need their owner): the own records and, from the hub's
   // summary, the token files of an operator (`withFiles`)
   const subscriptions = useSubscriptions();
-  const summary = useSummary(subscriptions.rows, null);
+  const summary = useSummary(subscriptions.rows, null, null, true, subscriptions.error);
   const owned = useMemo(
     () => (subscriptions.rows === null ? null : withFiles(subscriptions.rows, summary.summary)),
     [subscriptions.rows, summary.summary],
@@ -407,7 +407,7 @@ function SituationPage({ org }: { readonly org: string }) {
   const requests = across?.subscription_requests ?? 0;
   const named = summary.summary?.asking ?? null;
   const asking = owned === null ? [] : ownerRequests(owned, named);
-  const settled = summary.summary !== null || summary.error !== null;
+  const settled = summary.summary !== null || summary.failed;
   // a tile shows its tasks; "By person" leads to every person
   const choose = (next: Tile) => {
     const params = new URLSearchParams(search);
@@ -441,7 +441,8 @@ function SituationPage({ org }: { readonly org: string }) {
             org={org}
             show={show}
             waiting={{
-              own: summary.summary?.requests ?? null,
+              // the number of an earlier read is not the one of now, neither to count them nor to say that none waits
+              own: summary.failed ? null : (summary.summary?.requests ?? null),
               orgs: across?.org_subscription_requests ?? null,
             }}
             requests={requests}

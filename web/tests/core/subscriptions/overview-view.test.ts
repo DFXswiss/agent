@@ -357,6 +357,10 @@ describe('the orders of the list', () => {
     expect(keys('usable-again')).toEqual(['a-own', 'b-own', 'c-own', 'none', ...others]);
     expect(keys('reset')).toEqual(['b-own', 'a-own', 'c-own', 'none', ...others]);
     expect(keys('state')).toEqual(['c-own', 'b-own', 'none', 'a-own', ...others]);
+    // the other way round among the own ones and within each owner; one without a time stays last
+    expect(keys('name-desc')).toEqual(['none', 'c-own', 'b-own', 'a-own', ...others]);
+    expect(keys('reset-desc')).toEqual(['c-own', 'a-own', 'b-own', 'none', ...others]);
+    expect(keys('state-desc')).toEqual(['a-own', 'none', 'b-own', 'c-own', ...others]);
   });
 
   it('offer the same choices for the waiting ones, "least free" first', () => {

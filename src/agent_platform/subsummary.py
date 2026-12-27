@@ -317,7 +317,7 @@ def _order(keys: list[str], variant: dict[str, Any], sort: str, entries: dict[st
     """The keys in the order of "Sorted by" (2026-12-04): "alphabetical" - the own subscription first, then by the name
     in lower case (code point order), then by key, as the page -, or the hub's rank of a figure, the subscriptions of
     one rank alphabetical. The subscriptions of other owners (ADR-703, source `shared`) follow the own ones apart, in
-    the same order among themselves, as the page lists them ("Used by your tasks, owned by others")."""
+    the same order among themselves, as the page lists them (`/subscriptions/all`)."""
     items = {item["key"]: item for item in variant["subscriptions"]}
     names = {key: _sort_name(item, entries) for key, item in items.items()}
 
