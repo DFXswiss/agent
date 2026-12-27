@@ -39,8 +39,9 @@ use it) and the caller's own use, and their `total`. Any other subscription of a
 used it in the span, with the caller's own row only and `total` null. `token_share` is always over the tokens of
 everybody on the subscription. Numbers only: no content, no name, no address (the clients name the people by the
 organization's member list; the owner's client opens its own records for names; another person's subscription is named
-by its owner, one of `shared` of `GET /v1/me/subscriptions` by its ID instead - ADR-703 section 6: every further one of
-another owner, which the clients tell by its `primary` flag alone, also one that list does not hold).
+by its owner, one of `shared` of `GET /v1/me/subscriptions` by its ID instead - ADR-703 section 6 -, which the clients
+tell by the field `primary`: true for the record of another person a form without an ID means,
+`agent_hub.subscriptions.ownuse`; also for one that list does not hold).
 
 Order: the caller's own subscriptions in the order of `GET /v1/me/subscriptions` (newest change first, those of the
 further agent programs after the first program's), then the
@@ -189,7 +190,8 @@ looked up, not all of them."""
 BY_SESSION_MAX = 500
 """The sessions of one person in one entry, the latest use first (`by_session_truncated` when more were cut)."""
 FOREIGN = (
-    "SELECT DISTINCT u.credential_id, u.owner_id, c.is_primary AND c.kind = 'claude_subscription', c.kind"
+    "SELECT DISTINCT u.credential_id, u.owner_id, c.kind = 'claude_subscription'"
+    " AND (c.id = hub.subscription_unnamed(c.owner_id, c.kind)) IS TRUE, c.kind"
     " FROM hub.subscription_usage u"
     " JOIN hub.credential c ON c.id = u.credential_id"
     " WHERE u.user_id = %s AND u.owner_id <> %s AND u.slot >= %s AND u.slot < %s ORDER BY u.owner_id, u.credential_id"

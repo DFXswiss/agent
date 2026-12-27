@@ -36,9 +36,9 @@ authorization code typed during `claude.login`). Rules:
   minutes (`TTL_BY_KIND`) and lets the device write the user's `telegram_bot` record (`CREDENTIAL_KINDS`);
 - a `program.login` (the second agent program's subscription login) goes only to a device that announced
   `login.program` - its runner handles the kind and the program's login command is there (`409 peer_outdated` with
-  that device otherwise, a central executor included); with a `slot` it logs in the subscription of that ID, one of the
-  organization's of the second program or a new further one (`_program_slot`, ADR-1882 amendment of 2026-12-24), without
-  one the owner's primary one;
+  that device otherwise, a central executor included); with a `slot` it logs in the subscription of that ID, one of
+  the owner's of the second program or a new one of an organization (`_program_slot`, ADR-1882 amendment of 2026-12-24),
+  without one the record a form without an ID means (`agent_hub.subscriptions.ownuse.unnamed`);
 - a `github.release_review` (the GitHub approval of a release, ADR-1821 section 7) comes only with the release
   approval that orders the merge (`APPROVAL_ONLY`, `agent_hub.release.review`), never through
   `POST /v1/device-requests`, and goes only to a valid central executor (`CENTRAL_ONLY`: `403 device_not_assigned` for
@@ -99,7 +99,7 @@ from agent_hub.config import LIMITS
 from agent_hub.credentials.eligibility import eligible_device_ids, eligible_users, holds, is_eligible, org_owners_held
 from agent_hub.credentials.records import (
     MAX_SUBSCRIPTIONS,
-    ORG_PRIMARY_KINDS,
+    ORG_PROGRAM_KINDS,
     PROGRAM_SUBSCRIPTION,
     device_key,
     held_subscriptions,
@@ -564,7 +564,8 @@ def bound_record(connection: Connection, request_id: UUID) -> UUID | None:
 
 
 def login_record(connection: Connection, request_id: UUID) -> UUID | None:
-    """The subscription a `program.login` names (`slot`, `_program_slot`), None for the owner's primary one; read
+    """The subscription a `program.login` names (`slot`, `_program_slot`), None for the one a form without an ID means
+    (`agent_hub.subscriptions.ownuse.unnamed`, or a new one while the owner has none); read
     without a lock by the request's primary key, as `authorizes_write` reads it."""
     row = connection.execute(
         "SELECT slot FROM hub.device_request WHERE id = %s AND kind = %s", (request_id, PROGRAM_LOGIN)
@@ -639,18 +640,18 @@ def _program_login_device(connection: Connection, device_id: UUID) -> None:
 
 
 def _program_slot(connection: Connection, device_id: UUID, owner: UUID, slot: UUID, *, org: bool, create: bool) -> None:
-    """The subscription a `program.login` names (`slot`, ADR-1882 amendment of 2026-12-24): a stored one of `owner` - of
-    the organization the request names, else the sender's own primary one - or, for an organization, a new further one
+    """The subscription a `program.login` names (`slot`, ADR-1882 amendment of 2026-12-24): a stored one of `owner` -
+    the organization the request names, else the sender - or, for an organization, a new one
     while `create`, the switch `org_program_subscriptions`, is on. Any other ID is `request_invalid` (pointer `/slot`),
-    also the one of a further one an admin removed (`records.removed`): a login never brings it back;
+    also the one of a record an admin removed (`records.removed`): a login never brings it back;
     a new one beyond the program's `MAX_SUBSCRIPTIONS` is `size_exceeded` (`program_full`) before anybody signs in. The
     device must keep the program's subscriptions by their ID (`model.program_records`): an older runner would write the
-    login into the primary record, so it is `409 peer_outdated` with that device."""
+    login into the record a form without an ID means, so it is `409 peer_outdated` with that device."""
     outdated = outdated_devices(connection, [str(device_id)], PROGRAM_RECORDS)
     if outdated:
         raise HubError("peer_outdated", detail={"devices": outdated})
     found = load_subscription(connection, slot)
-    named = found is not None and found.kind in ORG_PRIMARY_KINDS and found.owner.id == owner
+    named = found is not None and found.kind in ORG_PROGRAM_KINDS and found.owner.id == owner
     if not named and (found is not None or not org or not create):
         raise HubError("request_invalid", detail={"pointers": ["/slot"]})
     if found is None and removed(connection, owner, slot):

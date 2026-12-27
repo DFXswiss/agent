@@ -27,9 +27,9 @@ organization's share; `agent_hub.subscriptions.shared.usable_by`, the scope of `
 every one, ADR-788): source `shared`, by its ID, category `workspace`, its newest reading and the hub's states by the
 rule of a further subscription - figures only, never its owner, its name or the measuring device.
 
-A record's category is that of its use (`workspace`: the primary record, a record whose mirrored use -
-`subscription_use`, ADR-090 section 3 - names the pool or an organization, a record that does not verify; `view`:
-measure only); a token file is `workspace` (the pool uses it). Every subscription is one of Claude (`PROVIDER`),
+A record's category is that of its use (`workspace`: a record that serves the caller's own sessions, a record whose
+mirrored use - `subscription_use`, ADR-090 section 3 - names the pool or an organization, a record that does not verify;
+`view`: measure only); a token file is `workspace` (the pool uses it). Every subscription is one of Claude (`PROVIDER`),
 except the one below.
 
 While the switch `multi_agent` is on (`agent_hub.features`, the route decides) the caller's own subscription login of

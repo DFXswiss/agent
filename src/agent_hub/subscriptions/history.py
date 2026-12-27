@@ -13,16 +13,16 @@ sample stored before holds `usable` there. Its figure is 0 % free under both sta
 `agent_hub.subscriptions.summary.window_product`), so the course shows the same; no sample is rewritten (E-66).
 
 - `record_reading(connection, owner, subscription)`: after a `quota` item (`agent_hub.usage.outbox`) the sample of the
-  subscription it measured - the further one (`subscription`), or the owner's primary record (`None`): its reading
+  subscription it measured (`subscription`; `None`: the record an item without an ID means,
+  `agent_hub.subscriptions.ownuse.unnamed`): its reading
   (`agent_hub.subscriptions.store.reading_of`), `state` and `fable_state` at the reading's `fetched_at` (the rule of
-  `agent_hub.models.quotas`, the primary record with its latest limit; a limit without a known end keeps it used up
-  for an unknown time, so its states name no release, as the list's do once the windows' resets have passed). Nothing
-  without a record or a reading; a record of another owner or of the other kind (primary or not) gets no row.
+  `agent_hub.models.quotas`, with the limit its measuring device observed last; a limit without a known end keeps it
+  used up for an unknown time, so its states name no release, as the list's do once the windows' resets have passed).
+  Nothing without a record or a reading; a record of another owner gets no row.
 - `record_family_reading(connection, owner, family)`: after a `quota` item with `family` the sample of the owner's
-  own subscription login of that family (the second agent program, kept in `subscription_quota`): its reading and
-  its states by the rule of a further subscription with the limit of the family's own key (`own:<family>:<owner>`),
-  under that record's ID - never mixed into a sample of the first program's records. The course shows it as
-  the line of that program.
+  own subscription login of that family (the second agent program) an item without an ID means: its reading and
+  its states by the same rule, under that record's ID - never mixed into a sample of the first program's records. The
+  course shows it as the line of that program.
 - `record_program_reading(connection, owner, family, record)`: the same after a `quota` item that names its record
   beside the `family`, for exactly that record of the owner.
 - `record_operator(connection, device, snapshot, at)`: after an `operator_quota` item whose snapshot the hub keeps

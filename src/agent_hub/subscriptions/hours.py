@@ -2,17 +2,17 @@
 /v1/me/subscriptions/usage/hours`, from which the bar chart "Token use per hour" of "My subscriptions" is drawn.
 
 The subscriptions are those the page lists (`agent_hub.subscriptions.summary`), each in the line (category and
-provider) of the course "net free" it counts in: every subscription record of the caller - `workspace` when it is the
-primary record, its use names the pool or an organization (`hub.subscription_use`) or it does not verify (the hub's
-own verdict, `verdict_rule`; the rule of `summary._records`), else `view` - and every subscription of the caller's
-workspace (`shared.usable_by`, ADR-703, ADR-896), in `workspace`.
+provider) of the course "net free" it counts in: every subscription record of the caller - `workspace` when it
+serves the caller's own sessions, its use names the pool or an organization (`hub.subscription_use`) or it does not
+verify (the hub's own verdict, `verdict_rule`; the rule of `summary._records`), else `view` - and every subscription of
+the caller's workspace (`shared.usable_by`, ADR-703, ADR-896), in `workspace`.
 Per hour and line the tokens (the sum of the four token counts, the `tokens` of the usage overview) of:
 
 - every row of an own record (everybody's use, ADR-103 section 3);
 - every row of a workspace subscription by the sessions of its workspace organizations (`Shared.workspace`) and every
   row of the caller (ADR-896 section 2) - the rows the usage overview shows of it;
 - beside them, in `other`: the caller's own rows on every other subscription of another owner (ADR-103 section 3:
-  another person's primary record a prompt of the caller ran on, a further record released no more).
+  another person's own subscription a prompt of the caller ran on, a record released no more).
 
 Every one of the three is split by the provider of the record (`store.provider_of` of its kind), so no line mixes two
 providers. A line of `workspace` or `view` is listed when a subscription the page lists is in it, one of `other` when it

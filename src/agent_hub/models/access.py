@@ -136,8 +136,8 @@ as its fallback - and on the kind `api_key` - the one step `own` of its pinned k
 own step (`_program_order`, `program_step`; the owner decision of 2026-12-14 recorded in ADR-1027 and ADR-538): the
 owner's own `openai_api_key` or an own `openai_subscription` under `CK`. Neither record: no access with
 `combination_unavailable` and the detail `credential`; a record the session's device cannot open (no `CK`): not
-usable now, tried again after `RECHECK`; a record with a limit the hub keeps of it - under the family's own keys
-(`limits.own_key`, never the first program's) - as the first program's own record: refused by the device's runner,
+usable now, tried again after `RECHECK`; a record with a limit the hub keeps of it, under its
+ID, as the first program's own record: refused by the device's runner,
 used up, or refused by its provider for the session that runs on it; else the order names the pinned kind from the
 organization's record (`SHARED`) or the own record (`OWN`). The central
 relay is no condition of it: it serves such a session as it serves the first program's, only while a central executor

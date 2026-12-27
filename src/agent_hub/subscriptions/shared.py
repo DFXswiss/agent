@@ -233,7 +233,7 @@ def _own_only(found: Sequence[Release], private: str) -> list[Release]:
 
 ORG_PROGRAM_FAMILIES = {"openai_subscription": "openai"}
 """The subscription kind of a further program's family that an organization holds, in any number
-(`agent_hub.credentials.records.ORG_PRIMARY_KINDS`) -> the family (`agent_hub.subscriptions.store.FAMILY_KINDS`; a
+(`agent_hub.credentials.records.ORG_PROGRAM_KINDS`) -> the family (`agent_hub.subscriptions.store.FAMILY_KINDS`; a
 test keeps them equal; this module imports nothing of the subscriptions area)."""
 ORG_PROGRAM = (
     "SELECT o.credential_id, o.owner_id, o.kind FROM hub.subscription_own_use o"

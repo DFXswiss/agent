@@ -7,7 +7,8 @@ session row of `GET /v1/tasks/{task}/consumption`, from the rows of `hub.subscri
 - `access`: the session's `model_access` (`subscription`, `api_key`, `platform`; null before its first start). Only
   `subscription` is served by a subscription; any other access names the kind the session runs on instead.
 - `served`: every subscription record that served requests of the session, the latest use first (then most tokens,
-  then the ID): its `subscription_id`, `owner_id` and `primary`, its `provider` (the family of its kind, also for a
+  then the ID): its `subscription_id`, `owner_id` and `primary` (the record a form without an ID means,
+  `agent_hub.subscriptions.ownuse`), its `provider` (the family of its kind, also for a
   record of another owner, `store.provider_of`), `first_at` (the start of the first five-minute slot with a request)
   and `last_at` (the end of the last one), so both are exact to five minutes, the requests and the four
   token counts with their sum `tokens`, `token_share`: those tokens over the session's tokens
@@ -44,13 +45,14 @@ SERVED_MAX = 1000
 """The records listed per session, the latest use first (the contract's bound; a session is served by the few records
 that may serve it, so the cut is a guard, never expected; `unattributed_tokens` counts every record)."""
 SERVED = (
-    "SELECT u.session_id, u.credential_id, u.owner_id, c.is_primary, u.org_id, c.kind, min(u.slot), max(u.slot), "
+    "SELECT u.session_id, u.credential_id, u.owner_id, c.id = hub.subscription_unnamed(c.owner_id, c.kind), u.org_id,"
+    " c.kind, min(u.slot), max(u.slot), "
     + ", ".join(f"sum(u.{name})" for name in COUNTS)
     + " FROM hub.subscription_usage u JOIN hub.credential c ON c.id = u.credential_id"
-    " WHERE u.session_id = ANY(%s) GROUP BY u.session_id, u.credential_id, u.owner_id, c.is_primary, u.org_id, c.kind"
+    " WHERE u.session_id = ANY(%s) GROUP BY u.session_id, u.credential_id, u.owner_id, u.org_id, c.id"
 )
 """The records that served each session with their sums; `org_id` is the session's organization (one per session, so
-the grouping by it splits no record), and `kind` the record's own."""
+the grouping by it splits no record), and `kind` the record's own (`c.id` is the key of its row)."""
 
 
 def figures(values: tuple[Any, ...]) -> dict[str, int]:

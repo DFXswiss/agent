@@ -300,7 +300,7 @@ whether a task can start the preferred Review 2 model or for the model picker, a
 not usable. A reviewer that needs one, and its next attempt after a refusal, goes only to such a device
 (`agent_hub.operations.placement.device_for`, `agent_hub.sessions.child_retry`). It stores a `program.login` that names
 a subscription only for such a device (`agent_hub.requests.store._program_slot`, `409 peer_outdated` otherwise). The
-runner renews and reports a further record only towards a hub of `subscriptions.api` 9
+runner renews and reports a record by its ID only towards a hub of `subscriptions.api` 9
 (`agent_hub.subscriptions.device_state.API`), which is raised in the same release."""
 OWN_RECORDS = "model.own_records"
 """The runner opens the record an access order of the source `own` names (`subscription_id`, ADR-1882): several

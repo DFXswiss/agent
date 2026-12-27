@@ -725,8 +725,8 @@ _COUNTED_EVER = (
 )
 """The subscriptions of `ids` the organization counts in some span (ADR-1164 section 4): released for it now by the
 one rule (`released`, `_released`) or having served one of its sessions - one probe per named subscription that is not
-released (`_FIRST_SLOT`), whatever the number of its usage rows. A member's own primary record is never released by
-the rule and so is counted only by that probe."""
+released (`_FIRST_SLOT`), whatever the number of its usage rows. A member's record without a release
+is counted only by that probe."""
 _NEWEST_PRICES = (
     "SELECT t.tier, n.monthly_price_micro_usd, n.valid_from, n.set_by FROM unnest(%(tiers)s::text[]) AS t(tier)"
     " JOIN LATERAL (SELECT p.monthly_price_micro_usd, p.valid_from, p.set_by FROM hub.subscription_tier_price p"

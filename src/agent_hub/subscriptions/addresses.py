@@ -35,7 +35,7 @@ address in the record itself. The hub holds no key: it stores the sealed text, c
   admin's of `/subscriptions/orgs`), one request for every organization. Until then the row names the reason
   (`admins_login`, `owner_login`).
   Only a login that stored a new version clears; an idempotent repeat of stored bytes clears nothing.
-  The owner's own upload of the primary record (`PUT /v1/me/credentials/claude_subscription`) clears the same way when
+  The owner's own upload without an ID (`PUT /v1/me/credentials/claude_subscription`) clears the same way when
   it names another account or none.
   The owner's upload of a new version of the second program's record (`PUT /v1/me/credentials/openai_subscription`),
   which names no account, clears them every time.
@@ -264,8 +264,8 @@ def _records(connection: Connection, owner: UUID) -> list[tuple[str, str, int]]:
 
 
 def own_addresses(connection: Connection, user: UUID) -> list[dict[str, Any]]:
-    """`own_addresses` of `GET /v1/me/subscriptions`: the caller's subscription records, also the primary one and the
-    login of a further program, in every organization the caller is an active member of (`addresses_of`)."""
+    """`own_addresses` of `GET /v1/me/subscriptions`: the caller's subscription records of either
+    program, in every organization the caller is an active member of (`addresses_of`)."""
     orgs = [str(org.id) for org in member_orgs(connection, user)]
     if not orgs:
         return []
