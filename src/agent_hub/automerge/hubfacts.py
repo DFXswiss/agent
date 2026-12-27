@@ -1198,6 +1198,14 @@ SUMMARY_BOTH = "summary_both"
 its repository requires, the English and the German one (`rules.text.wording`). False holds Ready alone
 (`conditions.ready_wanted`, `agent_hub.operations.readying.refusal_of`); a merge never asks it, so it is no part of the
 facts key (`facts_of`). Kept facts built before it lack it, which holds nothing."""
+TEXT_VERSION = "summary-words"
+"""The version of the text check (`rules.text`): a new one has the title and text of every open pull request judged
+once more (`agent_hub.contexts.watch.text_mark`), so the task of one that breaks a new rule is told although nothing
+of the pull request moved (ADR-702, amendment of 2026-12-26)."""
+TEXT_CHECK = "text_check"
+"""The kept fact of the version (`TEXT_VERSION`) the facts `wording` and `summary_both` were judged with: the pull
+request watch takes them only from the current one (`agent_hub.contexts.watch_text`). No part of the facts key or a
+decision (`UNKEYED`, `facts_of`)."""
 GITHUB_MERGE = "github_merge"
 """The kept fact of GitHub's own two answers on the merge, `{mergeable, state}`: `mergeable` true (no conflict), false
 (a conflict) or None (not computed), and `state`, its word `mergeable_state` (`clean`, `unstable`, `blocked`, ...). Kept
@@ -1345,6 +1353,7 @@ async def build(
         **_github_merge(repo, base_ref, pull),
         # the earlier pull requests its line `Merge order` names; whether one is open is read at the decision
         holds.AFTER_PULLS: holds.after_pulls(pull.get("body"), repo, number),
+        TEXT_CHECK: TEXT_VERSION,  # what judges `wording` and `summary_both` below
     }
     if facts["fork"]:  # ADR-1661 step 5: what the approval of a fork's held runs needs beyond auto-merge's facts
         facts[FORK_APPROVAL] = fork_approval(config, pull, changed, base_ref=base_ref, default=default)
@@ -1407,8 +1416,9 @@ def head_key(repo_id: UUID | str, number: int, head_sha: str) -> str:
     return base64.urlsafe_b64encode(digest).rstrip(b"=").decode()
 
 
-UNKEYED = ("head_at",)
-"""The facts the facts key leaves out: a time of the read differs on every read (`prnotice.UNKEYED`)."""
+UNKEYED = ("head_at", TEXT_CHECK)
+"""The facts the facts key leaves out: a time of the read differs on every read (`prnotice.UNKEYED`), and the version of
+the text check says nothing of the pull request."""
 
 
 def facts_key(head: str, facts: Mapping[str, Any]) -> str:

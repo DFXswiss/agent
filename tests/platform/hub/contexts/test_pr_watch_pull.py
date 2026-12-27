@@ -18,6 +18,7 @@ from typing import Any
 
 import pytest
 
+from agent_hub.automerge import hubfacts
 from agent_hub.contexts import jobs
 from agent_hub.contexts import watch as hub_watch
 from agent_hub.crypto.encoding import format_time
@@ -268,7 +269,7 @@ def test_the_hub_decides_when_the_title_and_text_are_judged_again(
     assert mark == hub_watch.text_mark(HEAD, "develop", updated, BASE)
     # judged under the check before a summary block needed words: due again, though nothing of the pull request moved
     with monkeypatch.context() as earlier:
-        earlier.setattr(hub_watch, "TEXT_VERSION", "summary-both")
+        earlier.setattr(hubfacts, "TEXT_VERSION", "summary-both")
         before = hub_watch.text_mark(HEAD, "develop", updated, BASE)
     assert report(checkpoints, item(text=[], pull=named(text_mark=before)))[0] == 200
     assert watched(checkpoints)["items"][0]["pull"]["text_due"] is True

@@ -255,8 +255,8 @@ Every pull request text starts with the same short summary in English and in Ger
    Where a repository requires only the summary, no broken rule of a text holds a merge: its open pull requests were written before it stated any rule, and wording alone never stops their merge.
 4. **Open pull requests.**
    The watch tells the task of a linked open pull request once per text and verdict, as point 8 of the amendment of 2026-12-14 says; its notice says that the pull request does not leave draft and that no merge waits.
-   The version of the check (`agent_hub.contexts.watch.TEXT_VERSION`) is part of `text_mark`, so every open pull request is judged once more when a release brings a new rule of the check.
-   The hub names its own judgement that a text keeps the rule (`text_kept`, `agent_hub.contexts.watch_text`) only when the facts `wording` and `summary_both` are both true, so a missing block is never passed over because it holds no merge.
+   The version of the check (`hubfacts.TEXT_VERSION`) is part of `text_mark`, so every open pull request is judged once more when a release brings a new rule of the check.
+   The hub names its own judgement that a text keeps the rule (`text_kept`, `agent_hub.contexts.watch_text`) only when the facts `wording` and `summary_both` are both true and were judged with the current version of the check, so a missing block is never passed over because it holds no merge.
 5. **What the check cannot judge.**
    It finds the block, not its language or quality; that the German says the same as the English is the author's duty.
 

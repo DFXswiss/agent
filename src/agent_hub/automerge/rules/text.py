@@ -503,13 +503,15 @@ def _inline_code(line: str, replace: Callable[[str], str]) -> str:
     return "".join(out)
 
 
-def without_code(body: str, *, inline: bool = True, escaped: bool = False) -> str:
+def without_code(body: str, *, inline: bool = True, escaped: bool = False, wordless: str = "code") -> str:
     """`body` with every line of a code block replaced by a line `code` and every inline code span by the word `code`:
     code is text, not markup, and a visible block counts with every line it shows. Code blocks as GitHub renders
     them: a fence of three or more backticks or tildes, closed by a fence of the same character at least as long or
     else open to the end of the text, and an indented block (four spaces or a tab) after a blank line. `inline` false
     keeps inline code: the lane lines of an A38 review comment quote their lane id that way; with `escaped` every `<`
-    inside it becomes `CODE_LT`, so its text stays text (`visible`, `required`)."""
+    inside it becomes `CODE_LT`, so its text stays text (`visible`, `required`). `wordless`: the line put for a
+    fence and for a line of a code block without a word (`_worded`), so an empty block reads as no text
+    (`_unfilled`)."""
     out: list[str] = []
     fence: str | None = None
     indented = False
@@ -519,12 +521,14 @@ def without_code(body: str, *, inline: bool = True, escaped: bool = False) -> st
             closing = _FENCE_CLOSE.match(line)
             if closing and closing.group(1)[0] == fence[0] and len(closing.group(1)) >= len(fence):
                 fence = None
-            out.append("code")
+                out.append(wordless)
+            else:
+                out.append(_code_line(line, wordless))
             continue
         opening = _FENCE_OPEN.match(line)
         if opening:
             fence = opening.group(1)
-            out.append("code")
+            out.append(wordless)
             blank = indented = False
             continue
         if not line.strip():
@@ -534,12 +538,17 @@ def without_code(body: str, *, inline: bool = True, escaped: bool = False) -> st
         indented = _INDENTED.match(line) is not None and (blank or indented)
         blank = False
         if indented:
-            out.append("code")
+            out.append(_code_line(line, wordless))
         elif inline:
             out.append(_inline_code(line, _code))
         else:
             out.append(_inline_code(line, _escaped) if escaped else line)
     return "\n".join(out)
+
+
+def _code_line(line: str, wordless: str) -> str:
+    """The line put for the line `line` of a code block (`without_code`)."""
+    return "code" if wordless == "code" or _worded(_escaped(line)) else wordless
 
 
 def plain(line: str) -> str:
@@ -552,14 +561,16 @@ def plain(line: str) -> str:
     return _EMPHASIS.sub("", text).strip()
 
 
-def visible(body: str, *, hidden: str | None = None, inline: bool = True) -> str | None:
+def visible(body: str, *, hidden: str | None = None, inline: bool = True, wordless: str = "code") -> str | None:
     """What GitHub shows of `body` unfolded; None when a `<details>` tag has no partner. Hidden: HTML comments and the
     content of a closed `<details>`. Shown: everything else, the content of a `<details open>` and the `<summary>` of a
     shown `<details>` (as its own line, `_label`); `<details>`, `<summary>`, `<br>` and `<p>` break the line. Code is
     text (`without_code`), so a tag inside it is no tag. `hidden`: a line put where a closed `<details>` outside any
     other starts. `inline` false keeps the text of inline code with its tags escaped (`without_code`, `CODE_LT`), so the
-    lines are those of the first reading (`required`: an answer that is only inline code)."""
-    text = _sub_tags(_BREAK, "\n", _uncommented(without_code(body, inline=inline, escaped=not inline)))
+    lines are those of the first reading (`required`: an answer that is only inline code). `wordless` as for
+    `without_code`."""
+    bare = without_code(body, inline=inline, escaped=not inline, wordless=wordless)
+    text = _sub_tags(_BREAK, "\n", _uncommented(bare))
     kept: list[str] = []
     shown: list[bool] = []  # per enclosing <details>: True when it is open
     closed = 0  # how many of `shown` are False, so no tag scans the list again (module docstring "Linear time")
@@ -770,9 +781,9 @@ def _unfilled(body: str, rule: Rule) -> list[Broken]:
     """The blocks without words of the pull request text `body`, whose `<details>` are closed, under a rule that
     requires both (`rule.both`), wherever its labels stand: a block goes from its label to the next label, section or
     closed `<details>`, and a line of only tags, punctuation, spaces or a placeholder is no text (`_worded`), also
-    inside inline code."""
+    inside inline code and a code block."""
     marked: list[str] = []
-    _scan((visible(body, hidden=_HIDDEN, inline=False) or "").splitlines(), rule, marked)
+    _scan((visible(body, hidden=_HIDDEN, inline=False, wordless="") or "").splitlines(), rule, marked)
     labels: set[str] = set()
     filled: set[str] = set()
     current = ""
@@ -801,7 +812,7 @@ def _worded(line: str) -> bool:
 
 def _above_unclosed(body: str) -> str:
     """The text above the first `<details>` tag without a partner, for a text that has one (`visible` is None)."""
-    text = _uncommented(without_code(body, inline=False, escaped=True))
+    text = _uncommented(without_code(body, inline=False, escaped=True, wordless=""))
     opened: list[int] = []
     for tag in _TAG.finditer(text, 0, _upto(text, ">")):
         if tag.group(2).lower() != "details":

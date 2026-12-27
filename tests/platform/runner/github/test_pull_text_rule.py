@@ -128,6 +128,12 @@ def test_a_block_without_a_word_is_missing(markdown_only: bool) -> None:
         assert judged(f"**EN:** {empty}\n\n**DE:** Eins.\n\n" + rest) == [missing], empty
         assert judged(f"Early.\n\nEN: One.\nDE: {empty}\n\n" + rest) == [("summary_labels", True), missing], empty
     assert judged("**EN:** One.\n\n**DE: **\n\n" + rest) == [missing]
+    # a code block counts with the words in it, not with its fences
+    for block in ("```\n```", "~~~text\n\n---\n~~~", "\n    ---"):
+        assert judged(f"EN:\nOne.\n\nDE:\n{block}\n\n" + rest) == [missing], block
+        above = judged(f"EN:\nOne.\n\nDE:\n{block}\n\n<details>\n")
+        assert above[:2] == [("details_unclosed", True), missing], block
+    assert judged("EN:\nOne.\n\nDE:\n```\n<Eins>\n```\n\n" + rest) == []
     # words below a closed <details> belong to no block
     assert judged("EN:\nOne.\n\nDE:\n\n<details>\nMore.\n</details>\n\nA footer.\n\n" + rest) == [missing]
     # an unclosed <details> holds the merge, and a missing or empty block above it is named beside it
