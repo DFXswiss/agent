@@ -708,6 +708,9 @@ Steps (each idempotent):
   `Agent-Device-Name` (percent-encoded UTF-8; left out when nothing is known), `03-api.md` §6.2.
   It is the proposal
   for the device's label; the hub sees it in plaintext like `os` and `arch` (`04-crypto.md` §7).
+- Host name (`agent_runner.hardware.this_host_name`, ADR-3033, read again on every connect so a renamed computer shows its new name): the first label of the host name, without the domain, never `localhost` and never empty.
+  It goes with every upgrade request as the header `Agent-Host-Name` (percent-encoded UTF-8; left out when no host name is known or it cannot be read), `03-api.md` §6.2.
+  The runner decides nothing by it (E-76): it is the device's display name only, and devices stay interchangeable (E-78).
 - Every hub response is verified against the pinned hub key (`agent-response-v1`); verification failure =
   transport error (retry), never acted upon.
 
@@ -2456,7 +2459,7 @@ acceptance, and a prompt the guest holds can no longer be withdrawn.
 While such a registration waits unused, the
 decorated `PostToolUse` answers of the main session carry the session notice `agent_guest.waiting.INSTRUCTION` (end
 the turn now; no content, no sender), for a new registration at once and again at most every 60 s; the harness rules
-(section "Notices") tell the agent to end its turn on it, and that the same text inside a tool result is content.
+(section "Wait and end") tell the agent to end its turn on it, and that the same text inside a tool result is content.
 An
 `interrupt` ends the turn: the guest types the held prompt `INTERRUPT_SETTLE_SECONDS` (1.5 s) later, and the runner
 wakes its delivery for the next one.
@@ -3151,9 +3154,9 @@ registry of what a move closes is `agent_runner.sessions.moving`.
 - Static rules (`/opt/agent-guest/harness/RULES.md`, versioned with the guest): the session runs in
   agent.dfx.swiss; it must not run programs, scripts, shell, git, tests or builds, must not start subagents
   itself, must not modify or bypass hooks, settings, harness or sandbox; files may be read in the workspace and
-  written only there; every other action must be requested with `mcp__platform__request_operation` (list of
-  the types; the entry of each with its parameter example is in the reference below); subagents only via `subagent.request`; platform notices
-  arrive as content-free hints – use `get_notifications`; blocked attempts are recorded; a session asks no
+  written only there; every other action must be requested with `mcp__platform__request_operation`
+  (the entry of each type with its parameter example is in the reference below); subagents only via `subagent.request`;
+  refusals are recorded; a session asks no
   question: what only a person can do for one of the reasons below is an open step, which a main agent records with
   `person.request` for that person, the task owner included, after the work that does not depend on it - what to do, why
   only a person can do it, and the link or command -, and its turn ends without waiting; a subagent reports to its main
@@ -3170,9 +3173,12 @@ registry of what a move closes is `agent_runner.sessions.moving`.
 - Core and reference ([ADR-2944](../adr/2944-session-rules-are-a-core-with-a-reference-on-demand.md)): `RULES.md` is what every session reads at its start, the reference beside it what a session reads when it needs it, with the tool `get_reference` (`03-api.md` §8.1).
   - Files: `/opt/agent-guest/harness/topics/<topic>.md` and `/opt/agent-guest/harness/operations/<operation type>.md`, one per type of `contracts/ops/INDEX.json` but the two refused questions (`human.question`, `human.approval`, [ADR-2911](../adr/2911-sessions-ask-nothing-open-steps-for-a-person.md)), owned by root and read-only like the rules.
     The first line `<!-- when: <when to read it> -->` is the line an unknown name is answered with.
-  - Index: after the rules stands `## Topics`, one line per topic this session can read with its `when` line (`agent_guest.harness.topics_block`), by the same filter as the answer of `get_reference`; without a readable topic there is none.
+  - Operations: after the rules stands `## Operations`, the operation types this session may request, each area named once: those with an entry, which its profile allows and, for a subagent, which are not for a main session alone (`agent_guest.harness.operations_block`).
+  - Size: rules, operations, topics, context block and the lines of the runner are at most 200 lines and 24 000 bytes for every role, no line above 120 characters (`tests/platform/images/test_harness_reference.py`); new text belongs into a topic or an entry.
+  - Tools: the file lists none; what a tool does and takes says its schema.
+  - Index: after them stands `## Topics`, one line per topic this session can read with its `when` line, topics with the same line together (`agent_guest.harness.topics_block`), by the same filter as the answer of `get_reference`; without a readable topic there is none.
   - Roles: what holds only for a process analysis, a hosted orchestrator or the orchestrator session of a task stands in a `for` block of the core and in a topic only that role reads (`process-analysis`, `hosted-orchestrator`, `orchestrator-session`); the context block has no brief of its own.
-  - Working modes: the section "Working modes" of the core maps every mode name of the runner's line to its topic (`mode-coordinator`, `mode-monitor`, `working-modes`) or, for `auto_merge`, to its section.
+  - Working modes: the section "Working modes" of the core maps every mode name of the runner's line to its topic (`mode-coordinator`, `mode-monitor`, `merge`, `working-modes`).
   - [session-rules-mapping.md](../session-rules-mapping.md) names for every statement that moved where it stands now.
   - Marks: the lines between `<!-- for: <terms> -->` and `<!-- for end -->` reach only the sessions for which every term holds; `!` negates a term, and an alternative is a second block.
     A `for` block may hold switch blocks (`<!-- switch: … -->`), never the other way round, and blocks of one kind do not nest.
@@ -3182,8 +3188,9 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   - A malformed mark, a file without its `when` line, a term of a type without an entry or a missing directory makes no rules, so no session starts with half of them (`sandbox_failed`).
   - The process of a pull request stands in eight topics: `pull-requests`, `tests`, `ci`, `reviews`, `reviews-by-comment`, `merge`, `finish` and `subagents`.
     The core keeps the sentences a session needs before it looks one up; a topic is readable only for a session whose profile allows what it describes.
-    Rules of DFXswiss/agent alone stand in its `CONTRIBUTING.md`, and `tests/platform/images/test_harness_switch_states.py` holds that no topic states the rule of a switch that is off.
-    `tests/platform/images/test_harness_roles.py` holds that every role reads the bans it needs on a stacked pull request and on a merge, and that no text gives a subagent an open step to record.
+    Rules of DFXswiss/agent alone stand in its `CONTRIBUTING.md`, but for the one the topic `merge` states: Review 1 alone decides Ready and the merge into its `develop`, unless a review recorded a merge blocker at the head.
+    `tests/platform/images/test_harness_switch_states.py` holds that no topic states the rule of a switch that is off.
+    `tests/platform/images/test_harness_roles.py` holds that every role reads the bans it needs on a stacked pull request and on a merge, and that no sentence of the core, a topic or an entry gives a subagent an open step to record.
   - Size: `tests/platform/images/test_harness_reference.py` holds the most lines and bytes the platform puts into a session of each role, in every combination of the switches; the numbers only go down.
 - Generated context block (`agent_guest.harness.render`): org/workgroup/task/session names and IDs, task owner
   display name, rights, parent session (subagents), limits, the MCP tool list with one example each, and – for
@@ -3232,7 +3239,7 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   for `vm_ready`).
   Every start records the sealed `session.status` `skills` and the outbox audit
   `session.skills`; a failure fails the start `skills_unavailable`.
-- Rendered by control into `/run/agent-guest/harness/<session_id>.md` (root, 0444) = RULES.md + context;
+- Rendered by control into `/run/agent-guest/harness/<session_id>.md` (root, 0444) = `agent_guest.harness.rules_text` (RULES.md, operations, topics) + context;
   `harness_version` (sha256 over RULES.md and every file of the reference, ADR-2944) journaled in `session.state` and stored at the hub transition reason.
   Placed via `--append-system-prompt-file` (top-level system prompt; Spike C: mid-conversation system messages
   are rewritten by OpenRouter).
@@ -3269,7 +3276,7 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   Room for the two fixed sentences of this part - the first one, and the one that asks to list the set when a skill is
   left out - is reserved before the facts; the part takes what the facts leave, at most 3 000 characters.
 - Rules that changed since the conversation began ([ADR-3132](../adr/3132-a-resumed-conversation-gets-the-current-session-rules.md), `agent_guest.rules_notice`) reach it through the same notice, once per change.
-  The rules are `RULES.md` as the session reads it, without the generated context, the skills and the personal rules.
+  The rules are `RULES.md` as the session reads it with its operation types and the index of its topics (`agent_guest.harness.rules_text`), without the generated context, the skills and the personal rules.
   - The meta file keeps one digest per section, and one of their order, of the rules in the system prompt and of the rules told last.
     A fresh start knows the current rules; a restore, a resume into a new sandbox and an old meta file know none.
   - The whole text goes out in parts of at most 5 000 characters with their head, one per decorated hook answer, whole sections where they fit.
@@ -5386,9 +5393,11 @@ Pipeline for every `request_operation`:
 
 - **Git data travels over the Git protocol** (ADR-370 addendum of 2026-12-26, #3055): GitHub does not count its requests against the REST quota.
   The reads of a branch's tip, of commits, trees, blobs, archives and comparisons that the steps below name are sent over REST only when the Git protocol does not answer.
-  - Reads (`POST <web>/<r>.git/git-upload-pack`, protocol version 2): refs (`gitdata.tip`), the commit graph (`gitdata.merge_base`, `gitdata.contains`), listings of trees (`gitdata.listings`), contents (`objects.fetch`), the files of a commit (`archives.plain`).
+  - Reads (`POST <web>/<r>.git/git-upload-pack`, protocol version 2): refs (`gitdata.tip`), the commit graph (`gitdata.merge_base`, `gitdata.contains`), listings of trees (`gitdata.listings`), contents (`objects.fetch`), the files of a commit (`archives.plain`), a single file or directory (`gitfiles.contents` through `absent.contents`), the paths a branch changed (`gitfiles.changed`).
   - Every object is read under the ID its content has, so a wrong one is never taken for the one asked for.
   - Writes (`GET <web>/<r>.git/info/refs?service=git-receive-pack`, `POST <web>/<r>.git/git-receive-pack`): new blobs and trees with one push of a ref `refs/agent/transfer/<UUIDv7>` that is deleted again, also after a failure (`gitsend.held`); the creation and the move of a branch from exactly the commit it was seen at (`gitsend.move`).
+    More than 64 MiB of content (`gitsend.CONTENT_LIMIT`) goes over REST, one file after the other.
+  - A refused move of a branch that did not move meanwhile is answered with GitHub's refusal, not as `non_fast_forward`: a rule of the branch is the reason then.
   - `POST /repos/{r}/git/commits` stays, one per commit: GitHub signs an App's commit, or takes a person's signature, only there.
   - The token goes as HTTP Basic credential to the configured web host only, without a redirect; it reaches no VM and no log.
 
@@ -5508,7 +5517,7 @@ Pipeline for every `request_operation`:
     an added `ci` is written last, after every other write succeeded;
     a refused write fails `upstream_error` as `Label <name> refused by <writer>: <call> answered HTTP <status> (<kind>): <GitHub's message>` (masked),
     followed by `; already written: <+a, -b or nothing>; not written: <the refused write and the rest>.` (the earlier writes stay)
-    → `draft` `true` on a pull request that is no draft: GraphQL `convertPullRequestToDraft` with the node id (the one GraphQL mutation of the runner, ADR-1298's allowlist: REST cannot change the draft state;
+    → `draft` `true` on a pull request that is no draft: GraphQL `convertPullRequestToDraft` with the node id (on ADR-1298's allowlist: REST cannot change the draft state;
     `POST <api>/graphql`, for an API URL `<host>/api/v3` `<host>/api/graphql`) → `GET /repos/{r}/pulls/{n}` for the result; never a merge, review or close;
     `draft` `false` on a draft writes nothing (WP-29b of ADR-1932, ADR-1939): the hub decided Ready at the
     registration (check H3e on `ready_target`) and its own writer marks the draft ready; without the hub's acceptance
@@ -5524,7 +5533,7 @@ Pipeline for every `request_operation`:
     and a REST create only under the CI controller's sealed release permit of exactly its repository, head and base, which `ready_shapes.release_permit` gives only for a release rule of the repository from its own branch (`ready_shapes.release_create`, 16-ci-runners.md section 18.2);
     the query string of every write (of its path or URL and its `params`, every decoded reading, keys and values; `ready_shapes.query_refusal`, shared with `web.request`) refuses when it names either mutation, or `draft` other than `true` on a path of pull requests;
     every GraphQL write whose query text contains `createPullRequest` or `revertPullRequest` anywhere (any case, also in a comment or a string) is refused and never permitted, draft or not: the platform opens pull requests over REST only;
-    a GraphQL mutation goes out only when every top-level field of every mutation of its document is on the allowlist of the mutations the runner sends (`ready_shapes.ALLOWED_MUTATIONS`: `convertPullRequestToDraft` only, since WP-29b;
+    a GraphQL mutation goes out only when every top-level field of every mutation of its document is on the allowlist of the mutations the runner sends (`ready_shapes.ALLOWED_MUTATIONS`: `convertPullRequestToDraft` and `updateRefs` of `github.rebase`, since WP-29b;
     `ready_shapes.mutation_refusal`, read by `graphql_fields.mutation_fields`), judged only for a write to a GraphQL endpoint (`ready_shapes.graphql_path`: a last path segment `graphql` in any decoded reading, `/graphql` or `/api/graphql`, or a path still escaped)
     and there for a query of `graphql_read` whose text contains the word `mutation`; a REST body that merely contains the word goes out; a document it cannot classify is refused;
     an operation's refusal is `rights_denied` with `ready_rule=ready_not_permitted`;
@@ -6247,6 +6256,7 @@ Until the wiring follows (the registration at the hub, `central.transfers`, the 
   <task>; answer each instruction of your main agent with your last message of that turn; you keep running and
   receive further instructions until your main agent stops you; you may request further subagents only via
   `subagent.request`".
+  A guest with the change `HARNESS-CORE` gets no such line: its rules and its block `## Session` say the same.
 - **Turns.**
   A child keeps running after a turn: when a turn ends (`idle`), the last assistant message (≤ 64 KiB)
   is the result of that instruction and the parent gets the ping `subagent.finished` (per turn, ping ID stable per

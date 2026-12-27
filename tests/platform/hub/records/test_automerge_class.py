@@ -188,9 +188,10 @@ def test_the_store_refuses_a_class_outside_the_list_or_on_another_kind(new: stor
 
 def test_the_record_answers_its_class_and_reads_it_from_its_column() -> None:
     """`Record.api` names the class of a review (null for none) and nothing of it for another kind; the read takes the
-    column after the visual facts, before the codes, the login and the row of a pull request outside the core."""
+    column after the visual facts, before the codes, the login, the row of a pull request outside the core and the
+    review a carried record names (ADR-2930)."""
     columns = store.READ_COLUMNS.split(", ")
-    assert columns[36:] == [review_record.CLASS, "codes", "login", "pull_id"]
+    assert columns[36:] == [review_record.CLASS, "codes", "login", "pull_id", *store.CARRIED_COLUMNS.split(", ")]
     base: dict[str, Any] = {
         "id": RECORD_ID,
         "org": ORG,

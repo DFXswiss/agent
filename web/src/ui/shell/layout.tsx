@@ -11,8 +11,8 @@
 // an old link to its task below the user's private org opens `/orchestrator` instead and never makes that org the
 // active one (`core/agents/hosted-task.ts`). The user's own name is
 // written into it once its log is verified if the user has none there yet (ADR-073, `ensureOwnNameOnce`), an admin's
-// client labels its devices without a label by their hardware names (`labelUnnamedDevicesOnce`), an admin names a
-// default workgroup still called "Default" like the org and the founder a private org still called "Private" (or
+// client labels its devices without a label by their host and hardware names (`labelUnnamedDevicesOnce`), an admin
+// names a default workgroup still called "Default" like the org and the founder a private org still called "Private" (or
 // after a new own name) "Privat <own name>" (`ensureNamesOnce`), and an org in the blocking error state shows that
 // state instead of the screen. An address with the unique name of an org that reached the router untranslated (it was
 // opened before `GET /v1/me` was answered, or the name is newer than the profile, which is then read once more) becomes

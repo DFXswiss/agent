@@ -14,9 +14,11 @@ slot `passkey:<credential>`). A person may hold several.
   used first, then the dedicated ones (`approval_passkeys`), oldest first. `limit` (1 to `PAGE_MAX`) bounds both lists
   together, `after` is the `next_after` of the page before (null at the end), so every active key is reached. `first`
   names a key to put at the front: when it is an active usable key of the caller it is on the first page and on no later
-  one that names it too; any other credential ID changes nothing and is not told apart. A sign-in passkey that is not
-  usable (`approval_keys.usable`) is left out and counted in `sign_in_unusable` of its page; `total` is the number of
-  the caller's active keys without those.
+  one that names it too; any other credential ID changes nothing and is not told apart. A key that is not usable
+  (`approval_keys.usable`) is on no page; `sign_in_unusable` is the number of sign-in passkeys this page left out for
+  that reason, which a client adds up over the pages it reads. A page reads and checks its own rows and one more, so its
+  work is bounded by `limit`; the answer names no number of all keys, because only the point of each key tells whether
+  it counts, and that work would grow with the keys of the person (KONZEPT E-87).
 - `POST /v1/me/approval-passkeys/register/begin {assertion}`: like a further sign-in passkey, a session alone may not
   add one (04-crypto.md section 5.6): `assertion` is a fresh assertion of an active sign-in passkey of the caller over
   the challenge of `POST /v1/me/recovery/begin`, checked by `agent_hub.me.recovery_code` and audited as
@@ -94,16 +96,18 @@ _LISTED = {
     SIGN_IN: (
         "SELECT credential_id, public_key, created_at, last_used_at FROM hub.passkey WHERE user_id = %(user)s"
         " AND removed_at IS NULL AND credential_id <> %(first)s"
-        " AND (last_used_at < %(at)s OR (last_used_at = %(at)s AND credential_id > %(id)s))"
+        " AND last_used_at <= %(at)s AND (last_used_at < %(at)s OR credential_id > %(id)s)"
         " ORDER BY last_used_at DESC, credential_id LIMIT %(rows)s"
     ),
     DEDICATED: (
         "SELECT credential_id, public_key, created_at, created_at FROM hub.approval_passkey WHERE user_id = %(user)s"
         " AND retired_at IS NULL AND credential_id <> %(first)s"
-        " AND (created_at > %(at)s OR (created_at = %(at)s AND credential_id > %(id)s))"
+        " AND created_at >= %(at)s AND (created_at > %(at)s OR credential_id > %(id)s)"
         " ORDER BY created_at, credential_id LIMIT %(rows)s"
     ),
 }
+"""The rows of one kind after a place, in the order of the list. The first condition on the time is a range of the index
+(`passkey_user_used`, `approval_passkey_user`), so a later page begins at its place and reads no row before it."""
 _FIRST = {
     SIGN_IN: (
         "SELECT credential_id, public_key, created_at FROM hub.passkey"
@@ -114,10 +118,6 @@ _FIRST = {
         " WHERE credential_id = %s AND user_id = %s AND retired_at IS NULL"
     ),
 }
-_TOTAL = (
-    "SELECT (SELECT count(*) FROM hub.passkey WHERE user_id = %s AND removed_at IS NULL)"
-    " + (SELECT count(*) FROM hub.approval_passkey WHERE user_id = %s AND retired_at IS NULL)"
-)
 type Position = tuple[str, datetime, bytes]
 """A place in the order of the listing: the kind, the time that orders it and the credential ID; the page after it."""
 _START: dict[str, Position] = {
@@ -232,8 +232,8 @@ def listing(
     reads = (SIGN_IN, DEDICATED) if place[0] == SIGN_IN else (DEDICATED,)
     with transaction(context.pool) as connection:
         named = None if first is None else _named(connection, user_id, first)
-        page = [named] if named is not None and after is None else []
-        room = limit - len(page)
+        front = [named] if named is not None and after is None else []
+        room = limit - len(front)
         found: list[tuple[str, Any]] = []
         for read in reads:
             if len(found) <= room:
@@ -241,18 +241,17 @@ def listing(
                 values = {"user": user_id, "first": first if named is not None else b"", "at": at, "id": credential_id}
                 rows = connection.execute(_LISTED[read], values | {"rows": room + 1 - len(found)}).fetchall()
                 found += [(read, row) for row in rows]
-        counted = connection.execute(_TOTAL, (user_id, user_id)).fetchone()
     kept, more = found[:room], len(found) > room
     if kept:
         place = (kept[-1][0], kept[-1][1][3], bytes(kept[-1][1][0]))
-    page += [(read, row) for read, row in kept if read == DEDICATED or approval_keys.usable(bytes(row[1]))]
-    unusable = len(kept) + limit - room - len(page)
+    usable = [(read, row) for read, row in kept if approval_keys.usable(bytes(row[1]))]
+    signs_in = [sum(read == SIGN_IN for read, _ in keys) for keys in (kept, usable)]
+    page = [*front, *usable]
     return {
         "rp_id": context.config.public.rp_id,
         "approval_passkeys": [_key(row) for read, row in page if read == DEDICATED],
         "sign_in_passkeys": [_key(row) for read, row in page if read == SIGN_IN],
-        "sign_in_unusable": unusable,
-        "total": cast(tuple[int], counted)[0] - unusable,
+        "sign_in_unusable": signs_in[0] - signs_in[1],
         "next_after": encode_cursor(place) if more else None,
     }
 
