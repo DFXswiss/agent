@@ -194,11 +194,13 @@ organization the team's skills, the same for everybody, pinned and visible.
      one digest for the whole block - the notice carries the whole list and says that it replaces every earlier block.
      Claude Code (2.1.89 and later) adds at most 10 000 characters of a hook's context to the conversation, shared with
      the sender line, the draft pull request notice, the waiting instruction and a ping notice, so every session
-     notice holds at most 5 000 characters (`harness.notices`).
+     notice holds at most 5 000 characters (`harness.notice`).
      The part about the skills takes what the facts leave of them, at most 3 000; its first sentence and the one that
      asks to list the current set with `read_skill` when a skill is left out have their room reserved before the facts.
      It is always whole in the first notice, and only with that notice the digests of this start's set count as known.
      Facts that do not fit follow in the next notice, and the one before says so; none is cut without a word.
+     One rule holds for skills and facts: the meta file says what the conversation was last told, renewed with every
+     notice handed out, so a resume goes on with what is still untold and tells whatever differs from it.
      A program without hooks gets all of it with its first prompt.
      The current set is always what `read_skill` lists, also after a compaction.
 5. **Recorded, and loud on failure.**
@@ -384,6 +386,12 @@ The sections above state the decision as amended; this section names what change
 - A long restore note next to long facts pushed the notice over the 10 000 characters a hook adds, and the skills it
   told counted as known although the session may never have seen them.
   Every notice is bounded now, the skills' part has its room first, and facts that do not fit follow in the next notice.
+  What was told is kept per notice handed out, not only with the last one: otherwise a session suspended after every
+  prompt would read the first notice again each time, and a fact that changed back in between would stay wrong.
 - Rejected: naming `get_context` for facts that do not fit, because it does not hold every fact line; and cutting a
   long line, because the session could not know what is missing.
 - Roll-out: guest change `ADR-433-files`, in any order, since the guest answers `read_skill` itself.
+  A guest that has only #2945 on a runner with this change refuses a set with paths of one skill over 17 000 bytes: the
+  start fails `sandbox_failed` without the admins being told, where the older runner failed it `skills_unavailable` and
+  told them.
+  It ends when the guest's VM follows the golden with this change.

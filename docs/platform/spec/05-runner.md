@@ -3229,7 +3229,11 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   the draft pull request notice, the waiting instruction and a ping notice of the same answer share.
   What does not fit follows in the next hook answers, each a notice of its own; the one before says so, and a fact line
   of over 4 000 characters is told in pieces.
-  The facts become known with the last of them; a program without hooks gets all of them with its first prompt.
+  The meta file says what the conversation was last told and is renewed with every notice handed out: a resume with the
+  same facts goes on with what is still untold, also within a long line, and a fact that differs from what was last told
+  is told, also one that returned to an older value.
+  When a new start comes between two notices, unchanged facts of the older start may be told once more.
+  A program without hooks gets all of them with its first prompt.
   When the organization's skills changed (ADR-433 section 4), the first notice names the new and changed ones with their
   descriptions and the removed ones, and the meta file, which keeps one digest per known skill, records them with it.
   Room for the two fixed sentences of this part - the first one, and the one that asks to list the set when a skill is
@@ -5369,6 +5373,7 @@ Pipeline for every `request_operation`:
     ≤ 1000) → line merges (diff3 style) → only what differs from the pre-check's export (`files/import?…&replace=true&changes=true`, HOT-52 stage 4; the whole tree when the guest refuses it or there was no export) → merged blobs of protected names `POST /git/blobs` → `runner.merge_prep` (migration `0027_merge_prep`) and `runner.workspace_state`; both pruned after 7 days by `retention`
     - A head in the repository itself with an identity that may only read it: the pre-check runs once more with the identity that writes the repository (`identity.WriterNeeded`, ADR-078 addendum of 2026-12-24), else `repo_read_only`; the merge commit and its push act with the identity of the preparation (`merge_prep.acted`).
     - The merge commit of such a head and its push never go to a fork (`commit._merge_here`, `push._merge_here`): when the preparation's identity does not act, their pre-checks ask for the writing identity the same way, before `fork.route`.
+    - A generated list whose lines conflict is merged by its rows (`merge_lists`, ADR-3037); `github.rebase` does the same.
     - The contents come from the pre-check's export first, when there is one (`merge_base.fill`).
     - Then one Git fetch brings the missing blobs without a counted request (`objects.fetch`, ADR-370 addendum of 2026-12-26).
     - The tarballs are read only while more than 20 contents are missing after it (`BLOB_READS_CHEAP`), and the rest is read one blob at a time.

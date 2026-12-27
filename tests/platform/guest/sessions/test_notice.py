@@ -1,5 +1,5 @@
 """U-GST-notice: the session notice of a resumed or restored conversation (KOR-33 E2E, ADR-072 section 7;
-``sessions.notice_keys``, ``SessionManager.take_notice``, ``harness.fact_lines``/``notices``, the api.sock op
+``sessions.notice_keys``, ``SessionManager.take_notice``, ``harness.fact_lines``/``notice``, the api.sock op
 ``session.notice`` and ``hook_addons/notice.py``).
 
 The E2E run of KOR-33 showed that Claude Code keeps the system prompt of a conversation in its transcript and ignores
@@ -66,9 +66,20 @@ def changed_request() -> dict[str, Any]:
 # -- texts ---------------------------------------------------------------------------------------------------------
 
 
+def notices(
+    sentences: list[str], facts: list[str], known: list[str] | None, skills: harness.SkillsChange | None = None
+) -> list[str]:
+    """Every text of a notice, one after the other."""
+    found = [harness.notice(sentences, facts, known, skills)]
+    while found[-1].sentences or found[-1].facts:
+        left = found[-1]
+        found.append(harness.notice(left.sentences, left.facts, None, pieces=left.pieces))
+    return [one.text for one in found]
+
+
 def notice(*args: Any) -> str:
     """The text of a notice that fits one hook answer."""
-    [text] = harness.notices(*args)
+    [text] = notices(*args)
     return text
 
 
@@ -250,7 +261,7 @@ def test_changes_that_do_not_fit_give_way_to_the_sentence_that_asks_for_the_list
     exact = "\n".join([harness.SKILLS_CHANGED_SENTENCE, *(f"- {name}: {found}" for name, found in listed[:2])])
     assert harness.skills_notice(pair, len(exact)) == exact
     assert harness.skills_notice(pair, len(exact) - 1).endswith(harness.SKILLS_REST_SENTENCE)
-    # the room `notices` reserves holds the two sentences of every kind of change
+    # the room `notice` reserves holds the two sentences of every kind of change
     fixed = harness.skills_notice(pair, harness.SKILLS_FIXED_CHARS)
     assert fixed == f"{harness.SKILLS_CHANGED_SENTENCE}\n{harness.SKILLS_REST_SENTENCE}"
     many = [name for name, _ in listed]
@@ -260,7 +271,7 @@ def test_changes_that_do_not_fit_give_way_to_the_sentence_that_asks_for_the_list
 
 def test_facts_that_do_not_fit_follow_in_the_next_notice(schemas: SchemaSet) -> None:
     facts = [f"- fact {i:02d}: " + "f" * 900 for i in range(9)]
-    texts = harness.notices(["S."], facts, None)
+    texts = notices(["S."], facts, None)
     assert len(texts) == 2
     assert texts[0].startswith(f"{harness.NOTICE_PREFIX}S.\n\n{harness.FACTS_HEADING}\n- fact 00")
     assert texts[0].endswith(f"\n\n{harness.FOLLOWS_SENTENCE}")
@@ -269,7 +280,7 @@ def test_facts_that_do_not_fit_follow_in_the_next_notice(schemas: SchemaSet) -> 
     assert told_facts(texts) == facts
     # many sentences are told whole as well
     sentences = [f"{i} " + "s" * 2000 for i in range(5)]
-    texts = harness.notices(sentences, [], None)
+    texts = notices(sentences, [], None)
     assert [sum(sentence in text for text in texts) for sentence in sentences] == [1] * 5
     for text in texts:
         assert len(text) <= harness.NOTICE_CHARS
@@ -300,26 +311,26 @@ def test_every_notice_fits_claude_codes_hook_limit_with_every_other_text(schemas
     restore = json.loads((contracts / "sessions-create.request.json").read_text("utf-8"))["properties"]["restore"]
     note = "n" * restore["properties"]["note"]["maxLength"]
     contexts = [*("- " + "f" * size for size in (0, 1000, 2500, 4000)), *longest_contexts()]
-    notices = []
+    every = []
     for sentences in ([NOTE], [note], [note, sessions.RESUMED_SENTENCE]):
         for context in contexts:
             for change in (harness.SkillsChange(listed, whole=True), NO_SKILLS, None):
                 facts = context.split("\n")
-                texts = harness.notices(sentences, facts, None, change)
+                texts = notices(sentences, facts, None, change)
                 assert told_facts(texts) == facts
                 assert all(sentence in "".join(texts) for sentence in sentences)
                 assert [harness.FOLLOWS_SENTENCE in text for text in texts] == [True] * (len(texts) - 1) + [False]
                 if change is not None:
                     last = harness.SKILLS_REST_SENTENCE if change.present else harness.NO_SKILLS_SENTENCE
                     assert [text.endswith(last) for text in texts] == [True] + [False] * (len(texts) - 1)
-                notices += texts
-    for text in notices:
+                every += texts
+    for text in every:
         assert schemas.errors("mcp/objects.json#/$defs/session_notice", text) == []
     objects = json.loads((contracts / "objects.json").read_text("utf-8"))
     ping = len(pings.notice_text(999999, pings.KINDS))
     prompt = [objects["$defs"]["speaker_line"]["maxLength"], ping]
     tool = [len(waiting.INSTRUCTION), draft_pr.MAX_TEXT, ping]
-    longest = max(len(text) for text in notices)
+    longest = max(len(text) for text in every)
     assert longest <= harness.NOTICE_CHARS
     for others in (prompt, tool):
         assert longest + sum(others) + 2 * len(others) <= 10000  # "\n\n" between the texts
@@ -420,7 +431,7 @@ def test_a_long_notice_is_handed_out_text_by_text_and_the_skills_are_known_with_
     manager: sessions.SessionManager, control_client: ControlClient, api_client: ApiClient, schemas: SchemaSet
 ) -> None:
     """Review 2 of #2945: the longest restore note and facts of the contract. The digests count as known only with the
-    text that tells the skills, the facts with the last one; a start or a sentence in between loses nothing."""
+    text that tells the skills, each fact with the text that tells it; a sentence in between loses nothing."""
     md = "---\nname: a\ndescription: About a.\n---\nDo it."
     file = {"path": "SKILL.md", "content_b64u": base64.urlsafe_b64encode(md.encode()).decode().rstrip("=")}
     rules = {"context_markdown": longest_contexts()[1], "skills": [{"name": "a", "files": [file]}]}
@@ -440,35 +451,133 @@ def test_a_long_notice_is_handed_out_text_by_text_and_the_skills_are_known_with_
     first = take()
     assert first.endswith(f"{harness.SKILLS_REPLACED_SENTENCE}\n- a: About a.")
     assert manager._meta(SESSION)["skills"] == digests
-    assert "facts" not in manager._meta(SESSION)
-    take()
-    # a sentence that joins now starts the notice again, without the skills
+    texts = [first, take()]
+    assert manager._meta(SESSION)["facts"] == told_facts(texts)
+    # a sentence that joins now is told with the next text, which goes on with the facts
     manager._add_notice(SESSION, "Joined.")
-    texts = [take()]
+    texts.append(take())
+    assert texts[-1].startswith(f"{harness.NOTICE_PREFIX}Joined.\n\n{harness.FACTS_HEADING}\n")
     while manager._meta(SESSION).get("notice"):
         texts.append(take())
-    assert "Joined." in "".join(texts)
     assert told_facts(texts) == facts
-    assert "- a: About a." not in "".join(texts)
+    assert "".join(texts).count("- a: About a.") == "".join(texts).count("Joined.") == 1
     assert (manager._meta(SESSION)["facts"], manager._meta(SESSION)["skills"]) == (facts, digests)
     assert manager.take_notice(SESSION) is None
 
 
-def test_a_start_after_the_first_text_of_a_long_notice_tells_every_fact_again(
-    manager: sessions.SessionManager, control_client: ControlClient
-) -> None:
-    long = {"context_markdown": longest_contexts()[1]}
-    stage(control_client)
-    manager.create(restore_request(harness=long))
-    assert harness.FOLLOWS_SENTENCE in str(manager.take_notice(SESSION))
+def resume(manager: sessions.SessionManager, lines: list[str]) -> str | None:
+    """Suspend the session, resume it with the context ``lines`` and take the one text of a single hook answer."""
     manager.start(SESSION)
     manager.stop(SESSION, "suspended")
-    resumed = request(resume_claude_session_id=RESUME, harness=long)
-    resumed.pop("initial_prompt")
-    manager.create(resumed)
-    texts = list(iter(lambda: manager.take_notice(SESSION), None))
-    assert told_facts([str(text) for text in texts]) == current(manager, resumed)
-    assert NOTE in str(texts[0])
+    body = request(resume_claude_session_id=RESUME, harness={"context_markdown": "\n".join(lines)})
+    body.pop("initial_prompt")
+    manager.create(body)
+    return manager.take_notice(SESSION)
+
+
+def taken(manager: sessions.SessionManager) -> list[str]:
+    """Every text still pending."""
+    texts = []
+    while (text := manager.take_notice(SESSION)) is not None:
+        texts.append(text)
+    return texts
+
+
+def filled(name: str, value: str) -> str:
+    """A fact line of which two fit one notice and three do not."""
+    return f"- {name}: {value} " + "f" * 1800
+
+
+@pytest.mark.parametrize("lines", [longest_contexts()[0].split("\n"), [filled(f"fact {i}", "new") for i in range(4)]])
+def test_every_text_arrives_when_each_resume_has_one_hook_answer(
+    manager: sessions.SessionManager, lines: list[str]
+) -> None:
+    """Review 2 of #3045: a session that is suspended after one prompt reads the rest of its changed facts with the
+    next resumes instead of the first text each time, also within one long line."""
+    manager.create(request())
+    texts = []
+    while (text := resume(manager, lines)) is not None:
+        texts.append(text)
+        assert len(texts) <= 17  # 65 536 characters in pieces of 4 000
+    assert len(texts) == (17 if len(lines) == 1 else 2)
+    assert told_facts(texts) == lines
+    assert all(text.startswith(f"{harness.NOTICE_PREFIX}{sessions.RESUMED_SENTENCE}") for text in texts)
+    assert manager._meta(SESSION)["facts"][: len(lines)] == lines
+
+
+def test_a_restore_note_and_told_facts_are_not_repeated_by_a_resume(
+    manager: sessions.SessionManager, control_client: ControlClient
+) -> None:
+    lines = longest_contexts()[1].split("\n")
+    stage(control_client)
+    manager.create(restore_request(harness={"context_markdown": "\n".join(lines)}))
+    texts = [str(manager.take_notice(SESSION)), str(resume(manager, lines)), *taken(manager)]
+    assert told_facts(texts)[: len(lines)] == lines
+    assert len(told_facts(texts)) == len(manager._meta(SESSION)["facts"])
+    assert [NOTE in text for text in texts] == [True] + [False] * (len(texts) - 1)
+
+
+def test_a_fact_that_changes_back_between_two_texts_is_corrected(manager: sessions.SessionManager) -> None:
+    """Review 1 of #3045: the conversation knows the old values, is told some new ones and gets the old ones back."""
+    old, new = ([filled(name, value) for name in "abc"] for value in ("old", "new"))
+    manager.create(request(harness={"context_markdown": "\n".join(old)}))
+    assert told_facts([str(resume(manager, new))]) == new[:2]
+    texts = [str(resume(manager, old)), *taken(manager)]
+    assert told_facts(texts)[:2] == old[:2]
+    assert manager._meta(SESSION)["facts"][:3] == old
+    assert resume(manager, old) is None
+
+
+def test_a_change_between_two_texts_is_told_with_what_is_still_untold(manager: sessions.SessionManager) -> None:
+    lines = [filled(name, "new") for name in "abcd"]
+    manager.create(request())
+    assert told_facts([str(resume(manager, lines))]) == lines[:2]
+    changed = [filled("a", "newer"), *lines[1:]]
+    texts = [str(resume(manager, changed)), *taken(manager)]
+    assert told_facts(texts) == [changed[0], *lines[2:]]  # b was told and is unchanged
+    assert manager._meta(SESSION)["facts"][:4] == changed
+    # a long line that changed after its first piece is told from its start
+    first, second = (["- " + "f" * 5000 + end] for end in ("x", "y"))
+    assert f"f{harness.GOES_ON}" in str(resume(manager, first))
+    assert told_facts([str(resume(manager, second)), *taken(manager)]) == second
+
+
+def test_a_restart_of_the_control_process_between_two_texts_goes_on_with_the_next(
+    manager: sessions.SessionManager,
+    context: ControlContext,
+    fake_system: FakeSystem,
+    session_paths: sessions.Paths,
+) -> None:
+    lines = ["- " + "f" * 9000, filled("b", "new")]
+    manager.create(request())
+    first = str(resume(manager, lines))
+    restarted = sessions.SessionManager(
+        context=context,
+        system=fake_system,
+        tmux=manager.tmux,
+        driver=ClaudeCodeDriver(VERSION),
+        paths=session_paths,
+    )
+    rest = taken(restarted)
+    assert rest[0].startswith(f"{harness.NOTICE_PREFIX}{harness.CONTINUES_SENTENCE}\n\n")
+    assert told_facts([first, *rest]) == lines
+    assert manager.take_notice(SESSION) is None
+
+
+@pytest.mark.parametrize("known", [["- a: old"], None])
+def test_a_notice_of_a_guest_from_before_the_texts_is_told_whole(
+    manager: sessions.SessionManager, known: list[str] | None
+) -> None:
+    """A meta file of #2945 has no count of pieces and names the facts known before its notice."""
+    lines = [filled(name, "new") for name in "abc"]
+    manager.create(request())
+    kept = {name: value for name, value in manager._meta(SESSION).items() if name != "facts"}
+    pending = {"sentences": ["S."], "facts": lines}
+    manager._write_meta(SESSION, {**kept, **({} if known is None else {"facts": known}), "notice": pending})
+    texts = taken(manager)
+    assert texts[0].startswith(f"{harness.NOTICE_PREFIX}S.\n\n{harness.FACTS_HEADING}\n")
+    assert told_facts(texts) == lines
+    assert manager._meta(SESSION)["facts"] == lines
 
 
 def test_a_replayed_create_of_a_lost_restore_start_keeps_the_notice_unchanged(

@@ -8,7 +8,7 @@ rules ``/opt/agent-guest/harness/RULES.md`` + the context of this session; Claud
 The file reaches the model only when a conversation starts. Claude Code (2.1.330) keeps the system prompt of a
 conversation in its transcript and reuses it on ``--resume``, ignoring a new ``--append-system-prompt-file``: a
 resumed or restored conversation still sees the facts of its first start (KOR-33 E2E). What changed since then
-reaches it as a session notice instead (``notices``; ``sessions.py`` keeps it pending in the session's root-only meta
+reaches it as a session notice instead (``notice``; ``sessions.py`` keeps it pending in the session's root-only meta
 file, ``hook_addons/notice.py`` attaches it once to the first decorated hook answer, and what one answer cannot hold to
 the next ones): the sentence about what changed and every fact line (``fact_lines``) the conversation does not know
 yet.
@@ -41,7 +41,7 @@ The context block has a fixed structure (decisions/GST-02.md):
    and one line per skill of the organization's commit-pinned set with its name and description, so no text of a skill
    starts a block of the platform. The session reads the ``SKILL.md`` and the other files with ``read_skill`` when it
    needs them. The lines are no fact lines; a resumed or restored conversation that knows other skills (or none) is
-   told what changed through the session notice (``notices(..., skills=...)``, ``sessions.notice_keys``)
+   told what changed through the session notice (``notice(..., skills=...)``, ``sessions.notice_keys``)
 7. ``# Personal rules of the task owner`` (only when the request carries ``harness.personal_rules``, ADR-344): the
    task owner's own rules verbatim, the last block of the file, so a heading of the user's text never splits a block
    of the platform. They are no fact lines: a resumed conversation keeps the rules of its first start like the rest
@@ -67,10 +67,10 @@ Interface:
 * ``TOOLS`` - ``(name, purpose, example arguments)`` of every platform tool
 * ``fact_lines(facts, context_markdown) -> list[str]`` - the fact lines of blocks 2 and 3 (headings and blank lines
   left out)
-* ``notices(sentences, current, known, skills=None) -> list[str]`` - the session notice: ``NOTICE_PREFIX``, the
-  sentences, the lines of ``current`` that are not in ``known`` (all of them when ``known`` is None: the
-  conversation's facts are unknown) and, with ``skills``, what changed in the organization's skills
-  (``SkillsChange``); one text, or several when it is over ``NOTICE_CHARS``
+* ``notice(sentences, current, known, skills=None, pieces=None) -> Notice`` - the next text of the session notice:
+  ``NOTICE_PREFIX``, the sentences, the lines of ``current`` that are not in ``known`` (all of them when ``known`` is
+  None: the conversation's facts are unknown) and, with ``skills``, what changed in the organization's skills
+  (``SkillsChange``); with it what is over ``NOTICE_CHARS`` and left to the next text
 * ``skills_block(skills) -> list[str]`` - block 6a as lines
 * ``skills_notice(change, room) -> str`` - the part of a notice about the skills, within ``room`` characters
 """
@@ -131,7 +131,7 @@ SKILLS_FIXED_CHARS = (
 )
 """The least ``skills_notice`` needs: its first sentence and the one that asks for the list."""
 NOTICE_CHARS = 5000
-"""Every session notice (``notices``): Claude Code (2.1.89 and later) adds at most 10 000 characters of a hook's
+"""Every session notice (``notice``): Claude Code (2.1.89 and later) adds at most 10 000 characters of a hook's
 ``additionalContext`` to the conversation, and the other texts of the same answer share them - with an accepted prompt
 the sender line (at most 2048), with a tool's answer the draft pull request notice (``hook_addons/draft_pr.MAX_TEXT``,
 4096) and the waiting instruction, with each a ping notice (``hooks.py`` joins them;
@@ -527,37 +527,51 @@ def _taken(waiting: list[str], room: int) -> list[str]:
     return taken
 
 
-def notices(
+@dataclass(frozen=True)
+class Notice:
+    """One text of the session notice and what it leaves to the next one (``notice``)."""
+
+    text: str
+    sentences: list[str]
+    """The sentences not told yet."""
+    facts: list[str]
+    """The fact lines not told whole yet."""
+    pieces: int
+    """How many pieces (``_pieces``) of the first of ``facts`` were told."""
+
+
+def notice(
     sentences: Sequence[str],
     current: Sequence[str],
     known: Sequence[str] | None,
     skills: SkillsChange | None = None,
-) -> list[str]:
-    """The session notice (see the module docstring) as the texts that are handed out one after the other, each of at
-    most ``NOTICE_CHARS`` characters; nearly always one. They tell every line of ``current`` that is not in ``known``
-    (all when that is None): what does not fit follows in the next text, and the text before says so
-    (``FOLLOWS_SENTENCE``). ``skills`` (ADR-433 section 4): what changed in the organization's skills since the
-    conversation learned them, always whole in the first text: ``SKILLS_FIXED_CHARS`` are reserved for it before the
+    pieces: int | None = None,
+) -> Notice:
+    """The next text of the session notice (see the module docstring), of at most ``NOTICE_CHARS`` characters. It tells
+    the ``sentences`` and every line of ``current`` that is not in ``known`` (all when that is None); what does not fit
+    is left to the next text, and this one says so (``FOLLOWS_SENTENCE``). ``pieces``: the ``Notice.pieces`` of the text
+    before, None for the first text. ``skills`` (ADR-433 section 4): what changed in the organization's skills since the
+    conversation learned them, always whole in this text: ``SKILLS_FIXED_CHARS`` are reserved for it before the
     facts, and it takes what they leave, at most ``SKILLS_NOTICE_CHARS``. A sentence is at most as long as the
     ``restore.note`` of the contract (4096), so the first one always fits next to the reserved part."""
-    told = list(sentences or [CHANGED_SENTENCE])
-    facts = [piece for line in current if known is None or line not in known for piece in _pieces(line)]
-    limit = NOTICE_CHARS - len(FOLLOWS_SENTENCE) - 2
-    texts: list[str] = []
-    while told or facts:
-        reserved = 0 if skills is None else SKILLS_FIXED_CHARS + 2
-        text = NOTICE_PREFIX + (told.pop(0) if told else CONTINUES_SENTENCE)
-        text = " ".join([text, *_taken(told, limit - reserved - len(text))])
-        shown = _taken(facts, limit - reserved - len(text) - 2 - len(FACTS_HEADING))
-        if shown:
-            text += "\n\n" + "\n".join([FACTS_HEADING, *shown])
-        if told or facts:
-            text += f"\n\n{FOLLOWS_SENTENCE}"
-        if skills is not None:
-            text += "\n\n" + skills_notice(skills, min(SKILLS_NOTICE_CHARS, NOTICE_CHARS - len(text) - 2))
-            skills = None
-        texts.append(text)
-    return texts
+    told = list(sentences or [CHANGED_SENTENCE if pieces is None else CONTINUES_SENTENCE])
+    facts = [line for line in current if known is None or line not in known]
+    done = pieces or 0
+    waiting = [piece for line in facts for piece in _pieces(line)][done:]
+    limit = NOTICE_CHARS - len(FOLLOWS_SENTENCE) - 2 - (0 if skills is None else SKILLS_FIXED_CHARS + 2)
+    text = NOTICE_PREFIX + told.pop(0)
+    text = " ".join([text, *_taken(told, limit - len(text))])
+    shown = _taken(waiting, limit - len(text) - 2 - len(FACTS_HEADING))
+    if shown:
+        text += "\n\n" + "\n".join([FACTS_HEADING, *shown])
+    if told or waiting:
+        text += f"\n\n{FOLLOWS_SENTENCE}"
+    if skills is not None:
+        text += "\n\n" + skills_notice(skills, min(SKILLS_NOTICE_CHARS, NOTICE_CHARS - len(text) - 2))
+    done += len(shown)
+    while facts and done >= len(_pieces(facts[0])):
+        done -= len(_pieces(facts.pop(0)))
+    return Notice(text, told, facts, done)
 
 
 def context_markdown(

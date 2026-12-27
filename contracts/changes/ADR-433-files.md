@@ -19,9 +19,10 @@ It changes what [ADR-433-on-demand](ADR-433-on-demand.md) says about the paths o
 
 ## Session notice (`mcp/objects.json#/$defs/session_notice`)
 - The shape is unchanged.
-  Every notice holds at most 5 000 characters; facts that do not fit follow in the next hook answers, each a notice of its own.
+  Every notice holds at most 5 000 characters; facts that do not fit follow in the next hook answers, each a notice of its own, also after a suspend and resume in between.
 
 ## Order
 Any order.
 - The guest answers `read_skill` itself, so no runner and no hub reads the new fields.
 - A guest that has `ADR-433-on-demand` but not this change refuses a set with paths of one skill over 17 000 bytes; it takes such a set once its VM follows the golden with this change.
+  Until then a runner with this change sends it such a set, and the start fails `sandbox_failed` without the admins being told; an older runner failed it `skills_unavailable` and told them.
