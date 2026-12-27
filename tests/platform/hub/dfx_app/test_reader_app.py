@@ -218,7 +218,7 @@ def test_a_query_reads_with_a_read_only_token_of_exactly_its_repository(app: Rea
     (mint,) = github.mints()
     assert mint.body == {"repositories": ["app"], "permissions": dict(load().operations["pulls.read"].permissions)}
     assert "write" not in mint.body["permissions"].values()
-    assert app.guard.remaining == 4999
+    assert app.guard.reading("graphql", github.clock[0]).remaining == 4999
 
 
 def test_the_readers_own_queries_pass_the_provider_unchanged(app: ReaderApp, github: GitHub) -> None:
@@ -346,7 +346,7 @@ def test_a_query_answer_without_rate_limit_is_taken_as_it_is(app: ReaderApp, git
     github.answers[("POST", "/graphql")] = (200, {"data": {"repository": {"id": "R_9"}}}, {})
     answer = _run(app.graphql(QUERY, {"owner": "DFXswiss", "name": "agent"}))
     assert answer.data == {"repository": {"id": "R_9"}}  # type: ignore[attr-defined]
-    assert app.guard.remaining is None
+    assert app.guard.reading("graphql", github.clock[0]).remaining is None
 
 
 def test_each_failed_rest_read_is_the_readers_error(app: ReaderApp, github: GitHub) -> None:
