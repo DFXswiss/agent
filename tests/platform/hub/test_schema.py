@@ -255,6 +255,9 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             # 20261223215905_merge_freeze_revision)
             ("merge_freeze_revision",),
             ("nonce_owner",),
+            # V54, migration 20261226160742_operation_counts: the operations' delta rows and their fold
+            ("operation_count_delta",),
+            ("operation_count_fold",),
             ("request_nonce_owner",),
             # the core pull request of a link's auto-merge setting (ADR-695 section 1 amendment of 2026-12-22,
             # migration 20261222193551_pr_link_auto_merge_pull)
@@ -292,6 +295,9 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             # the token use of a subscription per hour (ADR-103 section 6, migration
             # 20261225031248_subscription_usage_hour)
             ("subscription_usage_hour",),
+            # what is added to an hour in the day sums (ADR-2880, migration 20261226115432_usage_day)
+            ("subscription_usage_late",),
+            ("token_usage_late",),
             # the completion order of a record's done moves (ADR-1882 amendment, migration
             # 20261223200001_transfer_login_replay_order)
             ("subscription_transfer_item_done_seq",),

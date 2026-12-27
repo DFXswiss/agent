@@ -4,17 +4,20 @@
 // (one write of its fields, the pending mark, the backlog read again, a refusal in words), creating, starting,
 // completing and archiving a sprint with what the hub moved said in words, the full list of a part, a board without
 // sprints, and on the board the sprint choice and the sprint's health. With the switch off the backlog is no view.
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
+import type { ReactNode } from 'react';
 import { createMemoryRouter, Outlet, RouterProvider, useLocation } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createI18n, type Locale } from '../../../src/core/i18n';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { putTasks, type TaskRow } from '../../../src/core/store/slices/tasks';
+import { putTypes } from '../../../src/core/store/slices/work';
 import { formatDay } from '../../../src/core/work/days';
 import { WORK_MANAGEMENT } from '../../../src/core/work/features';
 import { I18nProvider } from '../../../src/ui/i18n';
 import { BacklogPartScreen } from '../../../src/ui/screens/backlog/BacklogPartScreen';
 import { BacklogScreen } from '../../../src/ui/screens/backlog/BacklogScreen';
+import { useOpenSprints } from '../../../src/ui/screens/backlog/parts';
 import { BoardScreen } from '../../../src/ui/screens/board/BoardScreen';
 import type { TopicViewContext } from '../../../src/ui/screens/topics/context';
 import { AppEnvProvider } from '../../../src/ui/shell/context';
@@ -1268,6 +1271,13 @@ describe('a refused move and the sprint it named', () => {
     plan(C, S2);
     // a type this browser has not read counts as a standard one, which follows no parent
     expect(await screen.findByTestId('backlog.task.refused')).toHaveTextContent('Sprint 2 no longer takes tasks');
+    // the type read as one of sub-tasks: its tasks follow their parent, and the next refusal says so
+    await act(async () =>
+      putTypes(w.t.store, w.t.org, { [parent]: { level: 'subtask', icon: 'feature', color: 'blue' } }),
+    );
+    fireEvent.click(screen.getByTestId('backlog.task.refused.dismiss'));
+    plan(C, S2);
+    expect(await screen.findByTestId('backlog.task.refused')).toHaveTextContent('of its parent');
   });
 });
 
@@ -1438,21 +1448,35 @@ describe('the open sprints on the board', () => {
     expect(await screen.findByTestId('board.sprint.health.goal')).toHaveTextContent('Goal: Every refund within a day');
   });
 
-  it('writes nothing of a read answered after the page closed', async () => {
+  it('shows nothing of a board that answers or fails after another board was chosen', async () => {
     const w = await backlogWorld();
-    shownOnBoard(w);
+    const other = '0190f000-0000-7000-8000-00000000b002';
+    const OTHER = `GET /v1/orgs/${w.t.org}/boards/${other}/sprints`;
+    const wrapper = ({ children }: { readonly children: ReactNode }) => (
+      <I18nProvider value={createI18n('en')}>
+        <AppEnvProvider value={{ app: w.t.app, credentials: {} as never, origin: 'https://agent.test' }}>
+          {children}
+        </AppEnvProvider>
+      </I18nProvider>
+    );
     for (const end of ['answered', 'failed'] as const) {
-      const read = held<unknown>();
-      w.t.client.on(SPRINTS(w), () => read.promise);
-      const asked = w.t.client.of(SPRINTS(w)).length;
-      mount(w.t, '/board');
-      await waitFor(() => expect(w.t.client.of(SPRINTS(w))).toHaveLength(asked + 2));
-      cleanup();
-      await act(async () => {
-        if (end === 'answered') read.resolve({ sprints: [], next_before: null, total: 0 });
-        else read.reject(new HubError('unavailable', 503));
+      const [first, second] = [held<unknown>(), held<unknown>()];
+      w.t.client.on(SPRINTS(w), () => first.promise);
+      w.t.client.on(OTHER, () => second.promise);
+      const open = renderHook(({ board }: { readonly board: string }) => useOpenSprints(w.t.org, board), {
+        wrapper,
+        initialProps: { board: BOARD },
       });
-      expect(document.body).toHaveTextContent('');
+      open.rerender({ board: other });
+      // the first board answers late: the page still waits for the chosen one
+      await act(async () => {
+        if (end === 'answered') first.resolve({ sprints: [sprintBody(S1, 1, 'active')], next_before: null, total: 1 });
+        else first.reject(new HubError('unavailable', 503));
+      });
+      expect(open.result.current).toEqual({ sprints: null, error: null });
+      await act(async () => second.resolve({ sprints: [], next_before: null, total: 0 }));
+      expect(open.result.current).toEqual({ sprints: [], error: null });
+      open.unmount();
     }
   });
 });

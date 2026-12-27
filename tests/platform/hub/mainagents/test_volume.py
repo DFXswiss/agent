@@ -1,8 +1,8 @@
 """U-HUB-mainagents (volume, E-02/E-19): 6 000 open and 12 000 closed tasks of 300 people in 50 workgroups, each open
 task with 4 subagents (2 of them running), read page by page - the people of the caller complete and in order without
 duplicates, their counters equal to the stored records, a person's main agents complete and newest first, each page
-within a generous time bound, and the plans of both reads use the partial index `task_open_owner` (ADR-095 section 5;
-KOR-52).
+within a generous time bound, and the plans of both reads use a partial index of the open tasks: `task_open_owner`
+(ADR-095 section 5; KOR-52) or, for the reads of the other people, `task_wg_open`.
 
 The seed is quieted before the reads (`tests/platform/hub/quiet.py`, CONTRIBUTING), so the plans are judged on fresh
 statistics, as production's analyzed tables give them. Production keeps every closed task (E-66), so most of an
@@ -10,7 +10,11 @@ organization's tasks are closed; `CLOSED` keeps that proportion at two closed ta
 closed tasks the reads of the other people need so large a share of the table that a sequential scan is the cheaper
 plan on fresh statistics: with 3 000 closed tasks the planner chose one for `OTHERS` and `OTHERS_AFTER` (4.9 and 4.6 ms
 against 8.9 and 3.3 ms through the index on the stale statistics of the seed), with 6 000 it still did, from 9 000 on it
-took `task_open_owner` for all four reads (measured on a 4-core work VM, PostgreSQL 16)."""
+took `task_open_owner` for all four reads (measured on a 4-core work VM, PostgreSQL 16).
+
+Since #2892 `task_wg_open` holds the open tasks by workgroup. For `OTHERS` and `OTHERS_AFTER` the planner's costs of the
+two indexes lie 4 % apart, so either may win: a page took 1.3 ms by `task_open_owner` and 2.8 ms by `task_wg_open`
+(1-core work VM, PostgreSQL 16.16). Neither reads a closed task, which is what the plans are judged for."""
 
 from __future__ import annotations
 
@@ -38,6 +42,8 @@ CHILDREN = 4
 PAGE_SECONDS = 5.0
 """Generous: the work device runs other suites in parallel; a page takes milliseconds on an idle machine."""
 INDEX = "task_open_owner"
+OPEN_INDEXES = (INDEX, "task_wg_open")
+"""The partial indexes of the open tasks; the reads of the other people may take either (module docstring)."""
 NAME_INDEX = "event_task_agent_name"
 EVENTS = 1000
 """Session events of each open task of the busy person: its name event lies far behind them."""
@@ -200,15 +206,15 @@ def test_hundreds_of_people_with_thousands_of_main_agents(
         listed = next(row for row in found if row["owner_id"] == owner)
         assert len(items) == listed["agents"]
         assert all(item["attention"] is not None for item in items)
-    # both reads use the partial index of the open tasks
+    # both reads use a partial index of the open tasks
     with situation.hub.pool.connection() as connection:
         values = read.people_values(connection, UUID(org), UUID(reader.id), UUID(owners[1]))
         statement, arguments = read.main_agents_query(
             connection, UUID(org), UUID(reader.id), owner=UUID(owners[2]), before=None, limit=read.LIST_MAX
         )
-    for condition in (read.OWN, read.OTHERS, read.OTHERS_AFTER):
+    for condition, indexes in ((read.OWN, (INDEX,)), (read.OTHERS, OPEN_INDEXES), (read.OTHERS_AFTER, OPEN_INDEXES)):
         plan = _plan(situation, read.people_statement(condition), {**values, "limit": read.LIST_MAX + 1})
-        assert INDEX in plan, plan
+        assert any(index in plan for index in indexes), plan
     plan = _plan(situation, statement, arguments)
     assert INDEX in plan, plan
     assert NAME_INDEX in plan, plan  # the name of a task is found without walking its event history

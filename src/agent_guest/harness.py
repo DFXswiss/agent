@@ -2,15 +2,18 @@
 
 The control process renders ``/run/agent-guest/harness/<session_id>.md`` (root, 0444, directory 0711) = the static
 rules ``/opt/agent-guest/harness/RULES.md`` + the context of this session; Claude Code gets it through
-``--append-system-prompt-file``. ``harness_version`` is the SHA-256 hex of ``RULES.md`` (journaled in
-``session.state``).
+``--append-system-prompt-file``. Beside ``RULES.md`` lies the reference (ADR-2944), the rules a session reads on demand
+with the tool ``get_reference`` (``reference.py``): ``topics/<topic>.md`` and ``operations/<operation type>.md``, each
+starting with the line ``<!-- when: <when to read it> -->``. ``harness_version`` is the SHA-256 hex over ``RULES.md``
+and every file of the reference (journaled in ``session.state``).
 
 The file reaches the model only when a conversation starts. Claude Code (2.1.330) keeps the system prompt of a
 conversation in its transcript and reuses it on ``--resume``, ignoring a new ``--append-system-prompt-file``: a
 resumed or restored conversation still sees the facts of its first start (KOR-33 E2E). What changed since then
 reaches it as a session notice instead (``notice``; ``sessions.py`` keeps it pending in the session's root-only meta
-file, ``hook_addons/notice.py`` attaches it once to the first decorated hook answer): the sentence about what
-changed and every fact line (``fact_lines``) the conversation does not know yet.
+file, ``hook_addons/notice.py`` attaches it once to the first decorated hook answer, and what one answer cannot hold to
+the next ones): the sentence about what changed and every fact line (``fact_lines``) the conversation does not know
+yet.
 
 The context block has a fixed structure (decisions/GST-02.md):
 
@@ -50,8 +53,13 @@ Interface:
 
 * ``SessionFacts`` - the guest-side facts of blocks 3, 5 and 6 (``profile_name``: the name of the session's rights
   profile, None without one; ``brief``: the profile's ``brief``, None without one)
-* ``load_rules(path=RULES_FILE) -> Rules`` - text and ``harness_version`` (the SHA-256 of the file, whichever switches
-  are on)
+* ``load_rules(path=RULES_FILE) -> Rules`` - text, ``harness_version`` (over the files, whichever switches are on) and
+  the reference beside the file (``topics``, ``operations``)
+* ``Audience`` - who reads the rules, derived from what the start request holds (``Audience.of(depth, profile)``)
+* ``addressed(text, audience) -> str`` - the rules as this audience reads them: a block between
+  ``<!-- for: <terms> -->`` and ``<!-- for end -->`` holds while every term holds and no ``!term`` does. A ``for`` block
+  may contain switch blocks, never the other way round
+* ``selected(text, audience, switches) -> str`` - ``addressed`` and then ``switched``: what a session reads
 * ``switched(text, on=frozenset()) -> str`` - the rules as a session reads them while the switches ``on`` are on: a
   block between ``<!-- switch: <condition> -->`` and ``<!-- switch end -->`` holds while every switch its condition
   names is on and every ``!name`` is off (only ``RULE_SWITCHES``, blocks not nested); the marker lines never reach a
@@ -66,9 +74,10 @@ Interface:
 * ``TOOLS`` - ``(name, purpose, example arguments)`` of every platform tool
 * ``fact_lines(facts, context_markdown) -> list[str]`` - the fact lines of blocks 2 and 3 (headings and blank lines
   left out)
-* ``notice(sentences, current, known, skills=None) -> str`` - the session notice: ``NOTICE_PREFIX``, the sentences,
-  the lines of ``current`` that are not in ``known`` (all of them when ``known`` is None: the conversation's facts
-  are unknown) and, with ``skills``, what changed in the organization's skills (``SkillsChange``)
+* ``notice(sentences, current, known, skills=None, pieces=None) -> Notice`` - the next text of the session notice:
+  ``NOTICE_PREFIX``, the sentences, the lines of ``current`` that are not in ``known`` (all of them when ``known`` is
+  None: the conversation's facts are unknown) and, with ``skills``, what changed in the organization's skills
+  (``SkillsChange``); with it what is over ``NOTICE_CHARS`` and left to the next text
 * ``skills_block(skills) -> list[str]`` - block 6a as lines
 * ``skills_notice(change, room) -> str`` - the part of a notice about the skills, within ``room`` characters
 """
@@ -80,10 +89,12 @@ import json
 import os
 import re
 import tempfile
-from collections.abc import Sequence
-from dataclasses import dataclass
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+
+from agent_guest import profiles
 
 RULES_FILE = "/opt/agent-guest/harness/RULES.md"
 FILE_MODE = 0o444
@@ -105,6 +116,10 @@ SKILLS_CHANGED_SENTENCE = (
     "The organization's skills of this session changed; read a skill of this list again with"
     " `mcp__platform__read_skill` before you use it, also when you read it earlier:"
 )
+SKILLS_REMOVED_SENTENCE = (
+    "Skills of the organization were removed from this session; a skill of this list no longer applies, also when you"
+    " read it earlier:"
+)
 SKILLS_REPLACED_SENTENCE = (
     f"The organization's skills of this session; this list replaces every earlier `{SKILLS_HEADING}` block; read a"
     " skill of this list again with `mcp__platform__read_skill` before you use it, also when you read it earlier:"
@@ -118,13 +133,24 @@ SKILLS_REST_SENTENCE = (
 )
 SKILLS_NOTICE_CHARS = 3000
 """The part of a session notice about the skills (``skills_notice``)."""
+SKILLS_FIXED_CHARS = (
+    max(map(len, (SKILLS_CHANGED_SENTENCE, SKILLS_REMOVED_SENTENCE, SKILLS_REPLACED_SENTENCE)))
+    + 1
+    + len(SKILLS_REST_SENTENCE)
+)
+"""The least ``skills_notice`` needs: its first sentence and the one that asks for the list."""
 NOTICE_CHARS = 5000
-"""A session notice with a part about the skills: Claude Code (2.1.89 and later) adds at most 10 000 characters of a
-hook's ``additionalContext`` to the conversation, and the other texts of the same answer share them - with an accepted
-prompt the sender line (at most 2048), with a tool's answer the draft pull request notice (``hook_addons/
-draft_pr.MAX_TEXT``, 4096) and the waiting instruction, with each a ping notice (``hooks.py`` joins them;
-``tests/platform/guest/sessions/test_notice.py`` sums the bounds). The skills take what the facts leave of it; the facts
-themselves are never cut (ADR-433 section 4)."""
+"""Every session notice (``notice``): Claude Code (2.1.89 and later) adds at most 10 000 characters of a hook's
+``additionalContext`` to the conversation, and the other texts of the same answer share them - with an accepted prompt
+the sender line (at most 2048), with a tool's answer the draft pull request notice (``hook_addons/draft_pr.MAX_TEXT``,
+4096) and the waiting instruction, with each a ping notice (``hooks.py`` joins them;
+``tests/platform/guest/sessions/test_notice.py`` sums the bounds)."""
+FACT_CHARS = 4000
+"""A longer fact line is told in pieces of this length (``_pieces``); one piece always fits a notice of its own."""
+GOES_ON = "…"
+"""Ends a piece of a fact line that goes on, and starts the one that continues it."""
+FOLLOWS_SENTENCE = f"More follows in the next session notice; a line that ends with `{GOES_ON}` goes on there."
+CONTINUES_SENTENCE = "This continues the session notice before."
 GITHUB_CONNECTED = (
     "- GitHub of the task owner: connected as {login}; it acts only in the workgroups the owner released it to"
 )
@@ -153,6 +179,29 @@ SWITCH_LINE = re.compile(r"<!-- switch: (!?[a-z_]+(?: !?[a-z_]+)*) -->")
 """The line that opens a block of the rules file: its lines hold while every named switch is on and every ``!name`` is
 off."""
 SWITCH_END = "<!-- switch end -->"
+FOR_LINE = re.compile(r"<!-- for: (\S+(?: \S+)*) -->")
+"""The line that opens a block for some sessions only (``addressed``): its lines hold while every term holds and no
+``!term`` does - a conjunction, like ``SWITCH_LINE``; an alternative is a second block."""
+FOR_END = "<!-- for end -->"
+FOR_START = "<!-- for"
+WHEN_LINE = re.compile(r"<!-- when: (\S(?:.*\S)?) -->")
+"""The first line of every reference file: when to read it."""
+ROLE_TERMS = frozenset({"main", "subagent", "hosted", "analysis", "orchestrator"})
+"""The roles: a main session or a subagent, and the three main sessions with a brief of their own (blocks 5 to 5b)."""
+MODE_TERMS = frozenset({"monitor", "coordinator"})
+"""The working modes a block may name. The guest does not know them reliably: the runner writes them as text into the
+context (``agent_runner.modes.session_request``), a person or the hub switches them while the session runs, and a
+resumed conversation keeps its first prompt. So a mode never hides a rule: ``mode`` and ``!mode`` both hold."""
+TOOL_PREFIX = "tool:"
+TOOL_TERMS = frozenset(TOOL_PREFIX + name for name in profiles.ORCHESTRATOR_WITHHELD)
+"""The agent's own tools a profile can withhold (``profiles.disallowed_tools``). ``WebSearch`` is none of them: it also
+depends on the model access, which the rules state."""
+OP_PREFIX = "op:"
+OP_TERM = re.compile(r"op:[a-z0-9_]+(?:\.[a-z0-9_]+)+")
+TOPICS_DIR = "topics"
+OPERATIONS_DIR = "operations"
+ENTRY_NAME = re.compile(r"[a-z0-9][a-z0-9_.-]{0,63}")
+ENTRY_SUFFIX = ".md"
 NOTICE_PREFIX = "agent.dfx.swiss session notice: "
 """Start of a session notice (``contracts/mcp/objects.json#/$defs/session_notice``)."""
 FACTS_HEADING = "Current facts of this session (they replace the ones in your instructions):"
@@ -216,6 +265,12 @@ TOOLS: tuple[tuple[str, str, dict[str, Any]], ...] = (
     ("get_task_messages", "the chat of a task (prompts and answers)", {"task_id": "<task id>", "limit": 50}),
     ("get_whiteboard", "the whiteboard of the organization, workgroup or task", {"level": "workgroup"}),
     ("get_notifications", "the pending platform notices (marks them delivered)", {}),
+    (
+        "get_reference",
+        "the rules, the parameters and an example of an operation type (`operation`), or a topic of the rules"
+        " (`topic`)",
+        {"operation": "github.commit"},
+    ),
     (
         "read_skill",
         "a skill of your organization, or a file of it with `path` (without arguments: names and descriptions)",
@@ -319,9 +374,77 @@ class HarnessError(ValueError):
 
 
 @dataclass(frozen=True)
+class Entry:
+    """One file of the reference: its name (a topic or an operation type), when to read it and its text without that
+    line, still with its blocks (``selected``)."""
+
+    name: str
+    when: str
+    text: str
+
+
+@dataclass(frozen=True)
 class Rules:
     text: str
     version: str
+    topics: Mapping[str, Entry] = field(default_factory=dict)
+    operations: Mapping[str, Entry] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class Audience:
+    """Who reads the rules: what the start request holds about the session, and nothing else (pure). The guest knows no
+    profile by its name beyond the two built-in ones of its briefs (rule E-76), so rules name what a session can do
+    (``op:<type>``, ``tool:<name>``) before they name a role."""
+
+    depth: int = 0
+    profile_name: str | None = None
+    brief: str | None = None
+    operations: frozenset[str] | None = None
+    """The operation types the profile allows; None without a profile (every type)."""
+    withheld: frozenset[str] = frozenset()
+    """The tools the session is not offered (``profiles.disallowed_tools``)."""
+
+    @classmethod
+    def of(cls, depth: int, profile: Mapping[str, Any] | None) -> Audience:
+        """The audience of a session of ``depth`` with the rights profile ``profile`` of its start request."""
+        known = {} if profile is None else profile
+        return cls(
+            depth=depth,
+            profile_name=known.get("name"),
+            brief=known.get("brief"),
+            operations=profiles.operations(profile),
+            withheld=frozenset(profiles.disallowed_tools(profile)),
+        )
+
+    @property
+    def roles(self) -> frozenset[str]:
+        """The terms of ``ROLE_TERMS`` that hold."""
+        if self.depth != 0:
+            return frozenset({"subagent"})
+        briefed = {
+            "analysis": self.profile_name == ANALYSIS_PROFILE,
+            "hosted": self.profile_name == ORCHESTRATOR_PROFILE,
+            "orchestrator": self.brief == TASK_ORCHESTRATOR_BRIEF_NAME,
+        }
+        return frozenset({"main", *(name for name, holds in briefed.items() if holds)})
+
+    def allows(self, op_type: str) -> bool:
+        """Whether the session's profile allows an operation type (every type without a profile)."""
+        return self.operations is None or op_type in self.operations
+
+    def holds(self, term: str) -> bool | None:
+        """Whether a term of a ``for`` block holds; None for a working mode, which the guest cannot know
+        (``MODE_TERMS``). ``HarnessError`` for a term that is none."""
+        if term in ROLE_TERMS:
+            return term in self.roles
+        if term in MODE_TERMS:
+            return None
+        if term in TOOL_TERMS:
+            return term.removeprefix(TOOL_PREFIX) not in self.withheld
+        if OP_TERM.fullmatch(term):
+            return self.allows(term.removeprefix(OP_PREFIX))
+        raise HarnessError(f"rules for: {term}")
 
 
 @dataclass(frozen=True)
@@ -341,18 +464,123 @@ class SessionFacts:
     runtime_unbounded: bool = False
     """The hosted orchestrator's main session runs without a lifetime (`sessions.runtime_unbounded`); only the turn
     bound of the piped second program still takes `runtime_max_sec`."""
+    operations: frozenset[str] | None = None
+    withheld: frozenset[str] = frozenset()
+
+    @property
+    def audience(self) -> Audience:
+        """Who reads the rules of this session (``Audience``)."""
+        return Audience(self.depth, self.profile_name, self.brief, self.operations, self.withheld)
 
 
-def load_rules(path: str = RULES_FILE) -> Rules:
+def _read(path: Path) -> tuple[bytes, str]:
     try:
-        data = Path(path).read_bytes()
+        data = path.read_bytes()
         text = data.decode("utf-8")
     except (OSError, UnicodeDecodeError):
         raise HarnessError(f"rules unreadable: {path}") from None
     if not text.strip():
         raise HarnessError(f"rules empty: {path}")
-    switched(text)  # a rules file whose switch blocks do not close is no rules file (HarnessError)
-    return Rules(text=text, version=hashlib.sha256(data).hexdigest())
+    return data, text
+
+
+def _entries(directory: Path, digest: hashlib._Hash) -> dict[str, Entry]:
+    """The reference files of ``directory`` by name, in name order; each enters ``digest`` with its place, its length
+    and its bytes. ``HarnessError`` without the directory, for a name that is none or a file without its ``when``."""
+    try:
+        paths = sorted(path for path in directory.iterdir() if path.name.endswith(ENTRY_SUFFIX))
+    except OSError:
+        raise HarnessError(f"rules unreadable: {directory}") from None
+    found: dict[str, Entry] = {}
+    for path in paths:
+        name = path.name.removesuffix(ENTRY_SUFFIX)
+        data, text = _read(path)
+        first, _, body = text.partition("\n")
+        when = WHEN_LINE.fullmatch(first)
+        if ENTRY_NAME.fullmatch(name) is None or when is None or not body.strip():
+            raise HarnessError(f"rules reference: {path}")
+        digest.update(f"{directory.name}/{path.name}\0{len(data)}\0".encode())
+        digest.update(data)
+        found[name] = Entry(name, when.group(1), body)
+    return found
+
+
+def load_rules(path: str = RULES_FILE) -> Rules:
+    """The rules file and the reference beside it. A file whose blocks do not read, or that names an operation type
+    without an entry, makes no rules (``HarnessError``): no session starts with half of its rules."""
+    source = Path(path)
+    data, text = _read(source)
+    digest = hashlib.sha256(data)
+    topics = _entries(source.parent / TOPICS_DIR, digest)
+    operations = _entries(source.parent / OPERATIONS_DIR, digest)
+    for part in (text, *(entry.text for entry in (*topics.values(), *operations.values()))):
+        switched(part)
+        addressed(part, Audience())
+        unknown = {term.removeprefix(OP_PREFIX) for term in _op_terms(part)} - set(operations)
+        if unknown:
+            raise HarnessError(f"rules for: {', '.join(sorted(unknown))}")
+    return Rules(text=text, version=digest.hexdigest(), topics=topics, operations=operations)
+
+
+def _op_terms(text: str) -> set[str]:
+    """The ``op:`` terms the ``for`` blocks of ``text`` name."""
+    return {
+        term.lstrip("!")
+        for line in text.split("\n")
+        for term in _terms(line) or ()
+        if term.lstrip("!").startswith(OP_PREFIX)
+    }
+
+
+def _terms(line: str) -> tuple[str, ...] | None:
+    """The terms of the line that opens a ``for`` block, None for another line; ``HarnessError`` for a line that starts
+    like a mark and is none, or that names a term twice."""
+    if not line.startswith(FOR_START) or line == FOR_END:
+        return None
+    found = FOR_LINE.fullmatch(line)
+    if found is None:
+        raise HarnessError(f"rules for: {line}")
+    terms = tuple(found.group(1).split(" "))
+    names = [term.removeprefix("!") for term in terms]
+    if len(set(names)) != len(names):
+        raise HarnessError(f"rules for: {line}")
+    return terms
+
+
+def _reads(terms: Sequence[str], audience: Audience) -> bool:
+    """Whether every term of a block holds for ``audience``; one it cannot know hides nothing (``MODE_TERMS``)."""
+    states = [(audience.holds(term.removeprefix("!")), not term.startswith("!")) for term in terms]
+    return all(state is None or state == wanted for state, wanted in states)
+
+
+def addressed(text: str, audience: Audience) -> str:
+    """``text`` as ``audience`` reads it: the lines of a ``for`` block whose terms hold stay, every other such block and
+    every ``for`` mark go; switch blocks stay as they are (``switched`` comes after). ``HarnessError`` for a nested,
+    unclosed or unopened block, a term that is none, or one block that crosses a switch block."""
+    kept: list[str] = []
+    reads: bool | None = None
+    in_switch = False
+    for line in text.split("\n"):
+        terms = _terms(line)
+        if terms is not None or line == FOR_END:
+            if in_switch or (reads is None) == (terms is None):
+                raise HarnessError(f"rules for out of place: {line}")
+            reads = None if terms is None else _reads(terms, audience)
+            continue
+        if SWITCH_LINE.fullmatch(line):
+            in_switch = True
+        elif line == SWITCH_END:
+            in_switch = False
+        if reads is not False:
+            kept.append(line)
+    if reads is not None:
+        raise HarnessError("rules for block not closed")
+    return "\n".join(kept)
+
+
+def selected(text: str, audience: Audience, switches: frozenset[str] = frozenset()) -> str:
+    """What a session of ``audience`` reads of ``text`` while exactly ``switches`` are on."""
+    return switched(addressed(text, audience), switches)
 
 
 def _condition(line: str) -> tuple[tuple[str, bool], ...] | None:
@@ -424,7 +652,7 @@ def render(
     *,
     switches: frozenset[str] = frozenset(),
 ) -> str:
-    """``RULES.md`` as the switches ``switches`` state it (``switched``) + the context block of this session + the
+    """``RULES.md`` as the session reads it (``selected``) + the context block of this session + the
     organization's skills + the task owner's personal rules (structure in the module docstring)."""
     context = context_markdown.strip()
     if not context or len(context_markdown) > MAX_CONTEXT_CHARS or "\x00" in context:
@@ -433,15 +661,17 @@ def render(
         not personal_rules.strip() or len(personal_rules) > MAX_PERSONAL_RULES_CHARS or "\x00" in personal_rules
     ):
         raise HarnessError("personal_rules")
-    lines = [switched(rules.text, switches).rstrip("\n"), "", "# Context of this session", "", context, ""]
+    roles = facts.audience.roles
+    text = selected(rules.text, facts.audience, switches).rstrip("\n")
+    lines = [text, "", "# Context of this session", "", context, ""]
     lines += _session_block(facts)
     lines += ["", "## Platform tools", ""]
     lines += [f"- {purpose}: {_example(name, arguments)}" for name, purpose, arguments in TOOLS]
-    if facts.profile_name == ANALYSIS_PROFILE and facts.depth == 0:
+    if "analysis" in roles:
         lines += ["", "## Process analysis", "", ANALYSIS_BRIEF]
-    if facts.profile_name == ORCHESTRATOR_PROFILE and facts.depth == 0:
+    if "hosted" in roles:
         lines += ["", "## Hosted orchestrator", "", ORCHESTRATOR_BRIEF]
-    if facts.brief == TASK_ORCHESTRATOR_BRIEF_NAME and facts.depth == 0:
+    if "orchestrator" in roles:
         lines += ["", "## Orchestrator session", "", TASK_ORCHESTRATOR_BRIEF]
     if facts.restarted:
         example = _example("get_task_messages", {"task_id": facts.task_id})
@@ -460,9 +690,9 @@ def render(
 
 def fact_lines(facts: SessionFacts, context_markdown: str) -> list[str]:
     """The facts the harness tells the model (blocks 2 and 3 of the module docstring), one per line; headings and
-    blank lines are left out."""
+    blank lines are left out, a repeated line counts once: what was told is known by the line itself."""
     lines = [*context_markdown.strip().splitlines(), *_session_block(facts)]
-    return [line.rstrip() for line in lines if line.strip() and not line.startswith("#")]
+    return list(dict.fromkeys(line.rstrip() for line in lines if line.strip() and not line.startswith("#")))
 
 
 def skills_block(skills: Sequence[tuple[str, str]]) -> list[str]:
@@ -479,18 +709,48 @@ def _skill_line(name: str, description: str) -> str:
 
 def skills_notice(change: SkillsChange, room: int) -> str:
     """What a session notice says about the skills (ADR-433 section 4): the removed ones by name, the new and changed
-    ones with their descriptions - or, when what the conversation knows is unknown (``whole``), the whole set. Lines
-    that do not fit ``room`` give way to ``SKILLS_REST_SENTENCE``, which is always told when one is left out, also when
-    ``room`` is too small for it."""
+    ones with their descriptions - or, when what the conversation knows is unknown (``whole``), the whole set. The first
+    sentence asks to read a listed skill again, unless every listed one was removed. Lines that do not fit ``room`` (at
+    least ``SKILLS_FIXED_CHARS``) give way to ``SKILLS_REST_SENTENCE``."""
     if not change.present:
         return NO_SKILLS_SENTENCE
     lines = [f"- removed: {inline(name)}" for name in change.removed]
     lines += [_skill_line(name, text) for name, text in change.listed]
-    text = SKILLS_REPLACED_SENTENCE if change.whole else SKILLS_CHANGED_SENTENCE
+    changed = SKILLS_CHANGED_SENTENCE if change.listed else SKILLS_REMOVED_SENTENCE
+    text = SKILLS_REPLACED_SENTENCE if change.whole else changed
     if len("\n".join([text, *lines])) <= room:
         return "\n".join([text, *lines])
     parts = ("\n".join([text, *lines[:count], SKILLS_REST_SENTENCE]) for count in range(len(lines), 0, -1))
     return next((part for part in parts if len(part) <= room), f"{text}\n{SKILLS_REST_SENTENCE}")
+
+
+def _pieces(line: str) -> list[str]:
+    """A fact line as pieces of at most ``FACT_CHARS`` characters of it, ``GOES_ON`` where one goes on in the next."""
+    cut = [line[at : at + FACT_CHARS] for at in range(0, len(line), FACT_CHARS)]
+    last = len(cut) - 1
+    return [f"{GOES_ON if i else ''}{piece}{GOES_ON if i < last else ''}" for i, piece in enumerate(cut)]
+
+
+def _taken(waiting: list[str], room: int) -> list[str]:
+    """The first of ``waiting`` that fit ``room`` characters, each with one before it, removed from the list."""
+    taken: list[str] = []
+    while waiting and len(waiting[0]) + 1 <= room:
+        taken.append(waiting.pop(0))
+        room -= len(taken[-1]) + 1
+    return taken
+
+
+@dataclass(frozen=True)
+class Notice:
+    """One text of the session notice and what it leaves to the next one (``notice``)."""
+
+    text: str
+    sentences: list[str]
+    """The sentences not told yet."""
+    facts: list[str]
+    """The fact lines not told whole yet."""
+    pieces: int
+    """How many pieces (``_pieces``) of the first of ``facts`` were told."""
 
 
 def notice(
@@ -498,18 +758,33 @@ def notice(
     current: Sequence[str],
     known: Sequence[str] | None,
     skills: SkillsChange | None = None,
-) -> str:
-    """The session notice (see the module docstring); every line of ``current`` when ``known`` is None. ``skills``
-    (ADR-433 section 4): what changed in the organization's skills since the conversation learned them
-    (``skills_notice``), at most ``SKILLS_NOTICE_CHARS`` characters and only as many as the facts leave of
-    ``NOTICE_CHARS``."""
-    changed = [line for line in current if known is None or line not in known]
-    text = NOTICE_PREFIX + " ".join(sentences or [CHANGED_SENTENCE])
-    if changed:
-        text += "\n\n" + "\n".join([FACTS_HEADING, *changed])
+    pieces: int | None = None,
+) -> Notice:
+    """The next text of the session notice (see the module docstring), of at most ``NOTICE_CHARS`` characters. It tells
+    the ``sentences`` and every line of ``current`` that is not in ``known`` (all when that is None); what does not fit
+    is left to the next text, and this one says so (``FOLLOWS_SENTENCE``). ``pieces``: the ``Notice.pieces`` of the text
+    before, None for the first text. ``skills`` (ADR-433 section 4): what changed in the organization's skills since the
+    conversation learned them, always whole in this text: ``SKILLS_FIXED_CHARS`` are reserved for it before the
+    facts, and it takes what they leave, at most ``SKILLS_NOTICE_CHARS``. A sentence is at most as long as the
+    ``restore.note`` of the contract (4096), so the first one always fits next to the reserved part."""
+    told = list(sentences or [CHANGED_SENTENCE if pieces is None else CONTINUES_SENTENCE])
+    facts = [line for line in current if known is None or line not in known]
+    done = pieces or 0
+    waiting = [piece for line in facts for piece in _pieces(line)][done:]
+    limit = NOTICE_CHARS - len(FOLLOWS_SENTENCE) - 2 - (0 if skills is None else SKILLS_FIXED_CHARS + 2)
+    text = NOTICE_PREFIX + told.pop(0)
+    text = " ".join([text, *_taken(told, limit - len(text))])
+    shown = _taken(waiting, limit - len(text) - 2 - len(FACTS_HEADING))
+    if shown:
+        text += "\n\n" + "\n".join([FACTS_HEADING, *shown])
+    if told or waiting:
+        text += f"\n\n{FOLLOWS_SENTENCE}"
     if skills is not None:
         text += "\n\n" + skills_notice(skills, min(SKILLS_NOTICE_CHARS, NOTICE_CHARS - len(text) - 2))
-    return text
+    done += len(shown)
+    while facts and done >= len(_pieces(facts[0])):
+        done -= len(_pieces(facts.pop(0)))
+    return Notice(text, told, facts, done)
 
 
 def context_markdown(
