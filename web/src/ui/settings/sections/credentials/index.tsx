@@ -176,7 +176,7 @@ export function CredentialsSection() {
         // the first program's (the owner decision of 2026-12-14, ADR-1027)
         <>
           <ApiKey kind="openai_api_key" stored={stored('openai_api_key')} onSaved={load} />
-          <ProgramSubscription stored={stored('openai_subscription')} onSaved={load} />
+          <ProgramSubscription stored={stored('openai_subscription')} automatic={stored('mailbox')} onSaved={load} />
         </>
       )}
       {multiAgent && <ModelAccess />}

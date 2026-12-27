@@ -11,8 +11,8 @@
 //   hub's `owner_requests`; from an older hub that names none, a row whose need names a blocker) opened from that
 //   answer with the organization's key (`orgKeys`, `openSubscription` with `org`) for what only an admin may read: its
 //   name, address, own mailbox and whether it holds a token; no record is read one by one. The organization's records
-//   of the second program the hub names (`program_records`) stand beside them alike, opened by `openProgramRecord`; they
-//   have no own mailbox (ADR-1882 as amended on 2026-12-25). A record that does not open keeps the hub's need and names
+//   of the second program the hub names (`program_records`) stand beside them alike, with their own mailbox, opened by
+//   `openProgramRecord` (ADR-1882 as amended on 2026-12-27). A record that does not open keeps the hub's need and names
 //   its code; it is never logged in from here. The records whose signature the hub has not checked yet (`unchecked`)
 //   are none of them: their number says that a later read may name more.
 // - `syncOrgAddresses`: the admin's writes of the members' addresses from the same answer (ADR-1892 section 6c).
@@ -176,7 +176,6 @@ export async function loadOrgSubscriptions(context: RequestsContext, org: string
       need: item.need,
       reading: item.reading,
       program: 'openai',
-      mailbox: null,
     } as const;
     const record = sealed.program.get(item.id);
     try {
@@ -185,14 +184,17 @@ export async function loadOrgSubscriptions(context: RequestsContext, org: string
       versions.set(item.id, opening(header, record, email));
       rows.push({
         ...base,
-        byId: !item.primary || opened.name !== undefined || opened.note !== undefined,
+        // the plain login of the primary record keeps none of what the owner set
+        byId: !item.primary || [opened.name, opened.note, opened.mailbox].some((value) => value !== undefined),
         name: opened.name ?? null,
         email,
+        mailbox: isMailbox(opened.mailbox) ? opened.mailbox.email : null,
         token: opened.token !== undefined,
         code: null,
       });
     } catch (error) {
-      rows.push({ ...base, byId: true, name: null, email: null, token: false, code: requestErrorCode(error) });
+      const blank = { name: null, email: null, mailbox: null, token: false };
+      rows.push({ ...base, ...blank, byId: true, code: requestErrorCode(error) });
     }
   }
   for (const item of listed) {

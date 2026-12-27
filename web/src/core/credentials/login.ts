@@ -21,8 +21,9 @@
 //   either (follow-up last) decides; a hub state that ended the active request without an answer is `timeout`
 //   (`expired`) or `request_failed` (`failed`).
 // - `startProgramLogin`: the second agent program's subscription login `program.login {kind: "openai_subscription"}`
-//   to the chosen device (the owner decision of 2026-12-14); `programLoginProgress` reads `authorize {url,
-//   user_code?}`, `done` or a failure - the device stores the record itself, the token never reaches the browser.
+//   to the chosen device (the owner decision of 2026-12-14), with the modes and options of `claude.login` (the owner's
+//   order of 2026-12-27). Its steps are read by the same `loginProgress`; only its `authorize` differs: it names the
+//   code to confirm at the address (`user_code`), and no code goes back from here.
 // - `startCheck`: `credential.check {kind}` (the API key or the subscription) or `mailbox.check {}`; `checkProgress`
 //   reads `done {valid}` or a failure.
 import {
@@ -46,7 +47,7 @@ export type LoginMode = 'manual' | 'automatic';
 /** Client code of a failed mailbox automation (03-api.md section 11). */
 export const AUTOMATION_FAILED = 'login_automation_failed';
 
-/** Seals and posts `claude.login` to `device`. */
+/** Seals and posts the login of the user's primary subscription of the first program to `device`. */
 export async function startLogin(context: RequestsContext, device: string, mode: LoginMode): Promise<PreparedRequest> {
   const prepared = await prepareRequest(context, { device, kind: 'claude.login', body: { mode } });
   await submitRequest(context, prepared);
@@ -56,7 +57,7 @@ export async function startLogin(context: RequestsContext, device: string, mode:
 async function followUp(context: RequestsContext, original: PreparedRequest, body: unknown): Promise<PreparedRequest> {
   const prepared = await prepareRequest(context, {
     device: original.device.device,
-    kind: 'claude.login',
+    kind: original.kind,
     body,
     follows: original,
   });
@@ -91,6 +92,8 @@ export type LoginProgress =
   | {
       readonly step: 'authorize';
       readonly url: string;
+      /** The code to confirm at the address, where the program shows one (`program.login`). */
+      readonly userCode?: string;
       readonly automationFailed: boolean;
       readonly reason: AutomationReason | null;
     }
@@ -121,6 +124,7 @@ function fromBody(body: ResponseBody, picture: LoginPicture | null): LoginProgre
       return {
         step: 'authorize',
         url: body.url,
+        ...(body.user_code !== undefined && { userCode: body.user_code }),
         automationFailed: body.automation === 'failed',
         reason: body.reason ?? null,
       };
@@ -147,59 +151,42 @@ export function loginProgress(original: RequestView, followUp: RequestView | nul
 
 /** Seals and posts `program.login {kind: "openai_subscription"}` to `device` (the owner decision of 2026-12-14): the
  * device runs the program's device-code login, answers `authorize` with the address and, where the program shows one,
- * the code to confirm there, then stores the owner's `openai_subscription` record under `CK` itself and answers `done`
- * - the token never reaches the browser. No follow-up: the person confirms at the provider, not here. With `target` the
- * login of an organization's subscription by an active admin (ADR-1882 as amended): without `subscriptionId` its primary
- * record, which every device takes; with it that record - a stored one or a new further one -, named as the request's
- * `slot` too, and only then with a label and a note. */
+ * the code to confirm there - or confirms it itself (`mode` automatic) -, then stores the `openai_subscription` record
+ * itself and answers `done`; the token never reaches the browser. With `org` the login of an organization's
+ * subscription by an active admin (ADR-1882 as amended). Without `subscriptionId` the owner's primary record; without a
+ * mode as well it is the plain form every device takes. With an ID that record - a stored one or a new further one -,
+ * named as the request's `slot` too, and only then with what the record holds, which its device stores. */
 export async function startProgramLogin(
   context: RequestsContext,
   device: string,
-  target?: ProgramLoginTarget,
+  target: ProgramLoginTarget = {},
 ): Promise<PreparedRequest> {
-  const id = target?.subscriptionId;
+  const { org, subscriptionId: id, mode, extended, record = {} } = target;
   const prepared = await prepareRequest(context, {
     device,
     kind: 'program.login',
     body: {
       kind: 'openai_subscription',
-      ...(id !== undefined && {
-        subscription_id: id,
-        ...(target?.name !== undefined && { name: target.name }),
-        ...(target?.note !== undefined && { note: target.note }),
-      }),
+      ...(mode !== undefined && { mode }),
+      ...(extended === true && { extended }),
+      ...(id !== undefined && { subscription_id: id, ...record }),
     },
-    ...(target !== undefined && { org: target.org }),
+    ...(org !== undefined && { org }),
     ...(id !== undefined && { slot: id }),
   });
   await submitRequest(context, prepared);
   return prepared;
 }
 
-/** The organization's subscription a `program.login` fills (`startProgramLogin`). */
+/** The subscription a `program.login` fills and how (`startProgramLogin`). */
 export interface ProgramLoginTarget {
-  readonly org: string;
+  readonly org?: string;
   readonly subscriptionId?: string;
-  readonly name?: string;
-  readonly note?: string;
-}
-
-export type ProgramLoginProgress =
-  | { readonly step: 'waiting' }
-  | { readonly step: 'authorize'; readonly url: string; readonly userCode: string | null }
-  | { readonly step: 'done' }
-  | { readonly step: 'failed'; readonly code: string };
-
-/** The state of a `program.login` from its request view: the newest verified response decides; a hub state that ended
- * the request without a final answer is `timeout` or `request_failed`, as for the first program's login. */
-export function programLoginProgress(view: RequestView): ProgramLoginProgress {
-  const body = verified(view).at(-1)?.body;
-  if (body?.step === 'done') return { step: 'done' };
-  if (body?.step === 'failed') return { step: 'failed', code: body.code };
-  const stopped = ended(view);
-  if (stopped !== null) return stopped as ProgramLoginProgress;
-  if (body?.step === 'authorize') return { step: 'authorize', url: body.url, userCode: body.user_code ?? null };
-  return { step: 'waiting' };
+  /** Only to a device with the capability `program_parallel`, like `extended`, an address, an account and a mailbox. */
+  readonly mode?: LoginMode;
+  readonly extended?: true;
+  /** `name`, `note`, `email`, `account` and `mailbox` in the form of the contract. */
+  readonly record?: Readonly<Record<string, unknown>>;
 }
 
 // --- checks ---

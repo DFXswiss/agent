@@ -13,7 +13,8 @@
 //   the records that do not open here were not compared, and it names them (`NotCompared`).
 // - A change of the sealed body: for the first program `changeSubscription` of `credentials/subscriptions.ts`, for the
 //   second one `changeProgram`, the same steps (its primary record included, which is managed by its ID
-//   like a further one), one retry after a concurrent write. `renameManaged`, `noteManaged` and `logoutManaged` build
+//   like a further one), one retry after a concurrent write. `renameManaged`, `noteManaged`, `mailboxManaged` and
+//   `logoutManaged` build
 //   on it for an own subscription and an organization's of either program alike.
 import { newHeader, sealCredential } from '../crypto/credential';
 import { bodyJson } from '../encoding/json';
@@ -25,6 +26,8 @@ import {
   isMailbox,
   loggedOut,
   logoutSubscription,
+  type Mailbox,
+  mailboxEdit,
   nameEdit,
   noteEdit,
   noteSubscription,
@@ -35,6 +38,7 @@ import {
   removeSubscription,
   renameSubscription,
   REVOKE_URL,
+  setSubscriptionMailbox,
   type Subscription,
   type SubscriptionStatus,
   useMirror,
@@ -246,6 +250,13 @@ export function noteManaged(context: RequestsContext, item: Managed, note: strin
   return programOf(item) === 'openai'
     ? changeProgram(context, item.owned!.org, item.id, noteEdit(note))
     : noteSubscription(context, item.id, note, item.owned?.org);
+}
+
+/** Sets the own mailbox, or removes it (`null`). */
+export function mailboxManaged(context: RequestsContext, item: Managed, mailbox: Mailbox | null): Promise<void> {
+  return programOf(item) === 'openai'
+    ? changeProgram(context, item.owned!.org, item.id, mailboxEdit(mailbox))
+    : setSubscriptionMailbox(context, item.id, mailbox, item.owned?.org);
 }
 
 /** Drops the login and keeps the record. */

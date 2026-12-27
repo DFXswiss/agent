@@ -21,7 +21,16 @@ import '../../../../core/i18n/lazy/subscription-login';
 type Status = 'idle' | 'saving' | 'saved' | { readonly code: string };
 const TEST_ID = 'openai-subscription';
 
-export function ProgramSubscription({ stored, onSaved }: { readonly stored: boolean; readonly onSaved: () => void }) {
+export function ProgramSubscription({
+  stored,
+  automatic,
+  onSaved,
+}: {
+  readonly stored: boolean;
+  /** A mailbox is stored: the login may run by itself. */
+  readonly automatic: boolean;
+  readonly onSaved: () => void;
+}) {
   const { app } = useAppEnv();
   const { t } = useI18n();
   const reason = useReason();
@@ -48,7 +57,7 @@ export function ProgramSubscription({ stored, onSaved }: { readonly stored: bool
   return (
     <div className="flex flex-col gap-2" data-testid={TEST_ID}>
       <h3 className="font-semibold">{t('credentials.program-subscription.title')}</h3>
-      <ProgramLogin stored={stored} onDone={onSaved} />
+      <ProgramLogin stored={stored} automatic={automatic} onDone={onSaved} />
       <form className="flex flex-col gap-2" onSubmit={(event) => void save(event)}>
         <label htmlFor={`${TEST_ID}-input`}>
           {stored ? t('credentials.program-subscription.replace') : t('credentials.program-subscription.label')}
