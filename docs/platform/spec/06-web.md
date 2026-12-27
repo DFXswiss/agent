@@ -4086,10 +4086,8 @@ The measured values open by themselves only for the warnings of the host beside 
   `cpu` ended with E-71, and a hub that still names it is read without it) and its (i): the rule with the device's
   really free memory, promise, queue and threshold, each with the hub's verdict (a hub that names no reasons is said
   to be older instead; an (i) still open when a poll ends the
-  warning stays and says that the warning has ended); the fleet page (`/platform/fleet`) names the same reasons in its badge, the
-  queue there with its number ("VMs waiting for memory: 2", the card has it in its queue line), and on the page of
-  one device (`/platform/fleet/:device`) beside the badge
-  the device's load score through the card's own component (`LoadFigure`, `web/tests/ui/one-place.test.tsx`), and the
+  warning stays and says that the warning has ended); the fleet page (`/platform/fleet`) shows no such badge: low
+  capacity is one of the hub's reasons of a device's one state there, and its load is the hub's `load_use` (§7.6); and the
   details CPUs (always: the CPU bar shows percent and names no cores), free disk (only while there is no disk bar), running
   VMs, active sessions and the limits "sessions per VM" and "VMs" (ADR-075; the VMs themselves with their workgroup and
   "Sessions (3 of 16)", the limit the hub's `session_limit`, are the drill-down of the card, ADR-760); for a platform device the line "Organizations served: 12" and, when it joined this
@@ -4140,7 +4138,7 @@ The measured values open by themselves only for the warnings of the host beside 
 - **Runner below the minimum version (KONZEPT E-89).**
   The card of a device whose `runner_version` the hub judged `below_minimum_version` shows the red badge "Outdated" / "Veraltet" followed by the running and the minimum version, "Runner 1, minimum version 2 – gets no new work" / "Runner 1, Mindestversion 2 – bekommt keine neuen Aufträge".
   A runner that reported no valid version (none, or one out of form) reads "Runner version unknown, minimum version 2 – gets no new work" / "Runner-Version unbekannt, Mindestversion 2 – bekommt keine neuen Aufträge".
-  The platform overview (§7.6) shows the same badge with the same texts (`ui/screens/devices/RunnerBelow.tsx`).
+  The platform overview (§7.6) shows no badge: there an outdated runner is one of the hub's reasons of the device's one state, and the page of one device names both versions under "Runner version".
   A device that meets the minimum, a malformed value or an older hub without the field shows nothing; the client judges nothing itself.
 - **Names of devices without a label.**
   The runner proposes a name from the hardware (`name_hint` of the hub's device
@@ -4188,25 +4186,18 @@ main navigation, next to the platform invitations ([ADR-765](../adr/765-header-w
 Anyone else gets the neutral "not available" page (§12.6); the hub refuses them too and records every read
 (`GET /v1/platform/fleet`, `03-api.md` §4.11, `08-monitoring.md` §6.2).
 
-**Device values are host values** ([`08-monitoring.md` §1.2](08-monitoring.md#12-device-monitoring-judges-the-physical-host-only)): what these pages say about a device - its figures, state, notice, badge, bars, "needs attention", order and filters - comes from its physical host only.
+**Device values are host values** ([`08-monitoring.md` §1.2](08-monitoring.md#12-device-monitoring-judges-the-physical-host-only)): what these pages say about a device - its figures, its one state, its load, "needs attention", order and filters - comes from its physical host only.
 A VM's guest values (memory light, alarms, pressure, OOM kills, swap) and its lifecycle events (set aside, failed start) belong to that VM; the pages show them only on the page of one device, in its VM groups and VM lines after the drill-down, never as a value of the device.
 The landing page and the full list are device lists: they show no guest memory alarm and no VM attention anywhere - no banner or warning sentence, no figure of VMs that need attention, no red or warning tone for set-aside VMs -, also not labelled as about VMs; their VM inventory, counts and navigation stay, in a neutral tone.
 
 **A calm page with two sub-pages** ([ADR-796](../adr/796-calm-pages.md), §12.3c); what the two points below list is
 all still shown, in these places:
 
-- **The landing page** `/platform/fleet` (the figures, the order "most VMs", the VMs of a row and the columns restored
-  by #1952 on the owner's order of 2026-12-21, as they stood before #1608): the tiles – devices, online, active
-  sessions, VMs (the hub's `summary`), the test VMs (`summary.test_vms`, while the hub sends them) and devices with low
-  capacity (the listed devices the hub flags `capacity_low`; the hub sends no such summary figure, and while it cut the
-  list the note of the cut stands above) – and at most ten devices as one row each: name with the row menu's "Copy
-  ID" (or "Device without a readable name"), the state in words (online or offline, and a certification state other than active),
-  the number of its VMs (the sum of the hub's `group_counts` over its groups, the counts the device page shows
-  per group; a row value, not a summary figure), a notice of the host (unreachable, the capacity-low badge) and CPU as a bar of the hub's share.
-  The hub's `summary.memory_alarms` is no figure, banner or sentence of this page (`08-monitoring.md` §1.2).
-  Set-aside VMs appear in a row only in the neutral words of its groups ("2 set aside"), never as a notice, a warning or in red.
-  No tile counts the rows by presence: the select "State" among the filters below the head of the devices card shows only the listed devices online, limited or offline, without a number.
-  Below the figure online stands the hub's `summary.paused` as "n paused for new sessions"; the figure online takes the warning tone while it is below the figure devices.
+- **The landing page** `/platform/fleet`: the tiles, the charts, the filters, at most ten devices as one row each, "Show all" and the work starts, in this order.
+  The tiles are the four states of the hub's `summary.states` (offline, paused, restricted, online), then active sessions and VMs: six figures (C14).
+  The four state counts are the hub's and add up to its `summary.devices`, which stands once below the first of them ("of 9 devices"); the page counts no state of its own (E-58).
+  A state tile that counts a device takes the tone of its state (offline bad, paused and restricted a warning); a tile at zero and the tile online stay calm.
+  An older hub without `summary.states` shows a dash in each of the four tiles, never a zero it did not count.
   The figure VMs reads "VMs in total" with "with reserve, stopped and set aside" below it: the hub's `summary.vms`, the whole inventory.
   A figure an older hub does not send (active sessions) reads "–", never zero.
   A line above the tiles says that the page is read again every 15 s ("Live: updated every 15 s").
@@ -4214,82 +4205,74 @@ all still shown, in these places:
   The hub's `work_state` (contracts/changes/FLEET-ASSIGNMENT.md) adds no tile: its figures are lines of the tiles (C14).
   Below active sessions: "work executing: n · queued: n · waiting for a VM - work: n, CI: n, sessions: n" (work VMs executing, central starts queued at the hub, and the hub's counts of the starts waiting on a device for a VM per kind; the page adds nothing up).
   While the hub names listed devices without a fresh queue (`queues_unknown`), the line adds "VM queue not known on n devices", so the counts never read as complete or as zero.
-  Below VMs: "warm pool ready: n", the hub's `hardware_total.pool_ready` of the online devices with a fresh report.
-  Below test VMs: "executing - CI: n · test run: n", the test VMs executing now, never counted as work.
+  Below VMs: "warm pool ready: n" (the hub's `hardware_total.pool_ready`), the hub's test VMs per kind (`summary.test_vms`) and "executing - CI: n · test run: n", the test VMs executing now, never counted as work.
   A line the hub does not send (an older hub) is absent, never zero.
-  Beside online or offline a row says "Paused" for a device with a `pause`.
-  Beside them a row says "Outdated" / "Veraltet" in red for a device whose `runner_version` the hub judged `below_minimum_version` (KONZEPT E-89, ADR-1299), also while it is online, followed by the running and the minimum version: "Runner 4, minimum version 5 – gets no new work" / "Runner 4, Mindestversion 5 – bekommt keine neuen Aufträge".
-  A runner that reported no valid version reads "Runner version unknown, minimum version 5 – gets no new work" / "Runner-Version unbekannt, Mindestversion 5 – bekommt keine neuen Aufträge".
-  The page compares no numbers: the state is the hub's, and a device whose `runner_version` is missing (an older hub) or malformed shows no badge.
+  The hub's `summary.memory_alarms` is no figure, banner or sentence of this page (`08-monitoring.md` §1.2).
+  **The charts** stand between the tiles and the devices, in a disclosure "Load over time" that is closed by default (C6), opened by the address (`?charts=1`) and kept open by its padlock.
+  Opened, it reads `GET /v1/platform/fleet/series?range=` and shows three charts with the shared chart component and the range switch of the monitoring (1 h, 5 h, 24 h, 7 d, 30 d, 90 d; 24 h by default, `?fleet_range=`).
+  The first chart is the platform's load in percent per step (`load_pct`), one line of the hub's total.
+  The second shows the devices behind it per step: those that reported (`devices`) and those with a load figure (`measured`), so a device without a figure is told and never hidden in the load.
+  The third shows the work the platform carried per step in CPU core hours (`core_hours`).
+  A step without a value, and a step the hub has not computed yet (`computed: false`), is a gap of its line, never a zero.
+  A range without any value reads "No data", a failed read is a sentence with its reason, and the charts load only while the disclosure is open.
+  **The rows**: each row shows, in this order, the device's own name, its one state, its load, the last contact, its active work, the number of its VMs and the row menu with "Copy ID".
+  The name column shows only the device's own name (or "Device without a readable name"); the hardware model of the runner stands smaller below it, where the name does not already say it.
+  A label that also writes hardware (the hardware name, a chip or a size such as "96 GB") is shown without it, for example "runner-07" for "runner-07 Mac Studio M3 Ultra" (`shortLabel`).
+  The whole label stays the title of the name's link, a term of the search and a value "Label" on the device's page.
+  A label that is nothing but hardware, and the hardware name of a device without a label, stay whole, and a name that more than one listed device shows gets its number as before.
+  **One state**: a row shows exactly one state label, the hub's `status.state` in words: "Online", "Restricted", "Paused" or "Offline" ("Online", "Eingeschränkt", "Pausiert", "Offline").
+  No second label stands beside it: what made the state - offline, paused, low capacity, the runner below the minimum version, failing starts, a device state other than active, not reachable by its newest sample - are the hub's `status.reasons`.
+  The reasons are the hint of the label in words, each with since when where the hub names it (its title, read by a screen reader after the label); the page of one device lists them.
+  A reason the page does not know reads "Another reason"; an older hub without `status` reads "Not known", never a state of the page's own.
+  **One load figure**: the column "Load" shows the hub's `load_use.pct` as one percentage with one bar; the resource that binds (`load_use.binding`: CPU, memory or disk) and the time of the measurement are the hint of the cell.
+  The i symbol beside the head of the column says in one sentence what the figure is (C15).
+  A load whose measurement is not fresh (`load_use.fresh` false) or of a device that is not online is greyed with the words "(last report)", never shown as current; a device without `load_use` shows a dash.
+  The rows show no CPU, RAM, disk, cores or installed sizes: these stand on the page of one device.
+  The page keeps the switch `fleet_device_hardware` of the hub out of its rows: neither the overview nor the full list depends on it.
   Each row also shows its active work, the hub's `active` as "n sessions" and "n active VMs", and a dash where the hub sent none.
   Below the number of its VMs a row names the groups that hold any in words, for example "1 agent VM · 4 reserve VMs · 2 stopped"; a device without VMs reads "0".
   A pool, stopped, set-aside or stale VM counts in the inventory only, never as active work: what is active the hub decides (`03-api.md` §4.11).
-  The live values come first, in this order: the name, the state, the capacity (or RAM and disk while `fleet_device_hardware` is on, below), the CPU and the last contact; then the active work.
-  The number of VMs with its groups and the notice follow them.
-  After them a row shows the hardware in columns of its own: type, model, chip and variant of the hardware name, the CPU cores, the total memory and the total disk.
-  The name column shows only the device's own name: a label that also writes hardware (the hardware name, a Mac's hardware name in any case, a chip or a size such as "96 GB" or "28 cores") is shown without it, for example "dfx02" for "dfx02 Mac Studio M3 Ultra" or "dfx256" for "Mac mini M4 Pro (dfx256)" (`shortLabel`).
-  The whole label stays the title of the name's link, a term of the search of the full list and a value "Label" on the device's page.
-  A label that is nothing but hardware, and the hardware name of a device without a label, stay whole, and a name that more than one listed device shows gets its number as before.
-  Only a hardware name in the form a Mac reports it (`<type> [<model>] [<chip> [<variant>]]`, for example "Mac Studio M3 Ultra") is split; any other name stands whole in the column of the model where the shown name does not already say it, and is never guessed apart.
-  The CPU cores are the logical CPUs the runner reports (`capacity.cpus`), the total memory is `capacity.memory_total_mib`, and the total disk is `disk_limit_bytes` of the newest device sample, the size of the volume that holds the VMs.
-  These totals stand apart from the bars of the use, and a value the device did not report is a dash.
-  From `md` on the table takes the width of its cells and scrolls sideways inside its card (`data-scroll-ok`, §12.3c C12), and the name keeps its line, never cut; a phone's card shows the hardware columns nowhere but a disclosure "Hardware" below the name with the line of the full list, which shows them in a line of each row.
-  At the page's full width (the table's frame of about 968 px beside the navigation, for example at 1470 px) the live values stand in sight without scrolling, and only the hardware columns lie beyond the frame's right edge; on a narrower window the frame scrolls sideways with the name first.
-  The last row "Total" holds the hub's `hardware_total` (`03-api.md` §4.11): the listed devices, the sum of their logical CPU cores and the sum of their installed RAM in GiB, never a share or a percentage.
-  Each sum is shown once at every width (§12.3b): from `md` on below the word "Total", in sight without scrolling, while the row's cells of the CPU cores and the total memory stay empty; on a phone as lines of the total's card.
-  A sum no device reported is no line below the word: its dash stays in its column at every width.
-  It stays last in every order, is read again with every refresh of the overview, and on a phone is a card of its own with exactly these three lines.
-  While not every listed device reported a figure, the hub's two counts stand below its sum ("reported by 8 of 9 devices", `cpus_devices` or `memory_devices` of `devices`); a sum no device reported is a dash, and an older hub that sends no `hardware_total` shows no total row.
-  A click on a column orders the rows (a number with the most first, a second click turns it).
-  While the hub has the switch `fleet_device_hardware` on (`src/agent_hub/features.json`, contracts/changes/FLEET-HARDWARE.md), the column "RAM" ("RAM") stands in place of "Capacity" ("Kapazität"), which showed the VM memory budget.
-  It shows the physical RAM of the host: the hub's `mem_share` of the newest device sample as the bar, and `mem_used_bytes` of `mem_limit_bytes` below it ("17 GiB of 32 GiB in use"), measured on the host as macOS counts it (ADR-953).
-  The column "Disk" ("Speicherplatz") after "CPU" shows the hub's `disk_share` of the volume the VMs write to as the bar and the hub's `disk_free_bytes` below it ("90 GiB free"), the size in the bar's title.
-  A device without such a share shows a dash in either column, never a full disk; both columns order the rows by the hub's share, as the sort choices "RAM" and "Disk" do.
-  The RAM and the disk of a device that is offline or whose sample is old are greyed with "(last report)", like the CPU of the table with or without the switch and the bars of the full list.
-  The total row then adds the hub's free space of the disks of their size (`disk_free_bytes` of `disk_total_bytes` of `hardware_total`), with "reported by {n} of {m} devices" from `disk_devices` while not every listed device reported it; the hub counts only online devices with a fresh sample there.
+  Set-aside VMs appear in a row only in the neutral words of its groups ("2 set aside"), never as a notice, a warning or in red.
+  **The filters** below the head of the devices card: a search by name, the order, the state with exactly the four states and the kind; each applies on change to the loaded rows, without a count of them.
+  A click on the head of a sortable column orders the rows, a number with the most first, a second click turns it; the order "State" follows the precedence of the hub, offline first, then paused, restricted and online.
+  There is no total row: the number of devices stands below the first state tile.
   "Show all {n}" leads to the full list, {n} the hub's number of devices (`summary.devices`), never the length of the list the hub may cut.
   The card of the rows names no number beside its title: its rows are the loaded devices after the filters.
-  Below `md`, where every row is a stacked card, the landing page shows the first five rows of the chosen order (`PHONE_ROWS`; ten cards made the page 2 969 px high, over C2), and "Show all {n}" appears once there are more than five devices, so every device stays reachable.
+  Below `md`, where every row is a stacked card, the landing page shows the first five rows of the chosen order (`PHONE_ROWS`), and "Show all {n}" appears once there are more than five devices, so every device stays reachable.
   What the hub cut stands above the rows.
-  The source of the rows stands behind the i symbol beside the heading of the devices card (`platform-fleet.devices.source`, C15).
-  It says that each row shows its physical host, CPU and memory measured on the host by its runner, its state and notice, and that a VM's own values and alarms are on the page of its device.
-  The CPU, memory and disk bars and the notice "Unreachable" of a sample past its `stale_at` or of an offline device are greyed with the words "(last report)"; the last reachability the device reported still counts for "needs attention", its order and its filter.
+  The source of the rows stands behind the i symbol beside the heading of the devices card (`platform-fleet.devices.source`, C15): each row is a physical host with its one state and its load, and the details and the values of its VMs are on the page of its device.
   No sentence about memory alarms stands on the page.
-  The ten rows are the first ten of the hub's order, the newest enrolment first – the page picks none by a rule of
-  its own.
+  The ten rows are the first ten of the hub's order, the newest enrolment first – the page picks none by a rule of its own.
   After the devices stands the section "Scheduling: central work starts waiting" (`08-monitoring.md` §4.3), scheduling and no device monitoring: closed by default, its summary in sight, on how many devices central work starts wait (rows of the hub's `work_starts`, no total of the page's own).
   Opened, it lists at most ten devices with waits, the oldest first, each with the hub's central waits, oldest wait and reasons in words and the device's own queue in a column of its own, never added to the central waits; no task, session or text.
   With more devices "Show all {n}" leads to `/platform/fleet/work-starts` (`FullListPage`, list `platform.fleet.work-starts`): every device with waits in the same row, the oldest wait first, with a search by name, hardware name or ID and the orders "most central waits" and name.
   An older hub without `work_starts` reads "not reported", never zero, and a wait sets no notice, figure, tone, order, filter or "needs attention" of a device.
-- **Every device** `/platform/fleet/all` (`FullListPage`, list `platform.fleet`): the same row per device in the
-  hub's order, the newest enrolment first (the default, "newest first"), with a search by name, the further orders
-  "needs attention first", name, most VMs, highest CPU use, highest memory use and highest disk use, and the filters state (visible),
-  kind and "needs attention" (behind "More filters").
-  A device needs attention only for its host: offline, a certification state other than active, unreachable, the capacity-low badge, or "Outdated" (its runner below the minimum runner version); a VM set aside or a VM's memory alarm does not make its device need attention (`08-monitoring.md` §1.2).
+- **Every device** `/platform/fleet/all` (`FullListPage`, list `platform.fleet`): the same row per device - name with its model, one state, one load figure, active work and VMs - in the hub's order, the newest enrolment first (the default, "newest first").
+  It has a search by name, the further orders by state (offline first), name, highest load, most active sessions and most VMs, and the filters state (the four states, visible) and kind (behind "More filters").
   The rows of the full list follow the landing page: no guest memory alarm, no VM attention and no warning tone for set-aside VMs.
   The text of the landing page that names the source of the rows stands behind the i symbol beside the heading of the list as well (C15).
-  The search also finds the hardware name and the ID of a device (pasted from its copy control); the order "most active sessions" follows the hub's `active`, and the filter state also offers "Paused".
-  Each row also shows the hardware of the landing page in one line, each known value with the name of its column, and the list may also be ordered by each hardware column.
-- **One device** `/platform/fleet/:device`: every value of the device listed below (kind, states, reachability, the
-  capacity-low badge, the load score beside it ("Load 63%", the hub's `load`, ADR-819 §10, through the component of
-  the device card; the landing page and the full list do not show it), the age of its values, version, uptime, the last contact as a relative time with the exact
-  time on demand, CPU, memory, disk, network, the organizations) and its VMs in the seven groups, each a disclosure
-  with its count that is closed unless the group needs attention – it holds a VM set aside, or a VM whose memory
-  raised an alarm – or the address names it (`?pool=1`); a search (kind, state, organization, workgroup) and a filter
-  by state apply to all groups, and a group with a match opens.
-  A group that opens for a VM's attention is the drill-down of VM monitoring: it changes neither the device's values nor its badge.
+  The search also finds the hardware name and the ID of a device (pasted from its copy control).
+- **One device** `/platform/fleet/:device`: below its name its one state, then the region "Load and resources", the charts, its values and its VMs in the seven groups.
+  The region "Load and resources" lists the reasons of the state in words, each with since when, and shows the load with the resource that binds and the time of its measurement.
+  Beside the load it shows CPU as cores used of the CPUs present, memory and disk as used of present, each with the hub's share, and the time of the measurement.
+  It also shows the hardware: the hardware model, the logical CPU cores (`capacity.cpus`), the installed memory (`capacity.memory_total_mib`) and the size of the VM volume (`disk_limit_bytes` of the newest sample); a value the device did not report is a dash.
+  A value of a sample past its `stale_at`, or of a device that is offline, is greyed with the words "(last report)"; a missing load reads "Not known".
+  The charts follow in a disclosure "Load and resources over time", closed by default: `GET /v1/platform/fleet/{device}/series?range=` as one chart of its load, CPU, memory and disk in percent per step, with the same range switch as the landing page.
+  Its values (a disclosure closed while the device is calm, open by itself while it needs attention) show kind, the age of its values, version, uptime, the last contact as a relative time with the exact time on demand, network and the organizations.
+  The values also show its active work, the number of all its VMs (without the groups, which its disclosures count), the whole label where the title shows it shortened, and for a paused device since when and the reason the operator wrote (never the operator's ID).
+  The VMs stand in the seven groups, each a disclosure with its count that is closed unless the group needs attention – it holds a VM set aside, or a VM whose memory raised an alarm – or the address names it (`?pool=1`).
+  A search (kind, state, organization, workgroup) and a filter by state apply to all groups, and a group with a match opens.
+  A group that opens for a VM's attention is the drill-down of VM monitoring: it changes neither the device's state nor its load.
   This page is the place of the platform overview where a VM's memory alarm and a set-aside VM are shown as such: in the group, in the VM's line with its light, and in the note of a set-aside VM.
-  Its values also show its active work, the number of all its VMs (without the groups, which its disclosures count), the runner's hardware name ("Hardware") for a device named by its label, and for a paused device since when and the reason the operator wrote (never the operator's ID).
   Its queue has one place, "VMs waiting (reserved)" of the room for VMs: the queued VMs and their memory, and below them the hub's fresh `vm_queue` as "waiting for a VM - work: n, CI: n, sessions: n" with "reasons - memory: n, …" while any is named, then "oldest waiting since" and "queue reported" with their times; a queue older than 60 s is no line.
   A work, CI or test VM shows what it does now beside its state (executing, idle, starting or not known, the hub's `assignment.activity`) and the check of a CI VM ("Check light", with "dfxswiss/agent #1888" only where the hub names the pull request for the reader's own organization).
   Among its values it shows its role, work image, core limit, the time of the report they come from ("Reported") and task (an ID with its copy control); a value the hub did not send reads "Not known".
-  An outdated device shows the badge "Outdated" with its running and minimum version beside its states as on the landing page, and the two numbers stand only there (§12.3b).
-  Every other device shows the value "Runner version" among its values as the hub judged it: "Runs 6, minimum version 5", or "Not known (the hub sent no runner version)" for a missing or malformed `runner_version`.
+  The value "Runner version" stands among its values as the hub judged it: "Runs 6, minimum version 5", "Runs 4, below the minimum version 5" for an outdated runner, or "Not known (the hub sent no runner version)" for a missing or malformed `runner_version`; the page compares no numbers.
   The values are those of the host (`08-monitoring.md` §1.2).
   The text behind the i symbol beside their heading says so (C15): values of the physical host, measured by its runner, while the VMs below have their own.
-  Beside CPU, memory and disk they show the macOS memory pressure and the host's swap as "Not measured", since no runner reports them; never a value of a VM in their place.
+  Beside the network they show the macOS memory pressure and the host's swap as "Not measured", since no runner reports them; never a value of a VM in their place.
   The free disk of the VM volume (`capacity.disk_free_mib`) stands only while the sample names no disk, so the volume shows once (§12.3b), as on the device card.
-  The host values of the sample (reachability, CPU, memory, disk, network, uptime) while the sample is past its `stale_at` or the device is offline, and the free disk of the last heartbeat while the device is offline, are greyed with the words "(last report)", never shown as current (`08-monitoring.md` §1.2); a value the sample does not carry stays a dash without them.
+  The host values of the sample (network, uptime) while the sample is past its `stale_at` or the device is offline, and the free disk of the last heartbeat while the device is offline, are greyed with the words "(last report)", never shown as current (`08-monitoring.md` §1.2); a value the sample does not carry stays a dash without them.
   Below them the region "Room for VMs" keeps measurement and reservation apart: the memory really free for VMs (`memory_measured_free_mib`, "measured"), the memory promised to VMs of what may be promised and the VMs waiting with their memory ("reserved").
   A runner before CAPACITY-STATE reports the room for new VMs already less its queue (`memory_free_mib`) instead of the measured free memory; it stands under its own name ("Room for new VMs (less its queue)"), never as measured.
   Each figure shows only where the runner reports it, the region not at all without any; for an offline device it says that the figures are its last report.
@@ -4331,14 +4314,15 @@ The data behind these three pages, as the hub delivers it (where each value stan
 
 - Every device of the platform, platform and org devices of every org, newest enrolment first: name (the decrypted
   label where the admin reads the device's org, else the runner's hardware name, else "Device without a readable
-  name" with the copy control of its ID), kind, state other than active, online/offline, reachable, capacity-low
-  badge, the load score ("Load 63%", the hub's `load`, ADR-819), version, uptime, last seen, CPU as cores used of the CPUs present (with the hub's `cpu_share`), memory and
+  name" with the copy control of its ID), kind, the one state with its reasons (`status`), the load figure with the
+  resource that binds (`load_use`), version, uptime, last seen, CPU as cores used of the CPUs present (with the hub's `cpu_share`), memory and
   disk as used of present, network (the hub's rate of the newest sample, else totals), the owning org of an org device
   or the orgs a platform device serves.
   A device whose name is missing, or whose name more than one listed device shows without regard to case, carries its number among the listed devices of that name in the order of their enrolment, the oldest first: "Mac mini M4 · no. 2" (never a part of its ID, C9).
   A device enrolled later takes the next number, so the numbers of the others stay; only a device that leaves the list moves the numbers of the devices of its name enrolled after it.
-  The hub's `summary`: devices, online, VMs of the whole platform, counted
+  The hub's `summary`: devices, the devices per state (`states`), VMs of the whole platform, counted
   before any cap; its figures stand at the top of `/platform/fleet`.
+  The series of the platform and of each device (`GET /v1/platform/fleet/series`, `GET /v1/platform/fleet/{device}/series`) are the hub's per step; the page computes no step and no figure of its own.
   The summary also counts the paused devices and the active VMs and sessions, and each device carries its active work (`active`) and its `pause`; an older hub without them shows a dash, never a zero.
 - Per device its VMs in the groups the hub gives them (`group`, with the hub's `group_counts`): agent VMs, reserve /
   pool, work VMs, CI VMs (empty until a runner reports them), stopped, set aside (`runner.vm_broken`).

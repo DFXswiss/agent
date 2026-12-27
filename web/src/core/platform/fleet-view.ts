@@ -12,6 +12,7 @@ import {
   type TestCounts,
   type VmGroupEntry,
 } from './fleet';
+import { type StateCounts, statePlace } from './fleet-status';
 
 /** The states of a VM the monitoring names (`monitoring.vm-state.*`); any other state is named as "another state",
  *  never shown as its code. */
@@ -64,8 +65,8 @@ export interface FleetCounts {
    *  hub. */
   readonly testVms: TestCounts | null;
   readonly activeTestVms: TestCounts | null;
-  /** The listed devices whose capacity is low (the hub's flag `capacity_low`). */
-  readonly low: number;
+  /** The hub's devices per state (`summary.states`), adding up to `devices`; null from an older hub ("not known"). */
+  readonly states: StateCounts | null;
 }
 
 export function fleetCounts(fleet: Fleet): FleetCounts {
@@ -79,7 +80,7 @@ export function fleetCounts(fleet: Fleet): FleetCounts {
     activeSessions: fleet.summary.active_sessions,
     testVms: fleet.summary.test_vms,
     activeTestVms: fleet.summary.active_test_vms,
-    low: fleet.devices.filter((device) => device.capacity_low).length,
+    states: fleet.summary.states ?? null,
   };
 }
 
@@ -202,80 +203,32 @@ export function hardwareTotals(device: FleetDevice): HardwareTotals {
   };
 }
 
-/** The columns the device list may be ordered by. */
-export const DEVICE_SORTS = [
-  'name',
-  'type',
-  'model',
-  'chip',
-  'variant',
-  'cores',
-  'ram',
-  'disk',
-  'state',
-  'active',
-  'vms',
-  'cpu',
-  'memory',
-  'disk_use',
-] as const;
+/** The columns the device list may be ordered by: the columns of its rows (06-web.md section 7.6). */
+export const DEVICE_SORTS = ['name', 'state', 'load', 'active', 'vms'] as const;
 export type DeviceSort = (typeof DEVICE_SORTS)[number];
 
 /** The columns that hold a number: a person orders them with the most first. */
-export const NUMERIC_SORTS: readonly DeviceSort[] = [
-  'cores',
-  'ram',
-  'disk',
-  'active',
-  'vms',
-  'cpu',
-  'memory',
-  'disk_use',
-];
+export const NUMERIC_SORTS: readonly DeviceSort[] = ['load', 'active', 'vms'];
 
-/** The ascending order of the devices by a column: by name as the page shows it, by the parts of the hardware name
- *  (a device without the part before every other; the chips by their number, "M3" before "M10"), by the hardware's
- *  figures (a device without the figure before every other), by state (the ones that need attention first, then
- *  online before offline, then open before paused), by the hub's active work (its sessions, then its VMs; a device
- *  whose work the hub did not send before every other), by their VMs, and by the hub's shares of CPU, memory and disk
- *  (a device without a share before every other). The model is ordered by what its column shows (`model`, by default the
- *  model of the hardware name): the page also shows a whole hardware name there that is not of a Mac's form. */
+/** The ascending order of the devices by a column: by name as the page shows it, by the hub's state in the hub's
+ *  precedence (offline, paused, restricted, online; a device whose state an older hub did not send after every
+ *  other), by the hub's load figure (a device without one before every other), by the hub's active work (its
+ *  sessions, then its VMs; a device whose work the hub did not send before every other) and by their VMs. */
 export function deviceOrder(
   column: DeviceSort,
   name: (device: FleetDevice) => string,
   locale: string,
-  model: (device: FleetDevice) => string = (device) => hardwareOf(device.name_hint)?.model ?? '',
 ): (a: FleetDevice, b: FleetDevice) => number {
-  const share = (value: number | null | undefined) => value ?? -1;
-  const state = (device: FleetDevice) =>
-    (deviceNeedsAttention(device) ? 0 : 1) * 4 + (device.online ? 0 : 1) * 2 + (device.pause === null ? 0 : 1);
   const active = (a: FleetDevice, b: FleetDevice) =>
     (a.active?.sessions ?? -1) - (b.active?.sessions ?? -1) || (a.active?.vms ?? -1) - (b.active?.vms ?? -1);
   const text = (a: string, b: string) => a.localeCompare(b, locale, { numeric: true });
-  const part =
-    (key: keyof Hardware) =>
-    (a: FleetDevice, b: FleetDevice): number =>
-      text(hardwareOf(a.name_hint)?.[key] ?? '', hardwareOf(b.name_hint)?.[key] ?? '');
-  const figure =
-    (key: keyof HardwareTotals) =>
-    (a: FleetDevice, b: FleetDevice): number =>
-      (hardwareTotals(a)[key] ?? -1) - (hardwareTotals(b)[key] ?? -1);
   const orders: Readonly<Record<DeviceSort, (a: FleetDevice, b: FleetDevice) => number>> = {
     // numeric: the shown names carry numbers ("· no. 2" before "· no. 10")
     name: (a, b) => text(name(a), name(b)),
-    type: part('type'),
-    model: (a, b) => text(model(a), model(b)),
-    chip: part('chip'),
-    variant: part('variant'),
-    cores: figure('cores'),
-    ram: figure('memoryBytes'),
-    disk: figure('diskBytes'),
-    state: (a, b) => state(a) - state(b),
+    state: (a, b) => statePlace(a.status) - statePlace(b.status),
+    load: (a, b) => (a.load_use?.pct ?? -1) - (b.load_use?.pct ?? -1),
     active,
     vms: (a, b) => vmCount(a) - vmCount(b),
-    cpu: (a, b) => share(a.cpu_share) - share(b.cpu_share),
-    memory: (a, b) => share(a.latest?.mem_share) - share(b.latest?.mem_share),
-    disk_use: (a, b) => share(a.latest?.disk_share) - share(b.latest?.disk_share),
   };
   return orders[column];
 }

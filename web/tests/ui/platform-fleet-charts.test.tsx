@@ -1,0 +1,323 @@
+// U-WEB-ui-platform-fleet-charts (calm pages ADR-796): the charts of the platform overview and of one device's page
+// (06-web.md section 7.6) - closed until asked for (C6), read only once open, one range switch for the charts of a page,
+// loading, "No data", a failed read with "Reload" and a step without a figure as a gap; and the one state of a device
+// for every state and reason the hub sends, an older hub's missing state and load as "not known", and a runner below
+// the minimum version on the device's page - in jsdom against the org world.
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { HubError } from '../../src/core/net/signedFetch';
+import { pairKey } from '../../src/core/log/state';
+import { VerifiedPlatformLog } from '../../src/core/log/platform';
+import { STATES } from '../../src/core/platform/fleet-status';
+import { setPlatform } from '../../src/core/store/slices/orgs';
+import { setProfile } from '../../src/core/store/slices/me';
+import {
+  PlatformFleetAllScreen,
+  PlatformFleetDeviceScreen,
+  PlatformFleetScreen,
+} from '../../src/ui/screens/platform-fleet/PlatformFleetScreen';
+import { orgWorld, type OrgWorld } from '../core/org/world';
+import { DEVICE, deviceJson, loadJson, statusJson } from '../core/platform/fleet-fixtures';
+import { mount } from './org-world';
+
+// uPlot draws in the browser specs; here it is replaced by the lines it is given
+vi.mock('../../src/ui/charts/UPlotChart', () => ({
+  default: (props: { title: string; labels: readonly string[]; data: { series: { values: (number | null)[] }[] } }) => (
+    <p
+      data-testid="uplot"
+      data-labels={JSON.stringify(props.labels)}
+      data-values={JSON.stringify(props.data.series.map((line) => line.values))}
+    >
+      {props.title}
+    </p>
+  ),
+}));
+
+const at = [
+  { path: '/platform/fleet', element: <PlatformFleetScreen /> },
+  { path: '/platform/fleet/all', element: <PlatformFleetAllScreen /> },
+  { path: '/platform/fleet/:device', element: <PlatformFleetDeviceScreen /> },
+];
+
+const GET = 'GET /v1/platform/fleet';
+const SERIES = 'GET /v1/platform/fleet/series';
+const DEVICE_SERIES = `GET /v1/platform/fleet/${DEVICE}/series`;
+const FROM = '2026-12-01T09:00:00.000Z';
+const TO = '2026-12-01T10:00:00.000Z';
+const step = (minute: number) => `2026-12-01T09:${String(minute).padStart(2, '0')}:00.000Z`;
+
+/** The hub's overview: one device of `extra`, with the summary of the states as the hub counts them. */
+function fleetBody(devices: Record<string, unknown>[], states: unknown = { offline: 0, paused: 0, restricted: 0, online: 1 }) {
+  return {
+    devices: devices.map((extra, index) =>
+      deviceJson({ device_id: `01930014-0000-7000-8000-0000000003${String(index).padStart(2, '0')}`, ...extra }),
+    ),
+    vms: [],
+    orgs: [],
+    summary: { devices: devices.length, online: devices.length, paused: 0, vms: 0, memory_alarms: 0, states },
+  };
+}
+
+async function adminWorld(body: () => unknown = () => fleetBody([{ device_id: DEVICE }])): Promise<OrgWorld> {
+  const w = await orgWorld();
+  const current = w.store.getState().orgs.platform!;
+  const roles = new Map([[pairKey(w.me.id, 'operator'), 1]]);
+  setPlatform(w.store, new VerifiedPlatformLog(current.entries, [...current.states, current.state.with({ roles })]));
+  setProfile(w.store, { orgs: [{ org_id: w.org, default_wg: w.org, private: false }] });
+  w.client.on(GET, body);
+  return w;
+}
+
+const platformSeries = (points: unknown[]) => ({ range: '24h', from: FROM, to: TO, step: 300, computed_through: TO, points });
+/** One computed step of the platform's series (FLEET-STATE). */
+const platformStep = (minute: number, figures: Record<string, unknown>) => ({
+  ts: step(minute),
+  computed: true,
+  load_pct: null,
+  devices: 0,
+  measured: 0,
+  cores: 0,
+  core_hours: null,
+  ...figures,
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe('the charts of the platform overview', () => {
+  it('stay closed and unread until asked for, then read the range of the switch', async () => {
+    const w = await adminWorld();
+    w.client.on(SERIES, () =>
+      platformSeries([
+        platformStep(0, { load_pct: 40, devices: 3, measured: 2, cores: 24, core_hours: 1.5 }),
+        // a step without a figure: a gap, never a zero
+        platformStep(5, { load_pct: null, devices: 2, measured: 0 }),
+        // a step the hub's pass has not computed yet: gaps, also for its counts
+        { ...platformStep(10, {}), computed: false },
+      ]),
+    );
+    const { router } = mount(w, at, '/platform/fleet');
+    await waitFor(() => expect(screen.getAllByTestId('platform-fleet.device')).toHaveLength(1));
+    // closed by default (C6): no chart and no read of a series
+    const toggle = screen.getByTestId('platform-fleet.charts.disclosure.toggle');
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(toggle).toHaveTextContent('Load over time');
+    expect(screen.queryByTestId('platform-fleet.charts')).toBeNull();
+    expect(w.client.of(SERIES)).toHaveLength(0);
+    fireEvent.click(toggle);
+    await waitFor(() => expect(screen.getAllByTestId('uplot')).toHaveLength(3));
+    expect(w.client.of(SERIES).at(-1)!.target).toBe('/v1/platform/fleet/series?range=24h');
+    const [load, reporting, work] = screen.getAllByTestId('uplot') as [HTMLElement, HTMLElement, HTMLElement];
+    expect(JSON.parse(load.dataset.values!)).toEqual([[40, null, null]]);
+    expect(JSON.parse(load.dataset.labels!)).toEqual(['Load of the platform']);
+    // the devices behind the load: a device without a figure is told, never hidden in the line of the load
+    expect(JSON.parse(reporting.dataset.values!)).toEqual([
+      [3, 2, null],
+      [2, 0, null],
+    ]);
+    expect(JSON.parse(reporting.dataset.labels!)).toEqual(['Reporting', 'With a load figure']);
+    expect(JSON.parse(work.dataset.values!)).toEqual([[1.5, null, null]]);
+    expect(JSON.parse(work.dataset.labels!)).toEqual(['Core hours']);
+    expect(screen.getAllByTestId('monitoring.chart').map((chart) => chart.dataset.chart)).toEqual([
+      'platform-fleet-load',
+      'platform-fleet-devices',
+      'platform-fleet-work',
+    ]);
+    // the range switch reads its range and keeps it in the address
+    fireEvent.click(screen.getByTestId('platform-fleet.charts.range.7d'));
+    await waitFor(() => expect(w.client.of(SERIES).at(-1)!.target).toBe('/v1/platform/fleet/series?range=7d'));
+    expect(router.state.location.search).toContain('fleet_range=7d');
+    expect(screen.getByTestId('platform-fleet.charts')).toHaveAttribute('data-range', '7d');
+  });
+
+  it('opens from the address and says "No data" before the hub\'s first pass', async () => {
+    const w = await adminWorld();
+    w.client.on(SERIES, (_body, target) =>
+      target.includes('range=1h')
+        ? { ...platformSeries([]), computed_through: null }
+        : platformSeries([platformStep(0, { load_pct: 10, devices: 1, measured: 1, cores: 8, core_hours: 2 })]),
+    );
+    mount(w, at, '/platform/fleet?charts=1');
+    await waitFor(() => expect(screen.getAllByTestId('uplot')).toHaveLength(3));
+    expect(JSON.parse(screen.getAllByTestId('uplot')[2]!.dataset.values!)).toEqual([[2]]);
+    fireEvent.click(screen.getByTestId('platform-fleet.charts.range.1h'));
+    await waitFor(() => expect(screen.getAllByTestId('monitoring.chart.empty')).toHaveLength(3));
+    expect(screen.queryByTestId('uplot')).toBeNull();
+  });
+
+  it('shows loading, then a failed read with its reason and "Reload", never a chart of its own', async () => {
+    const w = await adminWorld();
+    let answer: (value: unknown) => void = () => undefined;
+    let reads = 0;
+    w.client.on(SERIES, () => {
+      reads += 1;
+      if (reads === 1) return new Promise((resolve) => (answer = resolve));
+      throw new HubError('unavailable', 503);
+    });
+    mount(w, at, '/platform/fleet?charts=1');
+    expect(await screen.findByTestId('platform-fleet.charts.loading')).toHaveTextContent(/./);
+    await act(async () => answer({ from: 'never' }));
+    // a malformed answer is unavailable: the failure with "Reload", no chart
+    const failed = await screen.findByTestId('platform-fleet.charts.failed');
+    expect(failed).toHaveAttribute('data-code', 'unavailable');
+    expect(screen.queryByTestId('monitoring.chart')).toBeNull();
+    fireEvent.click(screen.getByTestId('platform-fleet.charts.reload'));
+    await waitFor(() => expect(reads).toBe(2));
+    expect(await screen.findByTestId('platform-fleet.charts.failed')).toHaveAttribute('data-code', 'unavailable');
+  });
+});
+
+describe('the charts of one device', () => {
+  it('read its own series once open: load, CPU, memory and disk, a missing figure a gap', async () => {
+    const w = await adminWorld();
+    w.client.on(DEVICE_SERIES, () =>
+      platformSeries([
+        { ts: step(0), computed: true, measurements: 12, figures: 12, cpu_pct: 10, memory_pct: 60, disk_pct: 30, load_pct: 60 },
+        { ts: step(5), computed: true, measurements: 12, figures: 0, cpu_pct: null, memory_pct: 62, disk_pct: null, load_pct: null },
+      ]),
+    );
+    mount(w, at, `/platform/fleet/${DEVICE}`);
+    const toggle = await screen.findByTestId('platform-fleet.device.charts.disclosure.toggle');
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(w.client.of(DEVICE_SERIES)).toHaveLength(0);
+    fireEvent.click(toggle);
+    const chart = await screen.findByTestId('uplot');
+    expect(w.client.of(DEVICE_SERIES).at(-1)!.target).toBe(`/v1/platform/fleet/${DEVICE}/series?range=24h`);
+    expect(JSON.parse(chart.dataset.labels!)).toEqual(['Load', 'CPU', 'memory', 'disk']);
+    expect(JSON.parse(chart.dataset.values!)).toEqual([
+      [60, null],
+      [10, null],
+      [60, 62],
+      [30, null],
+    ]);
+    fireEvent.click(screen.getByTestId('platform-fleet.device.charts.range.30d'));
+    await waitFor(() =>
+      expect(w.client.of(DEVICE_SERIES).at(-1)!.target).toBe(`/v1/platform/fleet/${DEVICE}/series?range=30d`),
+    );
+  });
+});
+
+describe('the one state of a device', () => {
+  // the codes of `$defs/status_reason` of contracts/api/platform-fleet.response.json, and one of a newer hub
+  const REASONS = [
+    'offline',
+    'paused',
+    'capacity_low',
+    'below_minimum_version',
+    'start_failures',
+    'not_active',
+    'not_reachable',
+    'a_reason_of_a_newer_hub',
+  ];
+
+  it('is exactly one label per row for every state with any of its reasons, the reasons in its hint', async () => {
+    const LABEL = { offline: 'Offline', paused: 'Paused', restricted: 'Restricted', online: 'Online' } as const;
+    for (const state of STATES) {
+      cleanup();
+      // eight devices of one state, each with another reason: all of them rows of the landing page
+      const devices = REASONS.map((code) => ({ status: statusJson(state, [code]) }));
+      const counts = { offline: 0, paused: 0, restricted: 0, online: 0, [state]: REASONS.length };
+      const w = await adminWorld(() => fleetBody(devices, counts));
+      mount(w, at, '/platform/fleet');
+      await waitFor(() => expect(screen.getAllByTestId('platform-fleet.device')).toHaveLength(REASONS.length));
+      for (const row of screen.getAllByTestId('platform-fleet.device')) {
+        const labels = within(row).getAllByTestId('platform-fleet.device.status.label');
+        expect(labels).toHaveLength(1);
+        expect(labels[0]).toHaveTextContent(new RegExp(`^${LABEL[state]}$`));
+        // no second badge beside the state
+        for (const gone of ['paused', 'online', 'capacity-low', 'outdated', 'starts-failing']) {
+          expect(within(row).queryByTestId(`platform-fleet.device.${gone}`)).toBeNull();
+        }
+      }
+      const cells = screen.getAllByTestId('platform-fleet.device.status');
+      expect(cells.map((cell) => cell.dataset.reasons).sort()).toEqual([...REASONS].sort());
+      const newer = cells.find((cell) => cell.dataset.reasons === 'a_reason_of_a_newer_hub')!;
+      // a reason this page does not know yet reads as one, never as its code
+      expect(within(newer).getByTestId('platform-fleet.device.status.hint')).toHaveTextContent(/^: Another reason$/);
+      expect(newer).not.toHaveTextContent('a_reason_of_a_newer_hub');
+      const offline = cells.find((cell) => cell.dataset.reasons === 'offline')!;
+      expect(within(offline).getByTestId('platform-fleet.device.status.hint')).toHaveTextContent(
+        /^: The device does not report to the hub$/,
+      );
+    }
+  });
+
+  it('counts the tiles from the hub and filters to exactly one of its four states', async () => {
+    const w = await adminWorld(() =>
+      fleetBody(
+        [
+          { status: statusJson('offline', ['offline']), load_use: null },
+          { status: statusJson('paused', ['paused']) },
+          { status: statusJson('restricted', ['below_minimum_version']) },
+          { status: statusJson('online') },
+        ],
+        // the hub's counts over all its devices, more than it listed: the tiles show them, never a count of the rows
+        { offline: 3, paused: 1, restricted: 2, online: 6 },
+      ),
+    );
+    mount(w, at, '/platform/fleet');
+    await waitFor(() => expect(screen.getAllByTestId('platform-fleet.device')).toHaveLength(4));
+    expect(screen.getByTestId('platform-fleet.tile.offline')).toHaveTextContent(/^Offline3of 4 devices$/);
+    expect(screen.getByTestId('platform-fleet.tile.restricted')).toHaveTextContent(/^Restricted2$/);
+    expect(screen.getByTestId('platform-fleet.tile.online')).toHaveTextContent(/^Online6$/);
+    const filter = screen.getByTestId('platform-fleet.filter.state');
+    expect(within(filter).getAllByRole('option').map((option) => option.getAttribute('value'))).toEqual([
+      '',
+      'offline',
+      'paused',
+      'restricted',
+      'online',
+    ]);
+    for (const state of STATES) {
+      fireEvent.change(filter, { target: { value: state } });
+      const shown = screen.getAllByTestId('platform-fleet.device.status').map((cell) => cell.dataset.state);
+      expect(shown).toEqual([state]);
+    }
+  });
+
+  it('reads "not known" and a dash from an older hub that sends no state, no load and no counts', async () => {
+    const w = await adminWorld(() => fleetBody([{ device_id: DEVICE, status: undefined, load_use: undefined }], null));
+    mount(w, at, '/platform/fleet');
+    await waitFor(() => expect(screen.getAllByTestId('platform-fleet.device')).toHaveLength(1));
+    const row = screen.getByTestId('platform-fleet.device');
+    expect(within(row).getByTestId('platform-fleet.device.status')).toHaveAttribute('data-state', 'unknown');
+    expect(within(row).getByTestId('platform-fleet.device.status.label')).toHaveTextContent('Not known');
+    expect(within(row).getByTestId('platform-fleet.device.load-use')).toHaveTextContent(/^–$/);
+    for (const state of STATES) expect(screen.getByTestId(`platform-fleet.tile.${state}`)).toHaveTextContent('–');
+  });
+
+  it('names the binding resource and greys a load that is not fresh', async () => {
+    const w = await adminWorld(() =>
+      fleetBody([{ device_id: DEVICE, load_use: loadJson(82, 'disk', { fresh: false }) }]),
+    );
+    mount(w, at, '/platform/fleet');
+    const load = await screen.findByTestId('platform-fleet.device.load-use');
+    expect(load).toHaveAttribute('data-binding', 'disk');
+    expect(load).toHaveAttribute('data-pct', '82');
+    expect(load.title).toMatch(/^Bound by disk, measured /);
+    expect(within(load).getByTestId('platform-fleet.load.value')).toHaveAttribute('data-stale', 'true');
+  });
+});
+
+describe("a device's runner below the minimum version", () => {
+  it('is a reason of its state on the overview and stands in words on its page', async () => {
+    const w = await adminWorld(() =>
+      fleetBody([
+        {
+          device_id: DEVICE,
+          status: statusJson('restricted', ['below_minimum_version']),
+          runner_version: { state: 'below_minimum_version', running: 4, expected: 5 },
+        },
+      ]),
+    );
+    mount(w, at, `/platform/fleet/${DEVICE}`);
+    const reasons = await screen.findByTestId('platform-fleet.device.reasons');
+    expect(within(reasons).getAllByRole('listitem').map((item) => item.dataset.code)).toEqual(['below_minimum_version']);
+    const toggle = screen.getByTestId('platform-fleet.device.values.toggle');
+    if (toggle.getAttribute('aria-expanded') === 'false') fireEvent.click(toggle);
+    expect(screen.getByTestId('platform-fleet.device.outdated')).toHaveTextContent(
+      'Runs 4, below the minimum version 5',
+    );
+  });
+});

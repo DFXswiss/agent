@@ -37,6 +37,14 @@ import { type DeviceStartFailures, isDeviceStartFailures } from '../org/start-fa
 import { withNameHint } from '../org/name-hint';
 import { type DeviceRetirement, isDeviceRetirement } from '../org/retirement';
 import { isRecord } from '../registry';
+import {
+  type DeviceStatus,
+  type LoadUse,
+  loadUseOf,
+  type StateCounts,
+  stateCountsOf,
+  statusOf,
+} from './fleet-status';
 import { QUEUE_KINDS, QUEUE_REASONS, type QueueKind, type QueueReason } from './vm-queue';
 import { parseWorkStarts, type WorkStartsState } from './work-starts';
 
@@ -98,6 +106,12 @@ export interface FleetDevice extends CapacityFigures {
   /** The start failures the hub counted and whether they take the device out of the placement (rule E-78 point 6,
    *  task 01a29cae); null or absent when an older hub sent none or the value is malformed. */
   readonly start_failures?: DeviceStartFailures | null;
+  /** The one state of the device with its reasons (`fleet-status.ts`, the hub's `status`); null or absent from an older
+   *  hub ("not known", never a state of the page's own). */
+  readonly status?: DeviceStatus | null;
+  /** The share of the resource that binds most on the host (`fleet-status.ts`, the hub's `load_use`); null or absent
+   *  when the hub has no figure or is older. */
+  readonly load_use?: LoadUse | null;
 }
 
 /** The runner version of a device when the hub judged it below the minimum (the badge "Outdated"), else null. */
@@ -227,6 +241,8 @@ export interface FleetSummary {
   readonly test_vms: TestCounts | null;
   /** The active test VMs per kind, apart from `active_vms`; null from an older hub. */
   readonly active_test_vms: TestCounts | null;
+  /** The devices per state (`fleet-status.ts`), adding up to `devices`; null or absent from an older hub. */
+  readonly states?: StateCounts | null;
 }
 
 /** The hardware of the listed devices as the hub sums it (`hardware_total`): the logical CPUs and the installed RAM,
@@ -474,6 +490,8 @@ function device(item: unknown): FleetDevice | null {
     runner_version: isDeviceRunnerVersion(item.runner_version) ? item.runner_version : null,
     vm_queue: fleetQueueOf(item.vm_queue),
     start_failures: isDeviceStartFailures(item.start_failures) ? item.start_failures : null,
+    status: statusOf(item.status),
+    load_use: loadUseOf(item.load_use),
   };
 }
 
@@ -536,6 +554,7 @@ function summaryOf(value: unknown): FleetSummary | null {
     active_sessions: countOrNull(value.active_sessions),
     test_vms: testCountsOf(value.test_vms),
     active_test_vms: testCountsOf(value.active_test_vms),
+    states: stateCountsOf(value.states),
   };
 }
 

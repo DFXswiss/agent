@@ -1,0 +1,40 @@
+# Design acceptance of FLEET-PAGE: one state, one load figure and charts on Platform, Fleet
+
+The pictures of the platform overview and of the page of one device after pull request #3035 ([contracts/changes/FLEET-STATE.md](../../../../contracts/changes/FLEET-STATE.md); the specification is [06-web.md section 7.6](../../spec/06-web.md)).
+A record of its time: the pictures show the web client as pull request #3035 built it and are not kept up to date afterwards.
+
+**How they were made.**
+With Playwright (Chromium) in a work VM, against the real screens of the web client rendered over the org world of its unit tests (`web/tests/core/org/world.ts`, `web/tests/ui/org-world.tsx`), without the app shell.
+The answers of `GET /v1/platform/fleet`, `GET /v1/platform/fleet/series` and `GET /v1/platform/fleet/{device}/series` are made-up data in the form of the contracts, seven devices with the neutral names `runner-01` to `runner-07`.
+The data show every state once or more: four devices online, one restricted (its runner below the minimum version), one paused and one offline.
+One online device has a load figure that is not fresh, so its figure is greyed with "(last report)".
+The series cover 24 hours in steps of 15 minutes, with a gap of an hour in which no device reported.
+The charts are opened through the address (`?charts=1`).
+The theme was set to light or dark on the document's root.
+Desktop: 1440 CSS px wide.
+Phone: 390 CSS px wide.
+Each picture is the whole page from its top.
+
+**File names.**
+`<number>-<screen>-<light|dark>-<desktop|phone>.png`.
+
+- Pictures: `01-overview`
+  - Screen: the landing page `/platform/fleet`
+  - What it shows: the four state tiles counted by the hub, the work and the VMs; the open charts of the platform's load, the devices behind it and the core hours; one row per device with its own name, the model below it, exactly one state, one load figure with its bar, the last contact, the active work and the VMs
+- Pictures: `02-device`
+  - Screen: the page of `runner-03`
+  - What it shows: its one state "Restricted" with its reason in words, the load with the resource that binds and the time of the measurement, CPU, memory and disk in absolute figures, the hardware sizes, and the chart of its load, CPU, memory and disk over time
+
+## The overview
+
+| | Light | Dark |
+|---|---|---|
+| Desktop | ![Overview, light, desktop](01-overview-light-desktop.png) | ![Overview, dark, desktop](01-overview-dark-desktop.png) |
+| Phone | ![Overview, light, phone](01-overview-light-phone.png) | ![Overview, dark, phone](01-overview-dark-phone.png) |
+
+## The page of one device
+
+| | Light | Dark |
+|---|---|---|
+| Desktop | ![Device, light, desktop](02-device-light-desktop.png) | ![Device, dark, desktop](02-device-dark-desktop.png) |
+| Phone | ![Device, light, phone](02-device-light-phone.png) | ![Device, dark, phone](02-device-dark-phone.png) |

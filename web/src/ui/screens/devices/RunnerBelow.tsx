@@ -1,5 +1,5 @@
 // KONZEPT E-89, ADR-1299: the one badge of a device whose runner the hub judged below the minimum runner version, shown
-// by the device card (`DeviceCard.tsx`) and the platform overview (`platform-fleet/PlatformFleetScreen.tsx`) alike:
+// by the device card (`DeviceCard.tsx`; the platform overview names it as a reason of the device's one state instead):
 // "Outdated" / "Veraltet" in the bad tone, followed by the running and the minimum version in words, "Runner version
 // unknown" where the runner reported no valid version. The hub judges (`runner_version`); the client compares nothing.
 import '../../../core/i18n/lazy/device-card';

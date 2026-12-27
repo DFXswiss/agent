@@ -21,6 +21,9 @@ export const isPin = (value: unknown): value is Pin => value === 'open' || value
 /** The ID of a section of organization `org` among the locks: the same section of two organizations is locked apart. */
 export const orgSection = (org: string, section: string): string => `o:${org}:${section}`;
 
+/** The ID of a section of a platform page among the locks (the charts of the platform's fleet page). */
+export const platformSection = (section: string): string => `p:${section}`;
+
 /** The ID of a section of a device among the locks (the platform's fleet pages). */
 export const deviceSection = (device: string, section: string): string => `d:${device}:${section}`;
 
