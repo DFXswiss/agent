@@ -107,8 +107,7 @@ const ICON_RING: Partial<Readonly<Record<IconName, RingKind>>> = {
 
 /**
  * A state as the design's one status marker (06-web.md section 12.3a, "Status"): the ring of its tone and its word, no
- * surface, no pill. `icon` names the state's mark where the tone's ring does not say enough (`ICON_RING`); `large` is
- * the state of the whole task in the head.
+ * surface, no pill. `icon` names the state's mark where the tone's ring does not say enough (`ICON_RING`).
  */
 export function Pill({
   tone,
@@ -116,7 +115,6 @@ export function Pill({
   children,
   testId,
   code,
-  large = false,
 }: {
   readonly tone: Tone;
   readonly icon: IconName;
@@ -124,13 +122,10 @@ export function Pill({
   readonly testId: string;
   /** The code of the state: never shown, `data-state` of the mark. */
   readonly code?: string;
-  readonly large?: boolean;
 }) {
   return (
     <span
-      className={`inline-flex min-w-0 max-w-full items-center gap-2 font-medium text-gray-900 ${
-        large ? 'text-base' : 'text-sm'
-      }`}
+      className="inline-flex min-w-0 max-w-full items-center gap-2 text-sm font-medium text-gray-900"
       data-testid={testId}
       data-tone={tone}
       data-state={code}

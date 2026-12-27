@@ -252,10 +252,11 @@ def told_scene(checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch) -> Sce
     return scene
 
 
-def lane(scene: Scene, *builds: Any) -> int:
+def lane(scene: Scene, *builds: Any, scarce: bool = False) -> int:
     scene.builds = list(builds)
     app: Any = scene.reader.app
-    return asyncio.run(hubfacts.build_told(scene.context, app, {scene.repo.id: scene.repo.org_id}))
+    repos = {scene.repo.id: scene.repo.org_id}
+    return asyncio.run(hubfacts.build_told(scene.context, app, repos, scarce=scarce))
 
 
 def test_the_event_of_the_last_check_decides_while_every_other_pull_request_changed_too(
@@ -286,6 +287,14 @@ def test_the_event_of_the_last_check_decides_while_every_other_pull_request_chan
     assert decided[0] == ([(scene.repo.id, support.NUMBER)], 1)
     assert TOLD.known() == {}
     assert time.monotonic() - started < MERGE_SECONDS
+
+
+def changed(scene: Scene, **columns: Any) -> None:
+    """Set columns of the scene's pull request after its newest build: the reader's change is later than all it read."""
+    _row(scene, support.NUMBER, **columns)
+    scene.later(
+        "UPDATE hub.core_pull SET changed_at = GREATEST(changed_at, read_at) + interval '1 second' WHERE repo_id = %s"
+    )
 
 
 def draft_built(hold: str = "none", **changes: Any) -> hubfacts.Built:
@@ -367,7 +376,8 @@ def test_the_answer_a_build_learns_from_is_never_a_request() -> None:
 def test_the_facts_of_a_reviewed_pull_request_are_renewed_before_they_expire(
     checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, slow: bool
 ) -> None:
-    """No event renews them, and a Ready or a merge refused for want of facts asks for nothing (KONZEPT E-93)."""
+    """No event renews them, and a Ready or a merge refused for want of facts asks for nothing (KONZEPT E-93). Red on
+    the old state while the guard is slow: nobody renewed them then (DFXswiss/packages#423)."""
     scene = told_scene(checkpoints, monkeypatch)
     _row(scene, support.NUMBER, **FINISHED)
     now = scene.desk.hub.clock()
@@ -375,7 +385,7 @@ def test_the_facts_of_a_reviewed_pull_request_are_renewed_before_they_expire(
     monkeypatch.setattr(hubfacts, "slow", lambda *_args: slow)
     assert lane(scene) == 0
     scene.desk.hub.clock.advance(2)
-    assert lane(scene, built()) == (0 if slow else 1)
+    assert lane(scene, built()) == 1
 
 
 def test_a_budget_that_runs_low_leaves_one_builder(checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -394,6 +404,58 @@ def test_a_budget_that_runs_low_leaves_one_builder(checkpoints: Checkpoints, mon
     monkeypatch.setattr(hubfacts, "build", build)
     assert lane(scene, *[built() for _ in range(9)]) == 9
     assert max(flying) == 1
+
+
+@pytest.mark.parametrize(
+    ("columns", "kept"),
+    [
+        ({}, 1),
+        ({"review1_on_head": False, "review1_result": None}, 0),  # a head without a review
+        ({"review2_result": "defects"}, 0),
+        ({"ci": "failure"}, 0),
+        ({"mergeable": "conflict", "mergeable_current": True}, 0),
+        ({"mergeable": "conflict", "mergeable_current": False}, 1),  # a conflict of an older state says nothing
+    ],
+)
+def test_a_scarce_budget_builds_only_what_waits_for_nothing_but_facts(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, columns: dict[str, Any], kept: int
+) -> None:
+    """DFXswiss/packages#423, #419 and DFXswiss/app#2476 on 2026-12-27: both reviews clean, the checks green, and the
+    decision `unknown` for want of facts while the budget was low."""
+    scene = told_scene(checkpoints, monkeypatch)
+    _row(scene, support.NUMBER, **{**FINISHED, **columns})
+    assert lane(scene, built(), scarce=True) == kept
+    assert lane(scene, built()) == 1 - kept  # with the reserve left the job builds these heads without facts, too
+
+
+def test_a_scarce_budget_builds_for_a_live_merge_request(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scene = told_scene(checkpoints, monkeypatch)
+    assert lane(scene, built(), scarce=True) == 0
+    queued_request(scene)
+    assert lane(scene, built(), scarce=True) == 1
+
+
+@pytest.mark.parametrize(("code", "tries"), [("unavailable", 2), ("timeout", 2), ("not_found", 1)])
+def test_facts_built_over_a_failure_that_passes_are_built_once_more(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, code: str, tries: int
+) -> None:
+    """A read that failed leaves a failing value (`checks` `failure`, no merge method) in facts that are kept; nothing
+    asked again before they aged."""
+    scene = told_scene(checkpoints, monkeypatch)
+    _row(scene, support.NUMBER, **FINISHED)
+    plain, codes = hubfacts.build, [code]
+
+    async def build(*args: Any, **named: Any) -> hubfacts.Built:
+        faults = hubfacts.FAULTS.get()
+        if codes and faults is not None:
+            faults.append(codes.pop())
+        return await plain(*args, **named)
+
+    monkeypatch.setattr(hubfacts, "build", build)
+    TOLD.tell([(scene.repo.id, support.NUMBER)])
+    assert lane(scene, built(), built()) == tries
 
 
 def test_only_what_a_merge_waits_for_is_built(checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -491,10 +553,8 @@ def test_a_patient_decision_waits_a_moment_for_the_audit_lock(
     assert woken == ["merging.execute"]
 
 
-def test_a_request_that_waits_for_facts_is_due_once_they_are_kept(
-    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    scene = told_scene(checkpoints, monkeypatch)
+def queued_request(scene: Scene) -> None:
+    """A live merge request of the scene's pull request that waits for its facts."""
     desk = scene.desk
     desk.execute(
         "INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, origin,"
@@ -507,6 +567,14 @@ def test_a_request_that_waits_for_facts_is_due_once_they_are_kept(
         HEAD,
         policy.FACTS_PENDING,
     )
+
+
+def test_a_request_that_waits_for_facts_is_due_once_they_are_kept(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scene = told_scene(checkpoints, monkeypatch)
+    desk = scene.desk
+    queued_request(scene)
     woken: list[str] = []
     monkeypatch.setattr(hubfacts, "wake", woken.append)
     assert lane(scene, built()) == 1
@@ -538,28 +606,33 @@ def test_the_job_builds_with_the_readers_guard_and_repositories(
     scene.builds = [GitHubAppError("throttled")]
     assert ready_job.run(scene.context) == 0  # the budget held the build
     assert own.guard is reader_app.guard
-    # less than the reserve of the window's quota left: nothing is built, the reader builds these in its pass
+    # less than the reserve of the window's quota left: a head without a review is left to the reader
     at = scene.context.clock().timestamp()
     stand_in, real = reader_app.guard, RateGuard()
     reader_app.guard = real
-    real.observe(499, at + 60.0, now=at, limit=1000)
-    real.observe(990, at + 90.0, now=at, limit=1000)  # neither the fresh other budget of `core` lifts it
-    real.observe(980, at + 3000.0, "graphql", now=at, limit=1000)  # nor the later window of GraphQL
+    real.observe(4990, at + 60.0, now=at, limit=10000)
+    real.observe(9900, at + 90.0, now=at, limit=10000)  # neither the fresh other budget of `core` lifts it
+    real.observe(9800, at + 3000.0, "graphql", now=at, limit=10000)  # nor the later window of GraphQL
     scene.builds = [built()]
     assert ready_job.run(scene.context) == 0
     assert not real.left_below(ready_job.RESERVE, at + 61.0)  # the reading's window is over
     reader_app.guard = real = RateGuard()
-    real.observe(500, at + 120.0, now=at, limit=1000)  # the reserve is left
+    real.observe(5000, at + 120.0, now=at, limit=10000)  # the reserve is left
     assert ready_job.run(scene.context) == 1
-    real.observe(499, at + 3000.0, "graphql", now=at, limit=1000)  # now GraphQL is below the reserve, `core` is not
+    real.observe(4990, at + 3000.0, "graphql", now=at, limit=10000)  # now GraphQL is below the reserve, `core` is not
     scene.builds = [built()]
     assert ready_job.run(scene.context) == 0
+    changed(scene, **FINISHED)
+    assert ready_job.run(scene.context) == 1  # a finished one waits for these facts alone
     unnamed = RateGuard()
     unnamed.observe(499, at + 60.0, now=at)
     assert not unnamed.left_below(ready_job.RESERVE, at)  # no answer named the quota yet
     reader_app.guard = stand_in
     reader_app.guard.paused_until = lambda _at: 1.0
+    changed(scene, ci="pending")
+    scene.builds = [built()]
     assert ready_job.run(scene.context) == 0
+    assert scene.builds  # a paused guard builds nothing, whatever waits
     assert ready_job.JOB.wakeable
     assert ready_job.JOB.interval_seconds <= MERGE_SECONDS
 

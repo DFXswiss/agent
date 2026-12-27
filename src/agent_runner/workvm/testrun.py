@@ -644,7 +644,7 @@ class TestRuns:
             vm_size.cpus(requested or vm_size.MIN_CPUS, None)
         else:
             # only a declaration may name the cores: they are known after the export, and `obtain` checks them again
-            await self.workvms.check_new(session, cpus=requested or vm_size.MIN_CPUS, scope=RUN_SCOPE)
+            await self.workvms.check_start(session, cpus=requested or vm_size.MIN_CPUS, scope=RUN_SCOPE)
         # one export and registration per session at a time: two identical requests arriving together join
         async with self.locks.setdefault(session.id, asyncio.Lock()):
             digest, given = await self._workspace(ctx, exported)

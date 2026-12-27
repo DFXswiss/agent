@@ -138,11 +138,12 @@ def _ignore(before: lists.Row, after: lists.Row, develop: lists.Row | None) -> b
 def _set_meanwhile(before: lists.Row, after: lists.Row, develop: lists.Row) -> bool:
     """Whether the ignores differ because somebody set or extended the one of develop since the commit the run measured.
     The line then has an earlier end or none, and it stays sound: it keeps no row ignored any longer, and an ignore an
-    entry set stays beside it. A line whose file had an ignore never loses it."""
+    entry set stays beside it. A line without one loses the ignore only where it stands in the file; the file may also
+    hold an older one that an entry took back before somebody set the new one."""
     if after.ignored_unreadable or develop.ignored_until is None:
         return False
     if after.ignored_until is None:
-        return _ignored(before) == (None, False)
+        return _ignored(before) != _ignored(develop)
     return after.ignored_until <= develop.ignored_until
 
 

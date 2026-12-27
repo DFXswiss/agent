@@ -149,6 +149,7 @@ LISTED = {
         "tests/platform/test_konzept.py",
         "tests/platform/test_konzept_part_d.py",
         "tests/platform/test_light_consistency.py",
+        "tests/platform/test_list_checks.py",
         "tests/platform/test_list_entries.py",
         "tests/platform/test_migration_files.py",
         "tests/platform/test_modes_no_default.py",
@@ -1001,7 +1002,7 @@ def test_the_light_job_stays_light() -> None:
         for step in job["steps"]
         for found in re.findall(r"scripts/[\w./-]+", str(step.get("run") or ""))
     }
-    assert scripts == {"scripts/check_markdown.py", "scripts/light_consistency.py"}
+    assert scripts == {"scripts/check_markdown.py", "scripts/light_consistency.py", "scripts/list_checks.py"}
 
 
 def test_the_script_runs_exactly_the_listed_tests() -> None:

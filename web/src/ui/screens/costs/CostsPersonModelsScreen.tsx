@@ -5,7 +5,7 @@
 // amount and the tokens; a search by the model's name in the rows the page holds; the period kept in the address.
 import '../../../core/i18n/lazy/costs';
 import { useParams } from 'react-router-dom';
-import { MODEL_SORTS, type ModelRow, type ModelSort } from '../../../core/costs/costs';
+import { MODEL_SORTS, type ModelRow } from '../../../core/costs/costs';
 import { FullListPage } from '../../calm/FullListPage';
 import { useI18n } from '../../i18n';
 import { modelAttributes, ModelLine, useHubSort, ModelHead } from './lists';
@@ -16,8 +16,8 @@ export function CostsPersonModelsScreen() {
   const { org, user } = useParams() as { org: string; user: string };
   const { t } = useI18n();
   const state = useCostPeriod();
-  const order = useHubSort<ModelRow, ModelSort>(MODEL_SORTS);
-  const read = useCostPerson(org, user, state.query, null, order.sort);
+  const sort = useHubSort(MODEL_SORTS);
+  const read = useCostPerson(org, user, state.query, null, sort);
   const name = usePersonName(org)(user);
   const answer = read.answer;
   const unknown = t('costs.models.unknown');
