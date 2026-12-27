@@ -56,10 +56,13 @@ tied to the parent's device is protocol or ownership, never the order:
   split) or of a task whose dedicated Mac its parent's device steers (ADR-325) stays with its parent;
 - a parent whose runner has not announced `capacity.move` can take its child only on its own device, and only when
   the order finds that device eligible with room;
-- a child placed later (`Waits` above, and the attempt after a refusal, `agent_hub.sessions.child_retry`) never goes
-  to its parent's device: the parent's runner starts only a child it requested itself (`subagent_not_requested`), so
-  that device is no candidate of a placement after the registration until a runner feature lets it start a child the
-  hub placed there (ADR-1774 gap V5 (a), open).
+- a child placed later (`Waits` above, and the attempt after a refusal, `agent_hub.sessions.child_retry`) goes to its
+  parent's device only when it is a first child of its task's program that waits (never a child of its own program,
+  below) and that device announced `subagent.placed_here` (ML-17 part (a), ADR-1774 gap V5 (a),
+  `agent_hub.sessions.child_retry.fitting`): only such a runner starts a child the hub
+  placed there after the registration, from the request it holds; every other runner starts only a child it requested
+  itself (`subagent_not_requested`), so its device stays no candidate of a later placement. Whether a child waits at
+  all still asks for another device that could ever take it (`other_mover`).
 
 **The switch `child_anywhere`** (ADR-2020 package ML-17, ADR-1774 gap V5, `agent_hub.scheduler.load.child_anywhere`):
 everything above holds while the hub switch is on (`src/agent_hub/features.json` names where it is on). While it is
@@ -383,7 +386,8 @@ def _by_order(
     # no usable eligible device with room: never a full or ineligible device, and never the parent's for want of one.
     # The child waits only where a device could ever start it: another device of the workgroup that takes a remote
     # child, runs the program the task is pinned to and the child's own one (ADR-1882) and that the scheduler could ever
-    # take for it (`other_mover`; the parent's own device never takes a child placed later, gap V5 (a)), and only below
+    # take for it (`other_mover`; the parent's own device is never the reason to wait, also where its runner takes a
+    # child placed there later, `subagent.placed_here`, ML-17 part (a): then it may take the child), and only below
     # the bounds of the hub settings on waiting children (`waiting_full`, `Waits.full`); else it is denied, or a
     # reviewer of its own program that no device could ever start falls back (`startable`)
     could = moving and other_mover(connection, task.wg_id, parent_device, task.id, runtime=runtime, needs=needs)

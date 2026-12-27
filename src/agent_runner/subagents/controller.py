@@ -95,7 +95,9 @@
   `turns.Turns.stop`, `view` and `tick` hand it to `remote.Remote`, and the reconcile updates its state from
   `remote_children`. A child the hub placed here for a parent on another device (`parent_elsewhere`) is started by the
   reconcile with its listed request and gets its listed instructions (`remote.Remote.place`); from then on it is a
-  local child like any other.
+  local child like any other. A child of a parent here that the hub placed on this device after its registration
+  answered `child_elsewhere` (ML-17 part (a)) is started by the waiting request itself (`start_here`) and is a local
+  child from then on as well.
 """
 
 from __future__ import annotations
@@ -122,6 +124,7 @@ from agent_runner.pings.send import stable_ping_id
 from agent_runner.profiles import check as profile_check
 from agent_runner.prompts import speaker
 from agent_runner.prompts.resume import child_model, desired_of, listed
+from agent_runner.prompts.resume import requested as requested_model
 from agent_runner.sessions import records
 from agent_runner.sessions.desired import Desired, desired_sessions, workgroup_cpus
 from agent_runner.sessions.env import SessionEnv
@@ -450,6 +453,31 @@ class Subagents:
             # the parent learns where the model came from and what to do (ADR-1032 section 3)
             self.line(f"setting_model_unserved child_session_id={child} operation_id={op.id}")
             raise OperationFailed("upstream_error", message=unserved)
+        return {"session_id": child}
+
+    async def start_here(self, ctx: OperationContext, item: Desired) -> dict[str, Any]:
+        """The child of this `subagent.request` that the hub placed on this device after its registration answered
+        `child_elsewhere` (ML-17 part (a), `remote.taken_here`): it becomes a local child like one kept with its
+        registration. Its row of a remote child goes (`remote.taken`), and it starts with the request this operation
+        holds and the entry the hub lists for it - its access order, and for a request that named a model the model the
+        hub decided (`remote.decided_model`), as for a child the hub placed here for a parent elsewhere. The hub decided
+        the device; this device carries the start out (rule E-76). The answer is the child's ID once the start ran."""
+        child = item.session_id
+        decided = remote.decided_model(self.env.desired, item, ctx.params.get("model_id"))
+        desired = item if decided is None else requested_model(item, decided)
+        async with self.env.transaction() as conn:
+            await remote.taken(conn, child, ctx.operation.id, decided)
+        self.specs[child] = _spec(ctx)
+        try:
+            if not self.service.schedule_start(desired):
+                raise OperationFailed("upstream_error", message="The child session is already being handled.")
+            with contextlib.suppress(Exception):
+                await asyncio.shield(self.service.tasks[child])
+        finally:
+            await self.forget_started(child)
+        op = ctx.operation
+        self.line(f"started_here child_session_id={child} parent_session_id={ctx.session.id} operation_id={op.id}")
+        self.wake()
         return {"session_id": child}
 
     async def _known(self, ctx: OperationContext, known: LocalSession) -> dict[str, Any]:

@@ -192,6 +192,7 @@ FEATURES = (
     "capacity.move",
     "review.once",
     "subagent.retry",
+    "subagent.placed_here",
     "model.admin_private",
     "model.program_records",
     "ready.hub",
@@ -255,7 +256,10 @@ registration of every type that can write a review comment (ADR-1145), so the hu
 the facts only from such a device and lets the comments of an older runner pass (ADR-1145 as amended 2026-12-15);
 `subagent.retry` - it follows the hub's next attempt of a subagent a device refused for lack of capacity
 (`subagents.retries`, the owner's order of 2026-12-15), so the hub retries such a child, places the attempt here and
-lists `retry_of` only for such a device; `model.admin_private` - it admits an order of a session of an admin's private
+lists `retry_of` only for such a device; `subagent.placed_here` - it starts a first child of a parent here that the
+hub placed on this device after the registration answered `child_elsewhere`, from the request it holds
+(`subagents.remote.taken_here`, ML-17 part (a)), so the hub places such a waiting child here only for such a device;
+`model.admin_private` - it admits an order of a session of an admin's private
 organization on a subscription released for an organization its owner is an active admin of, by its own verified logs,
 while the device state names `subscriptions.admin_private` (`model.hosted.admin_orgs`, ADR-1907), so the hub places
 such a session on such a subscription only on this device and an older runner never refuses (and bars) it;

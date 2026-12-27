@@ -140,6 +140,11 @@ that announced it; a device without it keeps the behaviour it had before.
 refused for lack of capacity (`SUBAGENT_RETRY`, `agent_hub.sessions.child_retry`). For a parent whose device has not
 announced it a refused child ends as before.
 
+`subagent.placed_here` (ML-17 part (a) of docs/platform/runner-host-inventory.md, ADR-1774 gap V5): the runner starts a
+first child of a parent on its own device that the hub placed there after the registration answered `child_elsewhere`
+(`SUBAGENT_HERE`, `agent_hub.sessions.child_retry.fitting`). The hub places such a waiting child on its parent's device
+only when that device announced it; every other parent's device stays no candidate of a later placement, as before.
+
 `model.admin_private` (ADR-1907): the runner admits an order of a session of an admin's private organization on a
 subscription of an organization its owner is an active admin of (`ADMIN_PRIVATE`). While the switch
 `admin_private_accesses` is on, the hub places such a session on such a subscription only on a device that announced
@@ -269,6 +274,13 @@ on it with the first child's session ID and names the reason in `get_subagent_re
 takes an instruction that names the first child (`sessions[].retry_of`). The hub creates an attempt only for a parent
 whose device announced it, places it only on a device that announced it and lists the fields only to such a device:
 the parser of an older runner refuses unknown fields of the device state."""
+SUBAGENT_HERE = "subagent.placed_here"
+"""The runner starts a first child of a parent on its own device that the hub placed there after its registration
+(ML-17 part (a), ADR-1774 gap V5; `agent_runner.subagents.remote.taken_here`): while the `subagent.request` waits for a
+child the registration answered `child_elsewhere`, a child its own `sessions` list `requested` becomes a local child,
+started with the request the operation holds. Without it the parent's runner starts only a child it kept with the
+registration (`subagent_not_requested`), so the hub places a waiting first child on its parent's device only when that
+device announced this (`agent_hub.sessions.child_retry.fitting`); an attempt after a refusal never goes there."""
 ADMIN_PRIVATE = "model.admin_private"
 """The runner admits an access order of a session of an admin's private organization on a subscription released for an
 organization its owner is an active admin of, by its own verified logs, while the device state names
@@ -405,7 +417,13 @@ hint. A hub of 52 and one of 48 cut one more token each (`tests/platform/hub/dev
 
 Since `ci.measuring` (ADR-2852) a device with a CI area announces one more, so the largest valid announcement is 58
 tokens and 60 still leaves room for two. A hub of 56, 52 or 48 cuts one more token each, `vnc`, `terminal` and
-`subscriptions`, only of a fully configured central executor, which hosts no such VM."""
+`subscriptions`, only of a fully configured central executor, which hosts no such VM.
+
+Since `subagent.placed_here` (ML-17 part (a)) `agent_runner.sync.ws.FEATURES` holds 42, so the largest valid
+announcement is 59 tokens and 60 still leaves room for one. The token sorts before `subagent.retry`, so a hub of 56
+cuts one more token, `vm.cpus`, a hub of 52 `telegram` and a hub of 48 `subagent.retry`, again only of a fully
+configured central executor (`tests/platform/hub/device/test_features.py` names them); none of these hubs reads the
+new token, so such a hub places no child on its parent's device later, as before."""
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 
 

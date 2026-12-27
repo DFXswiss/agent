@@ -54,6 +54,7 @@ ANNOUNCED = (
     "capacity.move",
     "review.once",
     "subagent.retry",
+    "subagent.placed_here",
     "model.admin_private",
     "model.program_records",
     "ready.hub",
@@ -72,7 +73,7 @@ ANNOUNCED = (
 `model.admin_private`: ADR-1907; `model.program_records`: ADR-1882; `mac.refusal`: ADR-1106;
 `model.relay`: ADR-538 section 3a; `profile.tools`: ADR-1012; `mac.booking`:
 ADR-1106; `vm.cpus`: ADR-1085; `capacity.move`: ADR-1284; `review.once`: ADR-1145; `subagent.retry`: the owner's
-order of 2026-12-15, SUBAGENT-RETRY)."""
+order of 2026-12-15, SUBAGENT-RETRY; `subagent.placed_here`: ML-17 part (a))."""
 
 
 def authorize(github: GitHub) -> Callable[[int], None]:

@@ -64,8 +64,11 @@ eligible device had room, and no full or ineligible device is named instead) is 
 child), not `subagent.retry`. It is placed only while its `subagent.request` lives (`accepted` or `executing`): the
 parent's device waits for it in that operation (`agent_runner.subagents.remote.Remote.start`); once the operation ended
 nothing starts it, and the sweep ends it `stopped` (`orphaned`); one that waited longer than `OVERDUE` it ends
-`stopped` with `REASON`, before the parent's runner drops the request's parameters. It too never goes to its parent's
-device (above).
+`stopped` with `REASON`, before the parent's runner drops the request's parameters. Unlike an attempt it goes to its
+parent's device when that device announced `subagent.placed_here` (ML-17 part (a), `here`): such a runner starts it
+from the request it holds (`agent_runner.subagents.remote.taken_here`), so that device is a candidate in the one order
+like any other; a parent's device without the feature, and every parent's device for a review child of its own
+program (ADR-1882), stays no candidate (above).
 Such a child is created only while the hub switch `child_anywhere` is on (`src/agent_hub/features.json`), and only then
 does the sweep read every waiting child through `waiting` and `waiting_candidates`; while it is off, the sweep takes a
 waiting attempt through `candidates` and `parent_device` with the lookups of before the switch (`fitting` reads the
@@ -99,6 +102,7 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.device.features import (
     CAPACITY_MOVE,
     MODEL_ACCESS_ORDER,
+    SUBAGENT_HERE,
     SUBAGENT_RETRY,
     announced,
     other_announced,
@@ -317,21 +321,37 @@ def fitting(
     *,
     setting: bool,
     attempt: bool = True,
+    own_program: bool = False,
 ) -> list[Candidate]:
     """The one filter of the devices of a child placed after its registration, at an attempt's creation (`device_for`)
     and in the sweep (`candidates`), in the candidates' order: for an attempt announced `subagent.retry` (`following`),
     for a first child that waits since its registration (`attempt` False, `agent_hub.operations.placement.Waits`)
     announced `capacity.move` (it takes a remote child; the field `retry_of` is not sent for it); not the parent's
-    device (protocol: the parent's runner starts only a child it requested itself, ADR-1774 gap V5 (a)); room for a
+    device (protocol: the parent's runner starts only a child it requested itself, ADR-1774 gap V5 (a)) - except for a
+    first child whose parent's device announced `subagent.placed_here` (`here`, ML-17 part (a)): that runner starts
+    it from the request it holds, so its device is a candidate in the one order like any other; never for a child of
+    its own program (`own_program`, a review child of ADR-1882, "the reviewer never starts on its parent's device" of
+    2026-12-21: the request the parent's runner holds names no program); room for a
     child (`agent_hub.operations.placement.with_room`) and - for a child that took the subagent setting (`setting`) -
     announced `model.access_order` (`agent_hub.operations.placement.outdated_for_setting`). Each condition is read for
     all candidates at once (`following`, `placement.with_room`), so its statements do not grow with the number of
-    candidates (ADR-1191)."""
+    candidates (ADR-1191); `here` adds one probe of the parent's device row for a first child of its task's program,
+    whether that device is among the candidates or not, so the statements do not depend on them either."""
     taking = following(connection, candidates, SUBAGENT_RETRY if attempt else CAPACITY_MOVE)
-    others = [item for item in taking if item.device_id != parent_device]
+    allowed = here(connection, parent_device, not attempt and not own_program)
+    others = [item for item in taking if item.device_id != parent_device or allowed]
     if setting:
         others = following(connection, others, MODEL_ACCESS_ORDER)
     return placement.with_room(connection, others, now)
+
+
+def here(connection: Connection, parent_device: str, first: bool) -> bool:
+    """Whether a child placed after its registration may go to its parent's device (`fitting`, ML-17 part (a)): only a
+    first child of its task's program that waits since its registration (`first`), never an attempt after a refusal
+    (its request was completed by the refused child's start, so the parent's runner holds none to start it from) and
+    never a review child of its own program (ADR-1882), and only when the parent's device announced
+    `subagent.placed_here` (`SUBAGENT_HERE`, one probe of its row or the row `agent_hub.device.row` keeps)."""
+    return first and announced(connection, parent_device, SUBAGENT_HERE)
 
 
 def following(connection: Connection, candidates: list[Candidate], feature: str) -> list[Candidate]:
@@ -627,7 +647,10 @@ def waiting_candidates(
     `device_for` (ADR-1882)."""
     own = load.with_runtime(connection, found, child.runtime)
     own = load.with_runtime(connection, own, needed(connection, child.reviewer, now))
-    return fitting(connection, own, child.parent_device, now, setting=child.setting, attempt=child.attempt)
+    own_program = child.runtime is not None or child.reviewer is not None
+    return fitting(
+        connection, own, child.parent_device, now, setting=child.setting, attempt=child.attempt, own_program=own_program
+    )
 
 
 def place(

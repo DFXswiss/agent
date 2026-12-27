@@ -34,6 +34,7 @@ from agent_hub.device.features import (
     CAPACITY_MOVE,
     MODEL_ACCESS_ORDER,
     PROGRAM_RECORDS,
+    SUBAGENT_HERE,
     SUBAGENT_RETRY,
 )
 from agent_hub.operations import placement, remote
@@ -299,6 +300,55 @@ def test_without_room_anywhere_the_child_waits_and_starts_once_a_device_has_room
     assert placed[child]["parent_elsewhere"] is True
     assert [entry["operation_id"] for entry in placed[child]["child_prompts"]] == [operation]
     assert ops.desk.rows("SELECT count(*) FROM hub.session WHERE origin_operation_id = %s", operation) == [(1,)]
+
+
+def test_a_waiting_child_goes_to_its_parents_device_whose_runner_takes_a_child_placed_there(
+    ops: Ops, published: MemoryPublisher
+) -> None:
+    """ML-17 part (a) (ADR-1774 gap V5): the parent's runner announced `subagent.placed_here`, so it starts a first
+    child the hub places on its device after the registration. No device has room at the registration: the child waits
+    as before. The parent's device gets room first: the sweep places the child there, in the one order like any other
+    device. Its device state lists it among its own `sessions`, `requested`, without `parent_elsewhere`, and no longer
+    in `remote_children`; the device is told to start it. An attempt after a refusal never goes there (`here`)."""
+    _retrying(ops, ops.device, ops.scene.other_device)
+    ops.desk.execute(
+        "UPDATE hub.device SET features = array_append(features, %s) WHERE id = %s", SUBAGENT_HERE, ops.device.id
+    )
+    _task, parent = ops.session()
+    _short(ops, ops.device)
+    _capacity(ops, ops.scene.other_device, children=0.5, low=True)
+    operation, answer = ops.decide(parent, SUBAGENT)
+    assert ops.state(operation) == "accepted"
+    assert answer.get("child_elsewhere") is True
+    child = str(answer["child_session_id"])
+    assert _waiting(ops, child) == (None, "requested", "capacity_exhausted", False)
+    ops.desk.execute("DELETE FROM hub.device_vm_queue")
+    _capacity(ops, ops.device, children=5)
+    now = ops.hub.clock()
+    with ops.hub.pool.connection() as connection:
+        candidates = load.candidates(connection, UUID(str(ops.desk.wg)), now, ops.hub.config.device_online_seconds)
+        fitting = child_retry.fitting
+        here = fitting(connection, candidates, ops.device.id, now, setting=False, attempt=False)
+        assert [item.device_id for item in here] == [ops.device.id]
+        # a review child of its own program (ADR-1882, "the reviewer never starts on its parent's device") and an
+        # attempt after a refusal never go there
+        reviewer = fitting(connection, candidates, ops.device.id, now, setting=False, attempt=False, own_program=True)
+        assert reviewer == []
+        assert fitting(connection, candidates, ops.device.id, now, setting=False, attempt=True) == []
+    published.clear()
+    jobs.sweep(ops.hub.app.state.hub)
+    assert _waiting(ops, child) == (ops.device.id, "requested", "capacity_exhausted", True)
+    assert hints(published, ops.device, "session.start") == [{"type": "session.start", "session_id": child}]
+    found = _state(ops, ops.device)
+    own = {item["session_id"]: item for item in found["sessions"]}
+    assert (own[child]["state"], own[child]["parent_session_id"]) == ("requested", parent)
+    assert "parent_elsewhere" not in own[child]
+    assert "child_prompts" not in own[child]  # the parent's runner starts it from the request it holds
+    assert child not in {item["session_id"] for item in found["remote_children"]}
+    with ops.hub.pool.connection() as connection:
+        assert child_retry.here(connection, ops.device.id, first=True)
+        assert not child_retry.here(connection, ops.device.id, first=False)
+        assert not child_retry.here(connection, ops.scene.other_device.id, first=True)
 
 
 def test_a_waiting_child_whose_request_ended_is_never_started_and_ends(ops: Ops) -> None:

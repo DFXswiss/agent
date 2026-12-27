@@ -18,6 +18,7 @@ from typing import Any
 import pytest
 
 from agent_guest.schema import SchemaSet
+from agent_hub.device.features import SUBAGENT_HERE
 from agent_runner import taskkeys, taskseal
 from agent_runner.crypto.ids import uuid7
 from agent_runner.guestlink.errors import GuestRefused
@@ -31,7 +32,7 @@ from agent_runner.prompts.resume import child_model, desired_of
 from agent_runner.sessions.desired import Desired
 from agent_runner.subagents import consumers, instructions, remote, store, turns
 from agent_runner.subagents.controller import SETTLE_MAX_S, SETTLE_S
-from agent_runner.sync import outbox
+from agent_runner.sync import outbox, ws
 from agent_runner.sync.outbox import event_draft
 
 from ..operations.kit import pull
@@ -1916,6 +1917,96 @@ def test_a_request_waits_for_the_start_and_fails_with_the_reason_of_a_child_that
         )
         found.env.clock.on_sleep = None
         assert (op.state, op.error_code) == ("failed", "upstream_error")
+
+    run(rig, body)
+
+
+def own_entry(parent: Any, child: str, child_state: str = "requested") -> dict[str, Any]:
+    """The child's entry of this device's own `sessions` once the hub placed it here after all (ML-17 part (a)): a child
+    of a parent here, never `parent_elsewhere`, with its access order."""
+    return {
+        "session_id": child,
+        "task_id": parent.task_id,
+        "org_id": parent.org_id,
+        "wg_id": parent.wg_id,
+        "state": child_state,
+        "parent_session_id": parent.id,
+        "depth": 1,
+        "owner_id": parent.owner_id,
+        "model_access_pref": "auto",
+        "model_id_pref": None,
+        "vm_cpus": 4,
+        "access": CHILD_ORDER,
+    }
+
+
+def test_a_child_the_hub_places_here_after_all_starts_as_a_local_child_with_the_held_request(rig: Rig) -> None:
+    """ML-17 part (a) (ADR-1774 gap V5): the registration answered `child_elsewhere` (the child waited without a
+    device), and the hub's sweep then placed it on this device, the parent's (`subagent.placed_here`). This device's own
+    `sessions` list it `requested`: the waiting request starts it here as a local child with the request it holds - its
+    row of a remote child goes - and answers its ID. The runner announces the feature by the hub's name."""
+    assert remote.HERE in ws.FEATURES
+    assert remote.HERE == SUBAGENT_HERE
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        parent = await found.parent()
+        row = await found.stored(parent)
+        child = uuid7()
+        state(found, remote_children=[listed(child, parent, "requested")])
+        found.env.clock.on_sleep = lambda _s: state(found, sessions=[own_entry(row, child)])
+        elsewhere = {"state": "accepted", "child_session_id": child, "child_elsewhere": True}
+        op = await found.subagent(parent, child=child, decision=elsewhere)
+        found.env.clock.on_sleep = None
+        assert (op.state, op.result) == ("succeeded", {"session_id": child})
+        assert await env.rows("SELECT count(*) FROM runner.remote_child") == [(0,)]
+        stored = await found.stored(child)
+        assert (stored.parent_id, stored.depth, stored.task_id) == (parent, 1, TASK)
+        prompts = [
+            value["initial_prompt"]
+            for name, value in found.guest.calls
+            if name == "create_session" and value.get("initial_prompt", {}).get("prompt_id") == op.id
+        ]
+        assert [prompt["text"] for prompt in prompts] == [f"Purpose: {PURPOSE}\n\n{PROMPT}"]
+        assert any(f"started_here child_session_id={child} parent_session_id={parent}" in line for line in found.lines)
+        # a local child from now on: the reconcile of this area no longer touches it
+        await found.controller.remote.reconcile(found.ops.kit.session_env.desired)
+        async with env.pool.connection() as conn:
+            assert await remote.get(conn, child) is None
+
+    run(rig, body)
+
+
+def test_a_child_listed_here_in_another_state_follows_that_state_and_never_reads_as_ended(rig: Rig) -> None:
+    """ML-17 part (a): while the request waits, this device's own `sessions` list the remote child in a state other than
+    `requested` (the hub decided otherwise, e.g. its watchdog failed the start): the reconcile follows that state, also
+    after `FRESH_S` - no child the hub lists here reads as `stopped` for want of an entry in `remote_children` -, and
+    the failed child fails the request with the reason of a child that never started, never started here."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        parent = await found.parent()
+        row = await found.stored(parent)
+        child = uuid7()
+        state(found, remote_children=[listed(child, parent, "requested")])
+        elsewhere = {"state": "accepted", "child_session_id": child, "child_elsewhere": True}
+        started = asyncio.ensure_future(found.subagent(parent, child=child, decision=elsewhere))
+
+        async def waiting() -> bool:
+            rows = await env.rows("SELECT count(*) FROM runner.remote_child WHERE session_id = %s", child)
+            return rows == [(1,)] and bool(found.env.clock.sleeps)
+
+        await until(waiting, "the remote start waiting")
+        state(found, sessions=[own_entry(row, child, "failed")])
+        await sql(env, "UPDATE runner.remote_child SET created_at = created_at - interval '2 days'")
+        await found.controller.remote.reconcile(found.ops.kit.session_env.desired)
+        op = await started
+        assert (op.state, op.error_code) == ("failed", "upstream_error")
+        assert op.answer is not None
+        assert op.answer["error"]["message"] == remote.START_FAILED
+        assert any(f"remote start_failed child_session_id={child} state=failed" in line for line in found.lines)
+        assert await env.rows("SELECT state FROM runner.remote_child WHERE session_id = %s", child) == [("failed",)]
+        assert await env.rows("SELECT count(*) FROM runner.session WHERE id = %s", child) == [(0,)]
 
     run(rig, body)
 

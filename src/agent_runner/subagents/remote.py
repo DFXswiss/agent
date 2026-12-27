@@ -12,6 +12,11 @@ never stop, suspend, read or report it.
   (`upstream_error`) once it lists it `failed` or ended - with the sentence that names the task owner's setting for
   subagents when the hub lists the failed child with `setting_failure` (`orders.listed_setting_failure`, ADR-1032
   section 3: no model access serves the model the child took from that setting), else with `START_FAILED`.
+- A child the hub placed on this device after all (ML-17 part (a), ADR-1774 gap V5: a first child that waited without
+  a device, which the hub's sweep places on its parent's device only when this runner announced `HERE`): this
+  device's own `sessions` list it `requested` (`own_entry`), the reconcile follows its state there, and `start` takes
+  it up (`taken_here`): its row goes (`taken`) and it starts as a local child with the request the operation holds
+  (`controller.Subagents.start_here`); from then on nothing of this area touches it.
 - `subagent.instruct` (`instruct`): the instruction is recorded, routed to the hub (outbox item `child_prompt`, step
   `routed`) and waits until the hub lists it as accepted by the child's device (`remote_children[].accepted` of the
   device state); then it counts as handed over and the result is `{session_id, instruction_id}` - once. When the
@@ -107,8 +112,8 @@ from agent_runner.orgs.db import session as store_session
 from agent_runner.orgs.keys import load_scope_key
 from agent_runner.prompts import retention as prompt_retention
 from agent_runner.prompts.resume import requested as requested_model
-from agent_runner.sessions import records
-from agent_runner.sessions.desired import Desired
+from agent_runner.sessions import lifetime, records
+from agent_runner.sessions.desired import Desired, desired_sessions
 from agent_runner.sessions.events import session_event
 from agent_runner.sessions.records import FINAL, START_CHAIN, LocalSession, time_text
 from agent_runner.store.pool import reader
@@ -124,6 +129,10 @@ FEATURE = "wait.self_pull"
 """The device feature this runner announces (`sync.ws.FEATURES`): `_settled` and `_late` ask for their own pull, so the
 hub leaves out the `events` hint of a kind no device consumes for this device (ADR-1191,
 `agent_hub.device.features.SELF_PULL`)."""
+HERE = "subagent.placed_here"
+"""The device feature with which this runner says that it starts a first child of a parent here that the hub placed on
+this device after its registration (`taken_here`, ML-17 part (a); `sync.ws.FEATURES`, the hub's
+`agent_hub.device.features.SUBAGENT_HERE`)."""
 ROUTED = "routed"
 ACCEPTED = "accepted"
 REFUSED_STEP = "refused"
@@ -291,6 +300,32 @@ def with_jobs(desired: Mapping[str, Any] | None) -> set[str]:
     }
 
 
+def own_entry(desired: Mapping[str, Any] | None, child: RemoteChild) -> Mapping[str, Any] | None:
+    """The entry this device's own `sessions` list for the remote child `child` of a parent here, None while they
+    list none: the hub placed it on this device after its registration answered `child_elsewhere` (ML-17 part (a),
+    `agent_hub.sessions.child_retry.fitting`, only for a device that announced `HERE`). An entry with
+    `parent_elsewhere` is never such a child: its parent runs on another device."""
+    entry = lifetime.entry(desired, child.session_id)
+    if entry is None or entry.get("parent_elsewhere") is True or entry.get("parent_session_id") != child.parent_id:
+        return None
+    return entry
+
+
+def taken_here(desired: Mapping[str, Any] | None, child: RemoteChild) -> Desired | None:
+    """The remote child `child` as this device starts it itself (`controller.Subagents.start_here`): its own entry
+    (`own_entry`) while it is still `requested` and of the parent's task; None otherwise - one the hub has not placed
+    yet, or placed elsewhere, is listed in `remote_children` only, and one the hub listed here in another state was
+    decided otherwise (`Remote.reconcile` takes that state over)."""
+    entry = own_entry(desired, child)
+    if entry is None or entry.get("state") != "requested":
+        return None
+    with contextlib.suppress(ValueError):
+        for found in desired_sessions({"sessions": [entry]}):
+            if (found.task_id, found.org_id, found.wg_id) == (child.task_id, child.org_id, child.wg_id):
+                return found
+    return None
+
+
 # -- the store ------------------------------------------------------------------------------------------------------
 
 
@@ -309,6 +344,21 @@ async def get(conn: AsyncConnection[Any], child_id: str) -> RemoteChild | None:
     await cursor.execute(f"SELECT {COLUMNS} FROM runner.remote_child WHERE session_id = %s", (child_id,))
     row = await cursor.fetchone()
     return None if row is None else RemoteChild(**row)
+
+
+async def taken(conn: AsyncConnection[Any], child_id: str, operation_id: str, model: str | None) -> None:
+    """The remote child the hub placed here after all is a local child from now on (`taken_here`): its row and its kept
+    events go - a local child's state, events and results come from this device's own store, and `get` must no longer
+    hand it to this area -, and `model`, the model the hub decided for a request that named one (`decided_model`), is
+    kept with that request as for a child kept with its registration (`instructions.requested_model`)."""
+    await conn.execute("DELETE FROM runner.remote_child_event WHERE session_id = %s", (child_id,))
+    await conn.execute("DELETE FROM runner.remote_child WHERE session_id = %s", (child_id,))
+    if model is not None:
+        await conn.execute(
+            "UPDATE runner.subagent_instruction SET requested_model = %s"
+            " WHERE operation_id = %s AND requested_model IS NULL",
+            (model, operation_id),
+        )
 
 
 async def live(conn: AsyncConnection[Any]) -> list[RemoteChild]:
@@ -653,11 +703,17 @@ class Remote:
         the child started (any state but `requested`), as a local start answers once the start ran. A child whose
         device failed it (`failed`, e.g. `agent_start_failed` after `PARAMS_WAIT_S`) or that ended fails the request -
         unless a device refused it for capacity and the hub lists its next attempt (`retries`): the request then follows
-        the attempt and answers the first child's ID."""
+        the attempt and answers the first child's ID. A child the hub placed on this device after all (`taken_here`,
+        ML-17 part (a)) is started here as a local child (`controller.Subagents.start_here`), and the request answers
+        once that start ran."""
         await self.c.turns.record_request(ctx.operation, child.session_id, child.parent_id)
         self.line(f"placed child_session_id={child.session_id} parent_session_id={child.parent_id}")
         asked = child.session_id
         while True:
+            here = taken_here(self.env.desired, child)
+            if here is not None:
+                taken: dict[str, Any] = await self.c.start_here(ctx, here)
+                return taken
             entry = listing(self.env.desired).get(child.session_id)
             state = None if entry is None else entry.get("state")
             if state is None or state == "requested":
@@ -748,7 +804,8 @@ class Remote:
         return {"session_id": child.session_id, "state": found.state if found.state in FINAL else "stopping"}
 
     async def reconcile(self, desired: Mapping[str, Any] | None) -> None:
-        """The states of the remote children from `remote_children`, then the pruning: the kept events of remote
+        """The states of the remote children from `remote_children` - of one the hub placed here after all from this
+        device's own `sessions` (`own_entry`) -, then the pruning: the kept events of remote
         children that ended longer ago than `MAX_ENDED_AGE` (their rows stay), their ping keys and ends, and - only
         against a device state the hub sent - kept `operation.params` events older than `KEEP_PARAMS` that no child
         placed here lists, and the clocks of children and instructions no longer listed (`_late`)."""
@@ -763,7 +820,9 @@ class Remote:
                 self.line(f"attempt_recorded child_session_id={attempt}")
             await retries.keep(conn, desired)  # the hub's decisions about refused children, kept once first seen
             for child in await live(conn):
-                entry = listed.get(child.session_id)
+                # a child the hub placed here after all (ML-17 part (a)) is listed in this device's own `sessions`: its
+                # state there counts until `Remote.start` takes it up, so it never reads as ended meanwhile
+                entry = listed.get(child.session_id) or own_entry(desired, child)
                 if entry is None and (now - child.created_at).total_seconds() < self.fresh_s:
                     continue
                 state = "stopped" if entry is None else str(entry.get("state", child.state))
