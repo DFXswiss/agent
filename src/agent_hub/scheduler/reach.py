@@ -11,7 +11,7 @@ The placement now asks the same facts the access decision reads, per candidate d
 
 - **Whether the session may run on a subscription** (`Walk.reaches`): its access preference walks one - `auto` or
   `subscription`, also as the access kind of the pinned combination of the session or its task, of the first and of the
-  second agent program alike (`agent_hub.models.access.plan`, `_program_order`). A session on an API key or DFX access
+  second agent program alike (`agent_hub.models.access`). A session on an API key or DFX access
   needs none, and neither does one of a relayed family, which reaches no record a runner opens. A session with a
   combination of its own (`hub.session_combination`, a review subagent of ADR-1882) is judged by that one, not by its
   task's, as the decision judges it (`agent_hub.models.access.SESSION`).
@@ -20,7 +20,7 @@ The placement now asks the same facts the access decision reads, per candidate d
   (`_records`): for the first program the further subscriptions the one rule releases for the organization
   (`agent_hub.subscriptions.shared.released_in`, named by the organization), for the second program the
   organization's own records of the pinned kind - the primary one on every device, each further one only on a device
-  whose runner opens further records (`model.program_records`, ADR-1882; `agent_hub.models.access.org_program_steps`).
+  whose runner opens further records (`model.program_records`, ADR-1882), as the access decision there.
   The order in which the decision takes them plays no part. For `auto` the owner's own API key counts as well (the
   primary `anthropic_api_key` record; `auto` exists only without a pin of the second program): the walk of `auto`
   takes the own API key before the organization's subscriptions, so a device that opens it serves the session whatever
