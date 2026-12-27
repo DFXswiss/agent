@@ -442,7 +442,8 @@ def _judge_people(repo: str, data: Mapping[str, Any], target: Target, owners: fr
             if _writes(team, permission):
                 parent = (team.get("parent") or {}).get("slug")
                 via = f", nested in {parent}" if parent else ""
-                found.append(Finding(repo, "team_write", f"{team.get('slug')} ({permission}{via})", "admin sets Triage"))
+                subject = f"{team.get('slug')} ({permission}{via})"
+                found.append(Finding(repo, "team_write", subject, "admin sets Triage"))
     return found
 
 
