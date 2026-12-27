@@ -59,7 +59,7 @@ hub/boards: room and unseen,2026-12-25T00:45:21Z,106.364,4,pass,
 
 hub/calls,2026-12-25T09:15:04Z,58.436,2,pass,
 
-hub/capacity,2026-12-26T20:32:39Z,129.006,4,pass,
+hub/capacity,2026-12-27T00:02:27Z,219.312,4,pass,
 
 hub/capacity: rebalance and run placement,2026-12-26T20:17:34Z,209.081,4,fail,2027-01-10T00:00:00Z
 
@@ -233,7 +233,7 @@ hub/watchers and whiteboards,2026-12-26T19:12:51Z,92.997,2,pass,
 
 hub/work items,2026-12-26T20:30:22Z,90.666,4,pass,
 
-hub/workflows,2026-12-26T20:28:54Z,134.514,4,pass,
+hub/workflows,2026-12-26T22:32:10Z,150.255,4,pass,
 
 hub/worklogs,2026-12-26T18:13:33Z,93.563,2,pass,
 
@@ -315,7 +315,7 @@ runner/github: app and connection,2026-12-26T19:17:34Z,199.045,2,pass,
 
 runner/github: commits and checkouts,2026-12-26T21:30:46Z,166.585,4,pass,
 
-runner/github: merges,2026-12-26T22:06:18Z,119.756,2,pass,
+runner/github: merges,2026-12-27T00:13:15Z,132.164,4,pass,
 
 runner/github: pull requests and reviews,2026-12-26T22:05:36Z,60.876,2,pass,
 
@@ -393,7 +393,7 @@ tool/devices,2026-12-25T12:18:26Z,185.452,4,pass,
 
 tool/github,2026-12-26T14:02:52Z,205.841,2,pass,
 
-tool/identity and keys,2026-12-26T22:19:01Z,115.877,2,pass,
+tool/identity and keys,2026-12-26T23:51:52Z,99.695,4,pass,
 
 tool/pull requests,2026-12-26T09:30:01Z,145.096,4,pass,
 
@@ -413,7 +413,7 @@ web build and scripts,2026-12-24T15:57:14Z,22.345,4,pass,
 
 web core/account and organization,2026-12-26T17:35:55Z,7.316,4,pass,
 
-web core/agents and chat,2026-12-24T15:57:09Z,8.775,4,pass,2027-01-09T00:00:00Z
+web core/agents and chat,2026-12-26T22:24:18Z,8.767,4,pass,
 
 web core/basics,2026-12-26T20:43:13Z,6.293,4,pass,
 
