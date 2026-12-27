@@ -1150,7 +1150,9 @@ describe('the page', () => {
     ] as const) {
       cleanup();
       const { router } = mount(t, ALL, `/subscriptions/all${search}`);
-      await openedRows();
+      // a choice nothing matches shows its sentence in place of the rows
+      await screen.findByTestId(count === 0 ? 'subscriptions.all.none' : 'subscriptions.all.rows');
+      await opened();
       expect(filter(name)).toHaveValue(search.split('=')[1]);
       expect(shownKeys()).toHaveLength(count);
       expect(screen.getByTestId('calm.filter.chip')).toHaveTextContent(`${name}: ${label}`);
