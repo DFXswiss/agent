@@ -296,11 +296,11 @@ async def _upload(api: client.Api, plan: files.Plan, project: str) -> set[str]:
     return missing
 
 
-def _unsettled(deployment: client.Deployment, previous: str | None) -> OperationFailed | None:
-    """The failure of a deployment whose stage `deploy` did not succeed: failed (production unchanged), or not
-    finished in time (it may still go live); None for a deployment that succeeded."""
+def _refuse_unsettled(deployment: client.Deployment, previous: str | None) -> None:
+    """`OperationFailed` for a deployment whose stage `deploy` did not succeed: failed (production unchanged), or not
+    finished in time (it may still go live)."""
     if deployment.stage == "deploy" and deployment.status == "success":
-        return None
+        return
     named = previous or "the previous deployment"
     if deployment.status == "failure":
         message = FAILED.format(deployment=deployment.id, stage=deployment.stage, previous=named)
@@ -309,7 +309,7 @@ def _unsettled(deployment: client.Deployment, previous: str | None) -> Operation
         message = UNFINISHED.format(
             deployment=deployment.id, seconds=seconds, stage=deployment.stage, status=deployment.status, previous=named
         )
-    return OperationFailed("upstream_error", message=message)
+    raise OperationFailed("upstream_error", message=message)
 
 
 def _form(plan: files.Plan, params: Any) -> tuple[dict[str, str], list[tuple[str, bytes]]]:
@@ -364,9 +364,7 @@ async def deploy(ctx: OperationContext) -> dict[str, Any]:
                 deployment = await api.deploy(project_name, fields, parts)
                 created = detail["deployment_id"] = deployment.id
                 deployment = await api.settled(project_name, deployment)
-            unsettled = _unsettled(deployment, project.canonical_id)
-            if unsettled is not None:
-                raise unsettled
+            _refuse_unsettled(deployment, project.canonical_id)
             production = params["branch"] == project.production_branch
             address = _address(project, deployment, production)
             smoke = await client.smoke(address, probe, ctx.operation.id) if address else NO_ADDRESS
@@ -399,7 +397,10 @@ async def deploy(ctx: OperationContext) -> dict[str, Any]:
             "smoke": smoke.result(),
         }
     await _audit(ctx, token, detail, failed.code)
-    raise failed
+    try:
+        raise failed
+    finally:
+        del failed
 
 
 async def rollback(ctx: OperationContext) -> dict[str, Any]:
@@ -443,7 +444,10 @@ async def rollback(ctx: OperationContext) -> dict[str, Any]:
             "smoke": smoke.result(),
         }
     await _audit(ctx, token, detail, failed.code)
-    raise failed
+    try:
+        raise failed
+    finally:
+        del failed
 
 
 def _workvms(ctx: OperationContext) -> WorkVms:

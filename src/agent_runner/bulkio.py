@@ -194,6 +194,7 @@ def _run(item: _Item) -> None:
         result = fn(*args, **kwargs)
     except BaseException as exc:
         future.set_exception(exc)
+        del item, future  # the traceback of `exc` holds this frame: no cycle that keeps the call's bytes
     else:
         future.set_result(result)
 
