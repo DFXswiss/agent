@@ -133,6 +133,7 @@ time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views,
   Polls keep waiting tickets alive for thirty seconds, and every answer renews the lease.
   A judgement takes the placement lock alone, never the global audit lock.
   A poll that meets the held placement lock or a held row of its start does not wait for it (ML-19): its ticket is judged right after the answer, which names in `poll_after_ms` how soon the runner asks again (`agent_hub.capacity.later`).
+  A first poll that cannot even write its ticket leaves none, and only the runner's next poll opens it: a start given up meanwhile is never placed.
   The disk decides like the RAM (WORK-DISK): a start whose disk does not fit the caller's device now gets no grant there, holds neither its grant nor its turn, and is weighed for a move to a device where it fits now.
   A start that no device the session may use can ever hold ends at once with `impossible` and a message that names the disk; a wait for the disk or for a move ends after 300 s with `impossible` and the reason `wait` (`starts.BACKSTOP`).
   The time a release request holds the caller's device closed does not count for that bound nor for the runner's own queue deadline (`starts._rollout`, at most 60 minutes of the pause, [ADR-3021](../adr/3021-a-restart-never-throws-away-a-test-run.md)).

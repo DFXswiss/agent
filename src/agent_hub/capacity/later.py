@@ -14,12 +14,19 @@ start is never judged only by the luck of its polls, and the next poll finds the
 What `left` writes needs no placement lock: a new ticket gets its row, and with it its place in the order of its
 device's starts, at once (`starts.opened`: of the first polls that arrive together one opens the ticket, and the first
 tickets of one run operation bind its cores one after another; a request that meets the other one before its commit
-writes nothing and leaves its ticket to the worker, which checks it under the lock); a refused grant is given back; a
+writes nothing, and the worker judges the ticket once that one committed); a refused grant is given back; a
 waiting ticket keeps its time. It gives no grant and sets no target. It takes no row of the task or the session either,
 because the start judged meanwhile holds them when it is one of the same task, and only its own ticket's row, `SKIP
 LOCKED`: a ticket another transaction holds is being judged, reported or closed right now, so nothing is left to write.
 A refusal that finds its ticket held changes nothing: the grant stands, the next poll answers it, and the device checks
 and refuses it again.
+
+The worker never opens a ticket, it only judges one whose row is there (`starts.there`). A first poll may leave none:
+the insert needs the key of the session's row, and while another transaction holds that one longer than the bound of a
+lock wait the savepoint of `left` is rolled back, and the request answers that its ticket waits. A `close` after it
+finds no ticket, ends nothing and answers `closed`, so a ticket the worker opened later would start what the runner gave
+up. Without a `close` nothing is lost: the runner's next poll opens the ticket. While another request is opening the
+ticket the worker tries again, as with a held row.
 
 The worker (`_drained`) holds one entry per ticket, oldest first, each try in a transaction of its own: the placement
 lock first, for at most `BRIEF_WAIT_MS` in its queue (`occupancy.lock_alone`), then the rows, as every judgement. An
@@ -174,7 +181,8 @@ def left(
     """The answer to a request that is to be judged while another transaction holds the placement lock or a row of the
     start (module docstring), with the checks of the judged path that need no lock. `placed`: a start of the kind
     `work` the hub places on any device (`agent_hub.workplace.store`). A lock it does not get in the bound of
-    `SESSION_SQL` is a wait as well: its savepoint is rolled back and the worker writes the ticket."""
+    `SESSION_SQL` is a wait as well: its savepoint is rolled back, so nothing is written, and the worker judges the
+    ticket if it is there; a new one is opened by the next poll (module docstring)."""
     try:
         with db.transaction():
             return _left(db, device, req, now, task_id=task_id, vm_class=vm_class, placed=placed)
@@ -227,7 +235,9 @@ def _left(
         seq = starts.opened(db, req, key, need=need, disk_need=disk_need, now=now, reason=reason)
         # another request opened the ticket meanwhile: its row is checked like every ticket that is there
         row = None if seq is not None else db.execute(TICKET_SQL, key).fetchone()
-    if row is None:  # opened here, or held or not committed yet by the other request: the worker judges it
+    if row is None:
+        # opened here, or held or not committed yet by the other request: the worker judges it. Not written because
+        # another ticket of the same operation is being opened: the next poll opens it, or is refused
         return _unlocked(db, req, key, now, need) or waits(req)
     return _left_open(db, device, req, now, row=row, need=need, disk_need=disk_need, placed=placed)
 
@@ -269,7 +279,8 @@ def _left_open(  # noqa: PLR0911 - placed, refused, ended and waiting tickets an
         return waits(req, None)  # its next poll is answered without a judgement, or the worker settles it
     if refusal:
         db.execute(REFUSED_SQL, (lease, now + starts.RETRY, starts.REFUSED, disk_need, need, seq))
-        return waits(req, None, poll_ms=POLL_MS)
+        rollout, _counted_from = starts._rollout(db, seq, created, now)  # it waits from now on, without a grant
+        return {**waits(req, None, poll_ms=POLL_MS), **rollout}
     since = created
     if req.kind == "run":
         attempt = starts._placed_run(db, seq, now)  # settles one whose lease ran out; a live one answers
@@ -338,9 +349,13 @@ def judge(
 ) -> Found | None:
     """Judge the ticket of `req` as its request would have, with the placement lock held by the caller's transaction,
     which holds no row yet. The final answer `impossible` is taken back to its reason (module docstring). Returns what
-    a later request of the ticket is to be told, None when its row says it all."""
+    a later request of the ticket is to be told, None when its row says it all. A ticket without a row is not judged,
+    whatever its kind, so `starts.dispatch` opens none here; `starts.Held` while another request is opening it."""
     key = (req.session_id, req.ticket, device, req.kind)
-    if req.action == "refuse" and db.execute(STILL_REFUSED_SQL, (*key, now)).fetchone() is None:
+    if req.action == "refuse":
+        if db.execute(STILL_REFUSED_SQL, (*key, now)).fetchone() is None:
+            return None
+    elif not starts.there(db, key):
         return None
     ended: list[tuple[Any, ...]] = []  # what the final judgement wrote on the ticket, kept over its rollback
     with db.transaction() as judgement:

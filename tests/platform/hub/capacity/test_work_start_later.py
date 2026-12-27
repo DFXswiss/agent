@@ -37,6 +37,7 @@ from agent_hub.audit.chain import (
     without_audit_lock,
 )
 from agent_hub.capacity import disk, later, starts
+from agent_hub.errors import HubError
 from agent_hub.runplace import store as runplace
 from agent_hub.scheduler import occupancy
 from agent_hub.sessions import taskstate
@@ -258,6 +259,19 @@ def test_a_refused_grant_is_given_back_at_once_and_the_refusal_is_judged(scene: 
     assert found.post().json() == {"state": "grant"}
 
 
+def test_a_refusal_during_a_rollout_names_it_and_marks_its_ticket(scene: Moves) -> None:
+    """As every other answer that leaves its judgement to the worker: the runner's deadline and the backstop count from
+    it."""
+    found = start(scene, "work")
+    assert found.post().json() == {"state": "grant"}
+    rollout(scene, scene.short, scene.room)
+    scene.desk.hub.clock.advance(1)
+    with held(scene):
+        assert found.post("refuse").json() == LEFT | USUAL | {"rollout": True}
+        assert found.row("target, reason, rollout_at") == (None, starts.REFUSED, scene.now())
+    later.wait()
+
+
 @pytest.mark.parametrize("kind", ["work", "run"])
 def test_a_refusal_of_a_ticket_the_hub_never_saw_answers_closed(scene: Moves, kind: str) -> None:
     found = start(scene, kind)
@@ -450,7 +464,7 @@ def test_a_run_operation_is_bound_to_the_cores_of_the_ticket_that_opens_first(sc
         opens(scene, db, first)
         answer = asks.submit(second.post, cpus=2).result(timeout=3)
         assert (answer.status_code, answer.json()) == (200, left("run"))
-    later.wait()  # the worker refuses the second ticket as well
+    later.wait()  # the worker does not open the second ticket either
     assert tickets(scene) == [(f"{1:016x}", 1)]
     assert second.post(cpus=2).status_code == 409
 
@@ -622,6 +636,108 @@ def test_a_close_with_another_operation_leaves_a_run_ticket_open(scene: Moves) -
     later.wait()
     assert found.row("closed_at") == (None,)
     assert found.post("close").status_code == 409
+
+
+def test_a_close_overtaken_by_the_first_poll_of_another_operation_ends_nothing(
+    scene: Moves, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The unlocked read of the operation finds no ticket; the other operation's first poll commits it with a live
+    attempt before the `close` takes its row. The operation is checked again on that row."""
+    found = start(scene, "run")
+    owner = Start(scene, "run", found.session)  # the same ticket for another operation
+    asked = found.request("close")
+    key = (asked.session_id, asked.ticket, uuid.UUID(scene.short.id), asked.kind)
+    closing = starts._closing
+
+    def overtaken_closing(*args: Any) -> Any:
+        monkeypatch.setattr(starts, "_closing", closing)
+        assert owner.post().json()["state"] == "placed"
+        return closing(*args)
+
+    monkeypatch.setattr(starts, "_closing", overtaken_closing)
+    with scene.desk.hub.pool.connection() as db, pytest.raises(HubError, match="id_conflict"), db.transaction():
+        starts._close(db, key, scene.now(), operation=asked.operation_id)
+    assert scene.desk.rows("SELECT operation_id::text, state FROM hub.run_placement") == [(owner.operation, "placed")]
+    assert owner.row("closed_at, target IS NOT NULL") == (None, True)
+    assert found.post("close").status_code == 409
+    assert owner.post().json()["state"] == "placed"
+
+
+# --- a first poll that could not open its ticket ---------------------------------------------------------------------
+
+
+@contextmanager
+def session_held(scene: Moves, found: Start) -> Iterator[None]:
+    """Another transaction holds the row of the session with its key until the block ends, so no ticket of the session
+    can be written: the insert needs that key (`hub.work_start.session_id`)."""
+    with scene.desk.hub.pool.connection() as writer, writer.transaction():
+        writer.execute("SELECT 1 FROM hub.session WHERE id = %s FOR UPDATE", (found.session,))
+        yield
+
+
+def judged_late(scene: Moves, found: Start) -> str | None:
+    """One more try of the worker for the ticket's poll, after its queue is done."""
+    later.wait()
+    context, until = scene.desk.hub.app.state.hub, time.monotonic() + 60
+    return later._judged(later.Entry(context, uuid.UUID(scene.short.id), found.request(), until))
+
+
+def placements(scene: Moves) -> list[tuple[Any, ...]]:
+    return scene.desk.rows("SELECT id FROM hub.run_placement UNION ALL SELECT id FROM hub.work_placement")
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_start_closed_before_any_poll_could_open_its_ticket_is_never_started(scene: Moves, kind: str) -> None:
+    """The `close` finds no ticket, so it ends nothing and leaves nothing to the worker: once the session's row is free
+    the worker neither opens the ticket nor grants or places the start its runner gave up."""
+    found = start(scene, kind)
+    with ThreadPoolExecutor(max_workers=1) as asks, session_held(scene, found):
+        assert asks.submit(found.post).result(timeout=3).json() == left(kind)
+        assert tickets(scene) == []
+        assert asks.submit(found.post, "close").result(timeout=3).json() == {"state": "closed"}
+    assert judged_late(scene, found) is None
+    assert (tickets(scene), placements(scene)) == ([], [])
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_ticket_its_first_poll_could_not_open_is_opened_by_the_next_poll(scene: Moves, kind: str) -> None:
+    """Without a `close` the start is not lost, and only its runner's poll opens it."""
+    found = start(scene, kind)
+    with ThreadPoolExecutor(max_workers=1) as asks, session_held(scene, found):
+        assert asks.submit(found.post).result(timeout=3).json() == left(kind)
+    assert judged_late(scene, found) is None
+    assert tickets(scene) == []
+    assert found.post().json()["state"] == GRANTED[kind]
+    assert tickets(scene) == [(f"{1:016x}", 1)]
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_the_worker_tries_again_while_a_request_opens_the_ticket(scene: Moves, kind: str) -> None:
+    """No row shows the ticket yet, its opening lock does: it is no ticket that is not there."""
+    found = start(scene, kind)
+    with scene.desk.hub.pool.connection() as db, db.transaction():
+        opens(scene, db, found)
+        assert judged_late(scene, found) == "row"
+    assert judged_late(scene, found) is None
+    assert found.row("target IS NOT NULL") == (True,)
+
+
+def test_a_ticket_opened_between_the_two_looks_of_the_worker_is_judged(
+    scene: Moves, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first look found no ticket, and the request that opened it committed before the worker tried its lock."""
+    found = start(scene, "work")
+    none_opens = starts._none_opens
+
+    def overtaken_look(*args: Any) -> None:
+        monkeypatch.setattr(starts, "_none_opens", none_opens)
+        with scene.desk.hub.pool.connection() as other, other.transaction():
+            opens(scene, other, found)
+        none_opens(*args)
+
+    monkeypatch.setattr(starts, "_none_opens", overtaken_look)
+    assert judged_late(scene, found) is None
+    assert found.row("target IS NOT NULL") == (True,)
 
 
 @pytest.mark.parametrize("kind", KINDS)
@@ -1268,13 +1384,18 @@ def test_a_refusal_overtaken_by_a_judgement_voids_no_newer_grant(scene: Moves) -
 
 def test_a_judgement_the_hub_refuses_is_over_and_one_of_a_closed_pool_too(scene: Moves) -> None:
     found = start(scene, "work")
+    assert found.post().json() == {"state": "grant"}
     context = scene.desk.hub.app.state.hub
     until = time.monotonic() + 60
-    foreign = later.Entry(context, uuid.UUID(scene.room.id), found.request(), until)  # not the session's device
-    assert later._judged(foreign) is None
+    refused = later.Entry(context, uuid.UUID(scene.short.id), found.request(cpus=2), until)  # not the ticket's size
+    with scene.desk.hub.pool.connection() as db, db.transaction(force_rollback=True):
+        occupancy.lock_alone(db)
+        with pytest.raises(HubError, match="request_invalid"):
+            later.judge(db, refused.device, refused.req, scene.now(), context=context, effects=Effects())
+    assert later._judged(refused) is None
     closed = cast(Any, SimpleNamespace(pool=SimpleNamespace(closed=True)))
-    assert later._judged(later.Entry(closed, foreign.device, foreign.req, until)) is None
-    assert scene.desk.rows("SELECT count(*) FROM hub.work_start") == [(0,)]
+    assert later._judged(later.Entry(closed, refused.device, refused.req, until)) is None
+    assert found.row("cpus, target IS NOT NULL, closed_at") == (1, True, None)
 
 
 def test_a_ticket_is_queued_once_and_a_refusal_is_never_replaced_by_a_poll(monkeypatch: pytest.MonkeyPatch) -> None:
