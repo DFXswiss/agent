@@ -3179,6 +3179,9 @@
   }
  },
  "slices": {
+  "src/agent_hub/measuring/publish.py": {
+   "('github_' + re.sub('[^a-z0-9_]', '_', code.lower()))[:64]": "size"
+  },
   "src/agent_hub/automerge/release_hold.py": {
    "(RULE + re.sub('[^a-z_]', '_', unknown[0].lower()))[:40]": "size"
   },
