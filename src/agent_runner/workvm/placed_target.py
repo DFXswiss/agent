@@ -12,8 +12,9 @@ state - for sessions of other devices and of this one, by the same path -, and t
 2. **Accepted, then started**: `accepted` once the VM runs, then the VM is handed to `Calls.add` (its calls come over
    the stream `calls`, joined at the hint `work.call`), then `started`: the source opens the stream only after it.
 3. **Its life**: the VM idles, stops, keeps its disk and goes like the device's own work VMs, by the time of the last
-   call it served (`_shell` counts each call); a call to a stopped VM starts it again. The holder is a session that has
-   no row on this device, so no pass asks for one (`agent_runner.workvm.manager.PLACED_SCOPE`).
+   call it served (`_shell` counts each call); a call to a stopped VM starts it again. A VM with a browser belongs to
+   its browser session, as on the session's own device: no idle pass here stops it, its source ends it. The holder is a
+   session that has no row on this device, so no pass asks for one (`agent_runner.workvm.manager.PLACED_SCOPE`).
 4. **The end**: a placement the list no longer names, one a report finds ended, and a VM that went (its keep time, its
    closed task) end the same way: the calls and the stream end, the VM is deleted, its scratch directory removed, and
    `ended` reported with the reason. Nothing of it stays.
@@ -318,7 +319,9 @@ class PlacedTarget:
     def _shell(self, vm: WorkVm, holder: LocalSession) -> jobs.Shell:
         """The VM's own shell for its placement's calls: each counts as a call in progress and as the VM's last use, as
         a tool call of a session of this device does (`WorkVms._call`), and finds the VM running (`_ready`). A call that
-        started a job marks the VM as one in which a job runs (`WorkVms.placed_jobs`)."""
+        started a job marks the VM as one in which a job runs (`WorkVms.placed_jobs`), a browser's call as one that
+        belongs to a browser session (`WorkVms.placed_browsers`). Two kinds are answered here: `list` of a stopped VM
+        (`_stopped`) and `crypt` (`_volume`)."""
         workvms, turn = self.workvms, asyncio.Lock()
 
         async def call(
@@ -329,6 +332,9 @@ class PlacedTarget:
             limit: int,
             out: Path | BinaryIO | None = None,
         ) -> jobs.ShellResult:
+            kind = remote.classify(argv)
+            if kind == "list" and await self._stopped(vm):
+                return jobs.ShellResult(0, b"[]", False)
             # counted before the state is read: an idle stop either sees the call or the call sees the VM stopping
             workvms.calls[vm.id] += 1
             try:
@@ -336,11 +342,15 @@ class PlacedTarget:
                     running = await self._ready(vm, holder)
                 workvms.last_call[vm.id] = workvms.deps.now()
                 try:
+                    if kind == "crypt":
+                        return await self._volume(running, holder)
                     result = await workvms.deps.shell_for(running)(
                         argv, stdin=stdin, timeout=timeout, limit=limit, out=out
                     )
-                    if result.returncode == 0 and remote.classify(argv) == "start":
+                    if result.returncode == 0 and kind == "start":
                         workvms.placed_jobs.add(vm.id)
+                    if result.returncode == 0 and kind.startswith("browser."):
+                        workvms.placed_browsers.add(vm.id)
                     return result
                 finally:
                     workvms.last_call[vm.id] = workvms.deps.now()
@@ -349,6 +359,24 @@ class PlacedTarget:
                 workvms.calls -= Counter({vm.id: 1})  # drops the entry at zero
 
         return call
+
+    async def _stopped(self, vm: WorkVm) -> bool:
+        """Whether the VM is stopped: no job runs in it, so its job list is answered empty, as a device answers for a
+        stopped VM of its own (`WorkVms._status`). The answer neither starts the VM nor is a use of it: the source's
+        idle pass asks for the list, and would otherwise start the VM at the moment both devices count it as unused."""
+        current = await records.get(self.workvms.deps.db, vm.id)
+        return current is not None and current.state == "stopped"
+
+    async def _volume(self, running: WorkVm, holder: LocalSession) -> jobs.ShellResult:
+        """The answer to a `crypt` call: the task volume opened with the key of this device's VM, never with the one
+        the call brings. The source derives its key from its own VM ID, and after a reboot inside the VM that key
+        would not open the volume this device made (`key_mismatch`)."""
+        try:
+            await self.workvms.open_volume(running, holder.task_id)
+        except jobs.WorkVmError:
+            return jobs.ShellResult(1, b"", False)
+        plain = running.id in self.workvms.volumes.plain
+        return jobs.ShellResult(jobs.UNKNOWN_COMMAND if plain else 0, b"", False)
 
     async def _ready(self, vm: WorkVm, holder: LocalSession) -> WorkVm:
         """The VM running with its task volume open. A stopped one starts again, never without the organization's

@@ -360,17 +360,25 @@ class SshAgents:
     async def _start(
         self, *, context: Any, vm: WorkVm, session: Any, job_id: str, keys: Sequence[ssh.Key]
     ) -> Forwarding:
-        """The relay process started and ready (`open`); `WorkVmError` `workvm_unavailable` otherwise."""
+        """The relay process started and ready (`open`); `WorkVmError` `workvm_unavailable` otherwise. A start that is
+        cancelled or fails in another way drops the keys and ends the relay all the same, and raises on."""
         try:
             process = await self.link.spawn(vm, jobs.agent_argv(job_id))
-        except (OSError, WorkVmError):
+        except BaseException as error:
             for key in keys:
                 key.forget()
-            raise WorkVmError("workvm_unavailable") from None
+            if isinstance(error, (OSError, WorkVmError)):
+                raise WorkVmError("workvm_unavailable") from None
+            raise
         forwarding = Forwarding(
             self.link, context=context, vm=vm, session=session, job_id=job_id, keys=keys, process=process
         )
-        if not await forwarding.ready(READY_SECONDS):
+        try:
+            ready = await forwarding.ready(READY_SECONDS)
+        except BaseException:
+            await forwarding.stop("not_started")
+            raise
+        if not ready:
             await forwarding.stop("broken")
             raise WorkVmError("workvm_unavailable")
         return forwarding
