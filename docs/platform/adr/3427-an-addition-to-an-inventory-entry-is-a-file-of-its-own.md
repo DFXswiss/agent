@@ -31,6 +31,7 @@ Status: Accepted (2026-12-27), on the owner's order of that day that a finished 
    Folding additions into their entry is allowed too, when their files go in the same pull request.
 4. **A branch from before this decision is exempt**, also after it took `develop` in.
    Otherwise the rule itself would send every open pull request that appended to an entry back for a new head.
+   A branch rebased onto a `develop` that has the rule began there, so the rule holds for it.
    The merge queue does not judge this, because its squashed commit does not show where the branch began.
 
 ## Consequences

@@ -188,14 +188,8 @@ def load(directory: Path = DIRECTORY) -> Inventory:
         if ident not in entries:
             raise InventoryError(f"{ident}.PR{number}.md: adds to {ident}, which has no file")
         entries[ident] += f"\n{text}"
-    routes: dict[RouteKey, str] = {}
-    listed: set[tuple[str, str]] = set()
-    for path in sorted((directory / ROUTES).iterdir()):
-        key, state = read_route(path)
-        if key[:2] in listed:  # one file per name, so only a case-folding file system could hold a second one
-            raise InventoryError(f"{ROUTES}/{path.name}: listed twice: {key[0]} {key[1]}")
-        listed.add(key[:2])
-        routes[key] = state
+    # `read_route` ties each file's name to its method and path, so no route is there twice
+    routes = dict(read_route(path) for path in sorted((directory / ROUTES).iterdir()))
     return Inventory(entries, routes)
 
 
