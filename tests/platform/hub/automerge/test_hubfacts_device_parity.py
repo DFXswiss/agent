@@ -111,11 +111,10 @@ class DeviceClient:
     api_url = "https://api.github.com"
     company_app = "merge-app"
     bot_id = 900
-    cache_key = "key"
 
     def __init__(self, world: World) -> None:
         self.world = world
-        self.cache = ResponseCache()
+        self.cache_key, self.cache = "parity", ResponseCache()  # what the device keeps of missing files (`absent`)
 
     async def request(self, method: str, path: str, *, body: Any = None, params: Any = None, **_: Any) -> Answer:
         if method != "GET":

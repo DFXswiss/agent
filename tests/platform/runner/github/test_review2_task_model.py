@@ -15,7 +15,7 @@ from uuid import UUID
 
 import pytest
 
-from agent_runner.github import hubpull, mirror, pulls, review2_decision
+from agent_runner.github import hubpull, pulls, review2_decision
 
 ASTRA, FABLE = "gpt-6.3-astra", "claude-fable-5-2"
 REPO, BASE = "DFXswiss/agent", "develop"
@@ -52,10 +52,6 @@ def _state(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     async def read_pull(_client: Any, _repo: str, _number: int, *, settled: bool = True) -> dict[str, Any]:
         return dict(PULL)
 
-    async def no_mirror(_ctx: Any, _repo: str, _number: int) -> None:
-        return None
-
-    monkeypatch.setattr(mirror, "pull", no_mirror)
     monkeypatch.setattr(hubpull, "brief", brief)
     monkeypatch.setattr(pulls, "read_pull", read_pull)
     review2_decision.take({"review2_models": {BASE: ASTRA}, "review2_task_models": {str(TASK): {ASTRA: FABLE}}})
@@ -64,7 +60,10 @@ def _state(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
 
 
 def _named(session: Any, params: dict[str, Any]) -> Any:
-    ctx: Any = SimpleNamespace(session=session, params={"repo": REPO, "number": 1, **params})
+    # a device that is not enrolled has no hub client: the mirror is not asked, the read goes to the patched `read_pull`
+    ctx: Any = SimpleNamespace(
+        session=session, params={"repo": REPO, "number": 1, **params}, context=SimpleNamespace(identity=None)
+    )
     client: Any = SimpleNamespace(saw_commit=lambda _repo, _sha: None)  # the brief read notes the head it was given
     return asyncio.run(pulls.get_pull_request(ctx, client)).get("review2_model")
 
