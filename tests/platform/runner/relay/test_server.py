@@ -19,6 +19,7 @@ from typing import Any
 
 import pytest
 
+from agent_guest.gateway_credentials import NO_SUBSCRIPTION, SUBSCRIPTION_HEADER
 from agent_runner.relay import book as books
 from agent_runner.relay import families, grants, server
 
@@ -185,6 +186,32 @@ def test_a_json_answer_goes_back_unchanged_with_the_credential_injected(
     assert reports_of(rig) == []
     # the secret is in no line of the relay's log
     assert all(SECRET not in line for line in rig.lines)
+
+
+def test_the_answer_names_the_subscription_record_that_served_the_request(
+    rig: Rig, provider: tuple[Provider, str]
+) -> None:
+    """The order may change under one grant, so the relay names the record with each answer (`model.served`): the one
+    whose credential it sent - also when the order moves while the request runs -, never one the provider names, and
+    none for an access that has no record."""
+    first, second = "01a269d0-0000-7000-8000-0000000000a1", "01a269d0-0000-7000-8000-0000000000b2"
+    double, upstream = provider
+    held = {grants.digest(TOKEN): (GRANT, SESSION)}
+    send = json_answer(200, {"id": "msg_1"}, {SUBSCRIPTION_HEADER: "the-providers-word"})
+
+    def moved_meanwhile(handler: BaseHTTPRequestHandler) -> None:
+        rig.book.replace(held, {SESSION: served(upstream, record_id=second)})
+        send(handler)
+
+    rig.book.replace(held, {SESSION: served(upstream, record_id=first)})
+    double.answer = moved_meanwhile
+    names = [rig.post(MESSAGES, BODY)[1][SUBSCRIPTION_HEADER] for _request in range(2)]
+    assert names == [first, second]
+    double.answer = send
+    rig.book.replace(held, {SESSION: served(upstream, record_id=NO_SUBSCRIPTION)})  # an access without a record
+    assert rig.post(MESSAGES, BODY)[1][SUBSCRIPTION_HEADER] == "none"
+    rig.book.replace(held, {SESSION: served(upstream)})
+    assert SUBSCRIPTION_HEADER not in rig.post(MESSAGES, BODY)[1]
 
 
 def test_server_sent_events_stream_through_as_they_arrive(rig: Rig, provider: tuple[Provider, str]) -> None:

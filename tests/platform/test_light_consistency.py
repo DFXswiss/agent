@@ -1119,7 +1119,7 @@ def test_the_platform_run_takes_the_raise_guard(
         ("true", 1, 4, 4),
     ],
 )
-@pytest.mark.parametrize("what", ["endpoints", "heavy test runs"])
+@pytest.mark.parametrize("what", ["endpoints", "heavy test runs", "inventory entries"])
 def test_the_platform_run_takes_the_guards_of_what_the_change_touches(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], what: str, case: tuple[str, int, int, int]
 ) -> None:
@@ -1138,10 +1138,11 @@ def test_the_platform_run_takes_the_guards_of_what_the_change_touches(
 
 
 def test_the_merge_queue_leaves_the_rows_of_the_branch_to_its_head(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A squashed commit does not show which rows the branch entered; the endpoints are judged there as well."""
+    """A squashed commit does not show which rows the branch entered nor where it began; the endpoints are judged there
+    as well."""
     monkeypatch.setenv("GITHUB_EVENT_NAME", "merge_group")
     monkeypatch.setattr(TOOL.subprocess, "run", lambda command, **_: subprocess.CompletedProcess(command, 1))
-    assert [TOOL.touched_guard(what) for what in TOOL.TOUCHED_GUARDS] == [1, 0]
+    assert [TOOL.touched_guard(what) for what in TOOL.TOUCHED_GUARDS] == [1, 0, 0]
 
 
 @pytest.mark.parametrize(

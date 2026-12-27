@@ -312,6 +312,9 @@ def test_mergeable_needs_the_same_billing_key_and_utc_day() -> None:
     assert not merge.mergeable({**row, "triggered_by": "a"}, {**row, "triggered_by": "b"})
     # ADR-103: the tokens are kept per subscription that served them
     assert not merge.mergeable({**row, "subscription_id": "a"}, {**row, "subscription_id": None})
+    # ADR-103: an item whose subscription is not known never mixes with one of an access without a record
+    nameless = {**row, "subscription_id": None}
+    assert not merge.mergeable({**nameless, "subscription_unknown": True}, nameless)
     # a delta (or a pending row) without a valid time has no day: it merges and keeps the known time
     assert merge.mergeable(row, {"model": OPUS, "access_origin": "platform"})
     assert merge.mergeable({"model": OPUS, "access_origin": "platform"}, row)
