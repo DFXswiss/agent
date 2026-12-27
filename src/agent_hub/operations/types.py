@@ -96,6 +96,8 @@ OPERATION_TYPES = frozenset(
         "task.todo_done",
         "task.todo_drop",
         "task.capture",
+        "pull.note",
+        "pull.note_list",
     }
 )
 FEATURE_TYPES: Mapping[str, str] = MappingProxyType(
@@ -116,6 +118,8 @@ QUESTION_REFUSED = "question_needs_reason"
 """The code of a refused question, one every published runner and client knows (ADR-2194)."""
 TASK_CAPTURE = "task.capture"
 """A session captures the task that repairs an ignored entry of a repository's lists (ADR-2778)."""
+PULL_NOTE, PULL_NOTE_LIST = "pull.note", "pull.note_list"
+"""A session writes a note about a pull request, or reads the notes of one (ADR-2925, `agent_hub.records.notes`)."""
 HUMAN_TYPES = QUESTIONS | {PERSON_REQUEST}
 """Operations that turn to a person (KOR-39, ADR-351): a subagent's are denied (check H4)."""
 TASK_COMPLETE = "task.complete"
