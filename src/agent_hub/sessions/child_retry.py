@@ -27,12 +27,13 @@ like the attempt of a main session:
   falls back at once with that reason, `quota` or `credential` (`Plan.unusable`). A task that has read production
   logs meanwhile gets such an attempt like any other (ADR-775 section 3 as amended on 2026-12-23: the family of such a
   child, `openai`, is one of `agent_hub.agents.combinations.LOG_PROVIDERS` - the only family `hub.session_combination`
-  admits). When no device
-  of that program takes the attempt at its creation, it falls back instead (ADR-1882 amendment of 2026-12-23, reason
-  `no_device`): the attempt is an ordinary child of the task on the base's `review2_model`, without the combination,
-  placed as any child's attempt, and the task keeps the fallback (`agent_hub.agents.review2_fallback`). So such an
-  attempt waits for a device only when its model is no base's preferred one any more, where no fallback model exists
-  (`_fallback`); the sweep then asks only which feature it needs (`needed`);
+  admits). While the devices
+  that could take the attempt are closed for new sessions, offline or full, it keeps its combination and waits like
+  every attempt, also one held by the limit below; the sweep asks which feature its access needs then (`needed`). Only
+  when no other device of the workgroup could ever start it (`startable`) it falls back (ADR-1882 amendments of
+  2026-12-23 and 2026-12-26, reason `no_device`): the attempt is an ordinary child of the task on the base's
+  `review2_model`, without the combination, placed as any child's attempt, and the task keeps the fallback
+  (`agent_hub.agents.review2_fallback`);
 - it is placed through the scheduler's candidates of the task (`agent_hub.scheduler.load.inputs`, judged for the task's
   model and program, and for the subagent setting as `agent_hub.operations.placement.device_for` judges a child): the
   first eligible device, the least strained first (`agent_hub.scheduler.core.room_key`, ADR-1284), with room for a
@@ -166,8 +167,8 @@ def needed(connection: Connection, reviewer: Reviewer | None, now: datetime) -> 
     """The device feature the access of a waiting attempt needs now besides its program's runtime, for the sweep
     (`Combination.needs`: `model.program_records` while only a further subscription of the organization is usable). None
     for every other child, for one on an API key, which needs no record of the organization, without a statement, and
-    for one no combination of which is usable: a review child waits only where no fallback exists (module docstring), so
-    it goes to a device of its program, whose access decision then judges it."""
+    for one no combination of which is usable any more: it goes to a device of its program, whose access decision then
+    judges it, as that of every session whose access ends while it waits."""
     if reviewer is None or reviewer.kind != combinations.SUBSCRIPTION:
         return None
     found, _reason = usable(connection, reviewer, now)
@@ -328,8 +329,9 @@ def _fallback(
     connection: Connection, plan: Plan, reason: str = review2_fallback.NO_DEVICE
 ) -> review2_fallback.Fallback | None:
     """The fallback of a refused review child of the second program (ADR-1882 amendment of 2026-12-23) with its
-    `reason` - no access of it is usable now (`Plan.unusable`), or no device of its program takes its attempt
-    (`no_device`): its preferred model's base model, None for a model that is no preferred Review 2 model."""
+    `reason` - no access of it is usable now (`Plan.unusable`), or no device could ever start its attempt
+    (`no_device`, `startable`): its preferred model's base model, None for a model that is no preferred Review 2
+    model."""
     row = connection.execute(
         "SELECT model_id FROM hub.session_combination WHERE session_id = %s", (plan.refused,)
     ).fetchone()
@@ -338,6 +340,18 @@ def _fallback(
         return None
     program, base_model = found
     return review2_fallback.Fallback(model=base_model, preferred=str(row[0]), program=program, reason=reason)
+
+
+def startable(connection: Connection, task: TaskRow, plan: Plan, needs: str | None) -> bool:
+    """Whether another device of the workgroup could ever start the attempt of a review child of its own program: one
+    that announced `subagent.retry`, the runtime of the program the task is pinned to and of the child's own one and
+    what its access needs (`needs`), and that the scheduler's conditions that do not depend on the moment let through
+    (`agent_hub.scheduler.load.other_structural`) - closed for new sessions, offline or full now or not, as
+    `agent_hub.operations.placement.other_mover` asks it for a first child."""
+    asked = (SUBAGENT_RETRY, load.runtime_of(connection, task.id), plan.runtime, needs)
+    return load.other_structural(
+        connection, task.wg_id, plan.parent_device, [item for item in asked if item is not None]
+    )
 
 
 def _operation_of(connection: Connection, session: UUID) -> UUID | None:
@@ -350,13 +364,14 @@ def start(connection: Connection, task: TaskRow, plan: Plan, now: datetime, effe
     """Create and place the next attempt of the refused child (after the refusal is stored, so the scheduler sees it);
     its ID. The caller holds the task row."""
     child = UUID(uuid7(int(now.timestamp() * 1000)))
-    # ADR-1882 amendment of 2026-12-23: a review child of the second program that has no usable access now, or that no
-    # device of its program takes now, falls back - its attempt is an ordinary child of the task on the base's
-    # `review2_model` (a held attempt waits for its hold as an ordinary child, then is placed as any)
+    # ADR-1882 amendments of 2026-12-23 and 2026-12-26: a review child of the second program that has no usable access
+    # now, or that no other device could ever start, falls back - its attempt is an ordinary child of the task on the
+    # base's `review2_model`; while its devices are only closed for new sessions, offline or full, or while it is held,
+    # it keeps its own combination and waits as any attempt
     fallback = None if plan.unusable is None else _fallback(connection, plan, plan.unusable)
+    needs = None if plan.access is None else plan.access.needs
     device: UUID | None = None
     if fallback is None and not plan.held:
-        needs = None if plan.access is None else plan.access.needs
         device = device_for(
             connection,
             task,
@@ -367,7 +382,7 @@ def start(connection: Connection, task: TaskRow, plan: Plan, now: datetime, effe
             needs=needs,
             avoid=plan.avoid,
         )
-    if fallback is None and plan.combined and device is None:
+    if fallback is None and plan.combined and device is None and not startable(connection, task, plan, needs):
         fallback = _fallback(connection, plan)
     if fallback is not None and not plan.held:
         device = device_for(connection, task, plan.parent_device, now, setting=plan.setting, avoid=plan.avoid)
