@@ -122,9 +122,7 @@ async def _entry(read: Any, repo: str, sha: object, file: str) -> tuple[tuple[st
     return found
 
 
-async def entries(
-    read: Any, repo: str, files: Collection[Mapping[str, Any]]
-) -> tuple[dict[str, str], list[str]]:
+async def entries(read: Any, repo: str, files: Collection[Mapping[str, Any]]) -> tuple[dict[str, str], list[str]]:
     """The entries among the changed `files` by their name, as texts again with the tasks and overruns they name, and
     the entries that did not read; a failure that holds the reader is raised (`rules.read.HOLDING`)."""
     texts: dict[str, str] = {}
