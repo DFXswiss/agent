@@ -272,6 +272,8 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             # a deleted record ends its pending transfer items (ADR-1882 amendment, migration
             # 20261223172212_subscription_transfer_item_further)
             ("credential_ends_transfer_items",),
+            # #3290, migration 20261227164500_credit_account_refilled: when a change by hand filled up used up credit
+            ("credit_account_refilled",),
             ("device_presence_kept",),
             # a write of the previous hub code keeps a login request's binding (Review 2 of #2401, migration
             # 20261224012514_request_binding_kept)

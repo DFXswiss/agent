@@ -15,7 +15,7 @@ from uuid import UUID
 import pytest
 from psycopg.types.json import Jsonb
 
-from agent_hub.billing import credit
+from agent_hub.billing import binding, credit
 from agent_hub.capacity import room, starts
 from agent_hub.models import moves
 from agent_hub.operations import placement
@@ -319,11 +319,12 @@ def balance(two: Desk, usd: int) -> None:
     ],
 )
 def test_a_waiting_prompt_counts_from_the_end_of_the_used_up_credit(
-    two: Desk, before: int | None, change: str, waited: float
+    two: Desk, monkeypatch: pytest.MonkeyPatch, before: int | None, change: str, waited: float
 ) -> None:
     """Reviews of #3290: a session paused for model quota could take its prompt only from the time on when the used up
     credit of its organization was filled up again. Any other change of the balance hid a prompt that waited for its
     runner, from the placement as well."""
+    monkeypatch.setattr(binding, "start_credit", lambda: Decimal(5))
     _task, session, _prompt = waiting_with_a_prompt(two, "suspended")
     device = placed_on(two, session)
     two.execute("UPDATE hub.session SET state_reason = 'model_quota_exhausted' WHERE id = %s", session)

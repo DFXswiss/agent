@@ -267,19 +267,19 @@ def test_a_balance_changed_by_hand_fills_up_at_the_change(bill: Bill) -> None:
     bill.platform()
     with _connection(bill) as connection, connection.transaction():
         credit.set_balance(connection, bill.org, Decimal(0), "test", bill.hub.clock())
-    assert by_hand(3000) is None  # billing is not active
+    assert by_hand(1000) is None  # billing is not active
     bill.add_prices()
     bill.settle()
     assert _refilled(bill) is None
     _task, session = bill.meter.session("platform")
     assert bill.runtime(session, 30_000) == ("ok", None)
-    assert bill.pending() == 6000
-    assert by_hand(5000) is None  # still used up with the pending charge
-    found = by_hand(7000)
+    assert bill.pending() == 3000
+    assert by_hand(2000) is None  # still used up with the pending charge
+    found = by_hand(5000)
     assert found is not None
     [(late,)] = bill.rows("SELECT now() - %s::timestamptz", found)
     assert timedelta(0) <= late < timedelta(minutes=5)
-    assert by_hand(9000) == found
+    assert by_hand(6000) == found
     bill.settle()
     assert bill.account() == (3000, 3000)
     assert _refilled(bill) == found
