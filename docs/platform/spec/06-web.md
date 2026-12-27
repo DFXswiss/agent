@@ -4450,6 +4450,7 @@ all still shown, in these places:
   The page compares no devices; without the field, or with a malformed one, it shows nothing.
   **One load figure**: the column "Load" shows the hub's `load_use.pct` as one percentage with one bar; the resource that binds (`load_use.binding`: CPU, memory or disk) and the time of the measurement are the hint of the cell.
   The i symbol beside the head of the column says in one sentence what the figure is (C15).
+  Below `md` the table has no head row, so the i symbol beside the heading of the devices (`platform-fleet.devices.info`) says the same sentence there (`platform-fleet.devices.info.load`, hidden from `md`), on the landing page and the full list.
   A load whose measurement is not fresh (`load_use.fresh` false) or of a device that is not online is greyed with the words "(last report)", never shown as current; a device without `load_use` shows a dash.
   The rows show no CPU, RAM, disk, cores or installed sizes: these stand on the page of one device.
   The switch `fleet_device_hardware` stays in the hub's `agent_hub/features.json`, on in every environment (dev, stg, prd, local), and `GET /v1/config` still names it.
@@ -4470,7 +4471,7 @@ all still shown, in these places:
   While a search, a state or a kind narrows the rows (an order alone changes no count), the link names the matches instead, "Show all {n} matches" / "Alle {n} Treffer anzeigen", where the page knows them exactly: it holds every device of the hub (no `devices_truncated`), or the state alone is chosen and {n} is the hub's count of that state (`summary.states`).
   Otherwise it reads "Show all matches" / "Alle Treffer anzeigen" without a number.
   The card of the rows names no number beside its title: its rows are the loaded devices after the filters.
-  The landing page shows the first five rows of the chosen order at every size (`LANDING_ROWS`), as stacked cards below `md`, and "Show all {n}" appears once there are more than five rows or the hub has more devices (or matches) than the page holds, so every device stays reachable.
+  The landing page shows the first five rows of the chosen order at every size (`LANDING_ROWS`, the shared table's `limit`, so no further row is rendered), as stacked cards below `md`, and "Show all {n}" appears once there are more than five rows or the hub has more devices (or matches) than the page holds, so every device stays reachable.
   Otherwise the same place holds "Open the full list" / "Vollständige Liste öffnen" (`platform-fleet.full-list`), so a small fleet keeps its way to the filter "needs attention" and the orders by hardware of the full list; it takes the chosen filters along in the same way.
   "Show all {n}" takes the chosen search, state, kind and order along to the full list (`showAllAddress`: `#q=`, `?state=`, `?kind=`, `?sort=` with the column), so each filtered match the five rows do not show is reached there; the full list orders a column in its one direction, a number with the most first.
   The search, the filters and an order chosen work on all the rows the page holds.

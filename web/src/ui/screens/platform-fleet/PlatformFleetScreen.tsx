@@ -412,12 +412,17 @@ export function HardwareTotals({ total }: { readonly total: HardwareTotal | null
 /** Where the values of the device lists come from (08-monitoring.md section 1.2): the state, notice and bars of a row
  *  are its host's, measured by its runner; a VM's own values are on the page of its device. On the landing page below
  *  it the installed hardware of the listed devices (`HardwareTotals`, `total`), which the page shows in no row or tile
- *  of its own; the full list names the source alone, so each sum stands in one place only (rule E-61). */
+ *  of its own; the full list names the source alone, so each sum stands in one place only (rule E-61). Below `md`,
+ *  where the table has no head row and so no (i) of its load column, the same sentence of what the load figure is
+ *  (Review 2 of #3035); from `md` it stands beside the column's head alone. */
 function HostSource({ total }: { readonly total?: HardwareTotal | null }) {
   const { t } = useI18n();
   return (
     <Info topic={t('platform-fleet.devices')} testId="platform-fleet.devices.info">
       {t('platform-fleet.devices.source')}
+      <span className="mt-2 block md:hidden" data-testid="platform-fleet.devices.info.load">
+        {t('platform-fleet.col.load.info')}
+      </span>
       {total !== undefined && <HardwareTotals total={total} />}
     </Info>
   );
@@ -657,10 +662,11 @@ const stateTileTone = (state: HubState, count: number | null): Tone =>
   count === null || count === 0 || state === 'online' ? 'neutral' : STATE_TONE[state];
 
 /** The rows of the landing page (06-web.md section 7.6; "Show all" leads to every device): the first five of the
- *  chosen order, at every size. Below `md` each row is a card of its lines, and ten of them made the page higher than a
- *  phone's landing page (§12.3c C2); from `md` on ten rows with the charts open made it 1 572 px high in the volume gate,
- *  over the 1 385 px of C2, and five keep it within (ADR-3035). The page holds the hub's ten, so the search, the
- *  filters and an order chosen work on all of them. */
+ *  chosen order, at every size, as the table's own bound (`ResponsiveTable`'s `limit`), so no further row is rendered.
+ *  Below `md` each row is a card of its lines, and ten of them made the page higher than a phone's landing page (§12.3c
+ *  C2); from `md` on ten rows with the charts open made it 1 572 px high in the volume gate, over the 1 385 px of C2,
+ *  and five keep it within (ADR-3035). The page holds the hub's ten, so the search, the filters and an order chosen
+ *  work on all of them before the five are taken. */
 export const LANDING_ROWS = 5;
 
 /** The address of "Show all" with the landing page's filters and order taken along (ADR-796 C4: a link leads to the
@@ -719,18 +725,6 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
   // FLEET-ASSIGNMENT: what the work and test VMs do now and the starts that wait, shown as lines of the summary's
   // tiles (C14: the summary keeps at most six figures); null from an older hub
   const work = fleet.work_state;
-  // the first `LANDING_ROWS` of the rows in their order stand on the page at every size; "Show all" reaches the rest.
-  // `hidden` before `md` and `md:hidden` from it: each comes after the row's own display of that size (a card, a table
-  // row) in the stylesheet, so the row stays hidden at every size
-  const shown = useMemo(() => new Set(rows.slice(0, LANDING_ROWS).map(deviceKey)), [rows]);
-  const landingAttributes = (item: DeviceItem) => {
-    const visible = shown.has(deviceKey(item));
-    return {
-      ...deviceAttributes(item),
-      'data-shown': String(visible),
-      ...(!visible && { className: 'hidden md:hidden' }),
-    };
-  };
   const columns: Column<DeviceItem>[] = [
     {
       id: 'name',
@@ -1019,12 +1013,15 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
             </button>
           )}
         </div>
+        {/* the first `LANDING_ROWS` of the rows in their order, at every size (the table renders no more); "Show all"
+            reaches the rest */}
         <ResponsiveTable
           label={t('platform-fleet.devices')}
           columns={columns}
           rows={rows}
+          limit={LANDING_ROWS}
           getKey={deviceKey}
-          rowAttributes={landingAttributes}
+          rowAttributes={deviceAttributes}
           empty={items.length === 0 ? t('platform-fleet.empty') : t('platform-fleet.filter.none')}
           {...(sort !== null && { sort })}
           onSort={(column) =>

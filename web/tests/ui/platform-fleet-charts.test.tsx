@@ -313,11 +313,12 @@ describe('the one state of a device', () => {
     const LABEL = { offline: 'Offline', paused: 'Paused', restricted: 'Restricted', online: 'Online' } as const;
     for (const state of STATES) {
       cleanup();
-      // eight devices of one state, each with another reason: all of them rows of the landing page
+      // eight devices of one state, each with another reason: all of them rows of the full list (the landing page
+      // renders the first five)
       const devices = REASONS.map((code) => ({ status: statusJson(state, [code]) }));
       const counts = { offline: 0, paused: 0, restricted: 0, online: 0, [state]: REASONS.length };
       const w = await adminWorld(() => fleetBody(devices, counts));
-      mount(w, at, '/platform/fleet');
+      mount(w, at, '/platform/fleet/all');
       await waitFor(() => expect(screen.getAllByTestId('platform-fleet.device')).toHaveLength(REASONS.length));
       for (const row of screen.getAllByTestId('platform-fleet.device')) {
         const labels = within(row).getAllByTestId('platform-fleet.device.status.label');
