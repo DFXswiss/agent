@@ -2807,6 +2807,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "orchestrator_claim",
                         "relay_key",
                         "central_channel",
+                        "run_usage",
                     ],
                 }
             ],

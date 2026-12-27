@@ -898,6 +898,9 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "core_pull_decision": (
             Kept(ORG, ("repo_id", "number"), bumped=("assessed_at", "facts_built_at", "source_changed_at")),
         ),
+        # the CI entry posted on a head (PR-2915, 20261226132046_core_head_light): a failed post that changes only its
+        # retry keeps nothing
+        "core_head_light": (Kept(ORG, ("repo_id", "head_sha"), bumped=("posted_at", "tries", "next_at", "failure")),),
         # the stages of a merged core pull request (TASK-GLANCE, 20261214173809_core_pull_stages): the job
         # `glance.stages` overwrites the current row; a re-check that changes only its time and the branch head it saw
         # keeps nothing; `core_pull_revert` is append-only
@@ -1375,9 +1378,10 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         "prompt_steps_by_time": ("seeded", "one row of the migration; restore replaces the seeded row"),
         "org_member_span_fill": (
             "cursor",
-            "one row, the cursor of the one-time fill of the membership spans, written by the job's first pass and"
-            " moved by the fill (orgs.fill_member_spans); no row: the fill has not started; not exported, so a restore"
-            " starts without a row and the hub's first start fills again",
+            "one row, the cursor of the one-time fill of the membership spans, seeded as done on a hub without an org"
+            " (20261227003000_org_member_span_fill_seed), else written by the job's first pass and moved by the fill"
+            " (orgs.fill_member_spans); no row: the fill has not started; not exported, so a restore keeps the seeded"
+            " row",
         ),
         "subscription_step_fill": (
             "cursor",
@@ -1696,6 +1700,21 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "kept",
             "never deleted or changed: the writer may only insert, a new grant adds a row"
             " (20261212130513_relay_grants, central/relay.py)",
+        ),
+        "run_relay_ask": (
+            "kept",
+            "never deleted or changed: the writer may only insert, one row per operation"
+            " (20261226141210_run_relay, runplace/relay.py)",
+        ),
+        "run_relay_key": (
+            "kept",
+            "never deleted or changed: the writer may only insert, one row per attempt"
+            " (20261226141210_run_relay, runplace/relay.py)",
+        ),
+        "run_relay_grant": (
+            "kept",
+            "never deleted or changed: the writer may only insert, one row per attempt"
+            " (20261226141210_run_relay, central/runs.py)",
         ),
         "review2_fallback": (
             "kept",
