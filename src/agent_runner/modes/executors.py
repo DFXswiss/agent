@@ -5,8 +5,8 @@ or off - with `PUT /v1/device/tasks/{task}/modes/{mode}` `{on, operation_id}`; t
 operation's parameters. The hub records it with the operation's `triggered_by` as chooser. Its refusals become the
 operation's error: `404` (the hub does not offer the mode, or the operation is no longer open) `not_found`, `403`
 `rights_denied` (the instruction's author may not write; with the message `STAYS_ON` for `mode_stays_on`: a session
-leaves the coordinator on while its task has an open pull request, ADR-1417), `409 mode_needs` `mode_needs` with the missing modes named;
-an unreachable hub is retried (`hub_unreachable`). The result is `{mode, on}`.
+leaves the coordinator on while its task has an open pull request, ADR-1417), `409 mode_needs` `mode_needs` with the
+missing modes named; an unreachable hub is retried (`hub_unreachable`). The result is `{mode, on}`.
 """
 
 from __future__ import annotations

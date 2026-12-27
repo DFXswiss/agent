@@ -34,8 +34,10 @@ _PULLS = (
 )
 _LINKS = (
     "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, source, at)"
-    " SELECT gen_random_uuid(), %s, %s, n, %s, 'title', now() FROM generate_series(%s::int, %s::int) n"
+    " SELECT gen_random_uuid(), %s, %s, n, coalesce(%s::uuid, gen_random_uuid()), 'title', now()"
+    " FROM generate_series(%s::int, %s::int) n"
 )
+"""The links of the task given, or of a task of its own each."""
 
 
 def _state(ops: Ops, task: str) -> str:
@@ -97,15 +99,16 @@ def test_switching_off_stays_below_100_ms(
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Both routes refused, and the session's switch-off of a task whose `CLOSED` pull requests are all merged, beside
-    `OTHERS` open ones of another task."""
+    `OTHERS` open ones of other tasks."""
     task, session = _on(ops)
     repo = _pull(ops, task)
     finished, finished_session = _on(ops)
-    crowd, _crowd_session = ops.session()
-    first = NUMBER + 1
-    for holder, state, lo, count in ((finished, "merged", first, CLOSED), (crowd, "open", first + CLOSED, OTHERS)):
-        owner.execute(_PULLS, (ops.desk.org, repo, state, "d" * 40, lo, lo + count - 1))
-        owner.execute(_LINKS, (ops.desk.org, repo, holder, lo, lo + count - 1))
+    first, crowd = NUMBER + 1, NUMBER + 1 + CLOSED
+    owner.execute(_PULLS, (ops.desk.org, repo, "merged", "d" * 40, first, crowd - 1))
+    owner.execute(_LINKS, (ops.desk.org, repo, finished, first, crowd - 1))
+    owner.execute(_PULLS, (ops.desk.org, repo, "open", "d" * 40, crowd, crowd + OTHERS - 1))
+    # a task of its own per link: the claims of one task's links are read again with each of its links
+    owner.execute(_LINKS, (ops.desk.org, repo, None, crowd, crowd + OTHERS - 1))
     quiet(migrated_db, "hub.core_pull", "hub.core_pull_task")
     agent = _session_agent(ops, session).client(ops.hub)
     operation = _register(ops, session, ops.scene.writer.id)

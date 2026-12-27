@@ -15,7 +15,7 @@ in a core repository; a person may switch it off.
   A person can do it in the task page at any time.
 - You cannot switch `coordinator` off while the task has an open pull request: the hub refuses it (`rights_denied`,
   `mode_rule=mode_stays_on`).
-  Work on with the mode, also when a job seems wrong: say so in your answer.
+  Work on with the mode.
 - After the refusal `mode_not_instructed` work on without the mode, and name in your last answer that a person switches
   it on in the task page.
 - The refusal `mode_needs` names the modes that must be on first.
