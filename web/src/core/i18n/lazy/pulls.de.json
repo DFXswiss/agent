@@ -382,7 +382,7 @@
   "every.info": "Jeder Pull Request, den GitHub in den Repositories der Übersichts-Einstellung dieser Organisation als offen führt, so wie der Hub ihn führt: Entwürfe, alle Autoren und Basen, mit oder ohne Task. Jede Zeile nennt den Zustand, was den Merge aufhält und wer als Nächstes handelt. Ein Repository ohne aktuellen Lesestand des Hubs hat keine Zeile, bis er es wieder liest.",
   "every.feature.title": "Feature-Pull-Requests",
   "every.release.title": "Release-Pull-Requests",
-  "every.release.intro": "Ein Release-Pull-Request bringt develop nach staging oder staging nach main. Eine Person merget ihn.",
+  "every.release.intro": "Ein Release-Pull-Request bringt develop nach staging, staging nach main oder develop direkt nach main. Eine Person merget ihn.",
   "every.release.badge": "Release nach {base}",
   "every.total": "{count} offen",
   "every.total.one": "1 offen",

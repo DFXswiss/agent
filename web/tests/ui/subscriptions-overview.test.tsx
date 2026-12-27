@@ -291,7 +291,8 @@ describe('My subscriptions: the overview', () => {
     expect(screen.getByRole('region', { name: 'Net free over time and token use per hour' })).toBe(charts);
     expect(within(charts).getByTestId('subscriptions.history')).toBeVisible();
     expect(within(charts).getByTestId('subscriptions.hours')).toBeVisible();
-    // one row above both with the range and the preview (owner, 2026-12-11), then the two charts side by side
+    // one row above both with the range and the preview (owner, 2026-12-11), then the two charts one below the
+    // other at every width (ADR-1189 §11): children of one column, no grid and no breakpoint that sets them apart
     const controls = within(charts).getByTestId('subscriptions.charts.controls');
     expect(within(controls).getByRole('radiogroup', { name: 'Time range' })).toBeVisible();
     expect(within(controls).getByTestId('subscriptions.preview.switch')).toBeVisible();
@@ -302,10 +303,13 @@ describe('My subscriptions: the overview', () => {
         within(charts).getByTestId('subscriptions.hours'),
       ),
     ).toBe(true);
-    const side = within(charts).getByTestId('subscriptions.charts.side');
-    expect(side.className).toContain('lg:grid-cols-2');
-    expect(side).toContainElement(within(charts).getByTestId('subscriptions.history'));
-    expect(side).toContainElement(within(charts).getByTestId('subscriptions.hours'));
+    expect([...charts.children].map((child) => (child as HTMLElement).dataset.testid)).toEqual([
+      'subscriptions.charts.controls',
+      'subscriptions.history',
+      'subscriptions.hours',
+    ]);
+    expect(charts).toHaveClass('flex', 'flex-col');
+    expect(charts.className).not.toMatch(/grid|flex-row|\b(sm|md|lg|xl):/);
     expect(within(charts).getAllByRole('radiogroup', { name: 'Time range' })).toHaveLength(1);
     expect(screen.queryByTestId('subscriptions.charts.toggle')).toBeNull();
     // the one way to the list, named by the hub's number of subscriptions, between the totals and the charts; the list

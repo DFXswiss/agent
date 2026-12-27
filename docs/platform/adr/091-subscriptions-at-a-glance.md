@@ -24,6 +24,7 @@ Amended 2026-12-14 by the owner's order in [ADR-1189](1189-start-page-net-free.m
 Amended 2026-12-24 by [ADR-2721](2721-read-the-course-from-prepared-rows-only.md): §3c - the hub reads every value of the course from rows it prepares with each sample and none from a sample in the request; an own record counts the caller's own samples alone.
 Amended 2026-12-26 by [ADR-796](796-calm-pages.md) section 13: §3 - `/subscriptions` shows the totals per category and provider and the charts, no single subscription; those are the rows of one list, `/subscriptions/all`, each opening to its windows and facts.
 The (i) of a total gives the figures, the sum and how many subscriptions are left out for which reason; it names no subscription.
+Amended 2026-12-26 by [ADR-1189](1189-start-page-net-free.md) section 11: the bar chart "Token use per hour" stands on the start page as well, below the course, and both charts stand one below the other at every width.
 
 - [KONZEPT](../KONZEPT.md): [E-30](../KONZEPT.md#e-30), [E-04](../KONZEPT.md#e-04)
 - Deviates from DESIGN.md: no
@@ -364,7 +365,7 @@ subscriptions of the operator, records measured by the central executor, and end
      without a figure has none.
      The legend names every line once; the tooltip and the data table (the time "… · preview", now
      "… · now") mark the foreseen values, so the dashes are never the only sign of the preview.
-     A phone's sparkline
+     The drawing below 861 px (over the full width of the card, [ADR-1189](1189-start-page-net-free.md) section 11)
      draws the same on one time axis (solid up to the line "now", dashed steps on the light background after it, the
      dot at 100 %), labelled with each line's value at now (the figure the list shows, never an older or a foreseen
      one) and the caption of the preview.

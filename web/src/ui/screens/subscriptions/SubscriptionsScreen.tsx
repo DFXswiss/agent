@@ -9,8 +9,8 @@
 //   with those of its providers (`CategoryTotals`), the one way to the list ("Show all {n} subscriptions"), for an
 //   admin beside it the way to the subscriptions of the organizations (`/subscriptions/orgs`), then, open (ADR-796
 //   section 8), below one row with the range and the preview the course
-//   of "net x% free" over time (`FreeChart`, ADR-091 sections 3c and 3d) and the token use per hour over the same range
-//   (`TokenUseChart`: the whole workspace with `workspace_usage`, ADR-896 section 8; else `HoursChart`, SUB-HOURS), both
+//   of "net x% free" over time (`FreeChart`, ADR-091 sections 3c and 3d) and below it, at every width, the token use per
+//   hour on the same time axis (ADR-1189 §11; `TokenUseChart`: the whole workspace with `workspace_usage`, ADR-896 section 8; else `HoursChart`, SUB-HOURS), both
 //   in one collapsible monitoring section with its lock (`calm/Disclosure.tsx`), opened again by itself while the
 //   figures need attention (`countsNeedAttention`). `?charts=1` of older links is ignored.
 // - "Waiting for you: {n}" below the heading while own subscriptions wait for the reader's login or check: the hub's
@@ -42,12 +42,12 @@ import { PAGE, PageHead } from '../../calm/Page';
 import { TimeLabel } from '../../calm/TimeLabel';
 import { useChartCode } from '../../charts/Chart';
 import { SubscriptionsLoadState } from '../../subscriptions/LoadState';
-import { NetFreeChart } from '../../subscriptions/NetFree';
+import { NetFreeChart, TokenUseSection } from '../../subscriptions/NetFree';
 import { CategoryTotals } from '../../subscriptions/ProviderList';
 import { useTexts } from '../../subscriptions/texts';
 import { UrgencyHoldsLine } from '../../subscriptions/UrgencyHolds';
 import { type OverviewState, useOverviewRead } from '../../subscriptions/useOverviewRead';
-import { type TokenUse, TokenUseChart, useTokenUse } from '../../subscriptions/WorkspaceHoursChart';
+import { type TokenUse, useTokenUse } from '../../subscriptions/WorkspaceHoursChart';
 import { AddLink, FABLE_KEY, FableSwitch, LINK, useFable, WAITING_KEY } from './parts';
 
 type PageState = OverviewState;
@@ -208,7 +208,7 @@ function Availability({
 
 /** The two charts, open at the top of the landing page: below one row with the range and the preview, "net free" per category and provider over time
  *  (ADR-091 section 3c) and, below it on the same time axis, the token use per hour (SUB-HOURS), each in the full
- *  width (ADR-796 section 8). */
+ *  width at every width of the page (ADR-796 section 8, ADR-1189 §11). */
 function Charts({
   state,
   variant,
@@ -243,8 +243,7 @@ function Charts({
       defaultOpen
       testId="subscriptions.charts.section"
     >
-      {/* the course with its controls in the full form (`NetFree.tsx`; the start page of net free shows the compact
-          one), the token use below it */}
+      {/* the course with its controls in the full form (`NetFree.tsx`; the start page shows the compact one), the token use below it */}
       <NetFreeChart
         variant={variant}
         ready={state.read.range === rangeId}
@@ -255,18 +254,8 @@ function Charts({
         now={state.now}
         fable={state.fable}
         label={label}
-        side
         testId="subscriptions.charts"
-        below={(course, range) => (
-          // the bars in the positions and colours of the course's lines (ADR-896)
-          <TokenUseChart
-            range={range}
-            course={variant.history?.series.map((series) => series.metric)}
-            axis={course.axis}
-            hours={use.hours}
-            workspace={use.workspace}
-          />
-        )}
+        use={use}
       />
     </Disclosure>
   );
@@ -327,18 +316,7 @@ function OverviewPage() {
           {/* the page lists no subscription (no course): the token use per hour of other people's subscriptions, with
               the range switch of its own (SUB-HOURS), open like the charts of a page with subscriptions; the page's
               only chart, so no section of its own around it */}
-          <section
-            className="flex min-w-0 flex-col"
-            aria-label={t('subscriptions.hours.title')}
-            data-testid="subscriptions.charts"
-          >
-            <TokenUseChart
-              range={historyRange(rangeId)}
-              onRange={setRangeId}
-              hours={use.hours}
-              workspace={use.workspace}
-            />
-          </section>
+          <TokenUseSection rangeId={rangeId} onRange={setRangeId} use={use} testId="subscriptions.charts" />
         </>
       )}
       {card && (
