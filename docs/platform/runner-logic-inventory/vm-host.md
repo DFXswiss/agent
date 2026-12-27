@@ -901,7 +901,7 @@ A hub decision needs either a measurement the hub requests at placement time or 
 
 - the capacity warning: `Capacity.capacity_low` on the device and `LOW_DIVISOR` in `agent_hub/scheduler/core.py`;
 - the refusal and its retry: VM-07 and VM-08 on the device, `AGENT_HUB_REFUSAL_HOLD_SECONDS` in `agent_hub/scheduler/settings.py`;
-- the refusal of an agent for a screen: VM-54 and `agent_hub/vnc/routes.py`;
+- who gets a screen, the owner or an active agent of the owner: VM-54 and `agent_hub/vnc/routes.py`;
 - the credit state: the hub computes it, the device applies the consequence (VM-44).
 
 **Device settings that change behaviour across devices** (each listed once above): `MEMORY_RESERVE_MIB` (VM-01), `CPU_LOAD_MAX_PERCENT` (VM-03), `VM_CPUS`, `VM_MEMORY_MIB`, `VM_DISK_GIB` (VM-14; since ADR-1085 only `VM_POOL_CPUS`),

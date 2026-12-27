@@ -12,6 +12,7 @@ import { type OperationRow, putOperations } from '../../src/core/store/slices/op
 import { chatItem as runItem } from '../../src/ui/chat-items/workvm.run';
 import { chatItem as stateItem } from '../../src/ui/chat-items/workvm.state';
 import { I18nProvider } from '../../src/ui/i18n';
+import { SessionOverview } from '../../src/ui/screens/session/SessionOverview';
 import { WorkvmPanel } from '../../src/ui/screens/session/WorkvmPanel';
 import { REFRESH_MS, useSessionWorkvms } from '../../src/ui/screens/session/WorkvmRuntime';
 import { consumptionBody } from '../core/consumption/world';
@@ -270,15 +271,29 @@ const measured = (workvmId: string, session: string, ms: number, lastAt: string,
   ...rest,
 });
 
-/** The task's consumption with the given measured work VMs. */
-const answer = (workvms: readonly { measured_ms: number }[]) => {
+/** The task's consumption with the given measured work VMs, and `more` of a minute each the hub's list left out. */
+const answer = (workvms: readonly { measured_ms: number }[], more = 0) => {
   const body = consumptionBody(TASK, { workvms });
   const total = body.total as Record<string, unknown>;
-  const ms = workvms.reduce((sum, row) => sum + row.measured_ms, 0);
-  return { ...body, total: { ...total, workvms: workvms.length, workvm_measured_ms: ms } };
+  const ms = workvms.reduce((sum, row) => sum + row.measured_ms, more * 60_000);
+  return { ...body, total: { ...total, workvms: workvms.length + more, workvm_measured_ms: ms } };
 };
 
-/** The panel with the hook that reads its figures, as the session page joins them. */
+/** The session of the tile "Work VM time". */
+const ENTRY = {
+  row: {
+    session_id: MAIN,
+    task_id: TASK,
+    org_id: 'o1',
+    device_id: null,
+    state: 'working',
+    model_id: null,
+    runtime_since: null,
+    runtime_seconds: null,
+  },
+} as unknown as SessionEntry;
+
+/** The panel and the tile with the hook that reads their figures, as the session page joins them. */
 function Panel({ state }: { readonly state: string }) {
   const runtime_since = state === 'closed' ? null : '2026-11-21T11:00:00.000Z';
   const workvms = useSessionWorkvms({ task_id: TASK, session_id: MAIN, state, runtime_since } as SessionEntry['row']);
@@ -286,6 +301,7 @@ function Panel({ state }: { readonly state: string }) {
     <>
       <span data-testid="times">{`${workvms.status} ${workvms.sessionMs} ${workvms.taskMs} ${workvms.vms}`}</span>
       <WorkvmPanel task={TASK} session={MAIN} workvms={workvms} />
+      <SessionOverview entry={ENTRY} workvms={workvms} />
     </>
   );
 }
@@ -371,6 +387,29 @@ describe('work VM panel of the session', () => {
       '2026-11-21T11:40:00.000Z',
     );
     expect(screen.getByTestId('times')).toHaveTextContent('ready 1860000 2160000 3');
+  });
+
+  it('says that the time of the session is the least when the hub cut its list of work VMs', async () => {
+    await panel(() => answer([measured('wvm-0000000a', MAIN, 3_600_000, '2026-11-21T11:20:00.000Z')], 1200));
+    await phase('measured');
+    expect(screen.getByTestId('session.workvm-runtime').textContent).toBe('at least 1 h');
+    expect(screen.getByTestId('session.workvm-runtime.task').textContent).toBe(
+      '21 h in the task · counted from the 1 measured last',
+    );
+    cleanup();
+    // a whole list: the exact time and no note
+    await panel(() => answer([measured('wvm-0000000a', MAIN, 3_600_000, '2026-11-21T11:20:00.000Z')]));
+    await phase('measured');
+    expect(screen.getByTestId('session.workvm-runtime').textContent).toBe('1 h');
+    expect(screen.getByTestId('session.workvm-runtime.task').textContent).toBe('1 h in the task');
+  });
+
+  it('never says "none" of a session whose work VMs the cut list may have left out', async () => {
+    await panel(() => answer([measured('wvm-0000000b', OTHER, 60_000, '2026-11-21T11:30:00.000Z')], 1200));
+    await phase('unlisted');
+    expect(screen.getByTestId('workvm.panel.state')).toHaveTextContent('none among the 1 of the task measured last');
+    expect(explained('workvm.panel.info')).toContain('keeps no log of a work VM');
+    expect(screen.getByTestId('session.workvm-runtime').textContent).toBe('–');
   });
 
   it('leaves out CPU and memory that were never measured', async () => {
