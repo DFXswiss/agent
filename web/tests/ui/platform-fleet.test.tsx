@@ -2274,9 +2274,14 @@ describe('platform overview: live', () => {
 
   it('reads the whole device list of an org, to label its devices, on the full list alone (ADR-796, ADR-3033)', async () => {
     const reads = (w: OrgWorld) => w.client.of(`GET /v1/orgs/${w.org}/devices`);
-    for (const path of ['/platform/fleet', `/platform/fleet/${DEVICE}`]) {
+    const world = async () => {
       const w = await adminWorld();
+      w.client.on(`GET /v1/scopes/${w.org}/events`, () => ({ events: [], next_before: null, head: 0 }));
       w.client.on(`GET /v1/orgs/${w.org}/devices`, () => ({ devices: [], next_before: null }));
+      return w;
+    };
+    for (const path of ['/platform/fleet', `/platform/fleet/${DEVICE}`]) {
+      const w = await world();
       mount(w, at, path);
       // the names are read here as well
       await waitFor(() => expect(w.client.calls.some((call) => call.target.includes(w.org))).toBe(true));
@@ -2286,8 +2291,7 @@ describe('platform overview: live', () => {
       expect(reads(w)).toHaveLength(0);
       cleanup();
     }
-    const all = await adminWorld();
-    all.client.on(`GET /v1/orgs/${all.org}/devices`, () => ({ devices: [], next_before: null }));
+    const all = await world();
     mount(all, at, '/platform/fleet/all');
     await waitFor(() => expect(reads(all)).toHaveLength(1));
   });
