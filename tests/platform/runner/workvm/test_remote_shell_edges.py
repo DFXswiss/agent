@@ -19,7 +19,7 @@ from typing import Any, BinaryIO
 
 import pytest
 
-from agent_runner.workvm import browser_helper, jobs, remote
+from agent_runner.workvm import browser_helper, jobmemory, jobs, remote
 from agent_runner.workvm.jobs import ShellResult
 from tests.platform.runner.workvm.test_remote_shell import JOBS, SimVm, placed, seal
 
@@ -95,6 +95,7 @@ def scripted(answer: Answer) -> tuple[remote.Opener, list[int]]:
 def argv_of(kind: str) -> list[str]:
     return {
         "memory": ["sudo", "-n", HELPER, "memory", JOBS[0]],
+        "disk": jobmemory.disk_argv(JOBS[0]),
         "crypt": ["sudo", "-n", HELPER, "crypt", "3"],
         "packfile": ["sudo", "-n", HELPER, "packfile", "/workspace/out", "result.json"],
         "collect": jobs.collect_argv(20, 1024),
@@ -104,15 +105,15 @@ def argv_of(kind: str) -> list[str]:
 
 
 def test_every_kind_of_the_list_reaches_the_vm_and_answers_alike(tmp_path: Path) -> None:
-    """The kinds `memory`, `crypt`, `packfile`, `collect`, `browser.call` (both with an input) and `browser.selftest`
-    run in the VM once each and answer what the VM's own shell answers; the VM writes no output file, so the target
-    keeps the output the shell returned (`RemoteServer._run`)."""
+    """The kinds `memory`, `disk`, `crypt`, `packfile`, `collect`, `browser.call` (both with an input) and
+    `browser.selftest` run in the VM once each and answer what the VM's own shell answers; the VM writes no output
+    file, so the target keeps the output the shell returned (`RemoteServer._run`)."""
 
     async def scene() -> None:
         own, vm = Recorder(), Recorder()
         shell, _hub = placed(vm, tmp_path)  # type: ignore[arg-type]
         inputs = {"browser.call": b'{"tool": "navigate"}', "collect": b'["out"]'}
-        for kind in ("memory", "crypt", "packfile", "collect", "browser.call", "browser.selftest"):
+        for kind in ("memory", "disk", "crypt", "packfile", "collect", "browser.call", "browser.selftest"):
             stdin = inputs.get(kind)
             expected = await own(argv_of(kind), stdin=stdin, timeout=5.0, limit=4096)
             assert remote.classify(argv_of(kind)) == kind

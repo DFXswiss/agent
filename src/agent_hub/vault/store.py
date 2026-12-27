@@ -92,7 +92,7 @@ from agent_hub.crypto.encoding import b64u_decode, canonical, format_time
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.device.access import DeviceView
 from agent_hub.errors import HubError
-from agent_hub.events import paging
+from agent_hub.events import paging, totals
 from agent_hub.orgs import rights
 from agent_hub.sessions.derive import FINAL
 from agent_hub.vault import telegram
@@ -360,38 +360,31 @@ def writable(connection: Connection, user: UUID, item_id: UUID) -> Item:
 def items_of(connection: Connection, found: Collection, window: paging.Window) -> dict[str, Any]:
     """One page of the items of the collection, newest first (`created_at DESC, id DESC`, keyset paging of
     `agent_hub.events.paging`: a page stays stable while items are added or changed), with `next_before`; no cap - a
-    collection holds any number of items (KONZEPT A5), the caller pages."""
-    clauses, params = ["scope = %s", "scope_id = %s"], [found.scope, found.scope_id]
-    if window.before is not None:
-        clauses.append("(created_at, id) < (%s, %s)")
-        params.extend(window.before)
-    rows, more = paging.cut(
-        connection.execute(
-            f"SELECT {COLUMNS} FROM hub.vault_item WHERE {' AND '.join(clauses)}"
-            " ORDER BY created_at DESC, id DESC LIMIT %s",
-            (*params, window.limit + 1),
-        ).fetchall(),
-        window.limit,
-    )
-    items = [_item(row) for row in rows]
-    last = (items[-1].created_at, str(items[-1].id)) if more else None
-    return {"items": [item.meta() for item in items], **window.extra(last), "counts": counts_of(connection, found)}
+    collection holds any number of items (KONZEPT A5), the caller pages.
+
+    `counts` are the figures of the collection the web shows (CONTRIBUTING.md, \"The frontend shows what the database
+    holds\"): every item of the collection and the revoked ones among them, counted here over the collection - not over
+    the page - so no client counts, in the statement of the page (`agent_hub.events.totals`). They are exact whatever
+    the size of the collection, because the web shows them as they are: the index `vault_item_counted` holds all they
+    read. The caller's right on the collection (`require`) already decides what it may see, also
+    for a personal collection, which is only its owner's (ADR-101 decision 13)."""
+    page = totals.read(connection, LISTED, {"scope": found.scope, "scope_id": found.scope_id}, window)
+    return {
+        "items": [_item(row).meta() for row in page.rows],
+        "next_before": page.next_before,
+        "counts": {"items": page.total, "revoked": page.figures[0]},
+    }
 
 
-def counts_of(connection: Connection, found: Collection) -> dict[str, int]:
-    """The figures of the collection the web shows (CONTRIBUTING.md, \"The frontend shows what the database holds\"):
-    every item of the collection and the revoked ones among them, counted here over the whole collection - not over
-    the page - so no client counts; the caller's right on the collection (`require`) already decides what it may
-    see, also for a personal collection, which is only its owner's (ADR-101 decision 13)."""
-    row = cast(
-        tuple[int, int],
-        connection.execute(
-            "SELECT count(*), count(*) FILTER (WHERE revoked_at IS NOT NULL) FROM hub.vault_item"
-            " WHERE scope = %s AND scope_id = %s",
-            (found.scope, found.scope_id),
-        ).fetchone(),
-    )
-    return {"items": row[0], "revoked": row[1]}
+LISTED = totals.Listing(
+    table="hub.vault_item",
+    columns=COLUMNS,
+    where="scope = %(scope)s AND scope_id = %(scope_id)s",
+    figures=("revoked_at IS NOT NULL",),
+    exact=True,
+)
+"""The items of a collection: the page is one range of the index `vault_item_collection`, the figures are one of
+`vault_item_counted`."""
 
 
 # --- writes ---
