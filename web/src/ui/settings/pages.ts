@@ -46,10 +46,10 @@ export const SECOND_COLUMN: Readonly<Partial<Record<SettingsPage, readonly strin
 };
 
 /** The removed sections and the one place of what they showed: "My own subscription" and the link "My subscriptions"
- *  (the own subscription is a row of the overview `/subscriptions`). */
+ *  (the own subscription is a row of the list `/subscriptions/all`). */
 export const REMOVED: Readonly<Record<string, string>> = {
-  quotas: '/subscriptions',
-  subscriptions: '/subscriptions',
+  quotas: '/subscriptions/all',
+  subscriptions: '/subscriptions/all',
 };
 
 /** The path of `page`, with `org` for a page of an organization (null without one). */

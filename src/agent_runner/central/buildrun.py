@@ -371,7 +371,9 @@ async def builds_step(run: Run) -> None:
     orders = list(section.get("builds", []))
     kept = state_of(context)
     kept.rules.listing(section.get("build_rules", []))
-    serve(context, kept, orders)
+    # in a thread, as the pass of the images does: the channel's lock is held by an upload thread while it opens,
+    # writes, cuts or renames a partial file of up to 64 GiB, and the first call starts the channel
+    await asyncio.to_thread(serve, context, kept, orders)
     for order in orders:
         key = (str(order["build_id"]), str(order["step"]), int(order["attempt"]))
         if order.get("step") is None or key in kept.reported:
@@ -390,5 +392,11 @@ async def builds_step(run: Run) -> None:
         kept.reported.add(key)
         kept.images.pop(key[0], None)
     ordered = [str(order["build_id"]) for order in orders]
-    builds.Spool(spool_of(context)).keep(ordered)
+    await asyncio.to_thread(keep_spool, context, ordered)
     buildseams.keep(context, ordered)
+
+
+def keep_spool(context: Any, ordered: list[str]) -> None:
+    """The spool keeps the files of the ordered builds alone (`builds.Spool.keep`), made on first use (`spool_of`); in a
+    thread, since it lists the spool and removes archives of up to 64 GiB."""
+    builds.Spool(spool_of(context)).keep(ordered)
