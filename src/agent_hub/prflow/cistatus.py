@@ -33,8 +33,8 @@ start of another head of the same pull request, says nothing about the head unle
 first such run of each workflow, and none of a workflow that ran on that other head since its start, so a run a person
 starts by hand shows. Only one started in those two minutes before the start's own run came is left out in its place.
 None is left out that was run again, or after a run of its workflow that succeeded on the head, so a later run
-that fails is never hidden behind a green one, and a start that provably never left the hub (`stale`,
-`refused:unsent_<code>`) leaves none out; any other failed one may have reached GitHub.
+that fails is never hidden behind a green one, and a start that surely started no run (`stale`, never sent, refused by
+GitHub for good: `Start.ran_nothing`) leaves none out; any other failed one may have reached GitHub.
 The entry of a head that is no longer the head of an open pull request (pushed over, merged, closed) follows its run
 to the end (`_LEFT`) for `FOLLOW`.
 
@@ -103,6 +103,8 @@ RETRY_FIRST = timedelta(seconds=30)
 RETRY_MAX = timedelta(minutes=15)
 LIMITED = frozenset({RATE_LIMITED, "throttled", "provider_busy"})
 """The provider's failures that hold for every write now: GitHub's rate limit and the provider's own guard of it."""
+BEFORE_SENDING = frozenset({"manual_retry", "not_found", "unknown_kind"})
+"""The refusals of a start before its first request (`dispatch.Dispatcher.write`, `live.GitHubWriter.write`)."""
 LISTED = frozenset({"pull_request", "pull_request_target", "push"})
 """The events whose runs GitHub lists on the page of the pull request by itself."""
 WAITS = "waits for Review 1"
@@ -132,7 +134,7 @@ _HEADS = (
     " l.state, l.description, l.target_url, l.run_id, COALESCE(l.tries, 0), l.next_at,"
     " ARRAY(SELECT DISTINCT w.workflow_file FROM hub.gh_workflow_run w WHERE w.repository_id = m.id"
     "   AND w.head_sha = o.head_sha AND w.owner = m.owner AND w.workflow_file IS NOT NULL"
-    "   AND w.created_at >= o.ran_at - %(skew)s::interval), " + review_columns.COLUMNS + ""
+    "   AND w.created_at >= o.ran_at - %(skew)s::interval), o.outcomes, " + review_columns.COLUMNS + ""
     " FROM page p JOIN hub.core_repo r ON r.id = p.repo_id"
     " LEFT JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number" + _MIRRORED + ""
     " LEFT JOIN hub.gh_pull g ON g.repository_id = m.id AND g.number = p.number AND g.owner = m.owner"
@@ -142,7 +144,9 @@ _HEADS = (
     "   ARRAY(SELECT x.outcome FROM hub.core_pull_intent_run x WHERE x.org_id = i.org_id AND x.key = i.key) AS outcomes"
     "   FROM hub.core_pull_intent i WHERE i.repo_id = p.repo_id AND i.number = p.number AND i.head_sha = p.head_sha"
     "   AND " + _STARTS + " ORDER BY i.recorded_at DESC, i.id DESC LIMIT 1) s ON true"
-    " LEFT JOIN LATERAL (SELECT x.ran_at, i.head_sha FROM hub.core_pull_intent i JOIN hub.core_pull_intent_run x"
+    " LEFT JOIN LATERAL (SELECT x.ran_at, i.head_sha,"
+    "   ARRAY(SELECT z.outcome FROM hub.core_pull_intent_run z WHERE z.org_id = i.org_id AND z.key = i.key) AS outcomes"
+    "   FROM hub.core_pull_intent i JOIN hub.core_pull_intent_run x"
     "   ON x.org_id = i.org_id AND x.key = i.key WHERE i.repo_id = p.repo_id AND i.number = p.number"
     "   AND i.head_sha <> p.head_sha AND x.outcome = 'claimed' AND " + _STARTS + ""
     "   AND NOT EXISTS (SELECT 1 FROM hub.core_pull_intent_run y WHERE y.org_id = i.org_id AND y.key = i.key"
@@ -152,8 +156,9 @@ _HEADS = (
 )
 """One page of the open pull requests after a position (the partial index `core_pull_open_number`), each with its kept
 facts, its last entry, the newest start of its head, the newest sent start of another head (`core_pull_intent_pull`)
-with the workflows that ran there since, and the review columns. The page is picked first (`MATERIALIZED`): joined to
-every open pull request, the review columns made the planner scan the whole tables of the reviews (ADR-1191)."""
+with the workflows that ran there since and its outcomes, and the review columns. The page is picked first
+(`MATERIALIZED`): joined to every open pull request, the review columns made the planner scan the whole tables of the
+reviews (ADR-1191)."""
 _LEFT = (
     "SELECT l.org_id, l.repo_id, l.number, r.full_name, l.head_sha, l.workflows, m.id, m.owner,"
     " l.state, l.description, l.target_url, l.run_id, l.tries, l.next_at"
@@ -254,6 +259,13 @@ class Start:
         answer (`SENT`) or GitHub's own failure."""
         code = self.refused or ""
         return code == "failed" or code in SENT or code.startswith("github_5")
+
+    def ran_nothing(self, workflows: int) -> bool:
+        """The start surely started no run of the head's light workflows: refused before its first request, or the
+        request of its one workflow refused for good. Of several workflows only the first refusal is recorded, so the
+        others may have started."""
+        code = self.refused
+        return code is not None and not self.unclear and (workflows == 1 or code in BEFORE_SENDING)
 
     @property
     def sent(self) -> bool:
@@ -409,7 +421,8 @@ class StatusWriter(Coordination):
         except DfxAppError as error:
             if error.code in LIMITED:
                 return RATE_LIMITED
-            return ("unclear:" if error.code in SENT else "held:") + (_CODE.sub("_", error.code.lower())[:40])
+            unclear = error.code in SENT and not error.unsent
+            return ("unclear:" if unclear else "held:") + _CODE.sub("_", error.code.lower())[:40]
         if answer.status == 201:
             return "done"
         return f"unclear:http_{answer.status}" if answer.status >= 500 else f"refused:http_{answer.status}"
@@ -444,8 +457,9 @@ def _eligible(row: Sequence[Any], chain: routes.Chain | None) -> Head | None:
     workflows = light.workflows_of(repo) or dispatch.names_of(trusted)
     if chain.is_long_lived(head_ref) or not workflows or not _required(lifecycle, base, row[8] or ()):
         return None
-    columns = row[28:]
+    columns = row[29:]
     review1 = review_columns.words(columns)[0]
+    other = None if row[20] is None else Start(row[20], row[20], tuple(row[28] or ()))
     return Head(
         org_id=row[0],
         repo_id=row[1],
@@ -462,7 +476,7 @@ def _eligible(row: Sequence[Any], chain: routes.Chain | None) -> Head | None:
         conflict=bool(row[9]),
         held=row[11] == "held" and not review_columns.released(row[12], columns),
         start=None if row[17] is None else Start(row[17], row[18], tuple(row[19] or ())),
-        other_start=row[20],
+        other_start=None if other is None or other.ran_nothing(len(workflows)) else other.ran_at,
         other_ran=frozenset(str(path).rsplit("/", 1)[-1] for path in row[27] or ()),
     )
 

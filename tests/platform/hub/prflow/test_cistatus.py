@@ -290,7 +290,7 @@ def test_a_carried_review_is_named_and_the_head_still_needs_its_own_run(clock: F
 def test_a_carried_review_is_read_from_the_review_columns(monkeypatch: pytest.MonkeyPatch) -> None:
     """The baseline carry (ADR-1525) keeps Review 1 for a head the reader has no review of."""
     row = [ORG, uuid7(), 7, REPO, None, HEAD, "develop", "feature", [], False, False, None, None, None, False, 70, "x"]
-    row += [None, None, None, None, None, None, None, None, 0, None, []]
+    row += [None, None, None, None, None, None, None, None, 0, None, [], None]
     row += ["no_defect", True, None, None, None, None, None]
     monkeypatch.setattr(light, "LIGHT", {REPO: ("ci.yml",)})
     found = cistatus._eligible(row, CHAIN[REPO])
@@ -412,16 +412,32 @@ def test_a_failed_start_of_the_head_before_that_may_have_reached_github_leaves_i
     assert [(sha, entry.state, entry.run_id) for sha, entry in writer.posts] == [(NEXT, "pending", None)]
 
 
-@pytest.mark.parametrize("outcome", ["refused:unsent_throttled", "stale"])
-def test_a_start_of_the_head_before_that_was_never_sent_leaves_no_run_out(
-    hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID, outcome: str
+@pytest.mark.parametrize(
+    "case",  # the outcome of the start, the light workflows, whether the run shows
+    [
+        ("stale", 2, True),
+        ("refused:unsent_throttled", 2, True),
+        ("refused:manual_retry", 2, True),
+        ("refused:not_found", 2, True),
+        ("refused:throttled", 1, True),
+        ("refused:github_422", 1, True),
+        ("refused:github_422", 2, False),  # the other workflow may have started
+        ("refused:throttled", 2, False),
+        ("refused:timeout", 1, False),
+    ],
+)
+def test_a_start_of_the_head_before_leaves_a_run_out_only_where_it_may_have_started_one(
+    hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID, case: tuple[str, int, bool]
 ) -> None:
-    now, writer = clock(), Posting()
+    """A person starts the run by hand and it fails; `prflow.dispatch` and `prflow.live` record these outcomes."""
+    (outcome, flows, shows), now, writer = case, clock(), Posting()
+    _facts(owner, repo, flows=(FLOW, OTHER_FLOW)[:flows])
     _started(owner, repo, now, "claimed", outcome)
     _push(owner, repo, NEXT)
     _run(owner, 901, "completed", now + timedelta(seconds=3), conclusion="failure", head=NEXT)
     _pass(hub_pool, now, writer)
-    assert writer.posts == [(NEXT, Entry("failure", "failed: ci.yml", _run_url(901), 901))]
+    failed, waits = Entry("failure", "failed: ci.yml", _run_url(901), 901), Entry("pending", cistatus.WAITS, PAGE_URL)
+    assert writer.posts == [(NEXT, failed if shows else waits)]
 
 
 def test_a_run_by_hand_right_after_a_start_that_ran_on_its_own_head_shows(
@@ -794,6 +810,7 @@ def test_a_write_that_did_not_get_through_is_named_by_its_code(answer: Any, outc
 def test_a_write_without_a_usable_answer_is_unclear_and_one_without_a_provider_is_held() -> None:
     code = sorted(SENT - cistatus.LIMITED)[0]
     assert _written(DfxAppError(code))[0] == f"unclear:{code}"
+    assert _written(DfxAppError(code, unsent=True))[0] == f"held:{code}"  # no connection was made
     none: Any = lambda: None  # noqa: E731 - no provider in this process
     assert StatusWriter(none, lambda: None).post(str(ORG), REPO, HEAD, ENTRY) == "held:no_provider"
 

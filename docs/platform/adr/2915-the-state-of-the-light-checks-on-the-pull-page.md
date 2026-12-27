@@ -31,7 +31,8 @@ It extends [ADR-2111](2111-dispatched-runs-report-a-commit-status.md) to every r
    A head whose light checks all ran for the events of the pull request gets no entry: GitHub lists those runs itself.
    A start names a branch, so one sent for the head before may run on the next one, where it is refused; the first run of a workflow within two minutes of such a start is left out unless it succeeded or the workflow ran on the head before.
    A run by hand that comes before that refused run in those two minutes is left out in its place.
-   None is left out that was run again, or after a run of its workflow that succeeded on the head, so no failure hides behind a green run, and a start that provably never left the hub leaves none out; any other failed one may have reached GitHub.
+   None is left out that was run again, or after a run of its workflow that succeeded on the head, so no failure hides behind a green run, and a start that surely started no run (never sent, or refused by GitHub for good) leaves none out; any other failed one may have reached GitHub.
+   With several light workflows only the first refusal of a start is recorded, so there it is sure only when nothing was sent.
 6. It is no check of the head.
    Auto-merge, the merge executor, the approval gate, the release page and the Ready checks leave it out like `agent/hub`, `hub.core_pull.ci` does not count it, and it moves no `changed_at`.
    The rollup of the mirror (`agent_hub.ghmirror.ci`) does not count it either, so both witnesses of a head's checks still agree and answer without GitHub.
