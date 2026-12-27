@@ -134,6 +134,11 @@ describe('workgroup screen', () => {
     // no device to choose, also with devices assigned
     expect(screen.queryByTestId('workgroups.placement.device')).toBeNull();
     expect(screen.queryByTestId('workgroups.placement.vm')).toBeNull();
+    // saving deletes the old default for good: a warning on the dialog, not behind the (i)
+    expect(screen.getByTestId('workgroups.placement.clears')).toHaveTextContent(
+      'Careful: an old default device is still stored here. Saving removes it for good, even if you change nothing.',
+    );
+    expect(explained('workgroups.placement.info')).toBe('The platform chooses the device for every task.');
     fireEvent.click(screen.getByTestId('workgroups.placement.save'));
     await waitFor(() =>
       expect(screen.getByTestId('workgroups.placement.error')).toHaveAttribute('data-code', 'unavailable'),
@@ -146,6 +151,20 @@ describe('workgroup screen', () => {
       vm_id: null,
       vm_per_task: false,
     });
+  });
+
+  it('warns in German before saving deletes an old default device for good', async () => {
+    const { w, one } = await wgWorld();
+    w.client.on(`GET /v1/workgroups/${w.world.defaultWg}`, () => ({ devices: [], placement: null }));
+    w.client.on(`GET /v1/workgroups/${one}`, () => ({ devices: [], placement: null, default_stale: true }));
+    names(w, {}, { [one]: 'One' });
+    mount(w, at, `/o/${w.org}/workgroups`, {}, 'de');
+    const row = screen.getAllByTestId('workgroups.item').find((item) => item.dataset.wg === one)!;
+    fireEvent.click(within(opened(row)).getByTestId('workgroups.placement.open'));
+    expect(await screen.findByTestId('workgroups.placement.clears')).toHaveTextContent(
+      'Achtung: Hier ist noch ein altes Standardgerät gespeichert. Speichern entfernt es für immer, auch wenn du nichts änderst.',
+    );
+    expect(explained('workgroups.placement.info')).toBe('Die Plattform wählt das Gerät für jede Aufgabe.');
   });
 
   it('shows the placement the hub serves, also one that names a device (CONTRIBUTING, database truth)', async () => {
@@ -208,7 +227,9 @@ describe('workgroup screen', () => {
     const box = await screen.findByTestId('workgroups.placement.vm_per_task');
     expect(box).not.toBeChecked();
     expect(box).toHaveAccessibleName('Test workgroup: a VM of its own per task');
-    expect(explained('workgroups.placement.info')).toContain('The platform chooses the device');
+    // no old default is stored: nothing is lost, so nothing warns
+    expect(screen.queryByTestId('workgroups.placement.clears')).toBeNull();
+    expect(explained('workgroups.placement.info')).toBe('The platform chooses the device for every task.');
     expect(explained('workgroups.placement.vm_per_task.info')).toContain('a fresh VM of the current version');
     fireEvent.click(box);
     expect(box).toBeChecked();
@@ -440,6 +461,50 @@ describe('workgroup screen', () => {
     expect(screen.getAllByTestId('workgroups.vm-switch.dialog.without.item')).toHaveLength(
       shared.upgrade.without_state.length,
     );
+  });
+
+  it.each([
+    [
+      'en',
+      [
+        'Session 000000a1 has work git does not hold',
+        'A commit does not save files outside a repository: move them into one first, or delete them.',
+        'when the session ends, everything that is not pushed is lost for good, also the files outside a repository',
+      ],
+      'or end the session',
+    ],
+    [
+      'de',
+      [
+        'Session 000000a1 hat Arbeit, die Git nicht hält',
+        'Dateien ausserhalb eines Repositorys sichert ein Commit nicht: Lege sie vorher in ein Repository oder lösche sie.',
+        'Endet die Session, ist alles für immer verloren, was nicht gepusht ist, auch die Dateien ausserhalb eines',
+      ],
+      'oder beende die Session',
+    ],
+  ] as const)('says how to save work git does not hold and what is lost (%s)', async (locale, said, wayOut) => {
+    const { w, one } = await wgWorld();
+    const since = '2026-11-25T10:00:00.000Z';
+    const upgrade = {
+      golden_version: 'g2',
+      golden_built_at: since,
+      state: 'waiting',
+      holds: [{ reason: 'workspace_incomplete', session_id: '01930000-0000-7000-8000-0000000000a1', since }],
+      sessions: [],
+      status: 'held',
+      without_state: [],
+    };
+    const vms = [{ vm_id: 'vm-aaaaaaaa', state: 'stopped', sessions: 0, upgrade }];
+    w.client.on(`GET /v1/workgroups/${w.world.defaultWg}`, () => ({ devices: [], placement: null }));
+    w.client.on(`GET /v1/workgroups/${one}`, () => ({
+      devices: [{ device_id: w.others.dev1.id, online: true, vms }],
+    }));
+    mount(w, at, `/o/${w.org}/workgroups`, {}, locale);
+    const hold = await screen.findByTestId('workgroups.vm-switch.hold');
+    expect(hold).toHaveAttribute('data-reason', 'workspace_incomplete');
+    for (const words of said) expect(hold).toHaveTextContent(words);
+    // the end of the session is no equal way out of unsaved work
+    expect(hold).not.toHaveTextContent(wayOut);
   });
 
   it('says loading before the log and not found for a non-member', async () => {

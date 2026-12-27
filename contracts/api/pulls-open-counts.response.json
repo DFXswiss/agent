@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/pulls-open-counts.response.json",
   "title": "GET /v1/orgs/{org}/pulls/open-counts response",
-  "description": "ADR-1516 section 3: one entry per repository of the organization's setting, in its order (empty without a setting); open is the number of pull requests GitHub lists as open (drafts, every author and base, with or without a task) from a current read of the organization's own rows, or null while no such read holds it (never read, read failed, read older than ten minutes, or no row of the organization). total is the sum of the counts that are not null, null while no repository has one; uncounted is the number of repositories whose count is null (the summary of the page, owner decision of 2026-12-18).",
+  "description": "ADR-1516 section 3: one entry per repository of the organization's setting, in its order (empty without a setting); open is the number of pull requests GitHub lists as open (drafts, every author and base, with or without a task) from a current read of the organization's own rows, or null while no such read holds it (never read, read failed, read older than ten minutes, or no row of the organization). total is the sum of the counts that are not null, null while no repository has one; uncounted is the number of repositories whose count is null (the summary of the page, owner decision of 2026-12-18). With limit, repos holds only the first repositories of the setting and repos_total, present only then, is the number of repositories of the whole setting; total and uncounted stay those of the whole setting (contracts/changes/LISTS-OPEN-PULLS.md).",
   "type": "object",
   "properties": {
     "repos": {
@@ -22,6 +22,10 @@
         "required": ["repo", "open"],
         "additionalProperties": false
       }
+    },
+    "repos_total": {
+      "type": "integer",
+      "minimum": 0
     },
     "total": {
       "anyOf": [{ "type": "integer", "minimum": 0 }, { "type": "null" }]
