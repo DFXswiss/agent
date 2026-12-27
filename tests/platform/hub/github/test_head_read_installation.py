@@ -309,6 +309,7 @@ _WAIT_ROW = (
 )
 OVERVIEW_TEMPLATE = "/v1/orgs/{org}/pull-overview"
 HEAD_READ_TEMPLATE = "/v1/github-identities/{id}/head-read-installation"
+INSTALLATION_TEMPLATE = "/v1/github-identities/{id}/installation"
 
 
 @pytest.mark.parametrize(
@@ -324,18 +325,21 @@ HEAD_READ_TEMPLATE = "/v1/github-identities/{id}/head-read-installation"
         ("request.write", {"method": "PUT", "route": None}, False),
         ("request.write", {}, False),
         ("request.write", {"method": "POST", "route": HEAD_READ_TEMPLATE}, False),
-        ("request.write", {"method": "PUT", "route": "/v1/github-identities/{id}/installation"}, False),
+        ("request.write", {"method": "PUT", "route": INSTALLATION_TEMPLATE}, True),
         ("request.write", {"method": "PUT", "route": "/v1/github-identities/{id}"}, False),
-        ("github.installation", {"app_id": 1, "installation_id": None, "account_id": None}, False),
+        ("request.write", {"method": "POST", "route": INSTALLATION_TEMPLATE}, False),
+        ("github.installation", {"app_id": 1, "installation_id": None, "account_id": None}, True),
+        ("github.enablement", {"workgroups": 1, "added": 1, "removed": 0}, False),
     ],
 )
-def test_the_wait_table_admits_exactly_the_two_routes(
+def test_the_wait_table_admits_exactly_the_named_routes(
     studio: Studio, action: str, detail: dict[str, Any], admitted: bool
 ) -> None:
-    """Migration `20261221113000_audit_wait_head_read`: the check of `hub.audit_read_wait` admits a write log row only
-    for exactly the method and route template of the overview's save or of this route, never one whose `method` or
-    `route` is missing or JSON null (a CHECK would accept UNKNOWN; the clause is required to be TRUE), and the route's
-    own action beside `org.pull_overview`; synthetic rows, rolled back."""
+    """Migrations `20261221113000_audit_wait_head_read` and `20261227044500_audit_wait_installation`: the check of
+    `hub.audit_read_wait` admits a write log row only for exactly the method and route template of the overview's save
+    or of the two installation routes, never one whose `method` or `route` is missing or JSON null (a CHECK would accept
+    UNKNOWN; the clause is required to be TRUE), and the routes' own actions beside `org.pull_overview`; synthetic rows,
+    rolled back."""
     import psycopg  # noqa: PLC0415
     from psycopg.types.json import Jsonb  # noqa: PLC0415
 

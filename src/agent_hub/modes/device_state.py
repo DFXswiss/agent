@@ -19,6 +19,7 @@ from typing import Any
 
 from agent_hub.coordinator import store, turns
 from agent_hub.crypto.encoding import format_time
+from agent_hub.db import kept
 from agent_hub.device.state import Section, StateRequest
 from agent_hub.modes import catalog
 from agent_hub.modes import store as modes
@@ -42,10 +43,14 @@ MODES = (
 gets the turn rules of a task without the mode (`coordinator.store.normal_turns`, `turns.of`)."""
 
 
+def _read(request: StateRequest) -> kept.Read:
+    """The read of the modes (`MODES`)."""
+    return kept.Read(MODES, (turns.MODE, request.device_id, [wg for _org, wg in request.view.assigned()]))
+
+
 def provide(request: StateRequest) -> Mapping[str, Any]:
     """The field `task_modes` for the device of `request` (module docstring)."""
-    wgs = [wg for _org, wg in request.view.assigned()]
-    rows = request.connection.execute(MODES, (turns.MODE, request.device_id, wgs)).fetchall()
+    rows = kept.rows(request.connection, _read(request))
     tasks: dict[str, list[dict[str, Any]]] = {}
     for task_id, mode, version, chosen_by, way, changed_at, driver, normal in rows:
         tasks.setdefault(str(task_id), []).append(
@@ -65,4 +70,4 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
     return {"task_modes": {"api": API, "tasks": tasks}}
 
 
-SECTION = Section(("task_modes",), provide)
+SECTION = Section(("task_modes",), provide, lambda r: (_read(r),))
