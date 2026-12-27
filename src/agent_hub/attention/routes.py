@@ -1,10 +1,11 @@
 """Routes of the attention area (03-api.md section 4.6, ADR-076): `GET /v1/orgs/{org}/attention`,
 `GET /v1/orgs/{org}/attention/summary` and `GET /v1/me/attention/summary` (the counters of every org of the caller and
 their sums, right `user`; rule E-58; with `subscription_requests`, the caller's subscriptions that ask their owner to
-act, `agent_hub.subscriptions.summary.owner_requests`).
+act, `agent_hub.subscriptions.summary.owner_requests`), and `GET /v1/me/open-steps` (the steps that wait for the caller
+across all their organizations, right `user`, ADR-2911, `agent_hub.attention.steps`).
 
 The two routes of an org need `org:member` (`404 not_found` for an unknown org, a malformed ID and a non-member
-alike); all three answer only records of the workgroups the caller reads (`agent_hub.attention.read`). Query values
+alike); all four answer only records of the workgroups the caller reads (`agent_hub.attention.read`). Query values
 outside their form are
 `400 request_invalid` with the pointer of the parameter. The list takes either `category` or `overview` (the open
 tasks of one overview of the start page, `working`, `waiting` or `no_agent`) or `situation` (HOT-53: the open tasks of
@@ -20,7 +21,7 @@ from datetime import datetime
 from typing import Any, cast
 from uuid import UUID
 
-from agent_hub.attention import read
+from agent_hub.attention import read, steps
 from agent_hub.attention.derive import CATEGORIES, OVERVIEW
 from agent_hub.crypto.encoding import parse_time
 from agent_hub.crypto.errors import CryptoError
@@ -142,3 +143,21 @@ async def attention_summary_across(
     """The counters of every org of the caller and their sums (`agent_hub.attention.read.summary_across`, E-58)."""
     user = cast(UUID, principal.principal_id)
     return await asyncio.to_thread(_summary_across, context, user, parse_since(since))
+
+
+def _steps(context: HubContext, user: UUID, before: str | None, limit: int) -> dict[str, Any]:
+    with context.pool.connection() as connection:
+        return steps.list_steps(connection, user, before=before, limit=limit)
+
+
+@router.get("/v1/me/open-steps", auth="browser", right="user", read_resource="me.open_steps")
+async def open_steps(
+    context: Context, principal: CurrentPrincipal, *, before: str | None = None, limit: str | None = None
+) -> dict[str, Any]:
+    """The steps that wait for the caller across all their organizations (`agent_hub.attention.steps`, ADR-2911)."""
+    try:
+        count = parse_count(limit, read.LIST_DEFAULT, 1, read.LIST_MAX)
+    except HubError:
+        raise _invalid("limit") from None
+    user = cast(UUID, principal.principal_id)
+    return await asyncio.to_thread(_steps, context, user, before, count)

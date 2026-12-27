@@ -1,9 +1,9 @@
 """#2194, Review 2 at 60f3a92: the hub's rules a start hands are what the guest applies, through the real start.
 
 Every case goes through the guest's own `POST /v1/sessions` (the control route, its contract and
-`SessionManager.create`, for a new session and for a resume of a suspended one) and reads what the guest then applies:
-the question rule its `AskUserQuestion` follows (`agent_guest.questions.refuses_ask`) and the early-stop rule its turn
-ends are read against (`agent_guest.early_stop.rule_of`) - nothing writes the session's meta by hand. A resume without
+`SessionManager.create`, for a new session and for a resume of a suspended one) and reads what the guest then holds:
+the question rule (`agent_guest.questions.reasons_of`) and the early-stop rule its turn ends are read against
+(`agent_guest.early_stop.rule_of`) - nothing writes the session's meta by hand. A resume without
 the rules (the switch went off, an older runner) drops them; one with them applies them again; a start the guest
 refuses leaves what the session held. The runner records a start's question rule only once the guest accepted it
 (`tests/platform/runner/credentials/test_question_rule.py`), so both sides follow the same accepted start.
@@ -16,6 +16,7 @@ from typing import Any
 
 from agent_guest import early_stop, questions, sessions
 from agent_guest.control import ControlContext
+from agent_guest.control_routes import reference
 from agent_hub.earlystop import rule as hub_rule
 from tests.platform.guest.conftest import ControlClient
 from tests.platform.guest.sessions.conftest import RESUME, SESSION, request
@@ -27,9 +28,10 @@ ATTEMPT_2 = "0193000b-0000-7000-8000-0000000000a8"
 
 
 def applied(manager: sessions.SessionManager) -> tuple[bool, object]:
-    """What the guest applies to the session now: whether `AskUserQuestion` is refused, and the early-stop rule."""
+    """What the guest holds for the session now: whether it has a question rule, and the early-stop rule."""
     meta = manager._meta(SESSION)
-    return questions.refuses_ask(meta), early_stop.rule_of(meta)
+    held = questions.reasons_of((meta or {}).get(questions.FIELD)) is not None
+    return held, early_stop.rule_of(meta)
 
 
 def created(control_client: ControlClient, body: dict[str, Any]) -> tuple[int, Any]:
@@ -133,3 +135,25 @@ def test_a_subagents_accepted_start_names_no_question_rule(
     assert created(control_client, child)[0] == 200
     assert accepted_rules(context) == ["absent"]
     assert applied(manager) == (False, None)
+
+
+def test_the_reference_is_read_with_the_switches_of_the_newest_start(
+    manager: sessions.SessionManager, context: ControlContext, control_client: ControlClient
+) -> None:
+    """`get_reference` filters with what the start request handed for the rules (ADR-2944): the create, a resume with
+    another set and a resume without any."""
+
+    def start(body: dict[str, Any], switches: list[str] | None) -> list[str]:
+        if switches is not None:
+            body = {**body, "harness": {**body["harness"], "rule_switches": switches}}
+        assert created(control_client, body)[0] == 200
+        manager.start(SESSION)
+        found = reference.reader(context, {"session_id": SESSION})
+        manager.stop(SESSION, "suspended")
+        return list(found["switches"])
+
+    resumed = request(resume_claude_session_id=RESUME)
+    resumed.pop("initial_prompt")
+    assert start(request(), ["task_todos", "pull_records"]) == ["pull_records", "task_todos"]
+    assert start(resumed, ["finding_classes"]) == ["finding_classes"]
+    assert start(resumed, None) == []

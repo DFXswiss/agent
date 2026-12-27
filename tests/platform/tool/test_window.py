@@ -743,8 +743,8 @@ def test_without_ssh_the_window_says_how_to_get_it(tmp_path: Path, monkeypatch: 
 
 def signed_in_stub() -> Any:
     """An account the window only hands on (the hub's answers come from the test), with the address it signs in with:
-    the origin of the task's link (`agent_platform.weblinks`)."""
-    return argparse.Namespace(origin=STUB_ORIGIN)
+    the origin of the task's link (`agent_platform.weblinks`), and no unique name of an organization."""
+    return argparse.Namespace(origin=STUB_ORIGIN, unique_name=lambda _org: None)
 
 
 STUB_ORIGIN = "https://hub.example"
