@@ -872,7 +872,8 @@ NEEDS_LOGIN = (
 section 10.6a): the hub's only knowledge of a record's token - its `expires_at` is sealed in the record. Only a
 report made since the record's newest version was stored counts: a new login or a renewal stores a new version, and a
 report from before it is about the token it replaced. A subscription of the second agent program (ADR-1882) counts
-with a refused renewal as well: its record holds no token any more, and no reading of its quota tells it."""
+with `renewal_failed` as well: the provider refused its renewal, or the usage endpoint still answers `401` for the
+renewed login. A `403` of that endpoint is never reported as one of these causes."""
 
 
 def needing_login(connection: Connection, records: Sequence[UUID]) -> set[str]:

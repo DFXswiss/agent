@@ -11,10 +11,15 @@ state carries `subscriptions.api >= API`) and keeps them for the monitoring (`Wa
     (a `login_token` of the owner's agent tool, a full login without refresh token) - the person is asked before it
     ends, never after;
   - `token_expired`: the access token has ended (`expires_at` passed);
-  - `token_refused`: the usage endpoint refuses a token that has not ended by its own time (a setup token revoked by
-    the provider, a token whose expiry the record does not name);
+  - `token_refused`: the usage endpoint answers `401` for a token that has not ended by its own time and that nothing
+    can renew (a token whose expiry the record does not name, a login without refresh token);
   - `renewal_failed`: the renewal with the refresh token failed - the provider refused it (`relogin:
-    "renewal_refused"`, the record holds no token any more) or the endpoint still refuses the renewed login.
+    "renewal_refused"`, the record holds no token any more) or the endpoint still refuses the renewed login (`401`).
+
+  A `403` of the usage endpoint is no cause: it refuses the reading, not the login (a setup token never may read its
+  quota and works, 05-runner.md section 10.6). The record is reported `unavailable` without a need for it and stays in
+  service, for both programs; what the record's own time says and what a `401` for the same version showed before still
+  holds. Only the monitoring names it (`UNREADABLE`).
 - **blocker** (what stops the platform; `None`: the platform renews the login itself, `login.unattended`):
   - `mailbox_missing`: the record holds no mailbox (and the owner has no single one, or neither its record nor its use
     says that the single one is of this account, `login.unattended.mailbox_of`), so the platform cannot sign in by
@@ -64,7 +69,7 @@ class Facts:
     expires: float | None
     """The end of the access token (seconds), None when the record names none."""
     renewable: bool
-    """A full login with both tokens: renewed with the refresh token (`renewal`)."""
+    """A full login with both tokens and a readable end: renewed with the refresh token (`renewal.expires`)."""
     relogin: bool
     """The provider refused the refresh token (`relogin: "renewal_refused"`)."""
     mailbox: bool
@@ -82,7 +87,7 @@ def facts(body: Mapping[str, Any]) -> Facts:
     return Facts(
         token=isinstance(token, str) and bool(token),
         expires=expires,
-        renewable=renewal.renewable(body),
+        renewable=renewal.expires(body) is not None,
         relogin=body.get("relogin") == renewal.RELOGIN,
         mailbox=isinstance(box, dict) and mailbox_fields(box) is not None,
     )
@@ -100,9 +105,16 @@ class Need:
         return {"cause": self.cause, "blocker": self.blocker}
 
 
+WAITING = Need("renewal_failed", None)
+"""What `Watch` names while a renewal fails for a passing reason (`renewal`, step 5a): the platform tries it again, and
+nothing is reported to the hub."""
+UNREADABLE = Need("token_refused", "manual")
+"""What `Watch` names while the usage endpoint answers `403` (module docstring): no need is reported to the hub."""
+
+
 def cause(found: Facts, now: float, *, refused: bool) -> str | None:
     """The cause of a record (module docstring), None when it needs nothing; `refused`: the usage endpoint refused
-    the record's token (`401`/`403`)."""
+    the record's token (`401`), after its renewal where it can be renewed."""
     if not found.token:
         return "renewal_failed" if found.relogin else None
     ended = found.expires is not None and now >= found.expires
@@ -146,6 +158,10 @@ class Watch:
         known = self.since.get(record_id)
         self.since[record_id] = (now if known is None else known[0], need)
 
+    def waits(self, record_id: str, now: float) -> None:
+        """The record cannot be measured while its renewal is tried again (`WAITING`); what is known stays."""
+        self.since.setdefault(record_id, (now, WAITING))
+
     def keep(self, records: set[str]) -> None:
         """Forget every record that is no longer measured here."""
         for record_id in [name for name in self.since if name not in records]:
@@ -156,8 +172,8 @@ WATCH = "subscription_watch"
 
 
 def watch_for(context: Any, name: str) -> Watch:
-    """The `Watch` of one poller of the daemon (`further`: `further.FurtherPoller`, `unnamed`:
-    `subscription.SubscriptionPoller`), each by record ID."""
+    """The `Watch` of one poller of the daemon, each by record ID (`further`: `further.FurtherPoller`, `unnamed`:
+    `subscription.SubscriptionPoller`, `program`: `program_renewal.ProgramRenewer`)."""
     found = getattr(context, WATCH, None)
     if not isinstance(found, dict):
         found = {}

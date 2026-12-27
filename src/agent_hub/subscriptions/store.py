@@ -37,7 +37,7 @@ without an ID means, for clients and runners from before.
   without a named one (an older runner) with the one record that runner reads -, and read back for the decision of the
   family's own step (`agent_hub.models.access.program_step`). `record_keys(...)`: the limit keys of a named record.
 - `family_records(connection, owner)`: the owner's own subscription logins of the further programs' families with
-  their newest readings in one read, the rows of "My subscriptions" of the second agent program
+  their newest readings and stored needs in one read, the rows of "My subscriptions" of the second agent program
   (`agent_hub.subscriptions.summary.program_rows`).
 """
 
@@ -380,32 +380,36 @@ def record_keys(connection: Connection, owner: UUID, kind: str, record: UUID) ->
 @dataclass(frozen=True)
 class FamilyRecord:
     """The owner's own subscription login of a further program's family (`family_records`): the family, the stored
-    record and its newest reading as `rows_for` names a reading (None before the first one)."""
+    record, its newest reading as `rows_for` names a reading (None before the first one) and the stored need of the
+    measuring device (`agent_hub.subscriptions.need`, None without one)."""
 
     family: str
     identity: Identity
     reading: dict[str, Any] | None
+    need: dict[str, Any] | None = None
 
 
 FAMILY_RECORDS = (
-    "SELECT c.*, q.windows, q.unreadable, q.fetched_at, q.device_id"
+    "SELECT c.*, q.windows, q.unreadable, q.fetched_at, q.device_id, n.cause, n.blocker, n.since"
     f" FROM (SELECT {SUBSCRIPTION_COLUMNS} FROM hub.credential WHERE owner_id = %s AND kind = ANY(%s)) c"
     " JOIN hub.subscription_own_use o ON o.credential_id = c.id"
     " LEFT JOIN hub.subscription_quota q ON q.credential_id = c.id"
+    " LEFT JOIN hub.subscription_need n ON n.credential_id = c.id"
     " ORDER BY o.kind, o.since, o.credential_id"
 )
-"""Every own subscription login of a further program's family of the owner with its newest reading, in one read
-(`family_records`), in the order of the rule (`agent_hub.subscriptions.ownuse`)."""
+"""Every own subscription login of a further program's family of the owner with its newest reading and its stored need,
+in one read (`family_records`), in the order of the rule (`agent_hub.subscriptions.ownuse`)."""
 
 
 def family_records(connection: Connection, owner: UUID) -> list[FamilyRecord]:
     """The owner's own subscription logins of the further programs' families (`FAMILY_KINDS`), by kind, each with its
-    newest reading in the form of `rows_for` (`fetched_at` as text, `device_id`, `unreadable`, `windows`): the rows of
-    "My subscriptions" of the second agent program (`agent_hub.subscriptions.summary.program_rows`)."""
+    newest reading in the form of `rows_for` (`fetched_at` as text, `device_id`, `unreadable`, `windows`) and its stored
+    need: the rows of "My subscriptions" of the second agent program (`agent_hub.subscriptions.summary.program_rows`).
+    """
     found = []
     for row in connection.execute(FAMILY_RECORDS, (owner, list(KIND_FAMILIES))).fetchall():
-        identity = identity_of(row[:-4])
-        windows, unreadable, fetched, device = row[-4:]
+        identity = identity_of(row[:-7])
+        windows, unreadable, fetched, device, cause, blocker, since = row[-7:]
         reading = (
             None
             if fetched is None
@@ -416,7 +420,8 @@ def family_records(connection: Connection, owner: UUID) -> list[FamilyRecord]:
                 "windows": [] if windows is None else list(windows),
             }
         )
-        found.append(FamilyRecord(KIND_FAMILIES[identity.kind], identity, reading))
+        wanted = None if cause is None else need.body(cause, blocker, since)
+        found.append(FamilyRecord(KIND_FAMILIES[identity.kind], identity, reading, wanted))
     return found
 
 

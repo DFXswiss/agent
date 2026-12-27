@@ -18,6 +18,7 @@ Amended on 2026-12-27 (section "Built: a limit per program" point 5): a rotation
 Amended on 2026-12-27 (section "Built: every list names the provider"): every list of subscriptions names the provider of each entry in the one field `provider`, and the agent tool and the web show it.
 Amended on 2026-12-27 by the owner's decision that no subscription is a primary one (section "Amendment of 2026-12-27: every subscription is an equal record"): every record of either program is an equal one, named, measured, renewed, moved and shown by its ID, and serving its owner's own sessions is a use of it.
 Where an earlier section names a primary or a further record of a subscription, that section replaces it.
+Amended a second time on 2026-12-27 by the owner's order that both programs' subscriptions are treated the same (section "Built: the need of every login"): a person's login reports what it needs like an organization's and like one of the first program.
 Amends [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md) decision 3 (the model of Review 2) and, for one narrow case, [ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) section 6 (the pin of a task's sessions);
 its amendment of 2026-12-21 also amends ADR-1027's amendment of 2026-12-14 point 2, the amendment of 2026-12-14 of [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) and section 1 of [ADR-1892](1892-subscriptions-owned-by-an-organization.md);
 builds on [ADR-021](021-single-agent-software-v1.md) (the attack-suite gate) and keeps [ADR-775](775-production-logs-through-the-hub.md) section 3 (as amended on 2026-12-23: the second program's family is a permitted provider family).
@@ -586,6 +587,7 @@ It supersedes the sentence "one record per organization, not a list" of the amen
    It sends a report once per change, and a report without a need clears that record's need.
    The hub keeps it for the kind (`agent_hub.subscriptions.need`) and passes a record over whose renewal the provider refused (`access.NEEDS_LOGIN`).
    It tells the organization's admins once per record, as for the first program's subscriptions.
+   *Amended 2026-12-27 (section "Built: the need of every login"): the same report covers a person's record, and it follows the readings of the usage endpoint.*
 9. **The announcement.**
    The runner announces `model.program_records`, with the raise file of the runner version (ADR-1299).
    It lists, renews and reports records by ID only towards a hub that announces `subscriptions.api` 9; towards an older one it does what the release before did.
@@ -938,6 +940,30 @@ What the mark meant became one of three things: an explicit use, a rule for form
 - An older runner also refuses an own order for a body with a name, note or use, whatever `own_sessions` says.
 - A page or tool from before this change refuses a body with `own_sessions` as unknown and shows the record as not verifiable until it is reloaded or updated; it neither changes nor loses the record.
 - An older client sends `use` without `own`, which changes nothing about the own use.
+
+### Built: the need of every login
+
+The owner's order of 2026-12-27: the subscriptions of both programs are treated the same in every part of the platform, without a path, right, limit, state, text or figure for one that the other lacks.
+
+1. Until now only an organization's record of the second program reported what it needs, and only when its renewal was refused or its login ended.
+   A person's record reported nothing, and the hub's summary left a stored need out.
+2. Now the renewing device reports the need of every record by its ID, for a person and an organization, by the rule of a login its owner enters (`agent_runner.quota.need.judge_manual`).
+   The causes are the same four: `token_expiring`, `token_expired`, `token_refused`, `renewal_failed`.
+3. Every settled reading of the usage endpoint counts at once.
+   After a `401` the login is renewed once before the refusal counts, as a login of the first program is.
+   Only an answer `400` or `401` of the token endpoint, or a `401` of the usage endpoint for the renewed login, counts then.
+   A renewal that failed for a passing reason (a network error, a timeout, `429`, `5xx`) reports nothing, so the record stays in service, and it is tried again soon; the monitoring counts the time.
+   A `403` of the usage endpoint refuses the reading and proves no dead login: for both programs it is shown as not readable, names and withdraws no need, and takes no record out of service.
+   Until this change a `403` was reported as `token_refused` or `renewal_failed` for a login of the first program.
+   Until this change a login of the first program with an ID reported a renewal that failed for a passing reason as `renewal_failed` for up to 24 hours; now both programs follow the one rule (`agent_runner.quota.renewal`, step 5a).
+4. Only a settled reading of the current version withdraws a need where the device reads the quota, as with the first program.
+   So `since` stays through a restart and through a new login the endpoint refuses as well.
+5. The summary, the tile "Needs a decision", the agent tool and the web show the stored need of a person's record; it goes before what the hub concludes from a block or an unreadable reading.
+   The notification goes to the person, or to every active admin of the organization.
+6. The need stays an item of its own beside the reading, which an older hub already accepts.
+   So no new `subscriptions.api` level and no migration is needed.
+7. The blocker is always `manual`: the login is a code a person enters at the provider, and the platform does not log it in again by itself yet.
+   `mailbox_missing`, `human_check` and `login_failed` name what stops the platform's own login, so they do not occur until it exists.
 
 ### Not built yet
 

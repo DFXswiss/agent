@@ -1166,6 +1166,10 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Screen: screens/platform-fleet (every device and VM of the platform for platform admins, role operator or inviter; names only where the admin decrypts them; calm pages, ADR-796: the hub's summary and ten devices on `/platform/fleet`, every device on `/platform/fleet/all`, central work starts on `/platform/fleet/work-starts`, the VMs of one device on `/platform/fleet/:device`)
   - Command: `platform fleet`
   - State: done
+- Action: platform-fleet-series
+  - Screen: screens/platform-fleet (the charts of the whole platform's load and work on `/platform/fleet` and the CPU, memory, disk and load of one device on `/platform/fleet/:device`, per range; ADR-3035)
+  - Command: `platform fleet-series --range --device`
+  - State: done
 - Action: platform-github-quota
   - Screen: screens/home (the chart "GitHub quota" below the model availability on `/o/:org`, for platform admins, role operator or inviter: the share left of the hourly quota over the section's period, one named line per App installation and account; ADR-1914)
   - Command: `github quota [--range]`
@@ -2129,6 +2133,10 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Actions: platform-device-retire
 - Route: `GET /v1/platform/fleet`
   - Actions: platform-fleet
+- Route: `GET /v1/platform/fleet/series`
+  - Actions: platform-fleet-series
+- Route: `GET /v1/platform/fleet/{device}/series`
+  - Actions: platform-fleet-series
 - Route: `GET /v1/platform/github-quota`
   - Actions: platform-github-quota
 - Route: `GET /v1/platform/invites`

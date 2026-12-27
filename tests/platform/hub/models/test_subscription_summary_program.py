@@ -41,6 +41,7 @@ from tests.platform.hub.models.test_program_quota import announce, as_central
 from tests.platform.hub.models.test_subscription_summary import FIXTURES, PRIMARY, _epoch, _fixture, _limit, _record
 from tests.platform.hub.orgs.support import Actor
 from tests.platform.hub.usage.support import window
+from tests.platform.hub.usage.test_subscription_need import _needs
 
 PROGRAM = "0193002d-0000-7000-8000-0000000000b1"
 """The writer's own subscription login of the second program."""
@@ -223,6 +224,46 @@ def test_a_block_of_the_second_programs_record_holds_its_row_only_and_asks_its_o
     # both ask their owner, in the order of the rows
     assert answer["owner_requests"] == {"count": 2, "subscriptions": [PRIMARY, PROGRAM]}
     assert _requests(writer) == 2
+
+
+@pytest.mark.parametrize("cause", ["token_expiring", "token_expired", "token_refused", "renewal_failed"])
+@pytest.mark.parametrize("record", [PRIMARY, PROGRAM])
+def test_what_the_measuring_device_reports_a_login_needs_asks_its_owner(keys: Keys, record: str, cause: str) -> None:
+    """The stored need of either program's own record (`hub.subscription_need`) is the need of its row and asks its
+    owner on the page and in the tile, before what the hub concludes from a block, until a report without one."""
+    meter = keys.bill.meter
+    writer = meter.scene.writer
+    _scene(keys)
+
+    def report(ago: int, need: Json | None) -> str:
+        at = str(meter.time(-ago))
+        body: dict[str, Any] = {
+            "owner_id": writer.id,
+            "subscription_id": record,
+            "unavailable": True,
+            "fetched_at": at,
+            **({} if need is None else {"need": need}),
+        }
+        assert meter.status("quota", body, meter.low) == ("ok", None)
+        return at
+
+    def shown() -> Any:
+        if record == PROGRAM:
+            return _rows(_answer(writer))[PROGRAM]["program"]["need"]
+        return _needs(writer)[PRIMARY]
+
+    wanted = {"cause": cause, "blocker": "manual"}
+    since = report(30, wanted)
+    asked = {"count": 1, "subscriptions": [record]}
+    assert shown() == {**wanted, "since": since}
+    assert (_answer(writer)["owner_requests"], _requests(writer)) == (asked, 1)
+    report(20, None)
+    assert shown() is None
+    assert (_answer(writer)["owner_requests"]["count"], _requests(writer)) == (0, 0)
+    since = report(10, wanted)
+    _limit(keys, record, "blocked", keys.hub.clock() - timedelta(minutes=3))
+    assert shown() == {**wanted, "since": since}
+    assert (_answer(writer)["owner_requests"], _requests(writer)) == (asked, 1)
 
 
 def test_the_second_programs_row_without_a_reading_and_with_an_unreadable_one(keys: Keys) -> None:

@@ -687,8 +687,8 @@
 - risk: high
 
 ### MQ-49  Judging what an unmeasurable subscription needs
-- where: `src/agent_runner/quota/need.py` `cause` (102), `judge` (117), `judge_primary` (126); `src/agent_runner/quota/further.py` `FurtherPoller.need_of` (264); `src/agent_runner/quota/subscription.py` `SubscriptionPoller.with_need` (284)
-- names: `agent_runner.quota.need:cause`, `agent_runner.quota.need:judge`, `agent_runner.quota.need:judge_primary`, `agent_runner.quota.need:EXPIRING_S`, `agent_runner.quota.need:Watch`
+- where: `src/agent_runner/quota/need.py` `cause` (102), `judge` (117), `judge_manual`; `src/agent_runner/quota/further.py` `FurtherPoller.need_of` (264); `src/agent_runner/quota/subscription.py` `SubscriptionPoller.with_need` (284); `src/agent_runner/quota/program_renewal.py` `ProgramRenewer._report`, `ProgramRenewer.usage_settled` (the second program's login)
+- names: `agent_runner.quota.need:cause`, `agent_runner.quota.need:judge`, `agent_runner.quota.need:judge_manual`, `agent_runner.quota.need:EXPIRING_S`, `agent_runner.quota.need:Watch`
 - kind: policy-check, estimate
 - decides: the cause and blocker shown to the person (expiring within 6 h, expired, refused, renewal failed; mailbox missing, human check, login failed, manual).
 - inputs: the opened record, the endpoint's answer, the outcome of the device's own login.
@@ -713,7 +713,7 @@
 - risk: high
 
 ### MQ-51  Renewing refresh tokens and resolving write conflicts
-- where: `src/agent_runner/quota/renewal.py` `Renewer.renew` (220), `Renewer._exchange` (258), `flush` (155), `_rebase` (188), `Renewer._refused` (308), `_fields` (346); `src/agent_runner/quota/further.py` `FurtherPoller.renew_due` (147); `src/agent_runner/model/gateways.py` `hand_over` (714)
+- where: `src/agent_runner/quota/renewal.py` `Renewer.renew` (220), `Renewer._exchange` (258), `flush` (155), `_rebase` (188), `Renewer._refused` (308), `Renewer.waits`, `_fields` (346); `src/agent_runner/quota/further.py` `FurtherPoller.renew_due` (147), `FurtherPoller.renewal_waits`; `src/agent_runner/model/gateways.py` `hand_over` (714)
 - names: `agent_runner.quota.renewal:Renewer.renew`, `agent_runner.quota.renewal:RENEW_BEFORE_S`, `agent_runner.quota.renewal:RETRY_S`, `agent_runner.quota.renewal:DEFAULT_EXPIRES_IN`, `agent_runner.quota.renewal:flush`, `agent_runner.quota.renewal:_rebase`, `agent_runner.quota.renewal:Renewer._refused`, `agent_runner.model.gateways:hand_over`
 - kind: schedule, retry-policy, choose, local-state
 - decides: renews 1800 s before expiry or at once after a `401`; keeps the new refresh token in `runner.subscription_renewal` until the hub confirmed it; on a conflict decides whose tokens win; marks a record "log in again"; gives its own sessions the new token before the hub has it.

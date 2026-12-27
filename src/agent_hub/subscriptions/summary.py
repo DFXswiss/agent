@@ -1151,7 +1151,8 @@ def program_rows(
     `workspace` (it serves only its owner's sessions). Its state is the rule of `quotas.further_state` over that reading
     with the limit the hub keeps of the record, the state the family's own step of the decision reads
     (`agent_hub.models.access.program_step`), so a block of it is the block of that record; its need is
-    `store.need_of` of that block and reading, and it asks the caller to act as an own record does. Its verdict is the
+    `store.need_of` of its stored need (the measuring device's), that block and reading, and it asks the caller to act
+    as an own record does. Its verdict is the
     one rule of the first program's own record (`verdict_rule.verdicts`, `platform` the verified platform state): the
     record is sealed under the owner's `CK` like the first program's (`agent_hub.crypto.credential.KINDS`), so its
     stored header, author key, signature and `CK` epoch are checked the same way; one that does not verify is
@@ -1171,7 +1172,7 @@ def program_rows(
         held = active.get(str(item.identity.id), [])
         limit = limits.state(held)
         windows = None if item.reading is None else item.reading["windows"]
-        wanted = need_of(None, item.reading, blocked_since(held)) if known else None
+        wanted = need_of(item.need, item.reading, blocked_since(held)) if known else None
         rows.append(
             Row(
                 key=str(item.identity.id),

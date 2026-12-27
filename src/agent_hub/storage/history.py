@@ -1308,6 +1308,17 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "a device's averaged CPU and memory per chart step, replaced only by their recomputation; the rollups are"
             " in metric_rollup and metric_rollup_removed (monitoring.rollup.STEP_FILL)",
         ),
+        "fleet_device_step": (
+            "3c",
+            "the sums of a device's load measurements per chart step, replaced only by their recomputation; the"
+            " measurements are in the append-only device_load (platform.fleet_steps, 20261226213000_fleet_steps)",
+        ),
+        "fleet_platform_step": (
+            "3c",
+            "the load and the work of the platform per chart step, replaced only by their recomputation; the device"
+            " steps are in fleet_device_step, the rollups in metric_rollup and metric_rollup_removed"
+            " (platform.fleet_steps, 20261226213000_fleet_steps)",
+        ),
         "subscription_step": (
             "3c",
             "the figure of a record's newest sample of an owner at the end of each step, as the previous hub code"
@@ -1474,6 +1485,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             " (20261227003000_org_member_span_fill_seed), else written by the job's first pass and moved by the fill"
             " (orgs.fill_member_spans); no row: the fill has not started; not exported, so a restore keeps the seeded"
             " row",
+        ),
+        "fleet_step_cursor": (
+            "cursor",
+            "one row, the cursor of the pass of the fleet's steps and its back-fill, seeded by its migration and moved"
+            " by each pass (platform.fleet_steps, 20261226213000_fleet_steps); not exported, so a restore keeps the"
+            " seeded row and the hub computes the steps again",
         ),
         "subscription_step_fill": (
             "cursor",

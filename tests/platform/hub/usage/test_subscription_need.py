@@ -7,11 +7,16 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
+
 from agent_hub.subscriptions import need
 from tests.platform.hub.kept import history
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.usage.support import Meter, window
 from tests.platform.hub.usage.test_subscription_quotas import _further
+
+CAUSES = ("token_expiring", "token_expired", "token_refused", "renewal_failed")
+"""Every cause a measuring device names."""
 
 
 def _needs(owner: Actor) -> dict[str, Any]:
@@ -123,40 +128,52 @@ def test_a_read_notification_is_sent_again_for_the_next_occasion(meter: Meter) -
     assert len(_notices(writer)) == 2
 
 
-def test_the_need_of_an_organizations_second_program_record_is_kept_by_its_id(meter: Meter) -> None:
-    """ADR-1882 as amended on 2026-12-24: the device that renews an organization's records of the second program reports
-    what each of them needs by its ID; a report without a need clears exactly that one. The organization's admin is told
-    once per record, as for its subscriptions of the first program."""
-    org, now = meter.desk.org, meter.hub.clock()
-    # the device holds the organization's credential key, so the hub elects it for the organization (ADR-1892)
-    meter.execute(
-        "INSERT INTO hub.scope_epoch (scope, scope_id, epoch, created_at) VALUES ('cred', %s, 1, %s)", org, now
-    )
-    meter.execute(
-        "INSERT INTO hub.key_wrap (scope, scope_id, epoch, recipient_id, wrap, wrapped_by, sig, created_at)"
-        " VALUES ('cred', %s, 1, %s, %s, %s, %s, %s)",
-        org, meter.low.id, b"wrap", meter.low.id, bytes(64), now,
-    )  # fmt: skip
-    records = [new_id(), new_id()]
-    for record, unnamed in zip(records, (True, False), strict=True):
+@pytest.mark.parametrize("kind", ["claude_subscription", "openai_subscription"])
+@pytest.mark.parametrize("holder", ["person", "organization"])
+def test_the_need_of_every_record_is_kept_by_its_id(meter: Meter, holder: str, kind: str) -> None:
+    """ADR-1882, section "Built: the need of every login": the device that renews the records of an owner reports what
+    each of them needs by its ID, the same way for both programs and for a person and an organization; a report without
+    a need clears exactly that one. Who can log in is told once per record: the person, or the organization's
+    admin."""
+    now = meter.hub.clock()
+    if holder == "organization":
+        owner, told_to, owner_kind = str(meter.desk.org), meter.scene.admin, "org"
+        # the device holds the organization's credential key, so the hub elects it for the organization (ADR-1892)
+        meter.execute(
+            "INSERT INTO hub.scope_epoch (scope, scope_id, epoch, created_at) VALUES ('cred', %s, 1, %s)", owner, now
+        )
+        meter.execute(
+            "INSERT INTO hub.key_wrap (scope, scope_id, epoch, recipient_id, wrap, wrapped_by, sig, created_at)"
+            " VALUES ('cred', %s, 1, %s, %s, %s, %s, %s)",
+            owner, meter.low.id, b"wrap", meter.low.id, bytes(64), now,
+        )  # fmt: skip
+    else:
+        owner, told_to, owner_kind = meter.scene.writer.id, meter.scene.writer, "user"
+    # a person holds one login of the second program so far
+    records = [new_id()] if (holder, kind) == ("person", "openai_subscription") else [new_id(), new_id()]
+    # the mark follows the own use, which an organization's record of the first program never has
+    first = None if (holder, kind) == ("organization", "claude_subscription") else records[0]
+    for record in records:
         meter.execute(
             "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
             " owner_kind, created_at, is_primary)"
-            " VALUES (%s, %s, 'openai_subscription', 1, 1, 'h', %s, %s, %s, 'org', %s, %s)",
-            record, org, b"ct", bytes(64), now, now, unnamed,
+            " VALUES (%s, %s, %s, 1, 1, 'h', %s, %s, %s, %s, %s, %s)",
+            record, owner, kind, b"ct", bytes(64), now, owner_kind, now, record == first,
         )  # fmt: skip
-    assert meter.poll_owners(meter.low) == [org]
-    wanted = {"cause": "renewal_failed", "blocker": "manual"}
+    assert meter.poll_owners(meter.low) == [owner]
 
     def report(record: str, at: str, need_: dict[str, Any] | None) -> object:
-        body: dict[str, Any] = {"owner_id": org, "unavailable": True, "fetched_at": at, "subscription_id": record}
+        body: dict[str, Any] = {"owner_id": owner, "unavailable": True, "fetched_at": at, "subscription_id": record}
         return meter.status("quota", body if need_ is None else {**body, "need": need_}, meter.low)
 
-    for record in records:
-        assert report(record, meter.time(-9), wanted) == ("ok", None)
     kept = "SELECT credential_id::text, cause, blocker FROM hub.subscription_need ORDER BY credential_id"
-    assert meter.rows(kept) == [(record, "renewal_failed", "manual") for record in sorted(records)]
-    told = [notice["ref"] for notice in _notices(meter.scene.admin)]
-    assert sorted(told) == sorted(f"manual:{record}:renewal_failed" for record in records)
-    assert report(records[1], meter.time(-3), None) == ("ok", None)
-    assert meter.rows(kept) == [(records[0], "renewal_failed", "manual")]
+    told: list[str] = []
+    for ago, cause in zip((9, 8, 7, 6), CAUSES, strict=True):
+        for record in records:
+            assert report(record, meter.time(-ago), {"cause": cause, "blocker": "manual"}) == ("ok", None)
+        assert meter.rows(kept) == [(record, cause, "manual") for record in sorted(records)]
+        # told with the first one that waits for them, not again while it does
+        told = told or [f"manual:{record}:{cause}" for record in records]
+        assert sorted(notice["ref"] for notice in _notices(told_to)) == sorted(told)
+    assert report(records[-1], meter.time(-3), None) == ("ok", None)
+    assert meter.rows(kept) == [(record, CAUSES[-1], "manual") for record in records[:-1]]

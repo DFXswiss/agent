@@ -1522,6 +1522,13 @@ class Estate:
                 " VALUES (%s, 1800, '2026-11-21T12:00:00Z', 0.25, NULL, 4096.5)",
                 (device.id,),
             ),
+            # the sums of its load measurements per step of the fleet's charts (migration 20261226213000_fleet_steps)
+            (
+                "INSERT INTO hub.fleet_device_step (device_id, step, ts, measurements, figures, cpu_use_sum,"
+                " memory_use_sum, disk_use_milli_sum, use_milli_sum, cores)"
+                " VALUES (%s, 300, '2026-11-21T12:00:00Z', 20, 18, 900, 1200, 7200, 9900, NULL)",
+                (device.id,),
+            ),
             # a read's first row that waited for its place in the audit chain (ADR-063 section 3 amendment of
             # 2026-12-18): hub-wide; already chained, so no sweeper of the scene appends it while the suite reads
             (

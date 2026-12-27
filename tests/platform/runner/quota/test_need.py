@@ -119,6 +119,9 @@ def test_the_cause_follows_the_token_and_what_the_endpoint_said() -> None:
     assert need.cause(out, NOW, refused=False) is None  # logged out by its owner: the owner decides
     broken = need.facts({**login_token(end), "expires_at": "soon"})
     assert broken.expires is None
+    # both tokens, but no readable end: nothing renews it, so a refusal is one of its token and of no renewal
+    never = need.facts({**login_token(end), "kind": "oauth_login", "refresh_token": "r", "expires_at": "soon"})
+    assert (never.renewable, need.cause(never, NOW, refused=True)) == (False, "token_refused")
 
 
 def test_the_blocker_says_what_stops_the_platform() -> None:
@@ -506,7 +509,7 @@ def test_a_settled_answer_ends_the_early_tries_and_a_real_need_stays(store_dsn: 
         hub.add(login_token(NOW + 86_400), owner=ALICE, version=3, record_id=record)
         polls.listed.clear()
         double.queue(USAGE_PATH, 500, {})
-        double.queue(USAGE_PATH, 403, {})
+        double.queue(USAGE_PATH, 401, {})
         await polls.tick(DESIRED, NOW + 660)
         await polls.tick(DESIRED, NOW + 690)
         assert record not in polls.early
@@ -612,10 +615,44 @@ def test_towards_an_older_hub_the_record_without_an_id_needs_its_owner_and_is_wa
         monkeypatch.setattr(cache, "opened", Unopenable)
         polls.facts.clear()
         polls.desired = DESIRED
-        assert await polls.with_need(ALICE, 2, {"x": 1}, NOW, refused=True) == {"x": 1}
+        assert await polls.with_need(ALICE, 2, {"x": 1}, NOW, refused=True, read=False) == {"x": 1}
         async with env.pool.connection() as conn:
             await conn.execute("DELETE FROM runner.subscription_cache WHERE owner_id = %s", (ALICE,))
         assert await polls.facts_of(ALICE, 1) is None
+
+    run(store_dsn, body)
+
+
+@pytest.mark.parametrize("which", ["unnamed", "named"])
+def test_a_403_names_no_need_and_withdraws_none_a_401_showed(store_dsn: str, which: str) -> None:
+    """A setup token never may read its quota (`403`) and works: it is not readable, but its owner is not asked and it
+    stays in service. A `401` for the same version proves the token refused, until windows of it."""
+
+    async def body(env: Env, hub: SubscriptionHub, double: UsageDouble) -> None:
+        setup = {"token": TOKEN, "email": None, "kind": "setup_token"}
+        polls: SubscriptionPoller | FurtherPoller
+        if which == "unnamed":
+            store_record(env, "claude_subscription", setup)
+            await cache.fetch(env.context, ALICE, "claude_subscription")
+            polls = SubscriptionPoller(context=env.context, url=double.url + USAGE_PATH)
+        else:
+            hub.add(setup, owner=ALICE)
+            polls = poller(env, double, Logins())
+        blocker = "manual" if which == "unnamed" else "mailbox_missing"
+        refused = {"cause": "token_refused", "blocker": blocker}
+        day = 86_400
+        double.queue(USAGE_PATH, 403, {"error": {"type": "permission_error"}})
+        await polls.tick(DESIRED, NOW)
+        assert needs(await quota_items(env)) == [("unavailable", None)]
+        [(_record, since, watched)] = need.unmeasurable(env.context)
+        assert (since, watched) == (NOW, Need("token_refused", blocker))
+        for days, status in ((1, 401), (2, 403)):
+            double.queue(USAGE_PATH, status, {})
+            await polls.tick(DESIRED, NOW + days * day)
+            assert needs(await quota_items(env))[-1] == ("unavailable", refused)
+        await polls.tick(DESIRED, NOW + 3 * day)
+        assert needs(await quota_items(env))[-1] == ("windows", None)
+        assert need.unmeasurable(env.context) == []
 
     run(store_dsn, body)
 

@@ -133,6 +133,9 @@ NOT_PULL_REQUEST_NAMES = frozenset(
     {
         # the index of the to-dos a pull request left, with the records above (migration 20261223134000_pull_records)
         "task_todo_item_pull",
+        # the index of the measuring runs by the pull request they ended with, of a listed core repository, whose pull
+        # requests the hub keeps in the clear (ADR-1137, ADR-2852, migration 20261227030000_measuring_changes)
+        "measuring_run_pull",
         # the auto-fix order's pull request, with `pr_fix` above (ADR-1088, ADR-1137, E-83); also the row of
         # `hub.pull_record_pull` a record or to-do names outside the core repositories (20261223213000_pull_record_pull)
         "pull_id",
@@ -149,9 +152,10 @@ NOT_PULL_REQUEST_NAMES = frozenset(
 
 def _names_pull_request(name: str) -> bool:
     """The name of a relation, index or column says it holds pull-request data (ADR-072 section 8), but for the
-    exceptions of `NOT_PULL_REQUEST_PREFIXES` and `NOT_PULL_REQUEST_NAMES`. No index has an exception of its own: the
-    one index that had one, `audit_pr_outcome` on `hub.audit` (#1327), is built as `audit_link_outcome` and dropped by
-    migration `20261215201500_audit_link_outcome`."""
+    exceptions of `NOT_PULL_REQUEST_PREFIXES` and `NOT_PULL_REQUEST_NAMES`. An index has an exception only for the pull
+    requests of a listed core repository, which the hub keeps in the clear (ADR-1137). `audit_pr_outcome` on `hub.audit`
+    (#1327) has none: it is built as `audit_link_outcome` and dropped by migration
+    `20261215201500_audit_link_outcome`."""
     if name in NOT_PULL_REQUEST_NAMES or name.startswith(NOT_PULL_REQUEST_PREFIXES):
         return False
     return re.search(r"(^|_)(pr|pull|pulls|pull_request)(_|$)", name) is not None
@@ -499,8 +503,11 @@ def test_closed_value_lists(owner: psycopg.Connection[Any], table: str, column: 
     definition = _check_values(owner, table, column)
     listed = re.findall(r"'([^']*)'::text", definition)
     assert set(values) <= set(listed)
-    # no other value is allowed; the task's closed ⇔ completed rule names one value of each column (ADR-107)
+    # no other value is allowed; the task's closed ⇔ completed rule names one value of each column (ADR-107), and what
+    # ties a carried review's facts to their kind names that kind (ADR-2930; the column's own check is in `CHECKS`)
     tied = {"closed", "completed"} if table == "task" else set()
+    if (table, column) == ("pull_record", "carried_proof"):
+        tied = {"carried_review"}
     assert set(listed) - set(values) <= {"session.state"} | tied
 
 

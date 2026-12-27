@@ -11,7 +11,8 @@ over RFB on the VM's loopback only:
 
 The runner reaches the helper over the slot's `limactl shell` like `workvm-browser`, and treats every answer as
 untrusted (bounded output, closed answer). The password is never logged and never written outside the VM's
-`/run`.
+`/run`. A login container on the central executor's host has a helper with the same three commands
+(`login/image/vnc.sh`), reached with `docker exec` (`login.container.login_screen`).
 """
 
 from __future__ import annotations
@@ -87,28 +88,30 @@ Spawn = Callable[[Sequence[str]], Awaitable[Any]]
 
 
 class VmScreen:
-    """The screen of a VM: `shell` runs one command in it (`workvm.shell.VmShell`), `spawn` starts a long-lived
-    process with stdin and stdout pipes (`workvm.browser_live.spawn_process`)."""
+    """The screen of a sandbox: `shell` runs one command in it (`workvm.shell.VmShell`), `spawn` starts a long-lived
+    process with stdin and stdout pipes (`workvm.browser_live.spawn_process`), `argv` names the helper's command there
+    (the work image's by default; a login container has its own, `login.container.login_screen`)."""
 
-    def __init__(self, shell: Shell, spawn: Spawn) -> None:
+    def __init__(self, shell: Shell, spawn: Spawn, argv: Callable[[str], list[str]] = argv) -> None:
         self.shell = shell
         self.spawn = spawn
+        self.argv = argv
 
     async def start(self, password: str) -> None:
         if len(password) != PASSWORD_LENGTH or any(char not in ALPHABET for char in password):
             raise ValueError("password form")
         result = await self.shell(
-            argv("start"), stdin=(password + "\n").encode(), timeout=START_TIMEOUT, limit=ANSWER_LIMIT
+            self.argv("start"), stdin=(password + "\n").encode(), timeout=START_TIMEOUT, limit=ANSWER_LIMIT
         )
         if result.returncode != 0 or result.truncated or _answer(result.stdout) != {"ok": True}:
             raise ScreenError("vnc_start_failed")
 
     async def connect(self) -> Local:
-        process = await self.spawn(argv("connect"))
+        process = await self.spawn(self.argv("connect"))
         return Local(process.stdout, process.stdin, process)
 
     async def stop(self) -> None:
-        await self.shell(argv("stop"), stdin=None, timeout=STOP_TIMEOUT, limit=ANSWER_LIMIT)
+        await self.shell(self.argv("stop"), stdin=None, timeout=STOP_TIMEOUT, limit=ANSWER_LIMIT)
 
 
 def _answer(stdout: bytes) -> object:
