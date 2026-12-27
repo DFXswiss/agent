@@ -108,6 +108,30 @@ def set_pull(checkpoints: Checkpoints, number: int, **values: Any) -> None:
         )
 
 
+def reviewed(
+    checkpoints: Checkpoints, number: int, run: int, blockers: int = 0, *, head: str = HEAD, outside: str | None = None
+) -> None:
+    """The record of review `run` of the pull request at `head` with `blockers` merge blockers; `outside` is the row of
+    `hub.pull_record_pull` it hangs on in place of the core repository."""
+    desk = checkpoints.outbox.desk
+    desk.execute(
+        "INSERT INTO hub.pull_record (id, org_id, wg_id, repo_id, pull_id, number, kind, head_sha, session_id, task_id,"
+        " at, run, passes, models, blockers, todos, hints) VALUES (%s, %s, %s, %s, %s, %s, 'review', %s, %s, %s, now(),"
+        " %s, 1, ARRAY['model-one'], %s, 0, 0)",
+        uuid7(),
+        desk.org,
+        desk.wg,
+        repo_id(checkpoints) if outside is None else None,
+        outside,
+        number,
+        head,
+        uuid7(),
+        uuid7(),
+        run,
+        blockers,
+    )
+
+
 def managers_path(checkpoints: Checkpoints) -> str:
     return f"/v1/orgs/{checkpoints.scene.org}/merge-managers"
 

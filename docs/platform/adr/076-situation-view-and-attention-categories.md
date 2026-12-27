@@ -213,6 +213,9 @@ A turn that ends with a question in plain text, an announced next step or open w
   (empty balance, no computer) gets `task.attention` instead of `task.failed`; `task.idle` is not sent for a task whose record
   is `needs_decision` or `blocked`.
   Changed by the addendum of 2026-12-14 (section 10): a failed task whose record shows an open question or approval gets `task.failed` as well.
+  Changed by [ADR-2911](2911-sessions-ask-nothing-open-steps-for-a-person.md) (decision 5) for an open step (`needs_decision/assigned`):
+  the notice of the step and the one of what its agent waits for each hold back only their own kind while unread,
+  and the step holds back `task.idle` and `task.failed` only while its agent waits for credit, a computer or model quota.
   Repeated derivations of the same occasion never notify twice.
 
 ### 6. Who sees what

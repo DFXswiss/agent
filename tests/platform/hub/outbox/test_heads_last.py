@@ -1,12 +1,13 @@
 """U-HUB-outbox-heads-last (ADR-1191): a push whose items take no lock another push waits for takes its scope heads with
-the first statement of its last pipeline (`agent_hub.outbox.process`, rule 2a).
+a statement of its last pipeline (`agent_hub.outbox.process`, rule 2a).
 
-- The lock order stays: organization rows, scope heads, the audit lock, the common rows; and a push that waits for a
-  scope head holds none of the locks behind it.
+- The lock order: organization rows, the audit lock (only with a refused item), scope heads, the common rows; and a push
+  that waits for a scope head holds none of the common rows and, without a refused item, no audit lock.
 - Between that statement and the commit the push waits for the server once and does nothing else.
 - The stored events, their seqs and their notifications are those of a push that stores its events first.
-- What does not fit runs once more in the order of rule 2: a refused event, a reseal, an event another call stored
-  meanwhile, an item that wrote a shared row. A push with any other item takes that order at once.
+- What does not fit runs once more with its events and its other items in parts of their own: a refused event, a reseal,
+  an event another call stored meanwhile, an item that wrote a shared row. Any other item ends the part with the events
+  before it runs (rule 2).
 """
 
 from __future__ import annotations
@@ -33,14 +34,15 @@ EVENTS = "SELECT id::text, scope_seq FROM hub.event WHERE scope_id = %s ORDER BY
 
 
 class Runs:
-    """The runs of the pushes: whether each meant to take its heads last, and the statements of the newest one."""
+    """The transactions of the pushes: whether each could mix events with other items (False: run again `apart`), and
+    the statements of the newest push, all its parts together (a part that is rolled back stays among them)."""
 
     def __init__(self) -> None:
         self.last: list[bool] = []
         self.all: list[str] = []
 
     def at(self, text: str) -> int:
-        """The place of the one statement of the newest run that holds `text`."""
+        """The place of the one statement of the newest push that holds `text`."""
         [found] = [at for at, statement in enumerate(self.all) if text in statement]
         return found
 
@@ -58,8 +60,9 @@ def runs(monkeypatch: pytest.MonkeyPatch) -> Runs:
             found.all.append(fixed.text if fixed is not None else text)
 
     def run(*args: Any, **kwargs: Any) -> Any:
-        found.all.clear()
-        found.last.append(kwargs["heads_last"])
+        if kwargs["before"] is None:
+            found.all.clear()
+        found.last.append(not kwargs["apart"])
         return original(*args, **kwargs)
 
     monkeypatch.setattr(timing, "statement_done", counted)
@@ -96,7 +99,8 @@ def test_the_locks_are_taken_in_the_one_order_and_nothing_runs_between_the_heads
     assert runs.all[heads] == store.HEADS_AND_EVENTS
     organization = max(at for at, text in enumerate(runs.all) if "FOR SHARE" in text)
     audit = next(at for at, text in enumerate(runs.all) if "pg_advisory_xact_lock" in text)
-    assert organization < heads < runs.at(process.RECEIPTS) < audit < runs.at("INSERT INTO hub.usage_counter")
+    # the audit lock before the heads: no push of the workgroup waits behind this one for another scope's writer
+    assert organization < audit < heads < runs.at(process.RECEIPTS) < runs.at("INSERT INTO hub.usage_counter")
     assert heads > runs.at("INSERT INTO hub.metric_latest")
     # without a refused item: the heads with the events, the receipts and the common rows, one wait, the commit
     more = _events(outbox, session, 2)
@@ -119,8 +123,8 @@ def _waits_for_a_lock(outbox: Outbox) -> None:
 
 
 def test_a_push_that_waits_for_the_scope_head_holds_no_lock_behind_it(outbox: Outbox, runs: Runs) -> None:
-    """Another transaction holds the scope head; while the push waits for it, everything that comes after the heads in
-    the lock order is free for others: the audit lock, the task and session rows, the common rows."""
+    """Another transaction holds the scope head; while the push waits for it, everything another push may wait
+    for is free: the audit lock, the task and session rows, the common rows."""
     task, session = outbox.session()
     outbox.ok(*_mix(outbox, session, _events(outbox, session, 2)))
     items = _mix(outbox, session, _events(outbox, session, 2), 6)
@@ -151,7 +155,7 @@ def test_a_push_that_waits_for_the_scope_head_holds_no_lock_behind_it(outbox: Ou
 
 
 def test_pushes_of_two_devices_in_both_orders_never_deadlock_and_leave_no_gap(outbox: Outbox, runs: Runs) -> None:
-    """One device takes its heads last, the other one - with an `audit` item - first; both write the common rows."""
+    """One device pushes in one part, the other one - with an `audit` item - in two; both write the common rows."""
     other = outbox.scene.other_device
     first, second = outbox.session()[1], outbox.session(other)[1]
     alert = {"alert": "vm_budget_exceeded", "value": 2}
@@ -182,7 +186,8 @@ def test_pushes_of_two_devices_in_both_orders_never_deadlock_and_leave_no_gap(ou
     for thread in threads:
         thread.join(60)
     assert failed == []
-    assert runs.last == [True] * 16  # a deadlock or a second order would be a further run
+    # a deadlock would be a further run
+    assert runs.last == [True] * (8 + 2 * 8)
     rows = outbox.desk.rows(EVENTS, outbox.desk.wg)
     assert [row[1] for row in rows] == list(range(1, 25))
 
@@ -225,20 +230,21 @@ def test_an_event_another_call_stored_since_the_checks_runs_the_push_again_and_i
         _waits_for_a_lock(outbox)
     push.join(30)
     assert [result["status"] for result in answers[0].json()["results"]] == ["ok"] * 3, answers[0].text
-    assert runs.last == [True, False]
+    assert runs.last == [True, False, True]  # the stored event alone, then the rest in one part
     assert outbox.desk.rows(EVENTS, outbox.desk.wg) == [(shared["header"]["id"], 1), (own["header"]["id"], 2)]
     assert outbox.desk.rows("SELECT requests FROM hub.usage_counter WHERE session_id = %s", session) == [(1,)]
 
 
-def test_a_refused_event_and_a_reseal_run_the_push_in_the_order_of_rule_2(outbox: Outbox, runs: Runs) -> None:
+def test_a_refused_event_and_a_reseal_run_the_part_again_with_its_events_apart(outbox: Outbox, runs: Runs) -> None:
     session = outbox.session()[1]
     foreign = outbox.scene.session_event(outbox.device, outbox.session(outbox.scene.other_device)[1])
     items = [outbox.output(1, session), outbox.event(2, foreign), outbox.usage(3, session)]
     assert [status for _seq, status, _error in outbox.statuses(*items)] == ["ok", "rejected", "ok"]
-    assert runs.last == [True, False]
+    assert runs.last == [True, False, True]
+    runs.last.clear()
     body = outbox.ok(outbox.usage(4, session), outbox.output(5, session, epoch=3), outbox.usage(6, session))
     assert [result["status"] for result in body["results"]] == ["ok", "reseal"]
-    assert runs.last == [True, False] * 2
+    assert runs.last == [True, False] * 2  # the first item, then the event that ends the push
     assert outbox.position() == 4
 
 
@@ -259,25 +265,32 @@ def test_an_item_that_wrote_a_shared_row_runs_the_push_again_before_it_waits_for
     items[1]["body"]["at"] = outbox.now()
     assert items[1]["body"]["delta"]["output_tokens"] > 0
     assert {status for _seq, status, _error in outbox.statuses(*items)} == {"ok"}
-    assert (runs.last, sent) == ([True, False], [])
+    assert (runs.last, sent) == ([True, False, True], [])  # the event alone, by `append_events`, then the item
     assert outbox.desk.rows("SELECT requests FROM hub.usage_counter WHERE session_id = %s", session) == [(1,)]
 
 
-def test_a_push_with_any_other_item_takes_the_order_of_rule_2_at_once(outbox: Outbox, runs: Runs) -> None:
+def test_any_other_item_begins_a_part_without_an_event(outbox: Outbox, runs: Runs) -> None:
     task, session = outbox.session()
     mac = Runtime(outbox)(2, session, vm_id="mac-0000e001", vm_kind="mac", size="mac")
     alert = outbox.audit(4, "runner.alert", {"alert": "vm_budget_exceeded", "value": 2}, target_kind="device")
     status = outbox.scene.wg_event(outbox.device, "session.status", task=task, session=session)
     pushes = [
-        [outbox.output(1, session), mac],  # its booking writes in its item
-        [outbox.output(3, session), alert],
-        [outbox.event(5, status), outbox.output(6, session)],  # an audit row of its own
+        ([outbox.output(1, session), mac], store.HEADS_AND_EVENTS),  # its booking writes in its item
+        ([outbox.output(3, session), alert], store.HEADS_AND_EVENTS),
+        ([outbox.event(5, status), outbox.output(6, session)], store.TAKE_HEADS),  # an audit row of its own
     ]
-    for items in pushes:
+    for items, heads in pushes:
         assert {found for _seq, found, _error in outbox.statuses(*items)} == {"ok"}
-        assert store.HEADS_AND_EVENTS not in runs.all
-        assert store.TAKE_HEADS in runs.all
-    assert runs.last == [True] * 3
+        taken = runs.at("INSERT INTO hub.scope_head")
+        assert runs.all[taken] == heads
+        held_for = runs.all[taken : runs.all.index("COMMIT", taken)]
+        assert process.RECEIPTS in held_for  # the receipts of the events commit with them
+        if heads == store.HEADS_AND_EVENTS:
+            assert held_for[1:] == [process.RECEIPTS, timing.PIPELINE_WAIT]
+            assert runs.all.count(process.RECEIPTS) == 2  # the item behind them has a part of its own
+        else:
+            assert "pg_advisory_xact_lock" in "".join(runs.all[:taken])  # waited for before the heads
+    assert runs.last == [True] * 5  # nothing ran twice
     outbox.ok(outbox.usage(7, session))  # no event: no head at all
     assert not any("hub.scope_head" in text for text in runs.all)
 

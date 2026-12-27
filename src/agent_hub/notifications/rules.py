@@ -24,7 +24,8 @@ A `notification` row is content-free: recipient, kind, org, workgroup, task, a r
   assigned` (a task captured for another person, ADR-351) to that person instead -, once per occasion
   (`ref` = `<category>:<reason>:<seq>`). What an agent on an open step waits for (the record's `need`, ADR-2911
   decision 5) is an occasion of its own with the need as its reason, told to the owner also while the notice of the
-  step itself is unread; the two requests below follow it as well. Causes that concern the whole workgroup
+  step itself is unread, as the step is told while a notice of its waiting agent is; the two requests below follow it
+  as well. Causes that concern the whole workgroup
   (`WG_WIDE`: no computer, computer unreachable, all busy) notify an owner once per workgroup and reason while an
   earlier such notification is unread (`ref` = `<category>:<reason>:wg`). A `blocked` record of a failed task is covered
   by `task.failed` and notifies nothing; `created_at` = the hub time of the rule.
@@ -342,7 +343,7 @@ def task_rule(connection: Connection, task_id: UUID, state: str) -> list[Notific
     if task is None or not _wg_reader(connection, task[1], task[2]):
         return []
     # a failure with an open question is no decision the record notifies: the question was notified when it opened,
-    # and so was an open step, whose record says nothing about the agent that worked on it
+    # and so was an open step, whose record says of the agent that worked on it only what it waits for (`need`)
     passed = {ASSIGNED[1]} if state == "idle" else {ASSIGNED[1], *ASKED_REASONS}
     if _needs_attention(connection, task_id, OCCASIONS if state == "idle" else (NEEDS_DECISION,), passed):
         return []
@@ -390,17 +391,21 @@ def attention_rule(connection: Connection, occasion: Occasion, now: datetime) ->
     if found is None or not _wg_reader(connection, found[1], found[2]):
         return []
     # the person who must act: the owner, or for a task captured for another person that person (ADR-351); `needed`:
-    # the agent on an open step waits, which the notice of the step itself does not say
+    # the agent on an open step waits. The notice of a step and that of its waiting agent say different things, so an
+    # unread one holds back only its own kind
     org_id, wg_id, owner_id, needed = found
+    step = occasion.reason == ASSIGNED[1]
     wide = occasion.reason in WG_WIDE
     ref = f"{occasion.category}:{occasion.reason}:{'wg' if wide else occasion.seq}"
     duplicate = connection.execute(
         "SELECT 1 FROM hub.notification WHERE recipient_id = %(owner)s AND kind = %(kind)s AND (org_id = %(org)s"
         " AND ref = %(ref)s"
         " AND (CASE WHEN %(wide)s THEN wg_id = %(wg)s AND read_at IS NULL ELSE task_id = %(task)s END)"
-        " OR NOT %(wide)s AND task_id = %(task)s AND read_at IS NULL AND NOT (%(needed)s AND ref LIKE %(step)s))",
+        " OR NOT %(wide)s AND task_id = %(task)s AND read_at IS NULL"
+        " AND (NOT %(apart)s OR (ref LIKE %(steps)s) = %(step)s))",
         {"owner": owner_id, "kind": TASK_ATTENTION, "org": org_id, "ref": ref, "wide": wide, "wg": wg_id}
-        | {"task": occasion.task_id, "needed": needed, "step": f"{NEEDS_DECISION}:{ASSIGNED[1]}:%"},
+        | {"task": occasion.task_id, "apart": needed or step, "step": step}
+        | {"steps": f"{NEEDS_DECISION}:{ASSIGNED[1]}:%"},
     ).fetchone()
     if duplicate is not None:
         return []
