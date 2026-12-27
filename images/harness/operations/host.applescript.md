@@ -1,6 +1,4 @@
 <!-- when: to run an AppleScript on the task owner's laptop -->
-- `host.applescript` – run one AppleScript on the task owner's laptop through its laptop bridge, under the rules
-  of the entry of `host.exec`
-  (`script`, `timeout_seconds` up to 600; the result of `host.exec`); never the keychain or a hardware key, which the
-  bridge refuses:
+- `host.applescript` – run one AppleScript on the task owner's laptop; the answer is that of `host.exec`.
+  Read the topic `host-bridge` first:
   `{"type": "host.applescript", "params": {"script": "tell application \"Finder\" to get name of front window"}}`
