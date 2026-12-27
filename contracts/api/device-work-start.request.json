@@ -130,6 +130,46 @@
         "declared"
       ],
       "additionalProperties": false
+    },
+    {
+      "description": "ML-18: the poll of a work VM's start whose session's device can start no new work VM now; the hub leaves that device out of the judgement and places the start on another one, or answers `closed` where none may take it (contracts/changes/ML-18-UNREADY-DEVICE.md)",
+      "type": "object",
+      "properties": {
+        "session_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "ticket": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{16}$"
+        },
+        "cpus": {
+          "$ref": "../common.json#/$defs/vm_cpus"
+        },
+        "kind": {
+          "const": "work"
+        },
+        "action": {
+          "const": "poll"
+        },
+        "unready": {
+          "description": "why the device cannot: its work image is missing, the volume of its slot homes is away, or its network boundary does not hold",
+          "type": "string",
+          "enum": [
+            "image",
+            "volume",
+            "boundary"
+          ]
+        }
+      },
+      "required": [
+        "session_id",
+        "ticket",
+        "cpus",
+        "kind",
+        "action",
+        "unready"
+      ],
+      "additionalProperties": false
     }
   ]
 }

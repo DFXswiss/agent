@@ -295,12 +295,13 @@ def _lookup(anywhere: bool) -> set[str]:
 
 
 @SWITCH
-def test_without_another_device_the_attempt_waits_and_never_goes_to_the_parents_device(
+def test_without_another_device_the_attempt_waits_and_an_older_parents_device_takes_none(
     ops: Ops, monkeypatch: pytest.MonkeyPatch, anywhere: bool
 ) -> None:
-    """The refusing device counts as full until its next heartbeat; the parent's device takes no attempt at all (its
-    runner starts only the children it requested itself): the attempt waits, listed to the parent's device with the
-    reason, and the sweep places it only on another device - with the switch on or off."""
+    """The refusing device counts as full until its next heartbeat; the parent's device takes no attempt while its
+    runner has not announced `subagent.beside` (it starts only children it requested in that moment): the attempt
+    waits, listed to the parent's device with the reason, and the sweep places it only on another device - with the
+    switch on or off."""
     other = ops.scene.other_device
     _announce(ops, ops.device, other)
     ops.desk.offline(other)

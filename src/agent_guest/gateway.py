@@ -50,7 +50,10 @@ gateway is the only way to a model provider (nftables lets only the ``platform``
    meanwhile), with
    request/response bytes and status; ``provider_outside_allowlist`` when OpenRouter named a provider outside the
    provisioned list (never blocked, 05 §10.2); ``gateway_refusal: true`` when the gateway answered the request itself
-   (refusals 3-6: ``_refuse``), so the runner never takes its status for an answer of the provider about the access.
+   (refusals 3-6: ``_refuse``), so the runner never takes its status for an answer of the provider about the access;
+   ``subscription_id`` names the subscription record of the credential that served this very request, also when the
+   session's credential was replaced before the response ended, null when it has none; left out when that is not known
+   (``Credential.served_by``).
    OpenRouter ``usage.cost`` is charged against the budget. An error answer of the provider whose message says the
    subscription does not cover the model ("Usage credits are required for this model", ``refusal_of``) adds
    ``refusal: "model_not_in_plan"`` (HOT-26: no used-up quota). An error answer whose message says the prompt is too
@@ -90,7 +93,7 @@ from urllib.parse import urlencode
 
 from agent_guest import capacity, peer
 from agent_guest.apisock import ApiClient, ApiSockError, AuthLimited
-from agent_guest.gateway_credentials import Credential, CredentialStore, parse_credential
+from agent_guest.gateway_credentials import SUBSCRIPTION_HEADER, Credential, CredentialStore, parse_credential
 from agent_guest.routing import Request, Response, json_response, parse_json
 
 CHUNK = 64 * 1024
@@ -114,7 +117,7 @@ WHOLE_SECONDS_RE = re.compile(r"[0-9]{1,9}")
 """A ``Retry-After`` the journal takes: whole seconds (a date or anything else is left out)."""
 PROVIDER_RE = re.compile(r"[ -~]{1,64}")
 COUNT_MAX = 9007199254740991
-# Response headers that the gateway sets itself or that only describe the upstream connection.
+# Response headers that the gateway sets itself, that only describe the upstream connection or that are for the gateway.
 RESPONSE_DROPPED = frozenset(
     {
         "connection",
@@ -129,6 +132,7 @@ RESPONSE_DROPPED = frozenset(
         "trailer",
         "upgrade",
         "proxy-authenticate",
+        SUBSCRIPTION_HEADER,
     }
 )
 REQUEST_ID_HEADERS = ("request-id", "x-request-id", "x-generation-id")
@@ -559,6 +563,8 @@ class _Call:
     """The parsed body (``body`` is what is forwarded: a window request replaces it, ``window_body``)."""
     window: bool = False
     """Forwarded in the session's compaction window outside a confirmed turn (``Gateway._gate``)."""
+    subscription: dict[str, str | None] = field(default_factory=dict)
+    """The field that names the subscription record that serves the request (``Credential.served_by``)."""
 
 
 class Gateway:
@@ -622,6 +628,7 @@ class Gateway:
             if call.window:
                 call.body = window_body(call.data, openrouter=credential.policy.access == OPENROUTER_ACCESS)
             connection, upstream = self._send(call, credential, request, path)
+            call.subscription = credential.served_by(upstream.getheader(SUBSCRIPTION_HEADER))
             call.request_id = next(
                 (
                     value
@@ -791,6 +798,7 @@ class Gateway:
             # none, or the direct provisioning of another program's wire (`relay_gateway`): never sent to this upstream
             self._refuse(call, 503, "api_error", "Model access is not available for this session right now.")
         credential, observed = found
+        call.subscription = credential.served_by()
         window = credential.policy.context_window(call.model)
         if window is None:
             self._refuse(call, 400, "model_not_allowed", "The model is not allowed for this session.")
@@ -985,6 +993,7 @@ class Gateway:
             body["refusal"] = meter.refusal
         if meter.provider_wait is not None and status >= 400:
             body["retry_after"] = meter.provider_wait
+        body.update(call.subscription)
         return self._journal_usage(call, status, body)
 
     def _append(self, kind: str, body: dict[str, Any], session_id: str) -> int | None:
