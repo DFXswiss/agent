@@ -359,12 +359,14 @@ def reservations(connection: Any, devices: Iterable[str], now: datetime) -> dict
     if not ids:
         return {}
     params = {"ids": ids, "floor": now - WINDOW, "pending": now - PENDING, "skew": SKEW.total_seconds()}
-    rows = connection.execute(RESERVED_SQL, params).fetchall()
+    # both go out before the first answer is read: in a pipeline (`agent_hub.operations.register`) one wait for the two
+    reserved = connection.execute(RESERVED_SQL, params)
     images: dict[str, tuple[int, tuple[tuple[str, int], ...], int, int]] = {}
     none = (0, (), 0, 0)
     if occupancy.counting_images():  # the live image builds' disk, RAM and CPU, only switched on
         found = connection.execute(IMAGE_RESERVED_SQL, params).fetchall()
         images = {str(row[0]): (int(row[1]), stamp(row[2] or {}), int(row[3]), int(row[4])) for row in found}
+    rows = reserved.fetchall()
     return {
         str(row[0]): Reserved(
             work_mib=int(row[1]) + images.get(str(row[0]), none)[0],

@@ -5,7 +5,8 @@ A person's start that replaces an unfinished review ends that review and marks i
 From that commit on the ended review takes no result (`agent_hub.operations.release_records`) and no words from outside
 (`review_runs.require_none`). What is left - the task's state, the stop of its sessions, their audit rows and frames,
 which grow with the sessions of the task - is no part of the request: the job `release.review_close`
-(`agent_hub.release.jobs`) runs `drain`, within its interval of 30 seconds and at once after a restart of the hub.
+(`agent_hub.release.jobs`) runs `drain` every 30 seconds, after a restart of the hub first one interval (plus the job's
+start offset, `agent_hub.jobs.runner`) after the start.
 
 Not right after the answer: the closing holds the global audit lock, which the next request of the same person needs as
 well, so it made exactly that request slower.
