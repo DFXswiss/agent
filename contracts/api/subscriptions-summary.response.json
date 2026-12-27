@@ -168,6 +168,10 @@
               },
               "fable": {
                 "$ref": "#/$defs/percent_or_null"
+              },
+              "openai": {
+                "$ref": "#/$defs/percent_or_null",
+                "description": "the figure of the organization's subscriptions of the second agent program, which its sessions are held by; absent from an older hub"
               }
             },
             "required": [
@@ -388,31 +392,7 @@
             "need": {
               "anyOf": [
                 {
-                  "type": "object",
-                  "properties": {
-                    "cause": {
-                      "type": "string",
-                      "enum": [
-                        "provider_refused",
-                        "unreadable"
-                      ]
-                    },
-                    "blocker": {
-                      "type": "string",
-                      "enum": [
-                        "manual"
-                      ]
-                    },
-                    "since": {
-                      "$ref": "../common.json#/$defs/time"
-                    }
-                  },
-                  "required": [
-                    "cause",
-                    "blocker",
-                    "since"
-                  ],
-                  "additionalProperties": false
+                  "$ref": "objects.json#/$defs/subscription_need"
                 },
                 {
                   "type": "null"

@@ -446,6 +446,24 @@ def test_a_half_written_line_of_the_transcript_is_left_for_the_next_read(tmp_pat
     assert user_texts(transcript) == ["First.", "Zweite: ä ✓"]
 
 
+def test_only_the_users_texts_of_a_transcript_are_read_in_their_order(tmp_path: Path) -> None:
+    """Other entries, entries without a content and the parts of a content that are no text give nothing."""
+    result = {"type": "tool_result", "tool_use_id": "t", "content": "No text of the user."}
+    entries: list[dict[str, Any]] = [
+        {"type": "summary", "summary": "No message."},
+        {"type": "user", "message": {"content": "First."}},
+        {"type": "assistant", "message": {"content": [{"type": "text", "text": "An answer."}]}},
+        {"type": "user"},
+        {"type": "user", "message": {}},
+        {"type": "user", "message": {"content": [{"type": "text", "text": "Second."}, result, "No part."]}},
+        {"type": "user", "message": {"content": [result]}},
+        {"type": "user", "message": {"content": [{"type": "text", "text": "3rd."}, {"type": "text", "text": "4th."}]}},
+    ]
+    transcript = tmp_path / "transcript.jsonl"
+    transcript.write_text("".join(json.dumps(entry) + "\n" for entry in entries), encoding="utf-8")
+    assert user_texts(transcript) == ["First.", "Second.", "3rd.", "4th."]
+
+
 def answered(rig: Rig, sid: str, answer: str) -> Callable[[], bool]:
     return lambda: answer in rig.pane(sid)
 

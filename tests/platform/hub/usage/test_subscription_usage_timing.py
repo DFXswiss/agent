@@ -8,11 +8,18 @@ of one task on every subscription (ADR-103 section 8):
 - `week`: 82 subscriptions with 75,073 five-minute rows of the last seven days, as production held them on 2026-12-25
   (docs/platform/hub-call-inventory/V10.md), in 8,342 sessions of nine slots over 40 people.
 - `many`: 400 subscriptions - 100 own ones, 200 of the workspace, 100 others the caller used - with 24 slots of two
-  people each."""
+  people each.
+
+A chosen span is ordered and fetched (SUB-USAGE-ORDER, ADR-103 section 9): 30 days of that use, read from the
+five-minute rows alone, as a span from before the sums per hour. Its figures take longer than 100 ms to make; every
+request - the one that leaves the order, those that find it in work and the one that fetches the answer - and every
+statement of the work stay within them. So do those of a client that names no order and repeats its request (an agent
+tool from before SUB-USAGE-ORDER)."""
 
 from __future__ import annotations
 
 import secrets
+import time
 from datetime import timedelta
 from functools import partial
 from typing import Any
@@ -20,6 +27,7 @@ from typing import Any
 import pytest
 from psycopg.types.json import Jsonb
 
+from agent_hub.crypto.encoding import format_time
 from agent_hub.http import timing
 from agent_hub.subscriptions.outbox import slot_of
 from tests.platform.hub.conftest import HubDatabase
@@ -33,8 +41,12 @@ ROUTE = "/v1/me/subscriptions/usage"
 CALLS = 40
 OF_TASK = 200
 """The sessions of one task, on as many subscriptions."""
-WEEK = 7 * 24 * 12
-"""The five-minute slots of a week."""
+DAY = 24 * 12
+"""The five-minute slots of a day."""
+WEEK = 7 * DAY
+LONG_DAYS = 30
+ORDERS = 5
+"""How often each long span is ordered, by a client that names its order and by one that does not."""
 _SESSIONS = (
     "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, depth, state, created_at, ended_at)"
     " SELECT i, t.id, t.org_id, t.wg_id, t.owner_id, 0, 'stopped', %(now)s, %(now)s"
@@ -107,6 +119,74 @@ def seed(meter: Meter, database: HubDatabase, shape: str) -> tuple[int, int]:
         records += _records(meter, connection, reader, 100)
         uses = [(record, person.id, 1) for record in records for person in (writer, reader)]
         return len(records), _use(meter, connection, uses, 24)
+
+
+def seed_days(meter: Meter, database: HubDatabase, days: int) -> tuple[list[str], int]:
+    """82 subscriptions of the workspace with `days` days of the use of `week`: them and the five-minute rows."""
+    writer, reader = meter.scene.writer, meter.scene.reader
+    with database.connect(database.writer_role, autocommit=True) as connection, connection.transaction():
+        records = _records(meter, connection, reader, 82, shared=True)
+        people = [writer.id, reader.id, *(new_id() for _ in range(38))]
+        ago = days * DAY - 12
+        uses = [
+            (records[at % 82], people[(at // 82) % 40], 1 + (at * 37) % ago) for at in range(75_073 // 9 * days // 7)
+        ]
+        return records, _use(meter, connection, uses, 9)
+
+
+def _ordered_times(at_hub: AtHub, meter: Meter, query: str, *, named: bool = True) -> tuple[list[float], Any]:
+    """The time of every request of one order at the hub, and the answer it gave; not `named`: of a client that
+    repeats its request instead of naming the order."""
+    writer, times, order = meter.scene.writer, [], "&order=new" if named else ""
+    until = time.monotonic() + 60
+    while True:
+        meter.hub.app.state.hub.limiter._buckets["session"].clear()
+        answers: list[Any] = []
+        read = partial(writer.browser.get, f"{ROUTE}?{query}{order}", extensions={"one_answer": True})
+        times.append(at_hub.once(lambda read=read, answers=answers: answers.append(read())))
+        [answer] = answers
+        assert answer.status_code == 200 or (not named and answer.status_code == 429), answer.text
+        body = answer.json()
+        if answer.status_code == 200 and "order" not in body:
+            return times, body
+        assert time.monotonic() < until
+        if named:
+            order = f"&order={body['order']['id']}"
+        time.sleep(0.02)
+
+
+@pytest.mark.timing
+@pytest.mark.timeout(900)
+def test_a_long_span_is_ordered_and_every_request_and_statement_stays_within_100_ms(
+    meter: Meter, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    records, rows = seed_days(meter, migrated_db, LONG_DAYS)
+    tables = ("credential", "subscription_usage", "subscription_usage_hour", "subscription_use", "session")
+    quiet(migrated_db, *(f"hub.{table}" for table in tables))
+    at_hub = AtHub(meter, monkeypatch)
+    [(task, session)] = meter.rows("SELECT task_id::text, min(id::text) FROM hub.session GROUP BY 1 ORDER BY 1 LIMIT 1")
+    span = f"period=range&since={format_time(meter.hub.clock() - timedelta(days=LONG_DAYS))}"
+    over = []
+    for asked, narrow in (("all", ""), ("one", f"&subscription={records[0]}"), ("task", f"&task={task}"),
+                          ("session", f"&session={session}")):  # fmt: skip
+        held = timing.Timings()
+        monkeypatch.setattr(timing, "TIMINGS", held)
+        times, entries = [], 0
+        for at in range(2 * ORDERS):
+            found, body = _ordered_times(at_hub, meter, span + narrow, named=at % 2 == 0)
+            assert len(found) > 1  # the first request leaves the order and never holds the figures
+            times += found
+            entries = len(body["subscriptions"])
+        assert entries >= {"all": 82, "task": 2}.get(asked, 1)
+        longest = max(item.largest for item in held.snapshot().statements)
+        figures = (
+            f"SUB-USAGE-ORDER GET {ROUTE} (range, {asked}: {LONG_DAYS} days, {rows} rows, {entries} subscriptions):"
+            f" slowest of {len(times)} requests {max(times) * 1000:.1f} ms, longest statement {longest * 1000:.1f} ms"
+        )
+        print("\n" + figures)
+        if longest >= BOUND or max(times) >= BOUND:
+            over.append(figures)
+    assert over == []
 
 
 @pytest.mark.timing

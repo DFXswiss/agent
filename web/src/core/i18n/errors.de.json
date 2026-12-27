@@ -16,7 +16,7 @@
   },
   "agent_exited": {
     "title": "Agent beendet",
-    "body": "Claude Code wurde unerwartet beendet.",
+    "body": "Das Agentenprogramm wurde unerwartet beendet.",
     "action": "Starte den Task noch einmal."
   },
   "agent_gen_mismatch": {
@@ -26,7 +26,7 @@
   },
   "agent_start_failed": {
     "title": "Agent nicht gestartet",
-    "body": "Claude Code konnte nicht gestartet werden.",
+    "body": "Das Agentenprogramm konnte nicht gestartet werden.",
     "action": "Starte den Task noch einmal."
   },
   "already_assigned": {
@@ -681,7 +681,7 @@
   },
   "question_needs_reason": {
     "title": "Nicht an eine Person weitergegeben",
-    "body": "Eine Session unterbricht ihre Arbeit nicht mit Fragen. Sie entscheidet selbst, konsistent zum Bestehenden, und hält die Entscheidung mit ihrem Grund fest. Was nur eine Person kann, hält sie als offenen Schritt mit seinem Grund fest; er steht auf der Startseite dieser Person.",
+    "body": "Eine Session unterbricht ihre Arbeit nicht mit Fragen. Sie entscheidet selbst, konsistent zum Bestehenden, und hält die Entscheidung mit ihrem Grund fest. Sie gibt nichts an eine Person ab: Was ihr technisch unmöglich ist, steht als ein Satz in ihrer letzten Antwort.",
     "action": "Keine Aktion nötig. Die Session arbeitet weiter."
   },
   "quota_exceeded": {

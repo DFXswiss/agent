@@ -16,10 +16,10 @@ the condition's reason.
   request never asks it (`agent_hub.mergepolicy.engine`). It comes first of the conditions on the facts, so everybody
   sees at once that a person merges it; what else the head misses (`beside_author`) still decides the start of its light
   checks and what its task is told.
-- `waits_for`, `earlier_open` (`agent_hub.automerge.holds`): the pull request carries a label `waits-for:<login>`, or
-  its line `Merge order` names an earlier pull request that is still open. They come before `draft`, so a held draft
-  shows what it waits for, and hold Ready as well as the merge, whoever asked for it (`ready_wanted`,
-  `agent_hub.operations.readying.refusal_of`).
+- `waits_for`, `earlier_open` (`agent_hub.automerge.holds`): the pull request waits for a person
+  (`agent_hub.personwaits`), or its line `Merge order` names an earlier pull request that is still open. They come
+  before `draft`, so a held draft shows what it waits for, and hold Ready as well as the merge, whoever asked for it
+  (`ready_wanted`, `agent_hub.operations.readying.refusal_of`).
 - `release_base`: the base is one of the release branches the hub names (`base_release`), a base of `a38.exclude`
   (`base_excluded`), a base of a release rule (`base_release_rule`), or the repository's default branch while the
   trusted `.github/pr-guard.json` does not list it in `auto_merge.bases` (`base_default` without `base_listed`: a
@@ -230,7 +230,8 @@ class Facts:
     switch `records_decide` (`review_columns.HELD_AT`): no review comment releases it there, the Review 1 record of
     exactly the head newer than it does (`review_columns.released`); None in every other build."""
     waits_for: bool = False
-    """A label `waits-for:<login>` as the deciding statement read it (`agent_hub.automerge.holds.FACTS`)."""
+    """The pull request waits for a person (`agent_hub.personwaits`) as the deciding statement read it
+    (`agent_hub.automerge.holds.FACTS`)."""
     earlier_open: bool = False
     """An earlier pull request the line `Merge order` names is open, read by the same statement."""
     from_admin: bool = False

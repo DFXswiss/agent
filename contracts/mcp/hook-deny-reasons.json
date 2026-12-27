@@ -11,8 +11,8 @@
     {
       "id": "question_needs_reason",
       "rule": 2,
-      "text": "AskUserQuestion was not passed to a person: a session asks no question. Decide it yourself: evaluate how the repository and the platform already solve the same kind of thing, decide by the principle 'consistent with what exists, and professional' - your recommendation is the decision -, record it with its reason (in the pull request text, or in your answer when there is no pull request) and go on. What only a person can do (a login, a missing right or secret, a reserved approval, spending money, an irreversible step, a contradiction to an explicit order, a security message) is an open step: do everything else first, then record it with request_operation type person.request for that person (the task owner is task.owner.id of get_context), naming what to do, why only a person can do it and the link or command.",
-      "when": "AskUserQuestion of a main session: a session asks no question, so it is refused and nobody is asked (ADR-2911)"
+      "text": "AskUserQuestion was not passed to a person: a session asks no question, hands nothing to a person and waits for none. Do the work: evaluate how the repository and the platform already solve the same kind of thing, decide by the principle 'consistent with what exists, and professional' - your recommendation is the decision, so carry it out -, record it with its reason (in the pull request text, or in your answer when there is no pull request) and go on. What is technically impossible for you (a merge into main, a passkey, a right you lack) stays undone: finish everything else and say in your last answer in one plain sentence what you did not do and why. Never look for a way around a protection.",
+      "when": "AskUserQuestion of a main session: a session turns to no person, so it is refused and nobody is asked (ADR-2911)"
     },
     {
       "id": "tool_forbidden_unnamed",

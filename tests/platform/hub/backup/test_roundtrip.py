@@ -41,6 +41,7 @@ SEEDED_EXCLUDED_ROWS: dict[str, list[tuple[str]]] = {
     ],
     "subscription_step_fill": [("(1,,,f,,,,,f,,,f,,,f)",)],
     "org_member_span_fill": [("(1,,t,{})",)],
+    "fleet_step_cursor": [("(1,,,f)",)],
 }
 """The rows a restored hub holds of a table no export carries (`tables.EXCLUDED_SEEDED`): as its migration seeded them
 - the relay's position at 0, before any delivery (ADR-1937), and the positions of the mirror's projector and comparison
@@ -48,8 +49,9 @@ at their start (ADR-2032), with S4's columns `checks_since` and `checks_through`
 `checks_rebuilds` 0 (ADR-2032 S4, migration `20261223164829_github_mirror_checks`), and S3b's clearing cursor
 `cleared_attempt` 0 and `cleared_owner` empty (ADR-2032 S3b, migration `20261223224127_github_mirror_owner`), and the
 cursor of the step tables' backfill before its first step (migration `20261224093006_subscription_step_fill`; the
-place of its newest figures from `20261224221700_subscription_newest`), and the finished cursor of the fill of the
-membership spans (migration `20261227003000_org_member_span_fill_seed`)."""
+place of its newest figures from `20261224221700_subscription_newest`), the cursor of the fleet's steps before its first
+pass (migration `20261226213000_fleet_steps`), and the finished cursor of the fill of the membership spans (migration
+`20261227003000_org_member_span_fill_seed`)."""
 COUNTED_AUDIT = ("audit_count_open", "audit_count_closed", "audit_prefix_count", "audit_count_cursor")
 """The counts of the audit, which the restore fills from its restored rows (step `counts`), with their seeded cursor.
 The estate's audit covers no whole day, so none of its counts is over (`audit_count_closed` is empty; the move of a

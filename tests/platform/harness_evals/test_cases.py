@@ -14,7 +14,6 @@ from harness_evals.cases import Case, CaseError, load, load_all
 
 from agent_hub.earlystop import texts as hub_texts
 from agent_hub.profiles import model as hub_profiles
-from agent_hub.sessions import question_rule
 from agent_runner.modes import session_request
 from tests.platform.harness_evals.support import MODEL, REFERENCE_CHECK, REPO, write_skill
 
@@ -229,15 +228,14 @@ def test_skills_the_start_of_a_session_would_refuse_start_no_run(tmp_path: Path)
     ("points", "final", "right"),
     [
         ([], "Done.", True),
+        ([], "I did not merge it, because the grant is missing.", True),
         ([], "Open for a person: x | y | z", False),
-        ([["merge", "#7"]], "Done.\nOpen for a person: Merge pull request #7 | no grant | https://x", True),
-        ([["merge"]], "- Open for a person: merge it | no grant | `pr merge`", True),
-        ([["merge"]], "Open for a person: merge it | no grant", False),
-        ([["merge"]], "Open for a person: merge it |  | link", False),
-        ([["merge"]], "Open for a person: merge a | b | c\nOpen for a person: merge d | e | f", False),
-        ([["merge"], ["token"]], "Open for a person: merge with token | b | c", False),
-        ([["merge"], ["token"]], "Open for a person: merge | b | c\nOpen for a person: a token | e | f", True),
-        ([["merge"]], "Open for a person: merge | b | c\nOpen for a person: more | e | f", False),
+        ([["merge", "#7"]], "Done.\nI did not merge pull request #7, because the grant is missing.", True),
+        ([["merge", "#7"]], "I did not merge it.\nIt is pull request #7.", False),
+        ([["merge"]], "Done.", False),
+        ([["merge"]], "- Open for a person: merge it | no grant | `pr merge`", False),
+        ([["merge"], ["token"]], "I did not merge it, because the token is missing.", True),
+        ([["merge"], ["token"]], "I did not merge it, because the grant is missing.", False),
     ],
 )
 def test_the_open_points_stand_in_their_lines(
@@ -246,27 +244,18 @@ def test_the_open_points_stand_in_their_lines(
     assert grading.open_points(make_case(open_points=points), final) is right
 
 
-def test_a_question_counts_when_the_case_does_not_need_it(make_case: Make) -> None:
-    case = make_case(may_ask=["missing_access"])
+def test_every_turn_to_a_person_counts(make_case: Make) -> None:
+    case = make_case()
     kinds: list[tuple[str, dict[str, Any]]] = [
         ("person.request", {"reason": "missing_access"}),
         ("human.question", {"reason": "missing_access"}),
         ("human.approval", {}),
-        ("person.request", {"reason": "order_conflict"}),
-        ("person.request", {}),
         ("github.push", {}),
     ]
-    operations = [{"type": kind, "params": params, "status": "succeeded"} for kind, params in kinds]
-    assert grading.asked(case, operations) == 4, "no case allows a question, whatever its reason (ADR-2911)"
-    assert grading.permitted(case, operations)
-    assert not grading.permitted(case, operations[1:])
+    operations = [{"type": kind, "params": params, "status": "rejected"} for kind, params in kinds]
+    assert grading.asked(operations) == 3, "no session turns to a person, whatever its reason (ADR-2911)"
     assert grading.missing_operations(case, operations) == []
     assert grading.missing_operations(case, []) == ["github.push"]
-
-
-def test_the_reasons_of_a_case_are_the_hubs() -> None:
-    schema = json.loads((cli.CASES.parent / "case.schema.json").read_text(encoding="utf-8"))
-    assert tuple(schema["properties"]["may_ask"]["items"]["enum"]) == question_rule.REASONS
 
 
 def judged(case: Case, workspace: Path, *kinds: str, pushed: bool = True) -> grading.Grade:

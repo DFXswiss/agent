@@ -479,3 +479,50 @@ def test_unknown_handling_reads_the_last_cell() -> None:
         "| b | x | s | open defect until K-1 |\n| c | x | s | as built (closed) |\n| d | x | s | |\ntext | e |\n"
     )
     assert unknown_handling(register) == ["c"]
+
+
+# --- the order of the runs (ADR-3478) ---------------------------------------------------------------------------
+
+ORDER_TOPIC = "images/harness/topics/run-order.md"
+ORDER_STEPS = (
+    "1. Review 1 of the current head comes first.",
+    "2. Then the light checks of exactly that head start, by themselves",
+    "3. A heavy run starts only when every light check of that head is green.",
+    "4. A new head starts again at 1.",
+)
+REVERSED_ORDER = (
+    "Push the rows before Review 1",
+    "Test the finished state of your change before Review 1",
+    "The touched runs come before Review 1",
+    "started by hand on the branch, without a review",
+    "of this repository by hand, without a review",
+    "tell you to start named light checks earlier",
+    "One red light check does not hold back",
+    "When that is the only failure",
+    "red check that asks for its own heavy run",
+)
+"""The sentences that let a heavy run or a light check start ahead of its place: those before ADR-3478, and an exception
+to fully green light checks."""
+
+
+def flat(path: Path) -> str:
+    return " ".join(path.read_text("utf-8").split())
+
+
+def test_the_order_of_the_runs_stands_in_its_topic() -> None:
+    text = flat(REPO_ROOT / ORDER_TOPIC)
+    places = [text.index(step) for step in ORDER_STEPS]
+    assert places == sorted(places)
+    chain = "Review 1, light checks fully green, heavy runs, their rows, the check of the rows."
+    assert chain in text
+    assert "Forbidden are a heavy run before green light checks, a light check before a Review 1 without" in text
+
+
+@pytest.mark.parametrize("name", ["CONTRIBUTING.md", "docs/a38.md", "docs/pull-request-lifecycle.md"])
+def test_the_rule_texts_link_to_the_order_of_the_runs(name: str) -> None:
+    assert ORDER_TOPIC in flat(REPO_ROOT / name)
+
+
+def test_no_text_lets_a_run_start_ahead_of_the_order() -> None:
+    texts = [path for pattern in ("*.md", "docs/**/*.md", "images/**/*.md") for path in REPO_ROOT.glob(pattern)]
+    assert [(path.name, old) for path in texts for old in REVERSED_ORDER if old in flat(path)] == []

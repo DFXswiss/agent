@@ -2,11 +2,12 @@
 
 Status: Accepted (2026-12-26), decision of the owner of that day.
 It amends point 2 of [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md) and the start of a run by [ADR-2663](2663-one-row-per-heavy-test-run.md): beside `test.run`, a workflow starts single heavy test runs.
+Its point 1 is amended by [ADR-3478](3478-review-1-then-the-light-checks-then-the-heavy-runs.md): on a pull request the workflow starts only after a Review 1 without a defect and once every light check of the head is green.
 
 - [KONZEPT](../KONZEPT.md): [E-54](../KONZEPT.md#e-54), [E-59](../KONZEPT.md#e-59)
 - Deviates from DESIGN.md: no
 - Summary: `due-tests.yml` runs exactly the heavy test runs a branch touches, or the ones a person names, one after the other on one GitHub-hosted runner.
-  Only a person starts it, or an agent on a person's order.
+  Only a person starts it, or an agent on a person's order, and on a pull request only after Review 1 and the light checks.
   It prints the lines for `scripts/due_tests.py enter`; the author commits the rows.
 
 (Numbered after its pull request, `adr/README.md`.)
@@ -23,6 +24,7 @@ It amends point 2 of [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-te
 
 1. `.github/workflows/due-tests.yml` starts only by `workflow_dispatch`, on any branch.
    A person starts it, or an agent on a person's order; no pull request event, label, comment, push or schedule does, so [ADR-902](902-no-ci-before-review-1.md) stays as it is.
+   On a pull request it starts after a Review 1 without a defect and green light checks of the head ([ADR-3478](3478-review-1-then-the-light-checks-then-the-heavy-runs.md)).
 2. `scripts/due_tests.py select` names the runs: those the change since `origin/develop` touches, renewed or not, or those of the input `runs`.
    The names in the input are separated by `;`, because a name may hold a comma.
    A name that is no run fails the workflow before anything is prepared.
@@ -33,7 +35,7 @@ It amends point 2 of [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-te
 6. The lines of the runs stand in the job summary, in the log and in the artifact `due-tests`, also after a red run, a cancelled one or the time limit.
    The workflow commits nothing and holds only `contents: read`.
 7. It posts no commit status, unlike the heavy suites of [ADR-2111](2111-dispatched-runs-report-a-commit-status.md).
-   What counts is the row in `docs/platform/test-results.csv`, which the light check judges; a status would hold the head a second time for the same fact.
+   What counts is the row in `docs/platform/test-results.csv`, which the check `heavy test rows` judges; a status would hold the head a second time for the same fact.
 8. A newer start on the same branch cancels the older one, as for the heavy suites.
    A newer commit does not: a line is bound to the test files and commands of its run, and `enter` refuses it when they changed.
 9. It is no suite: `tests/platform/heavy-suites.json` stays as it is, and `heavy-results.yml` does not call it.
@@ -45,6 +47,7 @@ It amends point 2 of [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-te
 - GitHub ends a hosted job after 360 minutes; the runs get 330 of them.
   What did not finish has no line and is started again by its name.
 - The check run of a red or cancelled run stays on the commit it ran on; the commit with the rows is a new head without it.
+  That head needs its own Review 1 and light checks ([ADR-3478](3478-review-1-then-the-light-checks-then-the-heavy-runs.md)).
 - GitHub offers the start only once the file is on the default branch, and runs the file of the branch it is started on.
   So a branch created before this decision takes `develop` once first.
 - The operation `github.workflow_dispatch` of the platform does not allow this workflow ([ADR-1259](1259-sessions-start-allowed-workflows.md)); a session there keeps `test.run`, and a person starts the workflow.
