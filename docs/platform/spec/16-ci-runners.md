@@ -2534,6 +2534,13 @@ An administrator names the task and the share of every device's VM memory that s
    People's work may still arrive beside it; the VM checks itself for a disturbance and reports a disturbed row as not finished.
 2. **Start**: the device reads the job in `measuring` of its desired state, claims it (`POST /v1/device/measuring-jobs/{id}/start`) and obtains the VM only with the order it gets.
    The order names the task and session the placement was made for; when the administrator named another task before the start, nothing starts and the job is placed again.
+   The VM downloads the commit itself, as that of a placed check does, and gets no credential (`agent_runner.ci.measuring`).
+   It runs the platform's program (`agent_runner.ci.measuring_program`), which knows no repository.
+   `.agent/measuring.json` of the commit names the commands that prepare the VM (`setup`) and, per list, renew one row (`run`) and enter the results (`enter`, `file`).
+   It also names how a line with a result begins (`line`) and what in it says that the result is bad (`fail`, or `milliseconds` over 100).
+   A row without such a line has no result, and nothing runs twice.
+   Around every endpoint the program times a fixed piece of work of its own.
+   When that took more than twice its fastest, something else was at work on the device, and the value is left out as not finished.
 3. **End**: it reports the end once (`POST /v1/device/measuring-jobs/{id}/end`).
    A VM it refused costs nothing and waits for another device; one the platform lost keeps its finished rows and is repeated once for the others.
    A device ends the VM of a job its state lists no more.
