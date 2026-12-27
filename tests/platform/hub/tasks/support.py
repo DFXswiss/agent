@@ -31,8 +31,6 @@ from tests.platform.hub.seeding import storing
 CAPACITY = {
     "vm_memory_budget_mib": 65536,
     "vm_memory_used_mib": 8192,
-    "vm_slots_total": 8,
-    "vm_slots_free": 7,
     "pool_ready": 2,
 }
 LOAD = (25, 13)

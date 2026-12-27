@@ -32,6 +32,7 @@ import { TimeLabel } from '../../calm/TimeLabel';
 import { type UrlFilters, useQueryParam, useUrlFilters } from '../../calm/useQuery';
 import { useLiveReload } from '../../hooks/useLiveReload';
 import { useI18n } from '../../i18n';
+import { PickerSelect } from '../../lists/PickerSelect';
 import type { RowProps } from '../../lists/WindowedList';
 import { knownPersonName } from '../../names/names';
 import { useAppEnv } from '../../shell/context';
@@ -248,20 +249,21 @@ function MilestoneFilters({
         <label htmlFor={wgId} className={`${FIELD_LABEL} truncate`}>
           {t('milestone.filter.wg')}
         </label>
-        <select
+        <PickerSelect
           id={wgId}
           className={`${FIELD_CONTROL} truncate pr-10`}
+          options={[
+            { value: '', label: t('calm.filter.all') },
+            ...workgroups.map((id) => ({
+              value: id,
+              label: page.directory.workgroups.get(id) ?? t('milestone.wg.unnamed'),
+            })),
+          ]}
           value={wg}
-          onChange={(event) => onWg(event.target.value === '' ? null : event.target.value)}
-          data-testid="milestones.filter.wg"
-        >
-          <option value="">{t('calm.filter.all')}</option>
-          {workgroups.map((id) => (
-            <option key={id} value={id}>
-              {page.directory.workgroups.get(id) ?? t('milestone.wg.unnamed')}
-            </option>
-          ))}
-        </select>
+          onChange={(next) => onWg(next === '' ? null : next)}
+          testId="milestones.filter.wg"
+          overlay
+        />
       </span>
       <span className={SELECT_FIELD}>
         <label htmlFor={sortId} className={`${FIELD_LABEL} truncate`}>

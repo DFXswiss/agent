@@ -91,8 +91,6 @@ def test_capacity_changes_the_reason_and_then_places(desk: Desk, published: Memo
     full = {
         "vm_memory_budget_mib": 8,
         "vm_memory_used_mib": 8,
-        "vm_slots_total": 8,
-        "vm_slots_free": 0,
         "pool_ready": 0,
         "memory_measured_free_mib": 0,
     }
@@ -152,14 +150,14 @@ def test_a_session_that_changed_meanwhile_is_skipped(desk: Desk, monkeypatch: py
     _, session = waiting(desk)
     desk.online(desk.scene.device)
     context = desk.hub.app.state.hub
-    real = transitions.lock_session
+    real = transitions.try_lock_session
 
     def concurrent(connection: Any, session_id: Any) -> Any:
         """Another writer placed the session between the list and the lock."""
         connection.execute("UPDATE hub.session SET state = 'failed' WHERE id = %s", (session_id,))
         return real(connection, session_id)
 
-    monkeypatch.setattr(reschedule, "lock_session", concurrent)
+    monkeypatch.setattr(reschedule, "try_lock_session", concurrent)
     assert reschedule.reschedule(context, [UUID(desk.wg)]) == 0
     assert desk.session(session)["device_id"] is None
     with desk.hub.pool.connection() as connection:
@@ -170,8 +168,6 @@ def test_without_assigned_devices_the_reason_is_no_device(desk: Desk) -> None:
     full = {
         "vm_memory_budget_mib": 8,
         "vm_memory_used_mib": 8,
-        "vm_slots_total": 8,
-        "vm_slots_free": 0,
         "pool_ready": 0,
         "memory_measured_free_mib": 0,
     }
@@ -191,7 +187,8 @@ def test_signals_without_context_or_with_a_closed_pool_do_nothing(desk: Desk, mo
     signals.emit("device.presence", device_id=UUID(desk.scene.device.id), online=1)
     # ADR-2431: the attempts a credential write left for the worker wait for the job's `catch_up` as well
     signals.emit("sessions.model_retry", owner_id=UUID(desk.scene.writer.id))
-    assert not scheduler_signals._pending
+    assert not scheduler_signals._PLACING.pending
+    assert not scheduler_signals._WRITING.pending
 
     class Closed:
         closed = True
@@ -249,6 +246,7 @@ def test_a_failing_catch_up_is_logged_and_the_sweep_still_places(
     monkeypatch.setattr(model_retry, "catch_up", broken)
     with caplog.at_level(logging.ERROR, logger="agent_hub.scheduler"):
         assert jobs.sweep(desk.hub.app.state.hub) == 1
+        scheduler_signals.wait()
     assert "could not be caught up" in caplog.text
     assert desk.session(session)["device_id"] == desk.scene.device.id
 
@@ -274,8 +272,8 @@ def test_a_failing_signal_entry_is_logged_and_the_drain_goes_on(
         scheduler_signals.wait()
     assert "scheduler.signal_failed work=run" in caplog.text
     assert ran == [(reschedule.BY_WG, (wg,))]
-    assert not scheduler_signals._pending
-    assert not scheduler_signals._drain
+    assert not scheduler_signals._PLACING.pending
+    assert not scheduler_signals._PLACING.drain
 
 
 def test_registrations_are_discovered() -> None:
@@ -410,8 +408,6 @@ def test_placements_are_booked_on_the_candidates(desk: Desk) -> None:
     one = {
         "vm_memory_budget_mib": 8192,
         "vm_memory_used_mib": 0,
-        "vm_slots_total": 8,
-        "vm_slots_free": 1,
         "pool_ready": 0,
         "memory_measured_free_mib": 8192,
     }

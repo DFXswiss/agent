@@ -61,6 +61,7 @@ This replaces the first version of this ADR in the same pull request, which keye
 | Coordinator carry-over and scope | the task's `org_id` |
 | Central builds `centralbuilds.jobs` | the rule's task's `org_id` |
 | Glance stages `glance.check` | the pull's `org_id` |
+| Skipped tests `pulls.skips` | the row's `org_id`, also for a public archive |
 | Merge writer `merging.github_writer` | the request's `org` |
 | Coordinator writes `coordinator.writes` | the task's `org_id`, in its scope |
 | Device build orders | only heads read in scope |
