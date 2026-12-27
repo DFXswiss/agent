@@ -111,15 +111,20 @@ export const NEED_BLOCKERS = ['mailbox_missing', 'human_check', 'login_failed', 
 export const needStatus = (found: Need): Status =>
   found.blocker === null ? 'renewing' : found.blocker === 'human_check' ? 'check_needed' : 'login_needed';
 
+/** The need of a reading the provider refused at `at` (`Reading.unreadable`) where the hub names none beside it (an
+ *  older hub, or two reads of two instants): as the hub stores it (ADR-1892 section 6f), since that reading. */
+export const refusedNeed = (at: number): Need => ({ cause: 'unreadable', blocker: 'manual', since: at });
+
 /** A status that asks its owner to act ("Needs your decision"). */
 export const asksOwner = (status: Status): boolean => status === 'login_needed' || status === 'check_needed';
 
-/** The one rule of every number and list of the subscriptions that ask their owner to act: a row whose key the hub
+/** The one rule of every number and list of the subscriptions that ask the reader to act: a row whose key the hub
  *  names in `owner_requests` of its summary (`asking`, `Summary.asking`; the hub counts the tile "Needs a decision" by
  *  the same rule) - never what the browser derives itself. Only from a hub that names none (`asking` null: an older
- *  hub, or its summary not read) a row whose status asks (`asksOwner`). */
+ *  hub, or its summary not read) a row whose status asks (`asksOwner`), never one of another owner: only its owner can
+ *  log it in (ADR-1892 section 6f). */
 export function ownerAsks(asking: readonly string[] | null): (row: SubscriptionRow) => boolean {
-  if (asking === null) return (row) => asksOwner(row.status);
+  if (asking === null) return (row) => row.source !== 'shared' && asksOwner(row.status);
   const named = new Set(asking);
   return (row) => named.has(row.key);
 }
@@ -308,10 +313,12 @@ function sharedOwner(value: unknown, use: Use): string | null | undefined {
  * and is titled by that address once the load opened it (`shared.address`); the owner of one shared with an organization is named by its member name of that organization (`shared.owner`,
  * ADR-754); their use is `via` (the hub counts them in "DFX Workspace", never
  * "view only"); the reading (without its device) as for an own record – their figures are the hub's (`summary.ts`) –;
- * the hub lists every one, never cut (ADR-788 section 2 l; the page windows them). The hub's `mine` and `tasks` are not
- * read: the user's own use and tasks are on "Who used how much" (rule E-61). An older hub sends none (and its
- * `shared_truncated` is not read); a malformed item, a repeated ID and one without an address are left out (one whose
- * address only does not open here stays).
+ * the hub's `need` as its owner reads it (ADR-1892 section 6f), and for a refused reading without one (an older hub)
+ * the need that reading itself says (`refusedNeed`), so such a row is never shown as not measured; the hub lists every
+ * one, never cut (ADR-788 section 2 l; the page windows them). The hub's `mine` and `tasks` are not read: the user's
+ * own use and tasks are on "Who used how much" (rule E-61). An older hub sends none (and its `shared_truncated` is not
+ * read); a malformed item, a repeated ID and one without an address are left out (one whose address only does not open
+ * here stays).
  */
 export function sharedRows(body: unknown): SubscriptionRow[] {
   if (!isRecord(body) || !Array.isArray(body.shared)) return [];
@@ -323,6 +330,8 @@ export function sharedRows(body: unknown): SubscriptionRow[] {
     const hub = hubAddress(item.address);
     if (owner === undefined || hub === null) return [];
     seen.add(item.id);
+    const read = reading(item.reading);
+    const found = need(item.need) ?? (read?.unreadable === true ? refusedNeed(read.fetchedAt) : null);
     return [
       {
         key: item.id,
@@ -334,13 +343,13 @@ export function sharedRows(body: unknown): SubscriptionRow[] {
         name: null,
         note: null,
         email: null,
-        status: 'measured',
+        status: found !== null ? needStatus(found) : 'measured',
         code: null,
         use,
         state: null,
-        reading: reading(item.reading),
+        reading: read,
         changedAt: null,
-        need: null,
+        need: found,
         mailbox: false,
         shared: { owner, hub, address: null },
       },

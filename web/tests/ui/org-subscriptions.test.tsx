@@ -91,6 +91,10 @@ describe('the rows and the notices of an organization (ADR-1892)', () => {
     expect(within(row(A)).getByTestId('orgsubs.row.name')).toHaveTextContent(ORG_MAILBOX.email);
     expect(within(row(A)).getByTestId('orgsubs.row.detail')).toHaveTextContent('Tessa');
     expect(within(row(A)).getByTestId('orgsubs.row.need')).toHaveAttribute('data-blocker', 'human_check');
+    // the cause beside what stops the platform, as the owner's own list says it
+    expect(within(row(A)).getByTestId('orgsubs.row.need')).toHaveTextContent(
+      /^the login has ended · the provider asks for a check for humans$/,
+    );
     expect(within(row(A)).getByTestId('orgsubs.row.org')).toHaveAttribute('data-org', t.org);
     expect(within(row(B)).getByTestId('orgsubs.row.name')).toHaveTextContent(/^team@example\.com$/);
     expect(within(row(C)).getByTestId('orgsubs.row.name')).toHaveTextContent(new RegExp(`^${C}$`));

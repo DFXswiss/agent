@@ -2690,7 +2690,7 @@ describe('the (i) of every figure (2026-12-02), with the numbers of the hub', ()
     expect(texts(why, 'subscriptions.why.left')).toEqual([
       'not verifiable, never usable: 1',
       'measurement failed: 1',
-      'last measurement not possible, none to count yet: 1',
+      'the provider does not show the quota: 1',
     ]);
     // each one's own row on the list says its figure or why it has none
     for (const named of ['@', 'team-a', 'team-b', id(4), id(7)]) expect(why).not.toHaveTextContent(named);
@@ -2724,7 +2724,7 @@ describe('the (i) of every figure (2026-12-02), with the numbers of the hub', ()
       '1.034 nicht prüfbar',
       'Handlung nötig: 1.002',
       '÷ 1.150 =',
-      'noch nicht gemessen: 1.050',
+      'Messung fehlgeschlagen: 1.050',
     ],
   ] as const)(
     'writes the numbers of a total above 1,000 as the language does: %s',

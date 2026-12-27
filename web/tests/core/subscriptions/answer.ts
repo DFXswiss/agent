@@ -579,8 +579,9 @@ export function assertRecordOrder(list: Json, found: Json): void {
 /**
  * What the hub's `need_of` allows for the items of a list of `GET /v1/me/subscriptions` on its own (for a test that
  * serves no summary beside it; `assertListPair` runs it too): a need `provider_refused` is the hub's own and has the
- * blocker `manual`; a need `unreadable` too, with an unreadable reading and `since` its `fetched_at`; and an item whose
- * reading is unreadable always has a need - the device's stored one, `provider_refused`, or else `unreadable`.
+ * blocker `manual`; a need `unreadable` too, with an unreadable reading and `since` the first refusal, so never after
+ * the `fetched_at` of that reading (ADR-1892 section 6f); and an item whose reading is unreadable always has a need -
+ * the device's stored one, `provider_refused`, or else `unreadable`.
  */
 export function assertListItems(list: Json): void {
   for (const item of list.subscriptions as Json[]) {
@@ -588,11 +589,14 @@ export function assertListItems(list: Json): void {
     const reading = (item.reading as Json | null | undefined) ?? null;
     if (reading?.unreadable === true)
       expect(need ?? null, `the need of ${String(item.id)} with an unreadable reading`).not.toBeNull();
-    if (need?.cause === 'unreadable')
-      expect(
-        { blocker: need.blocker, unreadable: reading?.unreadable, since: need.since },
-        `the need of ${String(item.id)} from its unreadable reading`,
-      ).toEqual({ blocker: 'manual', unreadable: true, since: reading?.fetched_at });
+    if (need?.cause === 'unreadable') {
+      const label = `the need of ${String(item.id)} from its unreadable reading`;
+      expect({ blocker: need.blocker, unreadable: reading?.unreadable }, label).toEqual({
+        blocker: 'manual',
+        unreadable: true,
+      });
+      expect(Date.parse(String(need.since)), label).toBeLessThanOrEqual(Date.parse(String(reading?.fetched_at)));
+    }
     if (need?.cause === 'provider_refused') expect(need.blocker, `blocker of ${String(item.id)}`).toBe('manual');
   }
 }
@@ -608,7 +612,7 @@ export function assertListItems(list: Json): void {
  *   stubs keep no other limit - the primary record's device limit (`quota_limit`), which `own_release` adds with its
  *   own end - and such a stub fails this check; one the hub does not verify has no state;
  * - a verified record's `state` (`fable_state` in the variant `fable`) of the list, where the stub names one, is the
- *   summary row's: `usable` or `exhausted`, with its release (`usage_of`);
+ *   summary row's: `usable` or `exhausted` (`other` with the need `unreadable`), with its release (`usage_of`);
  * - a record of the summary has the list's reading: `measured_at` its `fetched_at` (none without one), unless it takes
  *   a token file's reading (`by_file`, `subscription_rows`);
  * - a verified record of the summary is in `owner_requests` exactly when its item's need names a blocker (`owner_keys`
@@ -642,7 +646,10 @@ export function assertListPair(list: Json, found: Json, options: PairOptions = {
         expect(
           { state: row.state, release: time(row.release) },
           `the state of ${String(item.id)} in the variant ${name}`,
-        ).toEqual({ state: state.usable === true ? 'usable' : 'exhausted', release: time(state.release) });
+        ).toEqual({
+          state: state.usable === true ? 'usable' : need?.cause === 'unreadable' ? 'other' : 'exhausted',
+          release: time(state.release),
+        });
     }
     if (need?.cause !== 'provider_refused' || reading === null) continue;
     for (const { name, variant } of variants) {

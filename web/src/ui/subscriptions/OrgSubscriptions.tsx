@@ -4,10 +4,10 @@
 // exactly the cases the tile "Needs a decision" counts (`useOrgSubscriptions`).
 //
 // - `OrgEntryRow`: one of them in the list - titled with its address, its own name beside it, its organization, what it
-//   needs and since when, and its actions: "Log in now" (the login of KOR-69 on a device of the organization's key,
-//   automatic with its own mailbox, so the provider's check for humans is shown here and the admin's click goes to the
-//   device, `SubscriptionLogin` with `org`) and "Own mailbox" (set, replace, remove and check it, `SubscriptionMailbox`
-//   with `org`).
+//   needs with the cause (`needText`) and since when, and its actions: "Log in now" (the login of KOR-69 on a device of
+//   the organization's key, automatic with its own mailbox, so the provider's check for humans is shown here and the
+//   admin's click goes to the device, `SubscriptionLogin` with `org`) and "Own mailbox" (set, replace, remove and check
+//   it, `SubscriptionMailbox` with `org`).
 // - `OrgNotices`, above the list: per organization what concerns its records as a whole. A key that waits for its
 //   rotation says so with the command that rotates it; the logins go on meanwhile. While the hub has not checked the
 //   signature of some records yet (`unchecked`), it says how many and offers to read again. A failed read says why.
@@ -82,7 +82,7 @@ export interface OrgEntry {
 export function OrgEntryRow({ entry, now }: { readonly entry: OrgEntry; readonly now: number }) {
   const { row, open: running, onOpen, onChanged } = entry;
   const { t } = useI18n();
-  const { titleById, failureLine } = useTexts();
+  const { titleById, failureLine, needText } = useTexts();
   const reason = useReason();
   // a second click on the open action closes it (`onOpen` toggles), as "Close" of its dialog does
   const toggleLogin = () => onOpen(row.key, 'login');
@@ -108,7 +108,7 @@ export function OrgEntryRow({ entry, now }: { readonly entry: OrgEntry; readonly
         )}
         {blocker !== null && (
           <span className="text-red-800" data-testid="orgsubs.row.need" data-blocker={blocker}>
-            {t(`subscriptions.blocker.${blocker}`)}
+            {needText(row.need!)}
           </span>
         )}
         {row.need !== null && <TimeLabel at={row.need.since} now={now} testId="orgsubs.row.since" />}

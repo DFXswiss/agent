@@ -100,7 +100,8 @@ function Triangle({ open }: { readonly open: boolean }) {
 /**
  * What a subscription that needs something shows instead of "not readable": what is to be done, the button
  * to it and since when – "Login needed – log in now · for 13 h" – and below why (the cause, what stops the platform).
- * The platform at work (`renewing`) has no button. Used by the overview's subscriptions and the home page's
+ * The platform at work (`renewing`) has no button, and neither has one of another owner: it says that its owner has to
+ * log it in or pass the check (ADR-1892 section 6f). Used by the overview's subscriptions and the home page's
  * "Needs your decision".
  */
 export function NeedLine({
@@ -120,6 +121,7 @@ export function NeedLine({
   // a token file is replaced by the operator on the device: no login here (a record and the second agent program's
   // own login log in, `startLoginPath`)
   const asking = asksOwner(row.status) && (row.source === 'record' || row.source === 'program');
+  const foreign = row.source === 'shared';
   return (
     <span className="flex min-w-0 flex-col" data-testid="subscriptions.need" data-status={row.status}>
       <span>
@@ -145,13 +147,19 @@ export function NeedLine({
             )}
           </>
         )}
+        {foreign && asksOwner(row.status) && (
+          <span className="text-gray-700" data-testid="subscriptions.need.owner">
+            {' – '}
+            {t(`subscriptions.owner.${action}`)}
+          </span>
+        )}
         <span className="text-gray-700" data-testid="subscriptions.need.since">
           {' · '}
           {since(need.since, now)}
         </span>
       </span>
       <span className="text-xs text-gray-700" data-testid="subscriptions.need.why">
-        {needText(need)}
+        {needText(need, foreign)}
       </span>
     </span>
   );
@@ -336,8 +344,9 @@ export function Account({
   // the one name of a subscription, its address (`title`), and its second line: the own name or use (`detail`)
   const name = title(row);
   const more = detail(row);
-  // a subscription that needs something says since when itself (`NeedLine`), never "old"
-  const old = read !== null && now - read > OLD_MS && row.need === null;
+  // a subscription that needs something says since when itself (`NeedLine`), never "old", and a refused reading is no
+  // old one, also of a subscription that does not verify, which names no need
+  const old = read !== null && now - read > OLD_MS && row.need === null && !account.unreadable;
   // one only to look at is never "usable" and never red: it shows what is left and when it resets; its category says so
   const only = account.category === 'view';
   // one that does not verify is never usable either: it says so, with why (ADR-082 section 9.14)

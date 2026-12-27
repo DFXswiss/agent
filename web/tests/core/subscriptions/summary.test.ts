@@ -843,6 +843,45 @@ describe('what the page shows', () => {
     expect(found.get('operator:zed')!.row).toMatchObject({ key: 'operator:zed', source: 'operator', name: 'zed' });
   });
 
+  it('gives every one with a refused reading its need, also when the list was read before the refusal', () => {
+    const read = iso(NOW - 60_000);
+    const refused = { measured_at: read, unreadable: true, state: 'other' };
+    const listed = { cause: 'token_expired', blocker: 'human_check', since: NOW - 120_000 };
+    const general = parseSummary(
+      answer(
+        NOW,
+        variant(NOW, [
+          account(id(1), refused),
+          account(id(2), refused),
+          account(id(3), { ...refused, state: null }),
+          account(id(4), { measured_at: read, state: 'usable' }),
+          account(id(5), { ...refused, source: 'shared' }),
+        ]),
+      ),
+    ).general!;
+    const found = entries(
+      [
+        row(id(1)),
+        row(id(2), { status: 'check_needed', need: listed }),
+        row(id(3), { status: 'unverifiable', code: 'header_invalid' }),
+        row(id(4)),
+        row(id(5), { source: 'shared', status: 'measured' }),
+      ],
+      general,
+    );
+    const shown = (n: number) => [found.get(id(n))!.row.status, found.get(id(n))!.row.need];
+    const need = { cause: 'unreadable', blocker: 'manual', since: NOW - 60_000 };
+    expect(shown(1)).toEqual(['login_needed', need]);
+    expect(shown(5)).toEqual(['login_needed', need]);
+    // the need the list names stays, one that does not verify says nothing else, and one that was read needs nothing
+    expect(shown(2)).toEqual(['check_needed', listed]);
+    expect(shown(3)).toEqual(['unverifiable', null]);
+    expect(shown(4)).toEqual(['logged_in', null]);
+    // robustness only, no answer the hub sends: a refusal without its time gives no time to name
+    const timeless = { ...general, accounts: [{ ...general.accounts[0]!, measuredAt: null }] };
+    expect(entries([row(id(1))], timeless).get(id(1))!.row.need).toBeNull();
+  });
+
   it('sorts by name, or by the rank of the hub and within one rank by name; it never leaves one out', () => {
     const variant_ = general();
     const found = entries(rows, variant_);

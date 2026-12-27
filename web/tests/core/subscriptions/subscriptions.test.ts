@@ -479,6 +479,28 @@ describe('loadSubscriptions', () => {
     ).toEqual([id(70)]);
   });
 
+  it('reads the need of a shared one as of an own one, from a refused reading itself when an older hub names none', () => {
+    const address = { sealed: { org_id: id(91), epoch: 1, sealed: 'not-opening-here' } };
+    const refused = { fetched_at: AT, unreadable: true, windows: [] };
+    const base = { address, via: { pool: true, orgs: [] }, owner_id: null, reading: refused };
+    const need = { cause: 'unreadable', blocker: 'manual', since: EARLIER };
+    const row = (fields: Record<string, unknown>) => {
+      const found = sharedRows({ shared: [{ ...base, id: id(70), ...fields }] })[0]!;
+      return [found.status, found.need];
+    };
+    const own = { cause: 'unreadable', blocker: 'manual', since: ms(AT) };
+    // since the first refusal, not since the newest reading
+    expect(row({ need })).toEqual(['login_needed', { ...need, since: ms(EARLIER) }]);
+    expect(row({ need: { ...need, cause: 'token_expired', blocker: 'human_check' } })[0]).toBe('check_needed');
+    expect(row({ need: { ...need, cause: 'token_refused', blocker: null } })[0]).toBe('renewing');
+    // absent from an older hub, and one that is none: the refused reading says it, with its own time
+    expect(row({})).toEqual(['login_needed', own]);
+    expect(row({ need: { ...need, blocker: 'nobody' } })).toEqual(['login_needed', own]);
+    // nothing needed: a reading that worked, and none
+    expect(row({ need: null, reading: { ...refused, unreadable: false } })).toEqual(['measured', null]);
+    expect(row({ reading: null })).toEqual(['measured', null]);
+  });
+
   it('reads the owner of an organization share and groups the shared ones by organization (ADR-754)', () => {
     const address = { sealed: { org_id: id(91), epoch: 1, sealed: 'not-opening-here' } };
     const base = { address, reading: null, state: null, fable_state: null, mine: {}, tasks: [] };

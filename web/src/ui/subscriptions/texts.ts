@@ -123,9 +123,14 @@ export function useTexts() {
   const freeText = (free: number): string => t('subscriptions.free', { p: percent(free) });
   /** The one figure as text: "net 30% free". */
   const netText = (free: number): string => t('subscriptions.net', { p: percent(free) });
-  /** Why a subscription needs something and what stops the platform. */
-  const needText = (need: Need): string =>
-    `${t(`subscriptions.cause.${need.cause}`)} · ${t(`subscriptions.blocker.${need.blocker ?? 'none'}`)}`;
+  /** Why a subscription needs something and what stops the platform. `foreign`: of another owner, the cause alone where
+   *  the blocker only says that the reader logs it in. */
+  const needText = (need: Need, foreign = false): string => {
+    const cause = t(`subscriptions.cause.${need.cause}`);
+    return foreign && need.blocker === 'manual'
+      ? cause
+      : `${cause} · ${t(`subscriptions.blocker.${need.blocker ?? 'none'}`)}`;
+  };
   /** How long something has lasted: "for 13 h". */
   const since = (at: number, now: number): string => {
     const parts = ageParts(at, now);

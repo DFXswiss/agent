@@ -164,9 +164,12 @@ describe('assertListPair', () => {
     const own = { cause: 'unreadable', blocker: 'manual', since: unreadable.fetched_at };
     const row = account(ONE, { measured_at: reading.fetched_at, unreadable: true });
     assertListPair({ subscriptions: [listed(ONE, { reading: unreadable, need: own })] }, summary([row], [ONE]));
+    // since the first refusal, which later refused readings do not move (ADR-1892 section 6f)
+    const first = { ...own, since: '2026-12-14T08:00:00.000Z' };
+    assertListPair({ subscriptions: [listed(ONE, { reading: unreadable, need: first })] }, summary([row], [ONE]));
     for (const item of [
       listed(ONE, { reading: unreadable, need: { ...own, blocker: 'human_check' } }),
-      listed(ONE, { reading: unreadable, need: { ...own, since: AT } }),
+      listed(ONE, { reading: unreadable, need: { ...own, since: new Date(AT).toISOString() } }),
     ])
       expect(() => assertListPair({ subscriptions: [item] }, summary([row], [ONE]))).toThrow(/unreadable reading/);
     expect(() =>

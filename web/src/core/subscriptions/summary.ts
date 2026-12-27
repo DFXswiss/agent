@@ -42,12 +42,14 @@ import {
   failureOf,
   need,
   type Need,
+  needStatus,
   operatorOrgs,
   FULLEST,
   operatorRow,
   type ProgramLogin,
   programRow,
   type QuotaWindow,
+  refusedNeed,
   type SubscriptionRow,
   unloaded,
   unverifiable,
@@ -792,15 +794,24 @@ function summaryRow(account: Account): SubscriptionRow | null {
   return program === null || program.missing === true ? null : programRow(program);
 }
 
+/** `row` with the need of the refused reading the summary names (`Account.unreadable`) when the list names none: the
+ *  list and the summary are two reads, and the provider may have refused the reading between them. One that does not
+ *  verify stays as it is: the page says nothing else of it (ADR-082 section 9.14). */
+function withRefusal(row: SubscriptionRow, { unreadable, measuredAt }: Account): SubscriptionRow {
+  if (!unreadable || measuredAt === null || row.need !== null || unverifiable(row)) return row;
+  const found = refusedNeed(measuredAt);
+  return { ...row, need: found, status: needStatus(found) };
+}
+
 /** The subscriptions of `variant` joined with the rows of the page by key, in the hub's order: a token file is shown
  *  from its entry and the second agent program's own login from its `program` (`summaryRow`); a record the browser
- *  has not listed (yet) is left out until the next read. */
+ *  has not listed (yet) is left out until the next read. Every one with a refused reading has a need (`withRefusal`). */
 export function entries(rows: readonly SubscriptionRow[], variant: Variant): Map<string, Entry> {
   const byKey = new Map(rows.map((row) => [row.key, row]));
   return new Map(
     variant.accounts.flatMap((account): [string, Entry][] => {
       const row = summaryRow(account) ?? byKey.get(account.key);
-      return row === undefined ? [] : [[account.key, { row, account }]];
+      return row === undefined ? [] : [[account.key, { row: withRefusal(row, account), account }]];
     }),
   );
 }

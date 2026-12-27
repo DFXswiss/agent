@@ -253,6 +253,7 @@ describe('the rows of the overview', () => {
     // a token file is replaced by the operator on the device; another owner's subscription offers no change
     expect(rowAction(row('a', 'login_needed', { source: 'operator' }))).toBeNull();
     expect(rowAction(row('a', 'not_logged_in', { source: 'shared' }))).toBeNull();
+    expect(rowAction(row('a', 'login_needed', { source: 'shared', need: NEED }))).toBeNull();
   });
 });
 
