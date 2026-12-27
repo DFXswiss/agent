@@ -69,7 +69,9 @@ bound of the hub's supervision (`agent_hub.supervision.rules`, ADR-1490), reused
 the head carries the job's result - a review comment of its run posted after the job - that counts as the delivery and
 the machine decides on (`_answered`); otherwise the job becomes `overdue` once (`Order.overdue`), which the hub audits
 and offers again (`store.step`), and the hub starts a main session for it when the task's newest one has ended
-(`store.wake`).
+(`store.wake`). The device is told again without an end, 15, 30 and 60 minutes and then every 120 minutes after the time
+before (`growing`, `retold`), and a session that rests beside the job for `TAKE_WAIT` is replaced (ADR-3370,
+`agent_hub.coordinator.untaken`).
 
 **Silent waits** (item 6b of the second live test, 2026-12-21: the driver sat about 4 hours in `checks` with no reason
 recorded): a step that waits without a job names why (`State.wait_reason`, `_waiting`), as `start` does with
@@ -392,6 +394,10 @@ REST_KINDS = frozenset({FIX_REVIEW, FIX_CHECKS, CONFLICT, ASK})
 """The jobs ordered again when nobody works on them (`_rested`): those whose result is a new head."""
 REST_DOUBLINGS = 3
 """How often the idle bound of such a job doubles (`_idle`): 15, 30, 60 and then every 120 minutes (`FIX_WAIT`)."""
+TAKE_WAIT = 4 * DELIVERY_BOUND
+"""How long a session may rest beside its undelivered job before the hub replaces it (`untaken.replaced`): one hour, the
+time ADR-1517 leaves between two orders of a head, by which the device was told of the job three times. A session the
+hub started for the job rests at least as long as `start_wait` says, up to two hours."""
 RERUN_WAIT = timedelta(minutes=15)
 """How long the machine waits for a re-run to show after the job `rerun` (ADR-1467): the same attempts still red after
 it give the job `fix_checks`."""
@@ -780,8 +786,16 @@ class Order:
     """The job stayed unconfirmed for `DELIVERY_BOUND` (module docstring, "An unconfirmed job"): set once, audited once
     `undelivered` by the hub (`store.step`), which tells the device again."""
     woken: UUID | None = None
-    """The main session the hub started for this job because the task's newest main session had ended
-    (`store.wake`); at most one per job."""
+    """The newest main session the hub started for this job because the task's newest main session had ended or did not
+    take the job (`store.wake`)."""
+    told: int = 0
+    """How often the device was told of the undelivered job again after it became `overdue` (`retold`); kept only when
+    it was, as `starts`."""
+    starts: int = 0
+    """How many main sessions the hub started for this job before `woken`; each more waits longer (`start_wait`)."""
+    able_since: datetime | None = None
+    """Since when the resting session could have taken the undelivered job without a break, in the last minutes before
+    it is replaced (`untaken.able_since`, ADR-3370); kept only while it is known."""
     involved: tuple[tuple[str, str], ...] = ()
     """The task's involvement rows of the pull request a `hand_back` job names, as `(row ID, role)`: the row ID of a
     device's row is the ID of its operation, by which the session finds the pull request the hub cannot name."""
@@ -807,6 +821,9 @@ class Order:
             **({"leads": True} if self.leads else {}),
             **({"review2": self.review2} if self.review2 is not None else {}),
             **({"reoffered": self.reoffered} if self.reoffered else {}),
+            **({"told": self.told} if self.told else {}),
+            **({"starts": self.starts} if self.starts else {}),
+            **({"able_since": format_time(self.able_since)} if self.able_since is not None else {}),
             **({"rested": self.rested} if self.rested else {}),
             **_records_json(self.carried_records),
             **({"hub": True} if self.hub else {}),
@@ -863,6 +880,9 @@ class Order:
             involved=tuple((str(item[0]), str(item[1])) for item in value.get("involved") or ()),  # `hand_back` only
             review2=value.get("review2"),  # none in a job written before ADR-1882's second amendment of 2026-12-23
             reoffered=int(value.get("reoffered") or 0),  # none in a job written before an interrupted job came again
+            told=int(value.get("told") or 0),  # neither in a job written before ADR-3370
+            starts=int(value.get("starts") or 0),
+            able_since=None if value.get("able_since") is None else parse_time(value["able_since"]),
             rested=int(value.get("rested") or 0),  # nor before ADR-3364
             leads=value.get("leads") is True,  # none in a job written before the hub leads
             carried_records=_records_of(value),
@@ -1487,13 +1507,36 @@ def _unconfirmed(facts: Facts, state: State, now: datetime) -> State:
     """A job the device has not confirmed as delivered (module docstring, "An unconfirmed job"): within
     `DELIVERY_BOUND` nothing changes; after it, the job's result on the head counts as its delivery (at the job's own
     time, so its step's wait and the freshness of an invalid record count from there; the job is not overdue), else
-    the job is `overdue` once."""
+    the job is `overdue` and told again (`retold`)."""
     order = cast(Order, state.order)  # `waiting`: the state holds a job
     if now - order.at <= DELIVERY_BOUND:
         return state
     if _answered(facts, order):
         return replace(state, order=replace(order, delivered_at=order.at))
-    return state if order.overdue else replace(state, order=replace(order, overdue=True))
+    return replace(state, order=retold(order, now))
+
+
+def growing(times: int) -> timedelta:
+    """The wait after `times` repetitions: 15, 30, 60 and then every 120 minutes (`FIX_WAIT`), as `_idle` counts."""
+    wait: timedelta = min(DELIVERY_BOUND * 2 ** min(times, REST_DOUBLINGS), FIX_WAIT)
+    return wait
+
+
+def retold(order: Order, now: datetime) -> Order:
+    """The undelivered job as its device is told of it by `now` (module docstring, "An unconfirmed job"): `overdue`
+    after the first wait of `growing`, one more `told` after each later one. Waits the hub missed count, so a hub that
+    was down tells the device once and not once for each of them."""
+    due, at = 0, order.at + growing(0)
+    while now > at:
+        due, at = due + 1, at + growing(due + 1)
+    return replace(order, overdue=order.overdue or due > 0, told=max(order.told, due - 1))
+
+
+def start_wait(order: Order) -> timedelta:
+    """How long the session the hub started for the job (`Order.woken`) must have ended before the next one starts:
+    30, 60 and then every 120 minutes, so a task whose sessions keep ending costs no start every ten minutes. None for
+    the first start."""
+    return timedelta() if order.woken is None else growing(order.starts + 1)
 
 
 REOFFER_KINDS = frozenset({QUICK, REVIEW_1, REVIEW_2, FIX_REVIEW, FIX_CHECKS, RERUN, CONFLICT})
@@ -1532,6 +1575,9 @@ def _offered(facts: Facts, state: State, order: Order, now: datetime, make_id: M
         session_id=None,
         woken=None,
         overdue=False,
+        told=0,
+        starts=0,
+        able_since=None,
         light=(),  # the light step reads only this; the base names a review's prompt and Review 2's model
     )
     return replace(state, order=again, since=now, wait_reason=None, wait_code=None, wait_read=())

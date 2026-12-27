@@ -26,11 +26,13 @@
   stays in `start` says why (second live test of the mode, 2026-12-21); a changed time or count alone is no new row.
   Every new job is audited with its kind and head (`job`, `head`), also when it keeps the step (a new head that
   restarts `review_1`), and a job that stays unconfirmed for `supervision.rules.DELIVERY_BOUND` gets one row
-  `undelivered` and is told to the device again (second live test of the mode, 2026-12-21).
-- `wake`: a job no session can take - not delivered, while the task's newest main session ended at least ADR-1517's
-  `GUARD_AFTER` ago or it has none (`gone`, read under the task's locks; never for a closed task) - starts
-  one main session per job with ADR-1517's start (`agent_hub.openpulls.store.start_main`), audited `session_ended`;
-  this closes the item "The hub starts a main session for a waiting job" of ADR-1417's "Later".
+  `undelivered` and is told to the device again (second live test of the mode, 2026-12-21), then at growing intervals
+  without a further row (`machine.retold`, ADR-3370).
+- `wake`: a job no session takes - not delivered, while the task's newest main session ended at least ADR-1517's
+  `GUARD_AFTER` ago or it has none (`gone`, read under the task's locks; never for a closed task), or rests beside the
+  job for `machine.TAKE_WAIT` (`untaken.replaced`) - starts a main session with ADR-1517's start
+  (`agent_hub.openpulls.store.start_main`), audited `session_ended`; the next one for the same job waits longer
+  (`machine.start_wait`). This closes the item "The hub starts a main session for a waiting job" of ADR-1417's "Later".
 - A step that waits without a job names why (`machine.State.wait_reason`; in `checks` from `wait_of`, auto-merge's read
   reasons of facts the hub may not decide on), audited once per new reason or code as the reason of `start` is (item
   6b of the second live test, 2026-12-21).
@@ -107,7 +109,7 @@ from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, TaskRow, audit, lock_task
 from agent_hub.supervision.rules import DELIVERY_BOUND, READ_BOUND
 
-from . import basemerge, light, machine, texts
+from . import basemerge, light, machine, texts, untaken
 
 LOG = logging.getLogger("agent_hub.coordinator")
 Connection = psycopg.Connection[Any]
@@ -1426,12 +1428,13 @@ def _followed(decisions: list[Decision]) -> list[Decision]:
 def _unconfirmed(state: machine.State, now: datetime) -> machine.State:
     """The delivery wait of a kept hand-back (ADR-1417 addendum "No silent stall", the rule of
     `machine._unconfirmed` without its `_answered`: a hand-back leaves no result the hub reads): a job not confirmed
-    within `DELIVERY_BOUND` becomes `overdue` once, which `_rows` audits `undelivered` and tells the device of again;
-    it stays listed, and holds the task's next job as every undelivered job does (`_running`)."""
+    within `DELIVERY_BOUND` becomes `overdue` once, which `_rows` audits `undelivered`, and its device is told of it
+    again without an end (`machine.retold`); it stays listed, and holds the task's next job as every undelivered job
+    does (`_running`)."""
     order = state.order
-    if order is None or order.delivered_at is not None or order.overdue or now - order.at <= DELIVERY_BOUND:
+    if order is None or order.delivered_at is not None:
         return state
-    return replace(state, order=replace(order, overdue=True))
+    return replace(state, order=machine.retold(order, now))
 
 
 def _held_backs(
@@ -1505,28 +1508,47 @@ def wake(
     online_seconds: int,
     effects: Effects,
 ) -> machine.State:
-    """Start a main session for a job no session can take (module docstring, `wake`): the job is not delivered, the hub
-    started none for it yet, and the task's main session is `gone`, read under the task's prompt lock and row; a task
+    """Start a main session for a job no session takes (module docstring, `wake`): the job is not delivered, and the
+    task's main session is `gone`, read under the task's prompt lock and row - one the hub started for this job for at
+    least `machine.start_wait` - or it rests beside the job for `machine.TAKE_WAIT` and is replaced
+    (`untaken.replaced`, ADR-3370). A task
     closed in the meantime gets no start (a closed task is a person's decision, which ADR-1517's start would reopen and
     the sweep never takes). The start is ADR-1517's
     (`agent_hub.openpulls.store.start_main`, reason `platform_open_pull`), whose guard leaves a task in this mode to
     this driver (its rule 2); the task's prompt lock and row are only tried, never waited for (ADR-1191 section 3), and
-    the next pass tries again. Returns the state with the started session on the job (`Order.woken`), else unchanged."""
+    the next pass tries again. Returns the state with the started session on the job (`Order.woken`), else with the time
+    since when the resting one could take it (`Order.able_since`)."""
     from agent_hub.contexts import watch  # noqa: PLC0415 - the contexts area imports the pull request areas
     from agent_hub.openpulls import store as openpulls  # noqa: PLC0415 - as above
 
     order = state.order
-    if order is None or order.delivered_at is not None or order.woken is not None:
+    if order is None or order.delivered_at is not None:
         return state
     # the locks first, the session read under them (as `contexts.watch._wake` and ADR-1517's guard): a person's prompt
     # that started a session in the meantime holds the prompt lock or has committed it, so no second session follows
     if not openpulls.prompt_lock(connection, task.id) or not watch._task_free(connection, task.id, write=True):
         return state
     locked = cast(TaskRow, lock_task(connection, task.id))  # the hub deletes no task (E-66), and the row is free
-    if locked.state == "closed" or not gone(newest_main(connection, task.id), now):
+    if locked.state == "closed":
         return state  # a closed task is a person's decision: the sweep never takes one, and a start never reopens it
-    session = openpulls.start_main(connection, locked, now, online_seconds, effects)
-    return replace(state, order=replace(order, woken=session))
+    main, wait = newest_main(connection, task.id), machine.start_wait(order)
+    session: UUID | None = None
+    if main is None or gone(main, now):
+        if main is None or main[3] is None or main[3] <= now - wait:
+            session = openpulls.start_main(connection, locked, now, online_seconds, effects)
+    else:
+        bound = max(machine.TAKE_WAIT, wait)
+        able = untaken.able_since(connection, locked, main, order, now, bound=bound, online_seconds=online_seconds)
+        if able != order.able_since:
+            order = replace(order, able_since=able)
+            state = replace(state, order=order)
+        session = untaken.replaced(
+            connection, locked, main, order, now, bound=bound, online_seconds=online_seconds, effects=effects
+        )
+    if session is None:
+        return state
+    starts = order.starts + (order.woken is not None)
+    return replace(state, order=replace(order, woken=session, starts=starts, able_since=None))
 
 
 Kept = dict[str, dict[str, Any]]
@@ -1809,6 +1831,11 @@ class Decision:
     follows: str | None = None
 
 
+def _started(before: machine.State, after: machine.State) -> bool:
+    """`wake` started a session for the job, not only noted since when the resting one could take it."""
+    return before.order is not None and after.order is not None and after.order.woken != before.order.woken
+
+
 def _one_wake(
     connection: Connection,
     task: TaskRow,
@@ -1823,7 +1850,7 @@ def _one_wake(
     started = False
     for item in decisions:
         woken = item.after if started else _woken(connection, task, item.after, now, wakes)
-        started = started or woken is not item.after
+        started = started or _started(item.after, woken)
         found.append(item if woken is item.after else replace(item, after=woken))
     return found
 
@@ -1889,13 +1916,15 @@ def _woken(
 def _rows(before: machine.State, after: machine.State, *, extra: dict[str, int]) -> tuple[list[dict[str, Any]], bool]:
     """The details of the audit rows of one pull request's decision, in their order (`extra`: the number of a pull
     request besides the task's newest, the addendum "Every open pull request"), which `step` writes last; and whether
-    its device is to be told (a new job, or one overdue)."""
+    its device is to be told (a new job, one overdue, or one told again, which writes no row)."""
     rows: list[dict[str, Any]] = []
     if after == before:
         return rows, False
     old, order = before.order, after.order
     # the job became overdue: it stays undelivered after the decision (a result that counted as its delivery is none)
-    overdue = old is not None and order is not None and order.id == old.id and order.overdue and not old.overdue
+    same = old is not None and order is not None and order.id == old.id
+    overdue = same and cast(machine.Order, order).overdue and not cast(machine.Order, old).overdue
+    again = same and cast(machine.Order, order).told > cast(machine.Order, old).told
     if overdue:
         rows.append(
             {"mode": MODE, "step": before.step, **_job(cast(machine.Order, old)), "reason": UNDELIVERED, **extra}
@@ -1925,9 +1954,9 @@ def _rows(before: machine.State, after: machine.State, *, extra: dict[str, int])
         rows.append(
             {"mode": MODE, "step": after.step, "reason": _LATE.get(cast(str, after.late), REVIEW_LATE), **extra}
         )
-    if order is not None and order.woken is not None and (old is None or new_job or old.woken is None):
+    if order is not None and order.woken is not None and (old is None or new_job or old.woken != order.woken):
         rows.append({"mode": MODE, "step": after.step, **_job(order), "reason": SESSION_ENDED, **extra})
-    return rows, new_job or overdue
+    return rows, new_job or overdue or again
 
 
 def delivered(
