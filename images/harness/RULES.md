@@ -500,6 +500,7 @@ rule yet, it holds all the same.
   There the platform starts the light checks (format, lint, types, build, unit tests without services) of a head
   itself once it stored that record, on a draft as well, and the label `ci` starts nothing: never set it to start a
   check.
+  There a later head gets its own records of both reviews.
 <!-- switch end -->
 <!-- switch: pull_records -->
 
@@ -627,8 +628,7 @@ Records decide only together with the switch `pull_records`, which the activatio
 - Case (a), a pull request of a listed, coordinated core repository: its reviews are records only, and no review
   comment is asked for, posted or needed.
   Wherever these rules name the Review 1 or Review 2 comment of a head, its record at that head takes its place:
-  Ready, `github.merge` and the checks of that head wait for the records instead of the
-  comments.
+  Ready, `github.merge` and the checks of that head wait for the records, not the comments.
 - Case (b), a pull request of every other repository: it keeps its review comments, and every rule of these rules on
   them holds as written - `github.comment` with `"a38_review": true`, the titles and lane lines that may name the
   model, the comment that starts the light checks and the order of the label `ci` and the comment on a draft.
