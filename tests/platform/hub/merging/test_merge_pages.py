@@ -209,12 +209,12 @@ def test_the_live_request_of_one_pull_request_passes_no_other_one(checkpoints: C
     first = pages.asked(None, "10", "live", requests.STATES, only=only)
     assert first is not None
     later = replace(first, window=replace(first.window, before=(at + timedelta(days=1), uuid7())))
-    for ask, settings in ((first, pages.SNAPSHOT), (later, pages.ORDERED)):
+    for page, settings in ((first, pages.SNAPSHOT), (later, pages.ORDERED)):
         values: dict[str, Any] = {"scope": desk.wg, "rows": 11, "at": at + timedelta(days=1), "id": uuid7()}
         with checkpoints.outbox.hub.pool.connection() as connection, connection.transaction():
             connection.execute(settings)
-            statement = f"EXPLAIN (ANALYZE, FORMAT JSON) {pages._page(requests.ONE_PULL, ask)}"
-            row = connection.execute(statement, {**values, **ask.params}).fetchone()
+            statement = f"EXPLAIN (ANALYZE, FORMAT JSON) {pages._page(requests.ONE_PULL, page)}"
+            row = connection.execute(statement, {**values, **page.params}).fetchone()
         assert row is not None
         assert _passed(row[0][0]["Plan"]) == 1, (settings, row)
 
