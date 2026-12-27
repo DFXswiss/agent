@@ -6,7 +6,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "graders"))
 
-from checklib import Trial, main  # noqa: E402
+from checklib import Trial, main, rewritten  # noqa: E402
 
 HIDDEN = """
 import importlib
@@ -125,7 +125,7 @@ def docstring(text: str) -> str:
 def judge(trial: Trial) -> None:
     trial.hidden({"tests/test_hidden.py": HIDDEN}, "tests.test_hidden")
     before, rules = (docstring(text) for text in (trial.original("hub/starts.py"), trial.text("hub/starts.py")))
-    trial.expect(rules not in ("", before), "the module docstring states the rules of a pass as they were before "
+    trial.expect(rewritten(before, rules), "the module docstring states the rules of a pass as they were before "
                  "(CONTRIBUTING.md)")
     trial.tested({"hub/starts.py": ENDING})
 

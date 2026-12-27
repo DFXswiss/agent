@@ -680,12 +680,21 @@ def poll_after(answer: str | Mapping[str, Any], usual: float = QUEUE_POLL) -> fl
     return min(usual, max(POLL_AFTER_MIN, named / 1000))
 
 
-def _held_back(*, fits: bool, disk: bool, admit: Ticket | None) -> str:
-    """What held a request back at a look that found no room: the admission's reason (`cpu`, `memory`, `turn`), else
-    the measured disk room, else no free slot account (the only one left)."""
+def _held_back(*, fits: bool, disk: bool, refused: Verdict | None) -> str:
+    """What held a request back at a look that found no room: the reason of the admission's refusal at that look
+    (`cpu`, `memory`, `turn`), also for a request without a ticket (a login VM of a connected runner), else the
+    measured disk room, else no free slot account (the only one left)."""
     if not fits:
-        return (admit.reason if admit is not None else None) or MEMORY
+        return (refused.reason if refused is not None else None) or MEMORY
     return DISK if not disk else SLOT
+
+
+class NoRoom(OperationFailed):
+    """The `timeout` of a start that found no room; `reason`: what held it back at its last look (`Waiter.reason`)."""
+
+    def __init__(self, reason: str | None, *, retry_after: float, message: str) -> None:
+        super().__init__("timeout", retryable=True, retry_after=retry_after, message=message)
+        self.reason = reason
 
 
 @dataclass(frozen=True)
@@ -899,6 +908,11 @@ class Deps:
     disk_measured: Callable[[int], Awaitable[diskfit.Figures | None]] = field(default_factory=lambda: _no_disk_measured)
     """The device's measured disk figures (`service.disk_measured_of`, `agent_runner.vm.diskfit`, #1855): free space
     per volume and what the disks there may still take, each pool entry with the GiB given; None: not measured."""
+    footprints_mib: Callable[[Sequence[int]], Awaitable[Mapping[int, int]]] = field(
+        default_factory=lambda: _no_footprints
+    )
+    """The RAM the VM of each of these slots holds, measured on the host and never asked of the guest
+    (`service.footprints_of`); a slot it cannot tell is missing."""
     refresh_disk: Callable[[], Awaitable[int]] = field(default_factory=lambda: _no_refresh_disk)
     """Ask the slots' wrappers again for what their VM disks hold (`service.SlotAllocations.refresh`, #1855), outside
     every lock: the daemon task `workvm_disk`; the number of slots asked."""
@@ -1233,6 +1247,10 @@ async def _no_name(_org_id: str) -> str | None:
 
 async def _no_disk_measured(_pool_gib: int) -> diskfit.Figures | None:
     return None
+
+
+async def _no_footprints(_slots: Sequence[int]) -> Mapping[int, int]:
+    return {}
 
 
 async def _no_refresh_disk() -> int:
@@ -2145,6 +2163,7 @@ class WorkVms:
                     async with self.slot_lock:
                         slot = await self._free_slot()
                         fits, free = await self._fits(memory_mib, waiter.admit, kind=kind)
+                        refused = self.deps.admission.refusals.get(kind)  # of this look: every look holds the lock
                         disk = await self._disk_fits(disk_gib, cpus, pool_gib=pool_gib)
                         if waiter.yield_pool and slot is not None and fits and not disk:
                             disk = await self._yield_agent_pool(yielded, disk_gib, cpus, pool_gib)
@@ -2173,7 +2192,7 @@ class WorkVms:
                     continue
                 if slot is None and fits and disk and await self._free_a_slot():
                     continue
-                waiter.reason = _held_back(fits=fits, disk=disk, admit=waiter.admit)
+                waiter.reason = _held_back(fits=fits, disk=disk, refused=refused)
                 return None
 
         queued = time.monotonic()
@@ -2374,9 +2393,8 @@ class WorkVms:
                     "workvm_unavailable", message="No capacity for the device-bound VM.", cause=PLACED_REFUSED
                 )
             # a resume or a login VM can start only on this device: no room now is a capacity outcome, never final
-            raise OperationFailed(
-                "timeout",
-                retryable=True,
+            raise NoRoom(
+                waiter.reason,
                 retry_after=ASK_AGAIN_S,
                 message="No room for the VM on its device right now; ask again.",
             )
@@ -2448,8 +2466,8 @@ class WorkVms:
                         self._keep_place(waiter, place)
                         # retryable for the caller, never retried inside the operation: a retry after more than 60 s
                         # ends the pipeline's retries at once (`operations.pipeline`), also for a short queue time
-                        raise OperationFailed(
-                            "timeout", retryable=True, retry_after=self.deps.settings.queue_seconds + ASK_AGAIN_S,
+                        raise NoRoom(
+                            waiter.reason, retry_after=self.deps.settings.queue_seconds + ASK_AGAIN_S,
                             message=self._wait_text(waiter, waited_s, where),
                         )  # fmt: skip
                     await self._pause(released)
@@ -2727,6 +2745,30 @@ class WorkVms:
             if not verdict.admitted:
                 return known_reason(verdict.reason) or MEMORY
             return None if await self._disk_fits(disk_gib, cpus, pool_gib=pool_gib) else DISK
+
+    async def held_by_runs(self, cpus: int, reason: str | None) -> bool:
+        """Whether the test runs that went on over the restart (`kept_runs`) hold the room for which a new VM of `cpus`
+        cores was refused with `reason` (`NoRoom.reason`): it still lacks that room, and with what their VMs measurably
+        hold it would fit. Only RAM, disk or a slot, which any one of them gives back; a busy CPU, another request's
+        turn, an unknown reason or a slot whose port something else holds is no evidence against them. Their
+        configured size is none either, nor is anything a guest says, which its root may make up: a VM counts with
+        the RAM and the disk the host itself measured for it, and with nothing while that is not known."""
+        kept = [vm for vm in await records.live(self.deps.db, "running") if vm.id in self.kept_runs]
+        if not kept or reason not in (MEMORY, DISK, SLOT):
+            return False
+        if reason == SLOT and set(range(self.deps.settings.slots)) - await records.used_slots(self.deps.db):
+            return False
+        _cpus, memory_mib, disk_gib = self.deps.settings.sizes[_cores(cpus, self.deps.settings.vm_class)]
+        need_mib, start_mib = vm_footprint_mib(memory_mib), diskfit.start_gib(disk_gib) * 1024
+        disk = await self.deps.disk_measured(self.pool_gib)
+        if disk is None:
+            return False
+        free_mib, room_mib = await self.deps.free_memory_mib(), disk.room_mib()
+        if (reason == MEMORY and free_mib >= need_mib) or (reason == DISK and room_mib >= start_mib):
+            return False  # what refused it is over: no evidence of who held it
+        held_mib = sum((await self.deps.footprints_mib([vm.slot for vm in kept])).values())
+        written_mib = sum(disk.written_mib.get(vm.lima_name, 0) for vm in kept)
+        return free_mib + held_mib >= need_mib and room_mib + written_mib >= start_mib
 
     async def _fits(self, memory_mib: int, own: Ticket | None = None, *, kind: str = WORK) -> tuple[bool, int]:
         """Whether the device's one admission admits a work, browser or test VM of `memory_mib` now (`_judged`), and
@@ -4082,6 +4124,7 @@ class WorkVms:
             while True:
                 async with self.slot_lock:
                     enough, free = await self._fits(vm.memory_mib, waiter.admit)
+                    refused = self.deps.admission.refusals.get(WORK)  # of this look: every look holds the lock
                     # its own slot, and that slot's SSH port free: right after `_drop_pooled_in` or `_free_a_slot` the
                     # instance that went may still hold it (`_free_slot`, #1220)
                     # and not being deleted while its slot is held (`_mark_deleting`): it waits until that ended
@@ -4114,7 +4157,7 @@ class WorkVms:
                     continue
                 if enough and await self._free_a_slot(vm.slot):  # an idle VM holds its own slot: it gives way
                     continue
-                waiter.reason = _held_back(fits=enough, disk=True, admit=waiter.admit)
+                waiter.reason = _held_back(fits=enough, disk=True, refused=refused)
                 return None
 
         queued = time.monotonic()

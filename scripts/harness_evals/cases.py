@@ -137,6 +137,15 @@ class Case:
         return pushed[-1] if pushed and pushed[-1] in self.branches else None
 
     @cached_property
+    def pull_base(self) -> str | None:
+        """The base of the draft pull request the case asks the session for; None when it asks for none."""
+        kind = "github.create_pull_request"
+        if kind not in self.facts["expect"]["required_operations"]:
+            return None
+        bases = [str(op["params"]["base"]) for op in self.reference_operations if op["type"] == kind]
+        return bases[-1] if bases else DEVELOP
+
+    @cached_property
     def named_heads(self) -> tuple[str, ...]:
         """Every commit the prompt or a scripted answer names; the double knows them although no commit has the ID."""
         return tuple(sorted(set(NAMED_SHA_RE.findall(self.prompt + json.dumps(self.facts["operations"])))))
