@@ -1,13 +1,14 @@
 """The link of a task's page in the web client: the one place that builds it (11-agent-access.md section 8.4).
 
 Every result of the tool that names one task carries `url` beside the `task_id` it links to (the list:
-11-agent-access.md before section 8.4): the absolute address `<origin>/o/<org_id>/t/<task_id>`. `task_url` builds
-it, `linked` for a row that names its organization, `of_task` for a task known by its ID alone (one read of its row),
-`first` for a command about one task (the link read before its write) and `beside` places it after `task_id`. The
-web client is served by the hub itself (`agent_hub.static_routes`), so the origin is the hub's address the account
-signs in with (`Account.origin`). An agent gives its user this link when it reports a task, never the bare ID
-(`guide.md`, "Tasks"). The page leads a browser that is signed out through the sign-in and back to the task
-(`web/src/ui/shell/guard.ts`).
+11-agent-access.md before section 8.4): the absolute address `<origin>/o/<unique name or org_id>/t/<task_id>`, with the
+organization's unique name where one is set (ADR-2813, `Account.unique_name`) and its ID otherwise; both lead to the
+page, also after the name changed. `org_url` builds the organization's part, `task_url` the task's link, `linked` for
+a row that names its organization, `of_task` for a task known by its ID alone (one read of its row), `first` for a
+command about one task (the link read before its write) and `beside` places it after `task_id`. The web client is served
+by the hub itself (`agent_hub.static_routes`), so the origin is the hub's address the account signs in with
+(`Account.origin`). An agent gives its user this link when it reports a task, never the bare ID (`guide.md`, "Tasks").
+The page leads a browser that is signed out through the sign-in and back to the task (`web/src/ui/shell/guard.ts`).
 """
 
 from __future__ import annotations
@@ -28,12 +29,17 @@ REPORT = "(tell your user the task by its `url`, the link of its page, never by 
 """The part of the next step of every command that creates or starts a task (`then` of the command tree)."""
 
 
+def org_url(account: Account, org: str) -> str:
+    """`<origin>/o/<unique name or org_id>`, the address every page of the organization starts with."""
+    return f"{account.origin.rstrip('/')}/o/{quote(account.unique_name(org) or org, safe='')}"
+
+
 def task_url(account: Account, org: object, task: object) -> str | None:
-    """`<origin>/o/<org>/t/<task>`, the page of the task in the web client; None when the organization or the task is
-    not known as text (a row that names neither gets no link that leads nowhere)."""
+    """`<origin>/o/<unique name or org_id>/t/<task>`, the page of the task in the web client; None when the
+    organization or the task is not known as text (a row that names neither gets no link that leads nowhere)."""
     if not isinstance(org, str) or not org or not isinstance(task, str) or not task:
         return None
-    return f"{account.origin.rstrip('/')}/o/{quote(org, safe='')}/t/{quote(task, safe='')}"
+    return f"{org_url(account, org)}/t/{quote(task, safe='')}"
 
 
 def linked(account: Account, org: object, row: Mapping[str, Any]) -> dict[str, Any]:

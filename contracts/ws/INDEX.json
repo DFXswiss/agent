@@ -81,6 +81,10 @@
         {
           "type": "direct_message",
           "data": "ws/sse/direct_message.json"
+        },
+        {
+          "type": "org",
+          "data": "ws/sse/org.json"
         }
       ],
       "from_client": []

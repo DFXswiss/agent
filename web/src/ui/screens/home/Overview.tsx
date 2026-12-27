@@ -29,6 +29,7 @@ import { workManagementOn } from '../../../core/work/features';
 import { useLiveReload } from '../../hooks/useLiveReload';
 import { useStore } from '../../hooks/useStore';
 import { Disclosure } from '../../calm/Disclosure';
+import { Info } from '../../calm/Info';
 import { useI18n } from '../../i18n';
 import { ToggleGroup } from '../../responsive/ToggleGroup';
 import { useAppEnv } from '../../shell/context';
@@ -100,10 +101,23 @@ function TileCount({ name, count, pressed, onShow }: TileProps) {
   );
 }
 
-/** What a situation means (its hint): the one text of it wherever a situation is named – below the heading of the shown
- *  list and beside a situation behind "More situations", and while the start page of net free is on (ADR-1189) on the
- *  sub-page of a situation. */
-export const tileHint = (t: I18n['t'], name: Tile): string => t(`attention.overview.hint.${name}`);
+/** What a situation means (its hint): the one text of it, behind the (i) of the heading of the shown list and of "More
+ *  situations", which names every situation with it. The keys are written out, so the test of the explanations sees that
+ *  they stand behind the symbol only. */
+const HINTS: Readonly<Record<Tile, string>> = {
+  answer: 'attention.overview.hint.answer',
+  person: 'attention.overview.hint.person',
+  merge: 'attention.overview.hint.merge',
+  decision: 'attention.overview.hint.decision',
+  stuck: 'attention.overview.hint.stuck',
+  paused: 'attention.overview.hint.paused',
+  pull: 'attention.overview.hint.pull',
+  result: 'attention.overview.hint.result',
+  todo: 'attention.overview.hint.todo',
+  working: 'attention.overview.hint.working',
+  done: 'attention.overview.hint.done',
+};
+export const tileHint = (t: I18n['t'], name: Tile): string => t(HINTS[name]);
 
 /**
  * How the list of a situation in `org` relates to the number of its tile (06-web.md section 4.0), as the hub counted
@@ -136,19 +150,9 @@ export function tileScope(
   };
 }
 
-/** The hint of a situation (`tileHint`) as a quiet line of text. */
-export function TileHint({ name, testId }: { readonly name: Tile; readonly testId?: string }) {
-  const { t } = useI18n();
-  return (
-    <span className="text-sm text-gray-700" data-testid={testId}>
-      {tileHint(t, name)}
-    </span>
-  );
-}
-
 /** The situations behind "More situations" (`tiles`, here `MORE_TILES`; the start page of net free puts the one of the
  *  summary it leaves out first, ADR-1189 §9): per situation its number (`value`: the switch of its list here, the link
- *  to its sub-page on the start page of net free), its name and its hint, one line each. */
+ *  to its sub-page on the start page of net free) and its name, one line each. */
 export function MoreTiles({
   value,
   tiles = MORE_TILES,
@@ -163,7 +167,6 @@ export function MoreTiles({
         <li key={name} className="relative flex min-w-0 flex-wrap items-center gap-x-4">
           <span className="text-xl font-semibold tabular-nums">{value(name)}</span>
           <span className="font-medium">{t(`attention.overview.${name}`)}</span>
-          <TileHint name={name} />
         </li>
       ))}
     </ul>
@@ -282,6 +285,9 @@ export function Overview({ org, show, onShow, by, onBy, requests = 0, links, ope
         >
           <MoreTiles tiles={ALL_TILES} value={(name) => <TileCount {...tile(name)} />} />
         </Disclosure>
+        <Info topic={t('attention.overview.more')} testId="overview.more.info">
+          {ALL_TILES.map((name) => `${t(`attention.overview.${name}`)}: ${tileHint(t, name)}`)}
+        </Info>
         {/* the task dashboard with every task of every organization, one click away (ADR-108) */}
         <Link
           className="flex min-h-11 items-center text-sm text-blue-800 hover:underline"
