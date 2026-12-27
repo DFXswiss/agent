@@ -86,7 +86,7 @@ platform-test-runner:
 	$(call platform_tests,$(RUNNER_TESTS) $(TOP_TESTS),--omit='*/agent_hub/*')
 
 # The tests a merge of the base into a branch touches (HOT-43, scripts/affected_tests.py): what of them a
-# pull request runs says images/harness/RULES.md. SINCE: the branch before the merge.
+# pull request runs says images/harness/topics/tests.md. SINCE: the branch before the merge.
 # When the web client differs from SINCE or from where the branch left WEB_BASE, the release checks of the web build
 # run as well (platform-web-check): two changes that each fit the first-load budget can exceed it together, and a
 # release build refuses such a base. A revision git cannot resolve runs the checks.

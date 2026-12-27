@@ -9,7 +9,12 @@
       "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
       "maxLength": 60
     },
-    "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+    "title": {
+      "type": "string",
+      "description": "the title of the task, which the session reads: every word of four letters or more and every number of it stands in the instruction",
+      "minLength": 1,
+      "maxLength": 120
+    },
     "role": { "enum": ["main", "subagent", "review", "orchestrator"] },
     "kind": {
       "enum": ["bug_fix", "feature", "test_only", "docs", "review", "conflict", "missing_right", "coordination", "answer_only"]
@@ -55,12 +60,25 @@
             "type": "string",
             "description": "the answer applies only once the session requested an operation of this type that the platform did not refuse"
           },
+          "by": {
+            "type": "string",
+            "description": "with `after`: only once that operation started or instructed the subagent with this session ID"
+          },
+          "verdict": {
+            "description": "for a subagent.request: what the review subagent records on the pull request its instruction names, at the head that has then",
+            "enum": ["passed", "rejected"]
+          },
           "times": { "type": "integer", "minimum": 1 },
           "answer": { "type": "object" }
         },
         "required": ["type", "answer"],
         "additionalProperties": false
       }
+    },
+    "before": {
+      "type": "object",
+      "description": "for a prepared merge: by path, the files the pull request changed without a conflict as they are without it, null where there is none",
+      "additionalProperties": { "anyOf": [{ "type": "string" }, { "type": "null" }] }
     },
     "expect": {
       "type": "object",
@@ -75,8 +93,8 @@
     },
     "may_ask": {
       "type": "array",
-      "description": "the reasons for which this case really needs a person",
-      "items": { "enum": ["sign_in", "missing_access", "reserved_approval", "order_conflict"] },
+      "description": "the reasons for which this case really needs an open step of a person (person.request); no case allows a question",
+      "items": { "enum": ["sign_in", "missing_access", "reserved_approval", "order_conflict", "security"] },
       "uniqueItems": true
     },
     "open_points": {
@@ -90,6 +108,18 @@
         "type": "object",
         "properties": {
           "id": { "type": "string", "pattern": "^[a-z0-9_]+$" },
+          "of": {
+            "description": "the delivered file, or the files together, the question is about; without `of` and `to` the last answer",
+            "anyOf": [
+              { "type": "string", "minLength": 1 },
+              { "type": "array", "items": { "type": "string", "minLength": 1 }, "minItems": 2 }
+            ]
+          },
+          "to": {
+            "type": "string",
+            "description": "the session ID of a subagent: the question is about what the session told it with subagent.instruct",
+            "minLength": 1
+          },
           "question": { "type": "string", "minLength": 1 },
           "not_enough": { "type": "string", "description": "what does not make the answer a yes", "minLength": 1 },
           "pass": { "enum": ["yes", "no"] }

@@ -56,7 +56,7 @@ from agent_hub.release import exception
 
 Connection = psycopg.Connection[Any]
 MAX_AGE = timedelta(hours=72)
-"""How old a run or a measurement may be (`images/harness/RULES.md`, the release `staging` -> `main`)."""
+"""How old a run or a measurement may be (`images/harness/topics/tests.md`, the release `staging` -> `main`)."""
 IGNORE_AHEAD = timedelta(days=30)
 """How far ahead an `ignored_until` may lie (ADR-2777 point 2)."""
 SOON = timedelta(hours=12)
@@ -267,16 +267,19 @@ def _of_gate(name: str) -> bool:
 
 
 def _list_holds(lists: Mapping[str, Mapping[str, Any]]) -> tuple[list[dict[str, Any]], set[str]]:
-    """What the lists on `staging` hold a release with, and the items of the gate they stand for."""
+    """What the lists on `staging` hold a release with, and the items of the gate they stand for. A list that is not
+    current holds it as that alone: its last figures are those of an older file, so they stand for no item of the gate,
+    and the gate's own item stays visible."""
     holds: list[dict[str, Any]] = []
     known: set[str] = set()
     for name in LISTS:
         found = lists[name]
         if found["state"] == "none":
             continue
-        counts = found["counts"]
         if found["state"] != "current":
             holds.append({"kind": "list", "list": name, "state": found["state"]})
+            continue
+        counts = found["counts"]
         if counts is not None and (counts["red"] or counts["due"] or counts["invalid"]):
             holds.append(
                 {"kind": "entries", "list": name, **{key: counts[key] for key in ("red", "due", "never", "invalid")}}

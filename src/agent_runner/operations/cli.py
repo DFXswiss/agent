@@ -1,8 +1,9 @@
 """`agent-runner operations drain [--wait SECONDS]` and `agent-runner operations resume` (runbooks/platform-release.md).
 
 `drain` sets the drain marker in the runner store (`drain.py`) and waits up to `--wait` seconds (default
-`WAIT_S`, 0 = do not wait) until no operation is `executing`; from the marker on the daemon starts no executor, so
-the restart that follows ends none. Facts:
+`WAIT_S`, 0 = do not wait) until no operation is `executing` that a restart would end; from the marker on the daemon
+starts no executor, so the restart that follows ends none. The operations the next daemon takes up again
+(`drain.RESUMABLE`: test runs, a subagent's start and instruction) are neither waited for nor counted. Facts:
 
     runner.operations.drain state=drained executing=0 waited_s=<n>
     runner.operations.drain state=busy executing=<n> waited_s=<n> types=<type>,<type> oldest_s=<n>
@@ -33,8 +34,8 @@ from agent_runner.vm import cli as store_cli
 EXIT_OK = 0
 EXIT_BUSY = 1
 WAIT_S = 300
-"""Default bound of the wait: the longest ordinary operation (a work VM start, a test run of a few minutes) ends
-within it."""
+"""Default bound of the wait: the longest ordinary operation a restart ends (a work VM start) ends within it. A test run
+may take 88 minutes; it is not waited for, the next daemon takes it up (`drain.RESUMABLE`)."""
 POLL_S = 2.0
 MAX_WAIT_S = 900
 """Longer waits make no sense: the marker holds operations for `drain.MAX_DRAIN_S` (1200 s) in all."""
@@ -58,7 +59,7 @@ def _seconds(text: str) -> int:
     return int(text)
 
 
-def _connect(dsn: str | None) -> psycopg.Connection[Any]:
+def connect(dsn: str | None) -> psycopg.Connection[Any]:
     """The runner store of this device (`vm.cli.existing_store` opened and migrated it); `store_unavailable` when the
     device has none."""
     if dsn is None:
@@ -69,7 +70,7 @@ def _connect(dsn: str | None) -> psycopg.Connection[Any]:
 def cmd_drain(args: argparse.Namespace, ctx: Any) -> int:
     config: Config = ctx.config(require=frozenset())
     started = time.monotonic()
-    with store_cli.existing_store(config, ctx) as dsn, _connect(dsn) as conn:
+    with store_cli.existing_store(config, ctx) as dsn, connect(dsn) as conn:
         drain.begin(conn, datetime.now(UTC))
         running = drain.executing(conn)
         while running and time.monotonic() - started < args.wait:
@@ -90,7 +91,7 @@ def cmd_drain(args: argparse.Namespace, ctx: Any) -> int:
 
 def cmd_resume(_args: argparse.Namespace, ctx: Any) -> int:
     config: Config = ctx.config(require=frozenset())
-    with store_cli.existing_store(config, ctx) as dsn, _connect(dsn) as conn:
+    with store_cli.existing_store(config, ctx) as dsn, connect(dsn) as conn:
         removed = drain.end(conn)
     ctx.out.fact("operations.resume", {"removed": removed})
     return EXIT_OK

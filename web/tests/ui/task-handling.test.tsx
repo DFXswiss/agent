@@ -31,6 +31,7 @@ import { taskRow, taskWorld, type TaskWorld } from '../core/tasks/world';
 import { mount, TASK } from './chat-world';
 import { entry, mount as mountKit } from './ticketing-kit';
 import { appStandIn } from './app-stand-in';
+import { explained } from './explained';
 
 const ON = { ...basic, features: { task_handling: true } } as unknown as PlatformConfig;
 /** Task handling with the agent combinations of ADR-1027. */
@@ -135,30 +136,31 @@ describe('the form "New task"', () => {
 
   it('names the default model by what applies without a chosen model, by the switches', async () => {
     const first = async () => within(await screen.findByTestId('composer.model')).getAllByRole('option')[0]!;
-    const order = () => screen.queryByTestId('composer.model.default-order');
+    // behind the (i) of the model
+    const order = () => explained('composer.model.info');
     // task handling on: the organization's model of the handling comes before the settings
     await composer();
     expect(await first()).toHaveTextContent(/^Default$/);
-    expect(order()).toHaveTextContent(
+    expect(order()).toBe(
       "Without a chosen model: the organization's model for how the task is handled, else the model of your settings.",
     );
     cleanup();
     // with the agent combinations on as well, the model of the workgroup's default agent comes first (ADR-1012 §7 (a))
     await composer({ config: { ...ON, features: { task_handling: true, multi_agent: true } } as PlatformConfig });
     expect(await first()).toHaveTextContent(/^Default$/);
-    expect(order()).toHaveTextContent(
+    expect(order()).toBe(
       "Without a chosen model: the model of the workgroup's default agent, else the organization's model for how the " +
         'task is handled, else the model of your settings.',
     );
     cleanup();
-    // task handling off: the settings, as before, and no line
+    // task handling off: the settings, as before, and no (i)
     await composer({ config: OFF });
     expect(await first()).toHaveTextContent(/^Default \(settings\)$/);
-    expect(order()).toBeNull();
+    expect(screen.queryByTestId('composer.model.info')).toBeNull();
     cleanup();
     await composer({ locale: 'de' });
     expect(await first()).toHaveTextContent(/^Standard$/);
-    expect(order()).toHaveTextContent(
+    expect(order()).toBe(
       'Ohne gewähltes Modell: das Modell der Organisation für die Bearbeitung des Tasks, sonst das Modell deiner ' +
         'Einstellungen.',
     );
@@ -176,7 +178,7 @@ describe('the form "New task"', () => {
     // only rows of the first program, and "your current access" for the default of another program
     expect((await options()).every((text) => text.includes('Claude Code'))).toBe(true);
     // no combination is sent, but the hub takes the first program without the other default's model: the role model
-    expect(screen.getByTestId('composer.model.default-order')).toHaveTextContent(ROLE_LINE);
+    expect(explained('composer.model.info')).toContain(ROLE_LINE);
     prompt('Coordinate the release');
     fireEvent.click(screen.getByTestId('composer.send'));
     await waitFor(() => expect(posted(t)).toHaveLength(1));
@@ -186,16 +188,16 @@ describe('the form "New task"', () => {
   });
 
   it('names the default line by what is sent', async () => {
-    const line = () => screen.queryByTestId('composer.model.default-order');
+    const line = () => explained('composer.model.info');
     // an explicit default of the first program with a model: the combination is sent, so the hub takes no default's
     // model - the role model applies, else the settings
     await composer({ config: MULTI, workgroup: agents(CLAUDE_SUB, 'claude-sonnet-5-5') });
     await screen.findByTestId('composer.agent');
     fireEvent.change(await screen.findByTestId('composer.model'), { target: { value: '' } });
-    expect(line()).toHaveTextContent(ROLE_LINE);
+    expect(line()).toContain(ROLE_LINE);
     // a further program: its own default model
     fireEvent.change(screen.getByTestId('composer.agent'), { target: { value: combinationKey(CODEX_KEY) } });
-    await waitFor(() => expect(line()).toHaveTextContent(PROGRAM_LINE));
+    await waitFor(() => expect(line()).toContain(PROGRAM_LINE));
   });
 
   it("offers the three options above the prompt, preselected with the organization's choice", async () => {
@@ -211,15 +213,13 @@ describe('the form "New task"', () => {
     expect(
       screen.getAllByTestId('composer.handling.option').map((node) => [node.dataset.option, node.textContent]),
     ).toEqual([
-      ['todo', 'To-do onlyJust the task: nothing starts until someone starts it.'],
-      ['session', 'One sessionOne session works on the task directly.'],
-      [
-        'orchestrator',
-        'Orchestrator sessionA session coordinates subagents, reviews and merges, and writes no code itself.',
-      ],
+      ['todo', 'To-do only'],
+      ['session', 'One session'],
+      ['orchestrator', 'Orchestrator session'],
     ]);
-    expect(screen.getByTestId('composer.handling.orchestrator')).toHaveAccessibleDescription(
-      'A session coordinates subagents, reviews and merges, and writes no code itself.',
+    // what each does stands behind the (i) of the group
+    expect(explained('composer.handling.info')).toContain(
+      'Orchestrator session: a session coordinates subagents, reviews and merges, and writes no code itself.',
     );
     // the choice stands above the prompt field
     expect(
@@ -505,7 +505,8 @@ describe('the form "New task"', () => {
     await composer({ locale: 'de' });
     expect(screen.getByRole('group', { name: 'Wie wird der Task bearbeitet?' })).toBe(choice());
     const [todo, session, orchestrator] = screen.getAllByTestId('composer.handling.option');
-    expect(todo).toHaveTextContent('Nur To-doNur der Task: Nichts startet, bis jemand ihn startet.');
+    expect(todo).toHaveTextContent(/^Nur To-do$/);
+    expect(explained('composer.handling.info')).toContain('Nur To-do: Nichts startet, bis jemand den Task startet.');
     expect(session).toHaveTextContent('Eine Session');
     expect(orchestrator).toHaveTextContent('Orchestrator-Session');
   });
@@ -880,23 +881,26 @@ describe('the handling on the tab "Details"', () => {
   });
 
   it('names the default model of a task without one by what it runs on, in the picker only', async () => {
-    // the owner's select "Model": its default entry, and what the default runs on below it (no sentence elsewhere)
+    // the owner's select "Model": its default entry, and what the default runs on behind the (i) beside it
     const select = () => screen.findByTestId('task.model.select');
     const entry = async () => (await select()).querySelector('option[value=""]')!;
-    const picked = () => screen.findByTestId('task.model.select.default-order');
+    const picked = async () => {
+      await select();
+      return explained('task.model.info');
+    };
     const ROLE =
       "Without a chosen model: the organization's model for how the task is handled, else the model of your settings.";
     // a to-do takes the organization's model of its handling with its first agent
     await details({ task: { handling: 'todo', main_session_id: null, model_id: null } });
     expect(await entry()).toHaveTextContent(/^Default$/);
     expect(await select()).toHaveValue('');
-    expect(await picked()).toHaveTextContent(ROLE);
+    expect(await picked()).toContain(ROLE);
     cleanup();
     // what decides is that the task never had an agent, not its handling: a to-do changed to an orchestrator or to one
     // session before its first start still takes the role model with its first agent (handling `on_first_start`)
     for (const handling of ['orchestrator', 'session'] as const) {
       await details({ task: { handling, main_session_id: null, model_id: null } });
-      expect(await picked()).toHaveTextContent(ROLE);
+      expect(await picked()).toContain(ROLE);
       cleanup();
     }
     // a task whose agent has started keeps the model of the settings: a role model is stored only with a new task
@@ -904,7 +908,7 @@ describe('the handling on the tab "Details"', () => {
       task: { handling: 'session', main_session_id: '0190f000-0000-7000-8000-0000000000a1', model_id: null },
     });
     expect(await entry()).toHaveTextContent(/^Default$/);
-    expect(await picked()).toHaveTextContent(
+    expect(await picked()).toContain(
       "Without a chosen model: the model of your settings; the organization's model for how a task is handled " +
         'applies only to a new task and to the first agent of a to-do.',
     );
@@ -914,7 +918,7 @@ describe('the handling on the tab "Details"', () => {
       config: MULTI,
       task: { handling: 'session', model_id: null, combination: { ...CODEX_KEY, model_id: null } } as Partial<TaskRow>,
     });
-    expect(await picked()).toHaveTextContent(PROGRAM_LINE);
+    expect(await picked()).toContain(PROGRAM_LINE);
     cleanup();
     // task handling off: the settings, as before (a reader reads it as the value)
     await details({ config: OFF, task: { model_id: null }, reader: true });
@@ -1201,26 +1205,26 @@ describe('the page "Task handling"', () => {
     expect(screen.getByTestId('task-handling.stored')).toHaveTextContent('The organization uses the defaults.');
     await waitFor(() => expect(select('orchestratorModel')).toHaveDisplayValue('Fable 5.2'));
     expect(screen.getByLabelText('Orchestrator model')).toBe(select('orchestratorModel'));
-    expect(screen.getByTestId('task-handling.orchestratorModel.where')).toHaveTextContent(
-      'The model a task handled by an orchestrator session prefers, when nobody chose one for it and its ' +
-        "workgroup's default agent names none. An orchestrator session always runs Claude Code.",
+    expect(explained('task-handling.orchestratorModel.info')).toBe(
+      "Applies when nobody chose a model for the task and the workgroup's default agent names none. An orchestrator " +
+        'session always runs Claude Code.',
     );
     expect(screen.getByTestId('task-handling.orchestratorModel.default')).toHaveTextContent('Default: Fable 5.2');
     // every subagent of an orchestrator task at any depth, not only a child of the orchestrator session (ADR-1012 §4)
-    expect(screen.getByTestId('task-handling.executorModel.where')).toHaveTextContent(
-      'The model a subagent of a task handled by an orchestrator session prefers when its request names no model, ' +
-        'at any depth; a subagent below one that named its own model follows that one, unless a person chose the ' +
-        "task's model, which it then runs on. Only where the task's agent runs this model.",
+    expect(explained('task-handling.executorModel.info')).toBe(
+      'For the subagents of a task handled by an orchestrator session, at any depth, when their request names no ' +
+        'model. A subagent below one that named its own model follows that one. A model a person chose for the task ' +
+        "comes first. Applies only where the task's agent runs this model.",
     );
     expect(screen.getByTestId('task-handling.executorModel.default')).toHaveTextContent('Default: Opus 5.5');
-    expect(screen.getByTestId('task-handling.sessionModel.where')).toHaveTextContent(
-      "The model a task handled by one session prefers, when nobody chose one for it and its workgroup's " +
-        "default agent names none. Only where the task's agent runs this model.",
+    expect(explained('task-handling.sessionModel.info')).toBe(
+      "Applies when nobody chose a model for the task and the workgroup's default agent names none, and only where " +
+        "the task's agent runs this model.",
     );
     // the preselection of both forms and the hub's handling of a task with a prompt that names none (`for_new_task`)
-    expect(screen.getByTestId('task-handling.defaultHandling.where')).toHaveTextContent(
-      'What the forms “New task” and “Capture task” preselect, and how the hub handles a new task with a prompt ' +
-        'that names no handling (also from the agent tool); with “To-do only” such a task runs as one session.',
+    expect(explained('task-handling.defaultHandling.info')).toBe(
+      'Preselected in “New task” and “Capture task”. A new task with a prompt that names no handling, also from the ' +
+        'agent tool, takes it as well; with “To-do only” such a task runs as one session.',
     );
     expect(screen.getByTestId('task-handling.defaultHandling.default')).toHaveTextContent('Default: One session');
     expect(screen.getByTestId('task-handling.defaultHandling.choice')).toHaveAttribute('data-value', 'session');
@@ -1338,16 +1342,14 @@ describe('the page "Task handling"', () => {
     expect(screen.getByLabelText('Orchestrator-Modell')).toBe(select('orchestratorModel'));
     expect(screen.getByTestId('task-handling.save')).toHaveTextContent('Speichern');
     expect(screen.getByTestId('task-handling.reset')).toHaveTextContent('Zurück zu den Standardwerten');
-    expect(screen.getByTestId('task-handling.defaultHandling.where')).toHaveTextContent(
-      'Was die Formulare „Neuer Task“ und „Task erfassen“ vorauswählen, und wie der Hub einen neuen Task mit Prompt ' +
-        'bearbeitet, der keine Bearbeitung nennt (auch aus dem Agent-Tool); bei „Nur To-do“ läuft ein solcher Task ' +
-        'als eine Session.',
+    expect(explained('task-handling.defaultHandling.info')).toBe(
+      'Vorausgewählt in „Neuer Task“ und „Task erfassen“. Auch ein neuer Task mit Prompt, der keine Bearbeitung nennt, ' +
+        'nimmt sie, auch aus dem Agent-Tool; bei „Nur To-do“ läuft ein solcher Task als eine Session.',
     );
-    expect(screen.getByTestId('task-handling.executorModel.where')).toHaveTextContent(
-      'Das bevorzugte Modell eines Subagents eines Tasks, den eine Orchestrator-Session bearbeitet, wenn seine ' +
-        'Anfrage kein Modell nennt, in jeder Tiefe; ein Subagent unter einem, der sein eigenes Modell nannte, folgt ' +
-        'diesem, ausser eine Person hat das Modell des Tasks gewählt: dann läuft er auf diesem. Nur wo der Agent des ' +
-        'Tasks dieses Modell ausführt.',
+    expect(explained('task-handling.executorModel.info')).toBe(
+      'Für die Subagents eines Tasks mit Orchestrator-Session, in jeder Tiefe, wenn ihre Anfrage kein Modell nennt. ' +
+        'Ein Subagent unter einem, der sein eigenes Modell nannte, folgt diesem. Ein Modell, das eine Person für den ' +
+        'Task gewählt hat, geht vor. Gilt nur, wo der Agent des Tasks dieses Modell ausführt.',
     );
   });
 });

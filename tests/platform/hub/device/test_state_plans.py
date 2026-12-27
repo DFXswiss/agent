@@ -19,6 +19,7 @@ from psycopg import sql
 from psycopg._queries import PostgresQuery
 from psycopg.adapt import Transformer
 
+from agent_hub.db import kept
 from agent_hub.device import state
 from agent_hub.device.routes import STATE_SNAPSHOT
 from agent_hub.http import timing
@@ -33,8 +34,8 @@ Connection = psycopg.Connection[Any]
 MANY = 1_000
 """Rows from which a table counts as one that grows: PostgreSQL rightly reads a table of a few pages whole."""
 TASKS, SESSIONS, ROWS = 4_000, 24_000, 40_000
-"""The history: ended tasks and sessions, and rows of the audit and of credentials."""
-GROWN = {"task", "session", "session_transition", "audit", "credential"}
+"""The history: ended tasks and sessions, and rows of the audit, of credentials and of operations."""
+GROWN = {"task", "session", "session_transition", "audit", "credential", "operation"}
 """The tables `_history` fills: the test asserts that they count as grown."""
 
 _STEPS = """
@@ -58,6 +59,16 @@ SELECT {_v7("'credential' || i")}, {_v7("'owner' || i")}, 'github', 1, 1, '{{}}'
   decode(repeat('00', 64), 'hex'), date_trunc('milliseconds', now()), date_trunc('milliseconds', now()), true
 FROM generate_series(1, %(rows)s) i
 """
+_OPERATIONS = f"""
+INSERT INTO hub.operation (id, org_id, wg_id, task_id, session_id, device_id, actor_id, type, state, created_at,
+  decided_at, finished_at, executor_id)
+SELECT {_v7("'operation' || i")}, p.org_id, p.wg_id, p.task_id, p.id, p.device_id, p.owner_id, 'github.commit',
+  'succeeded', p.created_at, p.created_at, p.created_at, %(executor)s
+FROM generate_series(1, %(rows)s) i
+  JOIN (SELECT *, row_number() OVER (ORDER BY id) AS r FROM hub.session WHERE state = 'stopped') p
+  ON p.r = 1 + i %% %(sessions)s
+"""
+"""Ended operations of the ended sessions, all routed to the central executor of the scene."""
 _COUNTS = "SELECT relname, reltuples FROM pg_class WHERE relnamespace = 'hub'::regnamespace AND relkind = 'r'"
 _SETTINGS = (
     "SELECT current_setting('plan_cache_mode'), current_setting('jit'), current_setting('transaction_isolation')"
@@ -83,6 +94,7 @@ def _history(varied: Varied, database: HubDatabase) -> None:
         clone(admin, "session", varied.session, SESSIONS, ended, tasks=TASKS, device=varied.runner.id)
         admin.execute(_STEPS)
         admin.execute(_AUDIT, {"rows": ROWS, "sessions": SESSIONS})
+        admin.execute(_OPERATIONS, {"rows": ROWS, "sessions": SESSIONS, "executor": varied.executor.id})
         admin.execute("SET session_replication_role = origin")
         admin.execute(_CREDENTIALS, {"rows": ROWS})
         admin.execute("ANALYZE")
@@ -102,7 +114,8 @@ def _statements(connection: Connection, varied: Varied, device: str, kind: str) 
     hub = varied.world.hub
     timing.TimedCursor.execute = noted  # type: ignore[method-assign]
     try:
-        state.active_state(connection, UUID(device), hub.config, hub.clock(), device_kind=kind)
+        with kept.every_list():  # also the lists without rows, which a request only counts
+            state.active_state(connection, UUID(device), hub.config, hub.clock(), device_kind=kind)
     finally:
         timing.TimedCursor.execute = execute  # type: ignore[method-assign]
     return found

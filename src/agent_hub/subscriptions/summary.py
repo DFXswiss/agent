@@ -70,11 +70,10 @@ milestones keep the 7 days.
 (now for the step that holds now) with their newest measurement then, null for a step in which no subscription of the
 line was measured in the step or at most `STALE_MS` before its end and for a step that starts after now. Every value is
 read from the rows prepared with the samples, never from a sample (`agent_hub.subscriptions.stepcourse`, ADR-2721), for
-the span the prepared rows hold (`stepcourse.held`; `history` names it). The route reads in its transaction (`read`)
-and computes afterwards (`compute`). The course comes in pages of subscriptions (`agent_hub.subscriptions.coursepages`,
-ADR-2469): each answer's course is that of the subscriptions of its page and the ones before, `history_page` names the
-cursor of the next page (`cursor`) and how many subscriptions are counted of how many, and the last page's course is
-that of all of them.
+the span the prepared rows hold (`stepcourse.held`; `history` names it). The course is read in pages of subscriptions
+(`agent_hub.subscriptions.coursepages`, ADR-2469) and answered whole; `history_page` names how many it counts and
+whether the prepared rows are complete. The answer is made outside the request (`agent_hub.subscriptions.orders`): read
+in one transaction (`read`), computed afterwards (`compute`).
 
 **Requests** (`owner_requests`, once for both variants and in every answer, also one with `variant`): the keys of the
 subscriptions that ask the caller to act (`owner_keys`) and their number, the figure "Action needed" of the page and
@@ -96,10 +95,8 @@ subscription of a member counts: it serves only its owner's sessions. No other m
 
 from __future__ import annotations
 
-import gc
 import hashlib
 import re
-import threading
 from bisect import bisect_left
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -110,6 +107,7 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub import collector
 from agent_hub.credentials.records import MAX_SUBSCRIPTIONS, Identity
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.errors import HubError
@@ -117,10 +115,11 @@ from agent_hub.log.platform import PlatformState
 from agent_hub.models import limits
 from agent_hub.models.quotas import further_state, is_fable, operator_subscriptions, unopened
 from agent_hub.orgs.logs import member_orgs
-from agent_hub.subscriptions import coursepages, history, orgowned, stepcourse
+from agent_hub.subscriptions import coursepages, history, orgowned
 from agent_hub.subscriptions import verdict as verdict_rule
 from agent_hub.subscriptions.shared import Shared, admin_orgs_of, released_in, usable_by
 from agent_hub.subscriptions.store import (
+    FamilyRecord,
     blocked_since,
     family_records,
     need_of,
@@ -191,11 +190,15 @@ class Query:
     variants: tuple[bool, ...] = (False, True)
     """The variants of the switch "Fable" the answer computes (`variant`): both by default, else the one asked for;
     the other one is null in the answer."""
-    cursor: tuple[str, int] | None = None
-    """The page of the course asked for (`cursor`, only with a span; `coursepages.cursor_of`), None: the first."""
     open_end: bool = False
-    """The span was asked for without `until`: it ends at the time of the request, and every page of a pass at the
-    end of its first one (`coursepages.Pass.span`, `coursepages.end_of`)."""
+    """A span asked for without `until` ends when its work begins (`begun`)."""
+
+    def begun(self, now: datetime) -> Query:
+        """The query whose work begins at `now`, after the request that asked for it (`agent_hub.subscriptions.orders`).
+        The span was checked at the request; `stepcourse.held` keeps its steps within their bound."""
+        if self.span is None or not self.open_end:
+            return self
+        return replace(self, span=replace(self.span, until=max(self.span.until, now)))
 
 
 AHEAD_RE = re.compile(r"^[1-9][0-9]{0,7}$")
@@ -221,7 +224,8 @@ def _ids(value: str | None, pointer: str) -> list[str]:
 
 def checked(params: Mapping[str, str | None], now: datetime) -> Query:
     """The query of a read (module docstring); `400 request_invalid` with the pointer. `skip` and `unloaded` of older
-    clients are not read: what a client could open never changes a figure."""
+    clients are not read: what a client could open never changes a figure; nor is `cursor`, by which one read the
+    course of an earlier hub page by page: every answer holds the whole course."""
     names: dict[str, str] = {}
     for item in _ids(params.get("names"), "/names"):
         record, _, key = item.partition(":")
@@ -229,14 +233,8 @@ def checked(params: Mapping[str, str | None], now: datetime) -> Query:
             raise HubError("request_invalid", detail={"pointers": ["/names"]})
         names[record] = key
     since, until, step = params.get("since"), params.get("until"), params.get("step")
-    cursor = coursepages.cursor_of(params.get("cursor"))
-    # a further page without `until` ends where its pass does, so a span at the upper limit stays within it
-    end = coursepages.end_of(cursor) or now
-    span = None if since is None and until is None and step is None else history.checked(since, until, step, end)
-    if cursor is not None and span is None:
-        raise HubError("request_invalid", detail={"pointers": ["/cursor"]})
-    ahead, variants = _ahead(params.get("ahead"), span), _variants(params.get("variant"))
-    return Query(names, span, ahead, variants, cursor, span is not None and until is None)
+    span = None if since is None and until is None and step is None else history.checked(since, until, step, now)
+    return Query(names, span, _ahead(params.get("ahead"), span), _variants(params.get("variant")), until is None)
 
 
 VARIANTS = {"general": (False,), "fable": (True,)}
@@ -696,7 +694,8 @@ def sections(rows: Sequence[Row], now: int) -> list[dict[str, Any]]:
         found.append(
             {
                 "category": category,
-                **totals(ordered_rows, now),
+                # of one provider alone the totals of the category are the provider's: the same rows in the same order
+                **(made[0][2] if len(made) == 1 else totals(ordered_rows, now)),
                 "groups": [{"provider": provider, **made_totals} for provider, _rows, made_totals in made],
             }
         )
@@ -1070,22 +1069,32 @@ def _records(
     platform: PlatformState | None,
     *,
     stored: list[Identity] | None = None,
+    active: Mapping[str, list[limits.Limit]] | None = None,
     check: bool = True,
 ) -> list[Row]:
+    """The rows of the caller's own records, `stored` when the caller read them already; `active`: the limits that hold
+    for their keys, when the caller read them already (`read`). Nothing more is read for no record."""
+    stored = owner_records(connection, user) if stored is None else stored
+    if not stored:
+        return []
     shared = {
         str(row[0])
         for row in connection.execute("SELECT credential_id FROM hub.subscription_use WHERE owner_id = %s", (user,))
     }
     # the hub's own verdict from the stored records and keys (`verdict_rule`), never what the client could open
-    stored = owner_records(connection, user) if stored is None else stored
     judged = verdict_rule.verdicts(connection, user, stored, platform, check=check)
     verdicts = {str(key): found for key, found in judged.items()}
     # the limits the hub keeps centrally (ADR-818 section 6): a block ends with a new login or, for a further record,
     # unless the block is confirmed, when its current version is shown to work after the block (`Row.blocked`)
     own = limits.own_key(user)
-    held = limits.states(connection, [own, *(str(identity.id) for identity in stored)], now)
+    if active is None:
+        held = limits.states(connection, [own, *(str(identity.id) for identity in stored)], now)
+    else:
+        held = limits.states_in(
+            {key: active[key] for key in (own, *(str(identity.id) for identity in stored)) if key in active}
+        )
     rows = []
-    for item in rows_for(connection, user, now, stored):
+    for item in rows_for(connection, user, now, stored, held=active):
         record = item["id"]
         verdict = verdicts.get(record, UNVERIFIABLE)
         known = verdict == VERIFIED
@@ -1118,7 +1127,15 @@ PROGRAM = "program"
 """The source of the owner's own subscription login of the second agent program (`program_rows`)."""
 
 
-def program_rows(connection: Connection, user: UUID, now: datetime, platform: PlatformState | None) -> list[Row]:
+def program_rows(
+    connection: Connection,
+    user: UUID,
+    now: datetime,
+    platform: PlatformState | None,
+    *,
+    found: list[FamilyRecord] | None = None,
+    active: Mapping[str, list[limits.Limit]] | None = None,
+) -> list[Row]:
     """The rows of the caller's own subscription logins of the second agent program, while the switch `multi_agent`
     is on (the caller of `read` decides; module docstring): one per family (`store.family_records`, its record and
     the newest reading the hub keeps of it in `subscription_quota`), by the record's ID, provider its family, category
@@ -1131,13 +1148,14 @@ def program_rows(connection: Connection, user: UUID, now: datetime, platform: Pl
     record is sealed under the owner's `CK` like the first program's (`agent_hub.crypto.credential.KINDS`), so its
     stored header, author key, signature and `CK` epoch are checked the same way; one that does not verify is
     `unverifiable` - no state, no need, in no figure and never usable, as `_records` treats such a record. One read of
-    the records, one of the verdicts, one of the limits."""
-    found = family_records(connection, user)
+    the records, one of the verdicts, one of the limits; `found` and `active`: the records and the limits that hold
+    for their keys, when the caller read them already (`read`)."""
+    found = family_records(connection, user) if found is None else found
     if not found:
         return []
     verdicts = verdict_rule.verdicts(connection, user, [item.identity for item in found], platform)
     keys = {item.family: limits.own_key(user, item.family) for item in found}
-    active = limits.active(connection, list(keys.values()), now)
+    active = limits.active(connection, list(keys.values()), now) if active is None else active
     rows = []
     for item in found:
         verdict = verdicts.get(item.identity.id, UNVERIFIABLE)
@@ -1356,9 +1374,11 @@ def orders(rows: Sequence[Row], now: int) -> dict[str, list[dict[str, Any]]]:
     }
 
 
-def lines_of(rows: Sequence[Row], now: int) -> list[tuple[str, str]]:
-    """The lines of the chart and the preview: every category and provider of the rows that verify."""
-    return list(line_totals([row for row in rows if not unverifiable(row)], now))
+def lines_of(rows: Sequence[Row]) -> list[tuple[str, str]]:
+    """The lines of the chart and the preview: every category and provider of the rows that verify, in the order of
+    `line_totals`, without a figure of them."""
+    found = {(row.category, row.provider) for row in rows if not unverifiable(row)}
+    return [line for category in CATEGORIES for line in sorted(found) if line[0] == category]
 
 
 def variant(
@@ -1367,7 +1387,7 @@ def variant(
     """Every figure of the page with the switch "Fable" off or on (`course`: its course, None without a span; `ahead`:
     the length of the chart's preview in ms, None without one)."""
     shown = for_fable(rows, fable)
-    lines = lines_of(rows, now)
+    lines = lines_of(rows)
     return {
         "subscriptions": [subscription(row, now) for row in shown],
         "orders": orders(shown, now),
@@ -1381,13 +1401,16 @@ def variant(
 @dataclass(frozen=True)
 class Inputs:
     """What the figures are computed from, read in one transaction (`read`): the rows and, with a span, the prepared
-    rows of the course (`steps`)."""
+    rows of the course."""
 
     rows: list[Row]
-    steps: stepcourse.Read | None = None
-    """The prepared rows (`agent_hub.subscriptions.stepcourse`) of the subscriptions of one page (`page`)."""
-    page: coursepages.Page | None = None
-    """The page of the course `steps` holds (`agent_hub.subscriptions.coursepages`, ADR-2469)."""
+    course: coursepages.Course | None = None
+
+
+NO_JIT = "SET LOCAL jit = off"
+"""The first statement of `read`: the rule of the releases must run without JIT compilation
+(`agent_hub.subscriptions.shared.released_in`), and no other statement of the summary gains from it, so the
+transaction runs without it from here on instead of in a savepoint of that one read."""
 
 
 def read(
@@ -1399,33 +1422,37 @@ def read(
     *,
     programs: bool = False,
 ) -> Inputs:
-    """The rows and, with a span, the prepared rows of one page of the course (module docstring): the reads of the
+    """The rows and, with a span, the prepared rows of the course (module docstring): the reads of the
     answer, nothing computed yet (`compute` runs outside the transaction). `programs`: the switch `multi_agent` is on,
     so the caller's own subscription logins of the second agent program are rows too (`program_rows`); off, they are
-    read not at all."""
+    read not at all. The limits of all records are one read: the answer is made beside the requests in the hub's one
+    process, so every statement less counts for each of them (ADR-2721 point 11)."""
+    connection.execute(NO_JIT)
     orgs = _granted(connection, user, platform)
-    usable = usable_by(connection, user, platform)
+    usable = usable_by(connection, user, platform, jit_off=True)
+    stored = owner_records(connection, user)
+    logins = family_records(connection, user) if programs else []
+    active = limits.active(
+        connection,
+        [
+            limits.own_key(user),
+            *(str(identity.id) for identity in stored),
+            *(str(shared.id) for shared in usable),
+            *(limits.own_key(user, login.family) for login in logins),
+        ],
+        now,
+    )
     rows = subscription_rows(
-        _records(connection, user, query, now, platform),
+        _records(connection, user, query, now, platform, stored=stored, active=active),
         _files(connection, orgs, now),
-        shared_rows(connection, usable, now, platform),
-        program_rows(connection, user, now, platform) if programs else (),
+        shared_rows(connection, usable, now, platform, held=limits.states_in(active)),
+        program_rows(connection, user, now, platform, found=logins, active=active),
     )
     if query.span is None:
         return Inputs(rows)
-    page = coursepages.select(
-        user,
-        query.cursor,
-        span=query.span,
-        open_end=query.open_end,
-        variants=query.variants,
-        names=query.names,
-        countable=[row for row in rows if not unverifiable(row)],
-        lines=lines_of(rows, ms_of(now)),
-        now=now,
-    )
-    held = stepcourse.held(page.run.span, page.run.now)
-    return Inputs(rows, stepcourse.read(connection, user, page.rows, orgs, span=held, now=page.run.now), page)
+    counted = [row for row in rows if not unverifiable(row)]
+    course = coursepages.read(connection, user, counted, orgs, lines=lines_of(rows), span=query.span, now=now)
+    return Inputs(rows, course)
 
 
 def owner_keys(rows: Sequence[Row]) -> list[str]:
@@ -1555,40 +1582,12 @@ def org_figure(rows: Sequence[Row], now: datetime, *, fable: bool) -> OrgFigure 
     return OrgFigure(headline["free_percent"], parse_time(headline["measured_at"]), headline["accounts"])
 
 
-class _CollectorPause:
-    """The cyclic garbage collector paused while at least one summary is computed (`compute`), and on again after the
-    last one only if it was on before the first (another pause of the process is kept). A summary builds many small
-    objects that form no cycle - rows, windows, figures -, and each collection the allocations trigger walks the
-    objects of the process: about half of the summary's time in a test process, more in one that holds more. The
-    objects are freed by their reference counts as before; only the search for cycles waits until the summary ends.
-    `compute` runs in a thread of its own (`routes.py`), so the count is kept under a lock."""
-
-    def __init__(self) -> None:
-        self.lock = threading.Lock()
-        self.depth = 0
-        self.restore = False
-
-    def __enter__(self) -> None:
-        with self.lock:
-            if self.depth == 0:
-                self.restore = gc.isenabled()
-                gc.disable()
-            self.depth += 1
-
-    def __exit__(self, *_: object) -> None:
-        with self.lock:
-            self.depth -= 1
-            if self.depth == 0 and self.restore:
-                gc.enable()
-
-
-_PAUSE = _CollectorPause()
-
-
 def compute(inputs: Inputs, query: Query, now: datetime) -> dict[str, Any]:
     """`GET /v1/me/subscriptions/summary` from what `read` read (module docstring), with the collector of cycles paused
-    (`_CollectorPause`)."""
-    with _PAUSE:
+    (`agent_hub.collector.PAUSE`): a summary builds many small objects that form no cycle - rows, windows, figures -,
+    and each collection the allocations trigger walks the objects of the process: about half of the summary's time in a
+    test process, more in one that holds more. `compute` runs in the thread of the orders (`orders.py`)."""
+    with collector.PAUSE:
         return _compute(inputs, query, now)
 
 
@@ -1596,10 +1595,9 @@ def _compute(inputs: Inputs, query: Query, now: datetime) -> dict[str, Any]:
     rows, at = inputs.rows, ms_of(now)
     charts: dict[bool, dict[str, Any] | None] = {False: None, True: None}
     paged: dict[str, Any] | None = None
-    if inputs.steps is not None and inputs.page is not None:
-        # the page's figures added to the pages before it (`coursepages`, ADR-2469)
-        charts = {**charts, **coursepages.charts(inputs.page, inputs.steps)}
-        paged = coursepages.answer(inputs.page)
+    if inputs.course is not None:
+        charts = {**charts, **coursepages.charts(inputs.course, query.variants)}
+        paged = coursepages.answer(inputs.course)
     # the same for both variants: in every answer, also one that computes only one variant (SUB-VARIANT)
     asking = owner_keys(rows)
     found: dict[str, Any] = {

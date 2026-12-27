@@ -30,7 +30,8 @@ Executor:
    `merge_unsupported`);
 2. each commit in order: its tree merged onto the new line (`merge3.merge_entries`: ancestor = its parent's tree,
    ours = the new line's tree, theirs = its own tree); files changed on both sides merged line by line
-   (`merge3.merge_text`, the versions fetched, else read with `GET /git/blobs/{sha}`, at most `MAX_BLOB_READS`); any
+   (`merge_lists.merge_text`, the versions fetched, else read with `GET /git/blobs/{sha}`, at most
+   `MAX_BLOB_READS`; a generated list whose lines conflict by its rows, ADR-3037, at the time `when`); any
    conflict - a
    text conflict, a binary file changed on both sides, or a decision `merge3` lists (mode, modify/delete, type,
    protected) - stops the rebase with `conflicts_unresolved` naming the commit and up to 20 paths; **nothing is
@@ -73,7 +74,7 @@ from __future__ import annotations
 from collections.abc import AsyncIterator, Iterable, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any, cast
 from urllib.parse import quote
 
@@ -88,6 +89,7 @@ from agent_runner.github import (
     identity,
     merge3,
     merge_base,
+    merge_lists,
     objects,
     ops,
     push,
@@ -190,7 +192,10 @@ async def upstream_head(client: GitHubClient, upstream: str, onto: str) -> str |
     except GitHubError as error:
         refused = reach.forbidden(client, upstream, error)
         if refused is not None:
-            raise refused from None
+            try:
+                raise refused from None
+            finally:  # no cycle with its traceback (`GitHubClient._ask`)
+                del refused
         raise
 
 
@@ -290,9 +295,11 @@ async def _merged(
     b: merge_base.Files,
     *,
     fmt: str = gitobj.SHA1,
+    now: datetime | None = None,
 ) -> tuple[merge_base.Files, list[str], dict[str, bytes]]:
     """The leaf entries of the replayed commit, the paths that conflict and the merged texts by their blob SHA in the
-    repository's object format `fmt`; nothing is written here (`_write`)."""
+    repository's object format `fmt`; nothing is written here (`_write`). `now` is the time of a list's merge
+    (`merge_lists.merge_text`)."""
     plan = merge3.merge_entries(o, a, b)
     conflicts = sorted(plan.conflicts)
     result = dict(plan.result)
@@ -308,13 +315,15 @@ async def _merged(
         if not (merge3.is_text(ours) and merge3.is_text(theirs) and (base is None or merge3.is_text(base))):
             conflicts.append(path)
             continue
-        text, conflicted = merge3.merge_text(base, ours, theirs, labels)
+        entries = o.get(path), a[path], b[path]
+        rows = merge_base.one_mode(*entries)
+        text, conflicted = merge_lists.merge_text(base, ours, theirs, labels, rows=rows, now=now)
         if conflicted:
             conflicts.append(path)
             continue
         sha = gitobj.blob_sha(text, fmt)
         texts[sha] = text
-        result[path] = (a[path][0], sha)
+        result[path] = (merge_base.mode_of(*entries), sha)
     return result, sorted(set(conflicts)), texts
 
 
@@ -501,9 +510,11 @@ async def _plan(
     upstream: str,
     tip: str,
     labels: merge3.Labels,
+    now: datetime,
 ) -> tuple[list[_Step], list[tuple[str, bytes]]]:
     """The commits of `line` merged one after the other onto `tip` (module docstring, executor step 2), and the objects
-    of their trees GitHub does not hold: the merged texts and the new trees."""
+    of their trees GitHub does not hold: the merged texts and the new trees. `now` is the time of every attempt, so
+    each merges a generated list to the same bytes (`merge_lists.merge_text`)."""
     fmt = gitobj.object_format(tip)  # the repository's format: every commit read below must have it
     await gitdata.listings(github, repo, [tip], source=upstream)
     await gitdata.listings(github, repo, {sha for item in line for sha in (item["parent"], item["sha"])})
@@ -517,7 +528,7 @@ async def _plan(
     for item in line:
         ancestor = await merge_base.tree_files(github, repo, item["parent"], fmt)
         theirs = await merge_base.tree_files(github, repo, item["sha"], fmt)
-        merged, conflicts, texts = await _merged(reads, labels, ancestor, files, theirs, fmt=fmt)
+        merged, conflicts, texts = await _merged(reads, labels, ancestor, files, theirs, fmt=fmt, now=now)
         if conflicts:
             raise OperationFailed(
                 "conflicts_unresolved", message=_conflict_message(item["sha"], labels.head, conflicts)
@@ -612,7 +623,11 @@ async def rebase(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
     result = {"branch": branch, "onto": onto, "upstream": upstream, "old_sha": head, "base_sha": tip, "url": url}
     _base, line = await _compared(github, repo, upstream, tip, head)
     labels = merge3.Labels(head=onto, base=branch)
-    steps, brought = await _plan(github, repo, line, upstream=upstream, tip=tip, labels=labels) if line else ([], [])
+    steps: list[_Step] = []
+    brought: list[tuple[str, bytes]] = []
+    if line:
+        now = datetime.fromtimestamp(data["when"], UTC)
+        steps, brought = await _plan(github, repo, line, upstream=upstream, tip=tip, labels=labels, now=now)
     written: list[str] = []
     if steps:
         app_signs = data["commit"]["signing"] == commit.GITHUB_SIGNS

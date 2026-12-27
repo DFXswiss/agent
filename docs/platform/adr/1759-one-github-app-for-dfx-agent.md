@@ -94,8 +94,11 @@ Nor of [ADR-1433](1433-merging-is-the-hubs-work-merge-orders-of-a-person.md) and
   - `merge.read` (writer, protected): metadata and pull requests at read, the merge writer's reads of a pull request and of the merge queue.
   - `merge` and `merge.workflows` (writer, protected): contents and pull requests at write, and workflows at write only for a merge that changes `.github/workflows/`.
   - `status.hub`, `actions.dispatch`, `actions.runs`, `pull.comment` and `pull.lifecycle` (coordinator): exactly the writes of ADR-1661 - the status `agent/hub`, the dispatch of light workflows, cancel, re-run and (since #2801) the approval of a workflow run, a comment, and ready or draft.
+    Amended on 2026-12-26: `status.hub` also writes the status `agent/light-checks`, the state of the light checks ([ADR-2915](2915-the-state-of-the-light-checks-on-the-pull-page.md)).
     Since the owner's decision of 2026-12-21 (ADR-1316 D-1 as extended, [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) section 6) `pull.comment` also adds a label (`POST issues/{number}/labels`, never a replacement or a removal): the coordinator's comments and its label `ci`, written by `agent_hub.coordinator.writes`.
     Amended on 2026-12-26 (#2889): `status.release` (coordinator), metadata at read and statuses at write, writes the results of the two reviews of a release on its head and nothing else ([pull request records](../pull-request-records.md), "How a release gate learns the result").
+    Amended on 2026-12-27 (#3152): `measuring.results` (coordinator), metadata at read, contents and pull requests at write, writes the commit and the pull request of a measuring run ([ADR-2852](2852-the-hub-measures-develop-every-night.md) point 15).
+    Amended on 2026-12-27 (#3205): `measuring.source` (reader), metadata and contents at read, asks for GitHub's download link of the commits a measuring run needs (ADR-2852 point 19).
     `provider.RELEASE_CONTEXTS` names the two statuses; the client refuses every other name, state or field (`body_refused`), and `status.hub` refuses these two names (`release_forgery`).
   - `approval.check` (approval): checks at write with contents, pull requests and statuses at read.
 - `pull.lifecycle` holds contents at write because GitHub refuses `markPullRequestReadyForReview` and `convertPullRequestToDraft` to an installation token without it; its client sends no REST write at all and no mutation but these two.
@@ -106,10 +109,11 @@ Nor of [ADR-1433](1433-merging-is-the-hubs-work-merge-orders-of-a-person.md) and
   "Webhooks" at write is the credential of the exception from E-62 and KM-36, which stays open until [KONZEPT E-62](../KONZEPT.md#e-62) names it; it is not set before then.
 - Only the role `approval` writes checks, and no other role posts a commit status named `agent/approval`, so no writer forges an approval (`approval_forgery`).
 - Every write path and every GraphQL mutation of a client is fixed per operation (`WRITES`, `MUTATIONS`): no path under `git/refs`, no contents write and no `updateRef`, `createCommitOnBranch` or `mergePullRequest` is among them.
+  The one exception is `measuring.results`, whose bodies are fixed as well (`agent_hub.dfx_app.results`): a tree with the two lists of the repository, a commit without an author, and the one branch `measuring/results`, never by force; every ID in them is one GitHub gave the same client.
 
 ### 4. Protected ref updates
 
-- A merge is the only ref update of the hub, decided by the merge executor of ADR-1660, whose assessment of ADR-1688 passed exactly its repository, pull request and pinned head.
+- A merge is the only ref update of the hub on a branch of people, next to the branch of the measuring runs (section 3), and is decided by the merge executor of ADR-1660, whose assessment of ADR-1688 passed exactly its repository, pull request and pinned head.
 - A client of the provider sends a merge only with an `Authorization` of exactly that repository, pull request and head: `PUT /repos/{repo}/pulls/{number}/merge` only for that number and with `sha` that head, and the queue's `enqueuePullRequest` and `dequeuePullRequest` only for that pull request's node ID, the enqueue only with that head as `expectedHeadOid`.
 - The merge executor's writer of #1682 takes no client but a token of exactly one of the writer's three scopes (`agent_hub.dfx_app.tokens.HubTokens.token`, its `TokenSource`); every other scope is refused (`scope_refused`), and no other role is offered a token.
 - The writer asks for the organization of the request (`TokenSource.token(repo, permissions, org=...)`, the merge request's `org_id`, `merging.policy.Pinned.org`); a request of another organization than the one whose installation the provider holds gets no token (`cross_tenant`) before any request, so no token of one organization ever writes for another.

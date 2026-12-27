@@ -2,23 +2,41 @@
 // sentence under a heading, field or control stays reachable behind the (i) beside it (`calm/Info.tsx`). The (i) is
 // a named button that opens the explanation in a sheet and closes it again; inside a dialog, Escape closes only the
 // explanation. Every restored text is wired to the (i) of its place and opens there, in English and German.
+import '../../../src/core/i18n/lazy/analysis';
 import '../../../src/core/i18n/lazy/automation';
 import '../../../src/core/i18n/lazy/backlog';
+import '../../../src/core/i18n/lazy/ci';
 import '../../../src/core/i18n/lazy/combination';
+import '../../../src/core/i18n/lazy/confirmations';
+import '../../../src/core/i18n/lazy/consumption';
 import '../../../src/core/i18n/lazy/costs';
+import '../../../src/core/i18n/lazy/credentials';
+import '../../../src/core/i18n/lazy/deploy';
+import '../../../src/core/i18n/lazy/device-card';
 import '../../../src/core/i18n/lazy/devices';
+import '../../../src/core/i18n/lazy/github';
+import '../../../src/core/i18n/lazy/glance';
 import '../../../src/core/i18n/lazy/handling';
 import '../../../src/core/i18n/lazy/identities';
+import '../../../src/core/i18n/lazy/login-check';
+import '../../../src/core/i18n/lazy/mailbox';
 import '../../../src/core/i18n/lazy/members';
 import '../../../src/core/i18n/lazy/merge';
 import '../../../src/core/i18n/lazy/milestone';
 import '../../../src/core/i18n/lazy/model';
+import '../../../src/core/i18n/lazy/modes';
 import '../../../src/core/i18n/lazy/monitoring';
 import '../../../src/core/i18n/lazy/monitors';
+import '../../../src/core/i18n/lazy/offers';
+import '../../../src/core/i18n/lazy/orgskills';
 import '../../../src/core/i18n/lazy/platform-fleet';
 import '../../../src/core/i18n/lazy/profiles';
 import '../../../src/core/i18n/lazy/pulls';
+import '../../../src/core/i18n/lazy/query';
+import '../../../src/core/i18n/lazy/records';
 import '../../../src/core/i18n/lazy/repos';
+import '../../../src/core/i18n/lazy/sublimits';
+import '../../../src/core/i18n/lazy/subscription-login';
 import '../../../src/core/i18n/lazy/subscriptions';
 import '../../../src/core/i18n/lazy/subusage';
 import '../../../src/core/i18n/lazy/support';
@@ -26,11 +44,13 @@ import '../../../src/core/i18n/lazy/ticketing';
 import '../../../src/core/i18n/lazy/tickets';
 import '../../../src/core/i18n/lazy/topicconfig';
 import '../../../src/core/i18n/lazy/value';
+import '../../../src/core/i18n/lazy/vault-view';
 import '../../../src/core/i18n/lazy/watching';
 import '../../../src/core/i18n/lazy/wg-settings';
 import '../../../src/core/i18n/lazy/workconfig';
 import '../../../src/core/i18n/lazy/workgroups';
 import '../../../src/core/i18n/lazy/worknav';
+import '../../../src/core/i18n/lazy/workvm';
 import { cleanup, fireEvent, screen } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -40,7 +60,7 @@ import { PageHead } from '../../../src/ui/calm/Page';
 import { useI18n } from '../../../src/ui/i18n';
 import { Sheet } from '../../../src/ui/responsive/Sheet';
 import { readSource } from '../../helpers';
-import { mount } from './harness';
+import { address, mount } from './harness';
 
 afterEach(cleanup);
 
@@ -53,7 +73,7 @@ const RESTORED: readonly (readonly [source: string, testId: string, key: string]
   ['src/ui/screens/wg-settings/WgSettingsScreen.tsx', 'wg-settings.repositories.info', 'wg-settings.repositories.hint'],
   ['src/ui/screens/wg-settings/ProductionLogsSection.tsx', 'wg-settings.logs.info', 'wg-settings.logs.intro'],
   ['src/ui/screens/wg-settings/ProfilesSection.tsx', 'wg-settings.profiles.info', 'profiles.hint'],
-  ['src/ui/screens/wg-settings/SupportSection.tsx', 'support.section.info', 'support.section.intro'],
+  ['src/ui/screens/wg-settings/SupportSection.tsx', 'support.section.info', 'support.section.title.info'],
   ['src/ui/screens/wg-settings/AgentDefaultSection.tsx', 'wg-settings.agent-default.info', 'combination.wg.intro'],
   ['src/ui/merges/MergeRequestSection.tsx', 'merge.approve.info', 'merge.approve.note'],
   ['src/ui/merges/MergeRequestSection.tsx', 'merge.info', 'merge.intro'],
@@ -90,8 +110,8 @@ const RESTORED: readonly (readonly [source: string, testId: string, key: string]
   ['src/ui/pulls/AutoMerge.tsx', 'pulls.auto-merge.info', 'pulls.auto-merge.intro'],
   ['src/ui/screens/pull-overview/PullOverviewScreen.tsx', 'pull-overview.info', 'repos.setting.intro'],
   ['src/ui/screens/costs/value/ValueScreen.tsx', 'value.info', 'value.intro'],
-  ['src/ui/screens/costs/value/ValueSubscriptionsScreen.tsx', 'value.subscriptions.info', 'value.subscriptions.intro'],
-  ['src/ui/subscriptions/UsageOverview.tsx', 'subusage.info', 'subusage.intro'],
+  ['src/ui/screens/costs/value/ValueSubscriptionsScreen.tsx', 'value.info', 'value.subscriptions.intro'],
+  ['src/ui/subscriptions/UsageParts.tsx', 'subusage.figures.info', 'subusage.intro'],
   ['src/ui/screens/costs/CostsScreen.tsx', 'costs.info', 'costs.intro'],
   ['src/ui/screens/milestones/MilestonesScreen.tsx', 'milestones.info', 'milestone.intro'],
   ['src/ui/screens/topics/TopicsScreen.tsx', 'topics.info', 'worknav.topics.intro'],
@@ -125,7 +145,95 @@ const RESTORED: readonly (readonly [source: string, testId: string, key: string]
   ['src/ui/screens/monitors/MonitorsScreen.tsx', 'monitors.info', 'monitors.intro'],
   ['src/ui/screens/pulls/PullsScreen.tsx', 'pulls.info', 'pulls.intro'],
   ['src/ui/screens/monitoring/UnassignedScreen.tsx', 'monitoring.unassigned.info', 'monitoring.unassigned.hint'],
+  ['src/ui/screens/deploy/DeployApprovalScreen.tsx', 'deploy.count.info', 'deploy.count.note'],
+  ['src/ui/merges/MergeRequestSection.tsx', 'merge.info', 'merge.github_note'],
+  ['src/ui/records/PullRecords.tsx', 'records.decision.info', 'records.decision.info.text'],
+  ['src/ui/records/TodoList.tsx', 'todos.done.info', 'records.todo.done.note'],
+  ['src/ui/cistart/CiStartSection.tsx', 'ci.start.info', 'ci.start.intro'],
+  ['src/ui/cistart/CiStartSection.tsx', 'ci.start.names.info', 'ci.start.names.explain'],
+  ['src/ui/screens/tasks/QueryBar.tsx', 'query.info', 'query.help'],
+  ['src/ui/analysis/AnalysisButton.tsx', 'analysis.info', 'analysis.intro'],
+  ['src/ui/screens/session/WorkvmPanel.tsx', 'workvm.panel.info', 'workvm.panel.release'],
+  ['src/ui/composer/ModeChoice.tsx', 'composer.modes.info', 'modes.field.hint'],
+  [
+    'src/ui/screens/task-handling/TaskHandlingScreen.tsx',
+    'task-handling.defaultHandling.info',
+    'handling.settings.where.defaultHandling',
+  ],
+  ['src/ui/settings/sections/confirmations/index.tsx', 'confirmations.info', 'confirmations.explain'],
+  ['src/ui/settings/sections/model/index.tsx', 'model.subagents.info', 'model.model.subagents.hint'],
+  ['src/ui/settings/sections/model/index.tsx', 'model.fallback.info', 'model.fallback.own.off'],
+  ['src/ui/settings/sections/model/index.tsx', 'model.fallback.info', 'model.fallback.platform.off'],
+  ['src/ui/screens/task/UrgencyHoldLine.tsx', 'task.urgency-hold.info', 'model.urgency.hold.rule'],
+  ['src/ui/screens/task/glance/GlancePullsScreen.tsx', 'glance.pulls.page.info', 'glance.pulls.all.note'],
+  ['src/ui/screens/offers/Offers.tsx', 'offers.calc.info', 'offers.calc.lead'],
+  ['src/ui/subscriptions/ProviderList.tsx', 'subscriptions.shared.info', 'subscriptions.shared.hint'],
+  ['src/ui/subscriptions/AddSeveral.tsx', 'subbatch.info', 'subscription-login.batch.intro'],
+  ['src/ui/screens/subscriptions/SubscriptionLimitsScreen.tsx', 'sublimits.info', 'sublimits.intro'],
+  ['src/ui/subscriptions/UsageParts.tsx', 'subusage.figures.info', 'subusage.explain.total'],
+  ['src/ui/subscriptions/UsageParts.tsx', 'subusage.figures.info', 'subusage.measured.none'],
+  ['src/ui/subscriptions/UsageParts.tsx', 'subusage.figures.info', 'subusage.explain.tool'],
+  ['src/ui/subscriptions/UsageOverview.tsx', 'subusage.dfx.info', 'subusage.dfx.intro'],
+  ['src/ui/screens/costs/value/parts.tsx', 'value.info', 'value.note'],
+  ['src/ui/screens/costs/value/parts.tsx', 'value.view.info', 'value.formula.subscription'],
+  ['src/ui/screens/costs/value/parts.tsx', 'value.view.info', 'value.formula.api'],
+  ['src/ui/screens/costs/value/ValueAssumptionsScreen.tsx', 'value.prices.info', 'value.prices.intro'],
+  ['src/ui/task-tabs/consumption/ConsumptionTab.tsx', 'consumption.info', 'consumption.intro'],
+  ['src/ui/task-tabs/consumption/ConsumptionTab.tsx', 'consumption.info', 'consumption.reserved.info'],
+  ['src/ui/task-tabs/consumption/ConsumptionTab.tsx', 'consumption.info', 'consumption.equivalent.egress-info'],
+  ['src/ui/screens/monitoring/CapacityCharts.tsx', 'monitoring.capacity.info', 'monitoring.capacity.intro'],
+  ['src/ui/screens/monitoring/CapacityCharts.tsx', 'monitoring.capacity.info', 'monitoring.capacity.headroom'],
+  ['src/ui/screens/monitoring/CapacityCharts.tsx', 'monitoring.runners.info', 'monitoring.runners.intro'],
+  ['src/ui/screens/devices/DeviceCard.tsx', 'devices.item.values.info', 'device-card.host.source'],
+  [
+    'src/ui/screens/platform-fleet/PlatformFleetScreen.tsx',
+    'platform-fleet.devices.info',
+    'platform-fleet.devices.source',
+  ],
+  [
+    'src/ui/screens/platform-fleet/PlatformFleetScreen.tsx',
+    'platform-fleet.device.values.info',
+    'platform-fleet.host.note',
+  ],
+  [
+    'src/ui/screens/platform-fleet/WorkStarts.tsx',
+    'platform-fleet.work-starts.info',
+    'platform-fleet.work-starts.source',
+  ],
+  ['src/ui/settings/sections/github/Release.tsx', 'github.release.info', 'github.release.label.info'],
+  ['src/ui/settings/sections/credentials/HumanCheck.tsx', 'claude.verify.info', 'login-check.verify.about'],
+  ['src/ui/settings/sections/credentials/OrgKas.tsx', 'orgkas.info', 'credentials.orgkas.intro'],
+  ['src/ui/settings/sections/passkeys/AccountCode.tsx', 'passkeys.account-code.info', 'passkeys.account-code.about'],
+  ['src/ui/settings/sections/vault/VaultPolicy.tsx', 'vault.policy.personal', 'vault-view.policy.personal'],
+  ['src/ui/settings/sections/vault/VaultReveal.tsx', 'vault.reveal.info', 'vault-view.reveal.intro'],
+  ['src/ui/settings/sections/vault/VaultVm.tsx', 'vault.vm.info', 'vault-view.vm.task.info'],
+  ['src/ui/settings/sections/vault/VaultVm.tsx', 'vault.confirm.info', 'vault-view.confirm.session.info'],
+  ['src/ui/settings/sections/github/ConnectFlow.tsx', 'github.token.info', 'github.token.intro'],
+  ['src/ui/settings/sections/mailboxes/MailboxCard.tsx', 'mbcard.provider.info', 'mailbox.provider.again'],
+  ['src/ui/settings/sections/org-skills/index.tsx', 'skills.info', 'orgskills.source.info'],
+  ['src/ui/settings/sections/billing/index.tsx', 'billing.market.info', 'billing.market.about'],
+  ['src/ui/shell/CreateOrgDialog.tsx', 'org-switcher.create.platform-note', 'orgs.create.platform-note'],
+  ['src/ui/screens/wg-settings/GithubDefault.tsx', 'wg-settings.github.info', 'identities.wg-default.intro'],
+  ['src/ui/screens/wg-settings/GithubDefault.tsx', 'wg-settings.github.info', 'identities.wg-default.none.about'],
+  [
+    'src/ui/screens/wg-settings/AutoMergeSection.tsx',
+    'wg-settings.auto-merge.account.info',
+    'wg-settings.auto-merge.account.hint',
+  ],
+  [
+    'src/ui/screens/github-accounts/CompanyAccountsScreen.tsx',
+    'company-github.private.info',
+    'identities.company.private.about',
+  ],
+  ['src/ui/screens/members/AccessParts.tsx', 'members.accounts.info', 'members.accounts.restricted.note'],
+  ['src/ui/settings/sections/credentials/ProgramLogin.tsx', 'openai-login.info', 'credentials.program-login.stored'],
 ];
+
+/** The (i) several pages share through a component of their own: its name; every other one is written as `<Info …>`. */
+const SHARED: Readonly<Record<string, string>> = {
+  'src/ui/screens/costs/value/ValueScreen.tsx': 'ValueInfo',
+  'src/ui/screens/costs/value/ValueSubscriptionsScreen.tsx': 'ValueInfo',
+};
 
 /** The (i) with the text of `textKey` in the reader's locale, as a page shows it. */
 function Probe({ textKey }: { readonly textKey: string }) {
@@ -156,6 +264,21 @@ describe('Info', () => {
     expect(screen.getByTestId('probe.close')).toHaveTextContent('Close');
     fireEvent.click(screen.getByTestId('probe.close'));
     expect(screen.queryByTestId('probe.sheet')).toBeNull();
+  });
+
+  it('keeps its open state in the address under `urlKey`', () => {
+    mount(
+      <Info topic="Topic" testId="probe" urlKey="explain">
+        {'Rule.'}
+      </Info>,
+    );
+    expect(screen.queryByTestId('probe.sheet')).toBeNull();
+    fireEvent.click(screen.getByTestId('probe'));
+    expect(screen.getByTestId('probe.text')).toHaveTextContent('Rule.');
+    expect(address()).toBe('/page?explain=1');
+    fireEvent.keyDown(screen.getByTestId('probe.sheet'), { key: 'Escape' });
+    expect(screen.queryByTestId('probe.sheet')).toBeNull();
+    expect(address()).toBe('/page');
   });
 
   it('is named in German', () => {
@@ -228,9 +351,10 @@ describe('the restored explanations', () => {
   it.each(RESTORED)('%s shows %s behind the (i) %s', (source, testId, key) => {
     const text = readSource(source);
     // the text is a child of the (i) of its place, not a sentence of the page
-    const at = text.indexOf(`testId="${testId}"`);
+    const tag = SHARED[source] ?? 'Info';
+    const at = text.indexOf(tag === 'Info' ? `testId="${testId}"` : `<${tag} `);
     expect(at, `${testId} in ${source}`).toBeGreaterThan(-1);
-    const close = text.indexOf('</Info>', at);
+    const close = text.indexOf(`</${tag}>`, at);
     expect(text.slice(at, close)).toContain(`t('${key}'`);
   });
 

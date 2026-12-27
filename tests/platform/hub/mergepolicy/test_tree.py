@@ -343,12 +343,23 @@ def test_a_review_that_follows_the_merge_needs_nothing_before_it_and_says_so(
 ) -> None:
     second = () if blockers is None else (tree.Review(2, blockers, NOW),)
     rules = rules_of(tree.FEATURE, review2=("not_applicable", word))
-    found = answer(source(rules=rules, reviews=(tree.Review(1, 0, NOW), *second)))
+    state = "open" if blockers is None else "merged"  # a blocker recorded after the merge is repaired in a follow-up
+    found = answer(source(rules=rules, reviews=(tree.Review(1, 0, NOW), *second), state=state))
     assert_shape(found)
     for kind, code in (("review2_given", given), ("review2_blockers", named)):
         node = path_of(found, kind)[-1]
         assert (node["state"], node["found"]["code"]) == (tree.NOT_NEEDED, code)
     assert found["done"] == len(found["points"])
+
+
+def test_a_blocker_of_a_review_that_follows_is_open_while_the_pull_request_is() -> None:
+    """Red before: "2 blockers, repaired after the merge", although a recorded blocker holds the merge (ADR-1153,
+    amendment of 2026-12-27) - also while the decision is older than the record."""
+    rules = rules_of(tree.FEATURE, review2=("not_applicable", "missing"))
+    found = answer(source(rules=rules, reviews=(tree.Review(1, 0, NOW), tree.Review(2, 2, NOW))))
+    assert_shape(found)
+    node = path_of(found, "review2_blockers")[-1]
+    assert (node["state"], node["found"]) == (tree.OPEN, {"code": "blockers", "values": {"count": 2}})
 
 
 def test_a_class_that_holds_nothing_any_more_is_still_told() -> None:
@@ -410,10 +421,11 @@ def test_a_review_links_to_its_record_only_when_there_is_one() -> None:
 
 def test_a_check_of_both_commits_is_one_entry_with_the_worse_state_and_the_hubs_status_is_none() -> None:
     own = tree.Check("status", "agent/hub", "", "completed", "success", 3, NOW)
+    light = tree.Check("status", "agent/light-checks", "", "pending", None, 4, NOW)
     found = answer(
         source(
             rules=rules_of(tree.FEATURE, checks=("fail", "failure")),
-            checks=(check("tests"), check("tests", "timed_out", ident=8), own),
+            checks=(check("tests"), check("tests", "timed_out", ident=8), own, light),
         )
     )
     entries = path_of(found, "checks")[-1]["children"]

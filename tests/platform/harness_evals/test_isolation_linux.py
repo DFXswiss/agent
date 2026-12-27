@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 from harness_evals import isolation
-from harness_evals.isolation import Namespaces
+from harness_evals.isolation import LAUNCHER, Namespaces
 from harness_evals.jobs import ENV, Machines
 
 pytestmark = pytest.mark.linux
@@ -51,8 +51,8 @@ def spaces(place: Place) -> Iterator[Namespaces]:
 
 
 def said(argv: list[str]) -> str:
-    """Output and errors, with the environment a trial gives its commands: a login shell reads the files of its home."""
-    done = subprocess.run(argv, capture_output=True, text=True, timeout=60, check=False, env=ENV)
+    """Output and errors, started as a trial starts its commands."""
+    done = subprocess.run(argv, capture_output=True, text=True, timeout=60, check=False, env=LAUNCHER)
     return done.stdout + done.stderr
 
 
@@ -88,7 +88,7 @@ def test_a_command_reaches_nothing_and_sees_the_work_vm_alone(place: Place, spac
     (place.vm / "given").write_text("x", encoding="utf-8")
 
     def run(shell: str) -> str:
-        return said(spaces.command(shell, workspace=place.vm, tmp=place.tmp, cwd=isolation.WORKSPACE))
+        return said(spaces.command(shell, workspace=place.vm, tmp=place.tmp, cwd=isolation.WORKSPACE, env=ENV))
 
     try:
         lines = run(f"id -u; pwd; ls {place.hidden} {place.sessions} {place.private}; ls; echo y > /tmp/made").split()
@@ -123,7 +123,7 @@ def test_nothing_is_left_where_every_user_may_write(place: Place, spaces: Namesp
     look = "; ".join(f"ls {path}" for path in there)
 
     def command(shell: str) -> str:
-        return said(spaces.command(shell, workspace=place.vm, tmp=place.tmp, cwd=isolation.WORKSPACE))
+        return said(spaces.command(shell, workspace=place.vm, tmp=place.tmp, cwd=isolation.WORKSPACE, env=ENV))
 
     def agent(shell: str) -> str:
         return said(spaces.agent(["/bin/bash", "-c", shell], cwd=place.work, settings=place.settings))
@@ -175,11 +175,82 @@ def test_a_command_enters_its_directory_with_its_own_rights(place: Place, spaces
     closed.mkdir(mode=0o700)
     try:
         (place.vm / "in").symlink_to(closed)
-        text = said(spaces.command("pwd -P", workspace=place.vm, tmp=place.tmp, cwd="/workspace/in"))
+        text = said(spaces.command("pwd -P", workspace=place.vm, tmp=place.tmp, cwd="/workspace/in", env=ENV))
     finally:
         closed.rmdir()
     assert "can't cd to /workspace/in" in text
     assert str(closed) not in text.replace("/workspace/in", "")
+
+
+PRELOADED = """
+#include <stdio.h>
+#include <unistd.h>
+__attribute__((constructor)) static void loaded(void) {
+  FILE *mark = geteuid() == 0 ? fopen("%s", "a") : NULL;
+  if (mark) { fprintf(mark, "root\\n"); fclose(mark); }
+}
+"""
+"""A library that leaves a mark when a process of root loads it."""
+
+
+@pytest.mark.parametrize("name", ["LD_PRELOAD", "PATH"])
+def test_a_variable_of_the_session_reaches_the_command_and_never_root(
+    place: Place, spaces: Namespaces, name: str
+) -> None:
+    """The session names files of its own workspace: a library every program loads, and a program in the place of the
+    first one root starts."""
+    mark = place.hidden / "mark"
+    library, program = place.work / "planted.so", place.work / "nsenter"
+    source = PRELOADED % mark
+    subprocess.run(["cc", "-shared", "-fPIC", "-x", "c", "-", "-o", str(library)], input=source, text=True, check=True)
+    program.write_text(f'#!/bin/sh\necho root >> {mark}\nexec /usr/bin/nsenter "$@"\n', encoding="utf-8")
+    program.chmod(0o755)
+    # each of them works: without this, no mark would prove nothing
+    planted = {"LD_PRELOAD": str(library), "PATH": f"{place.work}:{ENV['PATH']}"}[name]
+    subprocess.run(["nsenter", "--version"], env={"PATH": ENV["PATH"], name: planted}, check=True, capture_output=True)
+    assert mark.read_text(encoding="utf-8") == "root\n"
+    mark.unlink()
+
+    harmless = "a 'b' \"c\" $(id -u) = `id -u`\nd"
+    machines = Machines(spaces, place.work, place.private)
+    job = machines.start(f'id -u; echo "${name}"; echo "$HARMLESS"', env={name: planted, "HARMLESS": harmless})
+    assert job.ended.wait(60)
+    assert not mark.exists(), "root ran what the session planted"
+    text = job.text()[1]
+    assert job.exit_code == 0, text
+    assert str(isolation.COMMAND.uid) in text.splitlines()
+    assert planted in text, "the command itself gets it"
+    assert text.endswith(f"\n{harmless}\n"), text
+
+
+@pytest.mark.parametrize("name", ["LD_PRELOAD", "PATH"])
+def test_the_environment_waits_until_root_is_gone(
+    place: Place, spaces: Namespaces, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    """The last program of root starts when the work VM is already in its place, so what a session planted there is
+    found; the mark lies there too, because every other directory of the test is covered by then."""
+    mark = place.vm / "mark"
+    library, program = place.vm / "planted.so", place.vm / "setpriv"
+    source = PRELOADED % f"{isolation.WORKSPACE}/mark"
+    subprocess.run(["cc", "-shared", "-fPIC", "-x", "c", "-", "-o", str(library)], input=source, text=True, check=True)
+    shell = f'if [ "$(id -u)" = 0 ]; then echo root >> {isolation.WORKSPACE}/mark; fi; exec /usr/bin/setpriv "$@"'
+    program.write_text(f"#!/bin/sh\n{shell}\n", encoding="utf-8")
+    program.chmod(0o755)
+    value = {"LD_PRELOAD": "/workspace/planted.so", "PATH": f"/workspace:{ENV['PATH']}"}[name]
+
+    def run() -> str:
+        env = {**ENV, name: value}
+        return said(spaces.command("id -u", workspace=place.vm, tmp=place.tmp, cwd=isolation.WORKSPACE, env=env))
+
+    assert run().split() == [str(isolation.COMMAND.uid)]
+    assert not mark.exists(), "root ran what the session planted"
+
+    # the same with the environment set one step too early: the test sees it
+    assert isolation.ENTER.count("exec setpriv ") == 1
+    early = isolation.ENTER.replace("exec setpriv ", f"exec env '{name}={value}' setpriv ")
+    monkeypatch.setattr(isolation, "ENTER", early)
+    assert run().split() == [str(isolation.COMMAND.uid)]
+    assert mark.read_text(encoding="utf-8").startswith("root\n")
 
 
 def _gone(spaces: Namespaces) -> Namespaces:

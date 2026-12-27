@@ -104,10 +104,9 @@ class Situation:
         self.desk.transition(session, state, reason)
 
     def ask(self, session: str, op_type: str = "human.question") -> str:
-        """A question operation of the session, registered and finished `succeeded`."""
+        """A question operation of the session from before ADR-2911, registered and finished `succeeded`."""
         self.hub.clock.advance(1)
-        operation, answer = self.ops.decide(session, op_type)
-        assert answer == {"state": "accepted"}
+        operation = self.ops.asked(session, op_type)
         self.ops.finish(operation)
         return operation
 

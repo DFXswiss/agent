@@ -67,6 +67,10 @@ the two rates whatever it sends. A tool's own refusal that names a code
 (``ToolRefused``, e.g. ``get_subagent_result`` asked for the session itself or ``read_skill`` for a skill the set does
 not have: ``not_found``) is journaled as well
 (KOR-10, NB-08).
+
+The reference (ADR-2944): ``get_reference`` (``UNJOURNALED_TOOLS``) returns text of the image that is the same for every
+session of its kind, no platform data - like the handshake it is neither journaled nor audited, also not when it is
+refused. It has a read limit of its own, so reading rules never costs a session its platform reads.
 """
 
 from __future__ import annotations
@@ -99,6 +103,8 @@ MAX_DEREF_DEPTH = 32
 PARSE_ERROR, INVALID_REQUEST, METHOD_NOT_FOUND, INVALID_PARAMS = -32700, -32600, -32601, -32602
 REFUSED = "platform.refused"
 WRITE_TOOLS = frozenset({"request_operation", "dfx_debug"})
+UNJOURNALED_TOOLS = frozenset({"get_reference"})
+"""Read tools that return no platform data (module docstring, ADR-2944)."""
 READ_BURST = 120
 READ_RATE = 2.0
 RATE_LIMITED = "rate_limited"
@@ -143,11 +149,14 @@ class ToolError(Exception):
         self.message = message
 
 
+NO_MATCH = "The arguments do not match the tool."
+
+
 class ToolRefused(ToolError):
     """A tool's own check refused the call before anything was forwarded (by default ``params_invalid``), journaled
     as ``platform.refused`` like a call refused by the input schema."""
 
-    def __init__(self, code: str = "params_invalid", message: str = "The arguments do not match the tool.") -> None:
+    def __init__(self, code: str = "params_invalid", message: str = NO_MATCH) -> None:
         super().__init__(code, message)
 
 
@@ -203,6 +212,9 @@ class Tool:
     name: str
     description: str
     handler: Callable[[ToolCall], Any]
+    refusal: Callable[[ToolCall], str] | None = None
+    """The message for arguments that do not match the input schema; ``NO_MATCH`` without one. What the call carries is
+    unchecked here: the message repeats none of it."""
 
     @property
     def input_schema(self) -> str:
@@ -453,10 +465,11 @@ class McpServer:
         return self._listing
 
     def call(self, tool: Tool, session_id: str, arguments: object) -> dict[str, Any]:
+        journaled = tool.name not in UNJOURNALED_TOOLS
         if tool.name not in WRITE_TOOLS:
-            taken = self.limiter.take(session_id)
+            taken = self.limiter.take(session_id if journaled else f"{session_id}/{tool.name}")
             if taken != "ok":
-                if taken == "refused":
+                if taken == "refused" and journaled:
                     self.refused(session_id, RATE_LIMITED, tool.name)
                 message = "Too many platform reads of this session; try again in a few seconds."
                 return _text({"error": RATE_LIMITED, "message": message}, error=True)
@@ -465,12 +478,16 @@ class McpServer:
             self.refused(session_id, vmsize.CODE, tool.name)
             return _text({"error": vmsize.CODE, "message": sized}, error=True)
         if not isinstance(arguments, dict) or self.schemas.errors(tool.input_schema, arguments):
-            self.refused(session_id, "params_invalid", tool.name)
-            return _text({"error": "params_invalid", "message": "The arguments do not match the tool."}, error=True)
+            if journaled:
+                self.refused(session_id, "params_invalid", tool.name)
+            message = NO_MATCH
+            if tool.refusal is not None and isinstance(arguments, dict):
+                message = tool.refusal(ToolCall(tool.name, session_id, arguments, self.control, self.schemas))
+            return _text({"error": "params_invalid", "message": message}, error=True)
         try:
             value = tool.handler(ToolCall(tool.name, session_id, arguments, self.control, self.schemas))
         except ToolError as error:
-            if isinstance(error, ToolRefused):
+            if isinstance(error, ToolRefused) and journaled:
                 self.refused(session_id, error.code, tool.name)
             return _text({"error": error.code, "message": error.message}, error=True)
         return _result(value)

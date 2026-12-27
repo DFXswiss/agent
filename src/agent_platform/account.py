@@ -39,7 +39,7 @@ from __future__ import annotations
 
 import contextlib
 import copy
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, cast
 from urllib.parse import urlencode
@@ -190,6 +190,8 @@ class Account:
     _siblings: dict[str, bytes] | None = None
     _reads: dict[str, dict[str, Any]] | None = None
     """The answers of `GET` requests within `cached_reads` (None: every request goes to the hub)."""
+    _unique_names: dict[str, str] | None = None
+    """Organization -> unique name for its addresses (`unique_name`; None: the profile was not read yet)."""
     before_write: bool = False
     """Within `fresh_reads`: the reads are the re-read right before a write, so a hub that refuses to read a kind of
     ADR-455 (`request_invalid`) is `hub_outdated`, never "no data" a write would build on."""
@@ -409,7 +411,40 @@ class Account:
         expected = {"kem_pub": self.user_pub["kem"], "sig_pub": self.sig_public}
         if me.get("user_id") != self.user_id or identity != expected:
             raise unverified("identity_mismatch")
+        self._learn_unique_names(me.get("orgs"))
         return me
+
+    # --- the unique names of the organizations (ADR-2813) ---
+
+    def _learn_unique_names(self, orgs: object) -> None:
+        """The unique names of the entries of `orgs`, in place of the ones known before. An entry without the field (a
+        hub from before ADR-2813) or with a value that is no text has no name."""
+        self._unique_names = {}
+        for item in orgs if isinstance(orgs, list) else []:
+            if isinstance(item, dict):
+                self.learn_unique_name(str(item.get("org_id")), item.get("unique_name"))
+
+    def learn_unique_name(self, org: str, name: object) -> None:
+        """The unique name of `org` from now on: what the hub answered to a change of it, None or empty for none.
+        Nothing to do while no profile was read: the first read answers the new name itself."""
+        if self._unique_names is None:
+            return
+        self._unique_names.pop(org, None)
+        if isinstance(name, str) and name:
+            self._unique_names[org] = name
+
+    def unique_name(self, org: str) -> str | None:
+        """The unique name of `org` for its addresses (`weblinks`), None when it has none. The names come from the last
+        `me()`; when nothing read the profile yet, it is read here once for the life of the account, so a list of many
+        rows or a command that polls asks once. A link never makes a command fail and never makes it wait: a refused
+        read, also one over the rate limit, leaves every organization without a name and is not repeated."""
+        if self._unique_names is None:
+            try:
+                with self.rate_refusals():
+                    self.me()
+            except PlatformError:
+                self._unique_names = {}
+        return (self._unique_names or {}).get(org)
 
     # --- logs ---
 
@@ -648,10 +683,11 @@ class Account:
         epoch = max(found)
         return epoch, found[epoch]
 
-    def org_cred_keys(self, org: str) -> dict[int, bytes]:
+    def org_cred_keys(self, org: str, excluded: Iterable[str] = ()) -> dict[int, bytes]:
         """Every epoch of the organization's credential key the actor can open (ADR-1892: an active admin and its
         agents read it): the wraps to the actor that pass W1/W2 of the organization's `cred` scope against its
-        verified log (`check_cred_wrap`); every other wrap is ignored."""
+        verified log (`check_cred_wrap`); every other wrap is ignored, also one made by a principal of `excluded`
+        (`reader.excluded`; catch-up passes it, so it hands on only keys of wrappers that count today)."""
         log = self.org_log(org)
         found: dict[int, bytes] = {}
         for item in self.wraps():
@@ -661,7 +697,7 @@ class Account:
             if not isinstance(epoch, int) or isinstance(epoch, bool):
                 continue
             try:
-                slot = check_cred_wrap(_wrap_record(item), str(item.get("wrapped_by")), [log], epoch)
+                slot = check_cred_wrap(_wrap_record(item), str(item.get("wrapped_by")), [log], epoch, excluded)
                 found[slot.epoch] = wrap_format.unwrap_key(
                     self.signer.kem,
                     scope=CRED,

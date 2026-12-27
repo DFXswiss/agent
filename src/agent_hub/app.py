@@ -11,10 +11,11 @@ middleware stack is `SecurityHeaders` → `HubPipeline` → routes. Only `/v1/�
 exist; none of the legacy routes (`/api/…`, `/sync/…`, `/auth/…`, `/pair…`, `/health`).
 
 The lifespan opens the writer pool (unless one is given), verifies the stored platform log once
-(`agent_hub.orgs.logs.warm_platform_state`), does ahead what the first requests of a process would do
-(`_first_requests_prepared`), starts the read-log writer, the live service of the process
+(`agent_hub.orgs.logs.warm_platform_state`) and the membership logs (`warm_org_logs`), does ahead what the first
+requests of a process would do (`_first_requests_prepared`), starts the read-log writer, the live service of the process
 (`agent_hub.stream.service`, `app.state.stream`: browser streams, device sockets, the LISTEN/NOTIFY bus) and the job
-runner, and on shutdown closes the live channels, stops the jobs, writes the remaining read-log rows and closes the
+runner - with the jobs one build of the platform overview's stored answer (`agent_hub.platform.fleet_store`) - and on
+shutdown closes the live channels, stops the jobs, writes the remaining read-log rows and closes the
 pool it opened. A hub that runs its jobs with the switch `merge_executor` on puts the merge assessment in place as the
 merge executor's assessor (`agent_hub.mergepolicy.engine.install`, ADR-1688) and restores the fail-closed one at stop.
 """
@@ -54,7 +55,7 @@ from agent_hub.http.headers import SecurityHeaders
 from agent_hub.http.limits import RateLimiter
 from agent_hub.http.pipeline import HubPipeline
 from agent_hub.http.readlog import READ_WINDOW_SECONDS, ReadLog
-from agent_hub.http.routing import HubRouter, route_spec, served_routes
+from agent_hub.http.routing import HubRouter, install_routes, route_spec, served_routes
 from agent_hub.jobs import Job, JobRunner, check_jobs
 from agent_hub.loki import pending as log_answers
 from agent_hub.mergepolicy import engine as merge_engine
@@ -65,7 +66,9 @@ from agent_hub.notifications import preferences
 from agent_hub.operations import limits as operation_limits
 from agent_hub.orgs import logs as org_logs
 from agent_hub.platform import fleet_store
+from agent_hub.platform.routes import fleet_builds
 from agent_hub.prflow import ready_writer
+from agent_hub.records import outside
 from agent_hub.registry import (
     DECISION_FIELDS,
     JOBS,
@@ -82,6 +85,7 @@ from agent_hub.scheduler import load as scheduler_load
 from agent_hub.scheduler import occupancy as scheduler_occupancy
 from agent_hub.sessions import rows as session_rows
 from agent_hub.stream.service import StreamService
+from agent_hub.subscriptions import orders as summary_orders
 from agent_hub.subscriptions.rehearsal import Rehearsal
 from agent_hub.tasks import completion
 from agent_hub.tasks import days as task_days
@@ -142,6 +146,8 @@ def _configure_registries(config: HubConfig) -> None:
     review_columns.bind(config.features)
     # the hub merges every finished pull request by itself only while `hub_self_merge` is on (KONZEPT E-60)
     selfmerge.bind(config.features)
+    # a resting task names what a pull request outside the core repositories lacks only while the hub keeps those
+    outside.bind(config.features)
     # an open to-do keeps a task open only while the switch `task_todos` is on (pull-request-records.md)
     completion.bind(config.features)
     # the live builds of the images of the VMs count in the occupancy only while the switch is on (ML-05)
@@ -230,6 +236,14 @@ def _merging_stopped(*, installed: bool) -> None:
     ready_writer.unregister()
 
 
+async def _answers_stopped(app: FastAPI, context: HubContext) -> None:
+    """The answers made outside the requests end before the pool closes: a running build of the fleet's answer, the
+    summary of the subscriptions being made, and the verification of a membership log."""
+    await fleet_store.stop(app.state)
+    await asyncio.to_thread(summary_orders.stop, context)
+    await asyncio.to_thread(org_logs.LATER.stop)
+
+
 def _context_started(app: FastAPI, context: HubContext) -> None:
     """The app's context is in place; placed runs (ADR-1776): this app has served nothing yet, so a lease counts only
     one whole lease after its first request of placed runs, and the hub's own downtime never ends a target's attempt
@@ -252,6 +266,22 @@ async def _pools(given: Pool | None, config: HubConfig, clock: Clock) -> tuple[P
         rehearse=Rehearsal(config, clock),
     )
     return own_pool, own_pool
+
+
+async def _logs_verified(pool: Pool, config: HubConfig) -> None:
+    """The stored logs are verified here, before the hub serves, not in the first request that needs one (ADR-1300): the
+    whole platform log, then the membership logs, the longest first and within limits of time and memory. What the
+    limits left out is verified outside the request that needs it (`agent_hub.orgs.logs.LaterLogs`)."""
+    await asyncio.to_thread(org_logs.warm_platform_state, pool, config.platform_root_key)
+    if not await asyncio.to_thread(org_logs.warm_org_logs, pool, config.platform_root_key):
+        org_logs.LATER.begin(pool, config.platform_root_key)
+
+
+async def _start_failed(own_pool: HubPool | None) -> None:
+    """A start that failed or was cancelled leaves no log to verify and no open pool."""
+    org_logs.LATER.stop()
+    if own_pool is not None:
+        await asyncio.to_thread(own_pool.close)
 
 
 async def _first_requests_prepared(own_pool: HubPool | None, config: HubConfig, clock: Clock) -> None:
@@ -306,13 +336,11 @@ def create_app(
         _context_started(app, context)
         runner = JobRunner(job_list, context)
         try:
-            # the whole platform log is verified here, before the hub serves, not in the first request (ADR-1300)
-            await asyncio.to_thread(org_logs.warm_platform_state, active, config.platform_root_key)
+            await _logs_verified(active, config)
             await runner.prepare()
             await _first_requests_prepared(own_pool, config, clock)
         except BaseException:  # also a cancelled start closes the own pool
-            if own_pool is not None:
-                await asyncio.to_thread(own_pool.close)
+            await _start_failed(own_pool)
             raise
         stream = StreamService(context)
         app.state.stream = stream
@@ -321,6 +349,9 @@ def create_app(
         installed = _merging_started(context, config, run_jobs=run_jobs)
         if run_jobs:
             runner.start()
+            # one build of the platform overview's answer, outside every request and not awaited here: the row holds
+            # an answer before the first reader comes (`agent_hub.platform.fleet_store`, "Built at the start")
+            fleet_builds(app.state, context).start()
         if freeze_heap:
             freeze_start_heap()
         try:
@@ -332,7 +363,7 @@ def create_app(
             await runner.stop()
             _merging_stopped(installed=installed)
             await read_log.stop()
-            await fleet_store.stop(app.state)  # a running build of the fleet's answer ends before its pool closes
+            await _answers_stopped(app, context)
             if own_pool is not None:
                 await asyncio.to_thread(own_pool.close)
 
@@ -344,7 +375,7 @@ def create_app(
         redoc_url=None,
         lifespan=attributed_lifespan(serving),
     )
-    app.router.routes.extend(routes)
+    install_routes(app.router, routes)
     handlers.install(app)
     app.add_middleware(HubPipeline, hub=app)
     app.add_middleware(SecurityHeaders)
