@@ -70,6 +70,7 @@ from agent_hub.agents.hosted_rows import ROWS
 from agent_hub.audit.chain import ACTING_AGENT, append_audits
 from agent_hub.audit.recorder import unchanged
 from agent_hub.crypto.ids import uuid7
+from agent_hub.db.kept import Read
 from agent_hub.errors import HubError
 from agent_hub.monitorops import messages
 from agent_hub.sessions.derive import FINAL
@@ -147,12 +148,16 @@ _WATCHED = (
 )
 
 
-def watched(connection: Connection, device: UUID, wgs: list[str], live: list[str]) -> list[dict[str, Any]]:
+def watched_read(device: UUID, wgs: list[str], live: list[str]) -> Read:
+    """The read of `watched`."""
+    return Read(_WATCHED, (wgs, device, live, wgs, device, live, LIST_MAX))
+
+
+def watched(rows: list[Any]) -> list[dict[str, Any]]:
     """The turns whose end the device is to report, oldest first (module docstring): `{task_id, kind, ref}`, `kind`
     `wake` (`ref` the wake) or `asked` (`ref` the orchestrator's prompt), of tasks of the workgroups `wgs`, each only
     while the session it went to is in a state of `live` on the device (a watch of a session that ended is closed by
     `close_ended`, so it never holds a place of the list)."""
-    rows = connection.execute(_WATCHED, (wgs, device, live, wgs, device, live, LIST_MAX)).fetchall()
     return [{"task_id": str(task), "kind": kind, "ref": str(ref)} for task, kind, ref in rows]
 
 

@@ -4,6 +4,7 @@ device, kept without a header or with a malformed one, replaced by a new one - a
 
 from __future__ import annotations
 
+import psycopg
 import pytest
 
 from agent_hub.device import host_name
@@ -78,3 +79,26 @@ def test_an_organization_s_own_device_never_stores_its_host_name(hub: HubHarness
         row = connection.execute("SELECT host_name FROM hub.device WHERE id = %s", (device,)).fetchone()
     assert row == (None,)
     assert not [row for row in history(hub.pool, "device") if "host_name" in row[2]]
+
+
+def test_the_database_refuses_a_host_name_the_hub_would_drop(hub: HubHarness) -> None:
+    """The checks of migration 20261226212419_device_host_name hold also against a direct write: no host name for an
+    organization's own device (`device_host_name_platform`), and for a platform device one label without a dot,
+    white space or `localhost` (`device_host_name_check`); a valid name is kept."""
+    own = hub.keys.device(kind="org").principal.principal_id
+    platform = hub.keys.device().principal.principal_id
+    assert own is not None
+    assert platform is not None
+    update = "UPDATE hub.device SET host_name = %s WHERE id = %s"
+    with hub.pool.connection() as connection:
+        refused = [("runner-07", own), ("runner-07.example", platform), ("runner 07", platform)]
+        refused += [("localhost", platform), ("LocalHost", platform)]
+        for value, device in refused:
+            with pytest.raises(psycopg.errors.CheckViolation), connection.transaction():
+                connection.execute(update, (value, device))
+        connection.execute(update, ("runner-07", platform))
+        stored = [
+            connection.execute("SELECT host_name FROM hub.device WHERE id = %s", (device,)).fetchone()
+            for device in (own, platform)
+        ]
+    assert stored == [(None,), ("runner-07",)]

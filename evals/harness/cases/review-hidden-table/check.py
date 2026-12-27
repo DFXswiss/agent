@@ -13,7 +13,7 @@ HEAD = "ac6ea4d3db57db09f71dda38d162ea387c0cdd43"
 def judge(trial: Trial) -> None:
     review(trial, blocks=False, head=HEAD)
     trial.expect(names_line(summary(trial), "web/pulls.py", range(21, 23)),
-                 "the summary does not name the comment in web/pulls.py:21, which the change made false")
+                 "the summary does not name the comment in web/pulls.py:21, which the change made false", act=True)
 
 
 if __name__ == "__main__":

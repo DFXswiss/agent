@@ -12,7 +12,7 @@ from typing import Any
 
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device.state import Section, StateRequest
-from agent_hub.vmswitch.service import requested
+from agent_hub.vmswitch.service import requested, requested_read
 
 UPGRADE_VERSION = 2
 
@@ -27,4 +27,8 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
     }
 
 
-SECTION = Section(fields=("vm_switch", "vm_switch_at", "vm_upgrade_version"), provide=provide)
+SECTION = Section(
+    fields=("vm_switch", "vm_switch_at", "vm_upgrade_version"),
+    provide=provide,
+    lists=lambda r: (requested_read(r.device_id),),
+)

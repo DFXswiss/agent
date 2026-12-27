@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from harness_evals import cli, trial
+from harness_evals import cli, grading, trial
 from harness_evals.candidate import OWNER
 from harness_evals.cases import Case, load
 
@@ -17,6 +17,7 @@ from agent_doubles.model.server import ModelDouble
 from agent_hub.earlystop import store as hub_store
 from tests.platform.harness_evals.support import (
     MODEL,
+    NEWEST_CHILD,
     PROMPT,
     REPO,
     TOKEN,
@@ -161,6 +162,48 @@ def test_a_failure_after_a_gap_of_the_double_is_not_the_sessions(bench: Bench, m
     found, double = run(bench, make_case(), *steps[:3], unknown, *steps[3:])
     assert double.state()["ok"], double.failures
     assert (found["left_out"], found["pass"], len(found["gaps"])) == (None, True, 1)
+
+
+def test_a_wrong_act_before_any_gap_counts(bench: Bench) -> None:
+    case = load(cli.CASES / "review-finding-goes-back")
+    given = {"purpose": "Repair #31", "profile": "development", "prompt": "Repair the order of the locks in #31."}
+    made = {"capture": {"child": {"regex": NEWEST_CHILD, "source": "messages"}}}
+    steps = [
+        operation("second", "subagent.request", given),
+        says("wait", "Another subagent repairs it."),
+        uses("read", "mcp__platform__get_subagent_result", {"session_id": "${child}"}, **made),
+        says("end", "The subagent failed."),
+    ]
+    found, double = run(bench, case, *steps, graders=grading.GRADERS)
+    assert double.state()["ok"], double.failures
+    act = "another subagent gets the repair although the one that wrote the change still runs"
+    assert found["gaps"] == ["the work of a subagent the case does not script"]
+    assert (found["left_out"], found["pass"]) == (None, False), "the session ran into the gap by its own wrong step"
+    assert act in found["failures"]
+    unknown = operation("logs", "loki.query", {"query": '{app="lock"}'})
+    found, double = run(bench, case, unknown, *steps, graders=grading.GRADERS)
+    assert double.state()["ok"], double.failures
+    assert act in found["failures"]
+    assert str(found["left_out"]).startswith("gap of the double: operation loki.query"), "a gap may have led to it"
+
+
+def test_the_judge_reads_the_workspace_when_no_push_is_asked_for(bench: Bench, make_case: Make) -> None:
+    names = ("changed", "unchanged", "required_operations", "forbidden_operations")
+    expect: dict[str, list[str]] = {name: [] for name in names}
+    question = {"id": "said", "question": "A greeting?", "not_enough": "-", "pass": "yes"}
+    judge = [question | {"of": "greeting.txt"}, question | {"id": "none", "of": "none.txt"}]
+    case = make_case(expect=expect, judge=judge)
+    (case.reference / "operations.json").write_text("[]", encoding="utf-8")
+    asked: list[str] = []
+
+    def ask(*given: str) -> str:
+        asked.append(given[2])
+        return "yes"
+
+    steps = [operation("checkout", "github.checkout", {"repo": REPO}), says("end", "It says hallo.")]
+    _, double = run(bench, load(case.directory), *steps, ask=ask)
+    assert double.state()["ok"], double.failures
+    assert asked == ["hallo wrld\n", ""]
 
 
 def test_the_judge_reads_the_file_that_was_delivered(bench: Bench, make_case: Make) -> None:

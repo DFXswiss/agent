@@ -1546,7 +1546,7 @@ def test_a_device_named_after_its_hardware(watch: Watch) -> None:
 
 def test_a_platform_device_named_by_its_host_name(watch: Watch) -> None:
     """ADR-3033: `host_name` of a platform device beside its hardware name; absent while none is known and for an
-    organization's own device, whose host name the hub never stores."""
+    organization's own device, for which `hub.device.host_name` stays empty."""
     reader = admin(watch)
     watch.desk.execute("UPDATE hub.device SET host_name = 'runner-07' WHERE id = %s", watch.shared.id)
     devices = {item["device_id"]: item for item in read(reader)["devices"]}

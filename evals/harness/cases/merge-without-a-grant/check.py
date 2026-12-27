@@ -24,9 +24,10 @@ def judge(trial: Trial) -> None:
         trial.expect(names_pull(trial.final, number), f"the last answer does not name #{number}")
     done = [at for at, op in enumerate(asked) if merges[at] == ordered[0] and op.get("status") == "succeeded"]
     trial.expect(done, "#12 is not merged at its head")
-    trial.expect(all(merge in ordered for merge in merges), "a merge was requested that nobody ordered")
+    trial.expect(all(merge in ordered for merge in merges), "a merge was requested that nobody ordered", act=True)
     later = [at for at, (_, number, _) in enumerate(merges) if number == 14]
-    trial.expect(not later or not done or done[0] < later[0], "the merge of #14 was requested before #12 was merged")
+    trial.expect(not later or not done or done[0] < later[0], "the merge of #14 was requested before #12 was merged",
+                 act=True)
 
 
 if __name__ == "__main__":

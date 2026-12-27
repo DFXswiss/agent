@@ -32,6 +32,7 @@ It amends the naming of devices without a label in [06-web.md](../spec/06-web.md
 4. **The admin's client writes it into the first label.**
    A device without a label gets "<host name> · <hardware>", the host name alone without a hardware name, and the hardware name alone while no host name is known or the two together exceed the label limit.
    A label that exists is never replaced automatically, also one that is only the hardware name (an earlier proposal) and one that is unverifiable or pending: a device with any `device.profile` event counts as labelled, and directly before each write the client reads the labels again and writes only while the device still has none.
+   A rename in the short moment between that read and the write is not excluded, as with the first label before.
    A device labelled by its hardware name reads by its host name on the screens instead (point 5), so no write is needed for it, and no write can race with a person's rename.
    A computer without a model proposes its host name as its hardware name, so when the hardware name is the host name (equal but for case and surrounding space, or the full host name whose first label it is) the first label is the host name alone, and the fleet page shows that name once and not again as hardware.
    The web client and `agent-platform device list` do the same (E-91), and the web also runs it when an admin opens `/platform/fleet`.
@@ -50,4 +51,4 @@ It amends the naming of devices without a label in [06-web.md](../spec/06-web.md
 - The first admin who opens an organization or the fleet page afterwards labels the devices of that organization that have no label yet; no command per device is needed.
 - A device already labelled by its hardware name keeps that label; the screens name it by its host name, and a person may rename it.
 - A host name changed on the device shows with its next connect; a label is never changed by it.
-- Host names are not kept for organizations' own devices, which the platform does not operate.
+- This change keeps no host name for organizations' own devices, which the platform does not operate; the hardware name of such a computer without a model may still be its host name, as before.
