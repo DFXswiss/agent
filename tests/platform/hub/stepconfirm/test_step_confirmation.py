@@ -402,6 +402,36 @@ def test_no_confirmation_is_spent_while_a_log_of_the_person_is_left_to_verify(ch
         logs.LATER.stop()
 
 
+def test_a_log_that_cannot_be_read_does_not_hold_a_step_up_for_good(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A step that needs no log passes although the platform log does not verify: it is refused for now only until
+    `LATER_TRIES` attempts failed."""
+
+    def damaged(*_args: object) -> None:
+        raise logs.StoredLogInvalid("the stored platform log does not verify")
+
+    owner = person(checkpoints)
+    hub = owner.hub
+    agent = local_client(checkpoints, owner.user_id)
+    path = victim(hub, owner.user_id)
+    logs.ORG_LOGS.clear()
+    monkeypatch.setattr(logs, "platform_state", damaged)
+    logs.LATER.begin(hub.pool, hub.config.platform_root_key)
+    try:
+        deadline = time.monotonic() + 10
+        refused = 0
+        while (answer := agent.delete(path)).status_code == 503:
+            refused += 1
+            assert time.monotonic() < deadline
+            time.sleep(0.005)
+        assert refused >= logs.LATER_TRIES
+        assert owner.confirm(required(answer)).status_code == 200
+        assert agent.delete(path).status_code == 200
+    finally:
+        logs.LATER.stop()
+
+
 TRUST = {"expected_seq": 0, "entries": [{"body": {"type": "trust"}}], "wraps": [], "events": []}
 """A batch of the org log with the person's confirmation of an organization (`org catch-up --trust`)."""
 

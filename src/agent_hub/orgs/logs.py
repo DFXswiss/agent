@@ -100,6 +100,9 @@ LATER_LIMITS: LiteralString = "SET LOCAL lock_timeout = '50ms'; SET LOCAL statem
 up. More room than at the start, as no request waits for them: a log given up here would never be answered."""
 LATER_POOL_SECONDS = 5.0
 """How long that verification waits for a connection of the pool."""
+LATER_TRIES = 3
+"""The failed attempts to verify one log there after which a step of a person no longer waits for it
+(`LaterLogs.require_known`)."""
 monotonic = time.monotonic
 """The clock of its limit (the tests set their own)."""
 
@@ -541,6 +544,7 @@ class LaterLogs:
         self._source: tuple[Pool, bytes] | None = None
         self._asked: dict[UUID, None] = {}
         self._refused: dict[UUID, tuple[int, str]] = {}
+        self._failed: dict[UUID, int] = {}
         self._worker: threading.Thread | None = None
 
     def begin(self, pool: Pool, root_key: bytes) -> None:
@@ -548,6 +552,7 @@ class LaterLogs:
         with self._lock:
             self._source = (pool, root_key)
             self._refused.clear()
+            self._failed.clear()
 
     def stop(self) -> None:
         """Take no more logs and wait for the one being verified, whose statements end in time (`LATER_LIMITS`): the
@@ -562,18 +567,22 @@ class LaterLogs:
     def ask(self, orgs: Iterable[OrgRow]) -> bool:
         """Have the logs of these organizations verified that this process keeps at no head; whether there is one, so
         that the request is refused for now. Never for work that is no request, nor for a log that `refuses` names."""
+        return bool(self._left(orgs))
+
+    def _left(self, orgs: Iterable[OrgRow]) -> list[UUID]:
+        """The organizations `ask` has verified."""
         if not self._for_a_request():
-            return False
+            return []
         with self._lock:
             if self._source is None:
-                return False
+                return []
             later = [org.id for org in orgs if not self._bad(org) and not ORG_LOGS.known(org.id)]
             self._asked.update(dict.fromkeys(later))
             if later and self._worker is None:
                 worker = threading.Thread(target=self._run, args=self._source, name="org-logs", daemon=True)
                 worker.start()  # it waits for the lock; one that does not start is tried again by the next request
                 self._worker = worker
-        return bool(later)
+        return later
 
     def refuses(self, org: OrgRow) -> bool:
         """Whether a request is refused this log, as it was found here not to verify at this head."""
@@ -585,8 +594,13 @@ class LaterLogs:
     def require_known(self, connection: Connection, principal_id: UUID | str) -> None:
         """Refuse the request for now while a log of an organization of this principal is left to verify: called
         before the request spends what it can spend only once (`agent_hub.stepconfirm.gate.admit`). A log once kept
-        stays kept, so the request is not refused for it afterwards."""
-        if self._source is not None and self.ask(member_orgs(connection, principal_id)):
+        stays kept, so the request is not refused for it afterwards. A log that could not be read `LATER_TRIES` times
+        (a platform log that does not verify, a table that stays locked) no longer holds the step up, which may need
+        no log at all; it is still asked for."""
+        if self._source is None:
+            return
+        left = self._left(member_orgs(connection, principal_id))
+        if any(self._failed.get(org_id, 0) < LATER_TRIES for org_id in left):
             raise busy()
 
     def _bad(self, org: OrgRow) -> bool:
@@ -600,13 +614,16 @@ class LaterLogs:
     def _run(self, pool: Pool, root_key: bytes) -> None:
         while (org_id := self._next()) is not None:
             bad: OrgRow | None = None
+            failed = 0
             try:
                 with timing.attributed("orgs.later_logs", "thread"):
                     bad = self._verify(pool, root_key, org_id)
             except Exception:
+                failed = 1
                 LOG.warning("membership logs: org_id=%s left out; the next request asks again", org_id, exc_info=True)
             with self._lock:
                 self._asked.pop(org_id, None)
+                self._failed[org_id] = self._failed.get(org_id, 0) + failed
                 if bad is not None:
                     self._refused[org_id] = (bad.head_seq, bad.head_hash)
 

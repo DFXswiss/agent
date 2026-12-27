@@ -21,8 +21,8 @@ A log the start left out by one of its limits or by an error is verified outside
 That request, and every other one that needs the log before it is verified, is refused with `503 unavailable` and `Retry-After: 1`, as the hub refuses other answers it is still preparing.
 Work that is no request, such as a job, verifies the log itself.
 Its statements wait at most 50 ms for a lock and run at most 5 seconds each (`LATER_LIMITS`), so a lock never holds the stop of the hub up.
-A log that does not verify, or holds an entry longer than the hub can have stored, is refused without reading it again, until its head changes or the hub starts again.
-A step that spends a person's single-use confirmation is refused before it spends it while a log of the person's organizations is left to verify.
+A log found there not to verify, or to hold an entry longer than the hub can have stored, is refused without reading it again, until its head changes or the hub starts again.
+A step that spends a person's single-use confirmation is refused before it spends it while a log of the person's organizations is left to verify, unless reading that log failed three times (`LATER_TRIES`).
 
 (Numbered after its pull request, `adr/README.md`.)
 
