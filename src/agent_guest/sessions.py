@@ -41,8 +41,9 @@ has had no turn; its worker holds a prompt until the program listed an imported 
 ``_orchestrator_listed``) and a resume or restore: the thread ID the program answered is the session's
 ``claude_session_id`` (``_codex_thread``), its rollout is the conversation of a checkpoint (``contexts``),
 and a start with ``resume`` continues that thread (``thread/resume``) and hands the pending session notice to the
-model with the first prompt (``_codex_turn``). Its own subagents, command execution and sandbox stay off (``codex_runtime.DISABLED_FEATURES``). Only the third program still refuses what it does
-not run yet (``further_limit``).
+model with the first prompt (``_codex_turn``). Its own subagents, command execution and sandbox stay off
+(``codex_runtime.DISABLED_FEATURES``). Only the third program still refuses what it does not run yet
+(``further_limit``).
 The piped programs get the platform tools from the guest's MCP server like Claude Code, and the worker delivers no
 prompt before the program listed them with its run's token (``_piped_tools``, HOT-09; else ``guest.error
 tools_unavailable`` and the start fails ``agent_start_failed``). The third program's permission requests and the
@@ -1454,7 +1455,8 @@ class SessionManager:
         it over, as the first program's ``notice`` hook does. The check that the worker still serves the session and
         the prompt's acceptance (which makes the session ``working``) happen under the lock, so a
         ``reload`` either sees the session ``working`` and refuses, or has told this worker to stop
-        before: then the prompt goes to the session's next worker (``_hand_over``) instead of a turn on a protocol the reload tears down."""
+        before: then the prompt goes to the session's next worker (``_hand_over``) instead of a turn
+        on a protocol the reload tears down."""
         prompt_id, text = prompt
         with self._lock:
             if running is not None and running.stop.is_set():
