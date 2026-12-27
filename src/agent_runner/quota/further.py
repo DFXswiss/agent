@@ -2,7 +2,7 @@
 
 `FurtherPoller.tick(desired, now)` (task `quota`) measures every subscription of the owners this device polls
 (`quota_poll_owners`), each by its ID and by the same rules, whether it serves the owner's own sessions, organizations
-or both. Towards a hub below `subscriptions.EVERY_API` the record the forms without an ID mean (`Subscription.unnamed`)
+or both. Towards a hub below `subscriptions.BY_ID_API` the record the forms without an ID mean (`Subscription.unnamed`)
 is left to `subscription.SubscriptionPoller`, because that hub takes its reading only without an ID; towards one below
 `subscriptions.api` 1 nothing is measured here (it would refuse the item form):
 
@@ -230,7 +230,7 @@ class FurtherPoller:
 
     async def known(self, owner: str) -> bool:
         """The owner's records may be read now: this device caches one of them, or its logs were refreshed in this tick
-        (module docstring). A hub below `subscriptions.EVERY_API` leaves that to `subscription.SubscriptionPoller`."""
+        (module docstring). A hub below `subscriptions.BY_ID_API` leaves that to `subscription.SubscriptionPoller`."""
         if not subscriptions.every(self.desired) or await self.measured(owner):
             return True
         if self.refreshed is None:

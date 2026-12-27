@@ -3930,7 +3930,7 @@ Otherwise the runner provisions the direct form:
   An own order that names no record means the one `own_order` names.
   `program.login` for an organization takes `subscription_id`, `name` and `note`; without `subscription_id` it writes the record a form without an ID means.
   The device lists the records of both programs on its change notice, and the elected device renews each with `PUT /v1/device/subscriptions/{id}` (its pending renewal in `runner.subscription_renewal`, one row per record) and reports per record ID what it needs (`quota.need` with `unavailable`, no quota reading; §10.6a).
-  Towards a hub below `subscriptions.api` 11 (`subscriptions.EVERY_API`) the record a form without an ID means is renewed, measured and reported through the forms without an ID, because that hub refuses it by its ID; towards one below 9 an organization has that one record of the second program alone.
+  Towards a hub below `subscriptions.api` 11 (`subscriptions.BY_ID_API`) the record a form without an ID means is renewed, measured and reported through the forms without an ID, because that hub refuses it by its ID; towards one below 9 an organization has that one record of the second program alone.
   The hub keeps one change notice per owner and kind, which the list and a read without an ID both clear.
   A list that failed, or a hub whose level the device does not know yet, leaves the notice to the next reconcile (`program_records.reread`).
   The list clears the notice before the listed records are read.

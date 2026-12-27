@@ -88,7 +88,7 @@ def test_a_transport_error_reads_no_reference() -> None:
     assert asyncio.run(account.read_ref(_client(broken), "http://x.test/api/oauth/usage", TOKEN)) is None
 
 
-# --- the poller of the form without an ID (a hub below `subscriptions.EVERY_API`) ---
+# --- the poller of the form without an ID (a hub below `subscriptions.BY_ID_API`) ---
 
 
 async def _items(env: Env) -> list[dict[str, Any]]:

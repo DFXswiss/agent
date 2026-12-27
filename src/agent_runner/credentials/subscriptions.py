@@ -87,7 +87,7 @@ LIST_TARGET = "/v1/device/subscriptions"
 STATE_TARGET = "/v1/device/state"
 NOT_HELD = ("forbidden", "not_found")
 """The codes of a refused write that may mean that the hub does not hold the record (`held_at_hub` decides)."""
-EVERY_API = 11
+BY_ID_API = 11
 """`subscriptions.api` from which the hub takes the readings, the renewals and the new seals of every record by its ID,
 also of the one the forms without an ID mean (`every`)."""
 UNNAMED = "unnamed"
@@ -98,10 +98,10 @@ UNPROVEN = "unproven"
 
 
 def every(desired: Mapping[str, Any] | None) -> bool:
-    """The hub measures and renews every record by its ID (`subscriptions.api >= EVERY_API` in its device state)."""
+    """The hub measures and renews every record by its ID (`subscriptions.api >= BY_ID_API` in its device state)."""
     found = None if desired is None else desired.get("subscriptions")
     version = found.get("api") if isinstance(found, Mapping) else None
-    return isinstance(version, int) and not isinstance(version, bool) and version >= EVERY_API
+    return isinstance(version, int) and not isinstance(version, bool) and version >= BY_ID_API
 
 
 async def login_slot(

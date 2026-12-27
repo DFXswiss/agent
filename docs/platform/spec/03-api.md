@@ -5831,7 +5831,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     10: `quota.family` together with `quota.subscription_id`, the reading of exactly that `openai_subscription` record of the owner, ADR-1882 as amended on 2026-12-27),
     so a runner reads that login's quota only towards a hub of level 8;
     and it lists an organization's `openai_subscription` records with `kind` of `GET /v1/device/subscriptions`, takes the renewal of one by its ID and keeps the `need` of each, a person's record included (9, ADR-1882 as amended on 2026-12-24 and 2026-12-27), so a runner lists, renews and reports them by ID only towards a hub of level 9;
-    and it takes the reading, the need and the renewal of every subscription of both programs by its record ID, whichever uses it has (11, ADR-1882 as amended on 2026-12-27), so a runner uses the forms without an ID only towards an older hub (`credentials.subscriptions.EVERY_API`);
+    and it takes the reading, the need and the renewal of every subscription of both programs by its record ID, whichever uses it has (11, ADR-1882 as amended on 2026-12-27), so a runner uses the forms without an ID only towards an older hub (`credentials.subscriptions.BY_ID_API`);
     levels 7 to 11 belong to the feature `multi_agent`: while it is off the hub announces `api` 6 (`agent_hub.subscriptions.device_state.api_of`) and everything of the levels 1 to 6 stays;
     while it is off the hub also drops a `quota` item with `family` like an item it ignores (acknowledged, nothing stored; `agent_hub.usage.outbox`);
     `shared` names the subscriptions the one rule of the list `GET /v1/me/subscriptions` and of the placement releases for an organization the device is assigned in (ADR-788, `shared.released_in`:

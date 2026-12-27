@@ -504,7 +504,7 @@ def test_a_renewal_needs_a_readable_due_record(store_dsn: str) -> None:
     run(store_dsn, body)
 
 
-@pytest.mark.parametrize("api", [subscriptions.EVERY_API - 1, subscriptions.EVERY_API])
+@pytest.mark.parametrize("api", [subscriptions.BY_ID_API - 1, subscriptions.BY_ID_API])
 def test_the_record_of_the_forms_without_an_id_is_renewed_by_its_id_like_every_other(store_dsn: str, api: int) -> None:
     """Towards a hub that takes every record by its ID; an older one gets neither its renewal nor its reading here."""
 
@@ -515,7 +515,7 @@ def test_the_record_of_the_forms_without_an_id_is_renewed_by_its_id_like_every_o
         other = hub.add(login(refresh="refresh-of-the-second-login-0123456789"), owner=ALICE)
         await poller(env, double).tick({"quota_poll_owners": [ALICE], "subscriptions": {"api": api}}, DUE)
         versions = {name: hub.served[name].record["header"]["version"] for name in (unnamed, other)}
-        assert versions == {unnamed: 2 if api == subscriptions.EVERY_API else 1, other: 2}
+        assert versions == {unnamed: 2 if api == subscriptions.BY_ID_API else 1, other: 2}
         assert await pending_rows(env) == []
 
     run(store_dsn, body)

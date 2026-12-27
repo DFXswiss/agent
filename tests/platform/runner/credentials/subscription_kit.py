@@ -190,10 +190,10 @@ class SubscriptionHub:
 
     def refused_program(self, record_id: str, owner: str, request_id: str | None) -> tuple[int, Json] | None:
         """The hub's rule for a record of the second program (ADR-1882): with a request an open one, without one only a
-        stored record and the device that renews the owner's records. A hub below `subscriptions.EVERY_API` takes the
+        stored record and the device that renews the owner's records. A hub below `subscriptions.BY_ID_API` takes the
         record the forms without an ID mean through those forms only."""
         found = self.served.get(record_id)
-        if found is not None and found.primary and (self.state_api or 0) < subscriptions.EVERY_API:
+        if found is not None and found.primary and (self.state_api or 0) < subscriptions.BY_ID_API:
             return 403, {"error": "forbidden"}
         if request_id is None:
             renews = owner in self.hub.renewers and self.stored(record_id, owner)

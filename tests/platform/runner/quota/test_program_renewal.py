@@ -691,7 +691,7 @@ def test_every_record_is_renewed_and_reported_by_its_id_towards_a_hub_that_takes
 
     async def body(env: Env, endpoint: Endpoint, hub: SubscriptionHub) -> None:
         await env.add_ck()
-        hub.state_api = subscriptions.EVERY_API
+        hub.state_api = subscriptions.BY_ID_API
         env.hub.renewers.add(owner)
         records = [hub.add(org_login("a"), owner=owner, kind=KIND, primary=True)]
         if owner == ORG_A:
@@ -704,7 +704,7 @@ def test_every_record_is_renewed_and_reported_by_its_id_towards_a_hub_that_takes
         endpoint.answers.extend([rotated] * len(records))
         before = len(env.hub.requests)
         found = renewer(env, endpoint)
-        state = desired(owner, api=subscriptions.EVERY_API)
+        state = desired(owner, api=subscriptions.BY_ID_API)
         await found.tick(state, NOW)
         assert [hub.opened(record_id)["refresh_token"] for record_id in records] == [
             f"new-refresh-{name}" for name in "ab"[: len(records)]
@@ -737,7 +737,7 @@ class Due:
     @property
     def by_form(self) -> bool:
         """It is renewed through the form without an ID: towards a hub that does not take it by its ID."""
-        return self.primary and self.api < subscriptions.EVERY_API
+        return self.primary and self.api < subscriptions.BY_ID_API
 
     @property
     def key(self) -> str:
@@ -771,12 +771,12 @@ async def due(env: Env, hub: SubscriptionHub, which: str) -> Due:
     who, _, every = which.partition("_")
     owner, unnamed = ALICE if who == "person" else ORG_A, who != "other"
     if every:
-        hub.state_api = subscriptions.EVERY_API
+        hub.state_api = subscriptions.BY_ID_API
     if who == "person":
         await env.add_ck()
         env.hub.renewers.add(ALICE)
     found = hub.add(org_login("b"), owner=owner, kind=KIND, primary=unnamed)
-    return Due(owner, found, unnamed, subscriptions.EVERY_API if every else program_records.API)
+    return Due(owner, found, unnamed, subscriptions.BY_ID_API if every else program_records.API)
 
 
 EVERY_RECORD = pytest.mark.parametrize("which", ["other", "unnamed", "person", "unnamed_by_id", "person_by_id"])
@@ -978,7 +978,7 @@ def test_a_pending_renewal_wins_over_a_refusal_of_another_device(store_dsn: str,
     run_org(store_dsn, body)
 
 
-@pytest.mark.parametrize("api", [program_records.API, subscriptions.EVERY_API])
+@pytest.mark.parametrize("api", [program_records.API, subscriptions.BY_ID_API])
 @pytest.mark.parametrize("owner", [ALICE, ORG_A])
 def test_the_need_of_each_record_is_reported_and_cleared_by_its_id(store_dsn: str, owner: str, api: int) -> None:
     """The provider refuses one record's refresh token, a person's or an organization's: that record alone is reported
@@ -1063,7 +1063,7 @@ def run_measured(
         owner, unnamed = (ALICE if whose.startswith("person") else ORG_A), whose != "org_other"
         api = program_renewal.READING_API
         if whose.endswith("_by_id"):  # a hub that takes the renewal of every record by its ID
-            api = hub.state_api = subscriptions.EVERY_API
+            api = hub.state_api = subscriptions.BY_ID_API
         record = hub.add(first, owner=owner, kind=KIND, primary=unnamed)
         found = renewer(env, endpoint)
         found.central = lambda *_args: True

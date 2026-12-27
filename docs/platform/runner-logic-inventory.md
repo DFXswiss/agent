@@ -5397,6 +5397,10 @@ covers that.
   - Items: none - carries hub hint
 - Module: `src/agent_runner/credentials/identities.py`
   - Items: CR-08, CR-09, CR-10
+- Module: `src/agent_runner/credentials/kept.py`
+  - Items: none - names the fields a login keeps from the record it writes
+- Module: `src/agent_runner/credentials/own_order.py`
+  - Items: none - keeps the record the hub named for a form without an ID
 - Module: `src/agent_runner/credentials/program_records.py`
   - Items: none - opens the ordered record, re-reads on the notice
 - Module: `src/agent_runner/credentials/reconcile.py`

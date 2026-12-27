@@ -51,7 +51,7 @@ openai_subscription`:
 
 **Every record by ID** (ADR-1882 as amended on 2026-12-24 and 2026-12-27). Every record is renewed on its own by the
 same steps, and no pending renewal ever takes the place of another record's. By its ID (`Slot.record`) is renewed:
-towards a hub of `subscriptions.EVERY_API` every record of a person and of an organization; towards one of
+towards a hub of `subscriptions.BY_ID_API` every record of a person and of an organization; towards one of
 `program_records.API` every record of an organization but the one the form without an ID means, which that hub takes
 only through that form (`Slot.record` None), as it takes a person's one record; towards an older one none. For those by
 ID:

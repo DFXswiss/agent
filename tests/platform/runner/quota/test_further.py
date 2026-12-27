@@ -92,7 +92,7 @@ def test_further_subscriptions_are_listed_measured_and_reported(store_dsn: str) 
     run(store_dsn, body)
 
 
-EVERY = {"quota_poll_owners": [ALICE], "subscriptions": {"api": subscriptions.EVERY_API}}
+EVERY = {"quota_poll_owners": [ALICE], "subscriptions": {"api": subscriptions.BY_ID_API}}
 
 
 def test_every_record_is_measured_by_its_id_towards_a_hub_that_takes_it(store_dsn: str) -> None:

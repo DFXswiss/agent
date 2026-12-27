@@ -1,7 +1,7 @@
 """Quota polling of Claude subscriptions towards a hub that takes a reading without a record ID (05-runner.md section
 10.6, 03-api.md section 6.1 `quota` and `quota_poll_owners`; ADR-010).
 
-A hub of `subscriptions.EVERY_API` takes every reading by record ID: `further.FurtherPoller` measures them all, and this
+A hub of `subscriptions.BY_ID_API` takes every reading by record ID: `further.FurtherPoller` measures them all, and this
 poller polls nothing. Towards an older one it reads the one record of an owner the forms without an ID mean
 (`credentials.own_order`), because that hub refuses its reading by ID.
 
