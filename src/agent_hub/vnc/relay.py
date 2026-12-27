@@ -17,8 +17,9 @@ an ended key may be lost in a gap of the live bus (`agent_hub.stream.bus`). The 
 the ends held here; and because an end may still be on its way at that moment, a tunnel that is paired within
 `2 * pair_seconds` of a gap (`missed`) is paired only once a new lookup (`valid`) confirms its key.
 
-One end per side and request: a second end of the same side is closed at once (policy violation). The pairing is in
-the memory of the hub process (the hub runs as one process, runbooks/hub-operation.md).
+One end per side and request: a second end of the same side is closed at once (policy violation). A pair is over
+once one of its ends leaves: an end that comes then starts a new pair, which nothing of the old one touches. The pairing
+is in the memory of the hub process (the hub runs as one process, runbooks/hub-operation.md).
 
 Audit (metadata only): `vnc.connect` when both ends are joined, `vnc.close {reason, seconds, bytes}` when the tunnel
 ends, both with the user as actor, the device and the request as target (`terminal.connect {session_id, access}` and
@@ -161,11 +162,15 @@ class Tunnels:
         pairing messages this end names for the sides (default `PAIRED`), `connect` its part of the connect audit row,
         `prefix` the area of the audit actions (`<prefix>.connect`, `<prefix>.close`), `key` the key the client end
         ends with, `valid` the lookup of that key."""
-        pair = self.pairs.setdefault(request_id, Pair(request_id))
-        if side in pair.ends:
+        known = self.pairs.get(request_id)
+        if known is not None and side in known.ends:
             await end.close(POLICY_VIOLATION)
             return
         await end.accept()
+        pair = self.pairs.setdefault(request_id, Pair(request_id))  # `known` may be over by now
+        if side in pair.ends:
+            await end.close(POLICY_VIOLATION)
+            return
         pair.ends[side] = end
         pair.texts.update(texts or {})
         pair.detail.update(connect or {})
@@ -180,7 +185,7 @@ class Tunnels:
                     await self._close(held)
                 return
             if waiting is not None:
-                if pair.ends.get(OTHER[side]) is not waiting:  # it left during the lookup, which was not of a new one
+                if pair.ends.get(OTHER[side]) is not waiting:  # it left during the lookup
                     return
                 # both ends learn of the pairing before any record is copied (the waiting end first)
                 await waiting.send_text(pair.texts.get(OTHER[side], PAIRED))
@@ -193,19 +198,19 @@ class Tunnels:
             await self._serve(side, end, pair, seconds)
         finally:
             pair.ends.pop(side, None)
+            if self.pairs.get(request_id) is pair:  # it is over with its first end: a new end starts a new pair
+                del self.pairs[request_id]
             with contextlib.suppress(Exception):
                 await end.close()
             other = pair.ends.get(OTHER[side])
             if other is not None:
                 with contextlib.suppress(Exception):
                     await other.close()
-            if not pair.ends and self.pairs.get(request_id) is pair:
-                del self.pairs[request_id]
-                if pair.opened is not None:
-                    seconds_open = int(self.clock() - pair.opened)
-                    reason = pair.reason or f"{side}_left"
-                    detail: dict[str, int | str] = {"reason": reason, "seconds": seconds_open, "bytes": pair.bytes}
-                    await audit(f"{prefix}.close", detail)
+            if not pair.ends and pair.opened is not None:
+                seconds_open, pair.opened = int(self.clock() - pair.opened), None  # one end writes the audit row
+                reason = pair.reason or f"{side}_left"
+                detail: dict[str, int | str] = {"reason": reason, "seconds": seconds_open, "bytes": pair.bytes}
+                await audit(f"{prefix}.close", detail)
 
     async def _serve(self, side: str, end: End, pair: Pair, seconds: float) -> None:
         started = self.clock()
