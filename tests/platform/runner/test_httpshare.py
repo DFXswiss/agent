@@ -501,8 +501,7 @@ def kept_names(source: str) -> list[int]:
                 elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
                     given = node.func.attr == "set_exception" and handler.name in may_be(node.args[0])
                     holders = [node.func.value] if given else []
-                if any(isinstance(holder, ast.Name) and holder.id not in gone for holder in holders):
-                    found.append(node.lineno)
+                found += [item.lineno for item in holders if isinstance(item, ast.Name) and item.id not in gone]
                 if isinstance(node, ast.Raise) and isinstance(node.exc, ast.Attribute):
                     found += [node.lineno] if may_be(node.exc.value) == {handler.name} else []
     return found
