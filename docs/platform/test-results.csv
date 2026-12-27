@@ -161,7 +161,7 @@ hub/monitoring: github,2026-12-26T12:03:42Z,233.589,2,pass,
 
 hub/moved target,2026-12-24T18:01:54Z,113.140,8,pass,
 
-hub/operations,2026-12-26T22:52:08Z,270.933,2,pass,
+hub/operations,2026-12-27T04:14:34Z,346.191,2,pass,
 
 hub/operations: central,2026-12-26T23:39:27Z,135.390,4,fail,2027-01-24T00:00:00Z
 
@@ -169,13 +169,13 @@ hub/operations: child sessions,2026-12-26T22:47:51Z,274.136,4,fail,2026-12-28T00
 
 hub/operations: records,2026-12-27T02:34:46Z,273.322,4,pass,
 
-hub/operations: register and dispatch,2026-12-27T00:38:49Z,596.943,4,fail,2027-01-03T00:00:00Z
+hub/operations: register and dispatch,2026-12-27T04:18:41Z,367.443,2,fail,2027-01-03T00:00:00Z
 
 hub/orchestration,2026-12-26T17:19:13Z,73.306,2,pass,
 
 hub/organizations,2026-12-26T20:45:37Z,249.045,4,pass,
 
-hub/outbox,2026-12-26T23:54:23Z,280.609,2,pass,
+hub/outbox,2026-12-27T04:11:01Z,287.715,2,fail,2027-01-10T00:00:00Z
 
 hub/placement,2026-12-26T22:12:52Z,149.244,4,fail,2027-01-10T00:00:00Z
 

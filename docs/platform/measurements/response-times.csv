@@ -499,11 +499,11 @@ GET /v1/device/notices,8.4,2026-12-26T11:12:09.921Z,
 
 POST /v1/device/notices/{id},337.3,2026-12-24T08:58:05.583Z,2027-01-24T00:00:00Z
 
-POST /v1/device/operations,9.0,2026-12-26T23:43:28.434Z,
+POST /v1/device/operations,7.1,2026-12-27T03:18:32.691Z,
 
 POST /v1/device/orchestrator-pairings,5.1,2026-12-26T11:05:25.061Z,
 
-POST /v1/device/outbox,184.7,2026-12-27T00:14:14.418Z,2027-01-10T00:00:00Z
+POST /v1/device/outbox,157.3,2026-12-27T03:15:47.866Z,2027-01-10T00:00:00Z
 
 GET /v1/device/personal-rules/{owner},2.4,2026-12-26T09:25:35.423Z,
 
