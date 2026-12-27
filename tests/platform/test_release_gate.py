@@ -2376,6 +2376,10 @@ def test_no_other_workflow_of_this_repository_asks_for_statuses() -> None:
                     # the release source check also reads the pull request's facts (its last step posts the status)
                     assert scope == dispatch_status.RELEASE_SOURCE_PERMISSIONS, (name, job_name)
                     continue
+                if (name, job_name) == dispatch_status.DEVELOP_OPEN:
+                    # the release automation posts the light checks of a head of develop as open (ADR-957, addendum)
+                    assert scope == dispatch_status.DEVELOP_OPEN_PERMISSIONS, (name, job_name)
+                    continue
                 if (name, job_name) == dispatch_status.RESULTS_CHECK:
                     # the check of develop -> staging finds the head of that pull request and posts its verdict there
                     assert scope == dispatch_status.RESULTS_CHECK_PERMISSIONS, (name, job_name)
