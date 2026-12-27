@@ -28,7 +28,6 @@ from websockets.sync.client import ClientConnection
 from websockets.sync.client import connect as ws_connect
 
 from agent_hub.runplace import store, stream
-from agent_hub.stream.ws import DATA_BUFFER
 from tests.platform.forward_loop import forward
 from tests.platform.forward_loop import run as run_forward
 from tests.platform.hub.capacity.test_moves import Moves
@@ -51,15 +50,18 @@ BOUND = 0.1
 
 
 class Sink:
-    """A device socket as `Channels` sees it: its queue of frames, bounded like `DeviceSocket.offer_data`."""
+    """A device socket as `Channels` sees it, which reads every frame at once; it takes `limit` frames."""
 
-    def __init__(self, device: str, *, limit: int = DATA_BUFFER) -> None:
+    def __init__(self, device: str, *, limit: int = 1000) -> None:
         self.device_id = UUID(device)
         self.frames: list[dict[str, Any]] = []
         self.limit = limit
         self.close_code: int | None = None
 
-    def offer_data(self, text: str) -> bool:
+    def drop_refusals(self, start: str) -> None:
+        """None waits: every frame is read at once."""
+
+    def offer_data(self, text: str, lane: object = None) -> bool:
         if len(self.frames) >= self.limit:
             return False
         self.frames.append(json.loads(text))
@@ -185,8 +187,7 @@ def test_a_fragment_beyond_the_receivers_credit_ends_the_transfer(granted: int) 
 @pytest.mark.parametrize("first", [stream.WINDOW, 1])
 def test_a_grant_beyond_the_window_ends_the_transfer(first: int) -> None:
     """A receiver that grants more than `WINDOW` outstanding fragments - a faulty or hostile one - ends its own transfer
-    (`flow`): at most `WINDOW` credit frames of one end ever wait in the sender's socket queue, so excess grants cannot
-    fill that queue and end the socket's other transfers."""
+    (`flow`)."""
     scene, source, target = Scene(), Sink(A), Sink(B)
 
     async def body() -> None:
@@ -220,7 +221,7 @@ def test_credit_spent_by_fragments_may_be_granted_again() -> None:
     assert "run.closed" not in source.kinds() + target.kinds()
 
 
-def test_a_full_socket_queue_ends_the_transfer() -> None:
+def test_a_socket_that_takes_no_frame_more_ends_the_transfer() -> None:
     scene, source, target = Scene(), Sink(A), Sink(B, limit=3)
 
     async def body() -> None:
@@ -249,14 +250,10 @@ def test_data_before_the_pairing_and_frames_of_ends_that_left_change_nothing_but
     assert stranger.frames == []
 
 
-def test_the_ends_of_one_socket_never_overflow_its_queue_and_a_further_end_is_busy() -> None:
-    """Four transfers into one receiving socket that sends nothing on (its queue only fills): each sender spends its
-    whole window, and every frame still fits the socket's queue (`DATA_BUFFER`), so no transfer that kept to its credit
-    is ended; a fifth end on that socket is refused `busy`."""
-    from agent_hub.stream import ws  # noqa: PLC0415
-
-    assert stream.ENDS_PER_SOCKET * (2 * stream.WINDOW + 2) <= ws.DATA_BUFFER
-    scene, receiver = Scene(), Sink(B, limit=ws.DATA_BUFFER)
+def test_every_end_of_one_socket_spends_its_window_and_a_further_end_is_busy() -> None:
+    """Four transfers into one receiving socket: each sender spends its whole window, and no transfer that kept to its
+    credit is ended; a fifth end on that socket is refused `busy`."""
+    scene, receiver = Scene(), Sink(B)
     senders = [Sink(f"0193002d-0000-7000-8000-0000000000a{index}") for index in range(1, 5)]
     placements = [UUID(f"0193002d-0000-7000-8000-0000000001d{index}") for index in range(1, 6)]
 
@@ -283,7 +280,6 @@ def test_the_ends_of_one_socket_never_overflow_its_queue_and_a_further_end_is_bu
     assert len(scene.channels.transfers) == 4
     assert all(frame["type"] != "run.closed" for frame in receiver.frames[:-1])
     assert receiver.frames[-1]["reason"] == "busy"
-    assert len(receiver.frames) <= ws.DATA_BUFFER
 
 
 def test_an_end_whose_socket_ends_closes_its_transfers() -> None:
@@ -637,8 +633,8 @@ def test_a_receiver_that_reads_nothing_holds_up_no_call_of_the_hub(
     for _ in range(stream.WINDOW):
         _send(source_socket, "run.data", placement, "source", data=fragment, more=True)
     timings = _timed_calls(live, _key(scene, scene.short), 20)
-    queued = live.service.devices[UUID(target.id)]._data
-    assert len(queued) <= stream.WINDOW
+    queued = sum(len(lane) for lane in live.service.devices[UUID(target.id)]._lanes)
+    assert queued <= stream.WINDOW
     _send(source_socket, "run.data", placement, "source", data=fragment, more=True)  # beyond the credit
     assert _next(source_socket)["reason"] == "flow"
     assert max(timings) < BOUND, timings

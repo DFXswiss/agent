@@ -230,7 +230,10 @@ def test_the_use_of_a_persons_second_program_subscription_is_attributed(meter: M
     [_first, ranged] = _usage(writer, f"period=range&since={meter.time(-3600)}")["subscriptions"]
     assert (ranged["subscription_id"], ranged["measured"], ranged["total"]["requests"]) == (second, None, 1)
     hours = writer.browser.get(f"/v1/me/subscriptions/usage/hours?since={meter.time(-3600)}").json()
-    assert [(line["category"], sum(line["tokens"])) for line in hours["lines"]] == [("workspace", sum(COUNTS.values()))]
+    assert [(line["category"], line["provider"], sum(line["tokens"])) for line in hours["lines"]] == [
+        ("workspace", "claude", 0),
+        ("workspace", "openai", sum(COUNTS.values())),
+    ]
 
 
 def test_a_second_program_subscription_of_somebody_else_records_nothing(meter: Meter) -> None:
