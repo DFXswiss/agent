@@ -117,8 +117,8 @@ def test_a_session_that_reads_only_its_task_gets_no_text_of_another_one(rig: Rig
         kit_.hub.decisions.append({"state": "accepted", "note": {"head_sha": HEAD, "notes": rows, "next": None}})
         op = await kit_.run(sid, pull_note.LIST, PULL)
         assert op.state == "succeeded", op
-        assert [note["text"] for note in op.result["notes"]] == [None, TEXT]
-        assert [note["id"] for note in op.result["notes"]] == [SECOND, FIRST]
+        assert op.result is not None
+        assert [(note["id"], note["text"]) for note in op.result["notes"]] == [(SECOND, None), (FIRST, TEXT)]
 
     run(rig, body)
 

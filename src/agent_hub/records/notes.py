@@ -18,9 +18,9 @@ The number of notes has no limit (KONZEPT A5): every read is a page of an index.
 
 `write` stores the note and names the task it is told to: the one responsible for the pull request at that moment
 (`core_pull.responsible_task`, or the task of the row of `hub.pull_record_pull`), none when there is none, when it is
-the author's own task or when it is closed, since a closed task gets no notice. That task gets the note as a notice of the platform (`agent_hub.notices.note`); the device of its
-newest main session gets the hint to fetch it after the commit. A note of the class `merge_blocker` informs: it holds no
-merge, which only a review record does.
+the author's own task or when it is closed, since a closed task gets no notice. That task gets the note as a notice of
+the platform (`agent_hub.notices.note`); the device of its newest main session gets the hint to fetch it after the
+commit. A note of the class `merge_blocker` informs: it holds no merge, which only a review record does.
 
 `page` reads the notes of a pull request, newest first by ID, in one range of an index. A caller of another workgroup
 than the author's sees the clear facts and not the text, which its keys cannot open.
