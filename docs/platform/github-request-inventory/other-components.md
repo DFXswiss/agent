@@ -24,7 +24,7 @@ Packages under `src/`:
 Top-level directories and files:
 
 - `.agent/`: no request (`P1`: 0 files); `ci.json` names four commands of `scripts/agent_ci_check.py`, whose one fetch is row X-191.
-- `.github/workflows/`: calls GitHub at run time (rows X-201 to X-232 and X-238 to X-250 below).
+- `.github/workflows/`: calls GitHub at run time (rows X-201 to X-232, X-238 to X-250 and X-253 below).
 - `.github/actions/a38-guard/`: calls GitHub at run time through the guard of `src/agent_cli` (rows X-001 to X-071); no workflow of this repository uses the action.
 - `contracts/`: no request (`P1`: 3 files, all schema descriptions and change notes that name operations).
 - `deploy/`: calls GitHub at run time (row X-200, the queue exporter of the monitoring host); the monitoring test stack downloads release archives from `github.com` (row X-236), and `deploy/runner/Dockerfile` downloads the `gh` program from a GitHub host at image build (row X-237).
@@ -126,7 +126,7 @@ Files of `deploy/` and `e2e/`:
 
 Workflows:
 
-- `agent-core-dev.yaml`, `agent-core-prd.yaml`, `auto-release-pr.yaml`, `ci-after-review-1.yml`, `heavy-results.yml`, `platform-release-gate.yml`, `platform-heavy-results-check.yml`, `platform-pr-check.yml`, `platform-release-source.yml`: `gh` or `git` in a `run` step (rows X-201 to X-224, X-230, X-231 and X-239 to X-250; X-225 to X-229 were removed with their workflow, ADR-2559).
+- `agent-core-dev.yaml`, `agent-core-prd.yaml`, `auto-release-pr.yaml`, `ci-after-review-1.yml`, `heavy-results.yml`, `platform-release-gate.yml`, `platform-heavy-results-check.yml`, `platform-pr-check.yml`, `platform-release-source.yml`: `gh` or `git` in a `run` step (rows X-201 to X-224, X-230, X-231, X-239 to X-250 and X-253; X-225 to X-229 were removed with their workflow, ADR-2559).
 - `platform-guest-linux.yml`, `platform-hub-volume.yml`, `platform-runner.yml`, `platform-static.yml`, `platform-web-e2e.yml`, `platform-web.yml`, `test.yml`: only `actions/checkout` and the artifact and cache actions (row X-232).
 - `ci-cancel.yml`, `ci-cancel-nothing.yml`: no step that calls GitHub.
 - No workflow uses `actions/github-script`, an App token action or `curl` to `api.github.com`.
@@ -425,6 +425,7 @@ The one exception in substance is the guard code that the runner imports: sectio
 | X-250 | `scripts/response_times_check.py` | fetch of `--commit` | git | `git fetch --depth=1 --filter=blob:none {repository address} {sha}`, then the contents of the needed files | every judging run of the release gate | once per judged head | anonymous (public repository); not counted | the route files and the response times of the release head | immutable |
 | X-251 | `scripts/release/self_update.py` | fetch | git | `git fetch {repository address} {sha}`, then the needed files | the hub's order to install an approved release | once per device per release, repeated only when it fails | anonymous (public repository); not counted | the approved release commit, checked against the approval's signature | immutable |
 | X-252 | `scripts/release/runner_update.py` | update_service | HTTPS download | `raw.githubusercontent.com/{repository}/{sha}/scripts/release/self_update.py` | the release update of a Mac | once per device when the script, its settings or its service differ | unauthenticated, no API bucket; not counted | the update service's script, checked against its checksum | immutable |
+| X-253 | `.github/workflows/platform-pr-check.yml` | platform tests / The two lists of the release gate | gh CLI | `gh api -X POST repos/{repo}/statuses/{sha}` | push to `develop`, `workflow_dispatch` on a feature branch | once per list and run, up to three tries | workflow `GITHUB_TOKEN` (note 3); not counted | posts `heavy results check` and `response times check` | none (write) |
 
 Notes:
 

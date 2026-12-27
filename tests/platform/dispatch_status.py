@@ -324,6 +324,14 @@ RELEASE_SOURCE_PERMISSIONS = {"contents": "read", "pull-requests": "read", "stat
 """The job permissions of the release source check: it reads the pull request's facts and posts its status."""
 
 
+LISTS_STEP = "The two lists of the release gate"
+"""The step of the part `platform` that posts the verdicts of the two list checks (ADR-2559, amendment of 2026-12-27) as
+commit statuses of their own, on a push to develop as well: a verdict, not the result of a run, so it is none of
+`STEPS`; tests/platform/test_list_checks.py runs its script."""
+
+LISTS_CONTEXTS = ("heavy results check", "response times check")
+"""The contexts it posts (`HEAVY` and `TIMES` of scripts/list_checks.py)."""
+
 RESULTS_CHECK = ("platform-heavy-results-check.yml", "check")
 """The heavy results check of develop -> staging (ADR-2559): it posts its verdict on the head of that pull request, not
 the result of its own run, so its step is none of `STEPS`; tests/platform/test_release_gate.py runs its script."""

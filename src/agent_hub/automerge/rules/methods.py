@@ -12,10 +12,16 @@ A `merge_queue` rule on the base allows no method of a direct merge (ADR-1471): 
 WP-29a (before it, the device's) - has no other way in, so the hub hands over none and the pull request waits with
 the reason `merge_method` until a person puts it into the queue. This is the hub's own judgement beyond the device's
 copy, which the parity test leaves out.
+
+GitHub names the settings in `GET /repos/{r}` only to a token that may write contents, and the hub's reader never holds
+one (`dfx_app.json`, `pulls.read`). Where no rule of the base names the methods either, nothing did, so every finished
+pull request of such a repository waited for ever with the reason `merge_method` (2026-12-27: DFXswiss/packages#423,
+DFXswiss/backend#7243). The hub then asks GraphQL for the same three settings (`hidden`, `SETTINGS_QUERY`, `settings`).
 """
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 
 METHODS = ("merge", "squash", "rebase")
@@ -23,6 +29,34 @@ METHODS = ("merge", "squash", "rebase")
 SETTING_OF = {"merge": "allow_merge_commit", "squash": "allow_squash_merge", "rebase": "allow_rebase_merge"}
 QUEUE_RULE = "merge_queue"
 """The type of the rule that requires the merge queue on the base (module docstring)."""
+FIELD_OF = {
+    "allow_merge_commit": "mergeCommitAllowed",
+    "allow_squash_merge": "squashMergeAllowed",
+    "allow_rebase_merge": "rebaseMergeAllowed",
+}
+"""GraphQL's name of each setting of `SETTING_OF`."""
+SETTINGS_QUERY = """query MergeSettings($owner: String!, $name: String!) {
+  rateLimit { remaining resetAt }
+  repository(owner: $owner, name: $name) { mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed }
+}"""
+"""The settings GitHub hides from a read token in REST (module docstring)."""
+
+
+def hidden(repository: object) -> bool:
+    """Whether GitHub's REST answer of the repository names none of the settings (module docstring)."""
+    return isinstance(repository, Mapping) and not any(
+        isinstance(repository.get(flag), bool) for flag in SETTING_OF.values()
+    )
+
+
+def settings(repository: object) -> dict[str, bool]:
+    """The settings of `SETTINGS_QUERY`'s `repository` under their REST names; `ValueError` unless it names all."""
+    if not isinstance(repository, Mapping):
+        raise ValueError("out of form")
+    found = {flag: repository.get(field) for flag, field in FIELD_OF.items()}
+    if not all(isinstance(value, bool) for value in found.values()):
+        raise ValueError("settings out of form")
+    return {flag: value is True for flag, value in found.items()}
 
 
 def allowed(repository: object, rules: object) -> list[str]:

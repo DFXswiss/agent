@@ -1,25 +1,34 @@
 """U-HUB-scheduler (model-access continuation, KOR-49, ADR-079 section 4, rule E-05): a main session that failed
 `model_access_unavailable` gets the hub's next attempt once its owner stores a model credential - in the transaction
 that stores the credential, or at once when the credential arrived while the start ran - which takes over the
-undelivered prompts exactly as the capacity retry does; nothing else starts an attempt."""
+undelivered prompts exactly as the capacity retry does; nothing else starts an attempt.
+
+The subscriptions of both programs act alike and leave the same audit rows (owner order of 2026-12-27). `OPEN` holds
+the kinds for which the hub makes no attempt yet; the pull request named there closes it."""
 
 from __future__ import annotations
 
 import secrets
 from datetime import datetime
+from typing import Any
 from uuid import UUID
 
 import pytest
 
+from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.scheduler import signals as scheduler_signals
-from agent_hub.sessions import model_retry
+from agent_hub.sessions import model_retry, recovery
 from agent_hub.sessions.effects import Effects
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.scheduler.test_capacity_refusal import first_prompt, mains, pending
-from tests.platform.hub.tasks.support import Desk, hints
+from tests.platform.hub.tasks.support import Desk, audit_rows, hints
 
 REASON = "model_access_unavailable"
+SUBSCRIPTIONS = ("claude_subscription", "openai_subscription")
+OPEN = {"openai_subscription": "#3392"}
+"""The kinds a failed start finds no attempt for yet (`model_retry.MODEL_KINDS`, `recovery.MODEL_KINDS`), with the pull
+request that closes it."""
 
 
 def _credential(desk: Desk, owner: str, kind: str, at: datetime) -> None:
@@ -50,6 +59,28 @@ def _store(desk: Desk, owner: str, kind: str) -> int:
     effects.flush()
     scheduler_signals.wait()
     return started
+
+
+def _attempts(desk: Desk, first: str) -> list[tuple[str, tuple[Any, ...]]]:
+    """The audit rows of every attempt after the session `first`: the action, then `(actor_kind, actor_id, target_id,
+    detail)`."""
+    actions = ("session.requested", "session.recovered")
+    return [(action, row) for action in actions for row in audit_rows(desk, action) if row[2] != first]
+
+
+def _requested(session: str, reason: str) -> tuple[str, tuple[Any, ...]]:
+    detail = {"reason": reason, "model_access": None, "model_id": None}
+    return "session.requested", ("hub", None, session, detail)
+
+
+def _held_open(desk: Desk, task: str, first: str, kind: str) -> None:
+    """The strict expected failure of a kind of `OPEN`: the task stays failed, without an attempt and without a row."""
+    states = [(session, state) for session, state, _device, _reason in mains(desk, task)]
+    task_state = (desk.task(task)["state"], desk.task(task)["state_reason"])
+    found = (states, task_state, _attempts(desk, first))
+    assert found == ([(first, "failed")], ("failed", REASON), []), (
+        f"{OPEN[kind]}: the kind has its attempt now, remove it from OPEN; found {found}"
+    )
 
 
 def _failed(desk: Desk) -> tuple[str, str]:
@@ -97,27 +128,37 @@ def test_other_credentials_and_other_owners_start_nothing(desk: Desk) -> None:
     assert len(mains(desk, task)) == 1
 
 
-def test_a_credential_that_arrived_while_the_start_ran_continues_at_once(desk: Desk) -> None:
+@pytest.mark.parametrize("kind", SUBSCRIPTIONS)
+def test_a_credential_that_arrived_while_the_start_ran_continues_at_once(desk: Desk, kind: str) -> None:
+    """`model_retry.planned`, with the audit row of its attempt."""
     task, first = desk.started()
     desk.walk(first, "vm_assigning")
-    _credential(desk, desk.scene.writer.id, "claude_subscription", desk.hub.clock.advance(1))
+    _credential(desk, desk.scene.writer.id, kind, desk.hub.clock.advance(1))
     desk.hub.clock.advance(1)
     desk.transition(first, "failed", REASON)
+    if kind in OPEN:
+        _held_open(desk, task, first, kind)
+        return
     found = mains(desk, task)
     assert [(state, reason) for _, state, _, reason in found] == [("failed", None), ("requested", REASON)]
     assert desk.task(task)["state"] == "starting"
+    assert _attempts(desk, first) == [_requested(found[1][0], REASON)]
 
 
-def test_an_older_credential_gets_the_platforms_own_attempt(desk: Desk) -> None:
+@pytest.mark.parametrize("kind", SUBSCRIPTIONS)
+def test_an_older_credential_gets_the_platforms_own_attempt(desk: Desk, kind: str) -> None:
     """A credential stored before the session started is the one the device could not use - a lost or unreadable
     model sign-in, the platform's own failure (HOT-51, ADR-371): not the attempt of ADR-079 (that one follows the
     owner's next write), but the platform's automatic next attempt, within its limit (no loop)."""
-    _credential(desk, desk.scene.writer.id, "claude_subscription", desk.hub.clock())
+    _credential(desk, desk.scene.writer.id, kind, desk.hub.clock())
     desk.hub.clock.advance(1)
     task, first = desk.started()
     desk.walk(first, "vm_assigning")
     desk.hub.clock.advance(1)
     desk.transition(first, "failed", REASON)
+    if kind in OPEN:
+        _held_open(desk, task, first, kind)
+        return
     assert (desk.task(task)["state"], desk.task(task)["state_reason"]) == ("scheduling", "recovering")
     assert desk.rows(
         "SELECT recovery_cause, (SELECT t.reason FROM hub.session_transition t WHERE t.session_id = s.id AND t.seq = 1)"
@@ -125,6 +166,19 @@ def test_an_older_credential_gets_the_platforms_own_attempt(desk: Desk) -> None:
         task,
         first,
     ) == [(REASON, "platform_recovery")]
+    attempt = mains(desk, task)[1][0]
+    [(not_before,)] = desk.rows("SELECT not_before FROM hub.session WHERE id = %s", attempt)
+    recovered = {
+        "from_session": first,
+        "cause": REASON,
+        "attempt": 1,
+        "attempts": recovery.MAX_ATTEMPTS,
+        "not_before": format_time(not_before),
+    }
+    assert _attempts(desk, first) == [
+        _requested(attempt, "platform_recovery"),
+        ("session.recovered", ("hub", None, attempt, recovered)),
+    ]
 
 
 def test_a_failure_without_pending_prompts_or_a_closed_task_starts_nothing(desk: Desk) -> None:
