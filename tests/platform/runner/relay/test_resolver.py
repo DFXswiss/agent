@@ -141,7 +141,7 @@ def shared_record(
     fetch: Any = None,
 ) -> None:
     found = subscriptions.Subscription(
-        id=RECORD, owner="01a269d0-0000-7000-8000-00000000000b", primary=False, version=1, record={}
+        id=RECORD, owner="01a269d0-0000-7000-8000-00000000000b", unnamed=False, version=1, record={}
     )
 
     async def cached_of(_conn: Any, _record: str) -> Any:
@@ -232,7 +232,7 @@ def test_a_further_subscription_that_cannot_be_had(context: Any, monkeypatch: py
     assert run(make(context), listed(SHARED), SUBSCRIPTION) == orders.UNREADABLE
     shared_record(monkeypatch, cache.CredentialUnavailable("invalid"))
     assert run(make(context), listed(SHARED), SUBSCRIPTION) == orders.RECORD_INVALID
-    fetched = subscriptions.Subscription(id=RECORD, owner="o", primary=False, version=1, record={})
+    fetched = subscriptions.Subscription(id=RECORD, owner="o", unnamed=False, version=1, record={})
     shared_record(monkeypatch, {"token": "T", "use": {"pool": False, "orgs": [ORG]}}, cached=False, fetch=fetched)
     sealed = sealing(monkeypatch, context, granted=False)
     assert run(make(context, sealed=sealed), listed(SHARED), SUBSCRIPTION).value == "T"

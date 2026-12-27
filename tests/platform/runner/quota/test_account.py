@@ -24,7 +24,7 @@ from .double import ACCOUNT_ID, PROFILE_PATH, USAGE_PATH, UsageDouble
 
 NOW = 1_795_000_000.0
 REF = hashlib.sha256(f"claude-account:{ACCOUNT_ID}".encode()).hexdigest()
-PRIMARY = {"quota_poll_owners": [ALICE], "subscriptions": {"api": 3}}
+UNNAMED = {"quota_poll_owners": [ALICE], "subscriptions": {"api": 3}}
 
 
 def test_the_reference_of_an_account() -> None:
@@ -48,7 +48,7 @@ def test_the_reference_of_an_account() -> None:
 
 
 def test_the_hub_must_announce_the_account_api() -> None:
-    assert account.api(PRIMARY) is True
+    assert account.api(UNNAMED) is True
     for desired in (None, {}, {"subscriptions": None}, {"subscriptions": {"api": 2}}, {"subscriptions": {"api": True}}):
         assert account.api(desired) is False
 
@@ -88,7 +88,7 @@ def test_a_transport_error_reads_no_reference() -> None:
     assert asyncio.run(account.read_ref(_client(broken), "http://x.test/api/oauth/usage", TOKEN)) is None
 
 
-# --- the primary record's poller ---
+# --- the poller of the form without an ID (a hub below `subscriptions.EVERY_API`) ---
 
 
 async def _items(env: Env) -> list[dict[str, Any]]:
@@ -96,7 +96,7 @@ async def _items(env: Env) -> list[dict[str, Any]]:
     return [open_item(env.sync.storage_key, seq, kind, bytes(blob)) for seq, kind, blob in rows if kind == "quota"]
 
 
-def _primary(dsn: str, body: Callable[[Env, UsageDouble], Awaitable[None]]) -> None:
+def _unnamed(dsn: str, body: Callable[[Env, UsageDouble], Awaitable[None]]) -> None:
     async def main() -> None:
         async with model_env(dsn) as env:
             store_record(env, "claude_subscription", subscription_body())
@@ -111,12 +111,12 @@ def _paths(double: UsageDouble) -> list[str]:
     return [path for path, _headers in double.requests]
 
 
-def test_the_primary_poller_names_the_account_once_per_version(store_dsn: str) -> None:
+def test_the_poller_without_an_id_names_the_account_once_per_version(store_dsn: str) -> None:
     async def body(env: Env, double: UsageDouble) -> None:
         polls = SubscriptionPoller(context=env.context, url=double.url + USAGE_PATH)
         await polls.tick({"quota_poll_owners": [ALICE], "subscriptions": {"api": 2}}, NOW)  # an older hub
-        await polls.tick(PRIMARY, NOW + 900)
-        await polls.tick(PRIMARY, NOW + 1800)  # the same version: the profile is not read again
+        await polls.tick(UNNAMED, NOW + 900)
+        await polls.tick(UNNAMED, NOW + 1800)  # the same version: the profile is not read again
         assert _paths(double) == [USAGE_PATH, USAGE_PATH, PROFILE_PATH, USAGE_PATH]
         items = await _items(env)
         assert ["account_ref" in item for item in items] == [False, True, True]
@@ -127,29 +127,29 @@ def test_the_primary_poller_names_the_account_once_per_version(store_dsn: str) -
         store_record(env, "claude_subscription", subscription_body(), version=2)
         await cache.refresh_owner(env.context, ALICE)
         double.queue(PROFILE_PATH, 500, {"error": "x"})
-        await polls.tick(PRIMARY, NOW + 2700)
+        await polls.tick(UNNAMED, NOW + 2700)
         assert f"account_unreadable owner={ALICE}" in env.log()
         assert "account_ref" not in (await _items(env))[-1]
-        await polls.tick(PRIMARY, NOW + 3600)
+        await polls.tick(UNNAMED, NOW + 3600)
         assert (await _items(env))[-1]["account_ref"] == REF
         assert _paths(double)[-4:] == [USAGE_PATH, PROFILE_PATH, USAGE_PATH, PROFILE_PATH]
         assert TOKEN not in env.log()
         # the owner leaves the list: its reference goes
-        await polls.tick({**PRIMARY, "quota_poll_owners": []}, NOW + 4500)
+        await polls.tick({**UNNAMED, "quota_poll_owners": []}, NOW + 4500)
         assert polls.refs == {}
 
-    _primary(store_dsn, body)
+    _unnamed(store_dsn, body)
 
 
 def test_a_refused_reading_reads_no_profile(store_dsn: str) -> None:
     async def body(env: Env, double: UsageDouble) -> None:
         polls = SubscriptionPoller(context=env.context, url=double.url + USAGE_PATH)
         double.queue(USAGE_PATH, 403, {"error": "x"})
-        await polls.tick(PRIMARY, NOW)
+        await polls.tick(UNNAMED, NOW)
         assert _paths(double) == [USAGE_PATH]
         assert await _items(env) == [{"owner_id": ALICE, "unavailable": True, "fetched_at": "2026-11-18T11:06:40.000Z"}]
 
-    _primary(store_dsn, body)
+    _unnamed(store_dsn, body)
 
 
 # --- further subscriptions ---

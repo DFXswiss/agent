@@ -134,7 +134,7 @@ class Flow:
 
 
 named: list[str | None] = []
-"""The record ID of each stored login (`stored`), None for the primary record."""
+"""The record ID of each stored login (`stored`), None for the one a login without an ID means."""
 
 
 @pytest.fixture
@@ -350,7 +350,7 @@ def test_an_organizations_login_is_stored_as_the_named_record(
     expected: tuple[str | None, dict[str, Any]],
 ) -> None:
     """ADR-1882 as amended on 2026-12-24: `subscription_id`, `name` and `note` of an organization's request; without
-    `subscription_id` the login is the primary record's, as before. `expected`: the record and its fields."""
+    `subscription_id` the login is that of the record a login without an ID means. `expected`: record and fields."""
     of_organization(monkeypatch)
     flow = Flow(tmp_path, program(tmp_path, tokens=tokens()), {"kind": "openai_subscription", **extra})
     run(flow)

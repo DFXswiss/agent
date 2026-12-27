@@ -465,9 +465,11 @@ def test_a_renewal_needs_a_readable_due_record(store_dsn: str) -> None:
         del hub.refusals[record]
         del hub.served[record]
         assert await renewer.renew(item, DUE + renewal.RETRY_S) is False  # gone at the hub
-        primary = hub.add(login(), owner=ALICE, primary=True, record_id=record)
-        assert primary == record
-        assert await renewer.renew(item, DUE + renewal.RETRY_S) is False  # never the primary record
+        # an older hub refuses the renewal by ID of the record its forms without an ID mean: never asked for
+        renewer.every = False
+        assert hub.add(login(), owner=ALICE, primary=True, record_id=record) == record
+        assert await renewer.renew(item, DUE + renewal.RETRY_S) is False
+        renewer.every = True
         assert auth.run.counters.get("refresh", 0) == 0
         # a record that does not open has no known expiry: measured, never renewed
         del hub.served[record]
@@ -481,6 +483,47 @@ def test_a_renewal_needs_a_readable_due_record(store_dsn: str) -> None:
         polls.expiry.clear()
         await polls.tick(DESIRED, DUE + LIFETIME)
         assert other not in polls.expiry  # read again at the next tick
+
+    run(store_dsn, body)
+
+
+@pytest.mark.parametrize("api", [subscriptions.EVERY_API - 1, subscriptions.EVERY_API])
+def test_the_record_of_the_forms_without_an_id_is_renewed_by_its_id_like_every_other(store_dsn: str, api: int) -> None:
+    """Towards a hub that takes every record by its ID; an older one gets neither its renewal nor its reading here."""
+
+    async def body(env: Env, hub: SubscriptionHub, double: UsageDouble, auth: AuthPageDouble) -> None:
+        grant(auth)
+        grant(auth, "refresh-of-the-second-login-0123456789")
+        unnamed = hub.add(login(), owner=ALICE, primary=True)
+        other = hub.add(login(refresh="refresh-of-the-second-login-0123456789"), owner=ALICE)
+        await poller(env, double).tick({"quota_poll_owners": [ALICE], "subscriptions": {"api": api}}, DUE)
+        versions = {name: hub.served[name].record["header"]["version"] for name in (unnamed, other)}
+        assert versions == {unnamed: 2 if api == subscriptions.EVERY_API else 1, other: 2}
+        assert await pending_rows(env) == []
+
+    run(store_dsn, body)
+
+
+def test_the_sessions_of_the_owners_own_order_follow_a_renewal_whatever_it_costs(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """After the write the sessions on the record are provisioned again; a failure there never undoes the renewal."""
+    told: list[str] = []
+
+    async def broken(_context: Any, record_id: str) -> None:
+        told.append(record_id)
+        raise RuntimeError("guest")
+
+    monkeypatch.setattr(renewal.gateways, "renewed_own", broken)
+
+    async def body(env: Env, hub: SubscriptionHub, double: UsageDouble, auth: AuthPageDouble) -> None:
+        grant(auth)
+        record = hub.add(login(), owner=ALICE)
+        await poller(env, double).tick(DESIRED, DUE)
+        assert told == [record]
+        assert hub.opened(record)["token"] == renewed(1)[0]
+        assert f"hand_over_failed id={record} error=RuntimeError" in env.log()
+        assert await pending_rows(env) == []
 
     run(store_dsn, body)
 

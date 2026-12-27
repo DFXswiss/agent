@@ -11,6 +11,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
+from agent_runner.credentials import subscriptions
 from agent_runner.crypto import credential as credential_format
 from agent_runner.crypto.encoding import parse_json
 from agent_runner.crypto.ids import uuid7
@@ -33,6 +34,7 @@ def subscription_body(token: str | None = "double-subscription-token-1", **extra
 class Served:
     owner_id: str
     primary: bool
+    """The contract's field: the forms without an ID mean this record. No rank among the owner's records."""
     record: Json
 
 
@@ -83,14 +85,14 @@ class SubscriptionHub:
             answer: tuple[int, dict[str, Any]] = original(method, target, body)
             if method == "GET" and parts == ["v1", "device", "state"]:
                 return self.state(answer)
-            self.primary_written(method, parts)
+            self.unnamed_written(method, parts)
             return answer
 
         self.hub.route = route  # type: ignore[method-assign]
         return self
 
-    def primary_written(self, method: str, parts: list[str]) -> None:
-        """A write on the endpoint of the second program's primary record is a write of the same served record."""
+    def unnamed_written(self, method: str, parts: list[str]) -> None:
+        """A write of the second program through the form without an ID is a write of the same served record."""
         if method != "PUT" or parts[:3] != ["v1", "device", "credentials"] or parts[4:] != [PROGRAM_KIND]:
             return
         record = self.hub.records.get((parts[3], PROGRAM_KIND))
@@ -164,7 +166,10 @@ class SubscriptionHub:
         version = 0 if current is None else int(current.record["header"]["version"])
         if body["expected_version"] != version:
             return 409, {"error": "version_conflict", "detail": {"expected": version}}
-        self.served[record_id] = Served(owner, False, record)
+        unnamed = current is not None and current.primary
+        self.served[record_id] = Served(owner, unnamed, record)
+        if unnamed and kind == PROGRAM_KIND:  # the same record of the form without an ID
+            self.hub.records[(owner, kind)] = record
         return 200, {"version": version + 1}
 
     def stored(self, record_id: str, owner: str) -> bool:
@@ -174,8 +179,8 @@ class SubscriptionHub:
         return found is not None and found.owner_id == owner
 
     def refused_request(self, record_id: str, owner: str, request_id: str | None) -> tuple[int, Json] | None:
-        """The hub's rule for a further record of the first program: without a request it is a stored one, a request it
-        names is an open one of its owner."""
+        """The hub's rule for a record of the first program: without a request it is a stored one, a request it names is
+        an open one of its owner."""
         if request_id is None:
             return None if self.stored(record_id, owner) else (403, {"error": "forbidden"})
         request = self.hub.stored_requests.get(request_id)
@@ -184,10 +189,11 @@ class SubscriptionHub:
         return None
 
     def refused_program(self, record_id: str, owner: str, request_id: str | None) -> tuple[int, Json] | None:
-        """The hub's rule for a further record of the second program (ADR-1882): never the primary one; with a request
-        an open one, without one only a stored record and the device that renews the organization's records."""
+        """The hub's rule for a record of the second program (ADR-1882): with a request an open one, without one only a
+        stored record and the device that renews the owner's records. A hub below `subscriptions.EVERY_API` takes the
+        record the forms without an ID mean through those forms only."""
         found = self.served.get(record_id)
-        if found is not None and found.primary:
+        if found is not None and found.primary and (self.state_api or 0) < subscriptions.EVERY_API:
             return 403, {"error": "forbidden"}
         if request_id is None:
             renews = owner in self.hub.renewers and self.stored(record_id, owner)
@@ -210,7 +216,7 @@ class SubscriptionHub:
         found = record_id or uuid7()
         record = make_record(body, owner=owner, kind=kind, version=version, epoch=epoch, author=author, record_id=found)
         self.served[found] = Served(owner, primary, record)
-        if primary and kind == PROGRAM_KIND:  # the same record on the endpoint of the primary one
+        if primary and kind == PROGRAM_KIND:  # the same record of the form without an ID
             self.hub.records[(owner, kind)] = record
         return found
 
@@ -224,7 +230,7 @@ class SubscriptionHub:
 
 def without_program_records(monkeypatch: pytest.MonkeyPatch) -> None:
     """For a scene without a store: this device caches no record by ID, and the hub knows none."""
-    from agent_runner.credentials import program_records, subscriptions  # noqa: PLC0415
+    from agent_runner.credentials import program_records  # noqa: PLC0415
 
     @asynccontextmanager
     async def no_store(_pool: Any) -> AsyncIterator[Any]:
