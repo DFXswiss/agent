@@ -448,16 +448,50 @@ def _merged_row(old: Row | None, own: Row | None, new: Row | None, header: Row) 
 
 
 def _measurements(old: Row | None, own: Row, new: Row, header: Row) -> tuple[Row, ...]:
-    """The rows of a measurement both sides changed: the newer one as the script keeps it, and of a list the platform
-    merges by itself, whose times all have milliseconds, the one of the only side that measured (`_time_wins` of
-    `merge_lists`)."""
+    """The row of a measurement both sides changed as its script keeps it, which compares both in one form."""
     before, mine, theirs = _written(old, header), _written(own, header), _written(new, header)
     assert mine is not None
     assert theirs is not None
-    kept = [_newer(mine, theirs, header)]
-    if before is not None and (before, mine, theirs) == (old, own, new) and before[:-1] in (mine[:-1], theirs[:-1]):
-        kept.append(mine if theirs[:-1] == before[:-1] else theirs)
-    return tuple((*row[:-1], _until(before, mine, theirs, row, header)) for row in kept if row is not None)
+    won = _newer(mine, theirs, header)
+    return () if won is None else ((*won[:-1], _until(before, mine, theirs, won, header)),)
+
+
+def _platform_merge(texts: tuple[str, ...], tables: Sequence[list[Row]]) -> bool:
+    """Whether the last of four lists of measurements is the whole one the platform's own merge makes of the three
+    before it. It differs from the script's in a row only one side measured, which stays also with an older time
+    (`_time_wins` of `merge_lists`); it merges a list as a whole or not at all."""
+    header = (*TIMES, UNTIL)
+    if any("\r" in text or text.partition("\n")[0] not in (",".join(header), ",".join(TIMES)) for text in texts):
+        return False
+    full = [rows for table in tables if (rows := _full(table[1:], header)) is not None]
+    if len(full) != len(tables) or not all(_mergeable(row, header) for rows in full for row in rows.values()):
+        return False
+    if tables[3][0] != max(tables[1][0], tables[2][0], key=len):
+        return False
+    old_rows, own_rows, new_rows, found = full
+    merged: dict[Row, Row] = {}
+    for name in own_rows.keys() | new_rows.keys():
+        before, mine, theirs = old_rows.get(name), own_rows.get(name), new_rows.get(name)
+        if mine is None or theirs is None:
+            left = mine or theirs
+            if left is None or before not in (None, left):
+                return False
+            if before is None:
+                merged[name] = left
+            continue
+        measured = None if before is None else before[:-1]
+        if measured != mine[:-1] != theirs[:-1] != measured:
+            return False  # both sides measured it
+        won = mine if theirs[:-1] in (mine[:-1], measured) else theirs
+        merged[name] = (*won[:-1], _until(before, mine, theirs, won, header))
+    return merged == found
+
+
+def _mergeable(row: Row, header: Row) -> bool:
+    """Whether the platform merges a list with this measurement: each time has its one form, that of the measurement
+    milliseconds and `ignored_until` whole seconds."""
+    until = not row[-1] or _time(row, len(row) - 1, RUN_TIME) not in (None, NEVER)
+    return until and None not in _times(row, row, header) and _written(row, header) == row
 
 
 def _times(own: Row, new: Row, header: Row) -> tuple[datetime | None, datetime | None]:
@@ -483,8 +517,8 @@ def _newer(own: Row, new: Row, header: Row) -> Row | None:
     """The newer of two rows, None where the list alone does not say which one its script keeps; of one time the failed
     run, else the own one, or the slower measurement, else the one of the base."""
     mine, theirs = _times(own, new, header)
-    if mine is None or theirs is None:
-        return None
+    assert mine is not None
+    assert theirs is not None
     if mine != theirs:
         now = datetime.now(UTC)
         if "result" not in header and NEVER not in (mine, theirs) and (mine > now) != (theirs > now):
@@ -526,12 +560,9 @@ def _until(old: Row | None, own: Row, new: Row, won: Row, header: Row) -> str:
 def _good(row: Row, header: Row) -> bool:
     if "result" in header:
         return row[header.index("result")] == "pass"
-    if "duration_ms" not in header or NEVER in _times(row, row, header):  # nothing was measured
+    if "duration_ms" not in header or _times(row, row, header)[0] in (None, NEVER):  # nothing was measured
         return False
-    try:
-        return float(row[header.index("duration_ms")]) <= FAST
-    except ValueError:
-        return False
+    return float(row[header.index("duration_ms")]) <= FAST
 
 
 def _full(rows: Sequence[Row], header: Row) -> dict[Row, Row] | None:
@@ -571,7 +602,8 @@ def rows_kept(old_base: str, reviewed: str, new_base: str, head: str) -> bool:
     found = [table for table in tables if table is not None]
     if len(found) != len(tables):
         return automatic(old_base, reviewed, new_base, head)
-    return _holds(found[0], found[1], found[2], found[3])
+    texts = (old_base, reviewed, new_base, head)
+    return _holds(found[0], found[1], found[2], found[3]) or _platform_merge(texts, found)
 
 
 def _breaks(text: str) -> set[str]:

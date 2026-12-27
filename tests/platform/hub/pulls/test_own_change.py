@@ -493,6 +493,68 @@ def test_a_measurement_set_back_stands_as_the_platform_or_the_script_merges_it(d
         assert not own_change.rows_kept(old, mine, theirs, old)
 
 
+TIMES_HEADER = "endpoint,duration_ms,measured_at,ignored_until"
+
+
+def measurements(*lines: str) -> str:
+    """A list of measurements of the endpoints /a, /b and so on."""
+    named = (f"GET /{name},{line}" for name, line in zip("abc", lines, strict=False))
+    return "\n".join([TIMES_HEADER, *named]) + "\n"
+
+
+SLOW, BACK = "150,2026-12-02T10:00:00.000Z", "5,2026-12-01T10:00:00.000Z"
+IGNORED = "2027-01-02T00:00:00Z"
+
+
+@pytest.mark.parametrize(
+    ("before", "mine", "theirs"),
+    [
+        ("20,2026-12-01T10:00:00Z,", "20,2026-12-01T10:00:00Z,", "20,2026-12-01T10:00:00Z,"),
+        ("1,2026-12-01T10:00:00.000Z,", "2,2026-12-03T10:00:00.000Z,", "3,2026-12-04T10:00:00.000Z,"),
+        ("1,2026-12-01T10:00:00.000Z,soon", "1,2026-12-01T10:00:00.000Z,soon", "1,2026-12-01T10:00:00.000Z,soon"),
+    ],
+    ids=["a time without milliseconds", "a row both sides measured", "an odd ignored_until"],
+)
+def test_a_measurement_set_back_stands_only_in_a_list_the_platform_merges(before: str, mine: str, theirs: str) -> None:
+    """The platform merges a list as a whole or not at all, so one row it leaves to the script leaves it every row."""
+    from agent_runner.github import merge_lists  # noqa: PLC0415 - the hub does not import the runner
+
+    old, own = measurements(f"{SLOW},", before), measurements(f"{BACK},", mine)
+    new, back = measurements(f"{SLOW},{IGNORED}", theirs), measurements(f"{BACK},", theirs)
+    for one, two in ((own, new), (new, own)):
+        assert merge_lists.merge(old.encode(), one.encode(), two.encode()) is None
+        assert not own_change.rows_kept(old, one, two, back)
+
+
+def test_a_list_is_never_the_result_of_the_platform_and_of_the_script_in_one() -> None:
+    """Of two rows set back either both are, as the platform merges them, or none is, as the script does."""
+    old = measurements(f"{SLOW},", f"{SLOW},")
+    own, new = measurements(f"{BACK},", f"{BACK},"), measurements(f"{SLOW},{IGNORED}", f"{SLOW},{IGNORED}")
+    for one, two in ((own, new), (new, own)):
+        assert own_change.rows_kept(old, one, two, own)
+        assert own_change.rows_kept(old, one, two, new)
+        assert not own_change.rows_kept(old, one, two, measurements(f"{BACK},", f"{SLOW},{IGNORED}"))
+
+
+@pytest.mark.parametrize("change", ["\r\n", "blank", "quoted"])
+def test_a_list_the_platform_does_not_read_is_left_to_the_script(change: str) -> None:
+    old, new = measurements(f"{SLOW},"), measurements(f"{SLOW},{IGNORED}")
+    own = measurements(f"{BACK},")
+    assert own_change.rows_kept(old, own, new, own)
+    if change == "blank":
+        own = "\n" + own
+    else:
+        own = own.replace("\n", change) if change == "\r\n" else own.replace("endpoint,", '"endpoint",', 1)
+    assert not own_change.rows_kept(old, own, new, own)
+
+
+def test_a_duration_that_is_no_number_stands_where_one_side_alone_changed_the_row() -> None:
+    old, own = measured("5", "2026-12-01"), measured("soon", "2026-12-02", "2027-01-02T00:00:00Z")
+    for sides_ in ((own, old), (old, own)):
+        assert own_change.rows_kept(old, *sides_, own)
+        assert not own_change.rows_kept(old, *sides_, old)
+
+
 def test_a_time_only_written_with_milliseconds_hides_no_slower_measurement() -> None:
     """The platform merges no list with a time without them, so the script decides: the slower one of the same time."""
     old = measured("150", "2026-12-01").replace(".000Z", "Z")

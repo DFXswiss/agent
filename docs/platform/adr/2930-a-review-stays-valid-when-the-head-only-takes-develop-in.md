@@ -129,13 +129,15 @@ What names a row and which script judges it is read from the two sides and their
 So a file that holds both rows of a conflict gets a new review.
 That includes a row one side changed beside the rows the other side put in when it took that row out: one of them may be the same row renamed.
 Without that changed row the reviews stay: of a row one side renamed and the other changed, as in a file whose first column holds the value, the renamed one may stand alone.
+Of a row one side took out without putting others in and the other changed, the changed row may stand or none, because no row says which side is right.
 A blank first line or a carriage return neither side has gets a new review as well.
 A list of runs or measurements keeps the column `ignored_until` while one side has it, as its script does, and a row may carry the time without the column.
 A script judges only a file whose whole header is one its lists have and whose rows all have its width on both sides, else the row of either side stands as in every other CSV file, and of a row both sides changed a time counts only in the form the script writes.
 In every other CSV file a value more or less makes another row.
 Two measurements of the same millisecond are of one time, as the script writes and compares them.
 Of a measurement both sides changed, the newer row stands, as the script keeps it.
-Where the platform merges the list by itself, whose times all have milliseconds, the row of the only side that measured may stand as well, also an older one ([ADR-3037](3037-the-platform-merges-the-generated-lists-by-their-rows.md)).
+The platform's own merge of such a list keeps the row of the only side that measured instead, also an older one ([ADR-3037](3037-the-platform-merges-the-generated-lists-by-their-rows.md)).
+It merges a list as a whole or not at all, so such a row stands only in a list that is the platform's result in every row: every time has milliseconds, and no row was measured by both sides.
 The order of the other rows is not compared.
 The harm accepted with it: where code reads a CSV file as its data or configuration, a resolution can take the row of either side without a review; the checks at the new head are what covers it.
 
