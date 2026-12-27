@@ -83,6 +83,7 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub import personwaits
 from agent_hub.autofix import store as autofix
 from agent_hub.automerge import hubfacts, reads
 from agent_hub.crypto.encoding import parse_time
@@ -509,8 +510,7 @@ def leads(switches: Switches | None) -> bool:
 
 
 _LEADING = (
-    f"SELECT tm.driver_state, r.full_name, p.number, p.head_sha, {UNCHANGED} OR EXISTS (SELECT 1"
-    " FROM unnest(p.labels) l WHERE lower(l) LIKE 'waits-for:%%' AND btrim(substr(l, 11)) <> '')"
+    f"SELECT tm.driver_state, r.full_name, p.number, p.head_sha, {UNCHANGED} OR {personwaits.WAITS}"
     " FROM hub.task_mode tm"
     " JOIN hub.core_pull_task ct ON ct.task_id = tm.task_id"
     " JOIN hub.core_pull p ON p.repo_id = ct.repo_id AND p.number = ct.number JOIN hub.core_repo r ON r.id = p.repo_id"
@@ -519,7 +519,7 @@ _LEADING = (
 )
 """The task is in the mode and the machine drives exactly this pull request for it: the driver state, the pull
 request's name and head, and whether the machine gives it no conflict job now - its head has no change, or it waits for
-a person by its label (`leading`)."""
+a person (`leading`)."""
 
 
 def leading(connection: Connection, task_id: UUID, pull_id: UUID) -> bool:
@@ -1072,14 +1072,12 @@ def _led(connection: Connection, work: Work, pull: Any, red: dict[str, Any] | No
     """What only a hub that leads reads of a pull request (a row of `_PULLS`; `machine.Facts.leads` and the four
     fields after it); `red` the usable facts of a red head, `merge` its merge state (`machine.Facts.mergeable`),
     `work` the task's work on it."""
-    from agent_hub.openpulls import store as openpulls  # noqa: PLC0415 - as `newest_main`
-
     conflict = merge == "conflict"
     return {
         "fix_open": merge != "clean" and autofix.repairing(connection, pull[0], str(pull[4]), conflict=conflict),
         "leads": True,
         "operated_at": work.operated_at,
-        "held": openpulls.person_wait(tuple(pull[6])) is not None,
+        "held": personwaits.waits(connection, pull[0]),
         "timed_out": timed_out_of(connection, pull[10], str(pull[4]), str(pull[23]), red),
     }
 

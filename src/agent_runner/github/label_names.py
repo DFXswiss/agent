@@ -28,6 +28,9 @@ module only tells what a request is, so the runner can name it to the hub (`labe
 - `adds_ci_text(method, path, text)`: the same for a body given as text (`web.request`): JSON is judged as JSON; a
   body that is no JSON, or names a key of an object twice (which one a server keeps is unknown), counts as naming `ci`
   on every such path (fail closed).
+- `names_person(labels)`, `person_text(method, path, text, query)`: the same two facts for a label `waits-for:<login>`
+  (any case, with surrounding whitespace), which no operation sets (#3317). A write request on a label or GraphQL path
+  counts when `waits-for:` stands anywhere in a reading of its path, its query string or its body.
 """
 
 from __future__ import annotations
@@ -38,6 +41,8 @@ from collections.abc import Mapping
 from urllib.parse import parse_qsl, unquote
 
 CI = "ci"
+PERSON_PREFIX = "waits-for:"
+"""The start of a label that names who waits for whom: it stands only on agent.dfx.swiss (#3317)."""
 WRITES = frozenset({"POST", "PUT", "PATCH"})
 DECODE_ROUNDS = 8
 """Percent escapes are decoded at most this often; a path still escaped after that counts as a label path."""
@@ -67,6 +72,11 @@ def names(labels: object) -> list[object]:
 def has_ci(labels: object) -> bool:
     """The label list names `ci` (`is_ci`)."""
     return any(is_ci(name) for name in names(labels))
+
+
+def names_person(labels: object) -> bool:
+    """The label list names a person to wait for (`PERSON_PREFIX`, any case, with surrounding whitespace)."""
+    return any(isinstance(name, str) and name.strip().casefold().startswith(PERSON_PREFIX) for name in names(labels))
 
 
 def _item_ci(item: object) -> bool:
@@ -269,3 +279,19 @@ def adds_ci_text(method: str, path: str, text: str, query: str = "") -> bool:
     except (ValueError, RecursionError):
         body = UNREADABLE
     return adds_ci(method, path, body, query)
+
+
+def person_text(method: str, path: str, text: str, query: str = "") -> bool:
+    """Whether a write request may set a label `waits-for:<login>` (module docstring): its body as sent, its decoded
+    texts and the readings of its path and query string are searched."""
+    if method.upper() not in WRITES:
+        return False
+    paths = readings(path)[0]
+    if not any(_TARGETS.search(reading) or GRAPHQL.search(reading) for reading in paths):
+        return False
+    try:
+        value = json.loads(text) if text else None
+        body = [] if too_deep(value) else _strings(value)
+    except (ValueError, RecursionError):
+        body = []
+    return any(PERSON_PREFIX in found.casefold() for found in (*paths, *readings(query)[0], text, *body))

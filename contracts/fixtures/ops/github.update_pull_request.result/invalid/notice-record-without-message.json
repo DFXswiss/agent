@@ -5,7 +5,7 @@
   "state": "open",
   "draft": false,
   "labels": [
-    "waits-for:owner-login"
+    "bug"
   ],
   "notice_record": {
     "refused": "not_core"

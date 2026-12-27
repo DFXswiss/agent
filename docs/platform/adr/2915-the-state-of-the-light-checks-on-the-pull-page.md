@@ -28,9 +28,9 @@ It extends [ADR-2111](2111-dispatched-runs-report-a-commit-status.md) to every r
    Amended on 2026-12-27 on the owner's decision (#3276): a head without a clean Review 1, or with a conflict, gets no entry while its own task works on it or the hub still reads or judges it.
    An entry comes only when it waits for something else, read from the state the coordinator keeps of exactly this head:
    - "Review 1 ordered at HH:MM UTC" and "Review 1 runs since HH:MM UTC", or "Review 1 runs" for a review the task started itself;
-   - "waits for a person";
-   - "no task leads this pull request", from five minutes after its opening on, since the link of its task is stored a little later;
-   - "the coordinator is off for the task of this pull request".
+   - "not started: the reason is on agent.dfx.swiss" for a pull request that waits for a person, one no task leads (from five minutes after its opening on, since the link of its task is stored a little later) and one whose task has the coordinator off.
+     Who waits for whom and the state of a task are no word about the code, so the entry names none of them (#3317); a draft a person holds gets the same words.
+     The page of the pull request on agent.dfx.swiss, which the entry links, shows the reason.
 
    A wait for a person shows only once no session of the task works any more, whether or not the coordinator leads the task (#3297).
    An entry that already says so keeps it during later work while a label `waits-for:<login>` is there, so it does not change with each turn.

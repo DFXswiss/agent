@@ -57,8 +57,8 @@ passed), then the review carried over from an older head, if any (ADR-1468)."""
 HUB_NOTICE_CODES: Final = ("told", "started", "gave_up", "waits_for_person", "review2_model")
 """The codes of a notice the hub gives (the guard of open pull requests, ADR-1517): one of `told` (a notice to the
 session whose turn ended), `started` (a new main session), `gave_up` (a started session ended without a new head),
-`waits_for_person` (the label `waits-for:<login>` leaves the pull request alone), then `review2_model` when the notice
-asks for a new Review 2 of another model (ADR-1882)."""
+`waits_for_person` (the wait for a person the hub keeps leaves the pull request alone), then `review2_model` when the
+notice asks for a new Review 2 of another model (ADR-1882)."""
 SESSION_NOTICE_CODES: Final = ("closed", "waits_for")
 """The codes of a session's notice: `closed` (it closed the pull request) and/or `waits_for` (it waits for the person
 of `login`)."""

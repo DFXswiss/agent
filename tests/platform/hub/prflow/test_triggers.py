@@ -222,10 +222,11 @@ def test_migrated_evidence_counts_only_as_evidence() -> None:
     assert (result.acts, result.evidence) == (False, True)
 
 
-def test_holds_restrict_in_both_modes() -> None:
+def test_the_label_waits_for_does_nothing_in_either_mode() -> None:
+    """Who waits for whom is a row of the hub (`agent_hub.personwaits`): the label neither acts nor holds."""
     for migrated in (False, True):
         result = authority(classify_label("waits-for:bob"), migrated=migrated)
-        assert result.restricts
+        assert not result.restricts
         assert not result.acts
 
 

@@ -39,6 +39,7 @@ from agent_hub.prflow import live
 from agent_hub.pulls.graphql import GUARD_FILE
 from agent_hub.records import outside_read, outside_ready, outside_write
 from tests.platform.feature_switches import without
+from tests.platform.hub import person_waits
 from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.contexts.test_records_outside import HEAD, NEWER, REPO, noted, overview
 from tests.platform.hub.device.support import Fleet
@@ -195,7 +196,6 @@ def test_the_draft_events_of_the_account_the_operation_acts_as_hold_nothing(ops:
         ({**CLEAN, "draft": False}, "facts_unavailable"),
         ({**CLEAN, "ready_hold": {"state": "held", "holder": None, "else": "held", "ready": None}}, "draft_hold"),
         ({**CLEAN, "ready_hold": None}, "facts_unavailable"),
-        ({**CLEAN, "waits_for": True}, "waits_for"),
         ({**CLEAN, "checks": "pending"}, "checks_not_green"),
         ({**CLEAN, "checks": "failure"}, "checks_not_green"),
         ({**CLEAN, "checks": "none"}, "no_checks"),
@@ -211,6 +211,15 @@ def test_the_hubs_read_refuses_with_its_reason(ops: Ops, facts: dict[str, Any] |
     assert ops.register(request).json() == refusal(reason)
     assert marks(ops) == [(None, None, None, False)]
     assert ops.register(request).json() == {**refusal(reason), "replayed": True}
+
+
+def test_the_wait_for_a_person_refuses_the_ready_until_a_person_ended_it(ops: Ops) -> None:
+    _task, session = kept(ops)
+    read(ops, CLEAN)
+    person_waits.wait(ops.desk, table="pull_record_pull", number=NUMBER)
+    assert ops.register(ops.request(session, TYPE, ready_target=target())).json() == refusal("waits_for")
+    person_waits.end(ops.desk, table="pull_record_pull", number=NUMBER)
+    assert asked(ops, session, target())["state"] == "accepted"
 
 
 def test_an_open_earlier_pull_request_refuses_until_it_is_closed(ops: Ops) -> None:
@@ -235,11 +244,11 @@ def test_the_read_keeps_what_holds_the_pull_request_only_while_something_does() 
     named = {
         **pull,
         "body": "EN: x\n\n## Depends on\n\n- Merge order: after #543\n",
-        "labels": {"nodes": [{"name": "bug"}, {"name": "waits-for:dev-one"}]},
     }
     _state, facts = outside_read.facts_of({"repository": {"guard": None, "pullRequest": named}}, REPO, NUMBER)
     assert facts is not None
-    assert (facts["waits_for"], facts["after_pulls"]) == (True, [543])
+    assert facts["after_pulls"] == [543]
+    assert "waits_for" not in facts  # the hub keeps the wait itself (`agent_hub.personwaits`)
     _state, facts = outside_read.facts_of({"repository": {"guard": None, "pullRequest": pull}}, REPO, NUMBER)
     assert facts is not None
     assert not {"waits_for", "after_pulls"} & set(facts)

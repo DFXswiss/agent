@@ -2,11 +2,12 @@
 `agent_hub.operations.register`), behind the switches `pull_records` and `pull_records_notice` (`kinds.level`).
 
 The parameters of `github.update_issue` and `github.update_pull_request` are sealed for the hub. A session that closes a
-pull request (`state` closed) or records a person-wait (a label `waits-for:<login>`) names its reason in the optional
+pull request (`state` closed) names its reason in the optional
 parameter `notice`; its runner names the clear facts beside the sealed parameters (`notice_record` of the registration,
 `contracts/api/device-operations.request.json`, only toward a hub of `limits.api` 13 or later): the repository as
-`owner/name`, the number, whether the update closes the pull request and the login of the label. The hub never reads
-the sealed parameters, so the notice's text stays the session's sealed half.
+`owner/name`, the number, whether the update closes the pull request and the login an
+older runner read from a label. The hub never reads the sealed parameters, so the notice's text stays the session's
+sealed half.
 
 While `pull_records` or `pull_records_notice` is off the hub ignores the field. While both are on, `decide` checks it
 after the local checks, in this order, before anything is written (ADR-1191: one statement by key or one bounded index
@@ -15,15 +16,16 @@ range each, no call to GitHub), with the statements of `review_records`:
 - the repository is no listed, coordinated core repository of the task's organization (`review_records.REPO`):
   `not_core`;
 - the facts name what the executor does not carry out (`carried_out`: `github.update_issue` closes and names no
-  login, since on a pull request it changes only the state; `github.update_pull_request` closes nothing and names the
-  login of its `waits-for:` label), or codes and login break the catalog (`hub_records.check`): `notice_facts`;
+  login, since on a pull request it changes only the state; `github.update_pull_request` closes nothing, so no notice
+  goes with it, and a wait for a person is recorded by no session, #3317), or codes and login break the catalog
+  (`hub_records.check`): `notice_facts`;
 - the hub keeps no row of the pull request (`review_records.PULL_HELD`): `not_kept`;
 - the session's task has no link of the pull request (`hub.core_pull_task`): `not_worker`.
 
 `not_core` and `not_kept` (`ACCEPTING`) refuse nothing: the update goes on and answers the reason
 (`notice_record: {refused}`). `notice_facts` and `not_worker` refuse the registration with `params_invalid`. An accepted
 registration stores the record in its transaction (`record`, `hub_records.notice`): the head is the one the hub keeps
-for the pull request, the codes `closed` and/or `waits_for` with the login. A repetition under the same operation is
+for the pull request, the code `closed`. A repetition under the same operation is
 answered from the registration's audit row (`notice_record` of its detail); a second update under a new operation is a
 second notice of its own, as a second comment was (the dedupe slot of the runner holds a repetition of the same
 parameters). Nothing else follows from the record: no reader decided on the comment either.
@@ -48,7 +50,7 @@ Connection = psycopg.Connection[Any]
 TYPES = review_records.NOTICE_TYPES
 FIELD = review_records.NOTICE_FIELD
 ISSUE_TYPE = "github.update_issue"
-"""The type whose notice records a close; the other type of `TYPES` records a person-wait (`carried_out`)."""
+"""The one type whose notice is stored: it records a close (`carried_out`)."""
 REASONS = ("not_core", "notice_facts", "not_kept", "not_worker")
 """Every reason H3h names (module docstring), in the order they are checked."""
 ACCEPTING = ("not_core", "not_kept")
@@ -90,10 +92,8 @@ def decide_for(
 def carried_out(operation_type: str, facts: NoticeFacts) -> bool:
     """The facts name exactly what the executor of `operation_type` carries out: `github.update_issue` on a pull
     request's number changes only its state (`agent_runner.github.issues.PULL_FIELDS`), so its notice records the
-    close and no login; `github.update_pull_request` never closes, so its notice records the `waits-for:` login."""
-    if operation_type == ISSUE_TYPE:
-        return facts.closes and facts.waits_for is None
-    return not facts.closes and facts.waits_for is not None
+    close and no login. `github.update_pull_request` never closes, and no session records a wait for a person."""
+    return operation_type == ISSUE_TYPE and facts.closes and facts.waits_for is None
 
 
 def decide(

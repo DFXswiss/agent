@@ -27,7 +27,7 @@ state the link's own read stored counts only while its newest read did not fail 
    or a GitHub review requests changes;
 7. `pull_review_missing`: a review that is asked for is missing at the head;
 8. `pull_checks_running`, `pull_checks_missing`: the checks run, or did not run;
-9. `pull_person`: a label of the row names a person the pull request waits for (`agent_hub.automerge.holds`);
+9. `pull_person`: the pull request waits for a person (`agent_hub.personwaits`);
 10. `pull_held`: another condition is open: one of the decision (`frozen`, `pr_text`, `earlier_open` ...) or one the
     link asks for beside it (`LINK_HOLDS`);
 11. `pull_undecided`: the hub has no decision for the current head and state of the row yet, or it still waits for
@@ -82,6 +82,7 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub import personwaits
 from agent_hub.attention.derive import IDLE, MERGE, PULL_LACKS, PULL_LATE
 from agent_hub.mergepolicy.contract import BY_A_PERSON, OPEN_CODES, OPEN_TO_A_PERSON
 
@@ -136,7 +137,7 @@ class Pull:
     changes_requested: bool = False
     """GitHub's review decision of the pull request requests changes."""
     waits: bool = False
-    """A label names a person the pull request waits for."""
+    """The pull request waits for a person (`agent_hub.personwaits`)."""
     verdict: str | None = None
     """The verdict of the hub's decision for exactly the current head and state of the row, None without one (also while
     it is `unknown`)."""
@@ -172,6 +173,8 @@ class Outside:
     """The conditions that request was refused for."""
     earlier_open: bool = False
     """An earlier pull request its text names is open now."""
+    waits: bool = False
+    """The pull request waits for a person (`agent_hub.personwaits`)."""
 
 
 def _ready(pull: Pull) -> str | None:
@@ -268,7 +271,7 @@ def lack_outside(pull: Outside) -> str:
         (UNREAD, facts is None),
         ("pull_checks_running", checks == "pending"),
         ("pull_checks_missing", checks != "success"),
-        ("pull_person", state.get(WAITS_FOR) is True),
+        ("pull_person", pull.waits),
         (UNDECIDED, state.get("mergeable") != "clean"),
     )
     return next((code for code, holds in rules if holds), None) or _outside_merge(pull)
@@ -350,7 +353,7 @@ def _columns() -> dict[str, str]:
         "review2": f"CASE WHEN {shown['review2_on_head']} THEN {shown['review2_result']} END",
         "blockers": HEAD_BLOCKERS,
         "changes": "p.review_decision = 'CHANGES_REQUESTED'",
-        "labels": "p.labels",
+        "waits": personwaits.WAITS,
         "follows": mergerules.FACT,
         "base": "p.base",
         # the decision on the newest state of the row (`agent_hub.merging.conditions.PULL`, `outdated`)
@@ -386,6 +389,7 @@ def _columns() -> dict[str, str]:
         "outside_review2": outside.BLOCKERS_2.replace("p.", "u."),
         "outside_facts": "u.facts",
         "outside_earlier": f"(SELECT {holds.OUTSIDE} FROM (SELECT u.facts, u.org_id, u.repo) p)",
+        "outside_waits": personwaits.WAITS.replace("p.id", "u.id"),
         "outside_hold": "CASE WHEN u.merge_head = u.head_sha AND u.merge_base = u.facts ->> 'base_ref'"
         " THEN u.merge_failure END",
         "outside_request": _outside_request("state"),
@@ -445,7 +449,7 @@ def _hub_merges(row: Mapping[str, Any]) -> bool:
 
 def _pull(row: Mapping[str, Any]) -> Pull:
     """The `Pull` of a row of the statement."""
-    from agent_hub.automerge import holds, mergerules, selfmerge  # noqa: PLC0415 - automerge reaches this package
+    from agent_hub.automerge import mergerules, selfmerge  # noqa: PLC0415 - automerge reaches this package
 
     if not row["kept"]:
         return Pull(kept=False)
@@ -468,7 +472,7 @@ def _pull(row: Mapping[str, Any]) -> Pull:
         review2=row["review2"],
         blockers=int(row["blockers"] or 0),
         changes_requested=bool(row["changes"]),
-        waits=holds.waits_for(row["labels"] or ()),
+        waits=bool(row["waits"]),
         verdict=row["verdict"] if decided else None,
         codes=codes,
         words=frozenset(
@@ -500,6 +504,7 @@ def _outside(row: Mapping[str, Any]) -> Outside:
         request=row["outside_request"],
         blockers=frozenset(row["outside_blockers"] or ()),
         earlier_open=bool(row["outside_earlier"]),
+        waits=bool(row["outside_waits"]),
     )
 
 

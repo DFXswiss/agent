@@ -75,7 +75,6 @@ def connected(rows: Mapping[str, tuple[Any, ...] | None]) -> tuple[Answers, Any]
     ("op_type", "params", "codes", "login"),
     [
         ("github.update_issue", {"state": "closed"}, ("closed",), None),
-        ("github.update_pull_request", {"labels": ["ci", "waits-for:owner-login"]}, ("waits_for",), "owner-login"),
     ],
 )
 def test_a_notice_accepted_is_the_record_the_hub_writes(

@@ -6562,7 +6562,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     Its text names the pull request by its repository and number, or by the IDs of the task's operations on it when the hub cannot name it.
     While the switch `work_through` is on, no job of the kind `coordinator`, `hand_back` included, is listed to a session whose early stop may still be continued, at most 15 minutes after the report of that stop (ADR-1417, addendum "An early stop no job continues").
     `kind` `pull` (ADR-1517, only while the switch `open_pull_guard` is on): the undelivered orders `notice` and `start` of the guard of open pull requests whose session is the open task's newest main session, runs on the device and has ended its turn.
-    Such an order is listed only while it holds: its pull request is open at the ordered head, carries no label `waits-for:<login>`, and its task is not in the working mode `coordinator`.
+    Such an order is listed only while it holds: its pull request is open at the ordered head, waits for no person, and its task is not in the working mode `coordinator`.
     A task in the working mode `coordinator` that handed this pull request back counts as a task without the mode here (ADR-1417, addendum "The hand-back").
     Each is one prompt with the hub's text, `id` and `covers` the order's ID, `prompt_id` derived from the order and the session.
     `kind` `supervision`: a wake of the hub's supervision of unfinished pull request work (ADR-1490 §3), listed for the task's newest main session on the device while it has ended its turn (`idle`, `suspended`).
@@ -7499,7 +7499,7 @@ all others → `{}`.
 ### 8.3 Operation registration (runner → hub)
 
 `POST /v1/device/operations`:
-`{operation_id,session_id,task_id,wg_id,type,requested_at,local_check:"passed"|"rejected",error_code?,dedupe:{epoch,tag}|null,params_event,github_identity?,triggered_by?,label_ci?:{requested,present,review1},review_once?:{review,run,head,defects,blocks_merge,model?,posted:[{comment_id,defects,blocks_merge,model?}],pull},merge_release?:{base_release,head_release},dispatch_pull?:{epoch,tags,workflow?},ready_target?:{wanted,repo?,number?,head_sha?,pull?:{epoch,tag}},review_record?:{repo,number,head_sha,run,passes,models,findings},visual_record?:{repo,number,head_sha,base_sha,result,defects,files,digest},visual_comment?:{repo,number},local_ci_record?:{repo,number,head_sha,base_sha,ran_at,private,omitted?,jobs}|{repo,number,unreadable},release_record?:{repo,number,head_sha,type,outcome,findings},notice_record?:{repo,number,closes,waits_for},pull_page?:{repo},mirror_target?}`
+`{operation_id,session_id,task_id,wg_id,type,requested_at,local_check:"passed"|"rejected",error_code?,dedupe:{epoch,tag}|null,params_event,github_identity?,triggered_by?,label_ci?:{requested,present,review1,person?},review_once?:{review,run,head,defects,blocks_merge,model?,posted:[{comment_id,defects,blocks_merge,model?}],pull},merge_release?:{base_release,head_release},dispatch_pull?:{epoch,tags,workflow?},ready_target?:{wanted,repo?,number?,head_sha?,pull?:{epoch,tag}},review_record?:{repo,number,head_sha,run,passes,models,findings},visual_record?:{repo,number,head_sha,base_sha,result,defects,files,digest},visual_comment?:{repo,number},local_ci_record?:{repo,number,head_sha,base_sha,ran_at,private,omitted?,jobs}|{repo,number,unreadable},release_record?:{repo,number,head_sha,type,outcome,findings},notice_record?:{repo,number,closes,waits_for},pull_page?:{repo},mirror_target?}`
 →`{state:"accepted"|"duplicate"|"denied"|"rejected",error_code?,duplicate_of?,original:{state,result_event_id?}?,child_session_id?,child_elsewhere?,executor_id?,dispatch_pull?:{tag}|{refused},ready_target?:{accepted}|{refused},review_record?:{accepted,decides?}|{refused},local_ci_record?:{accepted,post?}|{refused},release_record?:{accepted,post}|{refused},notice_record?:{accepted}|{refused},pull_page?:{prefix}}`
 (the ADR-631 fields and `executor_id` below).
 Hub checks in this order: H1 session belongs to device and is not stopped; H2 actor (task owner) has `wg:write`
@@ -7507,7 +7507,8 @@ now; H3 type known and enabled; H3a the label `ci` (ADR-983): a type that can se
 `github.update_issue`, `github.update_pull_request`, `web.request`) is `rejected` with `runner_outdated` when its registration names no
 `label_ci` (the facts the device read at GitHub, in plaintext, sent only to a hub with `limits.api` 2: the hub never
 sees the parameters, so it fails closed; a device that did not announce `code.runner_outdated` reads `params_invalid`, a code every runner knows, `agent_hub.compat`) and with `label_forbidden` when
-`requested` is not `false`, `present` is not `true` and `review1` is not `true`; H3b one review comment of a kind per
+`requested` is not `false`, `present` is not `true` and `review1` is not `true`, or when `person` is `true` (the
+labels name `waits-for:<login>`, sent only to a hub with `limits.api` 18: who waits for whom never stands on GitHub, ADR-1517 section 8); H3b one review comment of a kind per
 head (ADR-1145): a type that can write a review comment (`github.comment`, `web.request`) is `rejected` with
 `params_invalid` when its registration names no `review_once` (`{review,run,head,defects,blocks_merge,model?,posted,pull}`, read at GitHub,
 sent only to a hub with `limits.api` 3; the optional `model` of a second run and of each posted review - the `model_number` every pass lane of its block names alike, else null - only to a hub with `limits.api` 7) and its device announced the feature `review.once` (a runner older than
@@ -7633,13 +7634,13 @@ Not such a note are an A38 review comment, a local CI report, a visual review co
 Neither is the closing comment of the coordinator, which a session posts unchanged while the hub does not keep the closing as a record (`agent_hub.coordinator.texts.closing_comment`): the runner knows it by its last fact line.
 On a pull request of a listed coordinated core repository such a comment is `rejected` with `params_invalid` and answers `review_record:{refused:"note_instead"}`, and nothing is posted; its message sends the session to `pull.note`.
 On an issue and in every other repository it is decided as without the field; the rule has no switch.
-H3h, the notice record of a `github.update_issue` that closes a pull request or a `github.update_pull_request` that sets `waits-for:<login>` (docs/platform/pull-request-records.md, "Closing and notice records"; `agent_hub.operations.notice_records`), is decided only while the switches `pull_records` and `pull_records_notice` are on.
+H3h, the notice record of a `github.update_issue` that closes a pull request (docs/platform/pull-request-records.md, "Closing and notice records"; `agent_hub.operations.notice_records`), is decided only while the switches `pull_records` and `pull_records_notice` are on.
 Else the field is ignored and the registration is decided and answered as before.
-A runner names `notice_record:{repo,number,closes,waits_for}` (`waits_for` the login of the label, null without one) for an update whose parameters name `notice`, sent only to a hub with `limits.api` 13; on any other type or a registration that did not pass the local checks it is `400 request_invalid`.
+A runner names `notice_record:{repo,number,closes,waits_for}` (`waits_for` always null; an older runner names the login of a label) for an update whose parameters name `notice`, sent only to a hub with `limits.api` 13; on any other type or a registration that did not pass the local checks it is `400 request_invalid`.
 The hub checks, before anything is written, with the statements of H3f: a listed, coordinated core repository (else `not_core`), facts that name exactly what the update carries out (else `notice_facts`), a row of the pull request (else `not_kept`) and a link of the session's task to it in `hub.core_pull_task` (else `not_worker`).
-The facts of a `github.update_issue` name a close and no login, since on a pull request it changes only the state, and those of a `github.update_pull_request` a login and no close.
+The facts of a `github.update_issue` name a close and no login, since on a pull request it changes only the state; no notice of a `github.update_pull_request` is stored, since no session records a wait for a person (ADR-1517 section 8).
 `not_core` and `not_kept` refuse nothing: the update goes on and answers `notice_record:{refused}`; `notice_facts` and `not_worker` reject the registration after the dedupe slot (`params_invalid`, answering `notice_record:{refused}`), and nothing is stored.
-An accepted one stores the session's notice record of the head the hub keeps, with the codes `closed` and/or `waits_for` and the login, in the accepting transaction (`agent_hub.records.hub_records`) and answers `notice_record:{accepted:true}`.
+An accepted one stores the session's notice record of the head the hub keeps, with the code `closed`, in the accepting transaction (`agent_hub.records.hub_records`) and answers `notice_record:{accepted:true}`.
 The audit row of the decision keeps what H3h decided (detail `notice_record`), and a repetition answers exactly that.
 The runner carries out only a dispatch whose answer names one of its tags and fails it `upstream_error` (`decision_missing`) otherwise.
 The page address of a pull request (pull request #2279, `agent_hub.operations.pullpage`): a `github.create_pull_request`, and a `github.update_pull_request` that changes `body`, that passed names `pull_page:{repo}` in plaintext, sent only to a hub with `limits.api` 11 (the device state's `limits.api` is 11 since this change) whose device state publishes `limits.pull_page_link` true.
@@ -8007,7 +8008,7 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
   - Window: –
   - Result: `{number,url,state,state_reason,title,labels,notice_record?}`; `notice_record` `{refused,message}` when the update is done but the hub kept no notice record (`not_core`, `not_kept`)
 - Type: `github.update_pull_request`
-  - Params: `{repo,number,title?,body?,draft?,labels?,notice?:{text}}`; `notice` only with `labels` that name `waits-for:<login>`: the session's notice what the pull request waits for (kind `notice`, H3h in section 8.3)
+  - Params: `{repo,number,title?,body?,draft?,labels?,notice?:{text}}`; `notice` goes with no update of this type, and `labels` that name `waits-for:<login>` are refused with `label_forbidden` (H3a in section 8.3)
   - Formal checks (runner): allow-list (when set); number ≥ 1; at least one of `title`, `body`, `draft`, `labels` (`params_invalid`); title 1–256; title, body and labels by the name rule (ADR-657);
     body ≤ 65536 and the comment gate's visible rule (ADR-382, as for `github.create_pull_request`, also the rule of KONZEPT E-80 for the text and a given `title`: no A38 marker, no review record title, no review result, `text_rules.pull_shape`, pointer `/params/title` for the title);
     the required parts of the repository's rule (CONTRIBUTING.md "Pull request text" at the pull request's base branch, ADR-702 amendment of 2026-12-14) judge only the parts the operation sets:
@@ -8026,7 +8027,7 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
     clean Review 2 of the head with that model;
     a refusal is `rejected` `rights_denied` with `ready_target: {refused: <reason>}`, which the session reads as
     `ready_rule=<reason>` (`not_own`, `not_coordinated`, `not_open`, `stale_head`, `facts_unavailable`, `draft_hold`,
-    `waits_for` - a label `waits-for:<login>` -, `earlier_open` - an earlier pull request the line `Merge order` of
+    `waits_for` - the hub keeps that it waits for a person -, `earlier_open` - an earlier pull request the line `Merge order` of
     the text names is still open (ADR-695, addendum of 2026-12-25) -, `summary_missing` - the text lacks the English or
     the German summary block its repository requires (ADR-702, amendment of 2026-12-26) -, `review_unreadable`, `review1_missing`, `review2_defects`, `review2_missing`, `hub_writer_unavailable`,
     `replayed`); an accepted one records the hub's Ready intent, which the hub's writer carries out

@@ -62,7 +62,7 @@ What exists already and stays the base of this part:
 `agent_hub.prflow.triggers.TRIGGERS` lists every kind of GitHub input that starts, permits or holds something today, each with the places that act on it and whether it acts today (`acts_today`).
 
 - Comment commands: `/agent-ci run <head> [<check> ...]` of the CI controller, and every other slash command.
-- Labels: `ci` (the CI gate of ADR-902 and ADR-1145) and `waits-for:<login>` (ADR-1517).
+- Labels: `ci` (the CI gate of ADR-902 and ADR-1145); a label `waits-for:<login>` triggers nothing (ADR-1517, amendment of 2026-12-27).
 - Evidence markers: `A38-REVIEW:v1`, `DFX-LOCAL-CI:v1`, `A38-RELEASE-RECORD:v1`, `A38-VISUAL-REVIEW:v1`.
 - Bot records of the guard: `PR-GUARD:A38:v1`, `PR-GUARD:LIFECYCLE:v1`, `PR-GUARD:CI-AUTH:v1`, and the reporting records `PR-GUARD:APPROVAL:v1`, `PR-GUARD:CI-CANCEL:v1`, `PR-GUARD:CI-MANUAL:v1` and `PR-GUARD:CI-RESULT:v1` (section 8).
 - Commit markers: `[skip ci]` and its variants, and the trailer `skip-checks: true`.
@@ -111,6 +111,7 @@ The workflow files of the other core repositories are not scanned here; part 5 c
 - `ci_cancel` cancels the runs of a head the pull request left, and of a closed or merged pull request; never the push runs of a chain branch.
 - `draft_hold` returns a Ready pull request with a hold to draft.
 - `status` writes the explanation on the context `agent/hub` whenever it differs from the one the head shows, so an explanation that comes back is written again.
+  An explanation about a person or an account instead of the code (`live.INTERNAL`, `held:...`) is written as `not_merged_yet`; the reason stands only on agent.dfx.swiss (ADR-1517 section 8).
 - `ready` never follows a recorded `ready` on the same head, so a view that has not caught up gets no second one, and a person who returns the pull request to draft is not overridden.
 - `draft_hold` follows a recorded `draft_hold` on the same head only once a view of the head showed its draft (changed by section 8), while a hold that clears makes the pull request Ready again.
 - `review_1`, `review_2` and `fix_review` order the review runs and their fixes, as the coordinator's jobs do today.

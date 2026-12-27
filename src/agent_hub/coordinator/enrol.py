@@ -4,7 +4,7 @@ While the switch `hub_leads_pulls` is on, each pass of `coordinator.sweep` first
 on for the tasks whose open pull requests nobody leads (`enrol`), so the machine of ADR-1417 drives them from the next
 decision on; there is no second machine. A pull request qualifies (`_WANTED`) when
 
-- it is open, in a listed, coordinated core repository, and waits for no person (its label `waits-for:<login>`);
+- it is open, in a listed, coordinated core repository, and waits for no person (`agent_hub.personwaits`);
 - its head is not known to add nothing to its base (`store.UNCHANGED`): a draft on its empty first commit has no job for
   the machine to give, so its task keeps the rules of a task without the mode until its first push;
 - its responsible task (`hub.core_pull.responsible_task`, the one rule of ADR-1137 section 6) opened it or is named by
@@ -29,6 +29,7 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub import personwaits
 from agent_hub.db.pool import transaction
 from agent_hub.modes import catalog, choice
 from agent_hub.modes import store as modes
@@ -46,9 +47,9 @@ _WANTED = (
     " JOIN hub.task t ON t.id = p.responsible_task"
     " JOIN hub.core_pull_task ct ON ct.repo_id = p.repo_id AND ct.number = p.number AND ct.task_id = t.id"
     " WHERE p.state = 'open' AND t.state <> 'closed' AND " + store._TASK_LINK + "{task}"
-    " AND NOT EXISTS (SELECT 1 FROM unnest(p.labels) l"
-    " WHERE lower(l) LIKE 'waits-for:%%' AND btrim(substr(l, 11)) <> '')"
     " AND NOT "
+    + personwaits.WAITS
+    + " AND NOT "
     + store.UNCHANGED
     + " AND NOT EXISTS (SELECT 1 FROM hub.task_mode m WHERE m.task_id = t.id AND ((m.mode = %(mode)s"
     " AND NOT (m.state = 'off' AND m.reason = %(left)s)) OR (m.mode = %(monitor)s AND m.state = 'on')))"

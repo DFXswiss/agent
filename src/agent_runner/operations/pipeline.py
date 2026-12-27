@@ -1012,6 +1012,7 @@ class Pipeline:
                         extra=checked.get("dedupe", {}),
                         attribution=checked.get("data", {}),
                         label_facts=label_ci.hub_takes_facts(self.env.desired),
+                        label_person=label_ci.hub_takes_person(self.env.desired),
                         review_facts=review_once.hub_takes_facts(self.env.desired),
                         review_models=review_once.hub_takes_models(self.env.desired),
                         mac_facts=register.hub_books_macs(self.env.desired),

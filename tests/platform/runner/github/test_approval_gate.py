@@ -244,7 +244,8 @@ def test_a_release_base_asks_no_reviews_and_main_names_a_person() -> None:
     main = approval_gate.evaluate(RULE, facts(base_ref="main", head_ref="staging"))
     assert main.approve
     assert main.merge == "human"
-    assert "A person merges into this base." in approval_gate.summary(main, HEAD)[1]
+    # who merges is no fact of the code: the check run on GitHub does not name it
+    assert "merges" not in approval_gate.summary(main, HEAD)[1]
 
 
 def test_reasons_are_bounded() -> None:

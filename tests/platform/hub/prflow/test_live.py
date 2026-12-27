@@ -88,8 +88,20 @@ def test_the_status_state_of_an_explanation(explanation: str, state: str) -> Non
     assert state_of(explanation) == state
 
 
-@pytest.mark.parametrize("explanation", ["review1_missing", "held:draft_hold:held", "merge_allowed"])
-def test_a_status_is_posted_on_the_head_as_success_with_its_explanation(explanation: str) -> None:
+@pytest.mark.parametrize(
+    ("explanation", "public"),
+    [
+        ("review1_missing", "review1_missing"),
+        ("merge_allowed", "merge_allowed"),
+        ("earlier_open", "earlier_open"),
+        # internal: who holds, who waits and whose account it is stay on agent.dfx.swiss
+        ("held:draft_hold:held", "not_merged_yet"),
+        ("waits_for", "not_merged_yet"),
+        ("not_admin", "not_merged_yet"),
+        ("release_needs_person", "not_merged_yet"),
+    ],
+)
+def test_a_status_is_posted_on_the_head_as_success_with_its_explanation(explanation: str, public: str) -> None:
     """Until part 6 retires the guard, every reader counts a commit status as a check: the hub posts `agent/hub` only
     as `success` and explains in the description, so it never holds a pull request."""
     fake = Fake()
@@ -98,7 +110,7 @@ def test_a_status_is_posted_on_the_head_as_success_with_its_explanation(explanat
         (
             "POST",
             f"/repos/{REPO}/statuses/{HEAD}",
-            {"state": "success", "context": "agent/hub", "description": explanation},
+            {"state": "success", "context": "agent/hub", "description": public},
         )
     ]
 

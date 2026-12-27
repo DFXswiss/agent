@@ -157,7 +157,7 @@ light check starts only through the CI gate after Review 1 (ADR-902). No route i
 OPEN_PULL_GUARD = "open_pull_guard"
 """No open pull request without a working session (ADR-1517, `agent_hub.openpulls`): the job `openpulls.sweep` wakes
 the responsible task of an open pull request of a core repository whose session ended its turn or ended, unless the pull
-request waits for a named person (its label `waits-for:<login>`), and the device hands the hub's notice of the kind
+request waits for a person (`agent_hub.personwaits`), and the device hands the hub's notice of the kind
 `pull`. Off, the job orders nothing and no notice of the kind is listed. No route is behind it."""
 PULL_PAGE_LINK = "pull_page_link"
 """The address of a pull request's page as the first line of its text (PR-2279, `docs/platform/pull-request-records.md`

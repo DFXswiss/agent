@@ -4,8 +4,8 @@ included, on a real PostgreSQL over the volume of `test_hubdecide_timing.py` (50
 with 1,000 open pull requests each).
 
 The report is the largest a device may send (`LINKS`), and each of its pull requests costs the holds the most they can:
-`LABELS` labels, of which only the last names a person, and `holds.NUMBERS_MAX` earlier pull requests, of which only the
-last is still open. Every hub statement is also held to 100 ms by `tests/platform/hub/statement_budget.py`."""
+a wait for a person and `holds.NUMBERS_MAX` earlier pull requests, of which only the last is still open. Every hub
+statement is also held to 100 ms by `tests/platform/hub/statement_budget.py`."""
 
 from __future__ import annotations
 
@@ -24,15 +24,13 @@ from tests.platform.hub.quiet import quiet
 
 LINKS = 100
 """`maxItems` of contracts/api/device-auto-merge-attempts-post.request.json."""
-LABELS = 100
-"""The most labels GitHub keeps on a pull request."""
 LAST = 1000
 """The highest number of a repository of the seed: the named pull requests end with it, and it alone stays open."""
 HELD = """
 UPDATE hub.core_pull SET state = 'closed'
   WHERE org_id = %(org)s AND number > %(last)s - %(named)s AND number < %(last)s;
-UPDATE hub.core_pull SET labels = array_fill('label'::text, ARRAY[%(labels)s - 1]) || 'waits-for:dev-one'::text
-  WHERE org_id = %(org)s AND number <= %(last)s - %(named)s;
+INSERT INTO hub.pull_person_wait (pull_id, org_id, login, set_at) SELECT id, org_id, 'dev-one', now()
+  FROM hub.core_pull WHERE org_id = %(org)s AND number <= %(last)s - %(named)s;
 UPDATE hub.core_pull_facts SET facts = facts || jsonb_build_object('after_pulls',
   (SELECT jsonb_agg(n ORDER BY n) FROM generate_series(%(last)s - %(named)s + 1, %(last)s) n))
   WHERE org_id = %(org)s
@@ -45,7 +43,7 @@ def test_the_holds_of_the_largest_report_are_read_below_100_ms(
 ) -> None:
     hub, scene = checkpoints.outbox.hub, checkpoints.scene
     values = {"org": str(scene.org), "wg": str(scene.wg), "user": scene.reader.id, "now": hub.clock()}
-    values |= {"last": LAST, "named": holds.NUMBERS_MAX, "labels": LABELS}
+    values |= {"last": LAST, "named": holds.NUMBERS_MAX}
     for statement in (*SEED.split(";"), *FINISHED.split(";"), *HELD.split(";")):
         if statement.strip():
             owner.execute(statement, values if "%(" in statement else None)
@@ -63,7 +61,7 @@ def test_the_holds_of_the_largest_report_are_read_below_100_ms(
     ).fetchall()
     keys = [(str(wg), int(epoch), str(tag)) for wg, epoch, tag in rows]
     assert len(set(keys)) == LINKS
-    quiet(migrated_db, *SEEDED)
+    quiet(migrated_db, *SEEDED, "hub.pull_person_wait")
     now = hub.clock()
     measured: dict[str, list[float]] = {}
     with hub.pool.connection() as connection:

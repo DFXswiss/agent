@@ -20,6 +20,7 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
+from agent_hub import personwaits
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.audit.recorder import unchanged
 from agent_hub.autofix.delivery import prompt_id
@@ -39,8 +40,6 @@ _DELIVER = (
 request)."""
 LINE = "a pull request of this task is open and no session works on it."
 RULE = "This is a notice of the platform, not an instruction of a person."
-LABEL = "waits-for:<their GitHub login>"
-"""The person-wait label as the text names it (`agent_hub.openpulls.store.LABEL_PREFIX` and the person's login)."""
 _OPEN = (
     "SELECT o.id, o.kind, o.session_id, o.number, o.head_sha, r.full_name, o.review2_model, r.coordinated"
     " FROM hub.session s"
@@ -49,9 +48,9 @@ _OPEN = (
     " JOIN hub.core_pull p ON p.repo_id = o.repo_id AND p.number = o.number AND p.state = 'open'"
     " AND p.head_sha = o.head_sha"
     " WHERE s.device_id = %s AND s.depth = 0 AND s.state IN ('idle', 'suspended')"
-    " AND NOT EXISTS (SELECT 1 FROM unnest(p.labels) l WHERE lower(l) LIKE 'waits-for:%%'"
-    " AND btrim(substr(l, 11)) <> '')"
-    " AND NOT EXISTS (SELECT 1 FROM hub.task_mode m WHERE m.task_id = o.task_id AND m.mode = 'coordinator'"
+    " AND NOT "
+    + personwaits.WAITS
+    + " AND NOT EXISTS (SELECT 1 FROM hub.task_mode m WHERE m.task_id = o.task_id AND m.mode = 'coordinator'"
     " AND m.state = 'on' AND NOT "
     + left_to_task(task="o.task_id", repo="r.full_name", repo_id="o.repo_id", number="o.number")
     + ") AND s.id = (SELECT n.id FROM hub.session n WHERE n.task_id = s.task_id AND n.depth = 0"
@@ -59,7 +58,7 @@ _OPEN = (
 )
 """The undelivered orders of the device's main sessions whose turn has ended and that are their open task's newest
 (module docstring), while the order still holds: its pull request is open at the ordered head, waits for no person
-(a label `waits-for:<login>`, `agent_hub.openpulls.store.person_wait`) and its task is not in the working mode
+(`agent_hub.personwaits`) and its task is not in the working mode
 `coordinator`, or the hub gives this pull request no job (`agent_hub.coordinator.store.left_to_task`: handed back, or a
 head without a change; read only for a task in the mode) - an order that no longer holds is never handed (ADR-1517
 section 3).
@@ -89,15 +88,12 @@ CLOSE_RECORDED = (
 """How a session closes a pull request that is no longer wanted: with a note (ADR-2925), or, while the switch
 `records_decide` is on, with its notice record (`agent_hub.records.hub_records`,
 `agent_hub.operations.notice_records`)."""
-WAIT = (
-    "say in a note on it (`pull.note`, class `hint`) what it waits for, and end your turn: the platform then leaves it"
-    " alone.\n"
+ALONE = (
+    "Wait for no person and hand nothing to one: finish everything you can, then say in your last answer in one plain"
+    " sentence what you did not do and why. Write nothing on GitHub about who waits for whom, neither as a label nor as"
+    " text: that stands only on agent.dfx.swiss.\n"
 )
-WAIT_RECORDED = (
-    "name in that same request the parameter `notice` with `text` saying what it waits for, and post no comment: the"
-    " platform keeps that notice as the pull request's record and then leaves it alone; end your turn.\n"
-)
-"""How a session records a person-wait beside the label: a note, or its notice record (`CLOSE_RECORDED`)."""
+"""What holds for a pull request a session cannot finish (ADR-2911, #3317): a report in its answer, never a label."""
 
 
 def _work(review2_model: str | None, close: str = CLOSE, *, records: bool = False) -> str:
@@ -136,9 +132,8 @@ def text(
     recorded: bool = False,
 ) -> str:
     """The prompt of an order (module docstring): what is open, what the session does (`_work`; with `records` the
-    review is a record), and how a person-wait is recorded so the platform leaves the pull request alone; with
-    `recorded` (the switches `pull_records_notice` and `records_decide`) the session gives its notice record instead of
-    each note."""
+    review is a record), and that the session waits for no person (`ALONE`); with `recorded` (the switches
+    `pull_records_notice` and `records_decide`) the session closes one with its notice record instead of a note."""
     waits = "no session works on it" if review2_model is None else "it needs a new Review 2"
     opened = f"Pull request {repo}#{number} (head {head_sha[:12]}) of this task is open and {waits}."
     restarted = (
@@ -149,9 +144,7 @@ def text(
     return (
         f"{opened}{restarted}\n"
         f"{_work(review2_model, CLOSE_RECORDED if recorded else CLOSE, records=records)}"
-        f"If it truly waits for a person, add the label `{LABEL}` to it: `github.update_pull_request` with `labels` set"
-        " to its current labels plus that one (the list replaces every label, so keep `ci` and the others); "
-        f"{WAIT_RECORDED if recorded else WAIT}"
+        f"{ALONE}"
         "A refused subagent or work VM start is no reason to stop or to ask a person: ask again later and go on with"
         " what does not need it.\n"
         f"{RULE}"

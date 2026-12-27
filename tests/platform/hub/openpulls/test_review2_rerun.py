@@ -523,13 +523,13 @@ def test_a_review2_with_defects_and_no_flag_is_read_once_more_and_then_decided(o
 
 
 def test_the_notice_text_of_a_new_review2() -> None:
-    """The text names the pull request, its head, the model and the profile, and keeps the person-wait and the rule."""
+    """The text names the pull request, its head, the model and the profile, that nobody is waited for and the rule."""
     found = pull.text("notice", SERVED, NUMBER, HEAD, PREFERRED)
     assert found.startswith(f"Pull request {SERVED}#{NUMBER} (head {HEAD[:12]}) of this task is open and it needs")
     assert f"`{PREFERRED}`" in found
     assert "the profile `review`" in found
     assert "exactly this head" in found
-    assert pull.LABEL in found
+    assert pull.ALONE in found
     assert found.endswith(pull.RULE)
     assert "no session works on it" in pull.text("notice", SERVED, NUMBER, HEAD)
     assert PREFERRED not in pull.text("start", SERVED, NUMBER, HEAD)

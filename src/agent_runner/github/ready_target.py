@@ -129,8 +129,8 @@ REFUSED_SENTENCES: Mapping[str, str] = {
         " apps, hold nothing."
     ),
     "waits_for": (
-        "The pull request carries a label waits-for:<login>, so it waits for that person and stays a draft; the wait"
-        " ends when the label is removed."
+        "The hub keeps that this pull request waits for a person, so it stays a draft; a person ends the wait with the"
+        " auto-merge setting of the pull request on agent.dfx.swiss. Wait for nobody: finish the rest of your work."
     ),
     "earlier_open": (
         "The line Merge order of the pull request's text names an earlier pull request that is still open, so it stays"
