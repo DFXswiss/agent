@@ -18,8 +18,12 @@ body is parsed only after its signature verified, so a forged delivery costs its
 2. the signature verifies with the secret of an active hook (`deliveries.signature_valid`; `signature`: `401
    signature_invalid`);
 3. the body is a JSON object (`body`: `400 request_invalid`);
-4. the hook may speak for it (`_check`; `owner` or `installation`: `403 forbidden`): an `owner` hook for the GitHub
-   owner the delivery names (`deliveries.owner_of`), its own (`owner`); since 2026-12-22, while the switch
+4. the hook may speak for it (`_check`). A delivery whose owner cannot be read (`deliveries.owner_of`: a repository
+   without a valid full name or with another owner login, an installation event without its account) is malformed, not
+   another owner's (`owner_unread`: `400 request_invalid`, since 2026-12-27): it may be the hook's own, so the delivery
+   ledger keeps it as `request`, a loss, and never as `owner`. One that names another owner, or an installation nobody
+   bound, is refused `owner` or `installation` (`403 forbidden`): an `owner` hook speaks for the GitHub owner the
+   delivery names, its own (`owner`); since 2026-12-22, while the switch
    `github_hook_kinds` is on (ADR-1937 W2, ADR-2032 S2), an `app` hook
    - for the App webhook's own `ping` when the App it names (`hook.app_id`, `deliveries.ping_app_of`) is the hook's;
      the stored row's owner is then the hook's, the account the App belongs to;
@@ -27,9 +31,9 @@ body is parsed only after its signature verified, so a forged delivery costs its
      none: `github_app_authorization`, `security_advisory`, a `ping` of another App) when a public organization of the
      platform has bound it to the hook's App - checked after the signature, in the store transaction's first statement
      with the order's lock (`store.bound`, `store.BOUND_LOCK`, an unverified binding), and refused and counted
-     `installation` in that same transaction when it is not -, and only when the delivery names an owner (`owner`, in
-     that transaction too): the installation events (`deliveries.INSTALLATION_EVENTS`) the account of their
-     installation, every other event as for an `owner` hook;
+     `installation` in that same transaction when it is not. The owner it names is for the installation events
+     (`deliveries.INSTALLATION_EVENTS`) the account of their installation, for every other event as for an `owner`
+     hook;
    while the switch is off every hook is checked as an `owner` hook;
 5. its delivery ID was not stored before (`replay`: `409 id_conflict`; GitHub's own redelivery of a delivery the hub
    kept is a replay as well: the hub has it already).
@@ -100,12 +104,14 @@ REFUSALS = {
     "headers": ("request_invalid", 400),
     "signature": ("signature_invalid", 401),
     "body": ("request_invalid", 400),
+    "owner_unread": ("request_invalid", 400),
     "owner": ("forbidden", 403),
     "installation": ("forbidden", 403),
     "replay": ("id_conflict", 409),
 }
 """The reasons a delivery is refused and counted by (`store.count`, outcome `refused`) with the error it answers;
-`installation` since 2026-12-22 (ADR-2032 S2): an `app` hook's delivery without a bound installation."""
+`installation` since 2026-12-22 (ADR-2032 S2): an `app` hook's delivery without a bound installation; `owner_unread`
+since 2026-12-27: no owner can be read, before that counted `owner` and answered `403`."""
 
 
 class HookRequest(BaseModel):
@@ -160,13 +166,17 @@ def _app_path(hook: store.Hook, kinds: bool) -> bool:
 def _check(hook: store.Hook, payload: dict[str, Any], event: str, owner: str | None, kinds: bool) -> str | int | None:
     """What the route checks of the hook whose secret verified the delivery before it stores it (module docstring,
     step 4): a refusal reason (`str`), the installation whose binding the store transaction checks (`int`), or None
-    when the hook speaks for it. An `owner` hook - and every hook while the switch is off - speaks for its own owner
-    (`owner`). An `app` hook speaks for the App webhook's own `ping` that names its App (`hook.app_id`), else only for
-    an installation it names (`installation` when it names none) whose binding the store transaction checks."""
-    if not _app_path(hook, kinds):
-        return None if owner == hook.owner else "owner"
-    if event == "ping" and deliveries.ping_app_of(payload) == hook.app_id:
+    when the hook speaks for it. The App webhook's own `ping` that names its App (`hook.app_id`) is the `app` hook's;
+    any other delivery whose owner cannot be read (`owner` None) is `owner_unread`. An `owner` hook - and every
+    hook while the switch is off - speaks for its own owner (`owner`), an `app` hook only for an installation it names
+    (`installation` when it names none) whose binding the store transaction checks."""
+    app_path = _app_path(hook, kinds)
+    if app_path and event == "ping" and deliveries.ping_app_of(payload) == hook.app_id:
         return None
+    if owner is None:
+        return "owner_unread"
+    if not app_path:
+        return None if owner == hook.owner else "owner"
     installation = deliveries.installation_of(payload)
     return "installation" if installation is None else installation
 
@@ -240,15 +250,10 @@ async def post_delivery(request: Request, context: Context) -> dict[str, Any]:
     )
 
     def work(connection: Any) -> int | str | None:
-        if checked is not None:  # an `app` hook's installation: its binding under the order's lock, then the owner
-            reason = None
-            if not store.bound(connection, int(hook.app_id or 0), checked):
-                reason = "installation"
-            elif owner is None:
-                reason = "owner"
-            if reason is not None:
-                store.count(connection, "refused", reason, now)
-                return reason
+        # an `app` hook's installation: its binding under the order's lock
+        if checked is not None and not store.bound(connection, int(hook.app_id or 0), checked):
+            store.count(connection, "refused", "installation", now)
+            return "installation"
         return store.store_received(connection, raw, now, locked=checked is not None)
 
     seq = await _in_transaction(context, work)

@@ -521,20 +521,21 @@ def test_a_newer_pass_of_develop_hides_no_failure_of_the_branch(
     assert f"- {UNITS}: fail ({PAGE})" in capfd.readouterr().out
 
 
+@pytest.mark.parametrize("ran", ["2026-12-24T10:00:00Z", "2026-12-24T10:00:00"], ids=["UTC", "without a time zone"])
 @pytest.mark.parametrize("moved", [False, True])
 def test_a_row_of_develop_is_no_run_of_the_branch_without_a_merge_either(
-    repository: Repository, capfd: pytest.CaptureFixture[str], moved: bool
+    repository: Repository, capfd: pytest.CaptureFixture[str], moved: bool, ran: str
 ) -> None:
     repository.commit()
     repository.git("branch", "topic")
-    repository.rows[UNITS] = "2026-12-24T10:00:00Z,1.000,4,pass"
+    repository.rows[UNITS] = f"{ran},1.000,4,pass"
     develop = repository.commit()
     if moved:
         repository.rows[UNITS] = "2026-12-24T12:00:00Z,1.000,4,pass"
         develop = repository.commit()
     repository.git("checkout", "--quiet", "topic")
     repository.write(PAGE, "it('adds', () => {});\n\n")
-    repository.rows[UNITS] = "2026-12-24T10:00:00Z,1.000,4,pass"
+    repository.rows[UNITS] = f"{ran},1.000,4,pass"
     assert call(repository, "check", "--base", develop) == 1  # not committed yet
     repository.commit()
     assert call(repository, "check", "--base", develop) == 1

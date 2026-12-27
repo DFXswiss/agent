@@ -394,6 +394,8 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "org_current_name": (Kept(ORG, ("org_id",)),),
         # when the hub merges, per repository and base, overwritten by an admin's change (ADR-1153)
         "core_merge_rule": (Kept(ORG, ("org_id", "repo", "base")),),
+        # who a pull request waits for, ended by a person (`agent_hub.personwaits`)
+        "pull_person_wait": (Kept(ORG, ("pull_id",)),),
         # a repeated announcement of an issuer only moves `announced_at` (models/outbox.py `dfx_key_state`)
         "dfx_issuer": (Kept(DEVICE, ("device_id",), bumped=("announced_at",)),),
         "dfx_key": (Kept(ORG, ("request_id",), excluded=("envelope",)),),

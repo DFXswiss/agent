@@ -1214,7 +1214,8 @@ row adds `R-` rows with their tests and replaces the row here.
   - Requirement: PR conflict auto-fix button; updates the PR branch, no automatic merge.
   - Status: gebaut
   - As built today: Pull requests per task and workgroup with a fresh conflict state ("being checked" while GitHub computes); "Fix conflicts" sends a fixed instruction to the original session (resume, ADR-072);
-    `github.merge_base` merges the base into the workspace with markers, the merge commit has two parents and is verified against the preparation, fast-forward push, never a merge of the pull request ([A2](../KONZEPT.md#a-2), [ADR-084](../adr/084-fix-conflicts-by-merge-commit.md)); the instruction asks for the tests with `test.run` before the merge commit (K-27).
+    `github.merge_base` merges the base into the workspace with markers, the merge commit has two parents and is verified against the preparation, fast-forward push, never a merge of the pull request ([A2](../KONZEPT.md#a-2), [ADR-084](../adr/084-fix-conflicts-by-merge-commit.md));
+    the instruction asks for the push of the merge commit first and for the targeted tests with `test.run` after it (K-27, [ADR-1088](../adr/1088-the-hub-orders-the-fix-of-a-conflict-as-priority-1.md)).
   - Package: KOR-48
 - ID: K-42
   - Ref: [Idee 42](../KONZEPT.md#k-idee-42)
@@ -1588,6 +1589,7 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
   - Ref: [E-59](../KONZEPT.md#e-59)
   - Rule (short): What a pull request tests and measures says [`images/harness/topics/tests.md`](https://github.com/DFXswiss/agent/blob/develop/images/harness/topics/tests.md).
     A full suite counts and the checks of a head start only after the defect-free Review 1 of the same head; a new head needs a new Review 1 unless the hub carried the record over to it ([ADR-2930](../adr/2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md)); markdown-only pull requests need no report; fork holds stay.
+    A heavy run of a pull request starts only when every light check of the head is green ([ADR-3478](../adr/3478-review-1-then-the-light-checks-then-the-heavy-runs.md)).
   - Status: gebaut
   - Where: [ADR-655](../adr/655-full-suite-after-review-1.md): the A38 guard refuses a local CI report whose run started before that comment, the runner holds `agent a38 run` and `agent a38 job` in `workvm_exec` and `test.run`, the CI controller holds the checks of a head (except the release pull request of a release rule, spec 16 §18.2, since 2026-12-06);
     [ADR-692](../adr/692-pull-request-ci-of-this-repository-after-review-1.md): this repository's own pull request suites on GitHub Actions wait for that comment as well.
