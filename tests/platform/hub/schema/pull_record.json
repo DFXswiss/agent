@@ -45,7 +45,7 @@
     "repo_id, number, head_sha, run",
     "repo_id, number, head_sha, ran_at, session_id",
     "repo_id, number, head_sha",
-    "repo_id, number, head_sha, release_type",
+    "repo_id, number, head_sha, release_type, task_id",
     "pull_id, head_sha, run"
   ],
   "indexes": [
@@ -54,7 +54,7 @@
     "(repo_id, number, head_sha, kind, at, id)",
     "(repo_id, number, at, id)",
     "(repo_id, number, head_sha, ran_at, session_id) WHERE (kind = 'local_ci'::text)",
-    "(repo_id, number, head_sha, release_type) WHERE (kind = 'release'::text)",
+    "(repo_id, number, head_sha, release_type, task_id) WHERE (kind = 'release'::text)",
     "(pull_id, head_sha, run) WHERE (kind = 'review'::text)",
     "(pull_id, head_sha, kind, at, id) WHERE (pull_id IS NOT NULL)",
     "(pull_id, at, id) WHERE (pull_id IS NOT NULL)"
