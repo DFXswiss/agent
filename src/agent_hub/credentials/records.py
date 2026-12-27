@@ -47,8 +47,8 @@ for the write).
 program an organization holds (`ORG_PRIMARY_KINDS`), by its ID (`make_primary` a `github` record) (`agent_hub.github`,
 `agent_hub.subscriptions`): a new user `github` record becomes primary only when the user has no primary record, a new
 `claude_subscription` record never (ADR-090 section 1: measure only until its owner switches it on, and no endpoint
-moves its mark), nor a new `openai_subscription` record of an organization; the first program's records of an owner and
-its further ones of the second program each have a limit of their own (`held_subscriptions`, `program_full`); more than
+moves its mark), nor a new `openai_subscription` record of an organization; the records of each agent
+program of an owner have a limit of their own, every record counts (`held_subscriptions`, `program_full`); more than
 `MAX_RECORDS[kind]` records of one owner are `size_exceeded`. A user's first `mailbox` record becomes primary too
 (ADR-099 section 2). A `personal_rules` record of `put_identity` is the user's record for one workgroup (`wg`, ADR-478
 section 3) and never primary: the primary one is the general record of ADR-344 that the endpoints from before address;
@@ -70,10 +70,11 @@ deletes that row, E-66). `rotate`
 applies a `CK` rotation atomically: the new epoch (current + 1, else `409 version_conflict`), its wraps (W3 of
 `agent_hub.wraps.rules`, including the owner's self-wrap) and every stored record re-encrypted under the new epoch by
 the owner (same IDs and kinds, `version` + 1; a missing, extra or stale record is `409 version_conflict`). The rotation
-must hold every primary record; a non-primary one may be re-encrypted with it (same rules) or left out (it keeps its
-epoch until a current client re-seals it, ADR-078 section 1). A refusal of any part leaves everything unchanged. Each
-write appends `credential.put` / `credential.delete` / `credential.rotate` to the audit (the first two with
-`owner_kind`) and writes the change notices of `agent_hub.credentials.notices`.
+must hold every record of a kind with one record and the general one of `github`, `mailbox` and `personal_rules`; every
+other record, and every subscription of both agent programs, may be re-encrypted with it (same rules) or left out (it
+keeps its epoch until a current client or a device re-seals it, ADR-078 section 1). A refusal of any part leaves
+everything unchanged. Each write appends `credential.put` / `credential.delete` / `credential.rotate` to the audit (the
+first two with `owner_kind`) and writes the change notices of `agent_hub.credentials.notices`.
 """
 
 from __future__ import annotations
@@ -139,9 +140,8 @@ MAX_GITHUB_RECORDS = 20
 """At most this many `github` records per owner (ADR-078 section 1)."""
 MAX_SUBSCRIPTIONS = 200
 """At most this many subscription records per owner and program (`held_subscriptions`): the `claude_subscription`
-records, a user's primary one included (ADR-090 section 1; 40 until 2026-12-04), and, counted apart, an organization's
-further subscriptions of the second program (the owner decision of 2026-12-24, ADR-1882); the one primary record of that
-program is not counted."""
+records (ADR-090 section 1; 40 until 2026-12-04) and, counted apart, those of the second program (ADR-1882). No record
+is exempt (the owner decision of 2026-12-27); an organization that held 201 before keeps them all."""
 MAX_MAILBOXES = 200
 """At most this many `mailbox` records per user (ADR-099 section 2; a technical bound, at least `MAX_SUBSCRIPTIONS`)."""
 MAX_PERSONAL_RULES = 200
@@ -389,11 +389,11 @@ def _is_primary(connection: Connection, record_id: UUID) -> bool:
 
 
 def held_subscriptions(connection: Connection, owner: UUID, kind: str) -> int:
-    """The subscriptions of one program (`kind`) the owner holds that count against its `MAX_SUBSCRIPTIONS`: every
-    record of the first program, the further ones of the second (the index of the owner's records by kind)."""
+    """The subscriptions of one program (`kind`) the owner holds, every one counts against `MAX_SUBSCRIPTIONS` (the
+    index of the owner's records by kind). An owner that holds more than that keeps them all: only a new one is
+    refused."""
     row = connection.execute(
-        "SELECT count(*) FROM hub.credential WHERE owner_id = %s AND kind = %s AND NOT (is_primary AND %s)",
-        (owner, kind, kind in ORG_PRIMARY_KINDS),
+        "SELECT count(*) FROM hub.credential WHERE owner_id = %s AND kind = %s", (owner, kind)
     ).fetchone()
     return int(cast(tuple[int], row)[0])
 
@@ -1005,11 +1005,10 @@ def _check_rotation_wraps(wraps: Sequence[Mapping[str, Any]], owner: UUID, epoch
 _NAMED_SINCE = (
     "UPDATE hub.subscription_account p SET seen_at = GREATEST(p.seen_at, %s) FROM hub.credential c"
     " WHERE c.id = p.credential_id"
-    " AND c.owner_id = %s AND c.is_primary AND p.source = 'upload' AND p.seen_at >= c.updated_at"
+    " AND c.id = ANY(%s) AND p.source = 'upload' AND p.seen_at >= c.updated_at"
 )
-"""The upload naming of the owner's primary record made since its last version, the only naming
-`agent_hub.subscriptions.accounts.same` reads, kept current by a rotation (`rotate`); the namings of further records,
-which a rotation may leave out, keep their time, so a later reading of them still replaces them."""
+"""The upload namings of the records a rotation writes (`rotate`) made since their last version, the only naming
+`agent_hub.subscriptions.accounts.same` reads, kept current by it; a record it leaves out keeps version and naming."""
 
 
 def rotate(
@@ -1032,12 +1031,12 @@ def rotate(
         raise HubError("version_conflict", detail={"expected": current + 1})
     _check_rotation_wraps(wraps, owner.id, epoch)
     stored: dict[str, tuple[UUID, int]] = {}
-    optional: dict[str, tuple[UUID, int]] = {}
+    optional: dict[tuple[str, str], tuple[UUID, int]] = {}
     for kind, record_id, version, primary in connection.execute(
         "SELECT kind, id, version, is_primary FROM hub.credential WHERE owner_id = %s FOR UPDATE", (owner.id,)
     ):
-        if kind in MULTI_KINDS and not primary:
-            optional[str(record_id)] = (record_id, version)
+        if kind in SUBSCRIPTION_KINDS or (kind in MULTI_KINDS and not primary):
+            optional[kind, str(record_id)] = (record_id, version)
         else:
             stored[kind] = (record_id, version)
     updates: list[tuple[Any, ...]] = []
@@ -1048,7 +1047,7 @@ def rotate(
         if not isinstance(kind, str) or kind not in KINDS:
             raise HubError("header_invalid")
         checked = verify_record(record, owner=owner.id, kind=kind, author=writer, epoch=epoch)
-        previous = optional.pop(cast(str, checked["id"]), None) or stored.pop(kind, None)
+        previous = optional.pop((kind, cast(str, checked["id"])), None) or stored.pop(kind, None)
         rotated_kinds.append(kind)
         if previous is None or checked["version"] != previous[1] + 1:
             raise HubError("version_conflict")
@@ -1074,7 +1073,7 @@ def rotate(
     stored_wraps = store_wraps(connection, list(wraps), wrapper=str(writer.id), now=now, root_key=root_key)
     # a rotation writes the same login under a new key: a naming made since the record's last version still names its
     # account (`agent_hub.subscriptions.accounts.same`)
-    connection.execute(_NAMED_SINCE, (now, owner.id))
+    connection.execute(_NAMED_SINCE, (now, [values[-1] for values in updates]))
     for values in updates:
         connection.execute(
             "UPDATE hub.credential SET version = %s, epoch = %s, header_text = %s, ct = %s, sig = %s, updated_at = %s"

@@ -382,12 +382,12 @@ def test_a_rotation_aborted_as_a_deadlock_victim_is_run_once_more(desk: Desk, mo
     assert len(attempts) == 2
 
 
-def test_a_rotation_leaves_the_naming_of_a_further_record_to_its_readings(
+def test_a_rotation_leaves_the_naming_of_a_record_it_leaves_out_to_its_readings(
     desk: Desk, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A rotation keeps only the primary record's upload naming current (`records._NAMED_SINCE`): the naming of a
-    further subscription the rotation leaves out keeps its time, so a reading taken after it, though before the
-    rotation, still names that record's account."""
+    """A rotation keeps the upload naming of the records it writes current (`records._NAMED_SINCE`): the naming of a
+    subscription it leaves out keeps its time, so a reading taken after it, though before the rotation, still names
+    that record's account."""
     monkeypatch.setattr(occasions, "credential_sessions", lambda *_args, **_options: [])
     writer = desk.scene.writer
     first = desk.record(writer, KIND)
@@ -402,6 +402,25 @@ def test_a_rotation_leaves_the_naming_of_a_further_record_to_its_readings(
         accounts.measured(connection, UUID(writer.id), further, "d" * 64, start + timedelta(seconds=30))
     rows = desk.world.rows("SELECT account_ref FROM hub.subscription_account WHERE credential_id = %s", str(further))
     assert rows == [("d" * 64,)]
+
+
+@pytest.mark.parametrize("written", ["first", "other", "none", "both"])
+def test_a_rotation_may_leave_out_any_subscription(desk: Desk, monkeypatch: pytest.MonkeyPatch, written: str) -> None:
+    """No subscription is a primary one (the owner decision of 2026-12-27): a rotation may hold any of a person's
+    subscriptions, also none. What it holds is sealed under the new epoch, what it leaves out keeps version and
+    epoch."""
+    monkeypatch.setattr(occasions, "credential_sessions", lambda *_args, **_options: [])
+    writer = desk.scene.writer
+    first = desk.record(writer, KIND)
+    assert desk.put(writer, first, 0).status_code == 200
+    ids = {"first": str(first["header"]["id"]), "other": str(_created(desk, writer)["header"]["id"])}
+    chosen = {"first": ["first"], "other": ["other"], "none": [], "both": ["first", "other"]}[written]
+    key = desk.key_only(writer, 2)
+    sent = [desk.record(writer, KIND, version=2, epoch=2, record_id=ids[name], key=key) for name in chosen]
+    assert _rotate(writer, 2, _wraps(desk, writer), sent).status_code == 200
+    for name, record_id in ids.items():
+        rows = desk.world.rows("SELECT version, epoch FROM hub.credential WHERE id = %s", record_id)
+        assert rows == [(2, 2) if name in chosen else (1, 1)], name
 
 
 def test_the_marks_end_with_the_write_also_when_the_occasion_fails(desk: Desk, calls: list[Call]) -> None:
