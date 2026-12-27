@@ -528,8 +528,8 @@ def _reservations(hub: Any) -> None:
 
 
 def _rollouts(hub: Any, caller: str, session: str) -> None:
-    """`rollout marks` of the module docstring: the polls before marked their ticket, and each single call of
-    `starts._rollout` on `TRIES` tickets of the closed caller among all of the estate stays within `BOUND`."""
+    """`rollout marks` of the module docstring: the polls before marked their ticket, and each call of
+    `starts._rollout` on the closed caller's tickets of the estate (at most `TRIES`) stays within `BOUND`."""
     with hub.pool.connection() as connection, connection.transaction():
         marked = connection.execute(
             "SELECT rollout_at FROM hub.work_start WHERE session_id = %s AND ticket = %s AND caller = %s",

@@ -59,11 +59,11 @@ hub/boards: room and unseen,2026-12-27T00:14:23Z,110.984,2,pass,
 
 hub/calls,2026-12-25T09:15:04Z,58.436,2,pass,
 
-hub/capacity,2026-12-27T07:08:12Z,183.366,4,pass,
+hub/capacity,2026-12-27T09:22:00Z,214.468,4,pass,
 
-hub/capacity: rebalance and run placement,2026-12-26T22:06:31Z,263.596,2,fail,2027-01-10T00:00:00Z
+hub/capacity: rebalance and run placement,2026-12-27T09:24:19Z,306.907,4,pass,
 
-hub/capacity: work start,2026-12-27T04:30:20Z,515.300,4,fail,2027-01-24T00:00:00Z
+hub/capacity: work start,2026-12-27T09:29:03Z,587.739,4,pass,
 
 hub/central,2026-12-27T07:30:45Z,230.585,4,fail,2027-01-10T00:00:00Z
 
@@ -349,13 +349,13 @@ runner/queries,2026-12-26T22:25:30Z,64.803,4,pass,
 
 runner/quota,2026-12-26T22:14:39Z,48.461,2,pass,
 
-runner/requests and reviews,2026-12-27T05:23:38Z,73.122,4,pass,
+runner/requests and reviews,2026-12-27T08:44:29Z,30.232,4,pass,
 
 runner/sessions,2026-12-27T05:46:27Z,71.969,2,pass,
 
 runner/store pool,2026-12-25T20:33:09Z,80.890,2,pass,
 
-runner/subagents,2026-12-27T08:09:46Z,98.998,2,pass,
+runner/subagents,2026-12-27T09:19:35Z,123.269,4,pass,
 
 runner/sync,2026-12-27T02:41:09Z,143.151,4,pass,
 
@@ -371,15 +371,15 @@ runner/vm: golden image,2026-12-26T10:38:01Z,162.296,4,pass,
 
 runner/vm: pool and placement,2026-12-26T20:07:51Z,58.645,2,pass,
 
-runner/workvm,2026-12-27T07:52:26Z,228.016,4,fail,2027-01-10T00:00:00Z
+runner/workvm,2026-12-27T08:44:58Z,153.341,4,fail,2027-01-10T00:00:00Z
 
 runner/workvm: browser,2026-12-26T21:03:29Z,50.772,4,pass,
 
-runner/workvm: manager and remote shell,2026-12-27T07:50:51Z,143.318,4,pass,
+runner/workvm: manager and remote shell,2026-12-27T08:42:08Z,108.362,4,pass,
 
-"runner/workvm: slots, sizing and start",2026-12-27T05:58:45Z,132.922,4,pass,
+"runner/workvm: slots, sizing and start",2026-12-27T08:40:24Z,175.609,4,pass,
 
-runner/workvm: test runs and results,2026-12-27T03:28:05Z,296.365,2,pass,
+runner/workvm: test runs and results,2026-12-27T09:20:51Z,106.627,4,pass,
 
 tool/agents and models,2026-12-27T05:36:14Z,125.982,4,pass,
 
