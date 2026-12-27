@@ -58,6 +58,9 @@ class Sink:
         self.limit = limit
         self.close_code: int | None = None
 
+    def drop_refusals(self, start: str) -> None:
+        """None waits: every frame is read at once."""
+
     def offer_data(self, text: str, lane: object = None) -> bool:
         if len(self.frames) >= self.limit:
             return False

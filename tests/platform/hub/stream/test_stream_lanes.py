@@ -12,13 +12,15 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import Awaitable, Callable, Mapping
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
 import pytest
 
-from agent_hub.runplace import stream
+from agent_hub.runplace import store, stream
 from agent_hub.stream import ws
+from agent_hub.stream.service import StreamService
 from tests.platform.hub.conftest import FIXED_NOW
 
 Frame = dict[str, Any]
@@ -278,6 +280,83 @@ def test_the_hub_begins_no_more_streams_of_calls_than_its_memory_holds(monkeypat
     run(body)
 
 
+def test_an_ended_stream_that_still_waits_counts_before_a_new_one_begins(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A stream takes two lanes: with one stream open and one lane of an ended one unsent, a further stream would be the
+    fifth lane of a process that holds four."""
+    monkeypatch.setattr(stream, "CALLS_PER_HUB", 2)
+
+    async def body(net: Net) -> None:
+        source, at_source = net.device(1)
+        target, at_target = net.device(2)
+        await at_source.read()
+        await net.send(source, "run.open", 1, "source", stream.CALLS)
+        await net.send(target, "run.open", 1, "target", stream.CALLS)
+        await settle()
+        await net.send(source, "run.close", 1, "source", stream.CALLS)
+        await net.send(source, "run.open", 2, "source", stream.CALLS)
+        await net.send(source, "run.open", 3, "source", stream.CALLS)
+        await settle()
+        assert reasons(at_source.of(2)) == []
+        assert reasons(at_source.of(3)) == ["busy"]
+        await at_target.read()  # the ended one's last frame is sent
+        await net.send(source, "run.open", 3, "source", stream.CALLS)
+        assert (placement(3), stream.CALLS) in net.channels.transfers
+
+    run(body)
+
+
+def test_a_stalled_socket_gathers_no_emptied_lanes() -> None:
+    """A device whose socket is blocked in one send opens, pairs and leaves again and again: each round's lane is
+    emptied, and none of them stays."""
+
+    async def body(net: Net) -> None:
+        source, fast = net.device(1)
+        target, slow = net.device(2)
+        await fast.read()
+        most = 0
+        for _ in range(100):
+            await net.pair(source, target, 1)
+            await net.send(target, "run.close", 1, "target")
+            await settle(5)
+            most = max(most, len(target._lanes))
+        assert most <= 2
+        await net.pair(source, target, 2)
+        await net.fragments(source, 2, range(3))
+        await slow.read()
+        assert names(slow.of(2)) == [0, 1, 2]
+
+    run(body)
+
+
+@pytest.mark.parametrize("leaves", [True, False], ids=["leaves-first", "opens-again-at-once"])
+def test_a_waiting_refusal_never_ends_the_next_end_of_its_key(leaves: bool) -> None:
+    """The device gives up an attempt whose refusal still waits and opens the same end again, which joins: the refusal
+    carries the same key, so it is dropped, and the refusal of another end is not."""
+
+    async def body(net: Net) -> None:
+        known: set[UUID] = set()
+
+        async def admit(_device: UUID, _placement: UUID, _phase: str, _role: str) -> bool:
+            return _placement in known
+
+        net.admit = admit  # type: ignore[method-assign]
+        device, wire = net.device(1)
+        await net.send(device, "run.open", 1, "source")
+        await settle(5)  # its refusal is in the blocked send, the next ones wait
+        await net.send(device, "run.open", 2, "source")
+        await net.send(device, "run.open", 3, "source")
+        known.add(placement(2))
+        if leaves:
+            await net.send(device, "run.close", 2, "source")
+        await net.send(device, "run.open", 2, "source")
+        await wire.read()
+        assert reasons(wire.of(2)) == []
+        assert reasons(wire.of(1)) == reasons(wire.of(3)) == ["not_found"]
+        assert list(net.channels.transfers) == [(placement(2), "workspace")]
+
+    run(body)
+
+
 def test_a_device_that_reads_no_refusal_loses_its_socket() -> None:
     """Refusals cost no credit: the bound is reached only by a device that opens ends and reads nothing. The hub then
     ends its socket like for a broken frame instead of dropping a refusal silently."""
@@ -329,5 +408,59 @@ def test_a_lost_socket_ends_its_transfers_at_once_and_no_other() -> None:
         assert [end.sink for end in net.channels.ends if end.joined] == [source, other]
         assert all(end.sink is not lost for end in net.channels.ends)
         assert sum(len(lane) for lane in lost._lanes) == 0
+
+    run(body)
+
+
+def test_no_end_joins_a_socket_whose_sending_failed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The sending of a socket fails first, and while its audit rows wait for the database the device's next `run.open`
+    is still read (`StreamService._serve`): that end does not join, since nothing would ever end it."""
+
+    class Failing:
+        """A device's connection that still brings frames and takes none."""
+
+        def __init__(self) -> None:
+            self.coming: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
+
+        def opens(self, number: int) -> None:
+            frame = {"type": "run.open", "placement": str(placement(number)), "phase": "workspace", "role": "target"}
+            text = json.dumps(frame, separators=(",", ":"))
+            self.coming.put_nowait({"type": "websocket.receive", "text": text})
+
+        async def receive(self) -> dict[str, Any]:
+            return await self.coming.get()
+
+        async def send_text(self, _text: str) -> None:
+            raise RuntimeError("the connection broke")
+
+        async def close(self, _code: int) -> None:
+            return None
+
+    async def body(net: Net) -> None:
+        monkeypatch.setattr(stream, "CHANNELS", net.channels)
+        monkeypatch.setattr(store, "served", lambda _now: None)
+        features = SimpleNamespace(enabled=lambda _name: True)
+        context = SimpleNamespace(clock=lambda: FIXED_NOW, config=SimpleNamespace(features=features))
+        hub = SimpleNamespace(context=context, _admit_run_end=net.admit, _audit_run_stream=net.record)
+        source, at_source = net.device(1)
+        await at_source.read()
+        wire = Failing()
+        broken = ws.DeviceSocket(placement(0xA02), wire, FIXED_NOW)  # type: ignore[arg-type]
+        serving = asyncio.ensure_future(StreamService._serve(hub, broken, 30.0))  # type: ignore[arg-type]
+        net.tasks.append(serving)
+        wire.opens(1)
+        await settle(50)
+        await net.send(source, "run.open", 1, "source")  # its `run.paired` is the frame that cannot be sent
+        net.answering.clear()
+        await settle()
+        assert reasons(at_source.of(1)) == ["target_left"]
+        assert not serving.done()
+        wire.opens(2)
+        await settle()
+        net.answering.set()
+        await serving
+        assert net.channels.transfers == {}
+        assert all(end.sink is not broken for end in net.channels.ends)
+        assert broken.close_code == ws.INTERNAL
 
     run(body)

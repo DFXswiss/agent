@@ -78,6 +78,9 @@ class Device:
         frame = json.loads(text)
         await self.hub.channels.frame(self, frame, admit=self.hub.admit, audit=self.hub.audit, calls=True)
 
+    def drop_refusals(self, start: str) -> None:
+        """None waits: the frames are on their way at once."""
+
     def offer_data(self, text: str, lane: object = None) -> bool:
         """A frame of the hub to this device's socket, read by its runner in order."""
         assert len(text.encode()) <= MAX_FRAME_BYTES

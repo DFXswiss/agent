@@ -138,6 +138,9 @@ class Sink(Protocol):
     def offer_data(self, text: str, lane: deque[str] | None = None) -> bool:
         """Send `text` after what waits in `lane` (None: the socket's lane of refusals); False once it cannot."""
 
+    def drop_refusals(self, start: str) -> None:
+        """Drop the waiting refusals that begin with `start`."""
+
 
 Admit = Callable[[UUID, UUID, str, str], Awaitable[bool]]
 """`admit(device, placement, phase, role)`: whether the end may join (`admitted`, in a worker thread)."""
@@ -330,7 +333,7 @@ class Channels:
             return False
         open_streams = sum(1 for item in self.transfers.values() if item.phase == CALLS and item.ends)
         ended = sum(1 for end in self.ends if end.phase == CALLS and not end.joined)
-        return 2 * open_streams + ended >= 2 * CALLS_PER_HUB
+        return 2 * open_streams + ended + 2 > 2 * CALLS_PER_HUB  # the new stream takes two lanes
 
     def _refuse(self, sink: Sink, placement: UUID, phase: str, role: str, reason: str) -> None:
         """Tell the device that its end does not join. One that leaves `agent_hub.stream.ws.REFUSAL_BUFFER` refusals
@@ -341,7 +344,9 @@ class Channels:
 
     def _forget(self, sink: Sink, placement: UUID, phase: str, role: str) -> None:
         """The device left the end it had in an ended transfer of this key, or opens the phase again: it ignores what
-        still waits for the old end, which gives its place back."""
+        still waits for the old end, which gives its place back. A refusal of an earlier attempt goes as well: under the
+        same key the device would take it for the answer to its new end."""
+        sink.drop_refusals(text("run.closed", placement, phase, role, reason="").removesuffix('"}'))
         for end in self.ends:
             if not end.joined and end.sink is sink and (end.placement, end.phase, end.role) == (placement, phase, role):
                 end.lane.clear()

@@ -201,7 +201,8 @@ class DeviceSocket:
     _hints: deque[str] = field(default_factory=deque)
     _refusals: deque[str] = field(default_factory=deque)
     _lanes: deque[deque[str]] = field(default_factory=deque)
-    """The lanes with waiting stream frames, the next one to send from first (one its owner emptied is passed over)."""
+    """The lanes with waiting stream frames, the next one to send from first. One its owner emptied is passed over, and
+    goes at the latest when the next lane is added, so a device that reads nothing gathers none."""
     _wake: asyncio.Event = field(default_factory=asyncio.Event)
 
     def offer_data(self, text: str, lane: deque[str] | None = None) -> bool:
@@ -213,9 +214,17 @@ class DeviceSocket:
         chosen = self._refusals if lane is None else lane
         chosen.append(text)
         if not any(item is chosen for item in self._lanes):
+            self._lanes = deque(item for item in self._lanes if item)
             self._lanes.append(chosen)
         self._wake.set()
         return True
+
+    def drop_refusals(self, start: str) -> None:
+        """Drop the waiting refusals that begin with `start` (`agent_hub.runplace.stream`; event-loop thread)."""
+        kept = [text for text in self._refusals if not text.startswith(start)]
+        if len(kept) < len(self._refusals):
+            self._refusals.clear()  # the same deque: it may stand in `_lanes`
+            self._refusals.extend(kept)
 
     def offer(self, hint_type: str, body: Mapping[str, Any]) -> None:
         """Queue a hint (event-loop thread); an overflow leaves one `reconcile`; `decertified` ends the socket."""
