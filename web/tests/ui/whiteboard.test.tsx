@@ -3,7 +3,7 @@
 // reader without controls, neutral rows, paging, load errors, the history drawer with the line diff, the task tab.
 // The volume cases (windows, paging on demand, hunks, clipping, the selector) are in `whiteboard-volume.test.tsx`.
 // The Playwright specs (`e2e/whiteboard.spec.ts`, `e2e/devices/whiteboard-task.spec.ts`) run them against the hub.
-import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { HubError } from '../../src/core/net/signedFetch';
 import type { EventEntry } from '../../src/core/store/slices/events';
@@ -11,6 +11,7 @@ import { putEvents } from '../../src/core/store/slices/events';
 import { orgEntry } from '../../src/core/store/slices/orgs';
 import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
 import { orgBoard, taskBoard, wgBoard } from '../../src/core/whiteboards/location';
+import { BoardScreen } from '../../src/ui/screens/task/BoardScreen';
 import { WhiteboardScreen } from '../../src/ui/screens/whiteboard/WhiteboardScreen';
 import { WhiteboardTab } from '../../src/ui/task-tabs/whiteboard/WhiteboardTab';
 import { Time } from '../../src/ui/whiteboard/Time';
@@ -281,6 +282,16 @@ describe('task tab and time', () => {
     const pull = new URL(w.client.of(`GET /v1/scopes/${w.wg}/events`)[0]!.target, 'https://h');
     expect(pull.searchParams.get('task')).toBe(TASK);
     expect(taskBoard(w.org, w.wg, TASK).task).toBe(TASK);
+    // beside the other parts of the task the ten newest entries are read, the page of the board reads them all
+    expect(w.client.of('GET /v1/whiteboards')[0]!.target).toContain('limit=10');
+    cleanup();
+    mount(w, [{ path: '/o/:org/t/:task/whiteboard', element: <BoardScreen /> }], `/o/${w.org}/t/${TASK}/whiteboard`);
+    expect(await screen.findByTestId('whiteboard.board')).toHaveAttribute('data-level', 'task');
+    expect(screen.getByTestId('task.whiteboard.page.back')).toHaveAttribute(
+      'href',
+      `/o/${w.org}/t/${TASK}?tab=whiteboard`,
+    );
+    await waitFor(() => expect(w.client.of('GET /v1/whiteboards').at(-1)!.target).toContain('limit=200'));
   });
 
   it('shows no time without a usable one', async () => {

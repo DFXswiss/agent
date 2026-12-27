@@ -32,6 +32,11 @@ export interface BoardLoad {
   readonly checked: number | null;
   /** The cursor (`next_before`) of the next older page of rows; null when every row is listed. */
   readonly next: string | null;
+  /** The number of entries of the board as the hub counted it last; null when it named none (an older hub, or more than
+   *  it counts). */
+  readonly total: number | null;
+  /** The highest `scope_seq` of the board's scope in the store before `total` was read (null before). */
+  readonly counted: number | null;
 }
 
 export interface Load {
@@ -86,7 +91,15 @@ export function isWhiteboardRow(value: unknown): value is WhiteboardRow {
   );
 }
 
-const EMPTY_BOARD: BoardLoad = { status: 'loading', code: null, rows: [], checked: null, next: null };
+const EMPTY_BOARD: BoardLoad = {
+  status: 'loading',
+  code: null,
+  rows: [],
+  checked: null,
+  next: null,
+  total: null,
+  counted: null,
+};
 
 /** Marks a board loading – its first page or the next older one (rows of earlier pages stay). */
 export function setBoardLoading(store: Store, key: string): void {
@@ -107,11 +120,20 @@ export function putBoardRows(
   rows: readonly WhiteboardRow[],
   checked: number,
   next: string | null = null,
+  total: number | null = null,
 ): void {
   store.update('whiteboards', (state) => ({
     ...state,
-    boards: { ...state.boards, [key]: { status: 'ready', code: null, rows, checked, next } },
+    boards: { ...state.boards, [key]: { status: 'ready', code: null, rows, checked, next, total, counted: checked } },
   }));
+}
+
+/** A newer count of the board's entries and the scope position it covers; nothing for a board that is not loaded. */
+export function setBoardTotal(store: Store, key: string, total: number | null, counted: number): void {
+  store.update('whiteboards', (state) => {
+    const board = state.boards[key];
+    return board === undefined ? state : { ...state, boards: { ...state.boards, [key]: { ...board, total, counted } } };
+  });
 }
 
 /** An older page of rows appended to the read ones (rows listed already are not repeated) and the next cursor. */

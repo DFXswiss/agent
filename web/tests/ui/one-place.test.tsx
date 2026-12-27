@@ -47,6 +47,14 @@ const OUTSIDE: Readonly<Record<string, string>> = {
     'the full list of the charges of a task per person, below its task page: "Show all" of its tab "Costs"',
   '/o/:org/t/:task/history':
     'the full list of the history of a task, below its task page: "Show all" of its tab "History"',
+  '/o/:org/t/:task/whiteboard':
+    'the whiteboard of a task with every entry, below its task page: "Show all {n}" of its tab "Whiteboard"',
+  '/o/:org/t/:task/whiteboard/:entry/history':
+    'every version of an entry of the whiteboard of a task: "Show all" of the dialog of its history',
+  '/o/:org/whiteboard/:entry/history':
+    'every version of an entry of the organization whiteboard: "Show all" of the dialog of its history',
+  '/o/:org/w/:wg/whiteboard/:entry/history':
+    'every version of an entry of a workgroup whiteboard: "Show all" of the dialog of its history',
   '/o/:org/t/:task/children':
     'the full list of the children of a task (work management, WM-08), below its task page: "Show all {n} children"',
   '/o/:org/t/:task/watchers':
@@ -291,8 +299,14 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
     reason: 'the audit of the organization and, on the task page, the rows of that task only',
   },
   Board: {
-    modules: ['src/ui/screens/whiteboard/WhiteboardScreen.tsx', 'src/ui/task-tabs/whiteboard/WhiteboardTab.tsx'],
-    reason: 'the boards of the organization and its workgroups, and the board of a task – different boards',
+    modules: [
+      'src/ui/screens/whiteboard/WhiteboardScreen.tsx',
+      'src/ui/task-tabs/whiteboard/WhiteboardTab.tsx',
+      'src/ui/screens/task/BoardScreen.tsx',
+    ],
+    reason:
+      'the boards of the organization and its workgroups, and the board of a task – different boards; of the board of a ' +
+      'task the tab shows the ten newest entries and the page behind "Show all" every one',
   },
   Timeline: {
     modules: [
@@ -920,6 +934,24 @@ const SUB_PAGES: Readonly<
   '/o/:org/t/:task/history': {
     landing: '/o/:org/t/:task',
     module: 'src/ui/screens/task/HistoryScreen.tsx',
+  },
+  // every entry of the whiteboard of a task (the tab shows the ten newest) and every version of an entry (the dialog of
+  // its history shows the ten newest)
+  '/o/:org/t/:task/whiteboard': {
+    landing: '/o/:org/t/:task',
+    module: 'src/ui/screens/task/BoardScreen.tsx',
+  },
+  '/o/:org/t/:task/whiteboard/:entry/history': {
+    landing: '/o/:org/t/:task',
+    module: 'src/ui/whiteboard/VersionsPage.tsx',
+  },
+  '/o/:org/whiteboard/:entry/history': {
+    landing: '/o/:org/whiteboard',
+    module: 'src/ui/whiteboard/VersionsPage.tsx',
+  },
+  '/o/:org/w/:wg/whiteboard/:entry/history': {
+    landing: '/o/:org/w/:wg/whiteboard',
+    module: 'src/ui/whiteboard/VersionsPage.tsx',
   },
   // every child of a task by rank (WM-08): the tab "Details" shows the first ten
   '/o/:org/t/:task/children': {

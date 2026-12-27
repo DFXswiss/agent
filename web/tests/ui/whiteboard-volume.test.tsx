@@ -1,12 +1,14 @@
 // U-WEB-ui-whiteboard-volume (ADR-086 section 1): a large board stays small in the DOM – the entries are a window
 // (newest first, at most `MAX_ROWS`), memoized on their content, with the Markdown only near the viewport and further
-// pages on demand; the board selects only the whiteboard events of its scope; the history is a window of versions
-// whose diffs are collapsed, built on demand, reduced to the changed hunks and clipped.
+// pages on demand; beside other content it reads and shows its ten newest entries with one link to all; the board
+// selects only the whiteboard events of its scope; the dialog of a history shows the ten newest versions, its page
+// every one, with diffs that are collapsed, built on demand, reduced to the changed hunks and clipped.
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { uuid7 } from '../../src/core/encoding/ids';
 import { createI18n } from '../../src/core/i18n';
 import { ORG } from '../../src/core/log/state';
+import { HubError } from '../../src/core/net/signedFetch';
 import type { StoreState } from '../../src/core/store';
 import { type EventEntry, putEvents } from '../../src/core/store/slices/events';
 import { type BoardLocation, orgBoard } from '../../src/core/whiteboards/location';
@@ -14,19 +16,16 @@ import type { BoardEntry, BoardItem, Version } from '../../src/core/whiteboards/
 import { I18nProvider } from '../../src/ui/i18n';
 import { CLIP_CHARS } from '../../src/ui/lists/Clipped';
 import { resetNearViewport } from '../../src/ui/lists/near';
-import { Board, MAX_ROWS, PAGE, WINDOW } from '../../src/ui/whiteboard/Board';
+import { Board } from '../../src/ui/whiteboard/Board';
+import { MAX_ROWS, PAGE, WINDOW } from '../../src/ui/whiteboard/BoardEntries';
 import { entryAttributes, sameItem } from '../../src/ui/whiteboard/EntryItem';
-import {
-  MAX_ROWS as HISTORY_MAX,
-  sameVersion,
-  versionItems,
-  WINDOW as HISTORY_WINDOW,
-} from '../../src/ui/whiteboard/History';
+import { sameVersion, versionItems } from '../../src/ui/whiteboard/History';
 import { LineDiff } from '../../src/ui/whiteboard/LineDiff';
+import { VersionsPage } from '../../src/ui/whiteboard/VersionsPage';
 import { selectBoardEvents } from '../../src/ui/whiteboard/select';
 import { type BoardWorld, boardWorld } from '../core/whiteboards/world';
 import { mount } from './chat-world';
-import { readOn } from './reach';
+import { readOn, toEnd } from './reach';
 
 const empty = { events: [], next_after: null, head: 0 };
 
@@ -94,7 +93,30 @@ describe('board window', () => {
     expect(screen.getByTestId('whiteboard.list.newer')).toBeInTheDocument();
   });
 
-  it('reads further pages of rows and versions from the hub on demand', async () => {
+  it('shows the ten newest entries beside other content, with one link that names the number of the hub', async () => {
+    const w = await boardWorld();
+    let total = 11;
+    w.client.on('GET /v1/whiteboards', () => ({ entries: [], next_before: 'c1', total }));
+    w.client.on(`GET /v1/scopes/${w.org}/events`, () => empty);
+    const location = orgBoard(w.org);
+    mount(w, [{ path: '/b', element: <Board location={location} preview /> }], '/b');
+    await screen.findByTestId('whiteboard.empty');
+    put(w, entries(w, 12));
+    expect(items()).toHaveLength(10);
+    expect(items()[0]).toHaveAttribute('data-entry', 'ref-12');
+    const all = screen.getByTestId('whiteboard.overview.show-all');
+    expect(all).toHaveTextContent('Show all 11');
+    expect(all).toHaveAttribute('href', `/o/${w.org}/whiteboard`);
+    // entries newer than the number: it is read again after a moment, with no rows beyond one
+    total = 12;
+    await waitFor(() => expect(all).toHaveTextContent('Show all 12'), { timeout: 3000 });
+    expect(w.client.of('GET /v1/whiteboards').map((call) => call.target.split('level=org&')[1])).toEqual([
+      'limit=10',
+      'limit=1',
+    ]);
+  });
+
+  it('reads further pages of rows from the hub on demand and ten versions in the dialog', async () => {
     const w = await board('c1');
     put(w, entries(w, 3));
     expect(w.client.of('GET /v1/whiteboards')).toHaveLength(1);
@@ -108,12 +130,11 @@ describe('board window', () => {
     fireEvent.click(within(items()[0]!).getByTestId('whiteboard.note.more'));
     fireEvent.click(within(items()[0]!).getByTestId('whiteboard.item.history'));
     const dialog = await screen.findByTestId('whiteboard.history');
-    await within(dialog).findByTestId('whiteboard.history.list.older');
-    readOn('whiteboard.history.list', dialog);
-    await waitFor(() => expect(within(dialog).queryByTestId('whiteboard.history.list.older')).toBeNull());
+    const all = await within(dialog).findByTestId('whiteboard.history.overview.show-all');
+    expect(all).toHaveTextContent(/^Show all$/);
+    expect(all).toHaveAttribute('href', `/o/${w.org}/whiteboard/ref-3/history`);
     expect(w.client.of('GET /v1/whiteboards/ref-3/history').map((call) => call.target)).toEqual([
-      '/v1/whiteboards/ref-3/history?limit=50',
-      '/v1/whiteboards/ref-3/history?limit=50&before=1',
+      '/v1/whiteboards/ref-3/history?limit=10',
     ]);
   });
 
@@ -140,32 +161,57 @@ describe('board window', () => {
   });
 });
 
-describe('history window', () => {
-  it('renders the versions newest first in a window with collapsed diffs built on demand', async () => {
-    // "Jump to the newest version" scrolls the newest row into view (jsdom has no layout)
-    const scroll = vi.fn();
-    Element.prototype.scrollIntoView = scroll;
+/** A hundred versions of the entry `long` in the store. */
+const long = (w: BoardWorld) => {
+  const base = uuid7();
+  put(w, [
+    event(w, 1, 'whiteboard.entry', 'long', { level: 'org', text: 'v1' }),
+    ...Array.from({ length: 99 }, (_, index) =>
+      event(w, index + 2, 'whiteboard.edit', 'long', { text: `v${index + 2}`, base_event_id: base }),
+    ),
+  ]);
+};
+
+describe('history of an entry', () => {
+  it('has every version on its page, read page by page', async () => {
+    const w = await boardWorld();
+    const location = orgBoard(w.org);
+    w.client.on('GET /v1/whiteboards', () => ({ entries: [], next_before: null }));
+    w.client.on(`GET /v1/scopes/${w.org}/events`, () => empty);
+    let fail = true;
+    w.client.on('GET /v1/whiteboards/long/history', (_body, target) => {
+      if (fail) throw new HubError('unavailable', 503);
+      return { events: [], next_before: target.includes('before=') ? null : 1 };
+    });
+    mount(w, [{ path: '/v', element: <VersionsPage location={location} entry="long" /> }], '/v');
+    const failed = await screen.findByTestId('whiteboard.versions.failed');
+    fail = false;
+    fireEvent.click(within(failed).getByTestId('whiteboard.versions.failed.retry'));
+    // an entry the board does not hold
+    await waitFor(() =>
+      expect(screen.getByTestId('whiteboard.versions.empty')).toHaveTextContent('This entry is not available.'),
+    );
+    long(w);
+    await waitFor(() => expect(screen.getAllByTestId('whiteboard.history.version').length).toBeGreaterThan(10));
+    expect(screen.getByTestId('whiteboard.versions.back')).toHaveAttribute('href', `/o/${w.org}/whiteboard`);
+    toEnd('whiteboard.versions.rows');
+    readOn('whiteboard.versions.rows');
+    await waitFor(() =>
+      expect(w.client.of('GET /v1/whiteboards/long/history').at(-1)!.target).toContain('limit=50&before=1'),
+    );
+  });
+
+  it('renders the ten newest versions in the dialog with collapsed diffs built on demand', async () => {
     const w = await board();
-    const base = uuid7();
-    put(w, [
-      event(w, 1, 'whiteboard.entry', 'long', { level: 'org', text: 'v1' }),
-      ...Array.from({ length: 99 }, (_, index) =>
-        event(w, index + 2, 'whiteboard.edit', 'long', { text: `v${index + 2}`, base_event_id: base }),
-      ),
-    ]);
+    long(w);
     w.client.on(`GET /v1/whiteboards/long/history`, () => ({ events: [] }));
     fireEvent.click(within(items()[0]!).getByTestId('whiteboard.note.more'));
     fireEvent.click(within(items()[0]!).getByTestId('whiteboard.item.history'));
     const dialog = await screen.findByTestId('whiteboard.history');
     const versions = () => within(dialog).getAllByTestId('whiteboard.history.version');
-    expect(versions()).toHaveLength(HISTORY_WINDOW);
+    expect(versions()).toHaveLength(10);
+    expect(within(dialog).getByTestId('whiteboard.history.overview.show-all')).toBeInTheDocument();
     expect(within(versions()[0]!).getByTestId('whiteboard.history.action')).toHaveTextContent('Edited');
-    for (let move = 0; move < 3; move += 1) readOn('whiteboard.history.list', dialog);
-    expect(versions()).toHaveLength(HISTORY_MAX);
-    expect(within(dialog).getByTestId('whiteboard.history.list.newer')).toBeInTheDocument();
-    fireEvent.click(within(dialog).getByTestId('whiteboard.history.list.newest'));
-    expect(scroll).toHaveBeenCalledOnce();
-    expect(versions()).toHaveLength(HISTORY_WINDOW);
     // no diff is built before it is expanded
     expect(within(dialog).queryByTestId('whiteboard.diff')).toBeNull();
     const toggle = within(versions()[0]!).getByTestId('whiteboard.history.diff.toggle');

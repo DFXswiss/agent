@@ -2,7 +2,8 @@
 //
 // - `loadBoard`: once per store generation the whiteboard events of the board's scope (`GET /v1/scopes/{scope}/events`,
 //   task boards filtered by `task`; newest first, at most `BOARD_PAGES` pages, ADR-086), then the first page of the
-//   entry rows (`GET /v1/whiteboards?org|wg|task&level&limit`, newest first); `loadBoardPage` reads the next older page
+//   entry rows (`GET /v1/whiteboards?org|wg|task&level&limit`, newest first) with the hub's number of entries, which
+//   `loadBoardTotal` reads again after a newer entry; `loadBoardPage` reads the next older page
 //   as the reader reaches the loaded end (ADR-086 section 2) – never every page in a loop. An entry whose row is on a
 //   page not read yet is not taken for unlisted (`project.ts`, paged rows). The texts come only from the events, read
 //   by the event reader; live events arrive over the channel (03-api.md section 5, `event`), so a second browser sees
@@ -38,6 +39,7 @@ import {
   putBoardRows,
   setBoardError,
   setBoardLoading,
+  setBoardTotal,
   type WhiteboardRow,
   setHistoryLoad,
 } from '../store/slices/whiteboards';
@@ -49,15 +51,21 @@ import { DELETE, EDIT, ENTRY, validText, WHITEBOARD_KINDS } from './project';
 /** Rows per page of `GET /v1/whiteboards` (the hub's maximum; further pages on demand). */
 export const PAGE_SIZE = 200;
 
+/** Rows and versions a board beside other content and the dialog of a history show, the newest ones. */
+export const BOARD_FIRST = 10;
+
+/** The hub counts a board's entries up to here; a larger number says "that many or more" and is no total. */
+const COUNTED_MAX = 10_000;
+
 /** Failures after which the sealed event is kept for an identical retry. */
 export const RETRYABLE: ReadonlySet<string> = new Set(['unavailable', 'rate_limited']);
 
 /** The request target of a page of entry rows. */
-export function listTarget(location: BoardLocation, before: string | null): string {
+export function listTarget(location: BoardLocation, before: string | null, limit = PAGE_SIZE): string {
   const params = new URLSearchParams({ org: location.org, level: location.level });
   if (location.wg !== null) params.set('wg', location.wg);
   if (location.task !== null) params.set('task', location.task);
-  params.set('limit', String(PAGE_SIZE));
+  params.set('limit', String(limit));
   if (before !== null) params.set('before', before);
   return `/v1/whiteboards?${params.toString()}`;
 }
@@ -76,19 +84,26 @@ async function rowsPage(
   context: TasksContext,
   location: BoardLocation,
   before: string | null,
-): Promise<{ rows: WhiteboardRow[]; next: string | null }> {
-  const page = await context.client.request('GET', listTarget(location, before));
+  limit = PAGE_SIZE,
+): Promise<{ rows: WhiteboardRow[]; next: string | null; total: number | null }> {
+  const page = await context.client.request('GET', listTarget(location, before, limit));
   if (!isRecord(page) || !Array.isArray(page.entries) || !page.entries.every(isWhiteboardRow)) {
     throw new HubError('unavailable', 200);
   }
-  return { rows: page.entries, next: typeof page.next_before === 'string' ? page.next_before : null };
+  const total = Number.isSafeInteger(page.total) ? (page.total as number) : null;
+  return {
+    rows: page.entries,
+    next: typeof page.next_before === 'string' ? page.next_before : null,
+    total: total !== null && total <= COUNTED_MAX ? total : null,
+  };
 }
 
 /**
  * Loads a board: first its events (once per store generation, the newest `BOARD_PAGES` pages), then the first page of
- * its rows with the scope position the store held before (`checked`, `project.ts`); older pages via `loadBoardPage`.
+ * its rows (`limit` of them) with the scope position the store held before (`checked`, `project.ts`); older pages via
+ * `loadBoardPage`.
  */
-export async function loadBoard(context: TasksContext, location: BoardLocation): Promise<void> {
+export async function loadBoard(context: TasksContext, location: BoardLocation, limit = PAGE_SIZE): Promise<void> {
   const { store } = context;
   const generation = store.generation;
   const key = boardKey(location);
@@ -101,10 +116,23 @@ export async function loadBoard(context: TasksContext, location: BoardLocation):
       ...(location.task !== null && { task: location.task }),
     });
     const checked = highWater(context, scopeId);
-    const { rows, next } = await rowsPage(context, location, null);
-    if (store.generation === generation) putBoardRows(store, key, rows, checked, next);
+    const { rows, next, total } = await rowsPage(context, location, null, limit);
+    if (store.generation === generation) putBoardRows(store, key, rows, checked, next, total);
   } catch (error) {
     if (store.generation === generation) setBoardError(store, key, sendErrorCode(error));
+  }
+}
+
+/** Reads the hub's number of entries again (after a newer entry arrived live); a failed read keeps the last number. */
+export async function loadBoardTotal(context: TasksContext, location: BoardLocation): Promise<void> {
+  const { store } = context;
+  const generation = store.generation;
+  const counted = highWater(context, boardScope(location).scopeId);
+  try {
+    const { total } = await rowsPage(context, location, null, 1);
+    if (store.generation === generation) setBoardTotal(store, boardKey(location), total, counted);
+  } catch {
+    // the entries themselves are shown from their events; the number stays the one read last
   }
 }
 
@@ -150,10 +178,10 @@ const isStored = (value: unknown): value is StoredEvent =>
 export const HISTORY_PAGE = 50;
 
 /** The request target of a page of a history (`before` null: the newest page); `paged` false: the whole history. */
-export function historyTarget(entry: string, before: number | null, paged = true): string {
+export function historyTarget(entry: string, before: number | null, paged = true, limit = HISTORY_PAGE): string {
   const path = `/v1/whiteboards/${encodeURIComponent(entry)}/history`;
   if (!paged) return path;
-  const params = new URLSearchParams({ limit: String(HISTORY_PAGE) });
+  const params = new URLSearchParams({ limit: String(limit) });
   if (before !== null) params.set('before', String(before));
   return `${path}?${params.toString()}`;
 }
@@ -162,11 +190,16 @@ export function historyTarget(entry: string, before: number | null, paged = true
 const unpaged = new WeakSet<object>();
 
 /** One page of a history (module comment: an old hub is asked once more without paging). */
-async function historyPage(context: TasksContext, entry: string, before: number | null): Promise<unknown> {
+async function historyPage(
+  context: TasksContext,
+  entry: string,
+  before: number | null,
+  limit: number,
+): Promise<unknown> {
   const { client } = context;
   if (!unpaged.has(client)) {
     try {
-      return await client.request('GET', historyTarget(entry, before));
+      return await client.request('GET', historyTarget(entry, before, true, limit));
     } catch (error) {
       if (!(error instanceof HubError && error.code === 'request_invalid')) throw error;
       unpaged.add(client);
@@ -181,12 +214,13 @@ async function readHistory(
   location: BoardLocation,
   entry: string,
   before: number | null,
+  limit = HISTORY_PAGE,
 ): Promise<void> {
   const { store } = context;
   const generation = store.generation;
   setHistoryLoad(store, entry, 'loading');
   try {
-    const body = await historyPage(context, entry, before);
+    const body = await historyPage(context, entry, before, limit);
     if (!isRecord(body) || !Array.isArray(body.events) || !body.events.every(isStored)) {
       throw new HubError('unavailable', 200);
     }
@@ -210,9 +244,14 @@ async function readHistory(
   }
 }
 
-/** Loads the newest page of the versions of an entry of the board at `location` into the reader. */
-export async function loadHistory(context: TasksContext, location: BoardLocation, entry: string): Promise<void> {
-  await readHistory(context, location, entry, null);
+/** Loads the newest page (`limit` versions) of the history of an entry of the board at `location` into the reader. */
+export async function loadHistory(
+  context: TasksContext,
+  location: BoardLocation,
+  entry: string,
+  limit = HISTORY_PAGE,
+): Promise<void> {
+  await readHistory(context, location, entry, null, limit);
 }
 
 /** Reads the next older page of a history; nothing while it loads or when it is read to its start. */

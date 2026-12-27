@@ -1,7 +1,8 @@
 // The whiteboard of a task (06-web.md section 6.1): the board of the task's workgroup scope with the task set; read
 // with `task:read`, written with `task:write` (= `wg:write` of the task's workgroup). The task page renders tabs only
 // once the task row is in the store; without it (e.g. right after a sign-out) the tab shows nothing. As the design's
-// card "Whiteboard" (the prototype's `pages/task.js`): the board inside it, its form at most 560 px wide.
+// card "Whiteboard" (the prototype's `pages/task.js`): the board inside it with its ten newest entries, "Show all {n}" to
+// the page of the board (`screens/task/BoardScreen.tsx`), its form at most 560 px wide.
 import { useMemo } from 'react';
 import { taskBoard } from '../../../core/whiteboards/location';
 import { Card } from '../../calm/Card';
@@ -21,7 +22,7 @@ export function WhiteboardTab({ orgId, taskId }: TaskTabProps) {
     <Card title={t('whiteboard.tab')} titleId={`${taskId}-whiteboard`} headBelow={8} testId="task.whiteboard">
       {/* the form of the design: at most 560 px wide, as every form of the design */}
       <div className="min-w-0 px-4 pb-4 [&_textarea]:max-w-[560px]" data-testid="task.whiteboard.body">
-        <Board location={location} />
+        <Board location={location} preview />
       </div>
     </Card>
   );

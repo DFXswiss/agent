@@ -74,3 +74,13 @@ export function boardPath(location: BoardLocation): string {
   if (location.level === 'workgroup') return `${org}/w/${encodeURIComponent(location.wg!)}/whiteboard`;
   return `${org}/t/${encodeURIComponent(location.task!)}?tab=whiteboard`;
 }
+
+/** The route of the page with every entry of the board: its own screen, for a task the page behind its tab. */
+export function boardListPath(location: BoardLocation): string {
+  if (location.level !== 'task') return boardPath(location);
+  return `/o/${encodeURIComponent(location.org)}/t/${encodeURIComponent(location.task!)}/whiteboard`;
+}
+
+/** The route of the page with every version of an entry of the board. */
+export const versionsPath = (location: BoardLocation, entry: string): string =>
+  `${boardListPath(location)}/${encodeURIComponent(entry)}/history`;

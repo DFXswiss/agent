@@ -27,6 +27,7 @@ export const MOST = 10;
 /** The files whose windowed list is that of a list page, each with its reason. */
 export const LIST_PAGES: Readonly<Record<string, string>> = {
   'src/ui/calm/FullListPage.tsx': 'the shell of every list page',
+  'src/ui/whiteboard/BoardEntries.tsx': 'the notes of a whiteboard on its own page, nothing below them',
 };
 
 /** The components that are "more" controls. */

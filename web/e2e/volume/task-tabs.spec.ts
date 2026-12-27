@@ -24,6 +24,7 @@ export const COVERS = [
   'list:task.operations',
   'view:operation.detail',
   'tab:whiteboard',
+  'route:/o/:org/t/:task/whiteboard',
   'tab:audit',
   'list:task.audit',
   'tab:consumption',
@@ -192,6 +193,16 @@ test('tab:whiteboard', async ({ volume }, info) => {
   await openView(volume, info, {
     id: 'tab:whiteboard',
     path: tab(orgPath(volume.data, `/t/${volume.data.big_task}`), 'whiteboard'),
+    ready: (page) => page.getByTestId('whiteboard.item').first(),
+    primary: (page) => page.getByTestId('whiteboard.create'),
+  });
+});
+
+// every entry of the task's whiteboard: the page behind "Show all {n}" of the ten of the tab
+test('route:/o/:org/t/:task/whiteboard', async ({ volume }, info) => {
+  await openView(volume, info, {
+    id: 'route:/o/:org/t/:task/whiteboard',
+    path: orgPath(volume.data, `/t/${volume.data.big_task}/whiteboard`),
     ready: (page) => page.getByTestId('whiteboard.item').first(),
     primary: (page) => page.getByTestId('whiteboard.create'),
   });

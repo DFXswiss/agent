@@ -1098,7 +1098,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Command: `merge managers --org`, `merge manager-set --org --person`, `merge manager-end --org`
   - State: done
 - Action: whiteboard-list
-  - Screen: screens/whiteboard
+  - Screen: screens/whiteboard, screens/task (tab "Whiteboard": the ten newest entries, `/whiteboard`: every one; the dialog "History": the ten newest versions, `/whiteboard/:entry/history`: every one)
   - Command: `whiteboard list`, `whiteboard history`
   - State: done
 - Action: whiteboard-write

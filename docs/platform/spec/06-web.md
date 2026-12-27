@@ -237,6 +237,12 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 - Route: `/o/:org/t/:task/history`
   - Screen: the full list of the history of the task (§5.2d, ADR-796)
   - Right: task:read
+- Route: `/o/:org/t/:task/whiteboard`
+  - Screen: the whiteboard of the task with every entry (§6.1, ADR-796)
+  - Right: task:read
+- Route: `/o/:org/t/:task/whiteboard/:entry/history`
+  - Screen: every version of an entry of the task's whiteboard (§6.1, ADR-796)
+  - Right: task:read
 - Route: `/o/:org/s/:session`
   - Layout (DFX Work design, §12.3a): the whole content column; the head with the task's title, below it the session's name ("Main session", "Subagent 1.2 · started by subagent 1") and on its right the session's state ring and the row menu of the head with "Make this session an orchestrator";
     then the cards "Sessions", "Overview" (the facts as tiles: state, where it runs - the device, quiet below it its VM and whether the hub reaches the device -, the model's name with its ID quiet below it, tokens, cost, and the work VM time of the session with the task's quiet below it - the session's runtime while the task had no work VM), "Subscriptions" beside "Work VM",
@@ -261,6 +267,9 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Right: task:read
 - Route: `/o/:org/whiteboard` and `/o/:org/w/:wg/whiteboard`
   - Screen: whiteboards (§6.1)
+  - Right: org:member / wg:read
+- Route: `/o/:org/whiteboard/:entry/history` and `/o/:org/w/:wg/whiteboard/:entry/history`
+  - Screen: every version of an entry (§6.1, ADR-796)
   - Right: org:member / wg:read
 - Route: `/o/:org/members`
   - Screen: members and rights (§7.1)
@@ -3933,7 +3942,8 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
   previous version (line-based, client-side).
 - Volume (ADR-086 §1): the board selects only the `whiteboard.*` events of its scope (chat traffic in a workgroup
   scope does not re-render it).
-  The task tab shows the newest ten entries, and "Show all" leads to the list page of the task's whiteboard (§12.3c C3).
+  The task tab reads the newest ten rows (`limit=10`) and shows the newest ten entries, and "Show all {n}" with the hub's `total` leads to the page of the task's whiteboard, `/o/:org/t/:task/whiteboard` (§12.3c C3).
+  The number is read again (`limit=1`) one second after a newer entry arrived.
   On the pages of their own the entries are a windowed list (`whiteboard.entries`, newest first, 40 rows at first,
   20 more per move, at most 60 rendered), rows memoized on their content, the Markdown parsed only near the viewport;
   the board reads its events (newest 10 pages) and the first page of rows (`limit=200`); older pages of rows only while
@@ -3942,7 +3952,7 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
   missing from the rows read so far counts as unlisted (`event_conflict`) only when every page is read or the hub
   received its creating event strictly (ms) after the `created_at` of the oldest row read (the hub orders rows by
   `created_at DESC`); otherwise it is shown from its verified events.
-  The history drawer shows the newest ten versions, and "Show all" leads to their list page (§12.3c C3).
+  The history drawer reads and shows the newest ten versions (`limit=10`), and "Show all" leads to their list page, `…/whiteboard/:entry/history` (§12.3c C3); the hub names no number of the versions, so the link names none.
   The list page reads pages newest first
   (`limit=50`, then `before=<next_before>` while scrolling); a hub that refuses `before`/`limit`
   (`400 request_invalid`) is asked once more without them (whole history, capped) and remembered per client.

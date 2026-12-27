@@ -24,6 +24,8 @@ const BEFORE = [
   '/o/:org/t/:task/charges',
   '/o/:org/t/:task/charges/people',
   '/o/:org/t/:task/history',
+  '/o/:org/t/:task/whiteboard',
+  '/o/:org/t/:task/whiteboard/:entry/history',
 ];
 
 describe('the route of the children while work management is off (WM-08)', () => {

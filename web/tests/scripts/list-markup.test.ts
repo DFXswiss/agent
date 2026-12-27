@@ -476,6 +476,7 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 1,
     reason: 'the fixed start steps of a session (core/tasks/countdown STEPS, seven)',
   },
+  'src/ui/whiteboard/Board.tsx': { count: 1, reason: 'the ten newest notes of a board beside other content' },
   'src/ui/whiteboard/LineDiff.tsx': {
     count: 1,
     reason: 'lines of a clipped diff (useClipped: at most 20 000 characters at a time)',

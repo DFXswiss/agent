@@ -6,6 +6,7 @@ import {
   isWhiteboardRow,
   putBoardRows,
   setBoardError,
+  setBoardTotal,
   type WhiteboardRow,
 } from '../../../src/core/store/slices/whiteboards';
 
@@ -43,6 +44,8 @@ describe('whiteboards slice', () => {
       rows: [],
       checked: null,
       next: null,
+      total: null,
+      counted: null,
     });
     putBoardRows(store, 'k', [row('a')], 7);
     setBoardError(store, 'k', 'rate_limited');
@@ -52,7 +55,19 @@ describe('whiteboards slice', () => {
       rows: [row('a')],
       checked: 7,
       next: null,
+      total: null,
+      counted: 7,
     });
+  });
+
+  it('takes a newer number of a loaded board, nothing for an unknown one', () => {
+    const store = createStore();
+    setBoardTotal(store, 'k', 3, 9);
+    expect(store.getState().whiteboards.boards.k).toBeUndefined();
+    putBoardRows(store, 'k', [row('a')], 7, null, 1);
+    expect(store.getState().whiteboards.boards.k).toMatchObject({ total: 1, counted: 7 });
+    setBoardTotal(store, 'k', 3, 9);
+    expect(store.getState().whiteboards.boards.k).toMatchObject({ total: 3, counted: 9, checked: 7 });
   });
 
   it('appends older pages without repeating a listed row, also to an unknown board', () => {
@@ -64,6 +79,8 @@ describe('whiteboards slice', () => {
       rows: [row('a')],
       checked: null,
       next: 'c',
+      total: null,
+      counted: null,
     });
     putBoardRows(store, 'k', [row('a')], 3, 'c1');
     appendBoardRows(store, 'k', [row('a'), row('b')], null);
