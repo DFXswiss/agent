@@ -1421,17 +1421,23 @@ async def _rule_of(kept: Memory, client: GitHubClient, repo: str, base_ref: str,
     kept.rules_asked.add(key)
     known = kept.rules.get(key)
     if known is not None and known[0] == tip:
-        return await asyncio.shield(known[1])
+        try:
+            return await asyncio.shield(known[1])
+        finally:  # no cycle with the traceback of its failure (`GitHubClient._ask`)
+            del known
     reading: asyncio.Future[tuple[Any, str]] = asyncio.get_running_loop().create_future()
     kept.rules[key] = (tip, reading)
     try:
         found = await pull_text.rule_with_digest(client, repo, base_ref)
     except BaseException as error:
         kept.rules.pop(key, None)  # the next round reads again (a newer read in flight is then only read once more)
-        failed = error if isinstance(error, GitHubError) else GitHubError("unreachable", cause=type(error).__name__)
-        reading.set_exception(failed)
-        reading.exception()  # every round that waits gets it raised; nobody must retrieve it
-        raise
+        unread = GitHubError("unreachable", cause=type(error).__name__)
+        try:
+            reading.set_exception(error if isinstance(error, GitHubError) else unread)
+            reading.exception()  # every round that waits gets it raised; nobody must retrieve it
+            raise
+        finally:
+            del reading
     reading.set_result(found)
     return found
 
