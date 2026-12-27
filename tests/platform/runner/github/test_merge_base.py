@@ -160,6 +160,20 @@ def test_a_list_whose_rows_decide_is_no_conflict(store_dsn: str, start_github: A
     run10(store_dsn, github, tmp_path, body)
 
 
+def test_two_modes_of_a_list_stay_a_conflict(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
+    """ADR-3037: both sides added the list with another mode; its rows decide nothing about that."""
+    github = start_github(world=world(**{LIST: {"content": runs(hub=22), "mode": "100755"}}))
+    advance(github, "main", {LIST: runs(web=24)})
+
+    async def body(r: R10) -> None:
+        op = await r.run(await r.session(), "github.merge_base", {"repo": REPO, "number": 1})
+        assert op.state == "succeeded", op.answer
+        assert op.result is not None
+        assert {"path": LIST, "kind": "content"} in op.result["conflicts"]
+
+    run10(store_dsn, github, tmp_path, body)
+
+
 def test_up_to_date_touches_nothing(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
     github = start_github(world=world())
 

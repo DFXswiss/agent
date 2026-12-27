@@ -18,7 +18,7 @@ the scripts of the lists resolve such a conflict (`resolved` in `scripts/last_te
 
 `merge` answers None for everything it cannot tell for sure, and the conflict stays one for the session: a version that
 is no such list, a value of another form, a name twice, a row one side removed and the other renewed, an endpoint both
-sides measured.
+sides measured. So does the conflict of a list to which both sides gave another file mode (`merge_base.one_mode`).
 """
 
 from __future__ import annotations
@@ -236,10 +236,17 @@ def merge(o: bytes | None, a: bytes, b: bytes, *, now: datetime | None = None) -
 
 
 def merge_text(
-    o: bytes | None, a: bytes, b: bytes, labels: merge3.Labels, *, now: datetime | None = None
+    o: bytes | None,
+    a: bytes,
+    b: bytes,
+    labels: merge3.Labels,
+    *,
+    rows: bool = True,
+    now: datetime | None = None,
 ) -> tuple[bytes, bool]:
-    """`merge3.merge_text`, and where the lines of a generated list conflict, the merge of its rows without one. A
-    caller whose repeated attempts must give the same bytes names one time `now` for all of them."""
+    """`merge3.merge_text`, and where the lines of a generated list conflict, the merge of its rows without one. With
+    `rows` false the conflict stays: something beside the rows is to decide, such as two modes of the file. A caller
+    whose repeated attempts must give the same bytes names one time `now` for all of them."""
     text, conflicted = merge3.merge_text(o, a, b, labels)
-    rows = merge(o, a, b, now=now) if conflicted else None
-    return (text, conflicted) if rows is None else (rows, False)
+    merged = merge(o, a, b, now=now) if conflicted and rows else None
+    return (text, conflicted) if merged is None else (merged, False)

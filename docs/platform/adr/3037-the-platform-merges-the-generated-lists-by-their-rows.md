@@ -30,6 +30,7 @@ It amends [ADR-084](084-fix-conflicts-by-merge-commit.md) section 4 and [ADR-277
    They hold for every repository and every path, without a file, a setting or a switch in a repository; a new repository has them by itself.
 6. A row one side removed and the other left as it was is gone.
 7. Everything the rows do not decide stays a conflict for the session: another header, a value of another form, a name twice, or a row one side removed and the other renewed.
+   So does a list to which both sides gave another file mode; a mode only one side changed is kept.
 8. Whether the reviews stay valid at the new head is decided by the comparison of the heads alone, not by this merge.
 9. The commit of the merge stays the session's own ([ADR-1316](1316-hub-work-runs-only-on-the-hub.md) D-4: the hub detects and instructs).
    When only lists conflicted, nothing is left to resolve or to test: the session commits the prepared merge and pushes it.

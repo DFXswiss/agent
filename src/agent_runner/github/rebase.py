@@ -312,13 +312,15 @@ async def _merged(
         if not (merge3.is_text(ours) and merge3.is_text(theirs) and (base is None or merge3.is_text(base))):
             conflicts.append(path)
             continue
-        text, conflicted = merge_lists.merge_text(base, ours, theirs, labels, now=now)
+        entries = o.get(path), a[path], b[path]
+        rows = merge_base.one_mode(*entries)
+        text, conflicted = merge_lists.merge_text(base, ours, theirs, labels, rows=rows, now=now)
         if conflicted:
             conflicts.append(path)
             continue
         sha = gitobj.blob_sha(text, fmt)
         texts[sha] = text
-        result[path] = (a[path][0], sha)
+        result[path] = (merge_base.mode_of(*entries), sha)
     return result, sorted(set(conflicts)), texts
 
 
