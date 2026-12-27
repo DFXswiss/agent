@@ -1,11 +1,13 @@
 // The queue of a task (06-web.md section 5.2, ADR-083 section 3, 03-api.md section 4.6):
 //
-// - `loadQueue`: `GET /v1/tasks/{task}/queue` - the prompts not yet delivered to a live main session, in event order,
-//   each with its author, whether it came through the author's agent, and a state (`waiting`, `waiting_for_device`:
-//   the session's device is offline or there is none, `withdrawing`) and, once a prompt has waited past the hub's
-//   fixed period without reaching the AI, `undelivered {since, reason}`, plus the task's withdrawals with their outcome
-//   (`withdrawn`, `withdrawing`, `too_late`); into the `queue` slice. Rows of a shape this client does not know are
-//   left out (an `undelivered` mark it does not know counts as absent); a malformed answer is `unavailable`;
+// - `loadQueue`: `GET /v1/tasks/{task}/queue?limit` - the first `QUEUE_FIRST` prompts not yet delivered to a live
+//   main session, in event order, with the hub's number of all of them (`readQueue` reads any page of the queue for its
+//   list page), each with its author, whether it came through the author's agent, and a state (`waiting`,
+//   `waiting_for_device`: the session's device is offline or there is none, `withdrawing`) and, once a prompt has
+//   waited past the hub's fixed period without reaching the AI, `undelivered {since, reason}`, plus the task's
+//   withdrawals with their outcome (`withdrawn`, `withdrawing`, `too_late`); into the `queue` slice. Rows of a shape
+//   this client does not know are left out (an `undelivered` mark it does not know counts as absent); a malformed
+//   answer is `unavailable`;
 // - `withdrawPrompt`: `POST /v1/tasks/{task}/prompts/{event}/withdraw` (`task:write`, only the prompt's author) →
 //   `withdrawn` (the session had no device) or `withdrawing` (the device decides); the queue shows the outcome at
 //   once and is read again;
@@ -33,6 +35,10 @@ import { type StoreState, subscribe } from '../store/store';
 import { requestErrorCode, type RequestsContext } from '../requests/client';
 import type { TimelineItem } from './timeline';
 
+/** The waiting prompts the chat reads and shows; every one is on the list page of the queue. */
+export const QUEUE_FIRST = 10;
+/** The waiting prompts the list page reads at a time. */
+export const QUEUE_READ = 100;
 /** Pause after the last change before the queue is read again. */
 export const QUEUE_DEBOUNCE_MS = 400;
 /** Fallback read while prompts wait. */
@@ -100,16 +106,31 @@ export function taskQueue(body: unknown): TaskQueue | null {
   if (!isRecord(body) || !Array.isArray(body.prompts)) return null;
   return {
     prompts: known(body.prompts, queuedPrompt).sort((a, b) => a.scopeSeq - b.scopeSeq),
+    next: Number.isSafeInteger(body.next_after) ? (body.next_after as number) : null,
+    total: Number.isSafeInteger(body.total) ? (body.total as number) : null,
     withdrawals: known(body.withdrawals, withdrawal),
   };
 }
 
 const taskPath = (task: string): string => `/v1/tasks/${encodeURIComponent(task)}`;
 
+/** One page of the queue of `task`: at most `limit` waiting prompts behind the `scope_seq` `after` (null: the first). */
+export async function readQueue(
+  context: Pick<RequestsContext, 'client'>,
+  task: string,
+  limit: number,
+  after: string | null = null,
+): Promise<TaskQueue> {
+  const params = new URLSearchParams({ limit: String(limit) });
+  if (after !== null) params.set('after', after);
+  const found = taskQueue(await context.client.request('GET', `${taskPath(task)}/queue?${params.toString()}`));
+  if (found === null) throw new HubError('unavailable', 200);
+  return found;
+}
+
 export async function loadQueue(context: RequestsContext, task: string): Promise<TaskQueue> {
   const generation = context.store.generation;
-  const found = taskQueue(await context.client.request('GET', `${taskPath(task)}/queue`));
-  if (found === null) throw new HubError('unavailable', 200);
+  const found = await readQueue(context, task, QUEUE_FIRST);
   if (context.store.generation === generation) putQueue(context.store, task, found);
   return found;
 }
@@ -123,7 +144,10 @@ function withdrawn(queue: TaskQueue, event: string, state: 'withdrawn' | 'withdr
           prompt.eventId === event ? { ...prompt, state: 'withdrawing' as const } : prompt,
         );
   const rest = queue.withdrawals.filter((item) => item.eventId !== event);
-  return { prompts, withdrawals: [{ eventId: event, state, requestedAt: at }, ...rest] };
+  // the number of the hub until the next read, which follows at once: one less when the prompt left the queue
+  const gone = queue.prompts.length - prompts.length;
+  const total = queue.total === null ? null : queue.total - gone;
+  return { prompts, next: queue.next, total, withdrawals: [{ eventId: event, state, requestedAt: at }, ...rest] };
 }
 
 /** Withdraws the waiting prompt `event` of `task` (module comment); returns the hub's answer. */

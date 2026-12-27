@@ -69,6 +69,7 @@ async function page(on: false | null, tab: string, writer = true) {
   t.client.on(`GET /v1/tasks/${TASK}`, () => ({ task: row, sessions: [], transitions: [] }));
   t.client.on(`GET /v1/scopes/${t.org}/events`, () => ({ events: [], next_after: null, head: 0 }));
   t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_after: null, head: 0 }));
+  t.client.on(`GET /v1/tasks/${TASK}/sessions`, () => ({ sessions: [], next_before: null, total: 0 }));
   t.client.on(`GET /v1/tasks/${TASK}/links`, () => ({ links: [] }));
   t.client.on(`GET /v1/tasks/${TASK}/charges`, () => ({ sessions: [], total_micro_usd: 1_234_567, next_before: null }));
   t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [], next_cursor: null }));
@@ -81,6 +82,7 @@ async function page(on: false | null, tab: string, writer = true) {
   mount(t, [{ path: '/o/:org/t/:task', element: <TaskScreen /> }], `/o/${t.org}/t/${TASK}?tab=${tab}`);
   await screen.findByTestId('task.screen');
   await waitFor(() => expect(screen.queryByTestId('task.links.loading')).toBeNull());
+  await waitFor(() => expect(screen.queryByTestId('sessions.loading')).toBeNull());
   return t;
 }
 

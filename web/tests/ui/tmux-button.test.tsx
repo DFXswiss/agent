@@ -75,7 +75,7 @@ describe('the sessions tab', () => {
       0,
     );
     mount(t, [{ path: '/o/:org/t/:task', element: <TaskScreen /> }], `/o/${t.org}/t/${TASK}?tab=sessions`);
-    const tree = await screen.findByTestId('sessions.tree');
+    const tree = await screen.findByTestId('sessions.overview');
     const node = (session: string) =>
       within(tree)
         .getAllByTestId('sessions.node')

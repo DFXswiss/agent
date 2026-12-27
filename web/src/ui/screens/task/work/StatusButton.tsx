@@ -12,7 +12,7 @@
 // nothing), the hub's refusal in words beside the button with "Dismiss" (`Refusal`), its focus rule (the button keeps
 // the focus through every step) and its live region, which says each event once (`Announcer`). The resolution is the
 // step the place asks before such a move (`asks`).
-import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { type ReactNode, type RefObject, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { sendErrorCode } from '../../../../core/tasks/send';
 import { orgSealed, loadResolutionNames, selectMoveNames, type WorkNames } from '../../../../core/work/names';
 import { statusLabel, type WorkRow } from '../../../../core/work/naming';
@@ -28,8 +28,11 @@ import {
   pageRefusal,
   type PageRefusal,
 } from '../../../../core/work/transitions';
+import { OVERVIEW_LIMIT } from '../../../calm/Overview';
 import { useStore } from '../../../hooks/useStore';
 import { useI18n } from '../../../i18n';
+import { Picker } from '../../../lists/Picker';
+import type { RowProps } from '../../../lists/WindowedList';
 import { useAppEnv } from '../../../shell/context';
 import { Announcer, type MenuNotice, MoveMenu, PendingMark, Refusal, useDragDrop } from '../../../work/DragDrop';
 import { useWorkNames } from '../../../work/hooks';
@@ -93,6 +96,35 @@ function useTargetName(
 /** The version of a task the moves depend on: they are read again when it changes. */
 const versionOf = (row: WorkRow): string =>
   [row.state, row.status, row.status_id, row.assignee_id, row.topic_id, row.resolution_id].join('|');
+
+/** One resolution to choose. */
+interface ResolutionChoice {
+  readonly id: string;
+  readonly name: string;
+  /** The name of the group of radio buttons. */
+  readonly group: string;
+  readonly checked: boolean;
+  readonly onChoose: (id: string) => void;
+  /** The first one: it takes the focus once the resolutions are read. */
+  readonly first: RefObject<HTMLInputElement> | undefined;
+}
+
+function ResolutionRow({ item }: RowProps<ResolutionChoice>) {
+  return (
+    <label className="flex min-h-11 items-center gap-2 text-sm text-theme-text">
+      <input
+        ref={item.first}
+        type="radio"
+        name={item.group}
+        value={item.id}
+        checked={item.checked}
+        onChange={() => item.onChoose(item.id)}
+        data-testid="task.status.resolution.option"
+      />
+      {item.name}
+    </label>
+  );
+}
 
 /** The resolutions of the organization, asked for before a move that needs one (module comment). */
 function ResolutionStep({
@@ -194,22 +226,26 @@ function ResolutionStep({
             {t('work.page.resolution.none')}
           </p>
         )}
-        {read.status === 'ready' &&
-          read.ids.map((resolution, index) => (
-            <label key={resolution} className="flex min-h-11 items-center gap-2 text-sm text-theme-text">
-              <input
-                ref={index === 0 ? first : undefined}
-                type="radio"
-                name={`${id}-resolution`}
-                value={resolution}
-                checked={chosen === resolution}
-                onChange={() => setChosen(resolution)}
-                data-testid="task.status.resolution.option"
-              />
-              {/* a resolution whose name the reader cannot open has a neutral label (invariant 16) */}
-              {names.resolutions.get(resolution) ?? t('work.page.resolution.unnamed', { number: index + 1 })}
-            </label>
-          ))}
+        {/* more than ten: the first ten and a search */}
+        {read.status === 'ready' && read.ids.length > 0 && (
+          <Picker<ResolutionChoice>
+            items={read.ids.map((resolution, index) => ({
+              id: resolution,
+              // a resolution whose name the reader cannot open has a neutral label (invariant 16)
+              name: names.resolutions.get(resolution) ?? t('work.page.resolution.unnamed', { number: index + 1 }),
+              group: `${id}-resolution`,
+              checked: chosen === resolution,
+              onChoose: setChosen,
+              first: index === 0 ? first : undefined,
+            }))}
+            getKey={(item) => item.id}
+            text={(item) => item.name}
+            Row={ResolutionRow}
+            testId="task.status.resolution.picker"
+            label={t('work.page.resolution.legend', { target })}
+            limit={OVERVIEW_LIMIT}
+          />
+        )}
       </fieldset>
       <div className="flex flex-wrap gap-2">
         <button

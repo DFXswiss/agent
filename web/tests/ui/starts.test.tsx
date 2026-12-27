@@ -1832,7 +1832,7 @@ describe('the memo of the rows', () => {
 });
 
 describe('the tab "Sessions" of a task', () => {
-  it('is the start tree of the task and links to the one of the organization', async () => {
+  it('shows when each session started and how many it started, and links to the tree of the organization', async () => {
     const { t } = await setup();
     const row = (n: number, parent: number | null, created = at(n)) =>
       sessionRow(t, {
@@ -1842,7 +1842,12 @@ describe('the tab "Sessions" of a task', () => {
         depth: parent === null ? 0 : 1,
         created_at: created,
       }) as unknown as SessionRow;
-    for (const item of [row(1, null), row(2, 1), row(3, 1, 'not a time')]) putSession(t.store, item, [], t.clock.now);
+    const rows = [row(3, 1, 'not a time'), row(2, 1), row(1, null)];
+    t.client.on(`GET /v1/tasks/${T1}/sessions`, () => ({
+      sessions: rows.map((session) => ({ session, usage: null, children: session.session_id === sid(1) ? 2 : 0 })),
+      next_before: null,
+      total: 3,
+    }));
     render(
       wrap(
         t.store,
@@ -1854,18 +1859,19 @@ describe('the tab "Sessions" of a task', () => {
     );
     expect(screen.getByTestId('sessions.starts').getAttribute('href')).toBe(`/o/${t.org}/starts`);
     expect(screen.getByTestId('sessions.starts').textContent).toBe('Who started whom in the organization');
-    const started = screen.getAllByTestId('sessions.started');
-    expect(started.map((item) => item.dataset.count)).toEqual(['2', '0', '0']);
+    // the hub's number of the sessions each one started, never counted from the rows here
+    const started = await screen.findAllByTestId('sessions.started');
+    await waitFor(() => expect(started.map((item) => item.dataset.count)).toEqual(['0', '0', '2']));
     // the start as the kit's relative time with the exact time on demand, never milliseconds
-    expect(within(started[0]!).getByTestId('sessions.started.time.toggle')).toHaveAttribute(
+    expect(within(started[2]!).getByTestId('sessions.started.time.toggle')).toHaveAttribute(
       'title',
       expect.not.stringMatching(/\.\d{3}/),
     );
-    // a malformed time sorts first among the children (`core/sessions/tree.ts`) and is shown as received
-    expect(started[1]!.textContent).toBe('not a time');
-    expect(within(started[2]!).getByTestId('sessions.started.time')).toBeInTheDocument();
+    // a malformed time is shown as received
+    expect(started[0]!.textContent).toBe('not a time');
+    expect(within(started[1]!).getByTestId('sessions.started.time')).toBeInTheDocument();
     // how many subagents a session started: the row's sheet
-    const sheet = sessionSheet(screen.getAllByTestId('sessions.node')[0]!);
+    const sheet = sessionSheet(screen.getAllByTestId('sessions.node')[2]!);
     expect(within(sheet).getByTestId('sessions.started-count')).toHaveTextContent('Started 2 subagents');
   });
 

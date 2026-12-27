@@ -15,6 +15,8 @@ export interface VolumeData {
   readonly big_session: string;
   readonly big_child: string;
   readonly big_operation: string;
+  /** The operation that answered with 100 issues: the list page of its result. */
+  readonly listed_operation: string;
   readonly small_task: string;
   readonly small_session: string;
   readonly deep_session: string;

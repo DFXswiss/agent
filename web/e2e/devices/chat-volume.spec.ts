@@ -145,6 +145,7 @@ async function usable(page: Page, label: string, files = true): Promise<void> {
     await page.getByTestId('chat.files').first().scrollIntoViewIfNeeded();
     await page.getByTestId('chat.files.toggle').first().click();
     await expect(page.getByTestId('chat.files.list').first().getByTestId('chat.file')).toHaveCount(RUN);
+    await expect(page.getByTestId('chat.files').first().getByTestId('chat.files.show-all')).toHaveCount(0);
     await page.getByTestId('chat.files.toggle').first().click();
   }
   // quiet window: the main thread is not kept busy

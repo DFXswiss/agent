@@ -3,6 +3,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   loadQueue,
+  readQueue,
   QUEUE_DEBOUNCE_MS,
   QUEUE_POLL_MS,
   promptCount,
@@ -157,7 +158,9 @@ describe('taskQueue', () => {
   });
 
   it('accepts an answer without withdrawals and refuses malformed answers', () => {
-    expect(taskQueue({ prompts: [] })).toEqual({ prompts: [], withdrawals: [] });
+    expect(taskQueue({ prompts: [] })).toEqual({ prompts: [], next: null, total: null, withdrawals: [] });
+    expect(taskQueue({ prompts: [prompt('e1')], next_after: 4, total: 12 })).toMatchObject({ next: 4, total: 12 });
+    expect(taskQueue({ prompts: [], next_after: null, total: 0 })).toMatchObject({ next: null, total: 0 });
     expect(taskQueue({ prompts: 'x' })).toBeNull();
     expect(taskQueue(null)).toBeNull();
   });
@@ -170,6 +173,12 @@ describe('loadQueue and withdrawPrompt', () => {
     client.on(`GET /v1/tasks/${TASK}/queue`, () => answer());
     expect((await loadQueue(context, TASK)).prompts).toHaveLength(1);
     expect(store.getState().queue.byTask[TASK]!.prompts[0]!.eventId).toBe('e1');
+    // the chat asks for the ten it shows; the list page for any page behind a cursor
+    await readQueue(context, TASK, 100, '12');
+    expect(client.of(`GET /v1/tasks/${TASK}/queue`).map((call) => call.target.split('?')[1])).toEqual([
+      'limit=10',
+      'limit=100&after=12',
+    ]);
     answer = () => ({ prompts: null });
     await expect(loadQueue(context, TASK)).rejects.toMatchObject({ code: 'unavailable' });
     answer = () => {
@@ -191,6 +200,8 @@ describe('loadQueue and withdrawPrompt', () => {
     expect(store.getState().queue.byTask[TASK]).toBeUndefined();
     putQueue(store, TASK, {
       prompts: taskQueue({ prompts: [prompt('e1'), prompt('e2', { scope_seq: 6 })] })!.prompts,
+      next: 6,
+      total: 12,
       withdrawals: [{ eventId: 'e1', state: 'too_late', requestedAt: 'x' }],
     });
     expect(await withdrawPrompt(context, TASK, 'e1')).toBe('withdrawing');
@@ -207,6 +218,8 @@ describe('loadQueue and withdrawPrompt', () => {
     // the newest withdrawal of an event wins, also over the queue of another task
     putQueue(store, 'other', {
       prompts: [],
+      next: null,
+      total: 0,
       withdrawals: [
         { eventId: 'e9', state: 'too_late', requestedAt: 'y' },
         { eventId: 'e9', state: 'withdrawn', requestedAt: 'x' },
@@ -219,11 +232,13 @@ describe('loadQueue and withdrawPrompt', () => {
     expect(await withdrawPrompt(context, TASK, 'e1')).toBe('withdrawn');
     queue = store.getState().queue.byTask[TASK]!;
     expect(queue.prompts.map((row) => row.eventId)).toEqual(['e2']);
+    // the number of the hub until the read that follows
+    expect([queue.next, queue.total]).toEqual([6, 11]);
     expect(queue.withdrawals.map((row) => row.state)).toEqual(['withdrawn']);
     // the read after the withdrawal replaces the shown outcome
     client.on(`GET /v1/tasks/${TASK}/queue`, () => ({ prompts: [], withdrawals: [] }));
     await withdrawPrompt(context, TASK, 'e1');
-    expect(store.getState().queue.byTask[TASK]).toEqual({ prompts: [], withdrawals: [] });
+    expect(store.getState().queue.byTask[TASK]).toEqual({ prompts: [], next: null, total: null, withdrawals: [] });
     for (const wrong of [{ state: 'later' }, null]) {
       answer = wrong;
       await expect(withdrawPrompt(context, TASK, 'e1')).rejects.toMatchObject({ code: 'unavailable' });
@@ -237,7 +252,7 @@ describe('loadQueue and withdrawPrompt', () => {
   it('writes nothing and reads no queue when the person signed out while the hub withdrew', async () => {
     const { store, client, context } = world();
     const route = `POST /v1/tasks/${TASK}/prompts/e1/withdraw`;
-    const next = { prompts: taskQueue({ prompts: [prompt('e1')] })!.prompts, withdrawals: [] };
+    const next = { prompts: taskQueue({ prompts: [prompt('e1')] })!.prompts, next: null, total: 1, withdrawals: [] };
     client.on(route, () => {
       store.reset();
       // the next person's store already holds a queue of the same task
@@ -245,7 +260,7 @@ describe('loadQueue and withdrawPrompt', () => {
       return { state: 'withdrawn' };
     });
     client.on(`GET /v1/tasks/${TASK}/queue`, () => ({ prompts: [], withdrawals: [] }));
-    putQueue(store, TASK, { prompts: next.prompts, withdrawals: [] });
+    putQueue(store, TASK, next);
     expect(await withdrawPrompt(context, TASK, 'e1')).toBe('withdrawn');
     expect(store.getState().queue.byTask[TASK]).toEqual(next);
     expect(client.of(`GET /v1/tasks/${TASK}/queue`)).toHaveLength(0);

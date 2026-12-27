@@ -13,6 +13,7 @@ import {
   POLL_MS,
   pullSupport,
   readEntries,
+  RELEASES_READ,
   selectInfo,
   sendSupportPrompt,
 } from '../../../src/core/support/area';
@@ -32,7 +33,14 @@ describe('releases', () => {
     const loading = loadReleases(s.context);
     expect(s.store.getState().support.area.status).toBe('loading');
     await loading;
-    expect(s.store.getState().support.area).toEqual({ status: 'ready', code: null, releases: [RELEASE] });
+    expect(s.store.getState().support.area).toEqual({
+      status: 'ready',
+      code: null,
+      releases: [RELEASE],
+      nextBefore: null,
+      read: 1,
+      reading: false,
+    });
     s.client.on('GET /v1/support/releases', () => ({ releases: [{ ...RELEASE, access: 'admin' }] }));
     await loadReleases(s.context);
     expect(s.store.getState().support.area).toMatchObject({
@@ -48,6 +56,36 @@ describe('releases', () => {
     s.client.on('GET /v1/support/releases', () => ({ nothing: true }));
     await loadReleases(s.context);
     expect(s.store.getState().support.area.status).toBe('error');
+  });
+
+  it('reads page by page, and an answer of an earlier read changes nothing', async () => {
+    const s = await supportWorld();
+    const area = () => s.store.getState().support.area;
+    const asked: (string | null)[] = [];
+    const other = { ...RELEASE, wg_id: 'w2' };
+    s.client.on('GET /v1/support/releases', (_body, target) => {
+      const query = new URLSearchParams(target.split('?')[1]);
+      expect(query.get('limit')).toBe(String(RELEASES_READ));
+      asked.push(query.get('before'));
+      return query.has('before')
+        ? { releases: [other], next_before: null }
+        : { releases: [RELEASE], next_before: 'next' };
+    });
+    await loadReleases(s.context);
+    expect(area().nextBefore).toBe('next');
+    const further = loadReleases(s.context, true);
+    // one read at a time
+    await loadReleases(s.context, true);
+    await further;
+    expect(area()).toMatchObject({ releases: [RELEASE, other], nextBefore: null, reading: false });
+    await loadReleases(s.context, true);
+    expect(asked).toEqual([null, 'next']);
+    // a new first page while a further one is on its way: only the first page counts
+    await loadReleases(s.context);
+    const late = loadReleases(s.context, true);
+    await loadReleases(s.context);
+    await late;
+    expect(area()).toMatchObject({ status: 'ready', releases: [RELEASE], nextBefore: 'next' });
   });
 
   it('writes nothing after a sign-out', async () => {

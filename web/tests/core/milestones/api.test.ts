@@ -15,6 +15,10 @@ import {
   milestoneErrorCode,
   PAGE_LIMIT,
   removeItem,
+  listItems,
+  listPrs,
+  listTasks,
+  readEveryPr,
   showMilestone,
   tickItem,
   unlinkPr,
@@ -113,7 +117,11 @@ describe('one milestone', () => {
       [ITEM2, 'Tell the team'],
     ]);
     expect(detail.hidden).toEqual({ prs: 0, tasks: 0 });
-    expect(detail.missing).toEqual({ prs: [PR2], items: [ITEM2] });
+    // what is missing as rows, the texts opened, and the hub's numbers
+    expect(detail.missing.prs).toEqual([detail.prs[0]]);
+    expect(detail.missing.items.map((row) => [row.item.id, row.text])).toEqual([[ITEM2, 'Tell the team']]);
+    expect(detail.total).toEqual({ prs: 2, tasks: 1, items: 2, missingPrs: 1, missingItems: 1 });
+    expect(t.client.calls.map((call) => call.target)).toEqual([`${one(t)}?limit=10`]);
   });
 
   it('keeps a missing link row as such and leaves unread texts null', async () => {
@@ -145,11 +153,77 @@ describe('one milestone', () => {
       { ...good, hidden: { prs: 0, tasks: null } },
       { ...good, missing: undefined },
       { ...good, missing: { prs: ['x'], items: [] } },
+      { ...good, missing_items: undefined },
+      { ...good, missing_items: [{}] },
+      { ...good, totals: undefined },
       { ...good, prs: [{ ...good.prs[0]!, link: { task_id: 'x' } }] },
     ];
     for (const answer of wrong) {
       t.client.on(`GET ${one(t)}`, () => answer);
       expect(await failure(showMilestone(t.context, t.org, M1))).toBe('unavailable');
+    }
+  });
+});
+
+describe('the lists of one milestone', () => {
+  it('reads a page of each with the rows opened', async () => {
+    const t = await taskWorld();
+    const answer = await showAnswer(t);
+    t.client.on(`GET ${one(t)}/prs`, () => ({ prs: answer.prs, next_cursor: 'c1', total: 2 }));
+    t.client.on(`GET ${one(t)}/tasks`, () => ({ tasks: answer.tasks, next_cursor: null, total: 1 }));
+    t.client.on(`GET ${one(t)}/items`, () => ({
+      items: answer.items,
+      next_cursor: null,
+      total: 2,
+      item_texts: answer.item_texts,
+    }));
+    const prs = await listPrs(t.context, t.org, M1);
+    expect(prs.rows.map((row) => row.link?.pull?.number)).toEqual([8, 7]);
+    expect(prs.nextBefore).toBe('c1');
+    expect((await listTasks(t.context, t.org, M1)).rows.map((row) => row.task_id)).toEqual([TASK]);
+    const items = await listItems(t.context, t.org, { id: M1, wg_id: null }, { cursor: 'c 2' });
+    expect(items.rows.map((row) => row.text)).toEqual(['Rotate the keys', 'Tell the team']);
+    expect(t.client.calls.map((call) => call.target)).toEqual([
+      `${one(t)}/prs?limit=${PAGE_LIMIT}`,
+      `${one(t)}/tasks?limit=${PAGE_LIMIT}`,
+      `${one(t)}/items?limit=${PAGE_LIMIT}&cursor=c+2`,
+    ]);
+  });
+
+  it('ends the missing pull requests at the first merged one, and reads every open item at once', async () => {
+    const t = await taskWorld();
+    const answer = await showAnswer(t);
+    t.client.on(`GET ${one(t)}/prs`, (_body, target) =>
+      target.includes('cursor=c1')
+        ? { prs: answer.prs, next_cursor: 'c2', total: 3 }
+        : { prs: [answer.prs[0]], next_cursor: 'c1', total: 3 },
+    );
+    const first = await listPrs(t.context, t.org, M1, { missing: true });
+    expect([first.rows.length, first.nextBefore]).toEqual([1, 'c1']);
+    const last = await listPrs(t.context, t.org, M1, { missing: true, cursor: 'c1' });
+    expect([last.rows.map((row) => row.pr.id), last.nextBefore]).toEqual([[PR2], null]);
+    t.client.on(`GET ${one(t)}`, () => answer);
+    const items = await listItems(t.context, t.org, { id: M1, wg_id: null }, { missing: true });
+    expect([items.rows.map((row) => row.text), items.nextBefore]).toEqual([['Tell the team'], null]);
+    expect(t.client.calls.at(-1)!.target).toBe(`${one(t)}?limit=${PAGE_LIMIT}`);
+  });
+
+  it('reads every pull request page after page', async () => {
+    const t = await taskWorld();
+    const answer = await showAnswer(t);
+    t.client.on(`GET ${one(t)}/prs`, (_body, target) =>
+      target.includes('cursor=c1')
+        ? { prs: [answer.prs[1]], next_cursor: null, total: 2 }
+        : { prs: [answer.prs[0]], next_cursor: 'c1', total: 2 },
+    );
+    expect((await readEveryPr(t.context, t.org, M1)).map((row) => row.pr.id)).toEqual([PR2, PR1]);
+  });
+
+  it('refuses an answer of another form', async () => {
+    const t = await taskWorld();
+    for (const answer of [null, { next_cursor: null }, { tasks: [{}], next_cursor: null }, { tasks: [] }]) {
+      t.client.on(`GET ${one(t)}/tasks`, () => answer);
+      expect(await failure(listTasks(t.context, t.org, M1))).toBe('unavailable');
     }
   });
 });

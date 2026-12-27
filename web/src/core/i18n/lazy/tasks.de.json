@@ -53,7 +53,7 @@
   "filter.open": "Nur offene Tasks",
   "search.scanned": "Die {scanned} neuesten Tasks durchsucht.",
   "search.scanned-of": "{scanned} von {total} Tasks durchsucht.",
-  "search.further": "Weiter suchen",
+  "search.scanned-all": "Alle Tasks durchsucht.",
   "filter.org": "Organisation",
   "filter.org.all": "Alle Organisationen",
   "order.activity": "Neueste Aktivität",

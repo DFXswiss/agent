@@ -80,7 +80,6 @@
     "browser.note.workvm": "consent",
     "browser.picture.none": "empty",
     "browser.record.failed": "error",
-    "browser.record.range.more": "state",
     "browser.record.unreadable": "error",
     "browser.tab.none": "empty",
     "browser.tab.refused": "error",
@@ -682,6 +681,7 @@
     "vm-memory.warning": "state",
     "vmqueue.entry.hold": "state",
     "whiteboard.delete.confirm": "warning",
+    "whiteboard.history.diff.unread": "state",
     "whiteboard.item.locked": "state",
     "workvm.panel.starting": "state",
     "workvm.run.output.not_stored": "state"

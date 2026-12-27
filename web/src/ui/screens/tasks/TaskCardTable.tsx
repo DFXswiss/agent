@@ -13,6 +13,7 @@ import { Link } from 'react-router-dom';
 import { parseTime } from '../../../core/encoding/time';
 import { WORK_STATES } from '../../../core/tasks/workStates';
 import { TimeLabel } from '../../calm/TimeLabel';
+import { OVERVIEW_LIMIT } from '../../calm/Overview';
 import { type Column, ResponsiveTable, ROW_HIT } from '../../calm/ResponsiveTable';
 import { useTableSort } from '../../calm/useTableSort';
 import { useI18n } from '../../i18n';
@@ -22,6 +23,8 @@ import '../../../core/i18n/lazy/tasks';
 
 export interface TaskCardTableProps {
   readonly items: readonly TaskItemData[];
+  /** The rows are the window of a list page, which bounds them itself; without it the table shows ten. */
+  readonly windowed?: boolean;
   /** The workgroup column (lists of several workgroups). */
   readonly showWorkgroup?: boolean;
   /** The person column (the owner of the task; Home's lists). */
@@ -59,6 +62,7 @@ const OPEN_HIT = `${ROW_HIT} block min-w-0`;
 
 export function TaskCardTable({
   items,
+  windowed = false,
   showWorkgroup = false,
   owner = false,
   card = true,
@@ -201,7 +205,7 @@ export function TaskCardTable({
       columns={columns}
       rows={sorted.rows}
       getKey={taskKey}
-      limit={items.length}
+      limit={windowed ? items.length : OVERVIEW_LIMIT}
       sort={sorted.sort}
       onSort={sorted.onSort}
       rowAttributes={rowAttributes}

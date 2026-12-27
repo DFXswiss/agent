@@ -704,6 +704,7 @@ describe('session screen', () => {
       created_at: '2026-11-21T12:00:02.000Z',
     });
     t.client.on('GET /v1/sessions/child-1', () => ({ session: child, transitions: [], children: [] }));
+    t.client.on(`GET /v1/tasks/${TASK}/sessions`, () => ({ sessions: [], next_before: null, total: 0 }));
     t.client.on(`GET /v1/tasks/${TASK}`, () => ({
       task: taskRow(t),
       sessions: [
@@ -739,7 +740,7 @@ describe('session screen', () => {
     );
     expect(screen.getAllByTestId('chat.output')).toHaveLength(1);
     fireEvent.click(screen.getByTestId('session.tabs.children'));
-    expect(screen.getByTestId('session.children.empty')).toBeInTheDocument();
+    expect(await screen.findByTestId('session.children.empty')).toBeInTheDocument();
     // the tab "Details": the session's whole ID in the monospace and its start
     fireEvent.click(screen.getByTestId('session.tabs.details'));
     expect(screen.getByTestId('session.facts.id')).toHaveTextContent('child-1');

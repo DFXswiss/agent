@@ -1,5 +1,5 @@
-// The card "Labels" of the tab "Details" (ADR-455 section 3; the prototype's `pages/task.js`): the task's labels with
-// their count, and for writers "Add label", which opens the dialog of the design: the task's labels, each with
+// The card "Labels" of the tab "Details" (ADR-455 section 3; the prototype's `pages/task.js`): the first ten of the
+// task's labels with their count, with more the link to their list page (`LabelsScreen.tsx`), and for writers "Add label", which opens the dialog of the design: the task's labels, each with
 // "Remove", and below them the organization's labels the task does not carry yet, each with "Add" (a search narrows
 // them, `Picker`, ADR-086), then "Save" and "Cancel". Creating, renaming and archiving labels is the organization's own
 // list ("Manage labels", `LabelsDialog.tsx`), reachable from the dialog's foot and from the task list, never the form
@@ -19,9 +19,10 @@ import { Picker } from '../../lists/Picker';
 import type { RowProps } from '../../lists/WindowedList';
 import { DialogActions, Sheet } from '../../responsive/Sheet';
 import { useAppEnv } from '../../shell/context';
-import { LabelChips, useLabels, useTaskFieldSet, valueError } from '../tasks/fieldkit';
+import { LabelChips, labelText, useLabels, useTaskFieldSet, valueError } from '../tasks/fieldkit';
 import { LabelsDialog } from '../tasks/LabelsDialog';
 import { Card } from '../../calm/Card';
+import { Overview, OVERVIEW_LIMIT } from '../../calm/Overview';
 import { BUTTON, CARD_BODY, PART_TITLE, PRIMARY, QUIET } from './look';
 import '../../../core/i18n/lazy/ticketing';
 import '../../../core/i18n/lazy/tasks';
@@ -39,12 +40,7 @@ interface LabelItem {
 /** One row of the dialog: the label's name and its action (a stable component for `Picker`). */
 function LabelRow({ item }: RowProps<LabelItem>) {
   const { t } = useI18n();
-  const name =
-    item.label === undefined
-      ? t('ticketing.label.unknown')
-      : item.label.archived
-        ? t('ticketing.label.archived', { name: item.label.name })
-        : item.label.name;
+  const name = labelText(t, item.label);
   return (
     <div
       className="flex min-h-11 min-w-0 items-center justify-between gap-2 text-sm text-gray-900"
@@ -217,7 +213,17 @@ export function TaskLabels({ row, writer }: { readonly row: TaskRow; readonly wr
             {t('task.labels.none')}
           </p>
         )}
-        <LabelChips ids={set.labels} labels={labels} testId="task.labels.chips" />
+        {set.labels.length > 0 && (
+          // the labels are part of the task's sealed set: the hub cannot count them, so the link names no number
+          <Overview
+            total={null}
+            more={set.labels.length > OVERVIEW_LIMIT}
+            allTo={`/o/${encodeURIComponent(row.org_id)}/t/${encodeURIComponent(row.task_id)}/labels`}
+            testId="task.labels.overview"
+          >
+            <LabelChips ids={set.labels.slice(0, OVERVIEW_LIMIT)} labels={labels} testId="task.labels.chips" />
+          </Overview>
+        )}
         {failure !== null && picking === null && (
           <p className="text-sm text-red-800" role="alert" data-testid="task.labels.error" data-code={code}>
             {failure}

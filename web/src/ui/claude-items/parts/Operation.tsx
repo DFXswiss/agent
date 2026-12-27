@@ -1,8 +1,8 @@
 // A platform operation in the tab "Claude Code" (06-web.md sections 5.2 and 5.4): the operation is the platform's own,
 // so it takes the form Claude Code gives a tool call – `● Type(subject)`, the bullet green once it succeeded, red when
 // it failed, was rejected or denied, dim while it runs; the head links the operation's details – and below it `⎿` lines
-// in Claude Code's secondary colour: the state and who triggered it, the result facts with their links, listed issues
-// or pull requests, a read issue, the original of a duplicate, the error in red. A test run's summary with its log is
+// in Claude Code's secondary colour: the state and who triggered it, the result facts with their links, the first ten
+// listed issues or pull requests, a read issue with its first ten comments ("Show all" leads to the rest), the original of a duplicate, the error in red. A test run's summary with its log is
 // the run's own item `test.run` (rule E-61, ADR-642 section 3). The data is the operation card's
 // (`chat-items/operation/Card.tsx`, `useOperationView`).
 import { Link } from 'react-router-dom';
@@ -10,11 +10,20 @@ import type { IssueContent, Listing, ListEntry } from '../../../core/operations/
 import { LINK_REL } from '../../../core/chat/links';
 import { useI18n } from '../../i18n';
 import { TriggeredBy } from '../../task-tabs/people';
+import { OVERVIEW_LIMIT } from '../../calm/Overview';
 import { HTTPS_ONLY, LinkedText } from '../../task-tabs/chat/LinkedText';
-import { FactItem, operationLink, useOperationView, useTypeLabel } from '../../chat-items/operation/Card';
-import { Branch, Bullet } from '../../task-tabs/terminal/look';
+import {
+  AllLabels,
+  FactItem,
+  operationLink,
+  resultLink,
+  useOperationView,
+  useTypeLabel,
+} from '../../chat-items/operation/Card';
+import { Branch, Bullet, LINE_BUTTON } from '../../task-tabs/terminal/look';
 import { CLAUDE } from '../../task-tabs/terminal/theme';
 import { FoldedLines } from './common';
+import '../../../core/i18n/lazy/calm';
 
 const STATE_COLOR: Readonly<Record<string, string>> = {
   succeeded: CLAUDE.success,
@@ -57,14 +66,27 @@ function Entry({ entry }: { readonly entry: ListEntry }) {
           data-testid="operation.entry.draft"
         >{` (${t('operations.draft')})`}</span>
       )}
-      {entry.labels.map((label) => (
+      {entry.labels.slice(0, OVERVIEW_LIMIT).map((label) => (
         <span key={label} style={{ color: CLAUDE.inactive }} data-testid="operation.entry.label">{` ${label}`}</span>
       ))}
+      <AllLabels entry={entry} className="ml-[1ch] underline" />
     </>
   );
 }
 
-function ListingLines({ listing }: { readonly listing: Listing }) {
+/** "Show all" below the first ten entries of what an operation answered with. */
+function ShowAll({ to, testId }: { readonly to: string; readonly testId: string }) {
+  const { t } = useI18n();
+  return (
+    <Branch first={false}>
+      <Link className={`${LINE_BUTTON} inline-block`} to={to} data-testid={`${testId}.show-all`}>
+        {t('calm.overview.show-all.unknown')}
+      </Link>
+    </Branch>
+  );
+}
+
+function ListingLines({ listing, all }: { readonly listing: Listing; readonly all: string }) {
   const { t } = useI18n();
   return (
     <div data-testid="operation.listing" data-kind={listing.kind}>
@@ -73,12 +95,13 @@ function ListingLines({ listing }: { readonly listing: Listing }) {
           {t(`operations.listing.empty.${listing.kind}`)}
         </Branch>
       )}
-      {listing.entries.map((entry) => (
+      {listing.entries.slice(0, OVERVIEW_LIMIT).map((entry) => (
         <Branch key={entry.number} first={false} testId="operation.entry">
           <Entry entry={entry} />
           {entry.author !== null && <span style={{ color: CLAUDE.inactive }}>{` ${entry.author}`}</span>}
         </Branch>
       ))}
+      {listing.entries.length > OVERVIEW_LIMIT && <ShowAll to={all} testId="operation.listing" />}
       {listing.nextPage !== null && (
         <Branch first={false} color={CLAUDE.inactive} testId="operation.listing.next">
           {t('operations.listing.next', { page: listing.nextPage })}
@@ -93,14 +116,14 @@ function ListingLines({ listing }: { readonly listing: Listing }) {
   );
 }
 
-function IssueLines({ issue }: { readonly issue: IssueContent }) {
+function IssueLines({ issue, all }: { readonly issue: IssueContent; readonly all: string }) {
   const { t } = useI18n();
   const about = [
     issue.author,
     issue.stateReason === null ? null : t(`operations.value.${issue.stateReason}`),
     issue.pullRequest ? t('operations.issue.pull-request') : null,
   ].filter((part): part is string => part !== null);
-  const comments = issue.comments.flatMap((comment) => [
+  const comments = issue.comments.slice(0, OVERVIEW_LIMIT).flatMap((comment) => [
     `${comment.author ?? '?'}${comment.createdAt === null ? '' : ` ${comment.createdAt.slice(0, 10)}`}`,
     ...comment.body.split('\n'),
   ]);
@@ -123,6 +146,7 @@ function IssueLines({ issue }: { readonly issue: IssueContent }) {
         {t('operations.issue.comments', { shown: issue.comments.length, total: issue.commentsTotal ?? '?' })}
       </Branch>
       {comments.length > 0 && <FoldedLines lines={comments} testId="operation.issue.comments" first={false} />}
+      {issue.comments.length > OVERVIEW_LIMIT && <ShowAll to={all} testId="operation.issue" />}
       {issue.commentsNextPage !== null && (
         <Branch first={false} color={CLAUDE.inactive} testId="operation.issue.next">
           {t('operations.issue.next', { page: issue.commentsNextPage })}
@@ -176,8 +200,8 @@ export function ClaudeOperation({
           ))}
         </ul>
       )}
-      {view.listing !== null && <ListingLines listing={view.listing} />}
-      {view.issue !== null && <IssueLines issue={view.issue} />}
+      {view.listing !== null && <ListingLines listing={view.listing} all={resultLink(org, task, view.id)} />}
+      {view.issue !== null && <IssueLines issue={view.issue} all={resultLink(org, task, view.id)} />}
       {view.duplicateOf !== null && (
         <Branch first={false}>
           <Link

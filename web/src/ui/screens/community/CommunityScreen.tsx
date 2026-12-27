@@ -6,12 +6,14 @@
 //
 // States: loading; a hub without the community; errors through the error catalog with "Try again"; waiting for the
 // key ("Community is being unlocked …", after two minutes "… as soon as another user is online"); a failed key; empty;
-// muted (no composer). "Load older messages" at the top; moderators see the muted users (a tool of the page head).
+// muted (no composer). Older messages come by scrolling; moderators see the muted users (a tool of the page head).
 // While the page is visible the read position follows the newest message shown. States and notices are quiet lines
 // (no tinted boxes, the DFX Work design).
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
-import { type Community, codeOf, community } from '../../../core/community/engine';
+import { codeOf } from '../../../core/community/codes';
+import { type Community, community } from '../../../core/community/engine';
+import type { ListPaging } from '../../../core/lists/window';
 import { useNow } from '../../countdown/useNow';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
@@ -55,38 +57,19 @@ function Waiting({ since }: { readonly since: number | null }) {
   );
 }
 
-function Older({ engine }: { readonly engine: Community }) {
-  const { t, error } = useI18n();
-  const [busy, setBusy] = useState(false);
-  // the failure text, empty while there is none
-  const [failure, setFailure] = useState('');
-  const load = async () => {
-    setBusy(true);
-    setFailure('');
-    try {
-      await engine.loadOlder();
-    } catch (caught) {
-      setFailure(error(codeOf(caught)).title);
-    } finally {
-      setBusy(false);
-    }
+/** The older messages of the hub, read page by page as the reader scrolls to them. */
+function useOlder(engine: Community, more: boolean): ListPaging {
+  const [loading, setLoading] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const loadMore = () => {
+    setLoading(true);
+    setFailed(false);
+    engine
+      .loadOlder()
+      .catch(() => setFailed(true))
+      .finally(() => setLoading(false));
   };
-  return (
-    <div className="flex flex-col items-center gap-2">
-      <button
-        type="button"
-        className={BUTTON}
-        disabled={busy}
-        onClick={() => void load()}
-        data-testid="community.older"
-      >
-        {busy ? t('community.older.loading') : t('community.older')}
-      </button>
-      <p role="alert" hidden={failure === ''} className="text-sm text-red-800" data-testid="community.older.error">
-        {failure}
-      </p>
-    </div>
-  );
+  return { hasMore: more, loading, failed, loadMore };
 }
 
 function Ready({ engine }: { readonly engine: Community }) {
@@ -100,6 +83,7 @@ function Ready({ engine }: { readonly engine: Community }) {
     if (!visible || newest <= state.lastRead) return;
     engine.markRead(newest).catch(() => undefined);
   }, [engine, visible, newest, state.lastRead]);
+  const older = useOlder(engine, state.older);
   const firstPost = !state.posted; // the hub's `posted`
   return (
     <>
@@ -135,8 +119,7 @@ function Ready({ engine }: { readonly engine: Community }) {
             {t('community.empty')}
           </p>
         )}
-        <Messages messages={state.messages} me={state.me} engine={engine} onNotice={setNotice} />
-        {state.older && <Older engine={engine} />}
+        <Messages messages={state.messages} me={state.me} engine={engine} onNotice={setNotice} older={older} />
       </div>
     </>
   );

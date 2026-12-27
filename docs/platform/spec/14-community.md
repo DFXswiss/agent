@@ -248,7 +248,7 @@ Frame (`03-api.md` §5):
   hub's receive time (`HH:MM`; date and time with seconds as tooltip and in `<time dateTime>`), the text with line
   breaks, long words broken, `http(s)` links as links (`target=_blank`, `rel="noopener noreferrer nofollow"`), no
   HTML; own messages aligned right.
-  "Load older messages" at the top.
+  Older messages come by themselves, page by page, as the reader scrolls to them; a conversation has no limit of ten entries.
   A message that fails a check shows "Message
   could not be verified".
   Deleted messages show "Message removed" (by the author or by moderation).
@@ -260,7 +260,7 @@ Frame (`03-api.md` §5):
   Community messages are readable by every user – do not share confidential
   information here. agent.dfx.swiss never asks for codes or passkeys in the community."
 - Every visit of the screen while the client runs reads `GET /v1/community` and the newest page of messages again, as the start does.
-  The screen then shows that page and what is newer; the older pages loaded before are dropped ("Load older messages" reads them again).
+  The screen then shows that page and what is newer; the older pages loaded before are dropped (scrolling to them reads them again).
   Every row of that page is checked and opened again from the bytes the hub returned, the rows of a page side by side.
   What the client holds shows meanwhile, the screen carries `data-read` once that read is back and the client is ready (`06-web.md` §12.2a), and a failed read shows its catalog error with "Try again".
 - States: loading; waiting for the key ("Community is being unlocked …", after two minutes "… as soon as another user
@@ -270,7 +270,7 @@ Frame (`03-api.md` §5):
   a moderator - each confirmed; no menu without actions.
   A moderator sees the list of muted users (with the last known
   name and mark, else the mark) and can unmute.
-  The client reads the list page by page to its end, so it shows every mute that binds.
+  The dialog reads and shows the newest ten (`limit=10`); with more, "Show all {n}" with the hub's `total` leads to their list page `/community/mutes`, which reads 100 at a time while it is scrolled (`06-web.md` §12.3c C5).
 - Background job `community`: join, bootstrap, request and open the key, serve requests (§4.2), the hub's unread
   count.
 - Settings section "Account" shows the user ID with a copy button (needed by the operator to grant the moderator role).

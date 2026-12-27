@@ -66,8 +66,8 @@ test('the admin writes the org board; a member reads it live without controls @R
   await expect(versions.nth(0).getByTestId('whiteboard.history.action')).toHaveText('Edited');
   await expect(versions.nth(1).getByTestId('whiteboard.history.action')).toHaveText('Created');
   await expect(versions.nth(0).getByTestId('whiteboard.history.author')).toHaveText('Ada Admin');
-  // every page of versions is read: nothing further to read
-  await expect(history.getByTestId('whiteboard.history.list.older')).toHaveCount(0);
+  // the dialog shows every version: no link to the page of the history
+  await expect(history.getByTestId('whiteboard.history.overview.show-all')).toHaveCount(0);
   const toggle = versions.nth(0).getByTestId('whiteboard.history.diff.toggle');
   await expect(toggle).toHaveAttribute('aria-expanded', 'false');
   await expect(history.getByTestId('whiteboard.diff')).toHaveCount(0);

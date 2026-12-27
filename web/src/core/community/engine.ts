@@ -47,12 +47,14 @@ import {
 import type { Store } from '../store/store';
 import { selectDirectory } from '../tasks/directory';
 import { agentUser } from './agent-author';
+import { codeOf } from './codes';
 
 export const PAGE = 50;
 export const PULL = 100;
 export const REQUESTS = 20;
-/** The mutes of one page (the hub's most, 14-community.md section 4.1). */
-export const MUTES = 200;
+/** The mutes of one page of their list, and up to which number the hub counts them (14-community.md section 4.1). */
+export const MUTES = 100;
+export const MUTES_COUNTED = 1_000;
 /** At most this many request pages are served in one run. */
 export const SERVE_ROUNDS = 5;
 export const POLL_MS = 60_000;
@@ -209,11 +211,6 @@ function timeOf(text: string): number {
   }
 }
 
-/** The `HubError`/`CryptoError` code of a failure, `unavailable` for anything else. */
-export function codeOf(error: unknown): string {
-  return error instanceof HubError || error instanceof CryptoError ? error.code : 'unavailable';
-}
-
 /** A hub without the community answers its routes with `404 not_found`. */
 const isAbsent = (error: unknown): boolean =>
   error instanceof HubError && error.status === 404 && error.code === 'not_found';
@@ -235,6 +232,19 @@ function create(deps: CommunityDeps): Community {
 export function communityOf(store: Store): Community | null {
   const known = engines.get(store);
   return known !== undefined && known.generation === store.generation ? known : null;
+}
+
+/** A muted user and the time of the mute (0: not readable). */
+export interface Mute {
+  readonly user: string;
+  readonly mutedAt: number;
+}
+
+export interface MutesPage {
+  readonly rows: readonly Mute[];
+  /** The hub's number of the muted users; null above the bound of its count. */
+  readonly total: number | null;
+  readonly nextBefore: string | null;
 }
 
 export class Community {
@@ -630,7 +640,7 @@ export class Community {
   /**
    * The read of a visit of the screen (06-web.md section 12.2a): the newest page again, as the start reads it, with the
    * removals, actions and figures the hub holds now. The shown window becomes that page and what is newer than it; the
-   * older pages loaded before are dropped ("Load older messages" reads them again), so a visit reads one page however
+   * older pages loaded before are dropped (scrolling to them reads them again), so a visit reads one page however
    * far the reader went back. One read at a time, like the pulls.
    */
   readLatest(): Promise<void> {
@@ -753,23 +763,24 @@ export class Community {
     this.#figures(parseFigures(body));
   }
 
-  /** Every muted user, newest mute first (moderators): the hub's pages read to the last one. */
-  async mutes(): Promise<{ readonly user: string; readonly mutedAt: number }[]> {
-    const rows: unknown[] = [];
-    let before: string | null = null;
-    do {
-      const from: string = before === null ? '' : `&before=${encodeURIComponent(before)}`;
-      const body = await this.#call('GET', `/v1/community/mutes?limit=${MUTES}${from}`);
-      const page: unknown[] = isRecord(body) && Array.isArray(body.mutes) ? body.mutes : [];
-      for (const row of page) rows.push(row);
-      before = isRecord(body) && isText(body.next_before) && page.length > 0 ? body.next_before : null;
-    } while (before !== null);
-    return rows
+  /** One page of the muted users, newest mute first (moderators), with the hub's number of all of them. */
+  async mutes(limit: number, before: string | null = null): Promise<MutesPage> {
+    const from = before === null ? '' : `&before=${encodeURIComponent(before)}`;
+    const body = await this.#call('GET', `/v1/community/mutes?limit=${limit}${from}`);
+    if (!isRecord(body) || !Array.isArray(body.mutes)) invalid();
+    const { total, next_before: next } = body;
+    const rows = (body.mutes as unknown[])
       .filter((row) => isRecord(row) && isText(row.user))
-      .map((row) => {
+      .map((row): Mute => {
         const { user, muted_at: mutedAt } = row as { user: string; muted_at: unknown };
         return { user, mutedAt: isText(mutedAt) ? timeOf(mutedAt) : 0 };
       });
+    return {
+      rows,
+      // above the bound of its count the hub knows only that there are more
+      total: typeof total === 'number' && total <= MUTES_COUNTED ? total : null,
+      nextBefore: isText(next) ? next : null,
+    };
   }
 
   /** Mutes or unmutes a user (moderators). */

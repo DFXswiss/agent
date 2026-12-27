@@ -88,7 +88,7 @@ export const itemRow = (t: Pick<TaskWorld, 'me'>, id: string, position: number, 
   created_by: t.me.id,
 });
 
-/** The answer of `GET …/milestones/{milestone}` with two pull requests, one task and two items. */
+/** The answer of `GET …/milestones/{milestone}?limit=` with two pull requests, one task and two items. */
 export async function showAnswer(t: TaskWorld, overrides: Record<string, unknown> = {}) {
   const milestone = milestoneRow(t, overrides);
   return {
@@ -98,6 +98,8 @@ export async function showAnswer(t: TaskWorld, overrides: Record<string, unknown
     items: [itemRow(t, ITEM1, 1, true), itemRow(t, ITEM2, 2, false)],
     hidden: { prs: 0, tasks: 0 },
     missing: { prs: [PR2], items: [ITEM2] },
+    missing_items: [itemRow(t, ITEM2, 2, false)],
+    totals: { prs: 2, tasks: 1, items: 2, missing_prs: 1, missing_items: 1 },
     profiles: { [milestone.id]: await profileEvent(t, milestone.id, 'Staff login', 'Hardware keys only') },
     item_texts: {
       [ITEM1]: await itemEvent(t, ITEM1, 'Rotate the keys'),
