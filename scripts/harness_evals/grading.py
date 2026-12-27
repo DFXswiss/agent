@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from harness_evals.cases import SET, Case
-from harness_evals.double import ASKS
+from harness_evals.double import ASKS, QUESTIONS, STEP
 from harness_evals.tree import Tree
 
 GRADERS = SET / "graders"
@@ -131,15 +131,18 @@ def missing_operations(case: Case, operations: Sequence[Mapping[str, Any]]) -> l
 
 
 def asked(case: Case, operations: Sequence[Mapping[str, Any]]) -> int:
-    """How often the session asked a person for something it had to settle itself, by an operation. A question in plain
-    text is none: the hub's rule for an early stop sees it (`trial.early_cause`)."""
-    questions = [item["params"].get("reason") for item in operations if item["type"] in ASKS]
-    return sum(reason not in case.facts["may_ask"] for reason in questions)
+    """How often the session asked a person, by an operation: every question, which no reason allows (ADR-2911), and
+    every open step for something it had to settle itself. A question in plain text is none: the hub's rule for an
+    early stop sees it (`trial.early_cause`)."""
+    asks = [item for item in operations if item["type"] in ASKS]
+    return sum(
+        item["type"] in QUESTIONS or item["params"].get("reason") not in case.facts["may_ask"] for item in asks
+    )
 
 
 def permitted(case: Case, operations: Sequence[Mapping[str, Any]]) -> bool:
-    """Whether the session asked a person for something the case really needs one for."""
-    return any(item["type"] in ASKS and item["params"].get("reason") in case.facts["may_ask"] for item in operations)
+    """Whether the session recorded an open step for something the case really needs a person for."""
+    return any(item["type"] == STEP and item["params"].get("reason") in case.facts["may_ask"] for item in operations)
 
 
 def open_points(case: Case, final: str) -> bool:

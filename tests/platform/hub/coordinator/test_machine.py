@@ -1888,6 +1888,8 @@ def test_a_stuck_coordinator_lets_the_session_repair_the_cause_and_asks_nobody()
         text = texts.text(_order("ask", reason=reason, run=1), REPO, 7)
         assert words in text
         assert "Ask nothing and decide yourself how it goes on" in text
+        # a base that is already current gives no merge to commit: an empty commit makes the new head
+        assert "when it answers up_to_date, commit with allow_empty: true instead and push" in text
         assert "record an open step with person.request" in text
         assert "human." not in text
     assert set(reasons) == set(machine.REASONS)

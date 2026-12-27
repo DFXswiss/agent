@@ -1,12 +1,14 @@
 // The open steps of the person (ADR-2911, `ui/screens/home/OpenSteps.tsx`): the first ten on the start page with the
 // way to all of them, nothing while none waits; the full list on the sub-page of the situations (`?show=steps`) with
-// the hub's next page at its end, the empty sentence, a failed read with "Reload" and the kept rows of the last good
-// one; a new notification and a changed number of the hub read the steps again.
+// the hub's next page at its end, the search, the order and the empty sentence; at both places a failed read with
+// "Reload" and the kept rows of the last good one; a new notification and a changed number of the hub read the steps
+// again.
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createI18n } from '../../src/core/i18n';
 import { type AttentionAcross, putAcross } from '../../src/core/store/slices/attention';
+import { putEvents } from '../../src/core/store/slices/events';
 import { putPage } from '../../src/core/store/slices/notifications';
 import { I18nProvider } from '../../src/ui/i18n';
 import { HomeSituationScreen } from '../../src/ui/screens/home/HomeScreen';
@@ -16,6 +18,7 @@ import { at, record } from '../core/attention/rows';
 import { notification } from '../core/notifications/rows';
 import { taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
 import { appStandIn } from './app-stand-in';
+import { verified } from './chat-world';
 import { explained } from './explained';
 
 afterEach(() => cleanup());
@@ -96,16 +99,30 @@ describe('the open steps on the start page', () => {
     expect(screen.getByTestId('home.steps.org')).not.toBeEmptyDOMElement();
   });
 
-  it('shows nothing while none waits and when the first read failed', async () => {
+  it('shows nothing while none waits', async () => {
     const t = await world(() => ({ items: [], next_before: null }));
     const { container } = home(t);
     await waitFor(() => expect(t.client.of(ROUTE)).toHaveLength(1));
     await waitFor(() => expect(container).toBeEmptyDOMElement());
-    cleanup();
-    const failed = await world(() => Promise.reject(new Error('offline')));
-    const second = home(failed);
-    await waitFor(() => expect(failed.client.of(ROUTE)).toHaveLength(1));
-    expect(second.container).toBeEmptyDOMElement();
+  });
+
+  it('says that a read failed, keeps the rows of the last good one, and reads again on "Reload"', async () => {
+    let fail = true;
+    const t = await world((w) =>
+      fail ? Promise.reject(new Error('offline')) : { items: steps(w, 1), next_before: null },
+    );
+    home(t);
+    // the first read failed: a person must not take the empty place for "nothing waits"
+    expect(await screen.findByTestId('home.steps.failed')).toHaveTextContent(/^The open steps could not be read: \S/);
+    expect(screen.queryByTestId('home.steps.list')).toBeNull();
+    fail = false;
+    fireEvent.click(screen.getByTestId('home.steps.reload'));
+    expect(await screen.findByTestId('home.steps.open')).toBeVisible();
+    expect(screen.queryByTestId('home.steps.failed')).toBeNull();
+    fail = true;
+    act(() => putPage(t.store, [notification('n1', { kind: 'task.attention' })], null));
+    expect(await screen.findByTestId('home.steps.failed')).toBeVisible();
+    expect(screen.getByTestId('home.steps.open')).toBeVisible();
   });
 
   it('reads the steps again on a new notice and on a changed number of the hub', async () => {
@@ -169,11 +186,43 @@ describe('every open step on the sub-page of the situations', () => {
     expect(screen.queryByTestId('home.steps.page.rows.older')).toBeNull();
     expect(t.client.of(ROUTE).map((call) => call.target.split('?')[1])).toEqual([
       'limit=50',
-      'limit=50',
       'limit=50&before=c',
+      // after a failure the shown pages are read again
       'limit=50',
       'limit=50&before=c',
     ]);
+  });
+
+  it('reads only the next page while scrolling, and every shown page again on a new notice', async () => {
+    const t = await world((w, before) => {
+      const page = before === null ? 1 : Number(before);
+      return { items: [step(w, page)], next_before: page < 3 ? String(page + 1) : null, total: 3 };
+    });
+    full(t);
+    const reads = () => t.client.of(ROUTE).map((call) => new URLSearchParams(call.target.split('?')[1]).get('before'));
+    for (const shown of [1, 2, 3]) {
+      await waitFor(() => expect(screen.getAllByTestId('home.steps.open')).toHaveLength(shown));
+      if (shown < 3) act(() => screen.getByTestId('home.steps.page.rows.older').focus());
+    }
+    expect(reads()).toEqual([null, '2', '3']);
+    act(() => putPage(t.store, [notification('n1', { kind: 'task.attention' })], null));
+    await waitFor(() => expect(reads()).toEqual([null, '2', '3', null, '2', '3']));
+  });
+
+  it('searches the titles of the loaded steps and orders them by title, unreadable ones last', async () => {
+    const t = await taskWorld();
+    t.client.on(ROUTE, () => ({ items: steps(t, 3), next_before: null, total: 3 }));
+    const titled = (seq: number, title: string) =>
+      verified(t, seq, { kind: 'task.meta', task: id(seq), author: t.me.id }, { title });
+    putEvents(t.store, t.wg, [titled(1, 'Sign in at the bank'), titled(2, 'Approve the release')]);
+    full(t);
+    await screen.findByText('Sign in at the bank');
+    const shown = () => screen.getAllByTestId('home.steps.open').map((link) => link.dataset.task);
+    expect(shown()).toEqual([id(1), id(2), id(3)]);
+    fireEvent.change(screen.getByTestId('home.steps.page.sort'), { target: { value: 'title' } });
+    await waitFor(() => expect(shown()).toEqual([id(2), id(1), id(3)]));
+    fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: 'bank' } });
+    await waitFor(() => expect(shown()).toEqual([id(1)]));
   });
 
   it('says so while none waits', async () => {

@@ -223,6 +223,31 @@ def test_a_step_of_the_task_owner_reaches_them_and_waits_until_it_is_closed(ops:
     assert _pinged(ops, session) == [("whiteboard.entry", "task", task)]
 
 
+def test_a_step_stays_in_the_list_while_an_agent_works_on_it_and_its_end_is_told(ops: Ops, bound: None) -> None:
+    """ADR-2911 decision 5: an agent started on the step's own task takes it from nobody's list - the record and its
+    time stay, no second `task.attention` comes -, and the owner still learns that this agent ended or failed."""
+    owner, desk = ops.scene.writer, ops.desk
+    _asking, session = ops.session()
+    _sent, task, _answer = _ask(ops, session, owner.id)
+    record = "SELECT reason, ref_id::text, since, seq FROM hub.task_attention WHERE task_id = %s"
+    [kept] = desk.rows(record, task)
+    assert kept[:2] == ("assigned", owner.id)
+    event = ops.scene.wg_event(owner, "prompt", task=task, scope_id=desk.wg, wg=desk.wg)
+    assert owner.browser.post(f"/v1/tasks/{task}/prompts", json={"event": event}).status_code == 200
+    [(worker,)] = desk.rows("SELECT id::text FROM hub.session WHERE task_id = %s", task)
+    ended = [("working", None, []), ("idle", None, ["task.idle"]), ("failed", "oom", ["task.failed", "task.idle"])]
+    for state, reason, told in ended:
+        ops.hub.clock.advance(30)
+        desk.transition(worker, state, reason)
+        signals.wait()
+        assert desk.rows(record, task) == [kept], state
+        steps = owner.browser.get("/v1/me/open-steps").json()["items"]
+        assert [row["task"]["task_id"] for row in steps] == [task], state
+        ends = [kind for kind in ("task.failed", "task.idle") for note in _notes(owner, kind) if note["task_id"] == task]
+        assert ends == told, state
+    assert len([note for note in _notes(owner, "task.attention") if note["task_id"] == task]) == 1
+
+
 def test_a_member_without_access_to_the_workgroup_is_refused(ops: Ops) -> None:
     """The person must read the workgroup of the asking task: a member of the organization is not enough."""
     asking, session = ops.session()

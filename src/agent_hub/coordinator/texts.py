@@ -846,7 +846,8 @@ def _ask(order: Order, repo: str, number: int) -> list[str]:
         " jobs changed.",
         "3. Repair the cause on the same branch, not only its last symptom, and push: the new head starts the steps"
         " again. When no file needs a change, bring the base in with github.merge_base, commit with merge: true and"
-        " push. Record the cause and your decision in the pull request.",
+        " push; when it answers up_to_date, commit with allow_empty: true instead and push. Record the cause and"
+        " your decision in the pull request.",
         "4. When this job came for the same cause before, or only a person can remove it, push no further attempt:"
         " finish every other work of this task and record an open step with person.request - the reason that applies,"
         " order_conflict when the working mode cannot finish the pull request - that names"
