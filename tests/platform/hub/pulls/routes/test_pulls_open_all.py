@@ -167,7 +167,14 @@ def test_the_filters_of_the_hub(desk: Desk, seed: Seed) -> None:
         ("sort", "title"),
         ("person", "somebody"),
         ("after", "17"),
+        ("after", ""),
         ("repo", "no slash"),
+        ("limit", "1" * 4301),
+        ("limit", ""),
+        ("limit", "0"),
+        ("limit", "51"),
+        ("limit", "010"),
+        ("limit", "ten"),
     ):
         refused = read(desk, status=400, **{name: value})
         assert refused == {"error": "request_invalid", "detail": {"pointers": [f"/{name}"]}}, name
@@ -201,6 +208,27 @@ def test_the_orders_and_the_keyset_pages(desk: Desk, seed: Seed, monkeypatch: py
             if after is None:
                 break
         assert seen == order, sort
+
+
+def test_a_short_page_names_the_total_of_the_whole_list_and_its_next_page(desk: Desk, seed: Seed) -> None:
+    """The preview of a page (contracts/changes/LISTS-OPEN-PULLS.md): `limit` rows, the total of the whole list under
+    the same filters, and the pages after it in the same order; a page that holds the whole list has no next one."""
+    states_world(seed)
+    put(desk, ["Example-Org/App", "example-org/unread"])
+    whole = read(desk)
+    first = read(desk, limit="3")
+    assert (numbers(first), first["total"], first["uncounted"], first["more"]) == ([1, 4, 6], 7, 1, True)
+    assert first["pulls"] == whole["pulls"][:3]
+    second = read(desk, limit="3", after=first["next"])
+    last = read(desk, limit="3", after=second["next"])
+    assert (numbers(second), numbers(last)) == ([7, 2, 3], [5])
+    assert (last["total"], last["more"], last["next"]) == (7, False, None)
+    # the total follows the filters of the request, not the page
+    aged = read(desk, limit="1", age="24h", sort="oldest")
+    assert (numbers(aged), aged["total"], aged["more"]) == ([5], 3, True)
+    release = read(desk, limit="1", kind="release")
+    assert (numbers(release), release["total"], release["more"]) == ([8], 1, False)
+    assert read(desk, limit="7") == read(desk, limit="50") == whole
 
 
 def test_the_responsible_task_and_person_of_a_readable_workgroup(desk: Desk, seed: Seed) -> None:

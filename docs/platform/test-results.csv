@@ -19,7 +19,7 @@ hub volume/automation and boards,2026-12-26T20:00:17Z,201.518,2,pass,
 
 hub volume/calls,2026-12-24T13:32:14Z,2289.544,4,fail,2027-01-24T00:00:00Z
 
-hub volume/tasks and topics,2026-12-24T13:32:14Z,2213.124,4,fail,2027-01-24T00:00:00Z
+hub volume/tasks and topics,2026-12-27T00:28:03Z,1169.683,4,fail,2027-01-24T00:00:00Z
 
 hub/agents,2026-12-26T22:18:15Z,199.887,4,pass,
 
@@ -49,13 +49,13 @@ hub/backup: restore,2026-12-26T14:45:19Z,782.718,2,pass,
 
 hub/backup: split and memory,2026-12-26T10:23:28Z,275.665,4,pass,
 
-hub/basics,2026-12-26T19:40:22Z,246.214,2,pass,
+hub/basics,2026-12-27T00:12:44Z,446.847,2,pass,
 
 hub/billing and costs,2026-12-26T16:24:58Z,244.523,2,fail,2027-01-09T00:00:00Z
 
 hub/boards,2026-12-26T19:59:02Z,121.409,2,pass,
 
-hub/boards: room and unseen,2026-12-25T00:45:21Z,106.364,4,pass,
+hub/boards: room and unseen,2026-12-27T00:14:23Z,110.984,2,pass,
 
 hub/calls,2026-12-25T09:15:04Z,58.436,2,pass,
 
@@ -79,7 +79,7 @@ hub/contexts: device records and occupancy,2026-12-26T20:32:51Z,161.152,4,pass,
 
 hub/contexts: hub bookings and outcomes,2026-12-25T04:19:35Z,109.909,4,pass,
 
-hub/contexts: merge obligations,2026-12-26T21:29:23Z,368.033,2,pass,
+hub/contexts: merge obligations,2026-12-27T00:08:01Z,406.641,2,pass,
 
 hub/contexts: pull request links and people,2026-12-26T11:57:58Z,387.933,2,pass,
 
@@ -185,11 +185,11 @@ hub/profiles and reports,2026-12-26T20:20:24Z,169.956,2,pass,
 
 hub/pull request flow,2026-12-26T22:34:10Z,130.488,2,pass,
 
-hub/pulls,2026-12-26T21:19:06Z,284.063,2,fail,2027-01-10T00:00:00Z
+hub/pulls,2026-12-27T00:17:19Z,351.296,2,fail,2027-01-10T00:00:00Z
 
 hub/pulls: open counts and age filter,2026-12-25T03:38:03Z,135.444,4,pass,
 
-hub/pulls: routes,2026-12-26T21:23:43Z,452.993,2,fail,2027-01-10T00:00:00Z
+hub/pulls: routes,2026-12-27T00:26:38Z,483.348,2,fail,2027-01-10T00:00:00Z
 
 hub/records,2026-12-27T00:35:47Z,77.971,2,pass,
 
@@ -219,7 +219,7 @@ hub/subscriptions,2026-12-27T00:37:22Z,563.458,4,fail,2027-01-20T00:00:00Z
 
 hub/supervision,2026-12-26T15:43:34Z,311.363,4,pass,
 
-hub/tasks,2026-12-26T22:32:44Z,268.319,4,pass,
+hub/tasks,2026-12-27T00:15:35Z,274.838,2,pass,
 
 hub/tasks: creation and prompts,2026-12-26T21:29:00Z,184.031,2,pass,
 
@@ -295,7 +295,7 @@ repository/images and migrations,2026-12-27T00:21:09Z,108.123,4,pass,
 
 runner/assignments and catch-up,2026-12-25T12:08:37Z,67.764,4,pass,
 
-runner/basics,2026-12-27T01:21:45Z,65.747,2,pass,
+runner/basics,2026-12-27T02:12:53Z,59.720,2,pass,
 
 runner/central,2026-12-26T22:09:33Z,40.715,2,pass,
 
