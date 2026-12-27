@@ -318,8 +318,9 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
     # and the full list of the notes of tasks about a pull request (ADR-2925); and the overview page of a GitHub
     # owner with the three lists behind its figures (ADR-2895); and the full list of the person's approval keys below
     # a workgroup's pull requests page (ADR-1821); and the organization's setting of when the hub merges with its
-    # full list (ADR-1153, amendment of 2026-12-26); and the measuring runs of develop with their full list (ADR-2852)
-    assert len(SPA_ROUTES) == 147
+    # full list (ADR-1153, amendment of 2026-12-26); and the measuring runs of develop with their full list (ADR-2852);
+    # and the full list of what each repository of a GitHub owner ignores (ADR-3234)
+    assert len(SPA_ROUTES) == 148
     assert {
         "/o/{org}/repos/measuring",
         "/o/{org}/repos/measuring/runs/all",
@@ -362,6 +363,7 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
     assert {pull, f"{pull}/all", f"{pull}/ci-starts/{{wg}}", f"{pull}/notes/{{org}}"} <= set(SPA_ROUTES)
     owner = "/github/{owner}"
     assert {owner, f"{owner}/tests", f"{owner}/endpoints", f"{owner}/ignored"} <= set(SPA_ROUTES)
+    assert f"{owner}/ignored-by-repo" in SPA_ROUTES
     assert {
         "/o/{org}/open-pulls",
         "/o/{org}/open-pulls/all",
@@ -510,6 +512,8 @@ def test_the_deep_link_of_a_pull_request_serves_the_page(web: HubHarness, path: 
         "/github/DFXswiss/tests",
         "/github/DFXswiss/endpoints/",
         "/github/DFXswiss/Ignored",
+        "/github/DFXswiss/ignored-by-repo",
+        "/GitHub/DFXswiss/Ignored-By-Repo/",
     ],
 )
 def test_the_page_of_a_github_owner_serves_the_page(web: HubHarness, path: str) -> None:
@@ -549,6 +553,7 @@ DEEP_LINK_PATHS = (
     "/github/DFXswiss/tests",
     "/github/DFXswiss/endpoints",
     "/github/DFXswiss/ignored",
+    "/github/DFXswiss/ignored-by-repo",
     "/GitHub/DFXswiss/",
     "/github/DFXswiss/agent/pull/1526",
     "/github/DFXswiss/agent/pull/1526/all",

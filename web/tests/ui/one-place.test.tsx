@@ -62,6 +62,7 @@ const OUTSIDE: Readonly<Record<string, string>> = {
   '/github/:owner/tests': 'the test runs behind the figures of that page',
   '/github/:owner/endpoints': 'the endpoints behind the figures of that page',
   '/github/:owner/ignored': 'the ignored entries of both lists, below that page: "Show all {n}"',
+  '/github/:owner/ignored-by-repo': 'what each repository ignores, below the table of that page: "Show all {n}"',
   '/deploy/:target/:request':
     'the approval page of one production deploy request (ADR-849 section 7), reached by the link its people receive',
   '/deploy/:target/:request/keys':
@@ -1122,6 +1123,11 @@ const SUB_PAGES: Readonly<
   '/github/:owner/ignored': {
     landing: '/github/:owner',
     module: 'src/ui/screens/github-owner/EntriesScreen.tsx',
+  },
+  // every repository of the table "Ignored per repository", of which the page shows the first ten (ADR-3234)
+  '/github/:owner/ignored-by-repo': {
+    landing: '/github/:owner',
+    module: 'src/ui/screens/github-owner/ByRepoScreen.tsx',
   },
   // every approval key of the person below the approval page of a production deploy request (ADR-849 section 7)
   '/deploy/:target/:request/keys': {

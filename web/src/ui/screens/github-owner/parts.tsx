@@ -42,6 +42,10 @@ export const bareName = (repo: string): string => repo.slice(repo.indexOf('/') +
 
 export const ownerPath = (owner: string): string => `/github/${encodeURIComponent(owner)}`;
 
+/** The address of every repository of the table of the ignored; `org` is the organization the table is of. */
+export const byRepoPath = (owner: string, org: string): string =>
+  `${ownerPath(owner)}/ignored-by-repo?${new URLSearchParams({ org }).toString()}`;
+
 export interface EntriesAddress {
   /** The page of one list, or of the ignored entries of both. */
   readonly page: ListName | 'ignored';

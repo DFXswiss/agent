@@ -221,6 +221,7 @@
       "/github/:owner/tests",
       "/github/:owner/endpoints",
       "/github/:owner/ignored",
+      "/github/:owner/ignored-by-repo",
       "/deploy/:target/:request",
       "/deploy/:target/:request/keys"
     ]

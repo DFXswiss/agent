@@ -59,6 +59,7 @@ describe('the overview', () => {
       '/github/:owner/tests',
       '/github/:owner/endpoints',
       '/github/:owner/ignored',
+      '/github/:owner/ignored-by-repo',
     ]);
     for (const path of [PATH, `${PATH}/`, '/GitHub/Invented/tests']) expect(needsUnlock(path), path).toBe(true);
   });
@@ -211,6 +212,26 @@ describe('the overview', () => {
       expect(tests).toHaveLength('count' in values && values.count === null ? 0 : 1);
       cleanup();
     }
+  });
+
+  it('shows the first ten repositories of the table, and "Show all" with the number of the hub as soon as there are more', async () => {
+    const some = (count: number) =>
+      page({
+        ignored_by_repo: Array.from({ length: count }, (_, at) => ignoredRow({ repo: `invented/r${at}` })),
+        totals: { repos: count, pulls: 0, ignored: 0, tests_red: 0, tests_due: 0, times_due: 0, times_slow: 0 },
+      });
+    const t = await world(some(11));
+    mount(t, SCREEN, PATH);
+    const shown = await screen.findAllByTestId('github-owner.by-repo.table.row');
+    expect(shown).toHaveLength(10);
+    for (const [at, row] of shown.entries()) expect(row).toHaveTextContent(`r${at}`);
+    const all = screen.getByTestId('github-owner.by-repo.all.show-all');
+    expect(all).toHaveTextContent('Show all 11');
+    expect(all).toHaveAttribute('href', `${PATH}/ignored-by-repo?org=${t.org}`);
+    cleanup();
+    mount(await world(some(10)), SCREEN, PATH);
+    expect(await screen.findAllByTestId('github-owner.by-repo.table.row')).toHaveLength(10);
+    expect(screen.queryByTestId('github-owner.by-repo.all.show-all')).toBeNull();
   });
 
   it('writes the date an ignored entry expires beside the time left, in German and English', async () => {
@@ -1208,5 +1229,97 @@ describe('the lists', () => {
     });
     mount(t, SCREEN, `${PATH}/tests`);
     expect(await screen.findByTestId('github-owner.entries.failed')).toHaveAttribute('data-code', 'unavailable');
+  });
+});
+
+describe('the list of what each repository ignores', () => {
+  const ALL = `${PATH}/ignored-by-repo`;
+  const many = () =>
+    page({ ignored_by_repo: Array.from({ length: 12 }, (_, at) => ignoredRow({ repo: `invented/r${at}` })) });
+  const lines = () => screen.queryAllByTestId('github-owner.by-repo.entry');
+
+  it('shows every repository in the order of the hub, each number a link to its entries', async () => {
+    const answer = page({
+      ignored_by_repo: [
+        ignoredRow({
+          repo: 'invented/two',
+          measurements: cell({ count: 1200 }),
+          tests: cell({ state: 'none', count: null }),
+        }),
+        ignoredRow({ tests: cell({ count: 7 }) }),
+      ],
+    });
+    for (const [locale, title, big, none] of [
+      ['en', 'invented · ignored per repository', '1,200', 'none kept here'],
+      ['de', 'invented · Ignoriert je Repository', '1.200', 'hier nicht geführt'],
+    ] as const) {
+      const t = await world(answer);
+      mount(t, SCREEN, `${ALL}?org=${t.org}`, locale);
+      const [two, one] = await screen.findAllByTestId('github-owner.by-repo.entry');
+      expect(screen.getByRole('heading', { name: title })).toBeInTheDocument();
+      expect(within(two!).getByTestId('github-owner.by-repo.repo')).toHaveAttribute(
+        'href',
+        `/o/${t.org}/repos/invented/two`,
+      );
+      expect(within(two!).getByText(big)).toHaveAttribute(
+        'href',
+        `${PATH}/endpoints?state=ignored&repo=two&org=${t.org}`,
+      );
+      expect(two).toHaveTextContent(none);
+      expect(within(one!).getByText('7')).toHaveAttribute('href', `${PATH}/tests?state=skipped&repo=one&org=${t.org}`);
+      expect(screen.getByTestId('github-owner.by-repo.all.back')).toHaveAttribute('href', PATH);
+      cleanup();
+    }
+  });
+
+  it('has more than the ten of the overview and finds a repository by its name', async () => {
+    mount(await world(many()), SCREEN, ALL);
+    await waitFor(() => expect(lines()).toHaveLength(12));
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'r11' } });
+    await waitFor(() => expect(lines()).toHaveLength(1));
+    expect(lines()[0]).toHaveTextContent('r11');
+  });
+
+  it('asks the organization of the address alone, and each one where the address names none of the user', async () => {
+    const t = await world(page());
+    profile(t, [t.org, 'other']);
+    t.client.on('GET /v1/orgs/other/github/invented', () =>
+      page({ ignored_by_repo: [ignoredRow({ repo: 'invented/other' })] }),
+    );
+    mount(t, SCREEN, `${ALL}?org=other`);
+    await waitFor(() => expect(lines().map((line) => line.textContent)).toEqual([expect.stringContaining('other')]));
+    expect(t.client.of(`GET /v1/orgs/${t.org}/github/invented`)).toHaveLength(0);
+    cleanup();
+    mount(t, SCREEN, `${ALL}?org=foreign`);
+    await waitFor(() => expect(lines()).toHaveLength(2));
+  });
+
+  it('says that it reads, names a failed read with a way to read again, and keeps the rows of an older one', async () => {
+    const t = await world();
+    const first = held();
+    t.client.on(`GET /v1/orgs/${t.org}/github/invented`, () => first.answer);
+    const fail = () =>
+      t.client.on(`GET /v1/orgs/${t.org}/github/invented`, () => {
+        throw new HubError('unavailable', 503);
+      });
+    mount(t, SCREEN, ALL);
+    expect(await screen.findByTestId('github-owner.by-repo.all.loading')).toBeInTheDocument();
+    fail();
+    frame(t);
+    expect(await screen.findByTestId('github-owner.failed')).not.toHaveTextContent('it shows the last state');
+    expect(screen.queryByTestId('github-owner.by-repo.all.loading')).toBeNull();
+    t.client.on(`GET /v1/orgs/${t.org}/github/invented`, () => page());
+    fireEvent.click(screen.getByTestId('github-owner.retry'));
+    await waitFor(() => expect(lines()).toHaveLength(1));
+    expect(screen.queryByTestId('github-owner.failed')).toBeNull();
+    fail();
+    frame(t);
+    expect(await screen.findByTestId('github-owner.failed')).toHaveTextContent('it shows the last state');
+    expect(lines()).toHaveLength(1);
+  });
+
+  it('says the same sentence as the overview for an owner the user sees nothing of', async () => {
+    mount(await world(), SCREEN, ALL);
+    expect(await screen.findByTestId('github-owner.none')).toHaveTextContent('You see no maintained repository');
   });
 });

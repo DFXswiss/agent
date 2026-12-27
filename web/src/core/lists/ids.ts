@@ -35,6 +35,8 @@ export const LIST_IDS = [
   'repos.measuring',
   // the test runs, endpoints and ignored entries behind the figures of the page of a GitHub owner, 100 a page of the hub
   'github-owner.entries',
+  // every maintained repository of a GitHub owner with what it ignores, one answer of the hub (ADR-3234)
+  'github-owner.by-repo',
   // every repository of the open pull request overview of an organization (ADR-1516, at most 50; calm pages C4)
   'open-pulls.all',
   // the open pull requests of one repository of that overview, loaded in pages of 50 (ADR-1516 section 5)

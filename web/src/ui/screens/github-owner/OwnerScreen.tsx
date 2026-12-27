@@ -4,7 +4,8 @@
 // - The head names the owner with "On GitHub", then the seven figures of its maintained repositories, each a link to
 //   the rows it counts, a dash where the hub has no data, and one line how many repositories are not up to date.
 // - The table of the ignored (`IgnoredTable`, ADR-3234): per repository how many response times and tests it ignores,
-//   the most first as the hub orders them, each number a link to the entries behind it.
+//   the most first as the hub orders them, each number a link to the entries behind it; the first ten repositories,
+//   with "Show all" to their sub-page.
 // - The ignored test runs and endpoints, the soonest expiry first, at most five with "Show all" to their sub-page; an
 //   entry nobody repairs is marked.
 // - One card per repository: its pull requests by state, the CI of its branches, its open release pull requests with
@@ -58,6 +59,7 @@ import { repoPath } from '../repos/parts';
 import { ReleaseLines } from './holds';
 import {
   bareName,
+  byRepoPath,
   entriesPath,
   Expiry,
   FileNote,
@@ -193,7 +195,7 @@ function Summary({ page }: { readonly page: OwnerPage }) {
 
 /** A number of the table of the ignored: the link to its entries, when it was read, and why it is not the newest; words
  *  instead of a number where the repository keeps nothing of the kind, or while the hub knows none. */
-function Ignoring(props: { page: OwnerPage; row: IgnoredRow; kind: 'measurements' | 'tests'; now: number }) {
+export function Ignoring(props: { page: OwnerPage; row: IgnoredRow; kind: 'measurements' | 'tests'; now: number }) {
   const { page, row, kind, now } = props;
   const { t, locale } = useI18n();
   const cell: IgnoredCell = row[kind];
@@ -233,7 +235,7 @@ function Ignoring(props: { page: OwnerPage; row: IgnoredRow; kind: 'measurements
   );
 }
 
-/** How many response times and tests each repository ignores, in the order of the hub. */
+/** How many response times and tests each repository ignores, in the order of the hub: the first ten. */
 function IgnoredTable({ page, now }: { readonly page: OwnerPage; readonly now: number }) {
   const { t } = useI18n();
   const title = t('github-owner.by-repo.title');
@@ -268,10 +270,16 @@ function IgnoredTable({ page, now }: { readonly page: OwnerPage; readonly now: n
           label={title}
           columns={columns}
           rows={page.ignoredByRepo}
-          // every maintained repository stands in it: a closed list, as the cards below
-          limit={page.ignoredByRepo.length}
           getKey={(row) => row.repo}
           testId="github-owner.by-repo.table"
+        />
+      </div>
+      <div className="px-4">
+        {/* the hub sends one row per maintained repository, so its number of these is the size of the list */}
+        <Overview
+          total={page.totals.repos}
+          allTo={byRepoPath(page.owner, page.org)}
+          testId="github-owner.by-repo.all"
         />
       </div>
     </Card>
@@ -605,7 +613,10 @@ function show(reads: ReadonlyMap<string, Reads>, orgs: readonly string[]): Shown
 /** What the page shows of the owner (`show`); it stays while a live frame reads again, and each organization counts as
  *  soon as it answers. The state is of one owner and one set of organizations: `OwnerScreen` gives each its own `key`,
  *  so nothing a former visit read is ever shown again. */
-function useOwner(owner: string, orgs: string | null): { readonly found: Shown | null; readonly retry: () => void } {
+export function useOwner(
+  owner: string,
+  orgs: string | null,
+): { readonly found: Shown | null; readonly retry: () => void } {
   const { app } = useAppEnv();
   const changes = useAnyChange(orgs);
   const [attempt, setAttempt] = useState(0);
@@ -641,7 +652,7 @@ function useSection(orgs: readonly string[]): void {
 
 /** That the newest read of an organization failed, by its name; it stands above the figures of that organization, which
  *  are then those of an older read (`kept`), or above every other one while there are none. */
-function Failed(props: { org: string; code: string; kept: boolean; retry: () => void }) {
+export function Failed(props: { org: string; code: string; kept: boolean; retry: () => void }) {
   const { org, code, kept, retry } = props;
   const { app } = useAppEnv();
   const { t, error } = useI18n();
