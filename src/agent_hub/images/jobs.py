@@ -10,9 +10,8 @@ builds it changes, each only while it is free (`SKIP LOCKED`); the pass's own lo
 only when free, the latter after the reads of what the live builds hold and of the candidates, and held through the
 ranking, the claim and the write of one build to that transaction's commit, the audit lock with it, so a call that
 appends an audit row waits for one build at most and goes on before the next. No statement of a pass waits for a lock.
-Each pass binds
-the scheduler settings first (`agent_hub.scheduler.settings.bind`, as the central builds' job does), so the hold of a
-refusal its placement reads is `AGENT_HUB_REFUSAL_HOLD_SECONDS` of the hub. Nothing runs while the feature
+Each pass binds the scheduler settings first (`agent_hub.scheduler.settings.bind`, as the central builds' job does), so
+the hold of a refusal its placement reads is `AGENT_HUB_REFUSAL_HOLD_SECONDS` of the hub. Nothing runs while the feature
 `central_images` is off; switched on again, the loss check reaches every live build in turn."""
 
 from __future__ import annotations
