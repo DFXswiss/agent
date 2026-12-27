@@ -405,7 +405,9 @@ Size limits from `04-crypto.md` E8.
   - Its figures change only by `hub.session_figure_fold(rows)` (owner's rights, an advisory lock), which the job `analysis.session_figures` calls every 10 s in steps of at most 1000 delta rows.
     It leaves the changes of a session without a row until that row is there (`20261227042814_session_figure_waiting`), and those of a session whose row another transaction holds until a later pass, so it waits for no writer.
     A step looks at the first 20,000 waiting changes of sessions with a row (20 times its number of changes) and takes up to 1000 of sessions no other transaction holds (`20261227073010_session_figure_locked`).
-    So when changes of held sessions fill these 20,000, or nearly, the changes behind them wait for a later pass; after that transaction ended a pass takes the changes in their order, at most 1000 steps of 1000, so more than a million in front take several passes. Every read adds the waiting changes, so the figures are right meanwhile.
+    So when changes of held sessions fill these 20,000, or nearly, the changes behind them wait for a later pass.
+    After that transaction ended a pass takes the changes in their order, at most 1000 steps of 1000, so more than a million in front take several passes.
+    Every read adds the waiting changes, so the figures are right meanwhile.
     The changes of sessions without a row do not count among the 20,000, so a step takes longer the more of them lie in front; no code of the hub deletes a session.
   - Writer gets `SELECT` only; derived, so no export carries it (`agent_hub.backup.tables.EXCLUDED`) and the triggers fill it again in a restore.
   - Notes: `GET /v1/device/workgroups/{wg}/usage` reads its figures from it (`agent_hub.analysis.figures`).
