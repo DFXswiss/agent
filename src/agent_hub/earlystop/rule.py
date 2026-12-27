@@ -248,7 +248,7 @@ is no open work: "the pull request is open and ready for review" names where a t
 "still" ("the timing test is still open"). The plural "TODOs" is not a recognised wording of open work, as on develop.
 So "there are no TODOs in the diff" is no early stop, and neither is "not all TODOs are done yet" (#2310, Review 1)."""
 _NO_CAUSE = rf"(?!{_QUESTION_TEXT}|{_ANNOUNCED_TEXT}|{_OPEN_WORK})"
-"""At every character of a gap in what `_NEGATED` takes out since #3282 (`_KEPT_TODO`, `_QUOTED`, `_WORK_ON_WAITS`): no
+"""At every character of a gap in what `_NEGATED` takes out since #3282 (`_QUOTED`, `_WORK_ON_WAITS`): no
 question, no announced step and no open work begins there, so none of them is taken out unread."""
 _REPORT = (
     rf"^(?!.*?(?:{_QUESTION_TEXT}|{_ANNOUNCED_TEXT}|{_OPEN_WORK}|\?|\bopen\s+for\b|\boffen\b|\bstill\b"
@@ -277,14 +277,17 @@ _QUOTED = (
 """A short text in double quotes, such as the label of a button (the card "Waiting for you" shows ten rows):
 `_NEGATED` takes it out, since it says nothing about the task; one that holds a cause of the rule stays in (the step is
 marked "not done", the checklist says "Migration: TODO")."""
-_TODO_GAP = rf"(?:(?!\b(?:because|since|still|and|but|open|missing)\b|\s-\s){_NO_CAUSE}[^,;:.(?\u2013\u2014]){{0,80}}"
+_TODO_ID = r"(?:\s+#?(?=[a-z-]*\d)[\w-]+)?"
 _KEPT_TODO = (
-    rf"\bi\s+did(?:\s+not|n['\u2019]t)\s+drop\s+the\s+to-?do\b{_TODO_GAP}"
-    r"(?:,?\s*(?:because|since)\s+only\s+a\s+person\s+\w+\s+\w+)?"
-    rf"|\bthe\s+to-?do\b{_TODO_GAP}?\bdoes\s+not\s+apply\s+any\s?more\b"
+    rf"\bi\s+did(?:\s+not|n['\u2019]t)\s+drop\s+the\s+to-?do{_TODO_ID}"
+    r"(?:,?\s*(?:because|since)\s+only\s+a\s+person\s+(?:(?:can|may)\s+)?drops?\s+(?:one|it|to-?dos))?\s*[.!]?\s*$"
+    rf"|\bthe\s+to-?do{_TODO_ID}\s+does\s+not\s+apply\s+any\s?more"
+    r"(?=\s*[.!]?\s*$|,?\s*(?:because|since)\b(?!.*(?:\b(?:but|and)\b|[;:\u2013\u2014]|\s-\s)))"
 )
 """What the entry of `task.todo_drop` asks a session to say of a to-do that does not apply any more, since only a person
-drops one: no open work."""
+drops one: no open work. Between the words stands at most the ID of the to-do. The first form is the whole rest of the
+sentence, with no reason but that one; after the second only its reason follows, without a further clause. So "I did not
+drop the to-do 42, because it needs a test." stays open work."""
 _WORK_ON_WAITS = (
     r"\b(?:no\s+longer|never|not|\w+n['\u2019]t|without|nothing(?:\s+is)?"
     rf"|(?:no|none\s+of)(?:\s+{_NO_CAUSE}\w+){{1,3}}?)\s+"
@@ -295,7 +298,8 @@ _WORK_ON_WAITS = (
     rf"|\b(?:brauch|benötig)(?:t|e|en)\s+(?:{_NO_CAUSE}\w+\s+){{0,4}}?deine"
     r"\s+(?:entscheidung|wahl|freigabe|bestätigung)\s+nicht\b(?!\s+nur\b)"
     r"|\bthe\s+(?:hub|page|card|gate|guard|dialog|app|endpoint)\s+now\s+"
-    r"(?:(?:waits?\s+for|needs?|requires?)\s+(?:a\s+person|the\s+owner)(?:['\u2019]s\s+\w+)?"
+    r"(?:(?:waits?\s+for|needs?|requires?)\s+(?:a\s+person|the\s+owner)"
+    rf"(?:['\u2019]s\s+{_NO_CAUSE}\w+)?"
     rf"|shows?\s+(?:(?!(?:and|but|or)\b){_NO_CAUSE}\w+\s+){{0,8}}?waits?\s+for\s+(?:you|a\s+person|the\s+owner)\b)"
 )
 """Finished work that is about waiting: a wait it ended ("the merge no longer waits for a person"), a wait or a need

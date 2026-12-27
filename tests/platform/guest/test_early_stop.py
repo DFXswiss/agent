@@ -228,6 +228,14 @@ def cause(text: str) -> str | None:
         ("I did not drop the to-do 42: the migration is not finished.", "open"),
         ("The to-do 42: I will check whether it does not apply any more.", "announced"),
         ("The to-do 42 is not implemented, but the other does not apply any more.", "open"),
+        ("I did not drop the to-do 42, because the test for it has to be written.", "open"),
+        ("I did not drop the to-do 42, because it still needs a test.", "open"),
+        ("I did not drop the to-do 42, because its fix belongs in a later pull request.", "open"),
+        ("I did not drop the to-do and did not finish it.", "open"),
+        ("The to-do 42 does not apply any more, but its test has to be written.", "open"),
+        ("The to-do 42 does not apply any more, because the file is gone; its test has to be written.", "open"),
+        ("The to-do 42 needs a new test where the old one does not apply any more.", "open"),
+        ("The hub now requires the owner's TODO.", "open"),
         ('The checklist still says "Migration: TODO".', "open"),
         ('The file says "parser: to-do, later".', "open"),
         # no gap of what is taken out holds open work
@@ -344,6 +352,8 @@ def test_a_partial_result_worded_otherwise_is_read_as_finished_as_on_develop(tex
         "I did not turn the switch on in prd, because CONTRIBUTING.md requires the owner's approval for it.",
         "I did not drop the to-do 01a2b928, because only a person drops one.",
         "The to-do 01a2b928 does not apply any more, because the file is gone.",
+        "The to-do 01a2b928-ce88 does not apply any more.",
+        "I did not drop the to-do 01a2b928.",
         # ... nor what a product does with its users, or a text it quotes
         "Added a select option to the form.",
         'The card "Waiting for you" now shows ten rows.',
