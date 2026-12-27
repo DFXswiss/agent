@@ -18,6 +18,7 @@ import { credWorld, type CredWorld } from '../core/credentials/world';
 import { T0 } from '../core/log/world';
 import { taskRow } from '../core/tasks/world';
 import { mount } from './chat-world';
+import { readOn } from './reach';
 
 const NOW = T0 + 10 * 60_000;
 const iso = (at: number) => new Date(at).toISOString();
@@ -187,7 +188,7 @@ describe('the sessions of every person', () => {
     expect(within(row(S5)).getByTestId('subusage.session.task.text')).toHaveTextContent('Loading the task…');
     await waitFor(() => expect(t.client.of(`GET /v1/scopes/${t.wg}/events`).length).toBeGreaterThan(0));
     // the rest is shown by a control, not by a command
-    fireEvent.click(screen.getByTestId('subusage.sessions.rows.older'));
+    readOn('subusage.sessions.rows');
     expect(screen.getAllByTestId('subusage.session')).toHaveLength(12);
     expect(screen.getByTestId('subusage.session.cut')).toHaveTextContent('The hub lists the latest 500 sessions');
     expect(screen.getByRole('main')).not.toHaveTextContent('agent-platform');

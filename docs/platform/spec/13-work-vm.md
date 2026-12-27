@@ -131,6 +131,9 @@ time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views,
   A device without those figures holds one open grant at a time, since the hub could not count several grants against its disk.
   A move weighs the bookings of at most four targets (`starts.WEIGHED`), the least occupied first among those with room by their reported RAM; when none of them has room after its bookings, the start stays on the caller's device.
   Polls keep waiting tickets alive for thirty seconds, and every answer renews the lease.
+  A judgement takes the placement lock alone, never the global audit lock.
+  A poll that meets the held placement lock or a held row of its start does not wait for it (ML-19): its ticket is judged right after the answer, which names in `poll_after_ms` how soon the runner asks again (`agent_hub.capacity.later`).
+  A first poll that cannot even write its ticket leaves none, and only the runner's next poll opens it: a start given up meanwhile is never placed.
   The disk decides like the RAM (WORK-DISK): a start whose disk does not fit the caller's device now gets no grant there, holds neither its grant nor its turn, and is weighed for a move to a device where it fits now.
   A start that no device the session may use can ever hold ends at once with `impossible` and a message that names the disk; a wait for the disk or for a move ends after 300 s with `impossible` and the reason `wait` (`starts.BACKSTOP`).
   The time a release request holds the caller's device closed does not count for that bound nor for the runner's own queue deadline (`starts._rollout`, at most 60 minutes of the pause, [ADR-3021](../adr/3021-a-restart-never-throws-away-a-test-run.md)).
@@ -1452,6 +1455,7 @@ A copy can keep a hung VM out of the alarm for at most the hub's `own_ask_max_s`
   An implicit request (`workvm_exec` without a VM) has no operation
   row, so it shows no countdown; the panel switches to `running` with the `created` event.
 - Since [ADR-3022](../adr/3022-what-the-hub-stops-keeping.md) the panel has the states `starting` (an open `workvm.request`), `measured` (the work VM the hub measured last for the session: ID, runtime, CPU, memory, last measurement), `none` (none measured) and `loading`, and says that commands in a work VM are not logged.
+  When the hub cut its list of the task's work VMs (1,000), a session none of the listed ones belongs to reads `unlisted` instead of `none`, and the time of a session is named "at least".
 - No release button (decision UI-1): operations are requested only by the session's device
   (`POST /v1/device/operations`); a user-initiated `workvm.release` needs a hub route, a right and a runner path for
   user-origin requests.
@@ -1730,6 +1734,7 @@ it runs on the device whose controller holds its head archive.
   `test.run`, of a CI check (`.agent/ci.json`) and of a central build rule is at most 5280, the bound less both
   windows (`run_lifetime.TIMEOUT_MAX_SECONDS`); a larger one is refused with a text that names the limit (§12.1,
   16-ci-runners.md §18.1, 04-crypto.md §4.15i), never cut.
+  The one exception is `.agent/ci.json` (addendum of 2026-12-27): a value from 5281 to 21600, the maximum before that limit, is read as 5280, since the base branch of the pull request that corrects it may still hold it.
   Stored records keep their former bounds and stay readable: the stored parameters and events of a run (86400), the
   build orders of the device state (21600), the sealed order of a placed run (86400) and a check order at the CI area
   (21600, `ci/area.py` `ORDER_TIMEOUT_MAX`); such a value from before the rule is cut by the bound like any other.

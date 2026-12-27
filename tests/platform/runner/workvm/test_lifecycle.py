@@ -592,7 +592,7 @@ def test_a_new_vm_ended_during_its_start_never_counts_as_running(world: World) -
             await vms.obtain(session(), scope="run", cpus=4)
         return refused.value.code
 
-    assert world.run(body) == "upstream_error"
+    assert world.run(body) == "workvm_unavailable"
     assert [row["state"] for row in rows(world)] == ["deleted"]
     assert not world.instances
 
@@ -1261,7 +1261,8 @@ def test_an_old_row_deletes_no_vm_that_came_up_since(world: World, monkeypatch: 
 
     async def late(db: Any, *states: str) -> list[WorkVm]:
         rows_then = await live(db, *states)
-        if "starting" in states:
+        reader = asyncio.current_task()
+        if reader is not None and reader.get_name().endswith("guard rows"):  # the request reads rows as well
             seen["read"].set()
             await seen["up"].wait()
         return rows_then

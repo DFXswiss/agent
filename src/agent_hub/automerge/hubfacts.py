@@ -154,6 +154,7 @@ from agent_hub.automerge import (
     declared,
     heldchecks,
     holds,
+    mergerules,
     release_hold,
     review_columns,
     selfmerge,
@@ -1212,7 +1213,7 @@ SUMMARY_BOTH = "summary_both"
 its repository requires, the English and the German one (`rules.text.wording`). False holds Ready alone
 (`conditions.ready_wanted`, `agent_hub.operations.readying.refusal_of`); a merge never asks it, so it is no part of the
 facts key (`facts_of`). Kept facts built before it lack it, which holds nothing."""
-TEXT_VERSION = "summary-words"
+TEXT_VERSION = "summary-marks"
 """The version of the text check (`rules.text`): a new one has the title and text of every open pull request judged
 once more (`agent_hub.contexts.watch.text_mark`), so the task of one that breaks a new rule is told although nothing
 of the pull request moved (ADR-702, amendment of 2026-12-26)."""
@@ -1538,10 +1539,11 @@ builds them anyway, and the changes keep every build. One that cannot be merged 
 `REBUILD_UNMERGEABLE_S`: two minutes before."""
 _RENEWABLE = (
     "(p.review1_on_head AND p.review1_result = 'no_defect' AND ((p.review2_on_head AND p.review2_result = 'no_defect')"
-    " OR (lower(r.full_name) || ' ' || p.base) = ANY(%(review2_after)s::text[])) AND f.built_at < %(renew)s)"
+    " OR (%(self_merge)s AND " + mergerules.NAMED + ")) AND f.built_at < %(renew)s)"
 )
 """A pull request whose reviews of its current head are clean and whose facts expire soon or did (`RENEW_S`): both, or
-Review 1 alone where Review 2 follows the merge (`selfmerge.REVIEW2_AFTER`, `_params`). Whatever its checks say and
+Review 1 alone where the setting of the repository and the base names it (`mergerules.NAMED`, whoever's pull request
+it is; `_params`: only while the hub merges by itself). Whatever its checks say and
 whether it changed since, so its decision always names what holds it."""
 _RENEWAL_RANK = _RANK.replace(f" WHEN {_CHANGED} THEN 3", f" WHEN {_RENEWABLE} THEN 2.5 WHEN {_CHANGED} THEN 3", 1)
 """`_RANK` with the renewals (`_RENEWABLE`) right before the mere changes (rank 3), for a build on a renewal's turn
@@ -1680,10 +1682,10 @@ class Due:
 
 
 def _params(now: datetime) -> dict[str, Any]:
-    """The times of `_STALE`, `_FAILED`, `_RETRYING` and `_RENEWABLE`, and the repositories and bases whose Review 2
-    follows the merge (`selfmerge.review2_after`), none while its switch is off."""
+    """The times of `_STALE`, `_FAILED`, `_RETRYING` and `_RENEWABLE`, and whether the hub merges by itself, without
+    which no Review 2 follows a merge (`selfmerge.on`)."""
     return {
-        "review2_after": [f"{repo} {base}" for repo, base in sorted(selfmerge.REVIEW2_AFTER)] if selfmerge.on() else [],
+        "self_merge": selfmerge.on(),
         "stale": now - timedelta(seconds=REBUILD_S),
         "stale_unmergeable": now - timedelta(seconds=REBUILD_UNMERGEABLE_S),
         "retry": now - timedelta(seconds=FAILED_RETRY_S),
@@ -2499,10 +2501,11 @@ def facts_of(found: Kept, conditions: Conditions, *, records: bool = False) -> F
     newer than it (`review_columns.released`), and the facts key follows them."""
     facts = dict(found.facts)
     alone = (REVIEW2_MODEL_READ, READY_HOLD, LIGHT_UNREAD, release_hold.KEY, check_details.KEY)
-    for name in (*alone, MIGRATIONS_UNREAD, checks.LIFECYCLE_OPEN, checks.IGNORED, GITHUB_MERGE, holds.AFTER_PULLS):
+    kept_apart = (checks.LIFECYCLE_OPEN, checks.IGNORED, GITHUB_MERGE, holds.AFTER_PULLS, mergerules.KEY)
+    for name in (*alone, MIGRATIONS_UNREAD, *kept_apart):
         # the Ready rule's, the light start's, a resting task's, the release executor's, the tree's or the release
         # page's alone: never part of auto-merge's key or decision; of the named earlier pull requests only
-        # `earlier_open` is
+        # `earlier_open` is, and the setting of the merge is a condition, no fact (`selfmerge.review2_after`)
         facts.pop(name, None)
     if records:
         reviewed = review_columns.words(found.reviews) if found.reviews is not None else ("missing", "missing")

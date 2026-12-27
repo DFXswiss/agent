@@ -3,18 +3,23 @@ oldest first, each at most once.
 
 1. A claim older than `STUCK` was left by a hub that stopped after the call or before it recorded the outcome: it ends
    `unsettled` `no_outcome` and is never sent again (`SETTLE`).
-2. Each of at most `LIMIT` queued requests (`QUEUED`) is held by its primary key without waiting (`HELD`) and judged
-   once more as at the request (`store.judge`), because the branch, the review, the user's right and the slot may have
-   changed meanwhile: `refused` with the reason (`rights_lost` for a lost right, `run_changed` for a run with a newer
-   attempt, `no_open_pull` when the branch belongs to another pull request than the one the request names,
-   `led_by_other` when another orchestrator leads that one by now, `expired` after `store.OPEN_FOR`). While the hub
-   cannot write for the organization (`sender.Sender.held`) the request waits. Otherwise the claim is committed before
-   the call.
+2. Each queued request (`QUEUED`, in pages of `LIMIT`, until `LIMIT` of them did more than wait) is held by its primary
+   key without waiting (`HELD`) and judged once more as at the request (`store.judge`), because the branch, the review,
+   the user's right and the slot may have changed meanwhile: `refused` with the reason (`rights_lost` for a lost right,
+   `run_changed` for a run with a newer attempt, `no_open_pull` when the branch belongs to another pull request than the
+   one the request names, `led_by_other` when another orchestrator leads that one by now, `expired` after
+   `store.OPEN_FOR`). While the hub cannot write in the repository (`sender.Sender.held`: no writer for the
+   organization, or GitHub's answer does not decide on the repository yet) the request waits, and the next pages of the
+   pass leave out the other requests of that repository which have not expired: however many wait, they never hold a
+   request of another repository (ADR-2842), and a pass reads at most one page of waiting requests per repository.
+   Otherwise the claim is committed before the call.
 3. Outside every transaction the write (`sender.Sender.send`). Once it holds its token, right before the call to
    GitHub, the whole judgement of step 2 runs once more on the claimed row (`_gone`), since the token may have taken its
    time: the right, the repository, the pull request with its review and lead, the exact attempt of a re-run and the
    slot, which the claimed request itself does not hold. What no longer applies ends `refused` with the reason of
-   step 2, and nothing is sent. Another transaction records the end on the claimed row.
+   step 2, and nothing is sent. Another transaction records the end on the claimed row. When the writer answers
+   `sender.WAITING` (GitHub's answer no longer decides on the repository, nothing was sent), that transaction gives the
+   claim back instead (`RELEASE`): the request is `queued` again and waits as in step 2, without an audit row.
 
 Every end is audited with the user and the agent that asked.
 """
@@ -24,7 +29,7 @@ from __future__ import annotations
 import logging
 import time
 from collections.abc import Callable
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -36,7 +41,7 @@ from agent_hub.orchestration.holder import Holder
 from agent_hub.orchestration.store import Target as Led
 
 from . import catalog, routes, store, target
-from .sender import REFUSED, UNSETTLED, Order, Outcome, Sender
+from .sender import REFUSED, UNSETTLED, WAITING, Order, Outcome, Sender
 
 LOG = logging.getLogger("agent_hub.workflowruns")
 INTERVAL_SECONDS = 5.0
@@ -44,12 +49,24 @@ LIMIT = 20
 STUCK = timedelta(minutes=15)
 """How long a claim may stay without an outcome, as `agent_hub.records.outside_write.STUCK`: far beyond the bounded
 call."""
-QUEUED = "SELECT id FROM hub.workflow_run_request WHERE state = 'queued' ORDER BY created_at, id LIMIT %s"
+QUEUED = (
+    "SELECT id, org_id, repo, created_at FROM hub.workflow_run_request WHERE state = 'queued'"
+    " AND (created_at, id) > (%(after)s, %(last)s) AND NOT (created_at > %(open)s AND (org_id, repo) IN"
+    " (SELECT w.org_id, w.repo FROM unnest(%(orgs)s::uuid[], %(repos)s::text[]) AS w (org_id, repo)))"
+    " ORDER BY created_at, id LIMIT %(limit)s"
+)
+"""The next page of queued requests after a position (`after`, `last`), without those of the repositories found waiting
+(`orgs` and `repos`, pair by pair) that were asked after `open` and so have not expired: a walk of the partial index
+`workflow_run_request_queued`."""
+FIRST = (datetime.min.replace(tzinfo=UTC), UUID(int=0))
+"""The position before every request."""
 HELD = (
     f"SELECT {store.COLUMNS} FROM hub.workflow_run_request WHERE id = %s AND state = 'queued'"
     " FOR NO KEY UPDATE SKIP LOCKED"
 )
 CLAIM = "UPDATE hub.workflow_run_request SET state = 'claimed', claimed_at = %s, head_sha = %s WHERE id = %s"
+RELEASE = "UPDATE hub.workflow_run_request SET state = 'queued', claimed_at = NULL WHERE id = %s AND state = 'claimed'"
+"""A claim whose write sent nothing and may still be sent (`sender.WAITING`)."""
 END = (
     "UPDATE hub.workflow_run_request SET state = %s, reason = %s, made_run_id = %s, ended_at = %s"
     " WHERE id = %s AND state = %s"
@@ -150,8 +167,8 @@ def _claim(connection: Any, ident: UUID, now: datetime, switches: store.Switches
     row = connection.execute(HELD, (ident,)).fetchone()
     if row is None:
         return "locked", None, None
-    if sender.held(row[1]) is not None and row[17] > now - store.OPEN_FOR:
-        return "waiting", None, None
+    if sender.held(row[1], row[2]) is not None and row[17] > now - store.OPEN_FOR:
+        return WAITING, None, None
     order = _judged(connection, row, now, switches)
     if isinstance(order, str):
         return _end(connection, row, Outcome(REFUSED, order), now, before="queued"), None, None
@@ -178,6 +195,9 @@ def _one(pool: Any, ident: UUID, clock: Callable[[], datetime], switches: store.
             LOG.exception("workflowruns.send request=%s: the write failed", ident)
             outcome = Outcome(UNSETTLED, "failed")
         with transaction(pool) as connection:
+            if outcome.state == WAITING:
+                connection.execute(RELEASE, (ident,))
+                return WAITING
             return _end(connection, row, outcome, clock(), before="claimed")
     except Exception:  # one request's failure never stops the others; a claim is never sent again
         LOG.exception("workflowruns.send request=%s failed", ident)
@@ -203,6 +223,17 @@ def _settle(pool: Any, now: datetime) -> int:
     return len(rows)
 
 
+def _page(pool: Any, after: tuple[datetime, UUID], waiting: set[tuple[UUID, str]], now: datetime) -> list[Any]:
+    """The next page of queued requests of a pass (`QUEUED`)."""
+    pairs = sorted(waiting)
+    values = {"after": after[0], "last": after[1], "open": now - store.OPEN_FOR, "limit": LIMIT}
+    with transaction(pool) as connection:
+        found: list[Any] = connection.execute(
+            QUEUED, {**values, "orgs": [org for org, _ in pairs], "repos": [repo for _, repo in pairs]}
+        ).fetchall()
+    return found
+
+
 def run_pass(pool: Any, now: datetime, switches: store.Switches, sender: Any) -> dict[str, int]:
     """One pass (module docstring) begun at `now`; the count of each outcome. The calls of a pass take time, so each
     request is judged at the time it is taken."""
@@ -213,11 +244,21 @@ def run_pass(pool: Any, now: datetime, switches: store.Switches, sender: Any) ->
 
     settled = _settle(pool, now)
     counted = {UNSETTLED: settled} if settled else {}
-    with transaction(pool) as connection:
-        rows = connection.execute(QUEUED, (LIMIT,)).fetchall()
-    for (ident,) in rows:
-        name = _one(pool, ident, clock, switches, sender)
-        counted[name] = counted.get(name, 0) + 1
+    after, handled, waiting = FIRST, 0, set[tuple[UUID, str]]()
+    while handled < LIMIT:
+        rows = _page(pool, after, waiting, clock())
+        for ident, org, repo, created in rows:
+            name = _one(pool, ident, clock, switches, sender)
+            counted[name] = counted.get(name, 0) + 1
+            after = (created, ident)
+            if name == WAITING:
+                waiting.add((org, repo))
+                continue
+            handled += 1
+            if handled >= LIMIT:
+                break
+        if len(rows) < LIMIT:
+            break
     if counted:
         LOG.info("workflowruns.send %s", " ".join(f"{name}={count}" for name, count in sorted(counted.items())))
     return counted

@@ -140,6 +140,7 @@ import { CapacityBadge } from '../devices/CapacityBadge';
 import { wholeGib } from '../devices/Capacity';
 import { LoadFigure } from '../devices/LoadFigure';
 import { RunnerBelow } from '../devices/RunnerBelow';
+import { FeaturesDiffer } from '../devices/FeaturesDiffer';
 import { StartFailing } from '../devices/StartFailing';
 import { NotAvailable } from '../errors/pages';
 import { ActionDialog, BUTTON, DANGER } from '../members/ActionDialog';
@@ -437,6 +438,8 @@ function DeviceState({ device }: { readonly device: FleetDevice }) {
       <RunnerOutdated device={device} />
       {/* rule E-78 point 6: its starts keep failing, the hub places no new session there - the device card's badge */}
       <StartFailing failures={device.start_failures} testId="platform-fleet.device.start-failing" />
+      {/* rule E-78: runner devices are interchangeable, the hub names the features by which this one differs */}
+      <FeaturesDiffer difference={device.feature_difference} testId="platform-fleet.device.features-differ" />
       {device.state !== 'active' && (
         <StateLabel
           label={t(
@@ -897,11 +900,13 @@ function Tile(props: {
   /** null or absent: no line (FLEET-ASSIGNMENT: `hints` gives null when the hub sent none of its parts). */
   readonly hint?: string | null;
   readonly tone?: Tone;
+  /** From `lg` the tile takes two columns of the row, for a long line below its figure. */
+  readonly wide?: boolean;
 }) {
   const units = useUnits();
   const tone = props.tone ?? 'neutral';
   return (
-    <div className={TILE} data-testid={`platform-fleet.tile.${props.id}`}>
+    <div className={props.wide ? `${TILE} lg:col-span-2` : TILE} data-testid={`platform-fleet.tile.${props.id}`}>
       <span className="min-w-0 text-xs leading-4 text-gray-600">{props.label}</span>
       <span
         className={`justify-self-end text-xl font-bold tabular-nums tracking-tight md:justify-self-start md:self-end md:text-[32px] md:leading-none ${TONE_TEXT[tone]}`}
@@ -1213,6 +1218,9 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
             id="active"
             label={t('platform-fleet.figure.active')}
             value={counts.activeSessions}
+            // the work and what waits stand below the figure: in one column that line had six rows and made every tile,
+            // and so the page, higher than ADR-796 C2 allows
+            wide={work !== null}
             hint={hints(
               counts.activeVms === null
                 ? null
@@ -2054,6 +2062,7 @@ function Group(props: {
             size={VM_FIRST}
             page={VM_PAGE}
             maxRows={VM_MAX_ROWS}
+            byHand
             testId={`platform-fleet.vms.${entry.group}`}
             className="flex min-w-0 flex-col divide-y divide-gray-100"
             rowClassName="min-w-0 py-2"

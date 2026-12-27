@@ -112,6 +112,11 @@ def every_list() -> Iterator[None]:
         _ALL.reset(token)
 
 
+def every_list_runs() -> bool:
+    """Inside a block of `every_list`: the statements run for their plans, in a transaction that may write nothing."""
+    return _ALL.get()
+
+
 @functools.lru_cache(maxsize=256)
 def _counting(queries: tuple[str, ...]) -> tuple[str, tuple[tuple[tuple[str, int | str], ...], ...]]:
     """The one statement that counts the rows of each of `queries`, and per query the names its values get in it. The

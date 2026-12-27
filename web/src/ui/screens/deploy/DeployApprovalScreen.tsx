@@ -466,7 +466,6 @@ function AllKeys({
       sorts={sorts}
       searchLabel={t('deploy.keys.all.search')}
       searchPlaceholder={t('deploy.keys.all.search')}
-      byScroll
       ready={ready !== null}
       testId="deploy.all"
       intro={

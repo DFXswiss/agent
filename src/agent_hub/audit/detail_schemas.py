@@ -2764,6 +2764,17 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["person_id"],
     },
+    "org.merge_rule": {
+        "properties": {
+            "repository": [{"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,38}/[a-z0-9._-]{1,100}$"}],
+            "base": [{"type": "string", "minLength": 1, "maxLength": 255}],
+            "before_merge_after": [{"type": "string", "enum": ["review1", "both"]}],
+            "before_pulls": [{"type": "string", "enum": ["all", "admins"]}],
+            "merge_after": [{"type": "string", "enum": ["review1", "both"]}],
+            "pulls": [{"type": "string", "enum": ["all", "admins"]}],
+        },
+        "required": ["repository", "base", "before_merge_after", "before_pulls", "merge_after", "pulls"],
+    },
     "org.pull_overview": {
         "properties": {
             "before_count": [{"type": "integer", "minimum": 0, "maximum": 50}],
@@ -3630,6 +3641,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.org.measuring_runs": {"properties": {}, "required": []},
     "read.org.merge_freeze": {"properties": {}, "required": []},
     "read.org.merge_managers": {"properties": {}, "required": []},
+    "read.org.merge_rules": {"properties": {}, "required": []},
     "read.org.models": {"properties": {}, "required": []},
     "read.org.people.agents": {"properties": {}, "required": []},
     "read.org.pr_intents": {"properties": {}, "required": []},
@@ -3668,6 +3680,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.org.subscriptions": {"properties": {}, "required": []},
     "read.org.support": {"properties": {}, "required": []},
     "read.org.task_handling": {"properties": {}, "required": []},
+    "read.org.tasks": {"properties": {}, "required": []},
     "read.org.tasks.counts": {"properties": {}, "required": []},
     "read.org.tasks.counts.status": {"properties": {}, "required": []},
     "read.org.topic.boards": {"properties": {}, "required": []},
@@ -5718,7 +5731,14 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "reason": [
                 {
                     "type": "string",
-                    "enum": ["client_left", "device_left", "record_invalid", "record_too_large", "expired"],
+                    "enum": [
+                        "client_left",
+                        "device_left",
+                        "record_invalid",
+                        "record_too_large",
+                        "expired",
+                        "key_ended",
+                    ],
                 }
             ],
             "seconds": [{"type": "integer", "minimum": 0}],

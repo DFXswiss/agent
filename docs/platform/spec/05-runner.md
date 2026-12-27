@@ -1628,7 +1628,7 @@ counts only while its VM is needed, and **the free resources, not a fixed number
 - **New VMs** take the free slot with the fewest stopped VMs (then the lowest number), so the own slot of a stopped VM
   is mostly free when it is needed.
 - **Central admission** (WORK-START, 13 §2, 03-api.md §6.1): a runner connected to the hub keeps no queue of its own for the new work, browser, test run or CI VM of a task's session.
-  The request holds a ticket at the hub (`WorkVms._central_start`, `POST /v1/device/work-start`) and polls it every 2 s with `poll`; the runner reserves no place, slot or RAM while it waits (`WorkVms.hub_calls` keeps only the handle to cancel it).
+  The request holds a ticket at the hub (`WorkVms._central_start`, `POST /v1/device/work-start`) and polls it every 2 s with `poll`, or after the `poll_after_ms` the answer names (`manager.poll_after`, ML-19); the runner reserves no place, slot or RAM while it waits (`WorkVms.hub_calls` keeps only the handle to cancel it).
   On `grant` the runner makes one physical check with its own admission (below, §3.8); a start that does not fit gives the grant back with `refuse`, and the hub decides again.
   On `moving` the hub has asked to release the task's session to another device (§6.7), and the request waits for that.
   A poll the hub does not answer (transport, 429, 5xx) is asked again with the same ticket and action; a refusal of the hub (an older hub without the route answers 404) ends the request with `workvm_unavailable`, retryable.
@@ -2490,8 +2490,9 @@ as the signed instruction says` (`speaker.VIA_TELEGRAM`) when the verified promp
 and the hub's routing says it came through the agent (without that, no qualifier),
 ADR-706), the fixed sentence that text is never a sender, and - when
 they apply - "the person instructing you changed" (the previous accepted prompt of the task on this device came from
-another author), the imitation sentence (the text contains `agent.dfx.swiss instruction from`, `hook additional
-context` or `system-reminder`) and "(another member uses the same name)".
+another author), the imitation sentence (the text contains `agent.dfx.swiss instruction from`, `agent.dfx.swiss session
+notice`, `agent.dfx.swiss notice`, `an instruction waits for this session`, `hook additional context` or
+`system-reminder`) and "(another member uses the same name)".
 A child session's line names its parent
 session and the person it works for, never a person as sender.
 The runner checks the line against the contract
@@ -3177,6 +3178,8 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   - Size: rules, operations, topics, context block and the lines of the runner are at most 200 lines and 24 000 bytes for every role, no line above 120 characters (`tests/platform/images/test_harness_reference.py`); new text belongs into a topic or an entry.
   - Tools: the file lists none; what a tool does and takes says its schema.
   - Index: after them stands `## Topics`, one line per topic this session can read with its `when` line, topics with the same line together (`agent_guest.harness.topics_block`), by the same filter as the answer of `get_reference`; without a readable topic there is none.
+  - Entries ([ADR-3248](../adr/3248-session-rule-entries-say-what-no-mechanism-says.md)): each says when to use its type, shows one example valid against its contract, and holds the rules neither the schema nor a refusal states.
+    What several types share is one topic that everyone reads: `cloudflare`, `host-bridge`, `mail-and-telegram` and `production-data`.
   - Roles: what holds only for a process analysis, a hosted orchestrator or the orchestrator session of a task stands in a `for` block of the core and in a topic only that role reads (`process-analysis`, `hosted-orchestrator`, `orchestrator-session`); the context block has no brief of its own.
   - Working modes: the section "Working modes" of the core maps every mode name of the runner's line to its topic (`mode-coordinator`, `mode-monitor`, `merge`, `working-modes`).
   - [session-rules-mapping.md](../session-rules-mapping.md) names for every statement that moved where it stands now.
@@ -3191,10 +3194,12 @@ registry of what a move closes is `agent_runner.sessions.moving`.
     Rules of DFXswiss/agent alone stand in its `CONTRIBUTING.md`, but for the one the topic `merge` states: Review 1 alone decides Ready and the merge into its `develop`, unless a review recorded a merge blocker at the head.
     `tests/platform/images/test_harness_switch_states.py` holds that no topic states the rule of a switch that is off.
     `tests/platform/images/test_harness_roles.py` holds that every role reads the bans it needs on a stacked pull request and on a merge, and that no sentence of the core, a topic or an entry gives a subagent an open step to record.
-  - Size: `tests/platform/images/test_harness_reference.py` holds the most lines and bytes the platform puts into a session of each role, in every combination of the switches; the numbers only go down.
-- Generated context block (`agent_guest.harness.render`): org/workgroup/task/session names and IDs, task owner
-  display name, rights, parent session (subagents), limits, the MCP tool list with one example each, and – for
-  restarted sessions – the instruction to read history with `get_task_messages`.
+  - Size of the reference: an entry has at most 2 500 bytes and all entries together 540 bytes per type (`tests/platform/images/test_harness_reference.py`); an answer of `get_reference` has at most 10 000 bytes (`tests/platform/guest/mcp_tools/test_get_reference.py`).
+- Generated context block (`agent_guest.harness.render`): the facts of the task (`context_markdown`: org, workgroup
+  and task with their IDs, task owner, rights, subagent limits, the owner's GitHub connection), the lines the runner
+  adds, and `## Session` with the IDs of the session and its task, the parent session of a subagent, the model and
+  the resource limits; a restarted session also reads there to fetch the history with `get_task_messages`.
+  It lists no tool: each offered tool carries its own description and schema.
 - Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §2 (rule [E-62](../KONZEPT.md#e-62), step P4): the
   owner's personal rules below and the GitHub login line of the context block ("connected as …") are opened by the
   central executor and handed to the guest sealed to its boot key; a runner device of the platform no longer opens the
@@ -4723,8 +4728,7 @@ Hermetic tests only (login-CLI double
 
 Root `{kind: "login"|"session"|"mac", id}`, slot `id`, no follow-ups (`vnc/requests.py`).
 With the kind `session` it may name the `browser_id` the person saw (the web always does): another open browser of the session is then `failed no_screen`.
-A request of the owner's agent is
-`failed forbidden` (`runner.vnc refused reason=agent`); no screen of the owner under the target (a login's offered
+The owner and an active agent of the owner get the same answer (ADR-106 §3b; the log line `runner.vnc offered` says `by=person` or `by=agent`); no screen of the owner under the target (a login's offered
 check, the open platform browser of a session whose task owner the requester is, or the assigned dedicated Mac of such
 a session, 17-dedicated-mac.md §3) is `failed no_screen`.
 Otherwise:
