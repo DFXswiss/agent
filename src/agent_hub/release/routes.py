@@ -29,6 +29,7 @@ from uuid import UUID
 from fastapi import Query
 
 from agent_hub.auth.keys import Principal
+from agent_hub.db import snapshot
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.features import MERGE_REQUESTS
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
@@ -76,8 +77,10 @@ async def get_release_approvals(
 def _overview(
     context: HubContext, user: UUID, wg: UUID, repo: str, number: int, *, ask: parts.Asked | None
 ) -> dict[str, Any]:
-    with context.pool.connection() as connection:
+    def work(connection: Any) -> dict[str, Any]:
         return overview.view(connection, user, wg, repo=repo, number=number, now=context.clock(), ask=ask)
+
+    return snapshot.read(context.pool, work)  # the checks and the lock are those of the head the answer names
 
 
 @router.get(

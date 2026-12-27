@@ -12,6 +12,7 @@
   "open": [],
   "exception": null,
   "lock": "facts_missing",
+  "migrations_total": null,
   "switches_total": null,
   "checks_total": 0,
   "checks_not_passed": 0,

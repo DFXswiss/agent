@@ -335,6 +335,7 @@ SNAPSHOT_READS = (
     "/v1/tasks/{task}/consumption/workvms",
     "/v1/tasks/{task}/ci-runs",
     "/v1/whiteboards?level=workgroup&wg={wg}&limit=10",
+    "/v1/workgroups/{wg}/deploy-targets?total=true",
 )
 """The routes that check a right a support release gives inside one snapshot (`agent_hub.db.snapshot.read`)."""
 
