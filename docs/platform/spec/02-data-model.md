@@ -403,8 +403,10 @@ Size limits from `04-crypto.md` E8.
   - The trigger takes the figures of the row from `usage_counter`, `charge` and `operation` when a session is inserted or its ID changes, and the same statement deletes the changes of it that wait (#3000, hub migration `20261226190500_session_figure_identity`); so a session that comes back has its figures again.
   - A session that is deleted or takes another ID waits for a running step of the fold, by the fold's advisory lock (hub migration `20261227042814_session_figure_waiting`); no other write does, and the hub makes neither.
   - Its figures change only by `hub.session_figure_fold(rows)` (owner's rights, an advisory lock), which the job `analysis.session_figures` calls every 10 s in steps of at most 1000 delta rows.
-    It leaves the changes of a session without a row until that row is there (`20261227042814_session_figure_waiting`), and those of a session whose row another transaction holds until the next pass, so it waits for no writer; the changes of the other sessions go on.
-    A step looks at no more than 20 times its number of changes, so its time has a bound (`20261227073010_session_figure_locked`).
+    It leaves the changes of a session without a row until that row is there (`20261227042814_session_figure_waiting`), and those of a session whose row another transaction holds until a later pass, so it waits for no writer.
+    A step looks at the first 20,000 waiting changes of sessions with a row (20 times its number of changes) and takes up to 1000 of sessions no other transaction holds (`20261227073010_session_figure_locked`).
+    So when changes of held sessions fill these 20,000, or nearly, the changes behind them wait for a later pass, at the latest one after that transaction ended; every read adds the waiting changes, so the figures are right meanwhile.
+    The changes of sessions without a row do not count among the 20,000, so a step takes longer the more of them lie in front; no code of the hub deletes a session.
   - Writer gets `SELECT` only; derived, so no export carries it (`agent_hub.backup.tables.EXCLUDED`) and the triggers fill it again in a restore.
   - Notes: `GET /v1/device/workgroups/{wg}/usage` reads its figures from it (`agent_hub.analysis.figures`).
 - Table: `session_figure_delta` (V54, #2866, hub migration `20261226123000_session_figures`)
@@ -2191,6 +2193,10 @@ The backup exports none of them: a restored hub projects its audit again.
   - Keys: UNIQUE (`repo_id`, `number`), index `core_pull_open_counts` (`repo_id`, `class`) INCLUDE (`counted`, `merge_ready`, `release`) WHERE `state` = `open`, index (`head_sha`), index (`repo_id`, `number`) WHERE `state` = `open` AND NOT `claimed` (`core_pull_unclaimed`),
     index (`responsible_task`, `repo_id`) WHERE `state` = `open` (`core_pull_open_responsible`, the filter by responsible person, ADR-1516 section 6)
     index (`repo_id`, `number`) WHERE `release` AND `state` = `open` (`core_pull_open_release`, the rows the count of the job `records.contained` writes, migration `20261224090000_release_todos_due`)
+    four indexes of the ended pull requests (WHERE `state` <> `open`) for the filters of their list, each with every filtered column and the ID as keys, so a filter with few or no matches reads no row of another one (migration `20261226162500_core_pull_ended_list`):
+    `core_pull_ended_list` (`repo_id` DESC, `state`, `number` DESC, `release`, `author`, `class`, `mergeable`, `merge_ready`, `id`), `core_pull_ended_author` with `author` after `repo_id` and also with `claimed` and `title`,
+    `core_pull_ended_marked` with `class` after `repo_id`, only those with another class than `waiting`, `release`, `mergeable` = `conflict` or `merge_ready`, and `core_pull_ended_unclaimed` as the first one and with `title`, only those NOT `claimed`
+    one index of the open ones for the filters of their list and its count, `core_pull_open_list` (`repo_id` DESC, `class`, `number` DESC, `release`, `author`, `mergeable`, `merge_ready`, `claimed`, `id`, `title`) WHERE `state` = `open` (migration `20261226185500_core_pull_open_list`)
     Hub migration `20261217171330_core_pull_open_counts` built `core_pull_open_counts` in place of `core_pull_open_class` of the same key, so the summary's counts read the index alone.
   - Notes: the current state of one pull request of a core repository, in the clear (ADR-1137 section 8); every overwrite is kept by `hub.keep_row()` (bump columns `read_at`, `written_by`, `delivery_seq`, `claimed`, `changed_at`, `responsible_task`).
     `responsible_task` is the task of the rule of ADR-1137 §6 (the rows, else the title match), kept by the database in the transaction of every write of its inputs, with the locks and their order below;
