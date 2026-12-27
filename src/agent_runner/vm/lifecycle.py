@@ -700,7 +700,7 @@ class VmManager:
                 else:
                     row = await self._dedicated(asked.org_id, wg_id, asked.prefer, asked.dedicated, placement)
             except Joining as joining:
-                return joining
+                return joining.with_traceback(None)  # `ensure_vm` keeps it: no cycle with the frames it passed
             except RunnerError as exc:
                 full = exc.code == "capacity_exhausted"
                 if asked.central and full:
@@ -1352,12 +1352,15 @@ class VmManager:
     async def _unless_aside(self, exc: RunnerError, row: VmRow) -> None:
         """Raise `exc` again unless the failed restart set the VM aside (HOT-34) or its row went away meanwhile; a VM
         whose instance is gone (`InstanceLost`, HOT-38) always raises: the choice starts again without it."""
-        if isinstance(exc, InstanceLost) or exc.code != "vm_start_failed":
-            raise exc
-        current = await records.get(self.env.db, row.id)
-        gone = current is None or current.state == "deleted"
-        if not gone and not await records.is_broken(self.env.db, row.id):
-            raise exc
+        try:
+            if isinstance(exc, InstanceLost) or exc.code != "vm_start_failed":
+                raise exc
+            current = await records.get(self.env.db, row.id)
+            gone = current is None or current.state == "deleted"
+            if not gone and not await records.is_broken(self.env.db, row.id):
+                raise exc
+        finally:  # no cycle with its traceback (`GitHubClient._ask`)
+            del exc
 
     async def _replacement_of_lost(
         self, golden: GoldenRef, org_id: str, wg_id: str, *, cpus: int, evict: bool = True
@@ -1817,8 +1820,11 @@ class VmManager:
         except TimeoutError:
             exc = RunnerError("capacity_exhausted", "memory")
             self._log_refusal(wg_id, "memory", {"room_wait_ms": round(LOCK_WAIT_S * 1000)})
-            await self._refused(exc, size)
-            raise exc from None
+            try:
+                await self._refused(exc, size)
+                raise exc from None
+            finally:  # no cycle with its traceback (`GitHubClient._ask`)
+                del exc
 
     async def _free_slot(self, wg_id: str | None, size: tuple[int, int], disk_gib: int = 0) -> str | None:
         """The device's one admission for a workgroup VM of `size` (`(cpus, memory_mib)`, kind `SESSION`, 05-runner.md
