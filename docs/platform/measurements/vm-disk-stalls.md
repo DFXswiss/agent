@@ -6,7 +6,7 @@ The tool is `scripts/measure_vm_disk.py`; it runs in the VM.
 ## Result
 
 - On the test VMs most of the time is lost below the VM.
-  In every stall over 100 ms that was traced, requests of the virtual disk itself (device 253:0) took the time between their issue and their completion.
+  In every stall over 100 ms traced with `scripts/measure_vm_disk.py` (the runs under "Figures"), requests of the virtual disk itself (device 253:0) took the time between their issue and their completion.
   On the task volume a commit can wait for two of them in a row, its own and that of the journal below the volume's file.
   In those runs the VM's own queue and its processor were not the cause: no `queue` event, no pause of the VM, no steal.
   Under a heavier load about a third of the slow writes waited behind other writes of the VM ("Which writes stand still").
@@ -20,7 +20,10 @@ The tool is `scripts/measure_vm_disk.py`; it runs in the VM.
   That disk is read-only, so this does not prove that a small writable disk stays fast.
 - GitHub's hosted runners have another cause: Linux writes out unwritten file data in bursts that fill the disk's queue.
   With `vm.dirty_background_bytes` at 4 MiB none of 10,618 COMMITs took over 50 ms; without it 14 of 10,444 took over 100 ms.
-- The same setting does not help on the test VMs, and no other setting inside the VM that was tried does.
+- On the test VMs no setting tried inside the VM removed the stalls:
+  - `vm.dirty_background_bytes` at 4 MiB: as many slow COMMITs beside copied databases as without it (6 and 6).
+  - The same limit at 8 MiB: no value over 100 ms on the task volume in two runs, but 5 on the root disk.
+  - The VM's disk flushed every second: up to 144.3 ms.
 
 ## Figures
 
@@ -77,7 +80,7 @@ Each row wrote 16 KiB every 5 ms over blocks written before, into a file on the 
 | Past the page cache, 30 GiB sparse file | 96,674 | 1.602 | 432.5 | 5 |
 
 `launchd` called `sync()` 20 times in that time.
-The writes over 85 ms lie at 15:41:02 and 15:47:31 to 15:47:32, inside the calls of 3.6 s and 4.1 s that ended at 15:41:04 and 15:47:34.
+The writes over 85 ms lie at 15:41:02 and 15:47:31 to 15:47:32, inside the calls of 3.6 s and 3.2 s that ended at 15:41:04 and 15:47:34.
 Most of the 20 calls held up no write of this measurement for more than 20 ms.
 
 ## Which writes stand still
@@ -104,7 +107,8 @@ COMMITs on the task volume, test VM with 2 cores, 4 GiB RAM and 30 GiB disk (run
 | 150 MiB/s written, setting as shipped | 8,412 | 6 |
 | 150 MiB/s written, `vm.dirty_background_bytes` at 4 MiB | 8,484 | 2 |
 
-Several slow COMMITs can belong to one stall: the run counted 24 stalls, 19 of them around the seconds :28 and :58.
+The last four rows are turns that alternated.
+In them the disk probe beside the COMMITs had 24 writes over 100 ms, 19 of them around the seconds :28 and :58.
 
 A second run recorded what each slow direct write waited for (run `tr-53cf7128ab1e`).
 Of 44 writes over 100 ms, 31 waited below the VM: requests were at the virtual disk and none completed.
@@ -123,6 +127,6 @@ The longer runs above show the opposite.
 
 ## What stays open
 
-The stalls are not removed, and no repair is planned: by the owner's decision of 2026-12-27 overruns of the 100 ms limit get an ignore entry.
+The stalls are not removed, and no repair is part of this work.
 A repair would have to act below the VM, in the virtualization or on the device.
 What exactly happens there while a request stands still was not measured.

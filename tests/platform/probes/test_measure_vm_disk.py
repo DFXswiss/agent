@@ -22,6 +22,7 @@ trap 'echo "@requests[253, WS]: 2"; exit 0' INT
 printf '%s' "$3" > "$PROGRAM"
 echo "disk 1000000 108000000 253:0 WS 8192 -"
 echo "disk 1000000 109000000 7:0 WS 8192 -"
+echo "syncall 5000000 5000000 - - 0 launchd"
 while :; do sleep 0.05; done
 """
 
@@ -80,6 +81,79 @@ def test_the_writers_leave_no_file_behind(tmp_path: Path) -> None:
     assert all(began <= ended for began, ended in values)
     vm.load(files, 0.05, 100)
     assert list(files.iterdir()) == []
+
+
+def test_the_load_starts_its_file_again_before_it_fills_the_disk(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clock = iter(range(100))
+    sizes: list[int] = []
+
+    def sleep(_: float) -> None:
+        sizes.append(next(tmp_path.iterdir()).stat().st_size // 1024**2)
+
+    monkeypatch.setattr(vm, "LOAD_BLOCKS", 2)
+    monkeypatch.setattr(vm, "time", SimpleNamespace(monotonic=lambda: next(clock), sleep=sleep))
+    vm.load(tmp_path, 12, 100)
+    assert sizes == [1, 2, 2, 2, 2]
+    assert list(tmp_path.iterdir()) == []
+
+
+def small(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, *more: str) -> Path:
+    """The arguments of a short measurement on files below `tmp_path`; the answer is its result file."""
+    files, out = tmp_path / "files", tmp_path / "out"
+    files.mkdir()
+    places = [f"--{name}={files}" for name in ("volume", "root", "boot", "load-dir")]
+    monkeypatch.setattr(sys, "argv", ["measure_vm_disk.py", *places, "--seconds=0.05", f"--out={out}", *more])
+    return out / "disk.json"
+
+
+def test_a_worker_that_failed_leaves_no_result_and_no_earlier_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(vm.shutil, "which", lambda _: None)
+    result = small(monkeypatch, tmp_path, "--bound-ms=60000", "--load=20", f"--load-dir={tmp_path / 'absent'}")
+    result.parent.mkdir()
+    result.write_text("{}", encoding="utf-8")
+    assert vm.main() == 2
+    assert "no result: load ended with 1" in capsys.readouterr().err
+    assert not result.exists()
+
+
+def test_a_tracer_that_ended_early_is_no_measurement(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    programs = tmp_path / "bin"
+    programs.mkdir()
+    (programs / "bpftrace").write_text("#!/bin/bash\necho no kernel headers\nexit 3\n", encoding="utf-8")
+    (programs / "bpftrace").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{programs}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setattr(vm, "ATTACH_SECONDS", 0.5)
+    result = small(monkeypatch, tmp_path)
+    assert vm.main() == 2
+    assert "no result: bpftrace ended with 3" in (said := capsys.readouterr().err)
+    assert "no kernel headers" in said
+    assert not result.exists()
+
+
+def test_a_cluster_that_does_not_start_is_stopped_and_removed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    calls: list[str] = []
+
+    def run(command: list[str], **_: object) -> SimpleNamespace:
+        calls.append(f"{Path(command[4]).name} {command[-1]}")
+        if command[4].endswith("psql") or command[-1] == "stop":
+            raise vm.subprocess.CalledProcessError(1, command[4], stderr=f"{command[-1]} refused")
+        return SimpleNamespace(stdout="")
+
+    monkeypatch.setattr(vm.subprocess, "run", run)
+    monkeypatch.setattr(vm.shutil, "chown", lambda *_: None)
+    small(monkeypatch, tmp_path, "--no-idle", f"--database={tmp_path}")
+    assert vm.main() == 2
+    assert "(id bigserial PRIMARY KEY, v text) refused" in capsys.readouterr().err
+    assert calls[-1] == "pg_ctl stop"
+    assert not (tmp_path / "disk-measure-pg").exists()
 
 
 def test_a_gap_of_the_sleeping_process_is_a_pause(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -186,6 +260,7 @@ def test_an_idle_measurement_traces_every_layer_and_writes_the_load_beside_it(
     printed = capsys.readouterr().out
     assert "requests over 20 ms below the VM: 1\n" in printed
     assert "| @requests[253, WS]: 2" in printed
+    assert " by launchd\n" in printed
     assert loads == [(files, 20)]
     assert list(files.iterdir()) == []
 

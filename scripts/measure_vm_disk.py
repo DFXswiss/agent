@@ -28,7 +28,8 @@ cluster with PostgreSQL's defaults (`fsync`, `synchronous_commit` and `full_page
 row at a time with `pgbench`; the probes rest meanwhile unless `--both` is given. `--load` writes beside it.
 
 Nothing is averaged away: the result holds the count, the median, the 99th and 99.9th percentile, the slowest value and
-every single value over `--bound-ms`. The exit code is 1 when there is one, 0 otherwise.
+every single value over `--bound-ms`. The exit code is 1 when there is one, 0 otherwise, and 2 when a probe, the load, the
+tracer or the database failed: then there is no result.
 """
 
 from __future__ import annotations
@@ -50,6 +51,8 @@ from typing import Any
 BLOCK = 8192
 FILE_BYTES = 16 * 1024**2
 """The size of a segment of PostgreSQL's write-ahead log, written once before the measurement."""
+LOAD_BLOCKS = 512
+"""The MiB after which the load starts its file again."""
 POSTGRES = Path("/usr/lib/postgresql/16/bin")
 ATTACH_SECONDS = 8.0
 """The probes of `bpftrace` are attached by then."""
@@ -96,6 +99,10 @@ kretprobe:ext4_sync_file /@sync[tid]/
 kprobe:ksys_sync { printf("syncall %lld %lld - - 0 %s\n", nsecs, nsecs, comm); }
 END { clear(@insert); clear(@issue); clear(@commit); clear(@sync); }
 """
+
+
+class Failed(Exception):
+    """A part of the measurement did not run, so its figures would be no result."""
 
 
 def moment(boot_ns: int) -> str:
@@ -153,7 +160,7 @@ def load(directory: Path, seconds: float, mib_per_second: int) -> None:
             while time.monotonic() < until:
                 file.write(block)
                 written += 1
-                if written % 512 == 0:
+                if written % LOAD_BLOCKS == 0:
                     file.seek(0)
                 time.sleep(max(0.0, began + written / mib_per_second - time.monotonic()))
     finally:
@@ -169,12 +176,21 @@ def tracing(out: Path, limit_ms: int) -> Any:
     program = TRACE.replace("LIMIT", str(limit_ms * 1_000_000))
     with out.open("wb") as file:
         tracer = subprocess.Popen(["bpftrace", "-q", "-e", program], stdout=file, stderr=file, env=environment)
-        time.sleep(ATTACH_SECONDS)
         try:
+            time.sleep(ATTACH_SECONDS)
+            running(tracer, out)
             yield
+            running(tracer, out)
         finally:
             tracer.send_signal(signal.SIGINT)
             tracer.wait(timeout=60)
+
+
+def running(tracer: subprocess.Popen[bytes], out: Path) -> None:
+    """Without its tracer a measurement would report that nothing was slow below the VM."""
+    if tracer.poll() is not None:
+        said = out.read_text(encoding="utf-8", errors="replace").strip()[-500:]
+        raise Failed(f"bpftrace ended with {tracer.returncode} before the measurement did: {said}")
 
 
 def inside(device: str) -> bool:
@@ -237,17 +253,25 @@ class Cluster:
     def __enter__(self) -> Cluster:
         shutil.rmtree(self.data, ignore_errors=True)
         self.data.mkdir(parents=True)
-        shutil.chown(self.data, "postgres", "postgres")
-        self.run(str(POSTGRES / "initdb"), "-D", f"{self.data}/data", "-A", "trust", "-E", "UTF8", "--locale=C")
-        options = f"-p 55999 -k {self.data} -c listen_addresses="
-        self.run(str(POSTGRES / "pg_ctl"), "-w", "-D", f"{self.data}/data", "-l", f"{self.data}/log", "-o", options,
-                 "start")  # fmt: skip
-        self.sql("CREATE TABLE t (id bigserial PRIMARY KEY, v text)")
+        try:
+            shutil.chown(self.data, "postgres", "postgres")
+            self.run(str(POSTGRES / "initdb"), "-D", f"{self.data}/data", "-A", "trust", "-E", "UTF8", "--locale=C")
+            options = f"-p 55999 -k {self.data} -c listen_addresses="
+            self.run(str(POSTGRES / "pg_ctl"), "-w", "-D", f"{self.data}/data", "-l", f"{self.data}/log", "-o", options,
+                     "start")  # fmt: skip
+            self.sql("CREATE TABLE t (id bigserial PRIMARY KEY, v text)")
+        except BaseException:
+            # nothing may be left, and the first failure is the one to report: a cluster that never ran cannot stop
+            with contextlib.suppress(subprocess.CalledProcessError, OSError):
+                self.__exit__()
+            raise
         return self
 
     def __exit__(self, *_: object) -> None:
-        self.run(str(POSTGRES / "pg_ctl"), "-w", "-m", "fast", "-D", f"{self.data}/data", "stop")
-        shutil.rmtree(self.data, ignore_errors=True)
+        try:
+            self.run(str(POSTGRES / "pg_ctl"), "-w", "-m", "fast", "-D", f"{self.data}/data", "stop")
+        finally:
+            shutil.rmtree(self.data, ignore_errors=True)
 
     def sql(self, text: str) -> str:
         return self.run(str(POSTGRES / "psql"), "-h", str(self.data), "-p", "55999", "-At", "-c", text).strip()
@@ -284,6 +308,8 @@ def steal() -> int:
 
 def measure(options: argparse.Namespace, out: Path, name: str, targets: dict[str, Path], database: Path | None) -> int:
     out.mkdir(parents=True, exist_ok=True)
+    for old in out.glob(f"{name}.*"):
+        old.unlink()
     workers = {}
     seconds = options.seconds
     commits: list[tuple[int, int]] = []
@@ -305,6 +331,9 @@ def measure(options: argparse.Namespace, out: Path, name: str, targets: dict[str
             commits = cluster.commits(seconds, options.rate)
         for worker in workers.values():
             worker.join()
+        failed = [f"{worker} ended with {process.exitcode}" for worker, process in workers.items() if process.exitcode]
+        if failed:
+            raise Failed(", ".join(failed))
         stolen = steal() - stolen
     events, rest = traced(out / f"{name}.trace") if trace else ([], [])
     unexplained = "nothing over the trace's bound" if trace else "not traced, bpftrace is missing"
@@ -366,10 +395,17 @@ def main() -> int:
     options = parser.parse_args()
     targets = {"volume": options.volume, "root": options.root, "boot": options.boot}
     slow = 0
-    if not options.no_idle:
-        slow += measure(options, options.out, "disk", targets, None)
-    for number, directory in enumerate(options.database):
-        slow += measure(options, options.out, f"database{number}", targets if options.both else {}, directory)
+    try:
+        if not options.no_idle:
+            slow += measure(options, options.out, "disk", targets, None)
+        for number, directory in enumerate(options.database):
+            slow += measure(options, options.out, f"database{number}", targets if options.both else {}, directory)
+    except Failed as error:
+        print(f"no result: {error}", file=sys.stderr)
+        return 2
+    except subprocess.CalledProcessError as error:
+        print(f"no result: {error}: {error.stderr}", file=sys.stderr)
+        return 2
     return 1 if slow else 0
 
 
