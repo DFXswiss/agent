@@ -3619,6 +3619,7 @@ The span as `range` of the usage overview (`since` required, `until` default now
 The figures are read from the stored day rows and equal the sums of the five-minute rows (ADR-2880).
 That holds in every state of the hub for a request without `partial`; while the hub still sums hours of the span, such a request reads their five-minute rows and takes longer.
 With `partial=true`, as the web client asks, the hub reads a bounded number of rows in every state and answers with `prepared`: false while it still sums hours of the span, so that tokens of older hours may be missing in every figure (SUB-HOURS-PREPARED); that ends by itself.
+Use of the past that is not summed makes it false only when it counts in this answer; use the caller does not see never does (ADR-896 section 2).
 Any other value of `partial` is refused, and without it the answer has no `prepared`; an older hub refuses the parameter, and the web client then reads once more without it.
 Numbers only: no person, session or subscription.
 Malformed query: `400 request_invalid` with the pointer.
@@ -5324,18 +5325,25 @@ Each read's duration goes into the histogram `agent_hub_pulls_read_seconds` (lab
 A malformed query value is `400 request_invalid` with its pointer; a malformed path value, an unknown organization, a non-member or an unknown pull request is `404 not_found`.
 Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller ignores (`/pulls/ignores` below) are left out of the summary's counts, of the list and of the feed (`ignored=0`, the default), and `ignored=1` lists only them; each pull request says whether the caller ignores it (`ignored`).
 
-- Method and path: `GET /v1/orgs/{org}/pulls/summary`
+- Method and path: `GET /v1/orgs/{org}/pulls/summary?show&repo&sort&limit`
   - Auth, right: browser, `org:member`
   - Answer: `{repos:[{id, repo, alias, github_id, private, default_branch, listed_at, read_at, read_error, reader:{state, reconcile_seconds, reset_at}, branches:[{name, head_sha, ci, ci_counts, read_at}], blocked, counts:{open, draft, conflict, red, merge_ready, superseded, release, open_issues}, ignored}], totals, blocked, ignored}` (read resource `org.pulls_summary`)
   - The listed core repositories in the order they were listed; `open` counts the counted open pull requests, `draft`, `conflict`, `red`, `superseded` the counted ones of that class, `merge_ready` the counted ones ready to merge, `release` the open release pull requests; `blocked` a red `develop` or `staging`.
   - Every count leaves out the open pull requests the caller ignores; `ignored` names how many open ones it left out, per repository and in total **(ADR-1035 amendment 1)**.
-- Method and path: `GET /v1/orgs/{org}/pulls?repo&state&class&mergeable&merge_ready&release&author&task&ignored&counted_as&after`
+  - The query picks the repositories of `repos` (contracts/changes/LISTS-REPOSITORIES.md); `totals`, `blocked` and `ignored` stay those of every listed one.
+    `show` is `blocked` or `superseded` (with superseded pull requests), `repo` one repository (`owner/name` or an alias).
+    `sort` is `name`, `open`, `merge_ready`, `red`, `conflict`, `draft` or `open_issues`, each with `_asc` or `_desc`; equal ones keep the order they were listed in, and a repository without the figure stands last.
+    `limit` (1–50) answers at most so many and adds `repos_total` (the repositories of the query), `reader` (the state of the first repository whose reader does not read, else null) and `blocked_repos` (the names of the first 10 blocked ones).
+    A malformed value is `400 request_invalid` at its name.
+- Method and path: `GET /v1/orgs/{org}/pulls?repo&state&class&mergeable&merge_ready&release&author&task&ignored&counted_as&after&limit&total`
   - Auth, right: browser, `org:member`
   - Answer: `{pulls:[pull], more, next}` (read resource `org.pulls`)
   - A `pull` is `{id, repo, alias, number, title, author, draft, labels, state, base, head, head_sha, merged_by, created_at, updated_at, merged_at, closed_at, review_decision}`;
     with `{mergeable, mergeable_for, mergeable_current, mergeable_pending_since, ci, ci_counts, review1, review2, comments, comment}`;
     and `{class, counted, merge_ready, release, read_at, written_by, delivery_seq, task, ignored}`.
+  - `limit` (1–50, without it 1000) makes a page shorter, and with it `total=true` adds `total` to the first page: the pull requests of the filter, at most 1,001, which says more than 1,000 (contracts/changes/LISTS-REPOSITORIES.md).
   - At most 1000 per page, newest repository row and number first; `more` true: the next page with `after` the ID `next`; an `after` that names no pull request of the organization is `400 request_invalid`.
+    No pull request is on two pages; one that enters or leaves the filter between two pages can be on none of them.
   - `repo` an `owner/name` or an alias, `state` default `open`, `task=none` only those without a task; `task` is the responsible task of ADR-1137 §6 (`agent_hub.pulls.tasks.responsible_join`, in the route's one statement), `{id, number, state, last_activity_at, living, via, source, role}` (`via` `created`, `working`, `created_closed` or `title`), or null.
   - The release pull requests are listed only when asked for: `release=1` or `class=release` lists only them, without either none of them, and `release=0` leaves them out also with `class=release`.
   - `ignored=0` (the default) leaves out the pull requests the caller ignores, `ignored=1` lists only them - release or not, unless `release` or `class` says otherwise; each says `ignored` accordingly **(ADR-1035 amendment 1)**.
@@ -6157,6 +6165,11 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
 - Endpoint: `POST /v1/device/work-placements/cancel` **(ML-18)**
   - Right: device, `device` (the placement's source, else `404 not_found`); served whether the feature `work_vm_anywhere` is on or off, like the report
   - Request → Response: body `{placement_id, reason}` (`released`, `stopped`, `session_ended`, `task_closed`, `restart`) → `{state}`: a live placement ends `cancelled` and its ticket closes; an ended one keeps its state.
+  - Request → Response, second form: body `{held}` → `{ended}` (contracts/changes/ML-18-ORPHANED-PLACEMENTS.md): the complete list of the placements the source still holds, also empty, once a minute per device that announced `work.placed`; at most 1,000, a longer list is refused whole.
+    A running placement of the caller that two lists in a row do not name, at least 45 seconds apart, ends `cancelled` with the reason `source_forgot`, and `ended` names it; its target gets the hint `reconcile` and deletes the VM on its usual path.
+    One list without it marks it only (`missing_since`), a list that names it again clears the mark, and no list ends nothing: an offline source and an older runner lose no VM.
+    A placement of another source is never touched, and one that has not started is left to its ticket's time.
+    The list waits for no row: a placement whose ticket another request holds is judged by the next list, so it also keeps its mark until then, and one list changes at most 100 placements.
 - Endpoint: `POST /v1/device/run-placements/report` **(ADR-1776)**
   - Right: device, `device` (the attempt's target, else `404 not_found`); only while the feature `placed_test_runs` is on, else no route (`404`)
   - Request → Response: body `{placement_id, event, reason?, token?, outcome?}` (`event` `accepted`, `refused`, `alive`, `started` with a fresh 32-hex `token`, `ended` with the run's `outcome`) → `{state, go, keep_until?}`: the attempt's state after the report, `go: true` only to the one start of the operation (again to the same token).
