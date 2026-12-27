@@ -11,10 +11,6 @@ Labels are IDs or fixed values only (`vm`, `wg`, `session`, `state`, `direction`
 without a workgroup (pool) has an empty `wg`. Series of a session exist while it has not ended and for 15 min after
 (`session.RETENTION_S`); a value that was not measured is left out rather than reported as 0.
 
-The total of the VM slots is `agent_runner_device_vm_slots`, not the `agent_runner_device_vm_slots_total` of the table:
-`_total` is reserved for counters and `promtool check metrics`, which section 7 runs on this file, refuses a gauge with
-it (decisions/RUN-15.md).
-
 The threads of the daemon process (`threads.count`, 2026-12-02): `agent_runner_process_threads`, left out when not
 measured; the alert `agent-runner-threads-high` fires above 2048 for 5 minutes. The memory it costs now
 (`procmem.memory_bytes`, 2026-12-04): `agent_runner_process_memory_bytes`, left out when not measured; the alert
@@ -211,16 +207,6 @@ def _device(snapshot: Snapshot, spend: Mapping[str, float] | None) -> list[Metri
         "agent_runner_device_outbox_held", "Outbox items waiting in scope queues (no key or log head yet).", device.held
     )
     single("agent_runner_device_outbox_held_scopes", "Scopes whose outbox queue waits.", device.held_scopes)
-    single(
-        "agent_runner_device_vm_slots",
-        "VMs of the default size the RAM above the reserve holds (from the bytes, ADR-364).",
-        capacity.slots_total,
-    )
-    single(
-        "agent_runner_device_vm_slots_free",
-        "VMs of the default size that fit into the really free room now (ADR-364).",
-        capacity.slots_free,
-    )
     single("agent_runner_device_vm_memory_budget_bytes", "Memory budget for VMs.", capacity.budget_mib * MIB)
     single(
         "agent_runner_device_vm_memory_used_bytes",

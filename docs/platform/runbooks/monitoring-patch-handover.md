@@ -48,7 +48,7 @@ patch header (watched hosts of the fleet absence rule and its regression test, t
 3. After its merge the infrastructure operators apply the stack as usual (their SSH-gated apply); on each runner
    device root creates the textfile symlink of the host README section.
 4. Verify: Prometheus has series with `server=<runner-device>` for the runner metrics (e.g.
-   `agent_runner_device_vm_slots`), the three dashboards show data, the seven rules evaluate without error.
+   `agent_runner_device_vm_memory_used_bytes`), the three dashboards show data, the seven rules evaluate without error.
 
 ## 5. Before handing over: test stack (optional, runner device)
 

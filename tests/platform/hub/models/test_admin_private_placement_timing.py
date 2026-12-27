@@ -99,7 +99,7 @@ by the worker; 20 is an owner whose model access lapsed while 20 tasks started, 
 WATCH_HEAVY = watch.ITEMS_MAX
 """Items of one `POST /v1/device/pr-watch`, each a conflict notice of a task whose session ended: the report's own bound
 (`watch.ITEMS_MAX`); it starts at most `watch.STARTS_PER_REPORT` of them."""
-ROOM = {**CAPACITY, "vm_memory_budget_mib": 1 << 20, "vm_slots_total": 1000, "vm_slots_free": 1000, "pool_ready": 100}
+ROOM = {**CAPACITY, "vm_memory_budget_mib": 1 << 20, "pool_ready": 100}
 """The capacity of every device of these scenes: room for every session they place, so no placement waits for room
 and the worker places exactly what each request left."""
 HIDDEN = timedelta(days=3650)

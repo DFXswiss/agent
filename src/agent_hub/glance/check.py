@@ -59,8 +59,8 @@ from agent_hub.db.pool import transaction
 from agent_hub.features import TASK_GLANCE
 from agent_hub.glance import stages
 from agent_hub.glance.github import AppSource, GraphQL
-from agent_hub.pulls import core_repos
-from agent_hub.pulls.github_app import GitHubApp, GitHubAppError
+from agent_hub.pulls import core_repos, etag_figures
+from agent_hub.pulls.github_app import GitHubApp, GitHubAppError, named
 from agent_hub.pulls.reader import app_of as reader_app_of
 from agent_hub.records import contained
 from agent_hub.sessions import rows
@@ -138,7 +138,7 @@ def app_of(context: Any) -> GitHubApp | None:
     docstring); while the one App's key has not arrived from the secrets socket there is none yet, and the next pass
     asks again (ADR-1759 section 7)."""
     if not STATE.made or (STATE.app is None and getattr(context.config, "dfx_app", None) is not None):
-        STATE.app = reader_app_of(context.config)
+        STATE.app = named(reader_app_of(context.config), etag_figures.STAGES)
         STATE.scope = github_access.scope_of(context)
         STATE.made = True
     return STATE.app
