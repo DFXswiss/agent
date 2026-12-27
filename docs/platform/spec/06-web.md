@@ -3672,7 +3672,8 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
   Its quiet button "Use this key for approvals" on each row chooses that key: the release section and the approval page of a deploy request then read with `first=<credential ID>` and offer it before the others, so a key beyond the first ten approves as well.
   With several keys to choose from, the release section names the key its button asks for and offers "Use another key", for the first approval and for "Approve again" alike.
   The choice is kept in the memory of the tab only and ends with a reload or the sign-out (`core/store/slices/approvalKey.ts`); the way back leads to the page the person came from when the link carried it.
-  On the approval page of a deploy request the same link leads to that page's own sub-page `/deploy/:target/:request/keys`, which shows the allowed-signers line of every key as well and signs with any of them; a key that signs there is the chosen one from then on.
+  On the approval page of a deploy request the same link leads to that page's own sub-page `/deploy/:target/:request/keys`, which shows the allowed-signers line of every key as well and signs with any of them.
+  A key that signs there is the chosen one once the mailbox holds its signature; a cancelled, refused or failed step leaves the earlier choice as it is.
   That approval page lists each key once: its "Approval keys" links to the sub-page for the allowed-signers lines instead of listing the keys again.
   "Who worked on a pull request?" stands below the list, closed until asked for (C6).
   While the workgroup is being unlocked for the user (ADR-058 §2) both pages show that line in place of the list and offer no "Link a pull request", because a link is sealed with the key of the current epoch.

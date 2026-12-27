@@ -401,6 +401,54 @@ describe('the approval page', () => {
     expect(made.hub.signatures).toHaveLength(1);
   });
 
+  it.each([
+    ['a cancelled confirmation', 'cancelled'],
+    ['a failed pre-check', 'forbidden'],
+    ['a request expired since', 'expired'],
+    ['a refused send', 'event_conflict'],
+  ])('keeps the key chosen before after %s on the sub-page of keys', async (_, end) => {
+    const made = await setup({ keys: 3 });
+    const id = await made.propose();
+    const chosen = () => made.t.store.getState().approvalKey.chosen;
+    chooseApprovalKey(made.t.store, made.keys[1]!.id);
+    made.open(`/deploy/${made.target.id}/${id}/keys`);
+    await waitFor(() => expect(screen.getAllByTestId('deploy.sign.key')).toHaveLength(3));
+    const refuse = (route: string, code: string, status: number) =>
+      made.t.client.on(route, () => {
+        throw new HubError(code, status);
+      });
+    if (end === 'cancelled') made.auth.state.refuse = 'NotAllowedError';
+    if (end === 'forbidden') refuse(made.entries, end, 403);
+    if (end === 'expired') made.t.clock.now = Date.UTC(2026, 11, 21);
+    if (end === 'event_conflict') refuse(made.signatures, end, 409);
+    fireEvent.click(screen.getAllByTestId('deploy.sign.key')[2]!);
+    if (end === 'expired') await waitFor(() => expect(refusals()).toEqual(['expired']));
+    else if (end === 'cancelled') await waitFor(() => expect(notice()).toHaveAttribute('data-kind', end));
+    else await waitFor(() => expect(notice()).toHaveAttribute('data-code', end));
+    expect(chosen()).toBe(made.keys[1]!.id);
+    expect(made.hub.signatures).toHaveLength(0);
+  });
+
+  it('chooses the key of the sub-page only once the mailbox holds its signature', async () => {
+    const made = await setup({ keys: 3 });
+    const id = await made.propose();
+    const chosen = () => made.t.store.getState().approvalKey.chosen;
+    chooseApprovalKey(made.t.store, made.keys[1]!.id);
+    const take = made.t.client.routes.get(made.signatures)!;
+    made.t.client.on(made.signatures, () => {
+      throw new Error('network');
+    });
+    made.open(`/deploy/${made.target.id}/${id}/keys`);
+    await waitFor(() => expect(screen.getAllByTestId('deploy.sign.key')).toHaveLength(3));
+    fireEvent.click(screen.getAllByTestId('deploy.sign.key')[2]!);
+    await waitFor(() => expect(screen.getByTestId('deploy.resend')).toBeEnabled());
+    expect(chosen()).toBe(made.keys[1]!.id);
+    made.t.client.on(made.signatures, take);
+    fireEvent.click(screen.getByTestId('deploy.resend'));
+    await waitFor(() => expect(notice()).toHaveAttribute('data-kind', 'signed'));
+    expect(chosen()).toBe(made.keys[2]!.id);
+  });
+
   it('opens the rest in place without "Show all" while the person has at most ten keys', async () => {
     const made = await setup({ keys: 3 });
     made.page(await made.propose());

@@ -15,12 +15,13 @@
 // - Signing is offered only when nothing refuses it; otherwise each reason is named. Each key of the person that can
 //   approve (their sign-in passkeys first, then their dedicated keys) and has not signed gets its own button; one that
 //   signed is shown as such and never offered again. The page reads the first ten keys, before them the one the person
-//   chose in a full list; the sub-page `.../keys` reads every key and signs with any of them, which chooses it, and says
-//   how many keys it has read so far while further pages follow. A key is named by its fingerprint. It stands on the page
-//   once: "Approval keys" leads to the sub-page for the operator's lines instead of listing the keys again. One key
-//   is enough to sign here: the second signature comes from another person or from another key, and the page asks nobody
-//   to create one. A person without a usable key reads why, on the sub-page as well; a dedicated key can be created
-//   right here. A signature whose send did not finish is kept and sent again with the same bytes, never signed anew.
+//   chose in a full list; the sub-page `.../keys` reads every key and signs with any of them, which chooses it once the
+//   mailbox holds the signature, and says how many keys it has read so far while further pages follow. A key is named by
+//   its fingerprint. It stands on the page once: "Approval keys" leads to the sub-page for the operator's lines instead
+//   of listing the keys again. One key is enough to sign here: the second signature comes from another person or from
+//   another key, and the page asks nobody to create one. A person without a usable key reads why, on the sub-page as
+//   well; a dedicated key can be created right here. A signature whose send did not finish is kept and sent again with
+//   the same bytes, never signed anew.
 import { useCallback, useEffect, useId, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { CeremonyCancelled } from '../../../core/account/ceremony';
@@ -215,11 +216,18 @@ function Approval({
   const listed = (ready: Extract<Load, { kind: 'ready' }>, key: ApprovalKey) =>
     ready.keys.some((item) => item.credentialId === key.credentialId);
 
+  /** The mailbox holds the signature. A key that signed on the sub-page is the chosen one from now on, so the landing
+   *  page, which reads ten keys, has it among them; a step that ended before this leaves the person's choice as it is. */
+  const taken = ({ key }: Kept) => {
+    setKept(null);
+    setNotice({ kind: 'signed' });
+    if (full) chooseApprovalKey(app.store, key.credentialId);
+  };
+
   const deliver = async (ready: Extract<Load, { kind: 'ready' }>, signature: Kept) => {
     try {
       await store(app.tasks, signature);
-      setKept(null);
-      setNotice({ kind: 'signed' });
+      taken(signature);
       await recount(ready);
     } catch (caught) {
       if (!unclear(caught)) {
@@ -232,10 +240,7 @@ function Approval({
       try {
         // the mailbox may hold it already: then nothing is sent again
         const view = await recount(ready);
-        if (view.fingerprints.includes(signature.key.fingerprint)) {
-          setKept(null);
-          setNotice({ kind: 'signed' });
-        }
+        if (view.fingerprints.includes(signature.key.fingerprint)) taken(signature);
       } catch {
         // the mailbox is unreadable as well: the kept signature waits for "Send again"
       }
@@ -272,8 +277,7 @@ function Approval({
       const fresh = await rekey(ready, signature.key);
       const view = await recount(fresh);
       if (view.fingerprints.includes(signature.key.fingerprint)) {
-        setKept(null);
-        setNotice({ kind: 'signed' });
+        taken(signature);
       } else if (!listed(fresh, signature.key) || !offered(view)) {
         setKept(null);
       } else {
@@ -296,11 +300,7 @@ function Approval({
         kept={kept}
         notice={notice}
         back={landing}
-        onSign={(ready, key) => {
-          // the landing page reads ten keys: the key signed with here is among them from now on
-          chooseApprovalKey(app.store, key.credentialId);
-          void give(ready, key);
-        }}
+        onSign={(ready, key) => void give(ready, key)}
         onResend={(ready, signature) => void resend(ready, signature)}
         onRetry={reread}
       />
