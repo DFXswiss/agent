@@ -38,7 +38,7 @@ import json
 import os
 import re
 from collections.abc import Callable, Collection, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -99,6 +99,8 @@ class Folder:
 
     directory: Path
     log: Callable[[str], None]
+    forgotten: set[Path] = field(default_factory=set)
+    """The records `forget` removed: a write that a slow disk held up until then never brings one back (`_publish`)."""
 
     def path(self, task_id: str, operation_id: str, kind: str) -> Path:
         return self.directory / f"{task_id}.{operation_id}.{kind}"
@@ -126,13 +128,22 @@ class Folder:
 
     async def put(self, kind: str, task_id: str, operation_id: str, record: Mapping[str, Any]) -> bool:
         """Keep a record of a run (every kind but `WORKSPACE`), in place of an earlier one of the operation (of the
-        attempt for `PLACED`); False when it could not be written."""
+        attempt for `PLACED`); False when it could not be written or is forgotten already."""
+        target = self.path(task_id, operation_id, kind)
         try:
-            await bulkio.run(
-                _write, self.path(task_id, operation_id, kind), task_id, json.dumps(dict(record)).encode("utf-8")
-            )
+            return await bulkio.run(self._publish, target, task_id, json.dumps(dict(record)).encode("utf-8"))
         except (OSError, RunnerError, CryptoError) as error:
             self._failed(kind, operation_id, error)
+            return False
+
+    def _publish(self, target: Path, task_id: str, data: bytes) -> bool:
+        """Write the record unless it is forgotten, looked at before and after the write, which may take long and goes
+        on when its caller was cancelled: whichever comes last, this removal or the one of `forget`, leaves none."""
+        if target in self.forgotten:
+            return False
+        _write(target, task_id, data)
+        if target in self.forgotten:
+            _remove(target.parent, [target.name])
             return False
         return True
 
@@ -157,8 +168,10 @@ class Folder:
         return sorted({(found.group(1), found.group(2)) for name in names if (found := _PLACED_RE.fullmatch(name))})
 
     async def forget(self, task_id: str, placement_id: str) -> None:
-        """Remove the `PLACED` record of an attempt."""
-        name = self.path(task_id, placement_id, PLACED).name
+        """Remove the `PLACED` record of an attempt for good (`forgotten`)."""
+        path = self.path(task_id, placement_id, PLACED)
+        self.forgotten.add(path)  # before the removal, so a write that ends meanwhile sees it
+        name = path.name
         try:
             await bulkio.run(_remove, self.directory, [name, name + PART])
         except OSError as error:

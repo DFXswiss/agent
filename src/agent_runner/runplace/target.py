@@ -141,6 +141,9 @@ class Target:
     """The attempts whose carry ended under this daemon and the hub still lists (`follow`): each is carried once."""
     kept: set[str] = field(default_factory=set)
     """The attempts whose sealed result this device keeps (`runner.placed_result`): never carried out again."""
+    before: set[str] = field(default_factory=set)
+    """The attempts whose sealed result the daemon before this one kept (`resume`), also once it was taken: `kept` no
+    longer names one the source took before `_take_up` looked."""
     resumed: asyncio.Future[None] | None = None
     taking: asyncio.Future[None] | None = None
     """The one task that takes up the runs of the daemon before this one (`_take_up`)."""
@@ -203,11 +206,11 @@ class Target:
         self.runs.placed_here.clear()
         self.runs.carrying |= found.keys()  # a repeated look (`TestRuns.reconcile`) never finds them again
         for placement, here in found.items():
-            if placement not in self.kept:
+            if placement not in self.before:
                 work = self._guarded(placement, here.task_id, self._carry_on(placement, here))
                 self.tasks[placement] = asyncio.ensure_future(work)
         for placement, here in found.items():
-            if placement in self.kept:
+            if placement in self.before:
                 await self._forget(here.task_id, placement)
 
     # -- one attempt ---------------------------------------------------------------------------------------------
@@ -775,6 +778,7 @@ class Target:
         await bulkio.run(_remove_parts, resultfiles.directory(self.scratch), None, {str(row[0]) for row in rows})
         for placement, sealed, sig, outcome in rows:
             self.kept.add(placement)
+            self.before.add(placement)
             self.tasks[placement] = asyncio.ensure_future(self._resumed(placement, bytes(sealed), sig, outcome))
 
     async def _resumed(self, placement: str, sealed: bytes, sig: str, outcome: str) -> None:

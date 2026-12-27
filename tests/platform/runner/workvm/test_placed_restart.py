@@ -9,6 +9,7 @@ import asyncio
 import contextlib
 import dataclasses
 import json
+import threading
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextvars import ContextVar
 from datetime import timedelta
@@ -878,6 +879,68 @@ def test_a_disk_that_does_not_answer_never_holds_the_vm_of_a_run_that_ended(
     assert any("end_not_kept" in line for line in scene[DEVICE_B].world.logs)
 
 
+def test_a_result_taken_before_the_runs_were_looked_at_is_never_offered_again(
+    scene: dict[str, Device], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The restart came between the sealed result and the removal of the run's record. Red before: the next runner took
+    the run up again once the source had its result, and settled it a second time."""
+    monkeypatch.setattr(placed_target, "STOP_S", 0.05)
+    hub = FakeHub(choose=lambda refused: DEVICE_B)
+    forgetting = asyncio.Event()
+
+    def prepare(target: Target) -> None:
+        async def hangs(*_args: Any) -> None:
+            forgetting.set()
+            await asyncio.Event().wait()
+
+        target._forget = hangs  # type: ignore[method-assign]
+
+    async def then(first: Target, following: Callable[[], Target], run: asyncio.Task[dict[str, Any]]) -> dict[str, Any]:
+        await forgetting.wait()
+        await stop(first)
+        second = following()
+        assert len(await second.runs.keep.placed()) == 1
+        result = await run
+        await until(lambda: second.before and not second.kept)
+        await judged(second)
+        assert second.taking is not None
+        await second.taking
+        assert await second.runs.keep.placed() == []
+        assert all(task.done() for task in second.tasks.values())
+        return result
+
+    assert carried(scene, hub, then, prepare=prepare)["state"] == "passed"
+    assert not any("taken_up" in line for line in scene[DEVICE_B].world.logs)
+
+
+def test_a_late_write_never_brings_a_forgotten_record_back(
+    scene: dict[str, Device], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Red before: the write went on after its caller had given it up, and the next runner found the record."""
+    world = scene[DEVICE_B].world
+    folder = runkeep.Folder(directory=world.tmp / "run-files", log=world.logs.append)
+    write, writing, goes = runkeep._write, threading.Event(), threading.Event()
+
+    def slow(*args: Any) -> None:
+        writing.set()
+        assert goes.wait(20)
+        write(*args)
+
+    async def main() -> None:
+        assert await folder.put(runkeep.PLACED, TASK, OP, {})
+        assert await folder.placed() == [(TASK, OP)]
+        monkeypatch.setattr(runkeep, "_write", slow)
+        late = asyncio.ensure_future(folder.put(runkeep.PLACED, TASK, OP, {}))
+        await until(writing.is_set)
+        await folder.forget(TASK, OP)
+        goes.set()
+        assert not await late
+        assert not await folder.put(runkeep.PLACED, TASK, OP, {})  # nor does one that only begins now
+        assert await folder.placed() == []
+
+    asyncio.run(main())
+
+
 def test_the_end_of_a_run_is_never_written_into_the_time_of_the_deletion(scene: dict[str, Device]) -> None:
     hub = FakeHub(choose=lambda refused: DEVICE_B)
 
@@ -940,9 +1003,12 @@ def test_a_run_no_target_takes_up_keeps_its_vm_only_as_long_as_its_command_may_r
     scene: dict[str, Device], case: str
 ) -> None:
     """The hub stopped placing runs on the device, so the reconcile step asks no target to follow any. With a lifetime
-    the VM goes by its teardown (red before: up to `LOST_SECONDS` later)."""
+    the VM goes from the end of the work on, so a look that comes a round later is still in time (red before: such a
+    look came after the lifetime)."""
     policy = lifetime.Policy(limit=testrun.DEFAULT_TIMEOUT + 100, finalize=60, teardown=60)
-    over = policy.limit - policy.teardown if case == "lifetime" else testrun.DEFAULT_TIMEOUT + testrun.LOST_SECONDS
+    over = testrun.DEFAULT_TIMEOUT + testrun.LOST_SECONDS
+    if case == "lifetime":
+        over = policy.limit - policy.finalize - policy.teardown
     hub = FakeHub(choose=lambda refused: DEVICE_B)
     runs_on(scene)
 

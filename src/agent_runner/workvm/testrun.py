@@ -2081,9 +2081,10 @@ class TestRuns:
 
     async def _placed_pass(self) -> None:
         """Delete the VM of an attempt in `placed_here` whose command's time is over: the hub names no attempts to this
-        device any more, so its target never took it up. With a lifetime no later than its teardown (ADR-1849). Not
-        while the volume of the slot homes is away: the deletion would count as done while the VM's disk stays
-        (`reconcile`)."""
+        device any more, so its target never took it up. With a lifetime from the end of the work on (ADR-1849): the
+        window nobody needs for the finalization is there for the time until this look, once a round of the daemon task
+        `workvm`. Not while the volume of the slot homes is away: the deletion would count as done while the VM's disk
+        stays (`reconcile`)."""
         if not self.placed_here or await self.workvms.volume_away():
             return
         for placement, here in list(self.placed_here.items()):
@@ -2093,7 +2094,7 @@ class TestRuns:
                 left = int(here.begun["job_seconds"]) + LOST_SECONDS - (now - since).total_seconds()
                 life = _life_of(here.begun, now, clock)
                 if life is not None:
-                    left = min(left, life.teardown_from - clock)
+                    left = min(left, life.work_until - clock)
                 if left > 0:
                     continue
             except (KeyError, TypeError, ValueError):
