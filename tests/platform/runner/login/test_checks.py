@@ -18,8 +18,9 @@ from agent_cli.account_login import Mailbox
 from agent_doubles.model.access import Access
 from agent_doubles.model.scenario import parse_scenario
 from agent_doubles.model.server import ModelDouble
+from agent_runner.config import PROGRAM_USAGE_URL
 from agent_runner.login import requests as login_requests
-from agent_runner.quota import program_quota
+from agent_runner.quota import reader
 
 from ..credentials.kit import Env
 from .conftest import Login, Run, mailbox_body, run_request
@@ -96,7 +97,7 @@ class Provider:
         self.answer: Callable[[httpx.Request], httpx.Response] = self._usage
         if kind == PROGRAM:
             transport = httpx.MockTransport(self._program)
-            patch.setattr(program_quota, "default_client", lambda: httpx.AsyncClient(transport=transport))
+            patch.setattr(reader, "default_client", lambda: httpx.AsyncClient(transport=transport))
         else:
             access = Access("api_key", API_KEY) if kind == "anthropic_api_key" else Access("subscription", SUB_TOKEN)
             self.double = model(access)
@@ -119,7 +120,7 @@ class Provider:
 
     def expected(self) -> tuple[str, str]:
         if self.kind == PROGRAM:
-            return "GET", program_quota.PROGRAM_USAGE_URL
+            return "GET", PROGRAM_USAGE_URL
         return "POST", "/v1/messages/count_tokens"
 
 

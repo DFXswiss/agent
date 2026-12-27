@@ -75,6 +75,7 @@ from typing import Any, Protocol
 import httpx
 
 from agent_cli.account_login import Mailbox
+from agent_runner.config import PROGRAM_USAGE_URL
 from agent_runner.credentials import subscriptions
 from agent_runner.credentials.cache import CredentialUnavailable, RecordRefused, opened, put
 from agent_runner.errors import RunnerError
@@ -641,15 +642,16 @@ async def _first_program(flow: Flow, kind: str, body: Mapping[str, Any]) -> tupl
 async def _second_program(kind: str, body: Mapping[str, Any]) -> tuple[httpx.Response, bool]:
     """The same for the second program's subscription: the quota poller's read of the usage endpoint (module
     docstring)."""
-    from agent_runner.quota import program_quota  # noqa: PLC0415 - it reads the platform's own login, which reads this
+    from agent_runner.quota import (  # noqa: PLC0415 - they read the platform's own login, which reads this module
+        program_quota,
+        reader,
+    )
 
     token, account = owner_secret(kind, body), owner_account(kind, body)
     if token is None or account is None:
         raise Failed("credential_missing")
-    async with program_quota.default_client() as client:
-        answer = await client.get(
-            program_quota.PROGRAM_USAGE_URL, headers=program_quota.Login(token, account).headers()
-        )
+    async with reader.default_client() as client:
+        answer = await client.get(PROGRAM_USAGE_URL, headers=program_quota.Login(token, account).headers())
     return answer, program_quota.refused(answer)
 
 
