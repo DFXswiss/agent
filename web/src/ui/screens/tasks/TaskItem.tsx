@@ -219,7 +219,7 @@ export const sameTaskItem = (a: TaskItemData, b: TaskItemData): boolean =>
   sameTitle(a.title, b.title);
 
 export const taskRowAttributes = (item: TaskItemData): RowAttributes => ({
-  className: item.overview === true ? 'md:border-b md:border-gray-100' : 'border-b border-gray-100',
+  className: 'md:border-b md:border-gray-100',
   'data-testid': 'tasks.row',
   'data-task': item.row.task_id,
 });
