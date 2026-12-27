@@ -168,7 +168,7 @@ them alike from the verified events of the task:
   section 2).
   A run still waiting for its VM has no event yet (the runner writes the first one once the VM is ready):
   it appears then, with its whole wait.
-- **Per work VM job, until [ADR-3022](3022-what-the-hub-stops-keeping.md)** (`workvm.run`, the newest state of each job; what this section says of jobs and work VMs, also under "Lost", "Summary" and "Live and loading", is history): a work VM waits from its request to its first
+- **Per work VM job, until [ADR-3022](3022-what-the-hub-stops-keeping.md)** (`workvm.run`, the newest state of each job; what this section says of jobs and work VMs, also under "Lost", "Summary" and "Live and loading", is history except where it names the stored jobs): a work VM waits from its request to its first
   `created` state event (a VM never ready: to its end, or still waiting to now).
   The request time is the state's
   `requested_at`, which the runner now names in every `workvm.state` event of a VM a request obtained: the time the
@@ -179,7 +179,7 @@ them alike from the verified events of the task:
   job found the VM ready (waiting 0).
   Run time `duration_ms`, result `state`, the size of its VM; a job of a dedicated
   Mac has no work VM size and no wait.
-  Since [ADR-3022](3022-what-the-hub-stops-keeping.md) work VMs write no events: no jobs are listed or summed here any more, also not those stored before (the chat of their session shows them), and a work VM's time is what the hub measured (`workvms`).
+  Since [ADR-3022](3022-what-the-hub-stops-keeping.md) work VMs write no events: only the jobs stored before are counted by result and their run time summed (the agent tool also lists each), with the note that they end with that release; a work VM's time is what the hub measured (`workvms`), and its waiting time and its size are not shown any more.
 - **Lost:** a test run that ended `error` with reason `vm_lost`, and a job in state `lost` (its VM was released while
   it ran), are counted and named `lost`.
 - **Summary:** the number of test runs and of jobs by result and their summed waiting and run times.
@@ -192,6 +192,7 @@ them alike from the verified events of the task:
 - **Live and loading:** the web pulls these events with the work VM and Mac states (up to ten pages, newest first) and
   says "loading" or "could not be read" until they are known, never 0; when older events remain beyond the ten pages
   (ADR-086 section 1: never every page), a line says that these figures miss them.
+  The jobs stored before [ADR-3022](3022-what-the-hub-stops-keeping.md) are read apart from them (up to five pages), so they never displace a test run or a Mac, and a line says when older ones are missing or some could not be read.
   While the tab is open it shows the
   task and these events as a paged list (ADR-086 section 1), so live test runs and jobs reach it (the live channel
   stores a bulk event only for a shown task) and the bounded event store keeps them before everything else; if it
