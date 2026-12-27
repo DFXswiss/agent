@@ -360,6 +360,8 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
       // the open pull requests over time at the top of the Pull Requests page (ADR-1516 section 8)
       'src/ui/screens/open-pulls/OpenPullHistory.tsx',
       'src/ui/subscriptions/FreePreview.tsx',
+      // the GitHub quota over time of the organization's page
+      'src/ui/subscriptions/GitHubQuotaChart.tsx',
       'src/ui/subscriptions/HoursChart.tsx',
       'src/ui/subscriptions/WorkspaceHoursChart.tsx',
     ],
