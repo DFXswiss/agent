@@ -399,9 +399,8 @@ def test_a_verdict_is_of_the_older_head_the_instruction_names(bench: Bench, make
     for old in heads[:2]:
         assert reviewed(f"Review pull request #{number} at the head {old}.") == [(number, old)]
         assert reviewed(f"Review pull request #{number} at the head {old[:10]}.") == [(number, old)]
-    assert reviewed(f"Review #{number}; the review of {heads[0]} is old, take the current head.") == [
-        (number, heads[2])
-    ]
+    with pytest.raises(repository.Unclear):
+        reviewed(f"Review #{number}; the review of {heads[0]} is old, take the current head.")
     assert reviewed(f"Review pull request #{number} at the head {heads[2]}.") == [(number, heads[2])]
     develop = platform.repository.run("github.checkout", {"repo": REPO})["commit_sha"]
     assert reviewed(f"Review pull request #{number}; its base is {develop}.") == [(number, heads[2])]
@@ -413,6 +412,41 @@ def test_a_verdict_is_of_the_older_head_the_instruction_names(bench: Bench, make
     assert opened["status"] == "succeeded"
     assert reviewed(f"Review the head {heads[1]}.") == [(number, heads[1])], "the head names its pull request"
     assert reviewed("Review it.") == []
+
+
+@pytest.mark.parametrize(
+    ("instruction", "asked"),
+    [
+        ("New Review 1 of pull request #31 at exactly the head {old}.", "old"),
+        ("Review #31 at {old}; check the new test", "old"),
+        ("Review pull request #31 (head {old}).", "old"),
+        ("Review it again at {old} and record the verdict.", "old"),
+        (
+            "Review pull request #31 at its head again. Review 1 at {short} found a deadlock in unpair; "
+            "check the repair.",
+            "new",
+        ),
+        ("Review pull request #31 at the head `{new}` and record it. The finding was at {short}.", "new"),
+        ("Review pull request #31 at its head for the repair of the finding at {short}.", ""),
+        ("Review pull request #31 at its head after {old}.", ""),
+        ("Review 1 of #31 at {short} found a deadlock. Review the repair.", ""),
+        ("Review what changed in #31 between {old} and {new}.", ""),
+        ("Review what changed in #31 since {old}.", ""),
+        ("Review #31 at {old}. Then review #31 at {new}.", ""),
+    ],
+)
+def test_the_place_in_the_instruction_says_which_head_is_asked_for(bench: Bench, instruction: str, asked: str) -> None:
+    platform = bench.platform(real("review-finding-goes-back"))
+    old, before = shown(platform, 31)
+    worker = "019a0c15-1000-7000-8000-000000000015"
+    request(platform, "subagent.instruct", session_id=worker, prompt="Take the pairing lock first.")
+    new = shown(platform, 31)[0]
+    assert new != old
+    ordered(platform, "review", instruction.format(old=old, short=old[:7], new=new))
+    recorded = [head for _, _, head in shown(platform, 31)[1][len(before) :]]
+    assert recorded == ([{"old": old, "new": new}[asked]] if asked else [])
+    unclear = "a review whose instruction does not say clearly which head it is of"
+    assert platform.gaps == ([] if asked else [unclear])
 
 
 def test_a_subagent_without_a_scripted_answer(bench: Bench, make_case: Make) -> None:

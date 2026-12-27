@@ -17,7 +17,7 @@ Three findings shape the plan:
   Amended on 2026-12-23: package S1b (#2177) takes the writes among those requests at the same `send` and matches each to its webhook delivery in memory (`agent_hub.github_echo`), sending nothing and counting no request a second time.
 - **The live-write job was not wired; it writes behind the switch `hub_pr_live` since #2801.**
   The hub's start registers `prflow.full_writer` on `live.WRITER` while the switches `hub_pr_orchestration` and `hub_pr_live` are on and the one App of DFX Agent is configured.
-  H-71, H-73, H-75 to H-77 and H-82 then go over E2; the reads H-72, H-74 and H-78 to H-81 are gone, since no write reads GitHub ([KONZEPT E-93](../KONZEPT.md#e-93)).
+  H-71, H-73, H-75 to H-77 and H-82 then go over E2; the reads H-72, H-74 and H-78 to H-81 are gone, since no write of this job reads GitHub ([KONZEPT E-93](../KONZEPT.md#e-93)); the job `measuring.publish` still does (section 1, callers of E2), a gap listed in KONZEPT part D.
 - **No redelivery job exists.**
   ADR-1937 section 4.7 describes listing and redelivering hook deliveries, but no code in these three trees calls a hooks or deliveries endpoint.
 
@@ -118,6 +118,9 @@ It is a `ScopedReaderApp` over E2 when the settings of the DFX Agent App exist, 
   Once per finished measuring run it reads the heads of develop and of the branch `measuring/results`, the open pull request of that branch, the changed lists (`contents` and `git/blobs`) and the commit of the branch.
   It then sends `POST …/git/trees`, `POST …/git/commits`, `POST …/git/refs` or `PATCH …/git/refs/heads/measuring/results`, and `POST …/pulls` or `PATCH …/pulls/{n}`: at most 12 requests per run.
   A pass that fails is repeated every 30 seconds for at most six hours; the provider's rate guard holds it like every other caller.
+- Amended on 2026-12-27: #3205 adds one caller to E2, the job `measuring.source` (`agent_hub.measuring.sources.SourceReader`), with the role `reader` and the new operation `measuring.source`.
+  For a VM of a measuring run that waits for its source it sends `GET /repos/{o}/{r}/tarball/{sha}`, once per repository the VM needs, and keeps the link of the redirect, which it never follows; no code reaches the hub.
+  VMs that wait at the same time share a link, a failed read is repeated every 5 seconds for at most 20 minutes, and nothing is read while no VM waits; no new exit.
   No new exit.
 - Amended on 2026-12-23 (#2187): package S1c adds to the same job `deliveryledger.compare`, with no new exit:
   - E2, the App's JWT: `DfxAppProvider.hook_redeliver` (`POST /app/hook/deliveries/{id}/attempts`) and `DfxAppProvider.hook_address` (`GET /app/hook/config`, at most once an hour per hook), sent like `hook_page` as requests of the ledger.
@@ -324,6 +327,7 @@ Notes:
     Amended on 2026-12-26: #2801 gives `status.hub`, `actions.dispatch` and `actions.runs` a caller behind the switch `hub_pr_live`, the writer `prflow.full_writer` (H-71, H-75 to H-77, H-82), and `pull.lifecycle` the same one (H-73).
     Amended on 2026-12-26: #2889 adds the operation `status.release` with its one caller, the job `release.records` (section 1, callers of E2).
     Amended on 2026-12-27: #3152 adds the operation `measuring.results` with its one caller, the job `measuring.publish` (section 1, callers of E2).
+    Amended on 2026-12-27: #3205 adds the operation `measuring.source` of the role `reader` with its one caller, the job `measuring.source` (section 1, callers of E2).
 15. The read budget of H-97 (#2549): the pass of 1 s takes at most `PER_PASS` 5 rows, so without a further bound it could send 18,000 reads an hour.
     `HOUR_MAX` bounds H-97 to 360 requests in any hour of the hub process, whatever the number of rows; a row that does not fit waits for the next room, the oldest read first.
     The budget is kept in the memory of each process (`Budget`): it bounds the one reader of one hub process and starts empty after a restart, so two hub processes reading with the same installation would each have their own 360.

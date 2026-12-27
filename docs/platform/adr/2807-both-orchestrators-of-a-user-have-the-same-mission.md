@@ -93,7 +93,7 @@ With write rights such a text could do harm, so the bound does not rest on the m
 - A device without the feature `orchestrator.lookups` still gets the profile without any type.
 - The rules of the session and its brief reach a device with the next golden image.
 - Rollback: an older hub keeps the wider snapshots and sends them unchanged; a migration would have to narrow them.
-- The parts still open are named in the matrix with the pull request that builds them.
+- No part of the matrix is open; its test fails for a duty without its right.
 
 ## Alternatives considered
 
