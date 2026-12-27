@@ -1,7 +1,7 @@
 {
   "title": "Merge durch den Hub",
   "intro": "Nur der Hub mergt, und nur genau den hier gezeigten Head. Direkt vor dem Merge prüft er alle Bedingungen noch einmal; mit einem neuen Commit beginnen die Bedingungen von vorn.",
-  "github_note": "Niemand mergt auf GitHub: Der Merge-Knopf von GitHub wird nicht benutzt, egal welche Rolle du dort hast.",
+  "github_note": "Niemand mergt auf GitHub, egal welche Rolle du dort hast.",
   "target.pull": "Pull Request",
   "target.base": "In",
   "target.head": "Head",
