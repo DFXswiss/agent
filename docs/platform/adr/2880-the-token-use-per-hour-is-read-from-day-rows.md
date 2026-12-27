@@ -67,7 +67,8 @@ Amended by #3097 (2026-12-27): the first pass tries again what is held, beside r
 - **No end of the first pass**: a hub with far more rows than measured would not serve for an unknown time, and the deploy would take it for a failed one.
 - **Holding up a start only for the hours a request can name** (92 days back): a request may name any end of its span, so older hours count as well.
 - **Removing the day rows of a deleted subscription after the request**: without the foreign key a request would have to leave out the rows of deleted subscriptions in every line, and so would the job, the late rows and the withdrawal of a registration; the deletion would still be far over 100 ms (Measured).
-- **A shorter span, a timeout, an error or a raised limit**: the owner's order rules them out.
+- **A shorter span, a timeout, an error, a raised limit or an answer in parts that does not say so**: the owner's order rules them out.
+  This decision first ruled out every answer in parts; #3097 allows the one that names itself (`prepared` false), only while the past is not summed, because no whole answer over that state stays within 100 ms.
 - **Reading all that is not summed**, as this decision first had it: it kept the figures whole after a first pass that was cut off, but such a request took up to 6,128.7 ms (Measured), and the bound holds for every single request.
 
 ## Consequences
