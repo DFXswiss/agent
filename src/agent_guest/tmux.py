@@ -23,9 +23,10 @@ first one's (``agent_guest.codex_terminal``)::
 
 It waits until a person attaches to the pane and the launch file is there, so a session nobody looks at runs no client,
 and then runs the file's command like ``exec``, without deleting the file (it holds no secret). A client that ended by
-itself with an error starts again; status 0 is written to ``status`` and closes the pane. ``systemd-run`` answers 0 also
-for a client systemd stopped with the session's unit, so the control process takes it for a person who left only while
-that unit and its program still run (``sessions.SessionManager``).
+itself with an error starts again, after a pause that doubles with each failure in a row and is told on the pane, so one
+that can never start does not run all the time; status 0 is written to ``status`` and closes the pane. ``systemd-run``
+answers 0 also for a client systemd stopped with the session's unit, so the control process takes it for a person who
+left only while that unit and its program still run (``sessions.SessionManager``).
 
 The first ``new-session`` starts the server; it runs inside its own transient scope (``systemd-run --scope``) so a
 restart of ``agent-guest-control`` does not kill the terminals of running sessions.
@@ -63,7 +64,11 @@ EXIT_UNREADABLE = 125
 ATTEND_SECONDS = 0.2
 """How often ``attend`` looks for the launch file of a session that is still starting."""
 RESTART_SECONDS = 2.0
-"""The pause before a client that failed starts again."""
+"""The pause before a client that failed starts again; each further failure in a row doubles it."""
+RESTART_PAUSES = 16
+"""The longest pause before the next start, in ``RESTART_SECONDS``: 32 seconds."""
+STEADY_SECONDS = 60.0
+"""A client that ran this long counts as started: its failure is the first in a row."""
 # The tmux client gets a fixed, minimal environment; nothing of the control process leaks into the pane.
 CLIENT_ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8"}
 _NAME_RE = re.compile(r"s-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
@@ -245,11 +250,13 @@ def attend(
     server: Tmux,
     call: Callable[[list[str], dict[str, str]], int],
     sleep: Callable[[float], None] = time.sleep,
+    clock: Callable[[], float] = time.monotonic,
     hangup: _Hangup | None = None,
 ) -> int:
     """The client of the pane ``name`` whenever a person looks at it (module docstring)."""
     hangup = _Hangup() if hangup is None else hangup
     signal.signal(signal.SIGHUP, hangup)
+    pauses = 1
     while attached(name, server) and not hangup.closed():
         if not os.path.exists(path):
             sys.stdout.write("The session is starting.\r\n")
@@ -263,13 +270,23 @@ def attend(
         except (OSError, ValueError, KeyError, TypeError):
             sys.stderr.write("tmux.py: launch file unreadable\n")
             return EXIT_UNREADABLE
+        began = clock()
         code = call(command, {**os.environ, **env})
         if hangup.closed():
             break
         if code == 0:
             _write_status(status, code)
             return code
-        sleep(RESTART_SECONDS)
+        if clock() - began >= STEADY_SECONDS:
+            pauses = 1
+        seconds = int(pauses * RESTART_SECONDS)
+        sys.stdout.write(f"The terminal ended with an error and starts again in {seconds} s. The session goes on.\r\n")
+        sys.stdout.flush()
+        for _ in range(pauses):  # in short steps: a closed pane ends the wait
+            sleep(RESTART_SECONDS)
+            if hangup.closed():
+                return EXIT_UNREADABLE
+        pauses = min(pauses * 2, RESTART_PAUSES)
     return EXIT_UNREADABLE
 
 

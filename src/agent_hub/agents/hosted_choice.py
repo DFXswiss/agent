@@ -29,8 +29,9 @@ from agent_hub.credentials.eligibility import owners_by_device
 from agent_hub.crypto.encoding import parse_time
 from agent_hub.device import runner_version
 from agent_hub.device.features import AGENT_CODEX, PROGRAM_RECORDS, PROGRAM_SESSIONS
+from agent_hub.log.platform import PlatformState
 from agent_hub.models import access, candidate_rows, limits, quotas
-from agent_hub.orgs.logs import PlatformState, platform_state
+from agent_hub.orgs.logs import platform_state
 from agent_hub.scheduler import load
 from agent_hub.subscriptions import shared
 from agent_hub.subscriptions.store import readings_of

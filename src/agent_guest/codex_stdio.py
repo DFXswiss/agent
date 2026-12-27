@@ -821,8 +821,9 @@ class CodexStdioSession:
     def _resume_params(self, thread_id: str) -> tuple[str, dict[str, Any]]:
         """``thread/resume`` of the session's own thread with the same fixed selections as a new thread (provider,
         approvals, sandbox, model, instructions): a resumed thread runs under the guest's settings, never under those
-        its rollout recorded."""
-        return "thread/resume", {"threadId": thread_id, **self._thread_params()}
+        its rollout recorded. The answer leaves the turns out: the guest reads none of them, and a long conversation
+        would not fit into ``MAX_LINE``, so the session could never go on."""
+        return "thread/resume", {"threadId": thread_id, "excludeTurns": True, **self._thread_params()}
 
     def _configuration_failure(self) -> ProtocolFailure | None:
         workspace = self.config.workspace

@@ -225,8 +225,14 @@ PIPED_TOOLS_SECONDS = 25.0
 (``AGENT_GUEST_TOOLS_SECONDS``, default 25, the same bound as Claude Code's in ``delivery``)."""
 PIPED_END_LOOKS = 4
 """How often, ``WATCH_INTERVAL_SECONDS`` apart, the exit status of a piped program that broke off is looked for."""
+UNUSED_THREAD = "unused_thread"
+"""The key of a session's meta file for the second program's thread that has had no turn yet (``_codex_unused``)."""
 TOOLS_UNAVAILABLE = "tools_unavailable"
 TMUX_CHECK_SECONDS = 2.0
+LEAVE_SECONDS = 10.0
+"""How long a program whose terminal the person left may take to end with its pipes before its unit is stopped."""
+PANE_DOUBLINGS = 5
+"""A pane that cannot be opened is tried again after a pause that doubles at most this often: about a minute."""
 STOP_TIMEOUT = "10s"
 UNBOUNDED_RUNTIME = "RuntimeMaxSec=infinity"
 """The unit property of the hosted orchestrator's main session (`unit_runtime`): no lifetime, ADR-320 section 4."""
@@ -646,6 +652,10 @@ class _CodexRunning:
     """The pane a person opens the session with; None for the third program."""
     left: bool = False
     """A look found the terminal's client ended with status 0 while the unit ran (``_terminal_pass``)."""
+    left_after: float | None = None
+    """Seconds after the launch at which the person had left the terminal (``_terminal_left``)."""
+    unopened: int = 0
+    """How often in a row the pane could not be opened, at most ``PANE_DOUBLINGS`` (``_terminal_pass``)."""
     prompts: queue.Queue[tuple[str, str] | Typed | None] = field(default_factory=queue.Queue)
     queued: set[str] = field(default_factory=set)
     begin: threading.Event = field(default_factory=threading.Event)
@@ -656,6 +666,11 @@ class _CodexRunning:
     handed: list[tuple[str, str]] = field(default_factory=list)
     """Registered prompts this worker did not run because a reload told it to stop: for the next worker
     (``_hand_over``)."""
+
+    def end_reason(self) -> str:
+        """The reason of an end the unit does not name: a terminal left at once is a start that failed."""
+        early = self.left_after is not None and self.left_after < START_WINDOW_SECONDS
+        return "agent_start_failed" if early else "agent_exited"
 
 
 @dataclass
@@ -677,6 +692,7 @@ class SessionManager:
     tools_seconds: float = PIPED_TOOLS_SECONDS
     """How long a piped program may take to list the platform tools after its start (``_piped_tools``)."""
     tmux_check: float = TMUX_CHECK_SECONDS
+    leave_seconds: float = LEAVE_SECONDS
     disk: Callable[[str], tuple[int, int]] = field(default=disk_space)
     """Free and total bytes of the file system holding a path (``disk_space``; tests replace it)."""
     encrypted: Callable[[str], bool] = field(default=fscrypt.encrypted)
@@ -1062,7 +1078,7 @@ class SessionManager:
         resume = data.get("resume_claude_session_id") or existing.claude_session_id
         if staged is not None:
             resume = data["restore"]["claude_session_id"]
-        elif _agent(data) == "codex" and not self._codex_has_rollout(replace(existing, claude_session_id=resume)):
+        elif _agent(data) == "codex" and not self._codex_resumes(replace(existing, claude_session_id=resume)):
             resume = None  # suspended before its first turn: nothing to resume, it starts a new thread as `reload` does
         start, text, rules = self._prepare(data, restarted=restarted, resume=resume)
         name = unit.user_name(existing.id)
@@ -1370,13 +1386,25 @@ class SessionManager:
                 self._ending.append(ending)
             ending.start()
             return None
-        if not self._pane_alive(terminal.name) and not terminal.left():
-            terminal.open_pane()
-        return max(self.tmux_check, self.watch_interval)
+        pause = max(self.tmux_check, self.watch_interval)
+        if self._pane_alive(terminal.name) or terminal.left() or terminal.open_pane():
+            running.unopened = 0
+            return pause
+        running.unopened = min(running.unopened + 1, PANE_DOUBLINGS)
+        return pause * 2**running.unopened
 
     def _terminal_left(self, session_id: str, running: _CodexRunning) -> None:
-        elapsed = max(int(self.monotonic() - running.started), 0)
-        self.fail_running(session_id, "agent_exited", {"exit_status": 0, "run_seconds": elapsed})
+        """The person left: the program ends with its pipes, and its worker reports that end like every other one
+        (``_finish_codex_worker``): with systemd's account of the unit and, within ``START_WINDOW_SECONDS``, the reason
+        of a start that failed, as the end of the first program's pane. A program that does not end is stopped."""
+        elapsed = running.left_after = self.monotonic() - running.started
+        if running.protocol is not None:
+            running.protocol.teardown()
+        if running.thread is not None:
+            running.thread.join(self.leave_seconds)
+        if self._codex.get(session_id) is running:
+            how = self._how_ended(session_id, running.started_at, 0, elapsed)
+            self.fail_running(session_id, how.reason or running.end_reason(), how.details)
 
     def _codex_worker(self, session_id: str, running: _CodexRunning) -> None:
         failed = False
@@ -1536,6 +1564,8 @@ class SessionManager:
             if code is not None or running.unit_process is None or running.stop.wait(self.watch_interval):
                 break
         elapsed = self.monotonic() - running.started
+        if running.left_after is not None:
+            code, elapsed = 0, running.left_after  # what the terminal the person left ended with, and when
         return self._how_ended(session_id, running.started_at, -1 if code is None else code, elapsed)
 
     def _finish_codex_worker(self, session_id: str, running: _CodexRunning, failed: bool) -> None:
@@ -1559,9 +1589,8 @@ class SessionManager:
                     self._rest(session)
                 else:
                     starting = session.state == "agent_starting"
-                    self._fail(
-                        session, how.reason or ("agent_start_failed" if starting else "agent_exited"), how.details
-                    )
+                    reason = "agent_start_failed" if starting else running.end_reason()
+                    self._fail(session, how.reason or reason, how.details)
         if failed and not running.stop.is_set():
             # a worker that was told to stop (a stop, or a reload whose next unit has the same name) leaves the unit
             # to the one that stopped it
@@ -1592,9 +1621,12 @@ class SessionManager:
         session runs, but has nothing a checkpoint could save."""
         if thread_id is None or not contexts.CONVERSATION_ID_RE.fullmatch(thread_id):
             return
-        with self._lock, self.context.journal.transaction() as db:
+        with self._lock:
             session = self.context.state.session(session_id)
-            if session is not None and session.claude_session_id != thread_id:
+            if session is None or session.claude_session_id == thread_id:
+                return
+            self._codex_unused(session_id, thread_id)  # a new thread: a resumed one is the session's already
+            with self.context.journal.transaction() as db:
                 self.context.state.save_session(replace(session, claude_session_id=thread_id), db)
 
     def _codex_state_body(self, session: Session, state: str) -> dict[str, Any]:
@@ -1660,8 +1692,15 @@ class SessionManager:
         if speaker is not None:
             submitted = f"{submitted}\n\n{speaker}"
         submitted = self._with_notice(session_id, submitted, running)
-        if typed is not None and isinstance(protocol, CodexStdioSession):
-            result = protocol.turn(prompt_id, submitted, on_started=typed.done)
+
+        def started(answer: dict[str, Any]) -> None:
+            with self._lock:
+                self._codex_unused(session_id, None)
+            if typed is not None:
+                typed.done(answer)
+
+        if isinstance(protocol, CodexStdioSession):
+            result = protocol.turn(prompt_id, submitted, on_started=started)
         else:
             result = protocol.turn(prompt_id, submitted)
         if result.record is not None:
@@ -1874,7 +1913,7 @@ class SessionManager:
             start = replace(
                 running.start,
                 token=new_token(),
-                resume=session.claude_session_id if self._codex_has_rollout(session) else None,
+                resume=session.claude_session_id if self._codex_resumes(session) else None,
                 mcp_configs=mcp_configs,
                 prompt=None,
             )
@@ -1919,8 +1958,27 @@ class SessionManager:
                 started.begin.set()
         return True
 
+    def _codex_resumes(self, session: Session) -> bool:
+        """Whether the thread of ``session`` is resumed. Only one known to have had no turn (``UNUSED_THREAD``) and
+        without a rollout is replaced by a new one. A thread whose rollout is missing although it had turns is resumed
+        and the start fails, as the first program's does: its context is never dropped without a word."""
+        unused = self._meta(session.id).get(UNUSED_THREAD)
+        known = session.claude_session_id is not None and session.claude_session_id != unused
+        return known or self._codex_has_rollout(session)
+
+    def _codex_unused(self, session_id: str, thread_id: str | None) -> None:
+        """(Under the lock.) Keep in the meta file that ``thread_id`` had no turn yet, None once it had one. A file that
+        cannot be written ends nothing: without the mark the thread counts as one with turns."""
+        meta = self._meta(session_id)
+        if meta.get(UNUSED_THREAD) == thread_id:
+            return
+        try:
+            self._write_meta(session_id, {**meta, UNUSED_THREAD: thread_id})
+        except OSError:
+            sys.stderr.write(f"agent-guest-control: conversation of session {session_id} not marked\n")
+
     def _codex_has_rollout(self, session: Session) -> bool:
-        """Whether the thread of ``session`` can be resumed: its rollout is on disk (``contexts.rollout``, ``strict``).
+        """Whether the thread of ``session`` was recorded: its rollout is on disk (``contexts.rollout``, ``strict``).
         Any error of the search - the session's, the state or a dated directory, the file itself - counts as one with
         it, so a conversation is never dropped for a read error."""
         try:

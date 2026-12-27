@@ -19,7 +19,8 @@ The client is a screen and a keyboard, never a second driver of the program:
   only the parameters this module builds, so no client selects a thread, a model, a permission or a directory.
 * The program's own requests (approvals) reach only the guest, which decides them by the session's policy.
 
-Bounds: a line for the guest keeps the guest's own bound; a line for or from a client is at most ``MAX_CLIENT_LINE``; a
+Bounds: a line for the guest keeps the guest's own bound; a line for or from a client is at most ``MAX_CLIENT_LINE``,
+and a client that opens a conversation past it gets it without its earlier turns and with a line that says so; a
 typed text is at most ``MAX_TYPED``, a longer one is refused with that reason before the session takes it; a client
 that does not read ``MAX_PENDING`` bytes is disconnected and never holds the session up; at most ``MAX_CLIENTS``
 connections, one that has not finished its handshake included.
@@ -76,6 +77,11 @@ BUSY = "The session is not ready for that now."
 RUNNING = "A turn is running: the text is sent when it ends."
 ONLY_TEXT = "Only text can be sent here; put files into the window instead."
 TOO_LONG = f"The text is too long: at most {MAX_TYPED} characters."
+ANSWER_TOO_LONG = "The answer is too long for the terminal."
+EARLIER = "The earlier conversation is too long to be shown here; the session still knows it. The web app shows it."
+RESUME = "thread/resume"
+WITHOUT_TURNS = "excludeTurns"
+"""The parameter of ``thread/resume`` that leaves the turns out of the answer."""
 _UNSENDABLE_RE = re.compile("[\\x00\\ud800-\\udfff]")
 """What no prompt of the platform holds: NUL and half a character."""
 
@@ -132,6 +138,18 @@ class Handler(Protocol):
 
 def _encode(message: Mapping[str, Any]) -> bytes:
     return json.dumps(message, ensure_ascii=False, separators=(",", ":")).encode("utf-8", "replace")
+
+
+def _told_earlier(answer: dict[str, Any]) -> dict[str, Any]:
+    """The answer that opens a conversation without its turns, with ``EARLIER`` as the only one the client shows. An
+    answer that opens none stays as it is."""
+    result = answer.get("result")
+    thread = result.get("thread") if isinstance(result, dict) else None
+    if not isinstance(result, dict) or not isinstance(thread, dict):
+        return answer
+    item = {"type": "agentMessage", "id": f"{CLIENT_ID}earlier-text", "text": EARLIER}
+    turn = {"id": f"{CLIENT_ID}earlier", "items": [item], "status": "completed"}
+    return {**answer, "result": {**result, "thread": {**thread, "turns": [turn]}}}
 
 
 def frame(payload: bytes, opcode: int = 1) -> bytes:
@@ -285,6 +303,8 @@ class Client:
 class _Forwarded:
     client: Client
     request_id: Any
+    method: str
+    params: dict[str, Any]
 
 
 @dataclass(eq=False)
@@ -383,7 +403,7 @@ class Tap:
     def _begun(self) -> None:
         """The begun line in ``_buffer``: past the guest's bound it goes on to the guest as it comes (the guest's own
         bound ends the session, as without a terminal), or it is a client's and grows to ``MAX_CLIENT_LINE``; past that
-        it is refused to the client and skipped to its end."""
+        it is skipped to its end, and the client gets another answer (``_refuse_answer``)."""
         if not self._long and len(self._buffer) > MAX_LINE:
             owner = self._owner_of(self._buffer)
             if owner is None:
@@ -414,10 +434,16 @@ class Tap:
         return bytes(buffer[7:end]).decode("ascii", "replace") if 0 < end < 128 else None
 
     def _refuse_answer(self, owner: str) -> None:
+        """The answer to ``owner`` is too long. For a client that opens the conversation it is asked for once more
+        without the turns, so the terminal of a very long one opens (``EARLIER``); every other question is refused."""
         with self._ready:
             found = self._forwarded.pop(owner, None)
-        if found is not None:
-            refuse(found.client, found.request_id, "The answer is too long for the terminal.")
+        if found is None:
+            return
+        if found.method == RESUME and WITHOUT_TURNS not in found.params:
+            self.forward(found.client, found.request_id, RESUME, {**found.params, WITHOUT_TURNS: True})
+        else:
+            refuse(found.client, found.request_id, ANSWER_TOO_LONG)
 
     def _line(self, line: bytes) -> None:
         try:
@@ -439,6 +465,8 @@ class Tap:
             with self._ready:
                 found = self._forwarded.pop(request_id, None)
             if found is not None:
+                if WITHOUT_TURNS in found.params:
+                    message = _told_earlier(message)
                 found.client.send(_encode({**message, "id": found.request_id}))
         else:
             self._to_guest(line + b"\n")
@@ -461,7 +489,7 @@ class Tap:
         with self._ready:
             own = f"{CLIENT_ID}{self._next}"
             self._next += 1
-            self._forwarded[own] = _Forwarded(client, request_id)
+            self._forwarded[own] = _Forwarded(client, request_id, method, dict(params))
         try:
             self.write(_encode({"id": own, "method": method, "params": dict(params)}) + b"\n")
         except (OSError, ValueError):
@@ -634,7 +662,7 @@ class Endpoint:
     ) -> None:
         """A request about the session's own thread."""
         thread_id = params["threadId"]
-        if method == "thread/resume":
+        if method == RESUME:
             if self.handler.recorded():
                 self.tap.forward(client, request_id, method, {"threadId": thread_id})
             else:

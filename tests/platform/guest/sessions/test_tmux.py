@@ -12,6 +12,7 @@ import sys
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -285,10 +286,36 @@ def test_attend_runs_the_client_only_for_a_person_and_again_after_a_failure(
     assert tmux.attend(NAME, str(launch), server=seen, call=call, sleep=sleep) == 0  # type: ignore[arg-type]
     assert slept == [tmux.ATTEND_SECONDS, tmux.ATTEND_SECONDS, tmux.RESTART_SECONDS]
     assert (codes, tmux.read_status(str(status)), launch.exists()) == ([], 0, True)
-    assert capsys.readouterr().out == "The session is starting.\r\n"
+    failed = "The terminal ended with an error and starts again in 2 s. The session goes on.\r\n"
+    assert capsys.readouterr().out == f"The session is starting.\r\n{failed}"
 
 
-@pytest.mark.parametrize("when", ["unattached", "waiting", "running", "unreadable"])
+def test_a_client_that_fails_again_and_again_starts_after_a_growing_pause(
+    tmp_path: Path, restore_sighup: None, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The person reads when it starts again; a client that ran for a while begins with the shortest pause."""
+    launch, status = tmp_path / "x.json", tmp_path / "x.status"
+    tmux.write_launch(str(launch), ["client"], str(status))
+    now = [0.0]
+    ran = [1.0] * 6 + [tmux.STEADY_SECONDS, 1.0]
+
+    def sleep(seconds: float) -> None:
+        now[0] += seconds
+
+    def call(_command: list[str], _env: dict[str, str]) -> int:
+        now[0] += ran.pop(0)
+        return 1 if ran else 0
+
+    seen: Any = Viewed(["1"] * 8)
+    found = tmux.attend(NAME, str(launch), server=seen, call=call, sleep=sleep, clock=lambda: now[0])
+    assert (found, tmux.read_status(str(status))) == (0, 0)
+    pauses = [2, 4, 8, 16, 32, 32, 2]
+    told = [int(line.split(" in ")[1].split(" s.")[0]) for line in capsys.readouterr().out.splitlines()]
+    assert told == pauses
+    assert now[0] == sum(pauses) + 7 + tmux.STEADY_SECONDS
+
+
+@pytest.mark.parametrize("when", ["unattached", "waiting", "running", "failed", "unreadable"])
 def test_attend_ends_without_a_status_when_the_pane_went(tmp_path: Path, restore_sighup: None, when: str) -> None:
     launch, status, hangup = tmp_path / "x.json", tmp_path / "x.status", tmux._Hangup()
 
@@ -296,10 +323,12 @@ def test_attend_ends_without_a_status_when_the_pane_went(tmp_path: Path, restore
         hangup(signal.SIGHUP, None)
 
     def call(_command: list[str], _env: dict[str, str]) -> int:
+        if when == "failed":
+            return 1  # the pane goes in the pause before the next start
         hangup(signal.SIGHUP, None)
         return 0
 
-    if when == "running":
+    if when in ("running", "failed"):
         tmux.write_launch(str(launch), ["client"], str(status))
     if when == "unreadable":
         launch.write_text("[]", encoding="utf-8")

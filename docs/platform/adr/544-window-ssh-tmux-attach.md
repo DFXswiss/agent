@@ -425,7 +425,8 @@ What this decision says of Claude Code holds for the second program too, where t
 3. **Started when a person attaches.**
    The client starts when a person attaches, and it starts again only after it ended with an error while somebody is attached.
    A session nobody attached to therefore holds no client.
-   A client the person left ends the session, as leaving the first program in its pane does.
+   After each failure in a row the pause before the next start doubles, from 2 up to 32 seconds, and the pane says when it starts again and that the session goes on.
+   A client the person left ends the session, as leaving the first program in its pane does: `agent_start_failed` within the first 10 seconds, `agent_exited` later, with systemd's account of the unit.
    systemd stops the client together with the session's unit and reports that end like a person's leaving, so the guest counts it as one only while the unit and its program still run.
    When the unit itself ended (out of memory, a kill, its runtime limit), the session ends or rests by that reason, as in the first program's pane.
 4. **Waiting without a prompt.**
@@ -434,6 +435,14 @@ What this decision says of Claude Code holds for the second program too, where t
    The guest change `SECOND-PROGRAM-TERMINAL` brings the terminal, and the runner feature `program.sessions` says that a runner heeds it.
    The hub places a window of the second program only on a device with that feature and names the change in the device state (`guest_change`).
    An attach to a session whose guest lacks the change ends `no_terminal`.
+6. **A conversation of any length.**
+   An answer to the client is at most 16 MiB.
+   When the conversation a client opens is longer, the guest asks the program for it once more without its turns: the terminal opens, says that the earlier conversation is not shown there, and the session still knows it.
+   Every other answer past the limit is refused to the client with that reason.
+   The guest resumes a conversation without reading its turns back, so its own bound of 4 MiB for a line of the program does not limit the length of a conversation.
+7. **A conversation is never replaced without a word.**
+   A session that is woken before its first turn starts a new conversation, because the program keeps no file of one without a turn; the guest records that in the session's meta file (`unused_thread`).
+   A conversation that had a turn is always resumed; when its file is missing, the start fails as the first program's does.
 
 ### Security reasoning of both programs
 - The client runs in a unit of its own (`agent-terminal-<session>`) as the session's user in the session's sandbox, with unix sockets as its only address family: it reaches no network, no gateway and no model.

@@ -338,6 +338,7 @@ def test_a_resume_sends_exactly_the_messages_the_pinned_version_accepts() -> Non
             "method": "thread/resume",
             "params": {
                 "threadId": THREAD,
+                "excludeTurns": True,  # a conversation of any length can be resumed
                 "modelProvider": MODEL_PROVIDER,
                 "cwd": CONFIG.workspace,
                 "approvalPolicy": APPROVAL_POLICY,

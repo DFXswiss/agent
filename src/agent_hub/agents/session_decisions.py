@@ -19,9 +19,7 @@ def guest_change(state: StateRequest, sessions: list[dict[str, Any]]) -> dict[st
     mains = [item for item in sessions if item["depth"] == 0 and item.get("agent_program") == CODEX]
     found = session_types.types(state.connection, sorted({item["task_id"] for item in mains}))
     return {
-        item["session_id"]: session_types.CHANGE
-        for item in mains
-        if found.get(item["task_id"]) == session_types.WINDOW
+        item["session_id"]: session_types.CHANGE for item in mains if found.get(item["task_id"]) == session_types.WINDOW
     }
 
 

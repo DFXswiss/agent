@@ -423,6 +423,37 @@ def test_a_line_past_the_guests_bound_is_judged_by_its_reader(monkeypatch: pytes
     assert Tap._owner_of(bytearray(b'{"id":"terminal-' + b"1" * 200)) is None
 
 
+@pytest.mark.parametrize("second", ["opens", "refused", "long"])
+def test_a_conversation_too_long_for_the_terminal_opens_without_its_earlier_turns(
+    monkeypatch: pytest.MonkeyPatch, second: str
+) -> None:
+    """Refusing the answer that opens the conversation would end the client again and again. It is asked for once more
+    without the turns, and the person reads that the earlier ones are missing."""
+    monkeypatch.setattr(codex_terminal, "MAX_LINE", 40)
+    monkeypatch.setattr(codex_terminal, "MAX_CLIENT_LINE", 80)
+    pipe = Pipe()
+    tap, screen = Tap(pipe), Seen()
+    tap.forward(screen, "a", "thread/resume", {"threadId": THREAD})  # type: ignore[arg-type]
+    given: dict[str, dict[str, Any]] = {
+        "opens": {"result": {"thread": {}}},
+        "refused": {"error": {"code": -1}},
+        "long": {"result": {"text": "c" * 90}},
+    }
+    lines = [line(id="terminal-1", result={"text": "c" * 90}), line(id="terminal-2", **given[second])]
+    # in parts: what is too long is seen while the line still grows
+    pipe.said = [part for text in lines for part in (text[:90], text[90:]) if part]
+    assert drained(tap) == b""
+    asked = {"id": "terminal-2", "method": "thread/resume", "params": {"threadId": THREAD, "excludeTurns": True}}
+    assert json.loads(pipe.written[-1]) == asked
+    assert len(pipe.written) == 2  # once more, never again
+    too_long = {"code": codex_terminal.INVALID_CODE, "message": codex_terminal.ANSWER_TOO_LONG}
+    [answer] = screen.sent
+    if second == "opens":
+        [turn] = answer["result"]["thread"].pop("turns")
+        assert [item["text"] for item in turn["items"]] == [codex_terminal.EARLIER]
+    assert answer == {"id": "a", **(given[second] if second != "long" else {"error": too_long})}
+
+
 def test_the_program_waits_while_the_guest_reads_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(codex_terminal, "MAX_GUEST_PENDING", 5)
     monkeypatch.setattr(codex_terminal, "POLL_SECONDS", 0.01)
@@ -1088,13 +1119,44 @@ def test_a_client_that_ends_a_moment_before_its_unit_is_no_person_leaving(
     assert state_of(window.context) == "prompt_delivering"
 
 
-def test_a_client_the_person_left_ends_the_session_as_in_the_first_programs_pane(window: Running) -> None:
+@pytest.mark.parametrize("ends", [True, False], ids=["it ends with its pipes", "it is stopped"])
+@pytest.mark.parametrize(
+    ("earlier", "reason"), [(0.0, "agent_start_failed"), (sessions.START_WINDOW_SECONDS, "agent_exited")]
+)
+def test_a_client_the_person_left_ends_the_session_as_in_the_first_programs_pane(
+    window: Running,
+    fake_system: FakeSystem,
+    monkeypatch: pytest.MonkeyPatch,
+    earlier: float,
+    reason: str,
+    ends: bool,
+) -> None:
+    """Within the start window a start that failed, later an exit, each with systemd's account of the unit, also when
+    the program outlives its pipes."""
+    unit_end: dict[str, str | bool] = {"main_exit": "exited 0/SUCCESS", "unit_result": "success"}
+    fake_system.ends[UNIT] = unit_end
     running = window.manager._codex[SESSION]
     assert running.terminal is not None
+    running.started -= earlier
+    if not ends:
+        monkeypatch.setattr(FakeUnitProcess, "poll", lambda _process: None)
+        window.manager.leave_seconds = 0.01
     Path(running.terminal.status_file).write_text("0\n")
     wait_for(lambda: state_of(window.context) == "failed")
     last = records(window.context, "session.state")[-1]
-    assert (last["reason"], last["details"]["exit_status"]) == ("agent_exited", 0)
+    assert last["reason"] == reason
+    assert last["details"] == {"exit_status": 0, "run_seconds": last["details"]["run_seconds"], **unit_end}
+    assert 0 <= last["details"]["run_seconds"] - earlier < 8
+    wait_for(lambda: UNIT in fake_system.stopped)
+
+
+def test_a_terminal_left_while_its_run_was_replaced_reports_no_end(window: Running) -> None:
+    running = window.manager._codex[SESSION]
+    assert window.manager.reload(SESSION, (), "The tools changed.")
+    window.manager._terminal_left(SESSION, running)
+    assert state_of(window.context) == "prompt_delivering"
+    window.manager._terminal_left(SESSION, sessions._CodexRunning(running.start, [], {}))  # without a worker
+    assert state_of(window.context) == "prompt_delivering"
 
 
 def test_a_pane_that_vanished_is_opened_again(window: Running, tmux_runner: TmuxRunner) -> None:
@@ -1102,6 +1164,22 @@ def test_a_pane_that_vanished_is_opened_again(window: Running, tmux_runner: Tmux
     tmux_runner.codes["has-session"] = 1
     wait_for(lambda: tmux_runner.subcommands().count("new-session") > before)
     assert state_of(window.context) == "prompt_delivering"
+
+
+def test_a_pane_that_cannot_be_opened_is_tried_after_a_growing_pause(
+    window: Running, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    running, manager = window.manager._codex[SESSION], window.manager
+    terminal = running.terminal
+    assert terminal is not None
+    assert manager._watcher is not None
+    manager._watcher.close()  # the looks are this test's
+    opened = [False] * 7 + [True, False]
+    monkeypatch.setattr(manager, "_pane_alive", lambda _name: False)
+    monkeypatch.setattr(terminal, "open_pane", lambda: opened.pop(0))
+    pause = max(manager.tmux_check, manager.watch_interval)
+    looks = [manager._terminal_pass(SESSION, terminal) for _ in range(9)]
+    assert looks == [pause * times for times in (2, 4, 8, 16, 32, 32, 32, 1, 2)]
 
 
 def test_a_window_reloads_while_it_waits_for_its_first_prompt(window: Running) -> None:
@@ -1127,3 +1205,46 @@ def test_a_window_suspended_before_its_first_turn_starts_a_new_conversation(wind
     methods = [item.get("method") for item in window.program.requests]
     assert "thread/resume" not in methods
     assert "thread/start" in methods
+
+
+@pytest.mark.parametrize("wake", ["resume", "reload"])
+def test_a_conversation_with_turns_whose_file_is_missing_is_never_replaced(window: Running, wake: str) -> None:
+    """The thread had a turn, but its rollout is gone: it is resumed all the same and the start fails with it, as the
+    first program's does. A new conversation in its place would lose the context without a word."""
+    screen = window.screen()
+    assert "result" in screen.ask("turn/start", {"threadId": THREAD, "input": [{"type": "text", "text": "go"}]})
+    wait_for(lambda: state_of(window.context) == "idle")
+    screen.close()
+    first = window.program
+    if wake == "resume":
+        window.manager.stop(SESSION, "suspended")
+        window.manager.create(codex_request(initial_prompt=None, resume_claude_session_id=THREAD))
+        assert window.manager.start(SESSION)
+    else:
+        assert window.manager.reload(SESSION, (), "The tools changed.")
+    wait_for(lambda: window.program is not first and len(window.program.requests) >= 3)
+    methods = [item.get("method") for item in window.program.requests]
+    assert "thread/resume" in methods
+    assert "thread/start" not in methods
+    window.program.close()  # the program knows no such conversation and answers nothing here
+    wait_for(lambda: state_of(window.context) == "failed")
+
+
+def test_a_thread_that_cannot_be_marked_counts_as_one_with_turns(
+    window: Running, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    session = window.context.state.session(SESSION)
+    assert session is not None
+    assert not window.manager._codex_resumes(session)
+
+    def full(_session_id: str, _value: dict[str, Any]) -> None:
+        raise OSError("no space left")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(window.manager, "_write_meta", full)
+        window.manager._codex_thread(SESSION, SECOND_THREAD)
+    session = window.context.state.session(SESSION)
+    assert session is not None
+    assert session.claude_session_id == SECOND_THREAD
+    assert window.manager._codex_resumes(session)
+    assert "not marked" in capsys.readouterr().err
