@@ -454,6 +454,7 @@ describe('adding a subscription to the organization', () => {
     // the short ID; the whole one is its tooltip and its copy (calm pages C9)
     expect(within(item!).getByTitle(P3)).toHaveTextContent(P3.slice(0, 8));
     expect(note).not.toHaveTextContent(P3);
+    expect(within(item!).getByTestId('orgprogram.not-compared.provider')).toHaveTextContent('ChatGPT');
     // the login stays, and closing the note reads the list with it
     expect(w.hub.rows.has(sent.subscription_id)).toBe(true);
     fireEvent.click(screen.getByTestId('orgprogram.close'));

@@ -108,6 +108,7 @@
   "org.list": "Abos der Organisation, die zuerst Aufmerksamkeit brauchen",
   "org.all.title": "Alle Abos der Organisation",
   "org.program": "Programm",
+  "org.provider.unknown": "Anbieter nicht gemeldet",
   "org.name-optional": "Bezeichnung (freiwillig)",
   "org.same-account": "Die Organisation hat bereits ein Abo dieses Kontos: {title}. Beide würden sich ein Kontingent teilen, deshalb wurde dieses Login nicht behalten. Melde dich mit einem anderen Konto an; dieses Login beendest du unter {url}.",
   "org.same-account-listed": "Gleiches Konto wie {title}: Beide teilen sich ein Kontingent. Entferne eines davon.",
