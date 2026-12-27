@@ -3,7 +3,8 @@ call, on a real PostgreSQL, at a volume above the core repositories' real one.
 
 Seeded: `ENDED` closed pull requests of which `RECENT` ended within the days a pass goes back, `OPEN` open ones, and one
 pull request with nearly as many rows as a statement reads (`parity_store.ROWS`): intents of the hub with their runs
-beside its statuses, changes, reviews, GitHub's events, and `HEADS` heads with their workflow runs; a task with more
+beside its statuses, changes, reviews with their records, auto-fix orders, GitHub's events, and `HEADS` heads with their
+workflow runs; a task with more
 rows of the coordinator than are read among `AUDIT` other audit rows, and a repository with a long record of
 comparisons.
 Measured: each of `parity_store.STATEMENTS`, the mirror's position and repository and the trusted workflows the job
@@ -47,6 +48,7 @@ SEEDED = (
     "hub.core_pull_intent_run",
     "hub.core_pull_change",
     "hub.core_review",
+    "hub.pull_record",
     "hub.core_pull_task",
     "hub.gh_pull",
     "hub.gh_pull_event",
@@ -134,8 +136,15 @@ def _seed(database: HubDatabase, clock: FixedClock) -> UUID:
             (ORG, repo, NUMBER, now, HEADS, HEADS, 2 * ROWS),
         )
         run(
-            "INSERT INTO hub.core_review (id, org_id, repo_id, number, comment_id, run, head_sha, result, defects,"
-            f" model_read, author, at, read_at) SELECT gen_random_uuid(), %s, %s, %s, n, 1 + n %% 2,"
+            "INSERT INTO hub.pull_record (id, org_id, wg_id, repo_id, number, kind, head_sha, session_id, task_id, at,"
+            " run, passes, models, blockers, todos, hints) SELECT md5('r' || n)::uuid, %s, %s, %s,"
+            f" CASE WHEN n <= %s THEN %s ELSE n END, 'review', {_sha('n')}, gen_random_uuid(), %s, %s, 1 + n %% 2, 1,"
+            " ARRAY['model-a'], 0, 0, 0 FROM generate_series(1, %s::integer) n",
+            (ORG, WG, repo, ROWS, NUMBER, TASK, now, 10 * ROWS),
+        )
+        run(
+            "INSERT INTO hub.core_review (id, org_id, repo_id, number, record_id, run, head_sha, result, defects,"
+            " model_read, author, at, read_at) SELECT gen_random_uuid(), %s, %s, %s, md5('r' || n)::uuid, 1 + n %% 2,"
             f" {_sha('n %% %s')}, 'no_defect', 0, true, 'dev-one', %s, %s FROM generate_series(1, %s::integer) n",
             (ORG, repo, NUMBER, HEADS, now, now, ROWS),
         )
@@ -146,10 +155,11 @@ def _seed(database: HubDatabase, clock: FixedClock) -> UUID:
             (ORG, repo, NUMBER, TASK, now, ROWS),
         )
         run(
-            "INSERT INTO hub.pr_fix (id, pull_id, org_id, task_id, head_sha, base_sha, base_ref, state, ordered_at)"
-            f" SELECT gen_random_uuid(), gen_random_uuid(), %s, CASE WHEN n <= %s THEN %s ELSE gen_random_uuid() END,"
-            f" {_sha('n %% %s')}, {_sha('n')}, 'develop', 'taken', %s FROM generate_series(1, %s::integer) n",
-            (ORG, ROWS, TASK, HEADS, now, 10 * ROWS),
+            "INSERT INTO hub.pr_fix (id, pull_id, org_id, task_id, head_sha, base_sha, base_ref, state, text,"
+            f" ordered_at) SELECT gen_random_uuid(), CASE WHEN n <= %s THEN p.id ELSE gen_random_uuid() END, %s, %s,"
+            f" {_sha('n %% %s')}, {_sha('n')}, 'develop', 'taken', repeat('Invented. ', 100), %s"
+            " FROM generate_series(1, %s::integer) n, hub.core_pull p WHERE p.number = %s",
+            (ROWS, ORG, TASK, HEADS, now, 10 * ROWS, NUMBER),
         )
         run(
             "INSERT INTO hub.gh_pull (id, owner, repository_id, number, state, merged, draft, head_ref, head_sha,"
@@ -225,6 +235,7 @@ def test_every_statement_of_the_comparison_stays_within_100_ms(
     pull, most = (repo, NUMBER), parity_store.ROWS + 1
     light = [".github/workflows/platform-static.yml", ".github/workflows/platform-pr-check.yml"]
     heads = [f"{number:040x}" for number in range(parity_store.HEADS)]
+    pull_id = writer.execute(parity_store.PULL, pull).fetchall()[0][2]
     back = now - timedelta(days=parity_store.BACK + 1)
     page = parity_store.PAGE
     # each statement with its parameters and the rows it must find, so none is measured on an empty read
@@ -240,7 +251,7 @@ def test_every_statement_of_the_comparison_stays_within_100_ms(
         ("reviews", parity_store.REVIEWS, (*pull, most), ROWS),
         ("tasks", parity_store.TASKS, (*pull, most), ROWS - ROWS // 50 + 1),
         ("coordinator's rows", parity_store.JOBS, (parity_store.JOB_ROWS, TASK), parity_store.JOB_ROWS),
-        ("auto-fix orders", parity_store.FIXES, ([TASK], most), ROWS),
+        ("auto-fix orders", parity_store.FIXES, (pull_id, most), ROWS),
         ("GitHub's events", parity_store.MIRRORED, (70, NUMBER, "dfxswiss", most), ROWS),
         ("workflow runs", parity_store.RUNS, (70, heads, "dfxswiss", light, most), 6 * parity_store.HEADS),
         ("merged requests", parity_store.MERGED, (ORG, REPO, NUMBER, most), ROWS),

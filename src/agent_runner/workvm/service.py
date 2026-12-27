@@ -116,7 +116,7 @@ from agent_runner.workvm.manager import (
     WorkVms,
 )
 from agent_runner.workvm.manager import port_free as manager_port_free
-from agent_runner.workvm.placed_source import Party, PlacedShell, PlacedSource
+from agent_runner.workvm.placed_source import FEATURE, Party, PlacedShell, PlacedSource
 from agent_runner.workvm.records import WorkVm
 from agent_runner.workvm.shell import SlotCommand, VmShell
 from agent_runner.workvm.testrun import Store, TestRuns
@@ -170,6 +170,7 @@ def runs_of(context: Any, workvms: WorkVms) -> TestRuns:
         placed=_placed_source,
         served=_placed_served,
         cancel_placement=_placement_cancel(context),
+        close_ticket=_ticket_close(context),
         files=resultfiles.Kept(
             directory=resultfiles.directory(context.config.tmp_dir),
             db=deps.db,
@@ -204,6 +205,14 @@ def _placed_party(context: Any) -> Party | None:
     return party_for(context)
 
 
+def _work_placed_announced(context: Any) -> bool:
+    """Whether the device's current connection announced `work.placed` (`placed_source.FEATURE`)."""
+    from agent_runner.sync.runtime import runtime  # noqa: PLC0415 - the sync runtime imports every area's hooks
+
+    found = runtime(context)
+    return found is not None and FEATURE in found.ws.announced
+
+
 def _placement_cancel(context: Any) -> Any:
     """Tell the hub to end the attempt of a placed run that ended in a restart (`TestRuns.reconcile`)."""
 
@@ -213,6 +222,17 @@ def _placement_cancel(context: Any) -> Any:
         )
 
     return cancel
+
+
+def _ticket_close(context: Any) -> Any:
+    """Tell the hub to close the ticket of a placed run nobody follows any more (`TestRuns.close_ticket`)."""
+
+    async def close(start: Mapping[str, Any]) -> None:
+        from agent_runner.runplace.source import WORK_START  # noqa: PLC0415 - the placed runs import the work VMs
+
+        await HubLink(context).post(WORK_START, {**start, "action": "close"})
+
+    return close
 
 
 def browsers_for(context: Any) -> Browsers | None:
@@ -1456,6 +1476,7 @@ def workvms_for(context: Any) -> WorkVms | None:
         post=HubLink(context).post,
         party=functools.partial(_placed_party, context),
         log=shell_log,
+        announced=functools.partial(_work_placed_announced, context),
     )
 
     def shell_for(vm: WorkVm) -> VmShell | PlacedShell:

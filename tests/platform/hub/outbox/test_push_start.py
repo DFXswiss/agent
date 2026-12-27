@@ -111,6 +111,22 @@ def test_the_checks_of_the_events_and_the_writes_of_the_metrics_wait_once_each(o
     assert logs.PLATFORM_HEAD not in sent
 
 
+def test_a_sample_the_database_refuses_in_the_pipeline_rejects_its_item_alone(outbox: Outbox, sent: list[str]) -> None:
+    """The bodies' check takes a `cpu_ratio` no `real` holds; the database refuses it only when the pipeline's answers
+    are read. Neither write of the item stays, and the items before and behind it are stored."""
+    session = outbox.session()[1]
+    fine, wrong = sample("session", session, outbox.now()), sample("session", session, outbox.now(), cpu_ratio=1e300)
+    refused = item(2, "metrics", {"samples": [wrong]})
+    later = item(3, "metrics", {"samples": [fine]})
+    pushed = outbox.push(outbox.output(1, session), refused, later, extensions=NOT_CONTRACT)
+    assert pushed.status_code == 200, pushed.text
+    results = [(found["origin_seq"], found["status"], found.get("error")) for found in pushed.json()["results"]]
+    assert results == [(1, "ok", None), (2, "rejected", "request_invalid"), (3, "ok", None)]
+    assert sent.count(handlers_metrics.LATEST) == 2  # both items wrote, each in its own pipeline
+    assert outbox.desk.rows("SELECT cpu_ratio FROM hub.metric_sample WHERE entity_id = %s", session) == [(0.5,)]
+    assert outbox.position() == 3
+
+
 def test_a_refused_author_locks_no_organization(outbox: Outbox, sent: list[str]) -> None:
     session = outbox.session()[1]
     foreign = outbox.scene.session_event(outbox.scene.other_device, session)

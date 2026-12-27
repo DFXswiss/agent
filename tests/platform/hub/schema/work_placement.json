@@ -15,7 +15,8 @@
     ["expires_at", "timestamp with time zone"],
     ["accepted_at", "timestamp with time zone"],
     ["started_at", "timestamp with time zone"],
-    ["ended_at", "timestamp with time zone"]
+    ["ended_at", "timestamp with time zone"],
+    ["missing_since", "timestamp with time zone"]
   ],
   "indexes": [
     "(work_start) WHERE (state = ANY (ARRAY['placed'::text, 'accepted'::text, 'running'::text]))",
@@ -30,7 +31,7 @@
   "notes": {
     "columns": [
       "the placements of a work VM start on a device, the caller's own one of the candidates (ML-18, migration",
-      "20261222222426_work_placement)"
+      "20261222222426_work_placement); since when its source no longer names it (20261227132217_work_placement_missing)"
     ],
     "indexes": [
       "ML-18, migration 20261222222426_work_placement: one live placement per ticket, a ticket's placements and the",

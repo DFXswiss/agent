@@ -2,8 +2,8 @@
 500,000 audit rows of one workgroup with over 400 actions over the longest period of 92 days: a page, a page of a period
 far back, of an action that does not occur or only at the far end, of a group of 282 actions, of a task and a session,
 and the counts of the whole period. A pass of the job counts the rows before, each step within the same bound. Every
-request is timed around the client's call, which includes the hub's whole answer. The counts of the whole period also
-touch few pages, so they stay fast with empty caches."""
+request is timed at the hub, from the request to the last byte of its answer (`Reads.timed`). The counts of the whole
+period also touch few pages, so they stay fast with empty caches."""
 
 from __future__ import annotations
 
@@ -115,11 +115,11 @@ def test_every_audit_request_stays_within_100_ms_at_volume(
         "counts of a session": {"group_by": "action", "session": session},
     }
     slowest: dict[str, float] = {}
+    ask = reads.timed(monkeypatch)
     for label, query in calls.items():
         for _ in range(CALLS):
-            started = time.perf_counter()
-            body = reads.ok("audit", **{"since": since, **query})
-            slowest[label] = max(slowest.get(label, 0.0), (time.perf_counter() - started) * 1000)
+            took, body = ask("audit", **{"since": since, **query})
+            slowest[label] = max(slowest.get(label, 0.0), took)
         if label.endswith("far end"):
             assert [row["seq"] for row in body["rows"]] == [oldest], label
         elif label == "counts of a group":

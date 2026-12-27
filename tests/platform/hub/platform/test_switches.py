@@ -11,11 +11,12 @@ from typing import Any
 import psycopg
 import pytest
 
+from agent_hub.device.features import LOG_CAPACITY
 from agent_hub.platform import projections
 from tests.platform.hub.conftest import HubHarness, uuid7
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.orgs.support import World
-from tests.platform.hub.platform.conftest import Platform, new_org, new_user
+from tests.platform.hub.platform.conftest import FORMER_CAPACITY, Platform, new_org, new_user
 
 POLICY = "log.policy"
 
@@ -105,6 +106,46 @@ def test_new_entries_wait_until_every_active_device_announced_the_feature(plat: 
     ]
     revoked = _post(plat, "role_revoke", subject=user, role="operator")
     assert revoked.status_code == 200, revoked.text
+
+
+def test_a_certification_of_three_counters_waits_until_every_active_device_reads_it(
+    plat: Platform, hub: HubHarness
+) -> None:
+    """contracts/changes/VM-SLOTS.md: a runner before the form of three counters stops at such an entry and misses every
+    later decertification, so the hub keeps it out - in a batch as well - until each active device, of the platform and
+    of an organization, announced `log.capacity`. The former form is never held back, nor is the rebuild."""
+    device = plat.enroll(capacity=FORMER_CAPACITY)
+    plat.append("device_certify", **device.certify_fields())
+    world = World(hub)
+    org_device = Fleet(world).org_device(world.public_org())
+    _features(hub, device.device_id, [POLICY])
+    _features(hub, org_device.id, [POLICY])
+    new = plat.enroll()  # the capacity of three counters
+    stored = len(plat.entries)
+
+    def refused(*bodies: dict[str, object]) -> list[str]:
+        answer = plat.post(plat.chain(*bodies))
+        assert (answer.status_code, answer.json()["error"]) == (409, "peer_outdated"), answer.text
+        assert plat.query("SELECT count(*) FROM hub.platform_entry") == [(stored,)]
+        return sorted(answer.json()["detail"]["devices"])
+
+    certify = plat.body("device_certify", **new.certify_fields())
+    both = sorted([device.device_id, org_device.id])
+    assert refused(certify) == both
+    switch = plat.body("platform_policy", name="open_platform_access", on=True)
+    assert refused(switch, certify) == both  # the entry before it in the batch is not stored either
+    former = plat.enroll(capacity=FORMER_CAPACITY)
+    plat.append("device_certify", **former.certify_fields())  # as before
+    stored = len(plat.entries)
+    _features(hub, device.device_id, [LOG_CAPACITY])
+    _features(hub, former.device_id, [LOG_CAPACITY])
+    assert refused(certify) == [org_device.id]  # an organization's device verifies the platform log too
+    _features(hub, org_device.id, [LOG_CAPACITY])
+    assert plat.post(plat.chain(certify)).status_code == 200
+    _features(hub, device.device_id, [])  # a stored entry is never judged again
+    with hub.pool.connection() as connection, connection.transaction():
+        assert projections.rebuild(connection) == len(plat.entries)
+    assert plat.query("SELECT state FROM hub.device WHERE id = %s", (new.device_id,)) == [("active",)]
 
 
 def test_the_operator_role_is_stored_beside_inviter(plat: Platform, hub: HubHarness) -> None:
