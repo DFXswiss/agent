@@ -1467,8 +1467,8 @@ class SessionManager:
         """Hold a taken prompt while the session's imported orchestrator has not reached the program
         (``orchestrator.Orchestrator.awaits_tools``, which bounds the wait), as ``delivery`` holds it for the first
         program; ``False`` when the process ended meanwhile (the loop then ends with it). The wait holds no lock and the
-        session stays between its turns, so the reload it waits for goes on: it tells this worker to stop, and ``_codex_turn``
-        hands the prompt to the next worker."""
+        session stays between its turns, so the reload it waits for goes on: it tells this worker to stop, and
+        ``_codex_turn`` hands the prompt to the next worker."""
         tools = orchestrator.orchestrator(self.context)
         while tools.awaits_tools(session_id) and not running.stop.wait(self.watch_interval):
             if process.poll() is not None:
@@ -1770,8 +1770,9 @@ class SessionManager:
     def waits_fresh(self, session_id: str) -> bool:
         """The session's agent started a new conversation and waits in its terminal for a first prompt it does not have:
         state ``prompt_delivering``, its current run without ``--resume`` and without an initial prompt
-        (``run.deferred_prompt_id``; the second program's run: ``_CodexRunning.start``). A moved hosted orchestrator waits like this while its runner
-        holds the first prompt until the import of its state (``orchestrator.Orchestrator.import_state``)."""
+        (``run.deferred_prompt_id``; the second program's run: ``_CodexRunning.start``). A moved hosted orchestrator
+        waits like this while its runner holds the first prompt until the import of its state
+        (``orchestrator.Orchestrator.import_state``)."""
         session = self.context.state.session(session_id)
         if session is None or session.state != "prompt_delivering":
             return False
@@ -1817,9 +1818,10 @@ class SessionManager:
         (``thread/resume``) with the configuration of this launch (``_write_codex_config``: the orchestrator's second
         server); the first prompt carries the notice with ``sentence``. Like the first program's: a new token, the
         state stays (nothing journaled), ``agent_ended`` and ``agent_starting`` are emitted. ``False`` when the session
-        is neither idle nor waits for its first prompt (``waits_fresh``), has no thread yet, is being stopped or its worker is unknown. A thread that has had no
-        turn has no rollout, and the program refuses to resume it (a moved orchestrator, whose prompt the runner holds
-        until the import): the new unit then starts a new thread, whose ID replaces the old one (``_codex_thread``)."""
+        is neither idle nor waits for its first prompt (``waits_fresh``), has no thread yet, is being stopped or its
+        worker is unknown. A thread that has had no turn has no rollout, and the program refuses to resume it (a moved
+        orchestrator, whose prompt the runner holds until the import): the new unit then starts a new thread, whose ID
+        replaces the old one (``_codex_thread``)."""
         with self._lock:
             session = self.context.state.session(session_id)
             running = self._codex.get(session_id)

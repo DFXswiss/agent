@@ -20,7 +20,8 @@ The client is a screen and a keyboard, never a second driver of the program:
 * The program's own requests (approvals) reach only the guest, which decides them by the session's policy.
 
 Bounds: a line for the guest keeps the guest's own bound; a line for a client is at most ``MAX_CLIENT_LINE``; a client
-that does not read ``MAX_PENDING`` bytes is disconnected and never holds the session up; at most ``MAX_CLIENTS`` clients.
+that does not read ``MAX_PENDING`` bytes is disconnected and never holds the session up; at most ``MAX_CLIENTS``
+clients.
 """
 
 from __future__ import annotations
@@ -548,7 +549,8 @@ class Endpoint:
                 continue
             self._number += 1
             client = Client(connection, self._number)
-            threading.Thread(target=self._serve, args=(client,), name="agent-guest-terminal-client", daemon=True).start()
+            name = "agent-guest-terminal-client"
+            threading.Thread(target=self._serve, args=(client,), name=name, daemon=True).start()
 
     def _serve(self, client: Client) -> None:
         try:

@@ -3,12 +3,15 @@
 // (the version the session runs, for example v2.1.330), the model and its access ("Opus 5.5 · own subscription") and the working
 // directory (a local session's lies on its starter's computer and is not named). The start of the current main
 // session runs below the conversation (`TerminalStart`); an earlier one that did not start says so in a red `⎿` line.
+// A session of the second agent program has the same rows with that program's name and without the first one's logo.
 import '../../core/i18n/lazy/notifications';
 import type { ReactNode } from 'react';
 import type { TimelineItem } from '../../core/chat/timeline';
 import { modelName } from '../../core/chat/claude';
+import { CLAUDE_CODE, programOf } from '../../core/tasks/combination';
 import { countdown } from '../../core/tasks/countdown';
 import type { ChatItem, ChatItemProps } from '../registries/chat-items';
+import { useCombinationText } from '../composer/AgentChoice';
 import { useNow } from '../countdown/useNow';
 import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
@@ -29,15 +32,18 @@ function Row({
   children,
   testId,
 }: {
+  /** null: no logo column. */
   readonly logo: ReactNode;
   readonly children: ReactNode;
   readonly testId: string;
 }) {
   return (
     <div className="flex" data-testid={testId}>
-      <span aria-hidden="true" className="w-[11ch] shrink-0 whitespace-pre" style={{ color: CLAUDE.claude }}>
-        {logo}
-      </span>
+      {logo !== null && (
+        <span aria-hidden="true" className="w-[11ch] shrink-0 whitespace-pre" style={{ color: CLAUDE.claude }}>
+          {logo}
+        </span>
+      )}
       <div className="min-w-0 flex-1 whitespace-pre-wrap [overflow-wrap:anywhere]">{children}</div>
     </div>
   );
@@ -48,11 +54,14 @@ function Countdown({ item }: ChatItemProps) {
   const taskId = (body as { readonly task: string }).task;
   const { app } = useAppEnv();
   const { t, error } = useI18n();
+  const { program } = useCombinationText();
   const now = useNow(false);
   const session = useStore((state) => state.tasks.sessions[sessionId!] ?? null, app.store);
   const task = useStore((state) => state.tasks.tasks[taskId] ?? null, app.store);
   if (task === null || session === null) return null;
   const { row } = session;
+  const code = programOf(task);
+  const own = code === CLAUDE_CODE;
   const model = [
     row.model_id == null ? null : modelName(row.model_id),
     row.model_access != null && ACCESS.has(row.model_access) ? t(`notifications.access.${row.model_access}`) : null,
@@ -66,13 +75,15 @@ function Countdown({ item }: ChatItemProps) {
       <Row
         testId="claude.header.name"
         logo={
-          <>
-            {' ▐'}
-            <span style={EYES}>▛███▛█</span>
-          </>
+          own ? (
+            <>
+              {' ▐'}
+              <span style={EYES}>▛███▛█</span>
+            </>
+          ) : null
         }
       >
-        <b>{t('claude.header.name')}</b>
+        <b>{t('claude.header.name', { program: program(code) })}</b>
         {row.agent_version == null ? null : (
           <>
             {' '}
@@ -83,16 +94,18 @@ function Countdown({ item }: ChatItemProps) {
       <Row
         testId="claude.header.model"
         logo={
-          <>
-            {'▝▜'}
-            <span style={EYES}>█████</span>
-            {'█▀'}
-          </>
+          own ? (
+            <>
+              {'▝▜'}
+              <span style={EYES}>█████</span>
+              {'█▀'}
+            </>
+          ) : null
         }
       >
         <span style={{ color: CLAUDE.inactive }}>{model}</span>
       </Row>
-      <Row testId="claude.header.directory" logo={' ▝▝   ▝▝ '}>
+      <Row testId="claude.header.directory" logo={own ? ' ▝▝   ▝▝ ' : null}>
         <span style={{ color: CLAUDE.inactive }}>{`/srv/sessions/${row.session_id}/work`}</span>
       </Row>
       {view?.phase === 'failed' && (

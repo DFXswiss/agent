@@ -81,8 +81,8 @@ session (`inputs`, `decide`, `elsewhere` with `task`, and `agent_hub.scheduler.r
 candidates but none announces the runtime, the session waits with `combination_unavailable` (`no_runtime`, detail
 `device_runtime` in the placement log) until a device that runs the program is there: it never runs on another
 program. A window of the agent tool and the hosted orchestrator on the second program need besides the feature
-`program.sessions` (`with_type`, `agent_hub.agents.session_types`). A task without a pin, and one pinned to the first program, places as before; so does every task while the
-switch `multi_agent` is off (`runtime_of`).
+`program.sessions` (`with_type`, `agent_hub.agents.session_types`). A task without a pin, and one pinned to the first
+program, places as before; so does every task while the switch `multi_agent` is off (`runtime_of`).
 
 The task's model (KONZEPT E-65, ADR-641 section 2 as amended 2026-12-12): for a task whose model is chosen
 (`hub.task.model_id`, `task_model`) a device that has not announced `task.model` (`agent_hub.device.features`) counts

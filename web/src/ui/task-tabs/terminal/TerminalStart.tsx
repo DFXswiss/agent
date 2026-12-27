@@ -5,9 +5,11 @@
 // elapsed time. After a failed start the catalog error and – for writers – "Retry" (the same prompt as a follow-up).
 // The lines are announced politely (06-web.md section 12.3).
 import { type ReactNode, useState } from 'react';
+import { programOf } from '../../../core/tasks/combination';
 import type { StepStatus } from '../../../core/tasks/countdown';
 import type { TaskRow } from '../../../core/store/slices/tasks';
 import { sendErrorCode } from '../../../core/tasks/send';
+import { useCombinationText } from '../../composer/AgentChoice';
 import { useCountdown } from '../../countdown/CountdownPanel';
 import { stepId, useSeconds } from '../../countdown/parts';
 import { ReasonText, WaitingAction } from '../../countdown/Waiting';
@@ -26,6 +28,7 @@ const COLOR: Record<StepStatus, string> = {
 export function TerminalStart({ task, onRetry }: { readonly task: TaskRow; readonly onRetry?: () => Promise<void> }) {
   const { t, error } = useI18n();
   const seconds = useSeconds();
+  const program = useCombinationText().program(programOf(task));
   const { view } = useCountdown(task);
   const [retrying, setRetrying] = useState(false);
   const [code, setCode] = useState<string | null>(null);
@@ -49,12 +52,13 @@ export function TerminalStart({ task, onRetry }: { readonly task: TaskRow; reado
     head = (
       <span>
         {t('task.terminal.start.delayed', {
+          program,
           step: t(`countdown.step.${view.current!}`),
           seconds: seconds(view.elapsedMs),
         })}
       </span>
     );
-  else head = <span>{t('task.terminal.start.counting', { seconds: seconds(view.remainingMs!) })}</span>;
+  else head = <span>{t('task.terminal.start.counting', { program, seconds: seconds(view.remainingMs!) })}</span>;
   return (
     <div
       className="whitespace-pre-wrap"

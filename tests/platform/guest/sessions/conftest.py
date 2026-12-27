@@ -10,6 +10,7 @@ from __future__ import annotations
 import copy
 import os
 import subprocess
+import tempfile
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -134,7 +135,14 @@ class TmuxRunner:
 
 
 @pytest.fixture
-def session_paths(tmp_path: Path) -> sessions.Paths:
+def terminal_sockets() -> Iterator[str]:
+    """A short directory: the path of a unix socket has at most 107 bytes, which pytest's own directories exceed."""
+    with tempfile.TemporaryDirectory(prefix="agt-", dir="/tmp") as found:
+        yield found
+
+
+@pytest.fixture
+def session_paths(tmp_path: Path, terminal_sockets: str) -> sessions.Paths:
     rules = tmp_path / "RULES.md"
     rules.write_text(RULES, encoding="utf-8")
     for reference in (harness.TOPICS_DIR, harness.OPERATIONS_DIR):
@@ -145,6 +153,7 @@ def session_paths(tmp_path: Path) -> sessions.Paths:
         rules_file=str(rules),
         launch_dir=str(tmp_path / "run" / "launch"),
         meta_dir=str(tmp_path / "lib" / "sessions"),
+        terminal_sockets=terminal_sockets,
     )
 
 

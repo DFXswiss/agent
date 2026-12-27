@@ -190,11 +190,12 @@ export function combinationBody(combination: Combination): Combination {
 /** The pinned combination of a task row (null from a hub without ADR-1027 or a malformed value). */
 export const taskCombination = (row: TaskRow): Combination | null => combinationOf(row.combination);
 
-/** The task runs another program than Claude Code (only with a pinned combination that says so). */
-export function otherProgram(row: TaskRow): boolean {
-  const pinned = taskCombination(row);
-  return pinned !== null && pinned.agent_program !== CLAUDE_CODE;
-}
+/** The agent program a task runs: the pinned one, else the first. */
+export const programOf = (row: TaskRow): string => taskCombination(row)?.agent_program ?? CLAUDE_CODE;
+
+/** Whether the task's page has the tab that shows its text protocol as the agent's terminal does (`?tab=terminal`):
+ *  for every program that runs in a terminal, so not for the third (ADR-544); its sessions are followed in the chat. */
+export const terminalTab = (row: TaskRow): boolean => fullProgram(programOf(row));
 
 /** The provider families of the model list of a hub that names no family per model (before ADR-1027). */
 export const LEGACY_FAMILIES: readonly string[] = ['claude', 'openrouter'];

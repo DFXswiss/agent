@@ -16,8 +16,8 @@
   creator's current access (`defaults.within`). The hosted orchestrator runs on the subscriptions of an organization of
   its owner only (`agent_hub.models.access`), so another access kind it names is refused at `/access_kind`; without a
   named combination it is pinned to the second program when its workgroup's default says so or only that program has a
-  subscription there, else it is not pinned and walks the first program's (`_hosted`). A session of a task pinned to the third program never becomes the main orchestrator
-  (`agent_hub.agents.orchestrator`, reason `program`).
+  subscription there, else it is not pinned and walks the first program's (`_hosted`). A session of a task pinned to the
+  third program never becomes the main orchestrator (`agent_hub.agents.orchestrator`, reason `program`).
   `store` writes the row of `hub.task_combination` in the creating transaction; its trigger refuses every later
   change of program, family or kind.
 - **While the feature is off** the fields are refused (`refused_fields`: `409 combination_unavailable` with the reason
@@ -125,9 +125,9 @@ def for_new_task(
     hosted orchestrator - each runs the first and the second program (`combinations.FULL_PROGRAMS`). The third one it
     names, and an unknown one, is `400 request_invalid` at `/agent_program`, the third one named by a window `409
     combination_unavailable` with the reason `terminal_window`. The hosted orchestrator takes only the access kind
-    `subscription` (`400 request_invalid` at `/access_kind`) and is pinned as `_hosted` says. A workgroup default of a program such a task does not run does not
-    apply to it (`defaults.within`). A combination whose use waits for the owner is `409 combination_unavailable`
-    (`combinations.refuse_open`)."""
+    `subscription` (`400 request_invalid` at `/access_kind`) and is pinned as `_hosted` says. A workgroup default of a
+    program such a task does not run does not apply to it (`defaults.within`). A combination whose use waits for the
+    owner is `409 combination_unavailable` (`combinations.refuse_open`)."""
     if orchestrator and not requested.names_combination:
         return _hosted(connection, wg, model_id, catalog, creator)
     programs = combinations.FULL_PROGRAMS if window or limited or orchestrator else None

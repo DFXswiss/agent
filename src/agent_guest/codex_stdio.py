@@ -189,7 +189,7 @@ class CodexStdioSession:
     paths: PathCheck | None = None
     """The session policy's check of a file change's locations; None refuses every file change (fail closed)."""
     initialized: dict[str, Any] | None = field(default=None, init=False)
-    """The program's answer to ``initialize``: the session's terminal client gets it for its own (``codex_terminal``)."""
+    """The program's answer to ``initialize``: the session's terminal client gets it for its own."""
     opened: dict[str, Any] | None = field(default=None, init=False)
     """The program's answer that opened the session's thread, for the terminal client of a thread without a turn."""
     recorded: bool = field(default=False, init=False)

@@ -334,9 +334,9 @@ connection that announced it, read from the socket in memory (`agent_hub.stream.
 older, smaller `MAX_FEATURES`, which never reads it, cuts this token before any other."""
 PROGRAM_SESSIONS = "program.sessions"
 """The runner runs the session types of the second agent program that need more of it than the program's runtime
-(`agent_hub.agents.session_types`): a window of the agent tool only in a VM whose guest holds the entry's `guest_change`,
-and the hosted orchestrator on a record of an organization of its owner. The hub places such a session only on a device
-that announced it (`agent_hub.scheduler.load.with_type`)."""
+(`agent_hub.agents.session_types`): a window of the agent tool only in a VM whose guest holds the entry's
+`guest_change`, and the hosted orchestrator on a record of an organization of its owner. The hub places such a session
+only on a device that announced it (`agent_hub.scheduler.load.with_type`)."""
 LOKI_PENDING = "loki.pending"
 """The runner takes `{outcome: "pending"}` as the answer of `POST /v1/device/loki/query` and asks again with the same
 body (ADR-1191 section 4, contracts/changes/LOKI-PENDING.md): the hub then runs the query after the request

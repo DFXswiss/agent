@@ -54,5 +54,5 @@
   "state.waiting": "Waiting",
   "state.failed": "Failed",
   "state.running": "Running",
-  "terminal": "Claude Code"
+  "terminal": "{program}"
 }

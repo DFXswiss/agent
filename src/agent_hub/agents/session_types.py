@@ -1,11 +1,11 @@
-"""The session types of the second agent program a device runs only with the feature `program.sessions` (ADR-1027 section
-13, ADR-544 "Both agent programs", ADR-320 section 1).
+"""The session types of the second agent program a device runs only with the feature `program.sessions` (ADR-1027
+section 13, ADR-544 "Both agent programs", ADR-320 section 1).
 
 Both the first and the second program run every session type. Two of them need more of a device than the program's
 runtime (`agent_hub.agents.combinations.RUNTIME_FEATURES`), which an older runner lacks:
 
-- a **window** of the agent tool (KONZEPT E-56): a main session of a task without any prompt, which waits in its terminal
-  for the person. The second program has its terminal since the guest change `CHANGE`, so the entry of such a session in
+- a **window** of the agent tool (KONZEPT E-56): a main session of a task without any prompt, which waits in its
+  terminal for the person. The second program has its terminal since the guest change `CHANGE`, so the entry of such a session in
   the device state names it as `guest_change` (`FIELDS` of `agent_hub.agents.session_decisions`): the runner starts the
   session only in a VM whose guest holds the change and fails the start visibly otherwise;
 - the **hosted orchestrator**: its runner opens the record of the second program of an organization of its owner.

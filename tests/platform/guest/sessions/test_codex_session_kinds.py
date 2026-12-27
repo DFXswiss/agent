@@ -224,9 +224,12 @@ def test_a_resume_continues_the_thread_and_the_first_prompt_carries_the_notice(
     wait_for(lambda: len(records(context, "session.output")) == 1)
     [resume] = [value for value in launcher.requests() if value.get("method") == "thread/resume"]
     assert resume["params"]["threadId"] == THREAD
-    assert "path" not in resume["params"]  # the pinned version refuses it without an experimental API (Review 2)
+    assert "path" not in resume["params"]  # the program finds the thread by its ID alone
     [initialize] = [value for value in launcher.requests() if value.get("method") == "initialize"]
-    assert initialize["params"] == {"clientInfo": {"name": "agent-guest", "version": "1"}}  # no capabilities
+    assert initialize["params"] == {
+        "clientInfo": {"name": "agent-guest", "version": "1"},
+        "capabilities": {"experimentalApi": True},  # what the session's terminal client needs
+    }
     assert not [value for value in launcher.requests() if value.get("method") == "thread/start"]
     [first] = turns(launcher)
     assert sessions.CONTINUED_SENTENCE in first  # the notice of a resume into a new sandbox, once

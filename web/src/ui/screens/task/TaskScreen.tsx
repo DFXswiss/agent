@@ -13,8 +13,8 @@
 // ADR-081 section 5), and beside it the hold of the task by its urgency (UrgencyHoldLine, ADR-1148 section 7).
 // The send sequence of the home screen navigates here at once (WEB-04); the countdown is part of the chat. The header
 // names device and VM of the main session ("on <device> · vm-…", ADR-075 section 6). Below it the agent the task is
-// pinned to (`TaskCombination`, ADR-1027) with what is missing when it cannot run; a task of another agent program
-// than Claude Code has no tab "Claude Code" and opens the chat where an address asks for the terminal.
+// pinned to (`TaskCombination`, ADR-1027) with what is missing when it cannot run. The tab "Claude Code" bears the name
+// of the task's agent program; a task of the third program has none and opens the chat where an address asks for it.
 // The task's GitHub identity is shown below it; writers change it (`TaskIdentity.tsx`, ADR-078). Below the title the
 // name and handle of the task's main agent, with "Rename" for writers (`TaskAgent.tsx`, ADR-095).
 // An analysis task carries the badge "Analysis" next to its state (ADR-097 section 6). Below identity and profile the
@@ -59,7 +59,8 @@ import { GlanceRefresh, GlanceWaiting } from './glance/TaskGlance';
 import { useGlance } from './glance/useGlance';
 import { activeTab, Tabs } from './Tabs';
 import { Unlocking } from '../../unlock/Unlocking';
-import { otherProgram } from '../../../core/tasks/combination';
+import { programOf, terminalTab } from '../../../core/tasks/combination';
+import { useCombinationText } from '../../composer/AgentChoice';
 import { TaskOrg } from '../../task-org';
 import '../../../core/i18n/lazy/operations';
 import '../../../core/i18n/lazy/tasks';
@@ -263,11 +264,12 @@ function TaskView({ row, back }: { readonly row: TaskRow; readonly back: string 
   const record = useStore((store) => store.attention.rows[row.task_id] ?? null, app.store);
   // the task at a glance, read again on the task's frames (`glance/useGlance.ts`); without it the head is as before
   const glance = useGlance(row, record);
-  // a task of another agent program than Claude Code has no Claude Code terminal: its sessions are followed in the
+  // the agent's tab bears the name of the task's program; the third program has none: its sessions are followed in the
   // shared chat (ADR-1027), also when an address asks for the terminal
-  const other = otherProgram(row);
+  const { program } = useCombinationText();
+  const other = !terminalTab(row);
   const shown = other ? TABS.filter((tab) => tab.id !== 'terminal') : TABS;
-  const tabs = shown.map((tab) => ({ id: tab.id, label: t(tab.labelKey) }));
+  const tabs = shown.map((tab) => ({ id: tab.id, label: t(tab.labelKey, { program: program(programOf(row)) }) }));
   const asked = new URLSearchParams(location.search).get('tab');
   const selected = other && asked === 'terminal' ? 'chat' : activeTab(location.search, tabs);
   const active = shown.find((tab) => tab.id === selected)!;

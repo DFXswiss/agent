@@ -89,7 +89,8 @@ free access:
   its next decision and keeps its order only while nothing is allowed and free (`_holds`). The decision log
   names it as the excluded candidate `own` (`Reader.logged`);
 - the hosted orchestrator (ADR-320) walks only the subscriptions of an organization of its owner (`pool_org`,
-  `pooled`): never an own access and never DFX access;
+  `pooled`; pinned to the second program's family `_program_order` with `hosted`): never an own access and never DFX
+  access;
 - a session of an admin's private organization (ADR-1907, while the switch `admin_private_accesses` is on) finds
   among the organization's subscriptions also those of every organization its owner is an active admin of in which
   its device acts with an assigned workgroup while its runner (and, for a device of the central relay, every executor
@@ -2780,7 +2781,8 @@ def _judge(
         admin=() if hosted is not None else admin_served(connection, facts),
     )
     fixed = _fixed(facts)
-    walked = fixed or _program_order(connection, facts, reader, hosted) or _walked(connection, facts, reader, hosted, runs)
+    walked = fixed or _program_order(connection, facts, reader, hosted)
+    walked = walked or _walked(connection, facts, reader, hosted, runs)
     # the hold by urgency over the walk's order, judged on the true times (`Facts.waiting` is without the offset)
     subject = _subject(connection, facts, reader, hosted, walked, raised_from)
     held_now = current is not None and current[REASON_AT] == urgency.REASON

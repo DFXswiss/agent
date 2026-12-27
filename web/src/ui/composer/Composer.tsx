@@ -40,9 +40,9 @@
 // `todoMeta`: no agent starts, no device, no files) and opens its page – the fields that only an agent's start takes
 // are not shown meanwhile. A request sent without `handling` before the preselection was read and kept after a lost
 // answer is sent again with its IDs until the person chooses, also once the preselection reads "To-do only": never a
-// second task. "Orchestrator session" runs only the first agent program (ADR-1012 section 7): while it is chosen the
-// field "Agent" offers only rows of the first program, and a workgroup default or a pick of another program sends no
-// combination ("your current access"), so the hub gives the task the first program instead of refusing it. The (i)
+// second task. "Orchestrator session" does not run the third agent program (ADR-1012 section 7): while it is chosen the
+// field "Agent" leaves out its rows, and a workgroup default or a pick of it sends no combination ("your current
+// access"), so the hub gives the task the first program instead of refusing it. The (i)
 // beside the model names what the hub applies to the default entry of what is sent (`defaultOrder`).
 // The field "To-dos" (`OrderTodos`, `core/tasks/orderTodos.ts`) appears only while the hub has `task_todos` on, for an
 // agent's start and for "To-do only" alike: the listed texts are sealed in the browser as the task's first to-dos of
@@ -66,7 +66,7 @@ import {
   LEGACY_FAMILIES,
   multiAgentOn,
   offered,
-  otherProgram,
+  terminalTab,
   sameTriple,
   sendErrorDetail,
   tripleOf,
@@ -349,9 +349,9 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
       setKeptModes(undefined);
       attachments.clear();
       setTodoList([]);
-      // the person started an agent: the task opens on "Claude Code" with its start (the plain link opens "Details"); a
-      // task of another agent program has no terminal and opens on the shared chat (ADR-1027)
-      const tab = otherProgram(sent.task) ? 'chat' : 'terminal';
+      // the person started an agent: the task opens on the agent's tab with its start (the plain link opens
+      // "Details"); a task of the third agent program has no such tab and opens on the shared chat (ADR-1027)
+      const tab = terminalTab(sent.task) ? 'terminal' : 'chat';
       navigate(`/o/${encodeURIComponent(org)}/t/${encodeURIComponent(sent.task.task_id)}?tab=${tab}`);
     } catch (failure) {
       const code = sendErrorCode(failure);

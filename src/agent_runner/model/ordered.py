@@ -183,8 +183,8 @@ async def _program_org(env: Any, desired: Desired, order: Order, choice: selecti
     while the hub's switch `admin_private_accesses`
     is on, the record of an organization its owner is an active admin of by this device's verified logs serves as well,
     and for the hosted orchestrator that of an organization its owner is an active user member of
-    (`hosted.of_desired`, ADR-1907, ADR-320; inventory AP-01), opened the same way with that organization's credential key
-    and only when it is exactly the ordered record - asked only after the session's own organization, as before."""
+    (`hosted.of_desired`, ADR-1907, ADR-320; inventory AP-01), opened the same way with that organization's credential
+    key and only when it is exactly the ordered record - asked only after the session's own organization, as before."""
     org = getattr(desired, "org_id", None)
     record = order.subscription_id
     if not org or record is None:

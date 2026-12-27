@@ -45,6 +45,8 @@ import { errorCode } from '../../shell/errors';
 import { HOSTED_PATH, ownTaskTarget, shownOf } from '../../../core/agents/hosted-task';
 import { inward } from '../../../core/org/unique-name';
 import { useStore } from '../../hooks/useStore';
+import { CLAUDE_CODE, programOf } from '../../../core/tasks/combination';
+import { useCombinationText } from '../../composer/AgentChoice';
 import { APP_START, startTarget } from '../login/StartRedirect';
 import { TaskScreen } from '../task/TaskScreen';
 import '../../../core/i18n/lazy/hosted';
@@ -266,6 +268,10 @@ export function OrchestratorScreen() {
   // "Back" of its terminal tab: the start page of the org selected in this tab, never the orchestrator's private org
   const active = useStore((state) => state.session.activeOrg, app.store);
   const back = active === null ? APP_START : startTarget(active);
+  // the link to its terminal tab bears the name of the agent program it runs, as the tab does
+  const { program } = useCombinationText();
+  const ready = start.ready?.taskId ?? null;
+  const shownRow = useStore((state) => (ready === null ? null : (state.tasks.tasks[ready] ?? null)), app.store);
 
   // the design's orchestrator page (the prototype): the head with the state and its action, the card "Orchestrators"
   // with the one orchestrator as a summary (no list to choose from), then the conversation - or, while it starts, the
@@ -331,7 +337,7 @@ export function OrchestratorScreen() {
           frame(
             'running',
             <Link className={QUIET} to={{ search: '?tab=terminal' }} replace data-testid="hosted.terminal">
-              {t('hosted.terminal')}
+              {t('hosted.terminal', { program: program(shownRow === null ? CLAUDE_CODE : programOf(shownRow)) })}
             </Link>,
             <div className="min-w-0" data-testid="hosted.conversation">
               <ChatTab orgId={orgId} taskId={taskId} />
