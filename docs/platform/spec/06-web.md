@@ -3149,25 +3149,25 @@ The hub names the number of neither, so the links name none.
 ### 5.2d History (`/o/:org/t/:task?tab=history`, tab History, ADR-455 §1)
 
 Who changed which field of the task when, old → new, newest first (`ui/task-tabs/history/`, `core/tasks/history.ts`).
-The tab is the design's card "History" with a card table of the ten newest entries (§12.3c C3); with more, "Show all" leads to `/o/:org/t/:task/history`, every entry with a search over who and what.
+The tab is the design's card "History" with a card table of the ten newest entries (§12.3c C3); with more, "Show all {n}" leads to `/o/:org/t/:task/history`, every entry with a search over who and what.
 The columns of both: When (the kit's relative time with the exact local time on demand), Who and Change, the change in bold as the table's title column.
 On a phone the time and who stand on one line and the change below.
-Not a store of its own: the join of the task's audit rows (`GET /v1/orgs/{org}/audit?task=`, paged back to the start, at most 20 pages of 200 rows) and its verified `task.meta` and `task.fields` events (`GET /v1/scopes/{wg}/events?kinds=task.meta,task.fields&task=`, at most 20 pages).
-When a source has more pages than are read, the tab names it and how far it read: "Only the newest N audit rows of this task were read …" and/or "Only the newest N sealed field events of this task were read …".
-On the list page the entries are a windowed list (list `task.history`, ADR-086).
-The value before a change comes from the entries before it, so the tab reads both sources as far as the list page does; the hub has no answer with a page and a total of the joined history, so the link names no number.
-A refused audit read (for example `403`) is the reason with "Try again".
+Not a store of its own: the hub joins the task's audit rows and its sealed `task.meta` and `task.fields` events and answers them in pages, newest first, with the number of all entries (`GET /v1/tasks/{task}/history`, `before` and `limit`).
+An entry is one audit row or one event, with every field it changed as a line of its own; it comes with the values before it, an event with the event of its kind before it, so no page needs another one.
+The tab reads ten entries, shows at most ten changes of each (more: "Show all changes" to the list page), and its link names the hub's number of entries; past the 10000 the hub counts to, the link names none.
+On the list page the entries are a windowed list (list `task.history`, ADR-086) of pages of 100, read on while scrolling; its search looks at texts only the browser can open and reads the further pages by itself, one at a time.
+A refused read (for example `403`) is the reason with "Try again"; a failed further page is said above the list.
 Entries: created, captured or imported (`task.create`, with the initial status – to do when captured, else in progress – and the initial urgency, person and topic of a newer hub; an older task shows them as "not recorded").
-Further entries: status, urgency, person and topic (`task.fields` rows: the new value, the old one is the previous value), closed (the status becomes completed unless it was already), reopened (a status leaving completed), links added and removed (`task.link`, `task.unlink`).
+Further entries: status, urgency, person and topic (`task.fields` rows: the new value and the one before it, "not recorded" where the audit never held it), closed (the status becomes completed unless it was already), reopened (a status leaving completed), links added and removed (`task.link`, `task.unlink`).
 From the events come title, description, GitHub organisation and repository, every custom value (named by the topic's definitions) and the labels.
 Each entry names who and when.
 Who is a person from the member directory (for an agent account the person behind it, marked "by agent"), for an agent session the person whose instruction it followed when the hub names one (`on_behalf_of`, marked "by agent"), else "An agent", a device or the platform.
-Entries of the same moment keep the order of their sources, the initial values of a creation first.
 An event the browser holds no key for, or whose body does not fit the contract whole, shows as "locked", never as empty, and the next readable event of its kind names "locked" as the old value of what it holds.
-A live change of the task reads the audit again without throwing away the reading that runs: each one answers, and the newest started one wins.
+An event that failed verification is an entry that says so and shows none of its content, and an entry that changed nothing reads "Saved without a change".
+A live change of the task reads the loaded pages again and keeps what is shown meanwhile; one reading runs at a time, and changes that arrive while it runs ask for one more.
 The hub's own status changes (a prompt that starts or reopens a task) arrive as `task.fields` rows and read like any change.
 A link names the other task by its number.
-The other task of a link row that the browser has not loaded is looked up once (`GET /v1/tasks/{task}`, at most 50 per history), and one the hub refuses (`not_found`, `forbidden`) reads "a task you cannot read".
+The other task of a link row that the browser has not loaded is looked up once per page (`GET /v1/tasks/{task}`), and one the hub refuses (`not_found`, `forbidden`) reads "a task you cannot read".
 
 ### 5.2 Chat (`/o/:org/t/:task?tab=chat`, tab Chat)
 

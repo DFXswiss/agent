@@ -1,16 +1,18 @@
 // The full list of the history of a task (ADR-455 section 1; calm pages C4): route `/o/:org/t/:task/history`, the
 // sub-page of the task page, whose tab "History" shows the ten newest entries and "Show all" to here
-// (`task-tabs/history/HistoryTab.tsx`). Every entry of the join of the task's audit rows and sealed events, the newest
-// first, each as the row of the tab, with a search over who changed it and what. A line says which source was cut.
+// (`task-tabs/history/HistoryTab.tsx`). The hub's pages of the task's audit rows and sealed events, the newest first,
+// read on as the list is scrolled, each entry as the row of the tab with every change it made. The search over who
+// changed it and what looks at texts only the browser can open, so it reads the further pages by itself, one at a time.
+import { LIMIT } from '../../../core/org/pages';
 import type { TaskRow } from '../../../core/store/slices/tasks';
 import { FullListPage } from '../../calm/FullListPage';
 import { useI18n } from '../../i18n';
 import {
   historyAttributes,
+  HistoryFailed,
   HistoryHead,
   type HistoryItem,
   historyItemKey,
-  historyNotes,
   HistoryRow,
   HistoryState,
   sameHistoryItem,
@@ -23,8 +25,8 @@ import '../../../core/i18n/lazy/watching';
 function HistoryPage({ row }: { readonly row: TaskRow }) {
   const { t } = useI18n();
   const task = useTaskWords(row);
-  const history = useTaskHistory(row.org_id, row.task_id);
-  const notes = historyNotes(history.loaded);
+  const history = useTaskHistory(row.org_id, row.task_id, LIMIT);
+  const { list } = history;
   return (
     <FullListPage<HistoryItem>
       title={t('ticketing.history.page.title', { task })}
@@ -35,15 +37,19 @@ function HistoryPage({ row }: { readonly row: TaskRow }) {
       searchLabel={t('ticketing.history.page.search')}
       searchPlaceholder={t('ticketing.history.page.search')}
       listId="task.history"
-      items={history.entries.map(history.item)}
+      items={history.items}
       getKey={historyItemKey}
       Row={HistoryRow}
       same={sameHistoryItem}
       rowAttributes={historyAttributes}
       tableHead={<HistoryHead />}
-      text={(item) => `${item.who} ${item.what}`}
-      ready={history.loaded.status === 'ready'}
-      {...(notes !== null && { intro: notes() })}
+      text={(item) => `${item.who} ${item.what.join(' ')}`}
+      ready={list.rows !== null}
+      hasMore={list.more}
+      loading={list.paging.loading}
+      failed={list.paging.failed}
+      onLoadMore={list.paging.loadMore}
+      {...(list.rows !== null && list.code !== null && { intro: <HistoryFailed history={history} /> })}
       testId="task.history.page"
       empty={<HistoryState history={history} />}
     />

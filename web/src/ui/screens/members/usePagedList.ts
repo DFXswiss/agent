@@ -19,6 +19,8 @@ export interface PagedList<T> {
   readonly more: boolean;
   /** The hub cut its (unpaged) answer at its cap. */
   readonly truncated: boolean;
+  /** The `version` whose read ended last, answered or failed; undefined before the first one ended. */
+  readonly answered: unknown;
   readonly paging: ListPaging;
 }
 
@@ -37,6 +39,7 @@ interface Loaded<T> {
 export function usePagedList<T>(read: Read<T>, id: (row: T) => string, version: unknown, active = true): PagedList<T> {
   const [loaded, setLoaded] = useState<Loaded<T> | null>(null);
   const [loading, setLoading] = useState(false);
+  const [answered, setAnswered] = useState<unknown>(undefined);
   // the loaded range in pages, and the list it belongs to
   const range = useRef({ read, pages: 1 });
   const latest = useRef(0);
@@ -49,6 +52,7 @@ export function usePagedList<T>(read: Read<T>, id: (row: T) => string, version: 
       (found) => {
         if (request !== latest.current) return;
         range.current.pages = found.pages;
+        setAnswered(version);
         setLoaded({
           read,
           rows: found.rows,
@@ -60,6 +64,7 @@ export function usePagedList<T>(read: Read<T>, id: (row: T) => string, version: 
       },
       (failure: unknown) => {
         if (request !== latest.current) return;
+        setAnswered(version);
         const code = actionErrorCode(failure);
         // a failed re-read keeps the rows shown so far
         setLoaded((before) =>
@@ -102,6 +107,7 @@ export function usePagedList<T>(read: Read<T>, id: (row: T) => string, version: 
     code: current?.code ?? null,
     more: next !== null,
     truncated: current?.truncated ?? false,
+    answered,
     paging: { hasMore: next !== null, loading, failed: current?.stopped ?? false, loadMore },
   };
 }

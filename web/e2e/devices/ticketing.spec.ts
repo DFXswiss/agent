@@ -209,11 +209,12 @@ test('defines fields, labels and links, shows the history and the table of the l
   await expect(page.getByTestId('task.history.entry').first()).toBeVisible();
   await navigateInApp(page, `${new URL(page.url()).pathname}/history`);
   const history = page.getByTestId('task.history.page.rows').getByTestId('task.history.entry');
-  await expect(history.last()).toHaveAttribute('data-field', 'captured');
+  const captured = history.filter({ hasText: 'Captured the task' });
+  await expect(captured).toHaveAttribute('data-field', /^captured /);
   await expect(page.getByTestId('task.history.what').filter({ hasText: 'ID: – → SEC-001' })).toHaveCount(1);
   await expect(page.getByTestId('task.history.what').filter({ hasText: 'Labels: – → Backend' })).toHaveCount(1);
   await expect(page.locator('[data-testid="task.history.entry"][data-field="linked"]')).toHaveCount(1);
-  await expect(history.last().getByTestId('task.history.who')).toHaveText('Ada Lovelace');
+  await expect(captured.getByTestId('task.history.who')).toHaveText('Ada Lovelace');
   await fits(page);
 
   // the dashboard filters by label
