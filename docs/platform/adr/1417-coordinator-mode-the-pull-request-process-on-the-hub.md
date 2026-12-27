@@ -51,6 +51,7 @@ David May, an owner of this repository, decided on 2026-12-16 (quoted from the t
 - Catalogue entry `coordinator`, version 1, `test: false`, no driver (`drivers: []`, the hub decides, as for `auto_merge` and `monitor`), settings the empty closed object, needs none, accesses none, `passes_on: false`.
 - `operations` lists the types the jobs of section 5 ask of the session.
 - Brief: the section "Working mode: coordinator" of `images/harness/RULES.md`.
+  Since #3125 its rules are the section "Working modes" of `RULES.md` and the topic `mode-coordinator` ([ADR-2944](2944-session-rules-are-a-core-with-a-reference-on-demand.md)).
 - A person switches it on in the web (task page, "Arbeitsweisen"), with the agent tool (`agent-platform task mode on --task <task> --mode coordinator`) or with a sentence of the instruction (`task.mode` with the quote, ADR-098 §3).
 - Without the mode a task works exactly as today; nothing of this ADR runs for it.
 - `off` stops the machine at once and keeps its state; a later `on` clears the state (`agent_hub.modes.store.switch_on`), so the machine starts over.
@@ -402,6 +403,7 @@ This addendum is one rule on the outcome, not on the kind of pull request or rol
 - **The job.**
   Its text (`texts.hand_back`) names the pull request - by repository and number where the hub knows them, else by the task's rows of it, whose ID is that of their operation - and the reason, and tells the session to run that pull request's process itself as without the mode (the repository's rules, Review 1, the light checks, Review 2, Ready), waiting for what it starts inside its turn.
   The session's brief (images/harness/RULES.md, "Working mode: coordinator", point 4) says the same.
+  Since #3125 that is the topic `mode-coordinator`.
 - **A normal task from then on.**
   ADR-1517's guard (its rule 2, also the listing of its notices) and the supervision (ADR-1490, `facts.coordinator`) count the task as a normal one for a core pull request it handed back (`store.handed_back`); its other pull requests stay the hub's.
   A hand-back names its pull request by the repository and number its state keeps, or by its place, which an involvement row of the pull request names in the clear.

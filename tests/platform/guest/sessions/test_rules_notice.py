@@ -16,10 +16,11 @@ from typing import Any
 
 import pytest
 
-from agent_guest import codex_stdio, harness, relay, rules_notice, sessions
+from agent_guest import codex_stdio, harness, hooks, relay, rules_notice, sessions
 from agent_guest.apisock import ApiClient, ApiSockError
 from agent_guest.control import ControlContext
 from agent_guest.control_routes import turns
+from agent_guest.hook_addons import notice
 from agent_guest.prompts import PromptRegistry
 from agent_guest.schema import SchemaSet
 from tests.platform.guest.conftest import ControlClient
@@ -437,6 +438,25 @@ def test_an_answer_that_never_reached_claude_code_loses_no_part(
     for args in ({"session_id": SESSION}, {"session_id": SESSION, "mark": 1}, {"mark": "x"}):
         with pytest.raises(ApiSockError):
             api_client.call("session.notice_told", args)
+
+
+@pytest.mark.parametrize("event", ["PreToolUse", "PostToolUse"])
+def test_an_answer_that_left_too_late_confirms_no_part(
+    manager: sessions.SessionManager, session: object, api_port: int, monkeypatch: pytest.MonkeyPatch, event: str
+) -> None:
+    """Claude Code went on without an answer this late, so the part it carries counts as not told and comes again. It
+    is asked for at the manager: a late ``PreToolUse`` ends the session (ADR-064 section 2), whose hooks get no text."""
+    meta = {**manager._meta(SESSION), **rules_notice.keys({}, long_rules(), start="replaced")}
+    manager._write_meta(SESSION, meta)
+    monkeypatch.setattr(hooks, "HOOK_TIMEOUT_SECONDS", hooks.LATE_MARGIN_SECONDS)  # every answer counts as late
+    HookClient(api_port).post(event, tool_body(event, "Grep", {"pattern": "x"}))
+    time.sleep(5 * notice.TOLD_SECONDS)  # a confirmation would follow the answer within this time
+    assert state(manager)["next"] == 0
+    assert state(manager)["out"] is not None  # the answer carried the part
+    monkeypatch.setattr(rules_notice, "OUT_SECONDS", 0.0)
+    text, _ = manager.hand_notice(SESSION)
+    assert text is not None
+    assert "part 1 of" in text
 
 
 def test_the_second_program_gets_all_rules_in_front_of_a_prompt_they_fit(

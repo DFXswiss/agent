@@ -4237,6 +4237,7 @@ covers that.
   - Kind: policy-check
   - Where: `src/agent_guest/policy.py` `evaluate`; `src/agent_guest/questions.py` `ASK_REFUSED`
   - Decides: that a session's `AskUserQuestion` is denied, a main session's with the sentence that says what to do instead; no operation is requested (ADR-2911, `agent_guest.questions`).
+    `agent_guest.questions` holds the refusal sentences; which reasons of an open step count the hub names (ADR-2194, ADR-820 D-820-5).
   - Package: -
 - ID: GU-08
   - Risk: low
@@ -5121,7 +5122,7 @@ covers that.
 - Module: `src/agent_guest/prompts.py`
   - Items: GU-18
 - Module: `src/agent_guest/questions.py`
-  - Items: GU-05 - holds the refusal sentences; which reasons of an open step count the hub names (ADR-2911, ADR-2194, ADR-820 D-820-5)
+  - Items: GU-05
 - Module: `src/agent_guest/reference.py`
   - Items: none - reads, filters and answers the installed reference files
 - Module: `src/agent_guest/registry.py`

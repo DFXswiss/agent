@@ -201,7 +201,7 @@
     },
     "brief": {
       "type": "string",
-      "description": "the heading of the section of images/harness/RULES.md that tells a session what the mode expects",
+      "description": "the name of the mode's rules in the line of the session context that names the modes; the section \"Working modes\" of images/harness/RULES.md says where they stand: a topic of images/harness/topics/ or, for auto_merge, the section of this name",
       "pattern": "^Working mode: [a-z][a-z0-9_]{0,31}$"
     },
     "operations": {

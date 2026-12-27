@@ -30,7 +30,7 @@ The lines are those of commit `5b474bac3`.
 | 131-133 | Run commands with `mcp__platform__workvm_exec`; two tools obtain a work VM … | topic `work-vm` | |
 | 134-135 | Your workspace is mirrored to `/workspace` in the VM before each … | topic `work-vm` | |
 | 136-138 | A command that is still running after `wait_seconds` continues; follow it … | core | shortened; the tool descriptions name the rest |
-| 140-141 | Run tests, lint and formatting checks with the operation `test.run` (below): … | core | shortened; the rest: the entry of `test.run` |
+| 139-141 | Run tests, lint and formatting checks with the operation `test.run` (below): … | core | shortened; the rest: the entry of `test.run` |
 | 142-143 | Every test of a public or a private repository runs there, … | core | |
 | 144-145 | A `workvm_exec` of a command that runs a test program (`pytest`, … | core | shortened; enforced by `src/agent_runner/workvm/test_rule.py` `refusal`, which names `test.run` |
 | 146-148 | The command must install what it needs (`npm ci && npx` … | core | one example |
@@ -41,7 +41,7 @@ The lines are those of commit `5b474bac3`.
 | 156-158 | For longer flows write a Playwright script (Chromium and Playwright are … | topic `work-vm` | |
 | 159-161 | Neither is recorded nor watched by the user; for what a … | topic `work-vm` | |
 | 161-163 | A work VM has exactly 1 CPU core, 2 GiB RAM … | core | without the quote and the history |
-| 164-165 | That holds for every work VM: `workvm_exec`, `workvm_browse`, `workvm.request`, a subagent's … | deleted | enforced: `src/agent_runner/workvm/work_cap.py` `refusal`, which names the rule |
+| 164-166 | That holds for every work VM: `workvm_exec`, `workvm_browse`, `workvm.request`, a subagent's … | deleted | enforced: `src/agent_runner/workvm/work_cap.py` `refusal`, which names the rule |
 | 167 | The test VM of `test.run` is no work VM and may … | deleted | duplicate of the entry of `test.run` |
 | 167-168 | For a work VM name no size: `cpus`, when you name … | core | |
 | 169-172 | A resource declaration (`agent-resources`) of a script that runs in a … | core | shortened; the refusal names the file and the line |
@@ -115,11 +115,11 @@ The lines are those of commit `5b474bac3`.
 | 939-941 | While renumbering or resolving a merge, never change a reference to … | topic `migrations` | |
 | 942 | A new ADR takes the number of its pull request where … | deleted | repository-specific: `docs/platform/adr/README.md` |
 | 944-949 | A series that `.agent/migration-ids.json` of the base branch names takes IDs … | topic `migrations` | |
-| 949-953 | Create a new migration with the repository's tool where it has … | topic `migrations` | the options of the tool: `CONTRIBUTING.md`, "Migrations and scripts" |
+| 949-953 | Create a new migration with the repository's tool where it has … | topic `migrations` | the options of the tool: `CONTRIBUTING.md`, "Migrations" |
 | 953-955 | Never edit, rename or remove a migration that is on the … | deleted | duplicate of the numbered series |
 | 955-956 | When a migration builds on another one, name it in a … | topic `migrations` | |
 | 956-959 | Give a migration of your branch a new ID only when … | topic `migrations` | |
-| 960-961 | A numbered migration of your branch that is not on the … | topic `migrations` | the options of the tool: `CONTRIBUTING.md`, "Migrations and scripts" |
+| 960-961 | A numbered migration of your branch that is not on the … | topic `migrations` | the options of the tool: `CONTRIBUTING.md`, "Migrations" |
 | 962-963 | Update the references to a renamed migration in files your branch … | topic `migrations` | |
 | 964-966 | When a notice says the platform gave a migration a new … | topic `migrations` | |
 
@@ -229,7 +229,7 @@ The lines are those of commit `5b474bac3`.
 | 1350-1355 | On your user's order to merge you tell the hub to … | topic `hosted-orchestrator` | |
 | 1356-1357 | A standing order of your user to merge finished pull requests is such an order for every pull request it covers … | topic `hosted-orchestrator` | |
 | 1358-1360 | On your user's word and with your user's rights you carry … | topic `hosted-orchestrator` | |
-| 1361-1363 | A finished draft is blocked `draft` with its step out of … | topic `hosted-orchestrator` | |
+| 1361-1364 | A finished draft is blocked `draft` with its step out of … | topic `hosted-orchestrator` | |
 | 1365-1366 | Only the steps that stay with the person are refused (`not_in_session`): … | topic `hosted-orchestrator` | and enforced: `not_in_session` |
 | 1367-1373 | Everything else is forbidden to you and refused by the platform: … | deleted | enforced: its profile (`src/agent_hub/profiles/model.py`) and tools (`src/agent_guest/profiles.py`) |
 | 1373-1374 | A new directive of the user becomes a task at once: … | core | |
