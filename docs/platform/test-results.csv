@@ -489,7 +489,7 @@ web e2e/pages of visitors,2026-12-27T00:01:27Z,169.278,4,pass,
 
 web e2e/query and tables,2026-12-26T10:34:23Z,105.524,4,pass,
 
-web e2e/release and devices,2026-12-27T03:19:31Z,216.860,4,pass,
+web e2e/release and devices,2026-12-27T05:45:07Z,224.371,4,pass,
 
 web e2e/subscriptions costs and support,2026-12-19T07:27:02Z,185.231,4,pass,2027-01-24T00:00:00Z
 
@@ -503,7 +503,7 @@ web ui/agents and chat,2026-12-27T03:35:53Z,23.507,8,pass,
 
 web ui/basics,2026-12-27T05:11:32Z,89.025,4,pass,
 
-web ui/calm pages and shell,2026-12-27T04:12:48Z,5.091,4,pass,
+web ui/calm pages and shell,2026-12-27T05:48:48Z,4.547,4,pass,
 
 web ui/costs and subscriptions,2026-12-27T03:34:52Z,69.676,8,pass,
 
