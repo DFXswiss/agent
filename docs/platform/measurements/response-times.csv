@@ -603,7 +603,7 @@ GET /v1/device/terminal/{request},2.3,2026-12-26T10:20:08.903Z,
 
 POST /v1/device/vault/items/{id}/use,4.2,2026-12-26T11:10:32.904Z,
 
-GET /v1/device/vnc/{request},1.7,2026-12-26T10:15:40.797Z,
+GET /v1/device/vnc/{request},3.1,2026-12-27T10:56:03.787Z,
 
 POST /v1/device/work-placements/cancel,2.0,2026-12-26T10:16:59.340Z,
 
@@ -779,7 +779,7 @@ GET /v1/me/subscriptions,4.7,2026-12-27T04:21:58.786Z,
 
 GET /v1/me/subscriptions/summary,4.0,2026-12-27T04:22:06.530Z,
 
-GET /v1/me/subscriptions/usage,4.0,2026-12-25T07:40:27.345Z,
+GET /v1/me/subscriptions/usage,1.7,2026-12-27T11:43:39.295Z,
 
 GET /v1/me/subscriptions/usage/hours,12.2,2026-12-27T06:31:43.073Z,
 
@@ -1385,7 +1385,7 @@ PUT /v1/vault/items/{id}/vm,3.1,2026-12-26T09:30:27.704Z,
 
 PUT /v1/vault/items/{id}/vm/sessions/{session},3.4,2026-12-26T10:21:04.621Z,
 
-GET /v1/vnc/{request},2.7,2026-12-27T09:53:49.724Z,
+GET /v1/vnc/{request},3.4,2026-12-27T10:56:08.431Z,
 
 POST /v1/vnc/{request}/passes,1.6,2026-12-27T09:41:40.229Z,
 

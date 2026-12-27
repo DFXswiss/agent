@@ -56,7 +56,8 @@ _CHANGES = (
     " ORDER BY r.list, r.entry, m.created_at DESC, m.id DESC"
 )
 _ROWS = (
-    "SELECT r.list, r.entry, r.verdict, r.milliseconds, r.was, r.becomes, COALESCE(j.state = 'done', false), l.duration"
+    "SELECT r.list, r.entry, r.verdict, r.milliseconds, r.was, r.becomes, COALESCE(j.state = 'done', false),"
+    " l.duration, l.state, l.at, l.result"
     " FROM hub.measuring_row r LEFT JOIN hub.measuring_job j ON j.id = r.enter_job_id"
     " LEFT JOIN hub.core_list_row l ON l.repo_id = %s AND l.branch = %s AND l.list = r.list AND l.entry = r.entry"
     " AND l.gone_at IS NULL WHERE r.run_id = %s ORDER BY r.list, r.entry"
@@ -106,17 +107,24 @@ def sound(change: store.Change, verdict: str | None, milliseconds: float | None)
     return milliseconds is None or (after.duration is not None and abs(after.duration - milliseconds) < ROUNDED_MS)
 
 
+def _before(row: lists.Row, now: lists.Row | None) -> bool:
+    """Whether develop's row is the one from before this run: an older one than the run entered (`now`)."""
+    return row.at is not None and now is not None and now.at is not None and row.at < now.at
+
+
 def _ms(value: float | None) -> str:
     return "" if value is None else f"{value:.1f} ms"
 
 
 def facts(run: Run, rows: Sequence[Sequence[Any]], earlier: int) -> text.Facts:
     """What the text says of the rows of `_ROWS`. A row counts by what its VM found once the repository's script entered
-    it; one the script left alone holds a slow value of production, or was not finished."""
+    it; one the script left alone holds a slow value of production, or was not finished. Before the run a row was what
+    develop's list said with its entries, which may be newer than its line in the file (ADR-3245); that line decides
+    where the list holds this run already, or a newer one."""
     good: dict[str, int] = dict.fromkeys(lists.LISTS, 0)
     bad: dict[str, list[text.Row]] = {name: [] for name in lists.LISTS}
     worse, unfinished, kept = [], [], []
-    for name, entry, verdict, milliseconds, was, becomes, entered, held in rows:
+    for name, entry, verdict, milliseconds, was, becomes, entered, held, state, at, result in rows:
         if was is not None and not sound(store.Change(name, entry, was, becomes), verdict, milliseconds):
             unfinished.append(text.Row(entry))
             continue
@@ -133,7 +141,8 @@ def facts(run: Run, rows: Sequence[Sequence[Any]], earlier: int) -> text.Facts:
         now = parsed(name, becomes)
         row = text.Row(entry, _ms(now.duration if now is not None else milliseconds) if name == lists.TIMES else "")
         bad[name].append(row)
-        if _good(parsed(name, was)):
+        before = lists.Row(entry, state, at, held, result=result)
+        if _good(before if _before(before, now) else parsed(name, was)):
             worse.append(row)
     return text.Facts(
         head=run.head,

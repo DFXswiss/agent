@@ -21,7 +21,7 @@ import psycopg
 import pytest
 
 from agent_hub.http import limits
-from agent_hub.merging import conditions
+from agent_hub.merging import conditions, requests
 from tests.platform.hub.autofix.test_autofix_timing import BOUND_SECONDS, Bench, Timer, figures
 from tests.platform.hub.automerge.test_opt_out_timing import TAG
 from tests.platform.hub.conftest import HubDatabase
@@ -136,6 +136,7 @@ def test_the_tree_and_each_of_its_statements_stay_below_100_ms(
         "REVIEWS": (conditions.REVIEWS, (repo, NUMBER, HEAD)),
         "WORKGROUP": (conditions.WORKGROUP, {**keys, "created": now}),
         "REQUESTS": (conditions.REQUESTS, keys),
+        "COORDINATOR_HOLD": (requests.COORDINATOR_HOLD, keys),
     }
     with hub.pool.connection() as connection:
         for name, (statement, params) in statements.items():
