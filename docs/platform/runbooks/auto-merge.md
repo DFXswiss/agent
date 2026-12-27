@@ -51,8 +51,8 @@ Every step below fails closed: the pull request shows why it waits ("Auto-merge:
    Note its identity ID (`agent-platform` lists it with the organization's GitHub accounts).
 3. **Let it merge into `develop` only.**
    In the repository's rulesets, allow the merge account to merge pull requests
-   into `develop` under the rules its rulesets hold (pull request, no deletion, no force push; no required status
-   check, by the owner's order of 2026-12-21, the ADR-1921 correction).
+   into `develop` under the rules its rulesets hold (pull request, no deletion, no force push).
+   Give it no bypass.
    Auto-merge itself takes the A38 guard's status, or, in a repository in `a38.guard_removed` of the approval policy,
    which runs no guard, the gate's `agent/approval` from the App `check_app_id` (ADR-871 second addendum of 2026-12-11).
    The merge method follows the rulesets: the device reads the methods a base allows and the hub orders a merge commit when allowed, else a squash (DFXswiss/agent: a squash).
@@ -160,6 +160,7 @@ A head in no class waits `not_eligible`, and the pull request shows why ("Auto-m
   A merge request whose head got a merge blocker after its assessment ends `assessment_failed` with the blocker `merge_blockers`.
   An admin of the organization reads and changes the setting on the page "When the hub merges" (`/o/:org/settings/merge-rules`) or with `agent-platform repo merge-rule list --org <org_id>` and `repo merge-rule set --org <org_id> --repo <owner/name> --merge-after review1|both [--pulls all|admins]`.
   It counts with the hub's next decision, needs no deploy, and each change is the audit row `org.merge_rule` with the values before and after.
+  For `main` the setting only adds a condition: with `--base main --merge-after release_gate` the hub merges a release only once the status `release gate` passed on its head, from the next build of its facts on, and `both` takes that back (ADR-1153, amendment of 2026-12-27).
   The check run `agent/approval` a device wrote on a head before the change is judged again on that pull request's next event or within an hour.
   Marking it ready needs the organization's coordinator-role writer (`ready_writer_unavailable` below); without one every finished draft stays a draft.
 - Before the switch `hub_self_merge` goes on, the evidence report of DFXswiss/agent#2556 (`agent-hub evaluation self-merge --days 3`, hub environment, read only) prints from the stored decisions which heads the hub would have merged by itself and what happened to them; it exits 1 when one of them has an open merge blocker.

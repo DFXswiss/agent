@@ -36,7 +36,6 @@ import {
   AUDIT_ACTIONS,
   eventLink,
   filterQuery,
-  isAction,
   isUuid,
   NO_FILTERS,
   parseFilters,
@@ -115,10 +114,9 @@ const draftOf = (filters: AuditFilters): Draft => ({
 });
 
 /** The typed fields of the draft that are not well-formed (they block "Apply"); a `datetime-local` input only ever
- *  holds a valid time or nothing. */
+ *  holds a valid time or nothing, and the action is a choice of known ones or the well-formed one of a link. */
 function invalidFields(draft: Draft): string[] {
   const bad: string[] = [];
-  if (draft.action !== '' && !isAction(draft.action)) bad.push('action');
   for (const name of ['task', 'session'] as const) if (draft[name] !== '' && !isUuid(draft[name])) bad.push(name);
   return bad;
 }

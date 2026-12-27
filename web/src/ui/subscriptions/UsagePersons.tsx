@@ -4,12 +4,13 @@
 // named by the organization's member list ("Agent of …" for an agent) – in the hub's order, the most consumed first.
 // A row shows the name, the person's share of everybody's consumption as a bar (of everybody's tokens for a chosen
 // span, which measures no quota), the consumption in percent of one subscription's quota and, quieter, the tokens and
-// sessions. Which subscriptions the person used is the detail: closed until asked for, then each subscription with the
-// person's estimated share of its quota and of its tokens, leading to its page. Every figure is the hub's (rule of
+// sessions. Which subscriptions the person used is the detail: closed until asked for, then each subscription with its
+// provider, the person's estimated share of its quota and of its tokens, leading to its page. Every figure is the hub's (rule of
 // 2026-12-10: nothing is computed in the browser); the page only formats it.
 import { Link } from 'react-router-dom';
 import { formatNumber } from '../../core/i18n';
 import { formatPercent } from '../../core/monitoring/units';
+import { providerName } from '../../core/subscriptions/subscriptions';
 import { formatTokens, type PersonOverall, type SubscriptionUsage } from '../../core/subscriptions/usage';
 import { Disclosure } from '../calm/Disclosure';
 import { UsageBar } from '../calm/UsageBar';
@@ -22,6 +23,8 @@ import '../../core/i18n/lazy/subusage';
 export interface PersonSubscriptionItem {
   readonly id: string;
   readonly name: string;
+  /** The provider family; null when the hub names none (an older one). */
+  readonly provider: string | null;
   readonly to: string;
   readonly tokenShare: number;
   readonly estimatedPercent: number | null;
@@ -61,6 +64,7 @@ export function personItems(
         {
           id: use.subscriptionId,
           name: names.title(usage),
+          provider: use.provider,
           to: `/subscriptions/usage/${encodeURIComponent(use.subscriptionId)}${query}`,
           tokenShare: use.tokenShare,
           estimatedPercent: use.estimatedPercent,
@@ -91,6 +95,9 @@ function PersonSubscriptions({ item }: { readonly item: PersonOverallItem }) {
           >
             {use.name}
           </Link>
+          <span className="text-xs text-gray-600" data-testid="subusage.people.sub.provider">
+            {use.provider === null ? t('subusage.row.provider.unknown') : providerName(use.provider)}
+          </span>
           <span className="tabular-nums text-gray-700" data-testid="subusage.people.sub.figures">
             {[
               use.estimatedPercent === null

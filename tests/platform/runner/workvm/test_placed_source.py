@@ -12,10 +12,10 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import io
-from collections.abc import Callable, Coroutine, Mapping
+from collections.abc import Callable, Coroutine, Mapping, Sequence
 from datetime import timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import psycopg
 import pytest
@@ -23,6 +23,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from agent_runner import sealfile
 from agent_runner.crypto import storage
+from agent_runner.crypto.errors import CryptoError
 from agent_runner.errors import RunnerError
 from agent_runner.github import snapshot
 from agent_runner.operations.extensions import OperationFailed
@@ -31,8 +32,11 @@ from agent_runner.runplace.source import Keys
 from agent_runner.store.migrate import migrate
 from agent_runner.sync.http import HubRefusal
 from agent_runner.vm.lima import EXIT_TIMEOUT
+from agent_runner.vnc.screen import VmScreen
+from agent_runner.vnc.screen import argv as screen_argv
 from agent_runner.workvm import calls, jobs, placed_source, reconcile, records, remote
 from agent_runner.workvm import manager as manager_module
+from agent_runner.workvm.browser_live import spawn_process
 from agent_runner.workvm.jobs import WorkVmError
 from agent_runner.workvm.manager import WorkVms
 from agent_runner.workvm.placed_source import Party, PlacedShell, PlacedSource
@@ -41,7 +45,8 @@ from agent_runner.workvm.records import WorkVm
 from .kit import ORG, SESSION, START, TASK, WG, World, session
 from .test_remote_calls_stream import PLACEMENT, A, B
 from .test_remote_calls_stream import Hub as Sockets
-from .test_remote_shell import PUSHED, SimVm, sealed_scratch, tar_of
+from .test_remote_processes import ECHO, Program
+from .test_remote_shell import JOBS, PUSHED, SimVm, sealed_scratch, tar_of
 from .test_remote_shell import placed as linked
 from .test_task_vm_release import open_browser
 
@@ -1028,7 +1033,103 @@ def test_a_call_that_reaches_no_vm_answers_like_a_silent_one(world: World, case:
     assert f"runner.workvm placed_call_failed workvm_id={ID} error={error}" in world.logs
 
 
-def test_a_call_is_bounded_and_a_long_lived_process_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_person_reaches_the_screen_of_a_placed_browser(tmp_path: Path) -> None:
+    """`VmScreen` over the shell of a placed VM, as `agent_runner.vnc.requests` builds it: the server starts with its
+    one-time password, the connection talks both ways through `spawn_process`, and the server stops."""
+    seen: list[tuple[str, bytes | None]] = []
+
+    async def vm(argv: Sequence[str], *, stdin: bytes | Path | None, **_options: Any) -> jobs.ShellResult:
+        seen.append((argv[3], sealfile.read_bytes(stdin) if isinstance(stdin, Path) else stdin))
+        return jobs.ShellResult(0, b'{"ok":true}\n', False)
+
+    async def body() -> None:
+        remote_shell, hub = linked(cast(SimVm, vm), tmp_path)
+        program = Program(ECHO)
+        hub.server.spawn = program
+
+        async def connect() -> remote.RemoteShell:
+            return remote_shell
+
+        shell = PlacedShell(connect, lambda _line: None)
+        found = VmScreen(shell, lambda argv: spawn_process(shell, argv))  # the first use is a process, not a call
+        local = await found.connect()
+        local.writer.write(b"RFB 003.008\n")
+        await local.writer.drain()
+        assert await asyncio.wait_for(local.reader.readuntil(b"\n"), 10.0) == b"RFB 003.008\n"
+        await local.close()
+        await found.start("Abcd1234")
+        await found.stop()
+        assert program.argvs == [tuple(screen_argv("connect"))]
+        assert b"Abcd1234" not in b"".join(hub.seen)
+        await shell.close()
+
+    asyncio.run(body())
+    assert seen == [("start", b"Abcd1234\n"), ("stop", None)]
+
+
+def test_a_process_that_reaches_no_vm_does_not_start(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every reason answers the error of a process that did not start (`OSError`), which its callers handle, also when
+    the connection takes too long; a later start connects anew."""
+    monkeypatch.setattr(remote, "START_SECONDS", 0.05)
+    logs: list[str] = []
+    store = psycopg.OperationalError("secret")
+    reasons: list[Exception] = [WorkVmError("workvm_unavailable"), CryptoError("decrypt_failed"), store]
+
+    async def connect() -> remote.RemoteShell:
+        if reasons:
+            raise reasons.pop(0)
+        await asyncio.sleep(10)
+        raise AssertionError
+
+    async def body() -> None:
+        shell = PlacedShell(connect, logs.append)
+        for _ in range(4):
+            with pytest.raises(OSError, match=r"^workvm_unavailable$"):
+                await spawn_process(shell, jobs.agent_argv(JOBS[0]))
+        await shell.close()
+
+    asyncio.run(body())
+    assert logs == ["error=WorkVmError", "error=CryptoError", "error=OperationalError", "error=TimeoutError"]
+
+
+def test_the_connection_and_the_start_of_a_process_share_one_time_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Connected in time, but the start hangs: `START_SECONDS` counts from the call, not anew from the connection."""
+    monkeypatch.setattr(remote, "START_SECONDS", 0.05)
+    logs: list[str] = []
+
+    class Hanging:
+        async def spawn(self, _argv: Sequence[str]) -> None:
+            await asyncio.Event().wait()
+
+        async def close(self) -> None:
+            """Nothing is open."""
+
+    async def connect() -> remote.RemoteShell:
+        return cast(remote.RemoteShell, Hanging())
+
+    async def body() -> None:
+        shell = PlacedShell(connect, logs.append)
+        with pytest.raises(remote.SpawnFailed, match=r"^workvm_unavailable$"):
+            await asyncio.wait_for(shell.spawn(jobs.agent_argv(JOBS[0])), 5.0)
+        await shell.close()
+
+    asyncio.run(body())
+    assert logs == ["error=TimeoutError"]
+
+
+def test_a_store_that_fails_answers_a_call_like_a_silent_vm() -> None:
+    """The record of the VM cannot be read: the call answers as one that reaches no VM, and the log names the type."""
+    logs: list[str] = []
+
+    async def connect() -> remote.RemoteShell:
+        raise psycopg.OperationalError("secret")
+
+    found = asyncio.run(PlacedShell(connect, logs.append)(jobs.version_argv(), stdin=None, timeout=5.0, limit=64))
+    assert (found.returncode, found.stdout, found.truncated) == (EXIT_TIMEOUT, b"", False)
+    assert logs == ["error=OperationalError"]
+
+
+def test_a_call_is_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(remote, "MARGIN", 0.0)
     logs: list[str] = []
 
@@ -1038,8 +1139,6 @@ def test_a_call_is_bounded_and_a_long_lived_process_is_refused(monkeypatch: pyte
 
     async def body() -> int:
         shell = PlacedShell(connect, logs.append)
-        with pytest.raises(WorkVmError, match="workvm_unavailable"):
-            shell.argv(["sudo"])
         found = await shell(jobs.version_argv(), stdin=None, timeout=0.01, limit=64)
         await shell.close()  # it never connected
         return found.returncode

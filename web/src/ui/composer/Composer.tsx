@@ -344,7 +344,8 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
               }),
               sentTodos,
             );
-      if (task !== known) preparedTodos.current = sentTodos;
+      // the kept request is repeated only with the same list (above)
+      preparedTodos.current = sentTodos;
       prepared.current = task;
       setKeptModes(task.body.modes ?? []);
       const sent = await sendTask(app.tasks, task, {

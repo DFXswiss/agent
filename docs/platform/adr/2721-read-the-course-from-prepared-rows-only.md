@@ -100,6 +100,7 @@ Neither the page size nor autovacuum caused it; the first reads of a server that
       Requests of one user for the same figures share an order that has not begun, and never one that has.
       One lock holds the orders that wait and the one being made, so none changes between the two while a request shares or drops it, and the hub's stop finds the one being made.
     - An order belongs to the user who left it; anybody else's request with its ID leaves an order of its own.
+      The token use per hour is ordered the same way ([ADR-2880](2880-the-token-use-per-hour-is-read-from-day-rows.md) point 9), on the same thread and under the same limits; an order also belongs to its route and organization.
     - An answer lies in the memory of the process for 60 seconds, at most 64 of them.
       An order no longer kept, also after a restart of the hub, is an unknown one, and the request with it leaves a new one.
     - No order is refused and none has a time limit.
@@ -110,6 +111,7 @@ Neither the page size nor autovacuum caused it; the first reads of a server that
       `history_page` keeps its fields: `next` is null, `counted` is `total` and `restarted` is false; `cursor` is accepted and ignored.
     - An agent tool from before this change reports `response_invalid` for the summary until it is updated.
       A second way that answers with the figures at once would keep the work inside the request, so there is none.
+    - Since 2026-12-27 the use of a chosen span is ordered the same way ([ADR-103](103-subscription-usage-per-person.md) section 9, SUB-USAGE-ORDER): the same thread makes it, and an order is found only for the read it was left for.
 11. **Less work per answer.**
     - The verdict of a subscription of another owner reads the digest the database keeps of the record's stored bytes (`record_digest`, [ADR-1963](1963-the-access-decision-reads-a-prepared-candidate-list.md) section 3) instead of the bytes, when the hub's process keeps the check of these bytes.
       The kept check is found by the digest and the author's key; the key, the epochs, the owner and the kind are read at every verdict as before.

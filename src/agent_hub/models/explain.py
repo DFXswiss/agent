@@ -31,13 +31,16 @@ is the one the decision was made with and logged.
   (`agent_hub.models.access.order_key`: the figure descending, at an equal figure the fewest placements, then the
   key; then those without a figure), then the excluded ones.
 
-A subscription is `{source, subscription_id | label, eligible, reason, free_percent, measured_at, placements, rank,
-until}`: `free_percent` is its selection figure at the decision - the share left of its 5-hour window times the share
-left of its week, in percent and unrounded (`agent_hub.models.access.product`, the tighter week of Fable for a Fable
-session, a window the reading does not report whole; null only without a reading or when the reading reports neither
-the 5-hour window nor the week) -, `measured_at` the time of the reading behind it, `placements` the sessions the hub
-had placed on it since that reading (a tie breaker only), `rank` the same figure the choice compares, `reason` why it
-was excluded (null: eligible) and `until` the release of a used-up one.
+A subscription is `{source, provider, subscription_id | label, eligible, reason, free_percent, measured_at,
+placements, rank, until}`: `provider` is its provider family as every list of subscriptions names it (ADR-1882 as
+amended on 2026-12-27), also of one listed without a name, null for a record that no longer exists (a token file and
+the own subscription are the first program's: only its step compares them); `free_percent` is its selection figure at
+the decision - the share left of its 5-hour window times the share left of its week, in percent and unrounded
+(`agent_hub.models.access.product`, the tighter week of Fable for a Fable session, a window the reading
+does not report whole; null only without a reading or when the reading reports neither the 5-hour
+window nor the week) -, `measured_at` the time of the reading behind it, `placements` the sessions the hub had placed
+on it since that reading (a tie breaker only), `rank` the same figure the choice compares, `reason` why it was excluded
+(null: eligible) and `until` the release of a used-up one.
 
 **What a reader may see by name** (ADR-703, ADR-788; ADR-081 section 6). The names are what the pages already show
 the reader, never more: a further subscription carries its `subscription_id` when it is the reader's own record or the
@@ -45,15 +48,15 @@ one rule of the list shows it to the reader (`agent_hub.subscriptions.shared.usa
 a token file carries its `label` when the reader is an active member of the session's organization and the verified
 platform log grants the operator's subscriptions to that organization or, for an admin's private organization while
 the switch `admin_private_accesses` is on, to an organization it is served for (`shared.serving`; the labels
-`GET /v1/orgs/{org}/quotas` shows its members). Any other subscription is listed without a name - its source and its
-figures only - so the reader still sees how many there were and why the chosen one won. Never an owner, a sealed
-name, a token or a credential.
+`GET /v1/orgs/{org}/quotas` shows its members). Any other subscription is listed without a name - its source, its
+provider and its figures only - so the reader still sees how many there were and why the chosen one won. Never an
+owner, a sealed name, a token or a credential.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 from uuid import UUID
 
@@ -64,6 +67,7 @@ from agent_hub.log.platform import PlatformState
 from agent_hub.models.access import order_key
 from agent_hub.orgs.logs import member_orgs
 from agent_hub.subscriptions.shared import serving, usable_by
+from agent_hub.subscriptions.store import PROVIDER, provider_of
 
 Connection = psycopg.Connection[Any]
 SHARED = "shared"
@@ -75,16 +79,24 @@ LATEST = (
     "SELECT seq, trigger, kind, source, chosen, wait, reason, candidates, applied, decided_at"
     " FROM hub.access_decision WHERE session_id = %s ORDER BY seq DESC LIMIT 1"
 )
-OWN = "SELECT id::text FROM hub.credential WHERE owner_id = %s AND id::text = ANY(%s)"
+RECORDS = "SELECT id::text, kind, owner_id = %s FROM hub.credential WHERE id = ANY(%s::uuid[])"
+"""The records a decision looked at that still exist: the kind, which names the provider, and whether the reader owns
+it."""
 
 
 @dataclass(frozen=True)
 class Shown:
     """What the reader may see by name (module docstring): the further subscriptions by record ID, and whether the
-    labels of the token files."""
+    labels of the token files; and the provider family of every record looked at, which is named without its name too
+    (`providers`, by record ID; none for a record that no longer exists)."""
 
     records: frozenset[str]
     files: bool
+    providers: Mapping[str, str] = field(default_factory=dict)
+
+    def provider(self, key: str, source: str) -> str | None:
+        """The provider family of a subscription (module docstring)."""
+        return self.providers.get(key) if source == SHARED else PROVIDER
 
     def named(self, key: str, source: str) -> dict[str, str]:
         """The name of a subscription for the reader, nothing for one the reader may not see by name."""
@@ -109,15 +121,18 @@ def shown(
     mine = {str(found.id) for found in member_orgs(connection, reader)}
     served = serving(connection, org, reader, on=admin_on) if str(org) in mine else []
     files = platform is not None and any(found in mine and platform.operator_subscribed(found) for found in served)
-    own = {row[0] for row in connection.execute(OWN, (reader, records)).fetchall()} if records else set()
+    found = connection.execute(RECORDS, (reader, records)).fetchall() if records else []
+    own = {record for record, _kind, owned in found if owned}
     usable = {str(item.id) for item in usable_by(connection, reader, platform)} if records else set()
-    return Shown(frozenset(own | (usable & set(records))), files)
+    providers = {record: provider_of(kind) for record, kind, _owned in found}
+    return Shown(frozenset(own | (usable & set(records))), files, providers)
 
 
 def _candidate(item: Mapping[str, Any], names: Shown) -> dict[str, Any]:
     source = str(item["source"])
     return {
         "source": source,
+        "provider": names.provider(str(item["key"]), source),
         **names.named(str(item["key"]), source),
         "eligible": bool(item["eligible"]),
         "reason": item["reason"],

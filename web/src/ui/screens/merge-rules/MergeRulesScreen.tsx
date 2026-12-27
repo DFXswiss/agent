@@ -13,8 +13,8 @@ import { Link, useParams } from 'react-router-dom';
 import '../../../core/i18n/lazy/repos';
 import {
   loadMergeRules,
-  MERGE_AFTER,
   type MergeAfter,
+  mergeAfterOf,
   type MergeRules,
   type Pulls,
   PULLS,
@@ -186,7 +186,8 @@ function RuleForm({ org, value, put }: FormProps) {
   const { t } = useI18n();
   const reason = useReason();
   const id = useId();
-  const [repo, setRepo] = useState(value.repos[0] ?? '');
+  // the page shows the form only with a repository to choose
+  const [repo, setRepo] = useState(value.repos[0]!);
   const [base, setBase] = useState(BASE);
   // the choices of the admin; null: as stored for this repository and base
   const [choice, setChoice] = useState<{ readonly mergeAfter: MergeAfter; readonly pulls: Pulls } | null>(null);
@@ -201,8 +202,8 @@ function RuleForm({ org, value, put }: FormProps) {
     setSaved(false);
   };
   const choose = (next: { readonly mergeAfter: MergeAfter; readonly pulls: Pulls }) => {
-    // both reviews hold for every pull request
-    setChoice(next.mergeAfter === 'both' ? { mergeAfter: 'both', pulls: 'all' } : next);
+    // both reviews and the release gate hold for every pull request
+    setChoice(next.mergeAfter === 'review1' ? next : { mergeAfter: next.mergeAfter, pulls: 'all' });
     setSaved(false);
   };
   const save = async () => {
@@ -263,7 +264,7 @@ function RuleForm({ org, value, put }: FormProps) {
           onChange={(event) => choose({ mergeAfter: event.target.value as MergeAfter, pulls })}
           data-testid="merge-rules.merge"
         >
-          {MERGE_AFTER.map((item) => (
+          {mergeAfterOf(base).map((item) => (
             <option key={item} value={item}>
               {t(`repos.rules.merge.${item}`)}
             </option>
@@ -276,7 +277,7 @@ function RuleForm({ org, value, put }: FormProps) {
           id={`${id}-pulls`}
           className={FORM_FIELD}
           value={pulls}
-          disabled={busy || mergeAfter === 'both'}
+          disabled={busy || mergeAfter !== 'review1'}
           onChange={(event) => choose({ mergeAfter, pulls: event.target.value as Pulls })}
           data-testid="merge-rules.pulls"
         >

@@ -55,8 +55,27 @@ def load(name: str) -> dict[Any, Any]:
 
 
 def status_steps(job: dict[str, Any]) -> list[dict[str, Any]]:
-    """Every step of a job that posts a commit status (its script names the statuses endpoint)."""
-    return [step for step in job.get("steps") or [] if "/statuses/" in str(step.get("run") or "")]
+    """Every step of a job that posts the status of a run (its script names the statuses endpoint); the step of the two
+    lists of the release gate posts verdicts (`LISTS_STEP`, tests/platform/test_list_checks.py)."""
+    return [
+        step
+        for step in job.get("steps") or []
+        if "/statuses/" in str(step.get("run") or "") and step.get("name") != ds.LISTS_STEP
+    ]
+
+
+def test_only_the_part_platform_has_the_step_of_the_two_lists() -> None:
+    found = [
+        (path.name, job_name)
+        for path in WORKFLOWS.glob("*.y*ml")
+        for job_name, job in (load(path.name).get("jobs") or {}).items()
+        for step in job.get("steps") or []
+        if step.get("name") == ds.LISTS_STEP
+    ]
+    assert found == [("platform-pr-check.yml", "platform")]
+    # neither context is a check run's name, a required check or one of a dispatched run
+    names = _check_run_names() | _required_contexts() | ds.all_contexts()
+    assert not set(ds.LISTS_CONTEXTS) & names
 
 
 def test_the_jobs_of_each_workflow_are_exactly_these() -> None:
@@ -248,8 +267,8 @@ def test_the_dispatched_release_source_check_posts_its_result_as_the_required_st
     # YAML 1.1 reads the key `on` as True
     on: dict[str, Any] = data[True] if True in data else data["on"]
     assert "workflow_dispatch" in on
-    staging = json.loads((ROOT / "docs" / "platform" / "runbooks" / "ci-rules" / "staging.json").read_text("utf-8"))
-    required = staging["rules"][0]["parameters"]["required_status_checks"]
+    main = json.loads((ROOT / "docs" / "platform" / "runbooks" / "ci-rules" / "main.json").read_text("utf-8"))
+    required = main["rules"][0]["parameters"]["required_status_checks"]
     assert {"context": ds.RELEASE_SOURCE_CONTEXT, "integration_id": 15368} in required
     assert ds.RELEASE_SOURCE_CONTEXT not in ds.all_contexts()
 
@@ -295,8 +314,8 @@ def _check_run_names() -> set[str]:
 
 
 def _required_contexts() -> set[str]:
-    """The required checks: the light jobs of `.github/pr-guard.json`, the contexts of the rulesets of staging and main
-    and the release gate's status."""
+    """The required checks: the light jobs of `.github/pr-guard.json`, the contexts of the rule file of main and
+    the release gate's status. Those of develop and staging hold no rule (tests/platform/test_develop_merge_gate.py)."""
     guard = json.loads((ROOT / ".github" / "pr-guard.json").read_text(encoding="utf-8"))
     required = {name for names in guard["lifecycle"]["required_checks"].values() for name in names}
     for path in sorted((ROOT / "docs" / "platform" / "runbooks" / "ci-rules").glob("*.json")):
