@@ -38,7 +38,9 @@ test('a platform admin sees every device and its VMs, nobody else does', async (
   await expect(page.getByTestId('platform-fleet.screen')).toBeVisible();
   await expect(platformEntry(page)).toHaveCount(1);
   await expect(platformEntry(page)).toHaveAttribute('href', '/platform/fleet');
-  // the landing page: the tiles and the card table of the devices (or its one sentence that there is none)
+  // the landing page: the tiles and the card table of the devices (or its one sentence that there is none); live once
+  // the hub answers current - an answer it is still building is no failure, and one it marks outdated (another spec
+  // read the overview a while ago) is read again after 1 s
   await expect(page.getByTestId('platform-fleet.live')).toBeVisible();
   await expect(page.getByTestId('platform-fleet.tiles').or(page.getByTestId('platform-fleet.error'))).toBeVisible();
   await expect(page.getByTestId('platform-fleet.error')).toHaveCount(0);

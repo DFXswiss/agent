@@ -377,6 +377,8 @@ agent-platform settings set --model-access subscription
 agent-platform org list
 agent-platform org create --name "Acme" --session-vm-cpus 4   # only when your user wants a team organization
 agent-platform org rename --org <org_id> --name "Acme Labs"   # admins; the default workgroup follows unless it was named otherwise
+agent-platform org unique-name --org <org_id>           # the name the organization's links carry instead of its ID
+agent-platform org unique-name --org <org_id> --set acme   # admins; --clear removes it (see "Names" below)
 agent-platform org invite --org <org_id> --name "Dora Example"   # invite_link: give it only to that person
 agent-platform org admit --org <org_id> --user <user_id|account code> --name "Bob Example"   # an existing account
 agent-platform org member-name --org <org_id> --user=<user_id|account code|invite_id> --name "Bob Example"   # "=": an ID may start with "-"
@@ -407,6 +409,13 @@ provisional) until the person's own name replaces it, which happens by itself wh
 `org show` lists `name_source` (`own`, `admin`, `invitation`, `none`) for each member; give a member with `none` a
 name with `org member-name`.
 An admitted account's open invitation is closed by `org admit` itself.
+
+An organization can also have a unique name for its links: with `acme` they read `https://agent.dfx.swiss/o/acme/…`.
+It is part of addresses and readable by the platform, unlike the encrypted display name of `org rename`: tell your user so before you set one.
+It holds 2 to 40 letters a-z, digits and hyphens, no hyphen at either end; capitals are stored in lower case.
+`org unique-name`, `org list` and `org show` print it as `unique_name` (null without one) and the earlier ones as `former_names`.
+Links with the ID and with a former name keep working for ever, so nobody else can take a name an organization had (`name_taken`), and an organization has at most 20 different ones over time (`names_limit`).
+The options of the tool take the organization's ID (`--org <org_id>`), never its name.
 
 Leave the choice of a device to the platform: a customer orders compute, never a certain device (rules E-78 and E-79
 of the platform).
@@ -448,7 +457,7 @@ agent-platform task prompt --task <task_id> --text "…"           # a further p
 # names a prompt an idle or paused session has not taken (prompt_undelivered; one that waits behind a running turn is
 # no finding, nor one a session holds on purpose in a model-quota wait - its state reason or the task's attention
 # record quota_wait/quota_choice - or a credit or budget stop) and the platform moves it
-# on after five minutes
+# on after five minutes; it also names a session that has been resuming for more than ten minutes (session_resume_stuck)
 agent-platform task prompt --task <task_id> --text "…" --file report.pdf   # with files or images (at most 10)
 agent-platform task create --wg <wg_id> --text "…" --attach attachments/<event_id>/1-photo.jpg   # pass a file on
 agent-platform task prompt --task <task_id> --text "…" --attach <other_task_id>:attachments/<event_id>/2-report.pdf
@@ -468,7 +477,7 @@ agent-platform task list --wg <wg_id> [--state open|closed]
 ```
 
 Every result that names one task carries `url` beside its `task_id`: the link of the task's page, for example
-`https://agent.dfx.swiss/o/<org_id>/t/<task_id>`.
+`https://agent.dfx.swiss/o/<unique name or org_id>/t/<task_id>`.
 When you report a task to your user - created, captured, started, answered, closed, or a row of a list - give this
 link, never the bare ID.
 
@@ -2638,6 +2647,7 @@ window) have null figures.
 since when, which operator or production release and why it is closed for new sessions: `device pause`), and a `summary` of the whole
 platform counted before the lists are cut.
 Each device's `active` and the summary's `active_sessions` and `active_vms` count only the work its VMs carry now (a fresh sample, an agent VM with an occupying session or a running work VM); pool, stopped, set-aside and stale VMs count in `group_counts` and `vms` only, and `paused` counts the paused devices.
+It also names the hub time the answer was built for (`built_at`) and whether it is `outdated` (built more than 5 s before the read, as after a pause in reading); while it is outdated, or the hub has not stored an answer yet (`unavailable` with `retry_after`), the command reads again after a second, at most five times, and then prints the last answer with its `outdated` (or the refusal).
 
 Claude subscriptions (rule E-31): each subscription has its own login on a platform device, is measured and renewed
 there and never comes to a computer of your user.
@@ -3282,7 +3292,7 @@ own merge rules (for example: only the owner merges into `main`; an agent asks t
 never writes one itself), and confirm a risky or destructive action with your user first.
 
 **Telling your user about a task.**
-Every answer you write to your user that names a task gives the task's link, the `url` of the tool's result (for example `https://agent.dfx.swiss/o/<org_id>/t/<task_id>`), never the bare task ID.
+Every answer you write to your user that names a task gives the task's link, the `url` of the tool's result (for example `https://agent.dfx.swiss/o/<unique name or org_id>/t/<task_id>`), never the bare task ID.
 This holds for a task you created, captured, started, instructed, waited for or closed, for every task of a list you pass on, and for answers that reach your user over Telegram.
 A handle (`#42`), a key or a title may stand next to the link, never instead of it.
 Your user opens the link in a browser; signed out, the page leads through the sign-in and then back to the task.

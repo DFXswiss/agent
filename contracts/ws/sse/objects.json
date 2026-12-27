@@ -640,6 +640,9 @@
         },
         {
           "$ref": "#/$defs/frame_direct_message"
+        },
+        {
+          "$ref": "#/$defs/frame_org"
         }
       ]
     },
@@ -810,6 +813,36 @@
         },
         "data": {
           "$ref": "#/$defs/data_pulls"
+        }
+      },
+      "required": [
+        "event",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    "data_org": {
+      "type": "object",
+      "description": "the organization's own row changed (ADR-2813: its unique name was set, changed or removed): the client reads GET /v1/me again",
+      "properties": {
+        "org_id": {
+          "$ref": "../../common.json#/$defs/uuid"
+        }
+      },
+      "required": [
+        "org_id"
+      ],
+      "additionalProperties": false
+    },
+    "frame_org": {
+      "type": "object",
+      "properties": {
+        "event": {
+          "type": "string",
+          "const": "org"
+        },
+        "data": {
+          "$ref": "#/$defs/data_org"
         }
       },
       "required": [

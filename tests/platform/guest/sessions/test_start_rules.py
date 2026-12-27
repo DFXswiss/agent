@@ -16,6 +16,7 @@ from typing import Any
 
 from agent_guest import early_stop, questions, sessions
 from agent_guest.control import ControlContext
+from agent_guest.control_routes import reference
 from agent_hub.earlystop import rule as hub_rule
 from tests.platform.guest.conftest import ControlClient
 from tests.platform.guest.sessions.conftest import RESUME, SESSION, request
@@ -133,3 +134,25 @@ def test_a_subagents_accepted_start_names_no_question_rule(
     assert created(control_client, child)[0] == 200
     assert accepted_rules(context) == ["absent"]
     assert applied(manager) == (False, None)
+
+
+def test_the_reference_is_read_with_the_switches_of_the_newest_start(
+    manager: sessions.SessionManager, context: ControlContext, control_client: ControlClient
+) -> None:
+    """`get_reference` filters with what the start request handed for the rules (ADR-2944): the create, a resume with
+    another set and a resume without any."""
+
+    def start(body: dict[str, Any], switches: list[str] | None) -> list[str]:
+        if switches is not None:
+            body = {**body, "harness": {**body["harness"], "rule_switches": switches}}
+        assert created(control_client, body)[0] == 200
+        manager.start(SESSION)
+        found = reference.reader(context, {"session_id": SESSION})
+        manager.stop(SESSION, "suspended")
+        return list(found["switches"])
+
+    resumed = request(resume_claude_session_id=RESUME)
+    resumed.pop("initial_prompt")
+    assert start(request(), ["task_todos", "pull_records"]) == ["pull_records", "task_todos"]
+    assert start(resumed, ["finding_classes"]) == ["finding_classes"]
+    assert start(resumed, None) == []
