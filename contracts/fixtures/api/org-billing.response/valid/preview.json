@@ -1,0 +1,86 @@
+{
+  "currency": "USD",
+  "balance_micro_usd": 5000000,
+  "exhausted": false,
+  "billing_active": true,
+  "price_list": {
+    "version": 1,
+    "valid_from": "2026-11-21T00:00:00.000Z",
+    "customer": {
+      "tokens": [
+        {
+          "model": "claude-opus-5-5",
+          "input_usd_per_million": 4.24,
+          "output_usd_per_million": 21.2
+        }
+      ],
+      "hourly": [
+        {
+          "size": "large",
+          "usd_per_hour": 0.72
+        },
+        {
+          "size": "xlarge",
+          "usd_per_hour": 1.44
+        },
+        {
+          "size": "session",
+          "usd_per_hour": 0.36
+        },
+        {
+          "size": "standard",
+          "usd_per_hour": 0.36
+        }
+      ]
+    }
+  },
+  "credits": [],
+  "days": [
+    {
+      "day": "2026-11-21",
+      "tokens_micro_usd": 445200,
+      "runtime_micro_usd": 3000,
+      "total_micro_usd": 448200,
+      "tokens": 1100010,
+      "runtime_ms": 30000
+    }
+  ],
+  "workgroups": [
+    {
+      "wg_id": "01930002-0000-7000-8000-000000000002",
+      "tokens_micro_usd": 445200,
+      "runtime_micro_usd": 3000,
+      "total_micro_usd": 448200,
+      "tokens": 1100010,
+      "runtime_ms": 30000
+    }
+  ],
+  "people": [
+    {
+      "user_id": null,
+      "tokens_micro_usd": 445200,
+      "runtime_micro_usd": 3000,
+      "total_micro_usd": 448200,
+      "tokens": 1100010,
+      "runtime_ms": 30000
+    }
+  ],
+  "series": {
+    "days": [
+      "2026-11-21"
+    ],
+    "tokens_micro_usd": [
+      445200
+    ],
+    "runtime_micro_usd": [
+      3000
+    ]
+  },
+  "totals": {
+    "credits": 0,
+    "days": 1,
+    "workgroups": 1,
+    "people": 1,
+    "token_prices": 6
+  }
+}
