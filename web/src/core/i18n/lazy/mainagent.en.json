@@ -4,7 +4,7 @@
   "name.automatic": "automatic name",
   "rename": "Rename",
   "rename.label": "Name of the agent",
-  "rename.hint": "1 to 80 characters on one line. Everyone who can read the workgroup sees it.",
+  "rename.hint": "Everyone who can read the workgroup sees it.",
   "rename.save": "Save",
   "rename.automatic": "Automatic name",
   "rename.cancel": "Cancel",
