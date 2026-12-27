@@ -205,11 +205,25 @@ def test_the_checks_are_read_with_their_defaults() -> None:
     assert found[0].context == "agent/lint"
 
 
-@pytest.mark.parametrize("timeout", [5281, 7200, 21600])
-def test_a_check_that_asks_for_more_than_its_vm_lives_is_refused_with_the_limit(timeout: int) -> None:
+@pytest.mark.parametrize("timeout", [5281, 5400, 21600])
+def test_a_former_time_limit_is_read_as_the_work_time_of_the_vm(timeout: int) -> None:
+    """ADR-1849, addendum of 2026-12-27: a value that was valid before the limit of 5280 may still stand on a base
+    branch, so it is read as 5280 and named by the deprecation notice."""
+    [check] = parse_checks(_document({**A, "timeout_seconds": timeout}))
+    assert (check.timeout_seconds, check.former_timeout) == (5280, timeout)
+    assert deprecated((check,)) == (
+        f".agent/ci.json: check a asks for timeout_seconds {timeout}, read as 5280, the work time of a CI VM"
+        " (ADR-1849)",
+    )
+    [most] = parse_checks(_document({**A, "timeout_seconds": 5280}))
+    assert (most.timeout_seconds, most.former_timeout, deprecated((most,))) == (5280, None, ())
+
+
+@pytest.mark.parametrize("timeout", [21601, 86400])
+def test_a_time_limit_that_was_never_valid_is_refused_with_the_limit(timeout: int) -> None:
     """ADR-1849: a CI VM lives 90 minutes from its allocation, the last 2 minutes kept for the output and the deletion,
-    so a check may ask for at most 5280 s; more makes the definition invalid with a status that names the limit, never a
-    check cut short."""
+    so a check may ask for at most 5280 s; more than the former maximum of 21600 makes the definition invalid with a
+    status that names the limit."""
     with pytest.raises(DefinitionError) as refused:
         parse_checks(_document({**A, "timeout_seconds": timeout}))
     assert refused.value.pointer == "/checks/0/timeout_seconds"
