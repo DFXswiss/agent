@@ -480,7 +480,7 @@ async def _record_review(
     try:
         threads = await asyncio.to_thread(threads_sync, api, repo, number)
     except Transient as transient:
-        raise transient.error from None
+        raise transient.taken() from None
     waiver = False
     if rule.waiver_accounts:
         comments = await client.items(f"/repos/{repo}/issues/{number}/comments", max_pages=10)
@@ -511,7 +511,7 @@ async def _review_facts(
     try:
         reasons, waiver, judged = await asyncio.to_thread(reviews_sync, api, rule, repo, number, inline, **named)
     except Transient as transient:
-        raise transient.error from None
+        raise transient.taken() from None
     if judged is not None and judged != head_sha:
         raise HeadMoved
     return reasons, waiver, None
@@ -742,7 +742,7 @@ async def _assessed(
     try:
         a38, assessed = await asyncio.to_thread(assess_sync, api, repo, number, patterns.value, **named)
     except Transient as transient:
-        raise transient.error from None
+        raise transient.taken() from None
     if assessed is not None and assessed != head_sha:
         raise HeadMoved
     if patterns.unverifiable:
