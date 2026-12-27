@@ -317,7 +317,7 @@ GET /v1/community/moderators,0.9,2026-12-26T09:25:29.940Z,
 
 POST /v1/community/moderators,1.0,2026-12-26T09:25:29.933Z,
 
-GET /v1/community/mutes,3.2,2026-12-26T10:52:59.423Z,
+GET /v1/community/mutes,2.8,2026-12-27T04:01:21.215Z,
 
 DELETE /v1/community/mutes/{user},4.5,2026-12-26T10:52:59.987Z,
 
@@ -757,7 +757,7 @@ GET /v1/monitoring/runner-usage,4.1,2026-12-26T11:01:09.846Z,
 
 GET /v1/monitoring/series,3.4,2026-12-26T11:01:10.394Z,
 
-GET /v1/monitors,4.6,2026-12-26T11:01:11.003Z,
+GET /v1/monitors,36.9,2026-12-27T04:03:48.560Z,
 
 GET /v1/notifications,3.1,2026-12-26T11:01:11.538Z,
 
@@ -835,7 +835,7 @@ DELETE /v1/orgs/{org}/github-owners/{owner},3.7,2026-12-26T11:10:38.005Z,
 
 PUT /v1/orgs/{org}/github-owners/{owner},2.8,2026-12-26T11:10:38.009Z,
 
-GET /v1/orgs/{org}/invites,2.9,2026-12-26T11:10:38.445Z,
+GET /v1/orgs/{org}/invites,9.1,2026-12-27T04:04:06.626Z,
 
 POST /v1/orgs/{org}/invites,4.5,2026-12-26T11:10:38.441Z,
 
@@ -1115,7 +1115,7 @@ POST /v1/platform/image-builds,3.6,2026-12-26T10:19:57.526Z,
 
 GET /v1/platform/images,2.6,2026-12-26T10:19:57.986Z,
 
-GET /v1/platform/invites,1.6,2026-12-26T11:11:08.704Z,
+GET /v1/platform/invites,3.4,2026-12-27T04:04:13.184Z,
 
 POST /v1/platform/invites,2.7,2026-12-26T11:11:08.688Z,
 
@@ -1175,7 +1175,7 @@ PUT /v1/subscriptions/{id}/addresses,3.5,2026-12-25T09:15:46.910Z,
 
 GET /v1/subscriptions/{id}/limits,2.2,2026-12-26T11:03:00.889Z,
 
-GET /v1/support/releases,2.4,2026-12-26T09:30:15.964Z,
+GET /v1/support/releases,9.3,2026-12-27T04:04:19.760Z,
 
 POST /v1/tasks,13.4,2026-12-25T09:22:58.198Z,
 
@@ -1185,7 +1185,7 @@ GET /v1/tasks/{task},3.9,2026-12-25T09:02:05.547Z,
 
 PUT /v1/tasks/{task}/agent-profile,5.4,2026-12-26T09:29:49.968Z,
 
-GET /v1/tasks/{task}/charges,4.5,2026-12-26T11:05:26.750Z,
+GET /v1/tasks/{task}/charges,10.4,2026-12-27T04:04:28.596Z,
 
 POST /v1/tasks/{task}/close,13.6,2026-12-26T11:05:27.315Z,
 
@@ -1325,7 +1325,7 @@ GET /v1/workgroups/{wg}/auto-merge,2.1,2026-12-26T09:24:25.425Z,
 
 PUT /v1/workgroups/{wg}/auto-merge,3.0,2026-12-26T09:24:43.962Z,
 
-GET /v1/workgroups/{wg}/charges,3.2,2026-12-26T10:21:05.603Z,
+GET /v1/workgroups/{wg}/charges,10.2,2026-12-27T04:04:36.124Z,
 
 GET /v1/workgroups/{wg}/ci-starts,2.2,2026-12-26T11:07:46.490Z,
 

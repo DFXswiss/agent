@@ -219,21 +219,20 @@ SWITCHED_ON = (
 planner from reading every task instead of the few it needs by their primary key."""
 ON_SQL = (
     "WITH live AS MATERIALIZED (SELECT tm.task_id, tm.changed_at, t.wg_id, t.state = 'closed' AS closed"
-    f" FROM {SWITCHED_ON})"
+    f" FROM {SWITCHED_ON}),"
+    " mine AS MATERIALIZED (SELECT live.task_id, live.changed_at, live.closed, mo.task_id IS NOT NULL AS recorded,"
+    " mo.state, mo.updated_at FROM live LEFT JOIN LATERAL (SELECT m.task_id, m.state, m.updated_at FROM hub.monitor m"
+    " WHERE m.task_id = live.task_id OFFSET 0) AS mo ON true WHERE live.wg_id IN (SELECT unnest(%(wgs)s::uuid[])))"
 )
-"""`live`: every switched-on monitor, read once per statement, so no record asks for its mode on its own."""
-READABLE_ON = (
-    "live LEFT JOIN LATERAL (SELECT m.task_id, m.state, m.updated_at FROM hub.monitor m"
-    " WHERE m.task_id = live.task_id OFFSET 0) AS mo ON true"
-    " WHERE live.wg_id IN (SELECT unnest(%(wgs)s::uuid[]))"
-)
-"""Those of the readable workgroups, with their record while one is written (`mo`). The workgroups are a subquery, which
-PostgreSQL hashes: `= ANY` of the parameter compares each row with the whole array in the plan of a prepared statement
-(37 ms instead of 9 for the figures at 2,000 workgroups, `docs/platform/hub-call-inventory/V-PR2834.md`)."""
+"""`live`: every switched-on monitor; `mine`: those of the readable workgroups, with their record while one is written
+(`recorded`). Both are read once for the figures and the page together, so no record asks for its mode on its own. The
+workgroups are a subquery, which PostgreSQL hashes: `= ANY` of the parameter compares each row with the whole array in
+the plan of a prepared statement (37 ms instead of 9 for the figures at 2,000 workgroups,
+`docs/platform/hub-call-inventory/V-PR2834.md`)."""
 MAY_NOT_RUN = "mo.task_id NOT IN (SELECT l.task_id FROM live l WHERE NOT l.closed)"
 """SQL over a record `mo`: its monitor may not run (not `store.ACTIVE`), so it is `off`."""
-STATE = "coalesce(mo.state, 'running')"
-"""The state of a monitor of `READABLE_ON` that may run (`agent_hub.sessions.rows.MONITOR_STATE`)."""
+STATE = "coalesce(mine.state, 'running')"
+"""The state of a monitor of `mine` that may run (`agent_hub.sessions.rows.MONITOR_STATE`)."""
 HOLDS_SQL = (
     "(SELECT true FROM hub.monitor mo WHERE mo.wg_id = r.wg_id LIMIT 1) IS NOT NULL"
     f" OR r.wg_id IN (SELECT t.wg_id FROM {SWITCHED_ON})"
@@ -242,15 +241,15 @@ HOLDS_SQL = (
 access is recorded for it). A subquery with `LIMIT`, as the access in `rights._holding`: PostgreSQL may answer an
 `EXISTS` by hashing every monitor of the platform."""
 COUNTS_SQL = (
-    f"{ON_SQL} SELECT c.state, least(count(*), %(bound)s) FROM (SELECT {STATE} AS state FROM {READABLE_ON}"
-    " AND NOT live.closed) AS c GROUP BY c.state"
+    f"SELECT c.state, least(count(*), %(bound)s) AS number FROM (SELECT {STATE} AS state FROM mine"
+    " WHERE NOT mine.closed) AS c GROUP BY c.state"
     " UNION ALL SELECT 'off', count(*) FROM (SELECT 1 FROM ("
     f"(SELECT 1 FROM hub.monitor mo WHERE mo.wg_id = ANY(%(wgs)s::uuid[]) AND {MAY_NOT_RUN} LIMIT %(bound)s)"
-    f" UNION ALL (SELECT 1 FROM {READABLE_ON} AND live.closed AND mo.task_id IS NULL LIMIT %(bound)s)"
+    " UNION ALL (SELECT 1 FROM mine WHERE mine.closed AND NOT mine.recorded LIMIT %(bound)s)"
     ") AS o LIMIT %(bound)s) AS c"
 )
 """The monitors per state, each state at most `%(bound)s`. Those that may run are grouped before the bound, so a state
-with many monitors never hides one with few; they are the readable rows of `live`, which the statement reads anyway.
+with many monitors never hides one with few; they are the rows of `mine`, which the statement reads anyway.
 Those that are `off` - a record whose mode is off or whose task is closed, and a closed task without a record - are read
 only up to the bound: every monitor that ever ran may be among them."""
 STATES = (store.RUNNING, store.DEGRADED, store.STALE, store.PAUSED, store.OFF)
@@ -259,22 +258,23 @@ TOTAL_MAX = 1000
 `TOTAL_MAX`" (ADR-1191, `COUNTS_SQL`)."""
 
 
-def page_sql(state: str | None, *, later: bool) -> str:
-    """The statement of one page of the monitors of the workgroups `%(wgs)s`, the newest change first (a record's last
-    change, else the time the mode was switched on): its time, the task (`TaskRow`) and whether it may run; `later`:
-    only what follows the cursor `(%(at)s, %(id)s)`.
+def list_sql(state: str | None, *, later: bool) -> str:
+    """The statement of the figures (`COUNTS_SQL`: the states and their numbers, two arrays) and of one page of the
+    monitors of the workgroups `%(wgs)s`, the newest change first (a record's last change, else the time the mode was
+    switched on): its time, the task (`TaskRow`) and whether it may run; `later`: only what follows the cursor
+    `(%(at)s, %(id)s)`. Every row of the page carries the figures; an empty page is one row without a task.
 
     Without a state, and for `off`, the records come from the ranges of the index `monitor_wg`, one per workgroup.
     Only a workgroup whose newest record is among the newest `%(limit)s` of these can hold a record of the page, so
     every workgroup gives one record and at most `%(limit)s` of them give a page each. The tasks without a record come
-    from `live`. A state of a monitor that may run is looked for in `live` alone, never among the records of all
+    from `mine`. A state of a monitor that may run is looked for in `mine` alone, never among the records of all
     monitors that ever ran."""
 
     def after(at: str, task: str) -> str:
         return f" AND ({at}, {task}) < (%(at)s, %(id)s)" if later else ""
 
     if state is None or state == store.OFF:
-        ended, closed = ("", "") if state is None else (f" AND {MAY_NOT_RUN}", " AND live.closed")
+        ended, closed = ("", "") if state is None else (f" AND {MAY_NOT_RUN}", " AND mine.closed")
 
         def newest(wg: str, limit: str) -> str:
             return (
@@ -286,20 +286,23 @@ def page_sql(state: str | None, *, later: bool) -> str:
             "(SELECT r.task_id, r.at FROM (SELECT w.id FROM unnest(%(wgs)s::uuid[]) AS w(id)"
             f" CROSS JOIN LATERAL {newest('w.id', '1')} AS f ORDER BY f.at DESC, f.task_id DESC LIMIT %(limit)s) AS n"
             f" CROSS JOIN LATERAL {newest('n.id', '%(limit)s')} AS r)"
-            f" UNION ALL (SELECT live.task_id, live.changed_at AS at FROM {READABLE_ON} AND mo.task_id IS NULL{closed}"
-            f"{after('live.changed_at', 'live.task_id')}"
-            " ORDER BY live.changed_at DESC, live.task_id DESC LIMIT %(limit)s)"
+            f" UNION ALL (SELECT mine.task_id, mine.changed_at AS at FROM mine WHERE NOT mine.recorded{closed}"
+            f"{after('mine.changed_at', 'mine.task_id')}"
+            " ORDER BY mine.changed_at DESC, mine.task_id DESC LIMIT %(limit)s)"
         )
     else:
-        changed = "coalesce(mo.updated_at, live.changed_at)"
+        changed = "coalesce(mine.updated_at, mine.changed_at)"
         page = (
-            f"SELECT live.task_id, {changed} AS at FROM {READABLE_ON} AND NOT live.closed"
-            f" AND {STATE} = %(state)s{after(changed, 'live.task_id')}"
+            f"SELECT mine.task_id, {changed} AS at FROM mine WHERE NOT mine.closed"
+            f" AND {STATE} = %(state)s{after(changed, 'mine.task_id')}"
         )
     return (
-        f"{ON_SQL} SELECT p.at, t.id, t.org_id, t.wg_id, t.owner_id, t.state, t.state_reason, ({store.ACTIVE})"
+        f"{ON_SQL} SELECT f.states, f.numbers, q.* FROM"
+        f" (SELECT array_agg(n.state) AS states, array_agg(n.number) AS numbers FROM ({COUNTS_SQL}) AS n) AS f"
+        " LEFT JOIN (SELECT p.at, t.id, t.org_id, t.wg_id, t.owner_id, t.state, t.state_reason,"
+        f" ({store.ACTIVE}) AS active"
         f" FROM (SELECT x.task_id, x.at FROM ({page}) AS x ORDER BY x.at DESC, x.task_id DESC LIMIT %(limit)s) AS p"
-        " JOIN hub.task t ON t.id = p.task_id ORDER BY p.at DESC, p.task_id DESC"
+        " JOIN hub.task t ON t.id = p.task_id) AS q ON true ORDER BY q.at DESC, q.id DESC"
     )
 
 
@@ -316,15 +319,14 @@ def listed(connection: Any, user: UUID, now: datetime, window: paging.Window, st
     JIT: compiling costs more than these reads take (`agent_hub.monitoring.capacity._no_jit`)."""
     connection.execute("SET LOCAL jit = off")
     values: dict[str, Any] = {"wgs": rights.readable_holding(connection, user, HOLDS_SQL)}
-    by_state = dict.fromkeys(STATES, 0)
-    for name, count in connection.execute(COUNTS_SQL, {**values, "bound": TOTAL_MAX + 1}).fetchall():
-        by_state[name] += count
-    values |= {"limit": window.limit + 1, "state": state}
+    values |= {"limit": window.limit + 1, "state": state, "bound": TOTAL_MAX + 1}
     if window.before is not None:
         values |= {"at": window.before[0], "id": window.before[1]}
-    rows, more = paging.cut(
-        connection.execute(page_sql(state, later=window.before is not None), values).fetchall(), window.limit
-    )
+    found = connection.execute(list_sql(state, later=window.before is not None), values).fetchall()
+    by_state = dict.fromkeys(STATES, 0)
+    for name, number in zip(*found[0][:2], strict=True):
+        by_state[name] += number
+    rows, more = paging.cut([row[2:] for row in found if row[2] is not None], window.limit)
     records = store.load_all(connection, [row[1] for row in rows])
     monitors = [(records.get(row[1]) or store.virtual(TaskRow(*row[1:7]), now), row[7]) for row in rows]
     answer: dict[str, Any] = {
