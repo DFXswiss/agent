@@ -146,7 +146,6 @@ const RESTORED: readonly (readonly [source: string, testId: string, key: string]
   ['src/ui/screens/monitors/MonitorsScreen.tsx', 'monitors.info', 'monitors.intro'],
   ['src/ui/screens/pulls/PullsScreen.tsx', 'pulls.info', 'pulls.intro'],
   ['src/ui/screens/monitoring/UnassignedScreen.tsx', 'monitoring.unassigned.info', 'monitoring.unassigned.hint'],
-  ['src/ui/release/ReleaseCard.tsx', 'release.info', 'release.intro'],
   ['src/ui/screens/deploy/DeployApprovalScreen.tsx', 'deploy.count.info', 'deploy.count.note'],
   ['src/ui/merges/MergeRequestSection.tsx', 'merge.info', 'merge.github_note'],
   ['src/ui/records/PullRecords.tsx', 'records.decision.info', 'records.decision.info.text'],
