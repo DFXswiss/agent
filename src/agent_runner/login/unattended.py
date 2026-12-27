@@ -146,4 +146,7 @@ async def _run(context: Any, item: Subscription, plan: Plan) -> str:
         return f"store_{type(exc).__name__}"
     finally:
         session.close()
+    from agent_runner.quota import after_login  # noqa: PLC0415 - the quota task imports this area
+
+    after_login.soon(context, item.owner)
     return RENEWED
