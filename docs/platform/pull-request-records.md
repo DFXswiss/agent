@@ -1050,7 +1050,7 @@ No device reads or writes GitHub for it: the hub reads in the background and wri
   Without `hub_self_merge` that is every head in no class: a head is in a class without a person only where a `tests` or `markdown` class of the default branch's `.github/auto-merge.json` takes every changed path (`hubfacts.head_class`), and a declared class (`bugfix`, `feature_off`) is never confirmed outside the core repositories.
   A repository with a trusted `.github/pr-guard.json` also waits for its guard's status.
   In a repository without that file the rules and the hand-back say that the review records stand in for the guard, so the hub merges there into `develop`, and that a file that exists but cannot be read or judged holds the head for a person (#2687).
-  The hub tells no session of such a hold, so the rules name the merge as an open point for a person while the base is no such base, or while `github.get_pull_request` still reads the pull request open an hour after it is ready, green and reviewed, since the hub builds the facts of at most 30 such pull requests an hour (`outside_merge.HOUR_MAX`).
+  The hub tells no session of such a hold, so the rules let the session report in a plain sentence that the pull request is not merged, and why, while the base is no such base, or while `github.get_pull_request` still reads the pull request open an hour after it is ready, green and reviewed, since the hub builds the facts of at most 30 such pull requests an hour (`outside_merge.HOUR_MAX`).
   With the switch off both texts stay exactly as before.
   The runner names the switch in `harness.rule_switches` only to a guest with the change `OUTSIDE-HUB-RULES`, so the guest image and the runner with it are released before the switch is turned on.
 - Not built yet, a later pull request behind the same switch: the installations of further organizations of the same account.
@@ -1384,7 +1384,7 @@ Each kind is built behind its own switch, and every kind starts in the one activ
   Replaced by: a `notice` the session gives, with the reason in its sealed half (the parameter `notice` of `github.update_issue`, which records only a close).
   Precondition: the start of the kind `notice`, the switch `pull_records_notice`, with `records_decide` (section "Closing and notice records"); there the notice names `CLOSE_RECORDED` instead.
 - The release gate reads the release review record and the Cloudflare security review record from comments of listed recorders, and posts the status `release gate`, which the hub's merge into `main` waits for and no ruleset requires.
-  An administrator of the organization may approve the release past a failed or missing gate ([ADR-1821](adr/1821-one-step-production-release-of-dfxswiss-agent.md) section 12).
+  An administrator of the organization may approve the release past a gate that failed, is missing or still runs ([ADR-1821](adr/1821-one-step-production-release-of-dfxswiss-agent.md) section 12).
   At `.github/workflows/platform-release-gate.yml:237` and `.github/workflows/platform-release-gate.yml:239`.
   A record counts only when a listed recorder wrote it as a person, never through an App.
   Replaced by: nothing; the gate keeps reading the records people write by hand (section "What stays on GitHub"), and the `release` record keeps the result of the reviews a person started on the platform.

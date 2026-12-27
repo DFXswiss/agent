@@ -301,7 +301,7 @@ def test_the_rules_platform_pattern_is_the_runners_sender_line_of_the_platform()
     assert pattern.fullmatch(speaker.PLATFORM)
     lines = [value for name, value in vars(speaker).items() if name.startswith("PLATFORM") and isinstance(value, str)]
     assert speaker.PLATFORM_CONTINUATION in lines
-    lines += [drivers.WAKE_LINE, speaker.PLATFORM + hub_rule.HANDED_LINE, speaker.check(speaker.PLATFORM + LINE)]
+    lines += [drivers.WAKE_LINE, speaker.PLATFORM + hub_rule.OTHER_LINE, speaker.check(speaker.PLATFORM + LINE)]
     for line in lines:
         assert line.startswith(speaker.PLATFORM), line
         assert pattern.match(line), line

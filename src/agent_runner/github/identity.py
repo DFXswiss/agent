@@ -142,8 +142,7 @@ from agent_runner.sync.runtime import runtime
 FORBIDDEN = (
     "The GitHub identity may not be used for this task (another person's account than the task owner's, or a company"
     " account not enabled for this workgroup). Next step: choose another GitHub account or Automatic for the task on"
-    " its page, or an open step for an admin of the organization (person.request, reason missing_access): enable the"
-    " company account for this workgroup."
+    " its page, or an admin of the organization enables the company account for this workgroup."
 )
 HUB_FAILED = "The GitHub identity could not be read from the hub."
 OTHER_ACCOUNT = "The GitHub identity's token belongs to another GitHub account than the identity; connect it again."
@@ -174,8 +173,8 @@ USE_WRITER = (
     " Next step: request the operation again with github_identity {identity} ({login}), which may write the repository."
 )
 NO_WRITER = (
-    " Next step: record an open step (person.request, reason missing_access): write access of that account to the"
-    " repository, or a company account of the organization that may write it, enabled for this workgroup."
+    " Missing: write access of that account to the repository, or a company account of the organization that may write"
+    " it, enabled for this workgroup. Do the work that needs none of it and say in your answer what you did not do."
 )
 OWN, TASK_ORG, OPERATOR = "own", "task_org", "operator"
 CHECKED = "github_identity_checked"

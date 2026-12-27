@@ -18,7 +18,10 @@ the row. When develop entered a newer row of the same run meanwhile, that one st
 But a run of the branch that failed stays a failure then, and an older row in place of the one the branch entered is no
 pass. A central file touches no run; it is named as a hint. A row whose `ignored_until` lies ahead, by at most 30 days,
 holds nothing back: it is counted in the first line and named with its state and that time. One further ahead or
-unreadable is refused, in any row (`scripts/last_test_results.py` sets and takes it back).
+unreadable is refused, in any row (`scripts/last_test_results.py` sets and takes it back). So is a time the branch set
+or moved further ahead, in any row, more than 3 days ahead or without the ID of the task that repairs it, unless its
+entry names the overrun of 100 ms the row is red for (`unrepaired`, ADR-3374); a time develop has stays valid until it
+comes, but one for an overrun only for the run it was given for.
 
 `check` is the same comparison with `origin/develop` (`--base` names another commit): it fails while a touched run is
 not renewed or did not pass. It starts nothing and does not see whether the branch changed its files again after the
@@ -128,7 +131,7 @@ def changed(root: Path, base: str) -> tuple[str, list[str]]:
     return start, sorted({name for name in (differing + new).split("\0") if name})
 
 
-def rows_at(root: Path, commit: str) -> Mapping[str, Any]:
+def table_at(root: Path, commit: str) -> dict[str, Any]:
     """The rows of the result file at `commit`, without its entries; none when it did not have the file in this form. A
     file that is there and cannot be read is an error: without it every row would look renewed."""
     name = results.RESULTS.relative_to(results.ROOT).as_posix()
@@ -136,9 +139,62 @@ def rows_at(root: Path, commit: str) -> Mapping[str, Any]:
         return {}
     text = git(root, "show", f"{commit}:{name}")
     try:
-        return bare(results.table(text))
+        found: dict[str, Any] = results.table(text)
     except ValueError:
         return {}
+    return found
+
+
+def rows_at(root: Path, commit: str) -> Mapping[str, Any]:
+    """`table_at` without the times of ignored rows."""
+    return bare(table_at(root, commit))
+
+
+def reason_of(texts: Mapping[str, str], name: str, row: Any) -> str:
+    """Why the entries `texts` ignore the row `name` until its time; empty when none says it. An overrun counts for the
+    run it was given for alone."""
+    form, last, found = results.entries.TESTS, "", ""
+    for file, text in sorted(texts.items()):
+        why = results.entries.repairs(form, {file: text}).get((name, row.ignored_until), "")
+        last = results.entries.later(file, row.ignored_until, last, why)
+        if not why or last != why:
+            continue
+        ran = results.entries.read(form, file, text)[name][form.time] if results.entries.overrun(why) else row.last_run
+        if ran == row.last_run:
+            found = why
+    return found
+
+
+def covers(texts: Mapping[str, str], name: str, old: Any, new: Any) -> bool:
+    """Whether a commit with the row `old` and the entries `texts` already has the time of the row `new`. A time for an
+    overrun holds no newer run."""
+    if new.ignored_until > old.ignored_until:
+        return False
+    return bool(new.last_run == old.last_run or not results.entries.overrun(reason_of(texts, name, old)))
+
+
+def unrepaired(root: Path, start: str, base: str, held: Mapping[str, Any], now: datetime) -> dict[str, str]:
+    """The rows of the list `held` that are ignored longer than at `start`, where the branch left `base`, and at `base`
+    now, although nobody may ignore them so (`refused` of `scripts/last_test_results.py`), and why. A time `base` has is
+    none of the branch, and neither is a shorter one."""
+    file = results.RESULTS.relative_to(results.ROOT)
+    longer = {name: row.ignored_until for name, row in held.items() if results.times.ignored(row.ignored_until, now)[0]}
+    for commit in (start, base):
+        if not longer:
+            return {}
+        texts = results.times.entries_at(functools.partial(git, root), root, file, commit, results.with_entries)
+        before = results.with_entries(table_at(root, commit), texts)
+        longer = {
+            name: until
+            for name, until in longer.items()
+            if not covers(texts, name, before.get(name, results.EMPTY), held[name])
+        }
+    texts = results.entries.held(root / file) if longer else {}
+    found = {
+        name: results.refused(until, reason_of(texts, name, held[name]), held[name].result, now)
+        for name, until in longer.items()
+    }
+    return {name: why for name, why in found.items() if why}
 
 
 def bare(rows: Mapping[str, Any]) -> dict[str, Any]:
@@ -198,7 +254,7 @@ def state_of(row: Any, own: Any | None) -> str:
 
 def touched_text(root: Path, base: str, now: datetime) -> tuple[str, list[str], bool]:
     """What the change since `base` touches, the touched runs that are not renewed or did not pass and are not ignored
-    at the time `now`, and whether every `ignored_until` of the file is one that may stand there."""
+    at the time `now`, and whether every `ignored_until` of the list is one that may stand there (`unrepaired`)."""
     definition = heavy.load(root)
     start, files = changed(root, base)
     touched = heavy.touched(definition, files)
@@ -208,6 +264,7 @@ def touched_text(root: Path, base: str, now: datetime) -> tuple[str, list[str], 
     marks = {name: results.times.ignored(row.ignored_until, now) for name, row in held.items()}
     ignored = {name: held[name].ignored_until for name in states if name in held and marks[name][0]}
     wrong = {name: check.REASONS[reason][0] for name, (_until, reason) in marks.items() if reason}
+    wrong |= unrepaired(root, start, base, held, now)
     lines = [f"{len(states)} heavy test runs touched since {start[:12]}, {len(ignored)} ignored"]
     for name, state in states.items():
         by = touched.runs[name]

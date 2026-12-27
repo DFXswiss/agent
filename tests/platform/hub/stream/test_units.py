@@ -499,8 +499,9 @@ def test_gaps_during_a_successful_check_lead_to_one_more_with_the_keys_open_then
 
     async def main() -> None:
         service._gap()
-        while not asked:
-            await asyncio.sleep(0.005)
+        async with asyncio.timeout(10):
+            while not asked:
+                await asyncio.sleep(0.005)
         service.by_user[USER].add(late)
         for _ in range(3):
             service._gap()

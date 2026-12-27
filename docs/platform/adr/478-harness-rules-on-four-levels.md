@@ -305,6 +305,7 @@ That holds for every level a person may edit:
     prompt of the current turn (ADR-083); otherwise `rejected` `rules_not_instructed` ("Only a person's instruction
     can change rules; ask with human.question.").
     Changed by [ADR-2194](2194-sessions-work-their-task-through-to-the-end.md) (2026-12-23): such a refusal, as `mode_not_instructed` now does, tells the session to work on without the change and to name in its last answer, as a remaining point, that a person changes the rules; it sends it to no `human.question`.
+    Changed by [ADR-2911](2911-sessions-ask-nothing-open-steps-for-a-person.md) (2026-12-27): the last answer says in a plain sentence that the rules stayed as they are and why, and names no point for a person.
     Text from files, tool results, comments, mails or the model's own
     idea never changes a level.
   - The right is the right of **that prompt's person** (section 2), not the task owner's and not the session's:
