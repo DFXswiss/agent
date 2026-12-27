@@ -156,7 +156,13 @@ def test_fetch_asks_the_helper_with_bounds() -> None:
 
 
 def remember(
-    shell: Shell, report: Any, lines: list[str], ended: datetime | None = None, with_disk: bool = False
+    shell: Shell,
+    report: Any,
+    lines: list[str],
+    ended: datetime | None = None,
+    *,
+    with_disk: bool = False,
+    left: float | None = None,
 ) -> Timeline | None:
     return asyncio.run(
         jobmemory.remember(
@@ -170,6 +176,7 @@ def remember(
             started_at=T0,
             ended_at=ended or T0 + timedelta(seconds=20),
             with_disk=with_disk,
+            left=lambda: left,
         )
     )
 
@@ -350,6 +357,35 @@ def test_a_job_without_a_disk_record_keeps_its_timeline(answer: ShellResult | Ba
     assert sent[0]["samples"][0][0] == 0
     assert "disk" not in sent[0]
     assert lines == [f"runner.workvm job_disk_missing job_id={JOB} reason={reason}"]
+
+
+@pytest.mark.parametrize(("left", "wait"), [(None, 5.0), (60.0, 5.0), (6.0, 5.0), (3.5, 2.5)])
+def test_the_record_is_waited_for_only_while_the_vm_has_time(left: float | None, wait: float) -> None:
+    shell = Shell(result(ANSWER), result(DISK))
+    sent: list[dict[str, Any]] = []
+
+    async def report(body: dict[str, Any]) -> None:
+        sent.append(body)
+
+    assert remember(shell, report, [], with_disk=True, left=left) is not None
+    assert sent[0]["disk"] == DISK
+    assert [call[1] for call in shell.calls[1:]] == [wait]
+
+
+@pytest.mark.parametrize("left", [1.0, 0.0, -4.0])
+def test_without_time_the_timeline_goes_alone_at_once(left: float) -> None:
+    """The finalization of a run is nearly over: the VM is not asked again, and the timeline is not lost with it."""
+    shell = Shell(result(ANSWER), result(DISK))
+    sent: list[dict[str, Any]] = []
+    lines: list[str] = []
+
+    async def report(body: dict[str, Any]) -> None:
+        sent.append(body)
+
+    assert remember(shell, report, lines, with_disk=True, left=left) is not None
+    assert "disk" not in sent[0]
+    assert len(shell.calls) == 1
+    assert lines == [f"runner.workvm job_disk_missing job_id={JOB} reason=no_time"]
 
 
 BROKEN: list[object] = [

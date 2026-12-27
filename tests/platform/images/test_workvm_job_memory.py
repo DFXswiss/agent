@@ -384,9 +384,10 @@ def run(helper: Any, monkeypatch: pytest.MonkeyPatch) -> Any:
     directory = Path(helper.ROOT) / "j-0a1b2c3d4e5f"
     directory.mkdir(parents=True)
 
-    def go(script: list[int | None], timeout: int = 0, kill_file: bool = False) -> dict[str, Any]:
+    def go(script: list[int | None], timeout: int = 0, kill_file: bool = False, vault: bool = False) -> dict[str, Any]:
         Child.script = list(script)
-        (directory / "spec.json").write_text(json.dumps({"command": "true", "timeout": timeout}), encoding="utf-8")
+        spec = {"command": "true", "timeout": timeout, "vault": vault}
+        (directory / "spec.json").write_text(json.dumps(spec), encoding="utf-8")
         if kill_file:
             (directory / "kill").write_text("", encoding="ascii")
         helper.cmd_run("j-0a1b2c3d4e5f")
@@ -470,8 +471,8 @@ def test_the_disk_counters_are_those_of_the_virtual_disks(helper: Any) -> None:
         " 253 16 vdb 1 2 3\n",
         disk_line("vdc", 1, 2, 0, 0).replace(" 9 0 72 ", " x 0 72 "),
     )
-    # in flight 2; ended: 9 reads, 10 writes, 6 discards and 3 flushes
-    assert helper.disk_counters() == {"vda": {"flushes": (3, 4), "writes": (10, 20), "queue": (2, 28)}}
+    # in flight 2; ended: reads, writes, discards and flushes
+    assert helper.disk_counters() == {"vda": {"flushes": (3, 4), "writes": (10, 20), "queue": (2, (9, 10, 6, 3))}}
 
 
 def test_the_disk_record_names_the_slowest_reading(helper: Any) -> None:
@@ -553,6 +554,8 @@ BASE = disk_line("vda", 100, 1000, 50, 5000)
         (disk_line("vda", 99, 1000, 50, 5000),),  # a counter fell
         (disk_line("vda", 101, 999, 50, 5000),),
         (disk_line("vda", 100, 1000, 49, 5000),),
+        (disk_line("vda", 105, 1000, 50, 5000, reads=8),),  # a fall of the reads behind more writes
+        (disk_line("vda", 105, 1000, 50, 5000).replace(" 5 8 6 0 ", " 5 8 5 0 "),),  # and of the discards
     ],
 )
 def test_a_reading_that_does_not_follow_leaves_no_record(helper: Any, later: tuple[str, ...]) -> None:
@@ -639,3 +642,54 @@ def test_the_first_reading_comes_before_the_command(helper: Any, run: Any, monke
     run([0])
     Sampler.disk.thread.start()
     assert Sampler.disk.finish()["writes"]["count"] == 3
+
+
+def test_a_disk_thread_that_cannot_start_costs_the_record_only(helper: Any, tmp_path: Path) -> None:
+    """The command runs already: its supervisor must go on to the timeout, the vault cleanup and the final state."""
+    disks(helper, BASE)
+    sampler = helper.MemorySampler(str(tmp_path))
+
+    def refused() -> None:
+        raise RuntimeError("can't start new thread")
+
+    sampler.disk.thread.start = refused
+    sampler.start()
+    assert sampler.thread.is_alive()
+    sampler.finish()
+    assert helper.disk_record(str(tmp_path)) is None
+    last = json.loads((tmp_path / helper.MEMORY_FILE).read_text(encoding="utf-8").splitlines()[-1])
+    assert "end" in last
+    assert "disk" not in last
+
+
+def test_a_vault_job_ends_with_its_cleanup_when_no_reading_works(
+    helper: Any, run: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every reading raises and the disk thread cannot start: the job ends by its limit, its items go."""
+    cleared: list[str] = []
+
+    class Refused(threading.Thread):
+        def start(self) -> None:
+            if self.name == "disk":
+                raise RuntimeError("can't start new thread")
+            super().start()
+
+    def broken() -> None:
+        raise MemoryError
+
+    class Real(Sampler):
+        def start(self) -> None:
+            Sampler.disk.start()
+
+        def finish(self) -> None:
+            assert Sampler.disk.finish() is None
+
+    monkeypatch.setattr(helper, "MemorySampler", Real)
+    monkeypatch.setattr(helper.threading, "Thread", Refused)
+    monkeypatch.setattr(helper, "disk_counters", broken)
+    monkeypatch.setattr(helper, "take_secrets", lambda _job: {"env": {}, "mask": ["secret"]})
+    monkeypatch.setattr(helper, "clear_vault", cleared.append)
+    monkeypatch.setattr(helper, "pump", lambda reader, _path, _masker: helper.os.close(reader))
+    state = run([None, -15], timeout=5, vault=True)
+    assert (state["state"], state["reason"]) == ("timed_out", "timeout")
+    assert cleared == ["j-0a1b2c3d4e5f"]

@@ -103,9 +103,9 @@ answers one JSON line `{flushes, writes, slow_seconds, stall_ms, stall_at_ms}`:
 Moments are milliseconds since the job started. The disks of a work VM take no flush requests (ADR-059 addendum 6), so
 `flushes` stays near 0 there and `writes` counts. The kernel's time of a request includes its wait in the VM's own
 queue. The record stays in memory until the job ends, so it writes nothing itself. It is whole or absent: a reading that
-failed, a disk that came or went and a counter that fell leave none. A job still running or lost, a job of an older
-helper and a VM without such a disk have none either (`{"error": "not_found"}`). The answer of `memory ID` does not name
-it, so a runner of any version reads that one.
+failed, a thread that could not start, a disk that came or went and a counter that fell leave none. A job still running
+or lost, a job of an older helper and a VM without such a disk have none either (`{"error": "not_found"}`). The answer of
+`memory ID` does not name it, so a runner of any version reads that one.
 
 Vault items (ADR-904 decision 3, stage S1c; helper version 6). `start` may name items of the agent vault the runner
 placed for this job: `vault` = `[{name, value, as}]`, `as` `env` (the value in the environment variable `name`) or
@@ -1298,10 +1298,11 @@ def memory_point(cgroup: str | None, offset_ms: int) -> dict:
     return {"t": offset_ms, "job": job, "avail": available_bytes(), "some": some, "full": full, "cpu": cpu}
 
 
-def disk_counters() -> dict[str, dict[str, tuple[int, int]]]:
+def disk_counters() -> dict[str, dict[str, tuple]]:
     """Per virtual disk the flushes and writes that ended since the boot and the milliseconds they took together, and
-    under `queue` the requests in flight now and every request that ended (`/proc/diskstats`: reads in field 4, writes
-    in 8 and 11, in flight in 12, discards in 15, flushes in 19 and 20 of a line)."""
+    under `queue` the requests in flight now and the four numbers of requests that ended, each kind on its own
+    (`/proc/diskstats`: reads in field 4, writes in 8 and 11, in flight in 12, discards in 15, flushes in 19 and 20 of a
+    line)."""
     found = {}
     for line in read_text(f"{PROC_ROOT}/diskstats").splitlines():
         parts = line.split()
@@ -1311,20 +1312,24 @@ def disk_counters() -> dict[str, dict[str, tuple[int, int]]]:
         found[parts[2]] = {
             "flushes": (flushes, int(parts[19])),
             "writes": (writes, int(parts[10])),
-            "queue": (int(parts[11]), reads + writes + discards + flushes),
+            "queue": (int(parts[11]), (reads, writes, discards, flushes)),
         }
     return found
 
 
 class DiskSampler:
-    """The disk record of one job (module docstring, "Disk record"): a thread that compares neighbouring readings."""
+    """The disk record of one job (module docstring, "Disk record"): a thread that compares neighbouring readings.
+    Whatever fails in it costs the job its record only: no call of it raises, so the supervisor always goes on to the
+    job's limit, the cleanup of its vault items and its final state."""
 
     def __init__(self, clock=time.monotonic) -> None:
         self.clock = clock
         self.begin = clock()
         self.at = 0
         """The offset of the last reading."""
-        self.last = disk_counters()
+        self.last: dict[str, dict[str, tuple]] = {}
+        with contextlib.suppress(Exception):
+            self.last = disk_counters()
         self.whole = bool(self.last)
         """False once a reading was missing or did not follow from the one before: the job has no record then."""
         self.totals = {kind: [0, 0] for kind in ("flushes", "writes")}
@@ -1338,7 +1343,13 @@ class DiskSampler:
         self.thread = threading.Thread(target=self.run, name="disk", daemon=True)
 
     def take(self) -> None:
-        """Compare a reading with the one before it."""
+        """Compare a reading with the one before it; one that fails ends the record."""
+        try:
+            self._compare()
+        except Exception:
+            self.whole = False
+
+    def _compare(self) -> None:
         now, before = disk_counters(), self.last
         since, self.at = self.at, max(0, round((self.clock() - self.begin) * 1000))
         self.last = now
@@ -1366,7 +1377,10 @@ class DiskSampler:
         if took >= DISK_SLOW_MS * ended:
             self.slow.add(self.at // 1000)
 
-    def _wait(self, name: str, now: tuple[int, int], before: tuple[int, int], since: int) -> None:
+    def _wait(self, name: str, now: tuple, before: tuple, since: int) -> None:
+        if any(count < earlier for count, earlier in zip(now[1], before[1], strict=True)):
+            self.whole = False  # a sum would hide a fall behind the rise of another kind
+            return
         if now[1] != before[1] or now[0] == 0 or before[0] == 0:
             self.waiting.pop(name, None)
             return
@@ -1379,7 +1393,10 @@ class DiskSampler:
             self.take()
 
     def start(self) -> None:
-        self.thread.start()
+        try:
+            self.thread.start()
+        except Exception:  # no thread left in the VM: the command already runs and must keep its supervisor
+            self.whole = False
 
     def finish(self) -> dict | None:
         """The record of the job, None when it is not whole."""

@@ -789,10 +789,12 @@ The figures are of the disk the host serves, not of a volume above it.
 The kernel counts a request from the moment the VM queues it, so many writes of the job itself also make the mean longer.
 A stall is the stronger sign: the disk had work and finished nothing.
 Neither proves the cause.
-The record is whole or absent: a missing reading, a disk that came or went and a counter that fell leave none.
+The record is whole or absent: a missing reading, a thread that could not start, a disk that came or went and a counter that fell leave none.
+A failure of the record never ends or changes the job.
 Nothing is written during the job, and nothing runs on the host for it.
 
 The runner asks for the record on its own (`workvm-job disk <id>`), only while the device state carries `report_job_disk`; a job without one keeps its timeline.
+A test run asks for it while its result files are collected, and only as long as the time before its VM goes allows (`no_time` else).
 
 The runner reads the timeline once, after the job ended and before its VM goes (`workvm-job memory <id>`,
 `agent_runner/workvm/jobmemory.py`) - or, for a job still running when its VM is torn down (`lost`), at that teardown,

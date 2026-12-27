@@ -97,7 +97,7 @@ hub/credentials: own login occupancy,2026-12-24T20:52:10Z,181.125,4,pass,
 
 hub/credentials: program login,2026-12-25T02:30:06Z,248.329,4,pass,
 
-hub/crypto and db,2026-12-27T05:48:20Z,203.799,8,pass,
+hub/crypto and db,2026-12-27T06:47:01Z,139.828,2,pass,
 
 hub/dates and events,2026-12-26T20:54:35Z,215.879,4,pass,
 
@@ -299,7 +299,7 @@ runner/basics,2026-12-27T03:33:35Z,103.074,4,pass,
 
 runner/central,2026-12-26T22:09:33Z,40.715,2,pass,
 
-runner/ci,2026-12-27T05:23:30Z,60.948,2,pass,
+runner/ci,2026-12-27T06:34:51Z,70.400,2,pass,
 
 runner/contexts,2026-12-27T01:34:12Z,103.544,2,pass,
 
@@ -371,15 +371,15 @@ runner/vm: golden image,2026-12-26T10:38:01Z,162.296,4,pass,
 
 runner/vm: pool and placement,2026-12-26T20:07:51Z,58.645,2,pass,
 
-runner/workvm,2026-12-27T05:24:56Z,108.044,2,fail,2027-01-10T00:00:00Z
+runner/workvm,2026-12-27T06:32:03Z,115.730,2,fail,2027-01-10T00:00:00Z
 
 runner/workvm: browser,2026-12-26T21:03:29Z,50.772,4,pass,
 
-runner/workvm: manager and remote shell,2026-12-27T05:50:40Z,105.481,2,pass,
+runner/workvm: manager and remote shell,2026-12-27T06:33:16Z,76.091,2,pass,
 
 "runner/workvm: slots, sizing and start",2026-12-27T04:57:16Z,80.703,2,pass,
 
-runner/workvm: test runs and results,2026-12-27T05:24:18Z,49.754,2,pass,
+runner/workvm: test runs and results,2026-12-27T06:34:13Z,48.254,2,pass,
 
 tool/agents and models,2026-12-24T13:38:41Z,344.025,4,pass,
 

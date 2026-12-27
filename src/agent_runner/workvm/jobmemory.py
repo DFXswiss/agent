@@ -22,14 +22,16 @@ The disk record (JOB-DISK, contracts/changes/JOB-DISK.md) is asked for on its ow
 11) and only while the hub takes it (`with_disk`: `report_job_disk` of the device state), so an older hub never gets a
 field it refuses and the answer of `memory` is the one every runner knows. A job of an older helper, or one whose
 answer fails or breaks the rules of `disk_fault`, keeps its timeline without `disk` (`runner.workvm job_disk_missing
-job_id=<id> reason=<reason>`).
+job_id=<id> reason=<reason>`). Where the time before the VM goes is short - a test run or check with a lifetime - the
+record waits only while `disk_wait` leaves room (`no_time` else), and a test run hands this step to `aside`, so its
+result files are collected meanwhile: neither the timeline nor a result file is lost to a slow record.
 """
 
 from __future__ import annotations
 
 import json
 import math
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Coroutine
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -64,6 +66,9 @@ DISK_SLOW_MS = 100
 DISK_TIMEOUT = 5.0
 """How long the runner waits for the disk record of a job whose timeline it just got."""
 DISK_LIMIT = 4096
+DISK_MARGIN = 1.0
+"""Seconds before the end of a run's finalization at which the runner no longer waits for the record: the timeline is
+handed over then."""
 
 Point = tuple[int, int | None, int | None, float | None, float | None, int | None]
 POINT_VALUES = 6
@@ -285,11 +290,21 @@ def item(
     }
 
 
-async def _disk_of(shell: Shell, log: Callable[[str], None], job_id: str, timeline: Timeline) -> dict[str, Any] | None:
+def disk_wait(left: float | None) -> float:
+    """How long to wait for the disk record with `left` seconds before the VM goes (None: no lifetime)."""
+    return DISK_TIMEOUT if left is None else min(DISK_TIMEOUT, left - DISK_MARGIN)
+
+
+async def _disk_of(
+    shell: Shell, log: Callable[[str], None], job_id: str, timeline: Timeline, wait: float
+) -> dict[str, Any] | None:
     """The disk record of the job whose timeline was read; None (logged with the reason) without one."""
     try:
-        result = await shell(disk_argv(job_id), stdin=None, timeout=DISK_TIMEOUT, limit=DISK_LIMIT)
-        found = parse_disk(result, timeline)
+        if wait <= 0:
+            found: dict[str, Any] | str = "no_time"
+        else:
+            result = await shell(disk_argv(job_id), stdin=None, timeout=wait, limit=DISK_LIMIT)
+            found = parse_disk(result, timeline)
     except Exception as error:  # the timeline counts without it
         found = f"error_{type(error).__name__}"
     if isinstance(found, str):
@@ -310,9 +325,12 @@ async def remember(
     started_at: datetime,
     ended_at: datetime,
     with_disk: bool = False,
+    left: Callable[[], float | None] = lambda: None,
+    aside: Callable[[Coroutine[Any, Any, bool]], None] | None = None,
 ) -> Timeline | None:
     """Read the ended job's timeline, and with `with_disk` its disk record, and hand both to `report` (module
-    docstring); never raises."""
+    docstring); never raises. `left`: the seconds before the VM goes, asked once the timeline is there. `aside` takes
+    the step with the disk record, the handing over included, and runs it beside the caller's work."""
     if report is None:
         return None
     try:
@@ -322,20 +340,28 @@ async def remember(
     if isinstance(found, str):
         log(f"runner.workvm job_memory_missing job_id={job_id} reason={found}")
         return None
-    disk = await _disk_of(shell, log, job_id, found) if with_disk else None
-    body = item(
-        found,
-        disk,
-        job_id=job_id,
-        run_id=run_id,
-        workvm_id=workvm_id,
-        session_id=session_id,
-        started_at=started_at,
-        ended_at=ended_at,
-    )
-    try:
-        await report(body)
-    except Exception as error:  # the outbox could not take it: the log line keeps the fact
-        log(f"runner.workvm job_memory_failed job_id={job_id} error={type(error).__name__}")
-        return None
-    return found
+    timeline = found
+
+    async def hand_over() -> bool:
+        disk = await _disk_of(shell, log, job_id, timeline, disk_wait(left())) if with_disk else None
+        body = item(
+            timeline,
+            disk,
+            job_id=job_id,
+            run_id=run_id,
+            workvm_id=workvm_id,
+            session_id=session_id,
+            started_at=started_at,
+            ended_at=ended_at,
+        )
+        try:
+            await report(body)
+        except Exception as error:  # the outbox could not take it: the log line keeps the fact
+            log(f"runner.workvm job_memory_failed job_id={job_id} error={type(error).__name__}")
+            return False
+        return True
+
+    if with_disk and aside is not None:
+        aside(hand_over())
+        return timeline
+    return timeline if await hand_over() else None
