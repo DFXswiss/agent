@@ -850,6 +850,7 @@ const NATIVE_SELECTS: Readonly<Record<string, Allowed>> = {
   'src/ui/screens/milestones/MilestonesScreen.tsx': { count: 1, reason: 'the two orders' },
   'src/ui/screens/offers/Offers.tsx': { count: 1, reason: 'the seven sizes of the memory' },
   'src/ui/screens/open-pulls/EveryOpenPull.tsx': { count: 1, reason: 'the four orders (SORTS)' },
+  'src/ui/screens/open-pulls/LinkedPulls.tsx': { count: 1, reason: 'the three orders (LINK_SORTS)' },
   'src/ui/screens/platform-fleet/PlatformFleetScreen.tsx': {
     count: 3,
     reason: 'the filters of the devices, "all" included: the state (four), the kind (three) and the attention (two)',
