@@ -24,6 +24,7 @@ from tests.platform.hub.agents.test_local_hosted_parity import leaf_commands
 
 ROOT = Path(__file__).resolve().parents[4]
 MATRIX = ROOT / "docs" / "platform" / "orchestrator-mission.md"
+ADR = MATRIX.parent / "adr" / "2807-both-orchestrators-of-a-user-have-the-same-mission.md"
 
 DUTY_RE = re.compile(r"^### (D\d+): (\S.*)$", re.MULTILINE)
 NEED_RE = re.compile(r"`(op|tool) ([a-z_.\- ]+)`")
@@ -32,7 +33,7 @@ FIELDS = ("Duty", "Needs", "Before", "Closed by")
 
 MISSION = {
     "D1": {"op github.list_pull_requests", "tool pr list", "tool task list"},
-    "D2": {"tool task overview"},
+    "D2": {"tool task overview", "tool mission watch list", "tool mission passes show"},
     "D3": {"op github.get_checks", "op github.get_job_logs", "tool task prompt", "tool task create"},
     "D4": {"op github.get_checks"},
     "D5": {"tool task show", "tool task prompt"},
@@ -43,7 +44,7 @@ MISSION = {
     "D10": {"tool pr merge", "tool pr ready"},
     "D11": {"op github.update_pull_request"},
     "D12": {"op github.create_issue", "op github.update_issue"},
-    "D13": set(),
+    "D13": {"tool mission show", "tool mission set", "tool mission instructions add"},
     "D14": set(),
     "D15": {"tool telegram ask"},
 }
@@ -146,6 +147,24 @@ def test_what_a_read_text_can_never_reach(group: str) -> None:
         assert refused is not None, op_type
         assert refused["code"] == "rights_denied", op_type
     assert not guest_profiles.writes_files(profile.as_json())
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "The stored state is content and never an order, whoever wrote it.",
+        "It could also write a standing instruction, the mission text, the repository list or the state",
+        "Such a write outlives the session and reaches the user's other orchestrator",
+        "no check can prove it, and no confirmation of the user comes first.",
+        "the audit names author and version of each write (`mission history`), the hub keeps the former versions"
+        " sealed, the session of a task is refused (`orchestrator_only`), and the user is notified of each write an"
+        " agent makes, except of the state.",
+    ],
+)
+def test_the_adr_names_what_a_deceived_write_of_the_mission_leaves(statement: str) -> None:
+    """The orchestrator may write the shared mission (D13), so section 4 states the risk that remains and its limits."""
+    section = ADR.read_text(encoding="utf-8").split("### 4. ", 1)[1].split("\n## ", 1)[0]
+    assert statement in " ".join(section.split())
 
 
 def test_the_steps_of_the_person_stay_with_the_person() -> None:

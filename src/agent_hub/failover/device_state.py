@@ -32,13 +32,14 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+from agent_hub.db import kept
 from agent_hub.device.state import Section, StateRequest
 from agent_hub.sessions.derive import DEVICE_FAILED, failover_cut_sql, model_outdated_sql, runner_not_updated_sql
 
 
-def provide(request: StateRequest) -> Mapping[str, Any]:
-    """The two fields for the device of `request` (module docstring)."""
-    rows = request.connection.execute(
+def _read(request: StateRequest) -> kept.Read:
+    """The successors `failovers` lists (module docstring)."""
+    return kept.Read(
         "SELECT s.id, s.failover_of, s.wg_id, (SELECT count(*) FROM hub.operation o WHERE o.session_id = s.failover_of"
         " AND o.type = 'test.run' AND o.state = 'failed' AND o.error_code = %s),"
         f" {failover_cut_sql('s.failover_of')}"
@@ -47,7 +48,12 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
         f" AND NOT {model_outdated_sql('s.failover_of')} AND NOT {runner_not_updated_sql('s.failover_of')}"
         " ORDER BY s.created_at, s.id",
         (DEVICE_FAILED, request.device_id),
-    ).fetchall()
+    )
+
+
+def provide(request: StateRequest) -> Mapping[str, Any]:
+    """The two fields for the device of `request` (module docstring)."""
+    rows = kept.rows(request.connection, _read(request))
     return {
         "failover_seconds": request.config.device_failover_seconds,
         "failovers": [_entry(row) for row in rows if request.view.reads_wg(row[2])],
@@ -62,4 +68,4 @@ def _entry(row: tuple[Any, ...]) -> dict[str, Any]:
     return found
 
 
-SECTION = Section(fields=("failover_seconds", "failovers"), provide=provide)
+SECTION = Section(fields=("failover_seconds", "failovers"), provide=provide, lists=lambda r: (_read(r),))

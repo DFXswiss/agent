@@ -15,8 +15,9 @@ The rules of a stage, in their order:
   With the switch `finding_classes` on (`Inputs.classes`, ADR-2294) the rule `merge_blockers` follows `review2`: no
   review record of Review 1 or Review 2 at the head names an open merge blocker (`engine.HEAD_BLOCKERS`, counted at
   the assessed head; no record of the head is unknown); open to-dos are no condition. Off, the stage is exactly as
-  before. Where Review 2 follows the merge (`Conditions.review2_after`, ADR-1153 amendment of 2026-12-24), `review2` is
-  `not_applicable` until it is clean and `merge_blockers` counts those of Review 1 alone.
+  before. Where Review 2 follows the merge (`Conditions.review2_after`, ADR-1153 amendments of 2026-12-24 and
+  2026-12-27), `review2` is `not_applicable` while it is missing; once a review of the head names a merge blocker,
+  `review2` and `merge_blockers` hold as everywhere.
 - `release_staging` and `release_main`: `closed`, `draft`, `fork`, `release_head` (the approval policy's heads of the
   base, `approval-policy.json` `bases.<base>.heads`), `release_reviews` (the policy's `reviews` of the base: `none`
   does not apply, `a38` asks Review 1 and Review 2 clean at the head), `checks` (every check that ran on the head and on
@@ -60,6 +61,7 @@ from agent_hub.automerge.conditions import (
     first_missing,
     method_of,
     ready_wanted,
+    review2_holds,
 )
 from agent_hub.automerge.rules.policy import Policy
 from agent_hub.mergepolicy.contract import ADR, Assessment, Rule
@@ -245,23 +247,24 @@ def _rule(code: str, outcome: str, *, explanation: str | None = None) -> Rule:
     return Rule(code, outcome, source, record, explanation)
 
 
-REVIEW2_FOLLOWS = "Review 2 follows the merge and does not hold it."
+REVIEW2_FOLLOWS = "Review 2 is not there yet: it follows the merge and does not hold it."
 
 
 def _feature_rules(facts: Facts, conditions: Conditions, now: datetime) -> tuple[Rule, ...]:
-    """The rules of the feature stage; a Review 2 that follows the merge (`Conditions.review2_after`) and is not clean
-    is `not_applicable`, never a rule that passed."""
+    """The rules of the feature stage; a missing Review 2 that follows the merge (`Conditions.review2_after`) is
+    `not_applicable`, never a rule that passed. One with a defect fails as everywhere (`review2_holds`)."""
     rules = tuple(_rule(code, _outcome(code, facts, test(facts, conditions, now))) for code, test in _FEATURE_CHECKS)
-    if conditions.review2_after is not True or facts.review2 == "clean":
+    if facts.review2 == "clean" or review2_holds(facts.review2, after=conditions.review2_after):
         return rules
     follows = _rule("review2", "not_applicable", explanation=REVIEW2_FOLLOWS)
     return tuple(follows if rule.code == "review2" else rule for rule in rules)
 
 
 def _open_blockers(inputs: Inputs, facts: Facts) -> int | None:
-    """The merge blockers that hold the head: those of both reviews (`Inputs.open_blockers`); where Review 2 follows the
-    merge, those of Review 1 alone, and a clean Review 1 names none."""
-    if inputs.conditions.review2_after is True and facts.review1 == "clean":
+    """The merge blockers that hold the head: those of every review recorded at it (`Inputs.open_blockers`), also where
+    Review 2 follows the merge. There a head without a count of its own but with a clean Review 1 (carried by the
+    visual baseline, ADR-1525) has none: no review of exactly the head exists that could name one."""
+    if inputs.open_blockers is None and inputs.conditions.review2_after is True and facts.review1 == "clean":
         return 0
     return inputs.open_blockers
 

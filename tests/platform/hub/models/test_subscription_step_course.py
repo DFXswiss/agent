@@ -1,13 +1,13 @@
 """U-HUB-subscriptions (the course read from prepared rows only; ADR-2721, ADR-091 section 3c, ADR-1191): `GET
-/v1/me/subscriptions/summary` with a span reads its course from the step tables (`hub.subscription_step`,
-`hub.operator_step`) and the figures of the newest samples (`hub.subscription_newest`, `hub.operator_newest`,
-`agent_hub.subscriptions.stepcourse`), never from a sample. Every test compares that course with the one function
-computed from every stored sample that counts for the row - `summary.Series.before` and `summary.FileSeries.before`
-(`course_reference.course_charts`, `_reference`): samples stored in a random order through the write path, every kind of
-row (own records, one with a former owner, the second program's own login is not on in this scene; records of other
-owners, one with two owners; token files of two devices, read and never read; a record named like a token file), the
-ranges of the web and the tool, a span the end cuts, spans no step table holds as asked, and samples that keep arriving
-after the clock moved."""
+/v1/me/subscriptions/summary` with a span reads its course from the packed step rows (`hub.subscription_course`,
+`hub.operator_course`, ADR-3046) and the figures of the newest samples (`hub.subscription_newest`,
+`hub.operator_newest`, `agent_hub.subscriptions.stepcourse`), never from a sample. Every test compares that course with
+the one function computed from every stored sample that counts for the row - `summary.Series.before` and
+`summary.FileSeries.before` (`course_reference.course_charts`, `_reference`): samples stored in a random order through
+the write path, every kind of row (own records, one with a former owner, the second program's own login is not on in
+this scene; records of other owners, one with two owners; token files of two devices, read and never read; a record
+named like a token file), the ranges of the web and the tool, a span the end cuts, spans no step table holds as asked,
+and samples that keep arriving after the clock moved."""
 
 from __future__ import annotations
 
@@ -22,6 +22,7 @@ from psycopg.types.json import Jsonb
 
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.db.pool import transaction
+from agent_hub.models import limits
 from agent_hub.monitoring.rollup import bucket_start
 from agent_hub.orgs.logs import platform_state
 from agent_hub.subscriptions import history, stepcourse, steps, summary
@@ -62,7 +63,7 @@ def _reference(keys: Keys, user: str, params: dict[str, str], count: int | None 
     """The course from every sample (module docstring) over the span the prepared rows hold for `params`
     (`stepcourse.held`): per own record the caller's samples as owner, per record of another owner every sample of any
     owner, per token file every sample of the devices whose current snapshot lists it; with `count` the course of the
-    first `count` rows that verify only (the pages of the course so far, `test_subscription_course_pages.py`)."""
+    first `count` rows that verify only."""
     now = keys.hub.clock()
     query = summary.checked(params, now)
     assert query.span is not None
@@ -100,39 +101,50 @@ def _reference(keys: Keys, user: str, params: dict[str, str], count: int | None 
                 files.setdefault(label, []).extend(labelled[label])
         files = {label: sorted(samples, key=lambda sample: sample.at) for label, samples in files.items()}
     at = summary.ms_of(now)
-    return course_charts(Course(records, files), countable, summary.lines_of(rows, at), span, at)
+    lines = summary.lines_of(rows)
+    assert lines == list(summary.line_totals([row for row in rows if not summary.unverifiable(row)], at))
+    return course_charts(Course(records, files), countable, lines, span, at)
 
 
 def _from_steps(keys: Keys, user: str, params: dict[str, str]) -> dict[bool, Any]:
-    """The course of `params` as the request reads it from the prepared rows, page by page to the last
-    one (SUB-COURSE-PAGED), whose course is the course of every subscription."""
+    """The course of `params` as the hub reads it from the prepared rows."""
     now = keys.hub.clock()
-    cursor: str | None = None
-    while True:
-        query = summary.checked(params if cursor is None else {**params, "cursor": cursor}, now)
-        with keys.hub.pool.connection() as connection:
-            platform = platform_state(connection, keys.hub.config.platform_root_key)
-            inputs = summary.read(connection, UUID(user), query, platform, now)
-        assert inputs.steps is not None, params
-        answer = summary.compute(inputs, query, now)
-        page = answer["history_page"]
-        assert not page["restarted"], params
-        if page["next"] is None:
-            assert page["counted"] == page["total"]
-            return {False: answer["general"]["history"], True: answer["fable"]["history"]}
-        cursor = page["next"]
+    query = summary.checked(params, now)
+    with keys.hub.pool.connection() as connection:
+        platform = platform_state(connection, keys.hub.config.platform_root_key)
+        inputs = summary.read(connection, UUID(user), query, platform, now)
+    assert inputs.course is not None, params
+    answer = summary.compute(inputs, query, now)
+    return {False: answer["general"]["history"], True: answer["fable"]["history"]}
 
 
-def _last_page(actor: Any, params: dict[str, str]) -> dict[str, Any]:
-    """The answer of the route to `params` after following `history_page.next` to the last page."""
+def _answer(actor: Any, params: dict[str, str]) -> dict[str, Any]:
+    """The answer of the route to `params`."""
     answer = actor.browser.get(SUMMARY, params=params)
     assert answer.status_code == 200, answer.text
-    while answer.json()["history_page"]["next"] is not None:
-        answer = actor.browser.get(SUMMARY, params={**params, "cursor": answer.json()["history_page"]["next"]})
-        assert answer.status_code == 200, answer.text
-        assert not answer.json()["history_page"]["restarted"]
     found: dict[str, Any] = answer.json()
     return found
+
+
+def test_an_answer_reads_the_limits_of_its_rows_once(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-2721 point 11: the records of an answer - the caller's own and those of other owners - share one read of the
+    limits, also with a course; the token files, whose names their own read finds, are the only other one."""
+    scene = _Scene(keys, 7)
+    asked: list[list[str]] = []
+    real = limits.active
+
+    def counted(connection: Any, found: Any, now: datetime) -> Any:
+        asked.append(list(found))
+        return real(connection, asked[-1], now)
+
+    monkeypatch.setattr(limits, "active", counted)
+    for params in ({}, _window(keys.hub.clock(), *RANGES[-1])):
+        asked.clear()
+        answer = scene.writer.browser.get(SUMMARY, params=params)
+        assert answer.status_code == 200, answer.text
+        of_records = [found for found in asked if not all(key.startswith(limits.OPERATOR) for key in found)]
+        assert len(of_records) == 1
+        assert {limits.own_key(UUID(scene.writer.id)), *scene.own, scene.shared} <= set(of_records[0])
 
 
 class _Scene:
@@ -301,10 +313,10 @@ def test_the_route_answers_the_course_from_the_steps(keys: Keys) -> None:
     filled(keys.hub)
     params = {"names": scene.query["names"], **_window(keys.hub.clock(), 86_400, 300)}
     expected = _reference(keys, scene.writer.id, params)
-    answer = _last_page(scene.writer, params)
+    answer = _answer(scene.writer, params)
     assert answer["general"]["history"] == expected[False]
     assert answer["fable"]["history"] == expected[True]
-    one = _last_page(scene.writer, {**params, "variant": "fable"})
+    one = _answer(scene.writer, {**params, "variant": "fable"})
     assert one["fable"]["history"] == expected[True]
     assert one["general"] is None
 
@@ -326,7 +338,7 @@ def test_a_span_the_tables_do_not_hold_as_asked_is_answered_on_the_one_they_hold
         ({**names, **_window(now, 80 * 86_400, 86_400)}, 21_600),
     ]
     for params, step in spans:
-        answer = _last_page(scene.writer, params)
+        answer = _answer(scene.writer, params)
         expected = _reference(keys, scene.writer.id, params)
         assert {False: answer["general"]["history"], True: answer["fable"]["history"]} == expected, params
         course = answer["general"]["history"]
@@ -351,18 +363,18 @@ def test_the_course_says_that_the_backfill_is_not_done(keys: Keys) -> None:
     )
     keys.bill.meter.execute(insert, old, scene.writer.id, bucket_start(moment), moment, *(Jsonb(v) for v in values))
     params = {"names": scene.query["names"], **_window(keys.hub.clock(), 86_400, 300)}
-    before = _last_page(scene.writer, params)
+    before = _answer(scene.writer, params)
     assert before["history_page"]["prepared"] is False
     filled(keys.hub)
-    after = _last_page(scene.writer, params)
+    after = _answer(scene.writer, params)
     assert after["history_page"]["prepared"] is True
     assert after["general"]["history"] == _reference(keys, scene.writer.id, params)[False]
 
 
-def test_a_backfill_that_ends_while_a_page_is_read_leaves_the_page_not_prepared(
+def test_a_backfill_that_ends_while_the_course_is_read_leaves_it_not_prepared(
     keys: Keys, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Review 2 of #2721: the page read its rows before the backfill's last step committed, so its answer may miss
+    """Review 2 of #2721: the answer read its rows before the backfill's last step committed, so its answer may miss
     values and says so; the next course is prepared."""
     scene = _Scene(keys, 23)
     scene.first()
@@ -381,7 +393,7 @@ def test_a_backfill_that_ends_while_a_page_is_read_leaves_the_page_not_prepared(
     first = scene.writer.browser.get(SUMMARY, params=params).json()
     assert ended == [True]
     assert first["history_page"]["prepared"] is False
-    assert _last_page(scene.writer, params)["history_page"]["prepared"] is True
+    assert _answer(scene.writer, params)["history_page"]["prepared"] is True
 
 
 def test_a_former_owners_samples_count_only_where_the_rule_says(keys: Keys) -> None:
@@ -435,14 +447,14 @@ def _nodes(connection: Any, statement: str, params: dict[str, Any]) -> list[dict
 
 
 def test_the_reads_are_index_ranges_of_the_prepared_rows(keys: Keys, owner: psycopg.Connection[Any]) -> None:
-    """ADR-1191 (100 ms per statement): the rows of the steps come from an index-only range of the covering primary key
-    per subscription, the newest samples' figures by the primary key, at most one row per owner (two per file); no
-    statement of the course names a table of samples."""
+    """ADR-1191 (100 ms per statement), ADR-3046: the rows of the steps come from the packed row of the span's length by
+    the primary key, at most one per owner and subscription (one per device and file), the newest samples' figures by
+    the primary key, at most one row per owner (two per file); no statement of the course names a table of samples."""
     scene = _Scene(keys, 17)
     scene.first()
     filled(keys.hub)
     now = keys.hub.clock()
-    for table in ("subscription_step", "operator_step", "subscription_newest", "operator_newest"):
+    for table in ("subscription_course", "operator_course", "subscription_newest", "operator_newest"):
         owner.execute(f"VACUUM ANALYZE hub.{table}")
     span = summary.checked(_window(now, 86_400, 300), now).span
     assert span is not None
@@ -457,8 +469,8 @@ def test_the_reads_are_index_ranges_of_the_prepared_rows(keys: Keys, owner: psyc
         for plan in ("seqscan", "hashjoin", "mergejoin", "material"):
             connection.execute(f"SET LOCAL enable_{plan} = off")
         for statement, values, kinds, index in (
-            (stepcourse.RECORD_ROWS, records, {"Index Only Scan"}, "subscription_step_pkey"),
-            (stepcourse.FILE_ROWS, {**params, **files}, {"Index Only Scan"}, "operator_step_pkey"),
+            (stepcourse.RECORD_ROWS, records, {"Index Scan"}, "subscription_course_pkey"),
+            (stepcourse.FILE_ROWS, {**params, **files}, {"Index Scan"}, "operator_course_pkey"),
             (stepcourse.RECORD_NEWEST, records, {"Index Scan"}, "subscription_newest_pkey"),
             (stepcourse.FILE_NEWEST, files, {"Index Scan"}, "operator_newest_pkey"),
         ):
@@ -468,3 +480,6 @@ def test_the_reads_are_index_ranges_of_the_prepared_rows(keys: Keys, owner: psyc
             assert {node["Node Type"] for node in nodes} <= kinds, nodes
             if index.endswith("newest_pkey"):
                 assert nodes[0]["Actual Rows"] <= 2, nodes
+            if index.endswith("course_pkey"):
+                # one packed row per owner of the span's length, whatever the number of steps
+                assert all(node["Actual Rows"] <= 2 for node in nodes), nodes

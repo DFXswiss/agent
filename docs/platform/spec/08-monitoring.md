@@ -461,7 +461,8 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
   - Type: gauge
   - Labels: `device`
 - Metric: `agent_hub_device_prompts_waiting` (prompts that wait longer than 10 seconds for their delivery to a session on the device that could take them now) / `agent_hub_device_prompt_wait_seconds` (how long the oldest of them waits);
-  the hub measures both from its own rows every 15 seconds and the device reports nothing for them; a device without such a prompt has no line; with three or more the scheduler places no new work there while another device can take it (hub textfile, `agent_hub.scheduler.delivery`, `03-api.md` §4.6.2 point 9)
+  the hub measures both from its own rows every 15 seconds and the device reports nothing for them; the series name the worst of the last 4 minutes, so a delay between two writes of the textfile is not lost; a device without such a prompt has no line;
+  with three or more at the newest measurement the scheduler places no new work there while another device can take it (hub textfile, `agent_hub.scheduler.delivery`, `03-api.md` §4.6.2 point 9)
   - Type: gauge / gauge
   - Labels: `device`
 - Metric: `agent_hub_urgency_holds` (the open holds of live main sessions by the urgency rule, [ADR-1148](../adr/1148-pause-tasks-by-urgency-when-free-subscription-quota-is-low.md) §8; hub textfile, `agent_hub.urgency.store`) / `agent_hub_urgency_holds_total` (every hold so far: the rows of `hub.urgency_hold`, which are never deleted)
@@ -653,11 +654,13 @@ The hub measures it itself (`agent_hub.http.timing`); how an operator reads it i
     Kept as parsed JSON, they take about two to four times `etag_mib` of the resident memory (the more, the smaller the answers).
   - `read_windows` and `read_ended` are the read log's open windows (at most `MAX_KEYS`, 50,000) and its ended windows whose repeat rows wait to be written (no bound while the writes fail; a sweep that writes them empties it); one window takes about 2 KiB.
   - The line carries only these figures, read from the process's own files and counters; where the C library is no glibc the job writes none.
-- **The connections prepared at the start** (`agent_hub.device.rehearsal`): one line per start, before the hub listens, on the logger `agent_hub.device_connections`, not passed on to the root logger.
+- **The connections prepared for the device state** (`agent_hub.device.rehearsal`): one line per start, before the hub listens, on the logger `agent_hub.device_connections`, not passed on to the root logger.
   - `hub.device_connections prepared= unprepared= failed= devices= ms= error=`
   - `prepared` and `unprepared` count the connections of the device lane (10 together) with and without the statements of `GET /v1/device/state` prepared, `failed` those of the unprepared that met an error, `devices` the devices whose state was read (at most one per kind), `ms` the time the preparation held the start up, `error` the class and the SQLSTATE of the first error or `-`.
   - WARNING when `error` is set, the limit of 5 s was reached, or a connection stayed unprepared although there was a device to read; else INFO.
-  - A connection the pool opens later is not prepared and not counted.
+  - A connection that replaces one that reached its age while the hub serves is prepared before it is lent, within a limit of its own (`RENEW_SECONDS`).
+    It writes the same line for this one connection only when that is a WARNING (`prepared=0 unprepared=1`), so such a line names no start of the hub.
+  - A connection that replaces a broken one, or that a request already waits for, is lent unprepared and not counted.
 - **The hub's own starts** (`agent_hub.health.restarts`, the job `health.restarts`, first pass right after the start): one line per start on the logger `agent_hub.restarts`, not passed on to the root logger.
   - `hub.start oom_kill= starts_1h= starts_24h= unclean_24h= clean=yes|no|first`
   - WARNING when `oom_kill` is above 0, `clean` is `no` or `starts_1h` is 3 or more; else INFO.
@@ -876,7 +879,7 @@ Alert rules (all `severity` + `component="agent-platform"`).
 Where each rule counts under §1.2:
 - Device alerts (the host and its runner's link to the hub): `agent-runner-textfile-absent`, `agent-runner-textfile-stale`, `agent-runner-capacity-low`, `agent-runner-sync-fatal`, `agent-runner-hub-disconnected`, `agent-runner-hub-unreachable`.
 - Runner alerts at the device (the runner process, its store, queues, volumes and accounts; no host value and no device state of a device view):
-  - the process: `agent-runner-self-check-failed`, `agent-runner-threads-high`, `agent-runner-memory-high`, `agent-runner-loop-stalls`;
+  - the process: `agent-runner-self-check-failed`, `agent-runner-threads-high`, `agent-runner-memory-high`, `agent-runner-loop-stalls`, and by the hub's own measurement `agent-hub-device-prompts-late`;
   - its store, queues and reads: `agent-runner-store-pool-timeouts`, `agent-runner-admission-wait`, `agent-runner-reads-slow`, `agent-runner-outbox-rejected`, `agent-runner-task-wipe-failed`;
   - its work VM boundary and volume: `agent-runner-workvm-boundary`, `agent-runner-workvm-volume`;
   - its accounts: `agent-runner-github-identity-foreign`, `agent-runner-github-quota-low`, `agent-runner-subscription-unmeasurable`.
@@ -963,7 +966,7 @@ The rules:
   - Expression (sketch): `max by (server, device) (agent_hub_device_start_failures) > 2` - the device takes no new work while another device can (`03-api.md` §4.6.2 point 8); the operator looks at it
   - For: 0m
 - Rule: `agent-hub-device-prompts-late` (warning)
-  - Expression (sketch): `max by (server, device) (agent_hub_device_prompt_wait_seconds) > 10` - a session that is ready does not get its prompt; the operator looks at the runner process of the device, not at the load of the machine
+  - Expression (sketch): `max by (server, device) (agent_hub_device_prompt_wait_seconds) > 10` - a session that is ready got its prompt late or not yet; the operator looks at the runner process of the device, not at the load of the machine
   - For: 2m
 - Rule: `agent-hub-restarts-unclean` (warning, task 01a29f27)
   - Expression (sketch): `max by (server) (agent_hub_unclean_starts{window="24h"}) > 1` - more than one start of the hub within 24 hours followed a process that ended without its orderly stop, a kill for memory among them (§3.1, log line `hub.start`); one unclean end such as a host reboot does not fire
@@ -1151,6 +1154,7 @@ session's newest request used (`context_share`, `agent_hub.consumption.totals.co
 (`summary`: devices with low capacity, VMs and work VMs with a fresh memory alarm, entries assigned to no listed device
 or VM, counted before the session cap), and the CPU state of a VM and the cores and summary of a job's timeline
 (below, §4.1).
+The entries assigned to no listed device or VM are also answered page by page (`part=unassigned` of the overview, `agent_hub.monitoring.read.unassigned`), with the same number as `total`, so their list can be read without the whole overview.
 The web client and the agent tool show them; neither computes them.
 The count of VMs and work VMs with a memory alarm is a figure of VM monitoring, the count of devices with low capacity one of device monitoring, and neither stands for the other (§1.2).
 Only presentation stays in the

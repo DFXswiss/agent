@@ -132,9 +132,9 @@ BOUNDS: dict[str, str] = {
     # ML-06, first part: the device's recent links, one per work VM, at most `agent_hub.guestlink.store.LINKS_MAX` (128)
     "/v1/device/guest-links": "capped:128",
     # ADR-2020 D-2020-8 (ML-05): the current and previous image of each kind and the 16 newest retired ones
-    # (`agent_hub.images.store.KEPT`, `RETIRED_LISTED`), and at most 8 builds of the device and 8 of the executor
-    # (`DEVICE_BUILDS`)
-    "/v1/device/images": "capped:20",
+    # (`agent_hub.images.store.KEPT`, `RETIRED_LISTED`), and the live builds of the device and of the executor, each at
+    # most `LISTED_BUILDS`
+    "/v1/device/images": "capped:256",
     # ML-05: the newest builds and images, `agent_hub.images.store.LIST_LIMIT` (50) of each
     "/v1/platform/images": "capped:50",
     # ADR-1316 P4: the open notices of the device's sessions, cut at `agent_hub.monitorops.notices.LIST_MAX`
@@ -231,6 +231,7 @@ BOUNDS: dict[str, str] = {
     "/v1/me/step-confirmations": "capped:50",
     # the leads and the watched tasks, each `cut` beyond agent_hub.orchestration.store.LIST_LIMIT
     "/v1/me/orchestration": "capped:500",
+    "/v1/me/orchestration/passes": ONE,
     "/v1/me/credentials": "structural: one record per credential kind (closed list)",
     "/v1/me/credentials/{kind}": ONE,
     # ADR-1027: one record per model credential kind (closed list) and every valid central executor
@@ -275,11 +276,11 @@ BOUNDS: dict[str, str] = {
     "/v1/me/mailboxes": "capped:200",  # agent_hub.credentials.records.MAX_MAILBOXES
     "/v1/me/personal-rules": "capped:200",  # agent_hub.credentials.records.MAX_PERSONAL_RULES (ADR-478)
     "/v1/me/push-subscriptions": "capped:20",  # agent_hub.push.store.PER_USER (ADR-456)
-    "/v1/me/approval-passkeys": "capped:20",  # agent_hub.auth.approval_passkeys.PER_USER (ADR-849 section 5)
+    "/v1/me/approval-passkeys": "paged",  # `after` and `limit`, both kinds together (ADR-849 section 5)
     "/v1/push/key": ONE,
     "/v1/me/orchestrator": ONE,  # the user's one hosted orchestrator (ADR-763)
     "/v1/me/telegram": "structural: the status of the user's one Telegram bot (metadata of one record)",
-    "/v1/monitoring/overview": "capped:2000",
+    "/v1/monitoring/overview": "capped:2000",  # with `part=unassigned` a page (`before`, `limit` at most 200)
     "/v1/tasks/{task}/logs/{object}": "structural: the metadata of one stored log object",
     "/v1/tasks/{task}/logs/{object}/chunks/{index}": "structural: one chunk of a log object (bounded size)",
     # ADR-641: one entry per model and per withheld model of the platform's model catalog
@@ -295,10 +296,8 @@ BOUNDS: dict[str, str] = {
     # the hours of the window (at most some 2 200 of a 90-day range, the contract's `maxItems`), each line one value per
     # hour; at most four people and the three kinds (ADR-1291)
     "/v1/monitoring/runner-hours": "capped:2200",
-    "/v1/monitoring/runner-usage": (
-        "structural: one entry per person whose sessions of the organization measured CPU in the window (the people"
-        " behind the organization's sessions, complete by design)"
-    ),
+    # one entry per person whose sessions of the organization measured CPU in the window; everybody without `limit`
+    "/v1/monitoring/runner-usage": "paged",
     "/v1/monitors": "capped:100",  # agent_hub.monitor.routes.LIST_MAX, the answer says `truncated` (ADR-940)
     "/v1/tasks/{task}/monitor": ONE,  # the one monitor of a task (ADR-940)
     "/v1/tasks/{task}/glance": "capped:100",  # the task at a glance: at most 100 pull requests (TASK-GLANCE)
@@ -365,6 +364,10 @@ BOUNDS: dict[str, str] = {
     "/v1/orgs/{org}/milestones": "paged",
     # one milestone with its live scope: PRS_MAX 100 pull requests, TASKS_MAX 100 tasks, ITEMS_MAX 50 items
     "/v1/orgs/{org}/milestones/{milestone}": "capped:100",
+    # each part of a milestone by itself: `cursor` and `limit` 1..50 (PAGE_MAX)
+    "/v1/orgs/{org}/milestones/{milestone}/prs": "paged",
+    "/v1/orgs/{org}/milestones/{milestone}/tasks": "paged",
+    "/v1/orgs/{org}/milestones/{milestone}/items": "paged",
     "/v1/tasks/{task}/transitions": "capped:30",  # one move per live target status, LIVE_STATUSES
     # inventory V39, agent_hub.workitems.follow: the one follow of the task with two counts, no list
     "/v1/tasks/{task}/follow": ONE,

@@ -28,7 +28,7 @@ NO_GUEST_LINK = 127
 program is checked before it is run, and neither the job helper nor the program answers it."""
 LINK_SCRIPT = f'test -x "$1" || exit {NO_GUEST_LINK}; exec sudo -n "$1" link'
 """The script of `link_argv`: the program's path is its one argument, so nothing of it is quoted into the script."""
-HELPER_VERSION = 9
+HELPER_VERSION = 10
 """The helper this runner was written for (`HELPER_VERSION` of `images/workvm/files/usr/local/sbin/workvm-job`); the
 work image's smoke step checks it (HOT-60). Whether the image in use is the one of the runner's sources decides its
 source tag (`image.source_tag`)."""
@@ -41,6 +41,9 @@ starts only in a VM whose helper answers `version` with at least this."""
 COLLECT_HELPER = 9
 """The first helper that packs the result files of a run and names all it leaves out (`collect`, ADR-2488): a run
 that names files starts only in a VM whose helper answers `version` with at least this."""
+RELAY_HELPER = 10
+"""The first helper that makes a key of its VM and opens the grant of a run's model access with it (`relaykey`,
+ADR-2970): a run that asked for model access starts only in a VM whose helper answers `version` with at least this."""
 PACK_TOO_LARGE = 3
 """The exit code of `workvm-job pack` for a directory beyond its entries or bytes, and of `collect` beyond its limits
 (`TOO_LARGE_EXIT` of the helper, ADR-524); a helper of an older image answers it with 2, like any other refusal."""
@@ -52,6 +55,7 @@ UNKNOWN_COMMAND = 2
 HEADER_LIMIT = 4096
 OUTPUT_LIMIT = 32768
 JOB_ID_RE = re.compile(r"^j-[0-9a-f]{12}$")
+RELAY_KEY_RE = re.compile(r"[A-Za-z0-9_-]{43}")
 STATES = frozenset({"running", "exited", "killed", "timed_out"})
 SIGNALS = frozenset({"TERM", "INT", "HUP", "KILL"})
 MAX_SAFE = 2**53 - 1
@@ -214,10 +218,12 @@ def start_input(
     vault: Sequence[Mapping[str, str]] = (),
     *,
     ssh_agent: bool = False,
+    relay: Mapping[str, str] | None = None,
 ) -> bytes:
     """The job spec `start` reads on stdin; `vault` the placed items `{name, value, as}` (ADR-904 stage S1c), which
     the helper keeps in a tmpfs and masks in the output, never in the job's directory; `ssh_agent` gives the job the
-    socket of its relay as `SSH_AUTH_SOCK` (ADR-904 stage S1d; no key is in the spec)."""
+    socket of its relay as `SSH_AUTH_SOCK` (ADR-904 stage S1d; no key is in the spec); `relay` the sealed grant of a
+    run's model access `{sealed, placement_id, grant_id}`, which only the helper opens (ADR-2970)."""
     spec: dict[str, Any] = {"command": command, "env": {item["name"]: item["value"] for item in env}}
     if stdin is not None:
         spec["stdin"] = stdin
@@ -225,6 +231,8 @@ def start_input(
         spec["vault"] = [{"name": item["name"], "value": item["value"], "as": item["as"]} for item in vault]
     if ssh_agent:
         spec["ssh_agent"] = True
+    if relay is not None:
+        spec["relay"] = dict(relay)
     return json.dumps(spec).encode("utf-8")
 
 
@@ -245,6 +253,17 @@ def helper_version(result: ShellResult) -> int | None:
     if result.returncode != 0 or result.truncated or not text.isdigit() or len(text) > 6:
         return None
     return int(text)
+
+
+def relay_key_argv() -> list[str]:
+    """`workvm-job relaykey`: a fresh key of the VM for the grant of a run's model access (ADR-2970)."""
+    return ["sudo", "-n", HELPER, "relaykey"]
+
+
+def relay_key(result: ShellResult) -> str | None:
+    """The public key `relaykey` answered (43 characters b64u); None for any other answer (an untrusted VM)."""
+    text = result.stdout.decode("ascii", errors="replace").strip()
+    return text if result.returncode == 0 and not result.truncated and RELAY_KEY_RE.fullmatch(text) else None
 
 
 def collect_argv(max_files: int, max_bytes: int) -> list[str]:

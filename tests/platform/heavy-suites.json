@@ -2763,6 +2763,9 @@
       "tests/platform/guest/hooks/test_answer_by.py",
       "tests/platform/guest/sessions/test_draft_pr.py"
     ],
+    "src/agent_guest/hublink.py": [
+      "tests/platform/guest/test_hublink.py"
+    ],
     "src/agent_guest/journalseal.py": [
       "tests/platform/guest/test_journalseal.py",
       "tests/platform/guest/sessions/test_folders.py",
@@ -2836,6 +2839,9 @@
     ],
     "src/agent_platform/follow.py": [
       "tests/platform/tool/test_follow.py"
+    ],
+    "src/agent_platform/mission.py": [
+      "tests/platform/tool/test_mission.py"
     ],
     "src/agent_platform/missionclaim.py": [
       "tests/platform/tool/test_missionclaim.py",

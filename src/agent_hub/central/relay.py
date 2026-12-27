@@ -23,7 +23,8 @@ as it keeps every other sealed item.
   Devices of an organization are never listed (D-538-1).
 - **Grants** (`store_grants`, `POST /v1/device/relay-grants`): an item is stored only from a valid central executor
   that announced `central.relay`, for a session the hub lists to it (`not_listed` otherwise) and for the session's
-  current boot key (`stale_key` otherwise); appended to `hub.relay_grant`, the newest per session and key counts.
+  current boot key (`stale_key` otherwise); appended to `hub.relay_grant`, the newest per session and key counts. A
+  push that holds text that is no canonical base64url is `400 request_invalid` and stores nothing (`opened`).
 - **The grant for a runner** (`grants_for`, `sessions[].relay`): the newest grant of each of the device's sessions
   sealed to the key the device reported last, only for a runner that announced `model.relay` and only while the
   grant's executor is valid.
@@ -59,8 +60,6 @@ RELAY = "relay"
 FEATURE = "central.relay"
 RUNNER_FEATURE = "model.relay"
 NOT_CENTRAL, NOT_LISTED, STALE_KEY = "not_central", "not_listed", "stale_key"
-ENDED = ("stopped", "failed")
-"""A session in any other state is live (the rule of `agent_hub.sessions.device_state`)."""
 FAMILY_OF_GATEWAY = {"anthropic": "claude", "openrouter": "openrouter"}
 """The provider family (ADR-791) of a gateway upstream of `agent_hub.models.access.GATEWAY`, for a session the hub has
 not bound yet."""
@@ -90,8 +89,11 @@ LIVE_FROM = (
     " FROM hub.session s JOIN hub.device d ON d.id = s.device_id"
     " LEFT JOIN hub.task_combination c ON c.task_id = s.task_id"
     " LEFT JOIN hub.session_combination sc ON sc.session_id = s.id"
-    " WHERE s.state <> ALL(%s) AND d.kind = 'platform' AND %s = ANY(d.features)"
+    " WHERE s.state NOT IN ('stopped', 'failed') AND d.kind = 'platform' AND %s = ANY(d.features)"
 )
+"""The live sessions of platform devices that announced a feature. The ended states are written out: they are the
+predicate of the partial index `session_live`, so the list reads the live sessions and not every session ever kept
+(ADR-1191)."""
 LIVE_SESSIONS = f"SELECT {SESSION_COLUMNS}{LIVE_FROM} AND s.id > %s ORDER BY s.id LIMIT %s"
 """One page of the live sessions the relay may serve, after the session ID `%s` (keyset paging: every row is read)."""
 LIVE_SESSION = f"SELECT {SESSION_COLUMNS}{LIVE_FROM} AND s.id = %s"
@@ -173,7 +175,7 @@ def _live_rows(connection: Connection) -> list[Any]:
     rows: list[Any] = []
     after = FIRST
     while True:
-        page = connection.execute(LIVE_SESSIONS, (list(ENDED), RUNNER_FEATURE, after, PAGE)).fetchall()
+        page = connection.execute(LIVE_SESSIONS, (RUNNER_FEATURE, after, PAGE)).fetchall()
         rows.extend(page)
         if len(page) < PAGE:
             return rows
@@ -191,6 +193,12 @@ def _family(bound: str | None, model_access: str | None, pinned: str | None = No
 
     gateway = None if model_access is None else access.GATEWAY.get(model_access)
     return None if gateway is None else FAMILY_OF_GATEWAY.get(gateway)
+
+
+def family_of(bound: str | None, model_access: str | None, pinned: str | None = None) -> str | None:
+    """The provider family of a session (module docstring, "The list for a central executor"), also of the session of a
+    placed test run (`agent_hub.central.runs`, ADR-2970)."""
+    return _family(bound, model_access, pinned)
 
 
 def listed(connection: Connection, executor: UUID, root_key: bytes, online: Online) -> list[dict[str, Any]]:
@@ -231,18 +239,28 @@ def listed(connection: Connection, executor: UUID, root_key: bytes, online: Onli
     return out
 
 
+def opened(items: Iterable[Mapping[str, str]]) -> list[tuple[Mapping[str, str], bytes]]:
+    """Each item of a push of grants with the bytes of its ciphertext, before anything is read or written: the pattern
+    of the two grant routes admits text that is no canonical base64url. Also for the grants of placed test runs
+    (`agent_hub.central.runs`)."""
+    try:
+        return [(item, b64u_decode(item["sealed"])) for item in items]
+    except CryptoError:
+        raise HubError("request_invalid") from None
+
+
 def store_grants(
     connection: Connection, executor: UUID, root_key: bytes, items: Iterable[Mapping[str, str]], online: Online
 ) -> dict[str, Any]:
     """Store the grants a central executor issued (module docstring); `{stored, refused}`."""
-    entries, now = list(items), online.now
+    entries, now = opened(items), online.now
     if not serves(connection, executor, root_key, online):
         recorder.unchanged()
-        return {"stored": [], "refused": [{"grant_id": item["grant_id"], "reason": NOT_CENTRAL} for item in entries]}
+        return {"stored": [], "refused": [{"grant_id": item["grant_id"], "reason": NOT_CENTRAL} for item, _ in entries]}
     known = {item["session_id"]: item for item in listed(connection, executor, root_key, online)}
     stored: list[str] = []
     refused: list[dict[str, str]] = []
-    for item in entries:
+    for item, sealed in entries:
         listing = known.get(item["session_id"])
         if listing is None:
             refused.append({"grant_id": item["grant_id"], "reason": NOT_LISTED})
@@ -250,7 +268,6 @@ def store_grants(
         if listing["boot_key"] != item["boot_key"]:
             refused.append({"grant_id": item["grant_id"], "reason": STALE_KEY})
             continue
-        sealed = b64u_decode(item["sealed"])
         connection.execute(
             GRANT_INSERT,
             (item["grant_id"], item["session_id"], executor, b64u_decode(item["boot_key"], 32), sealed, now),
@@ -292,7 +309,7 @@ def _current_grant(connection: Connection, session_id: str) -> Grant | None:
         session = UUID(session_id)
     except ValueError:
         return None
-    row = connection.execute(LIVE_SESSION, (list(ENDED), RUNNER_FEATURE, session)).fetchone()
+    row = connection.execute(LIVE_SESSION, (RUNNER_FEATURE, session)).fetchone()
     if row is None:
         return None
     found = _current_keys(connection, [session]).get(session)

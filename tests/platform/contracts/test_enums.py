@@ -169,6 +169,7 @@ SPEC_OUTBOX_KINDS = (
     " orchestrator_claim"  # ADR-320 section 4, 05-runner.md section 17.7
     " relay_key"  # ADR-538 section 3a (contracts/changes/ADR-538-P3-relay.md)
     " central_channel"  # ADR-538 section 4b point 3 (contracts/changes/ADR-538.md, step P4 part 2b)
+    " run_usage"  # ADR-2970 (contracts/changes/ADR-2970.md)
 )
 SPEC_OUTBOX_AUDIT = (
     "hook.denied read.session.<tool> ping.delivered session.prompt_refused session.prompt_withdrawn"
@@ -705,9 +706,10 @@ section 1)."""
 STEP_CONFIRMATION_AUDIT = "auth.step_confirmation"
 """A step confirmation of the person was requested by an agent's refused request, confirmed or declined, or used by the
 agent's repeated request (ADR-1750 gap G1, contracts/changes/STEP-CONFIRMATION.md)."""
-ORCHESTRATION_AUDIT = "orchestration.claim orchestration.lead orchestration.watch"
+ORCHESTRATION_AUDIT = "orchestration.claim orchestration.lead orchestration.pass orchestration.watch"
 """An orchestrator of a user took, handed over or ended the claim on the passes or a lead, or changed the watched tasks
-(contracts/changes/ORCHESTRATOR-CLAIM.md); the read comes from INDEX.json."""
+(contracts/changes/ORCHESTRATOR-CLAIM.md), or a pass of the hosted one was ordered, delivered, cancelled, paused or
+resumed (contracts/changes/ORCHESTRATOR-PASSES.md); the reads come from INDEX.json."""
 ADR1778_HEAD_READ_AUDIT = "github.head_read_installation"
 """An admin of the organization authorized or withdrew one more installation of the GitHub App its company record holds
 for the central builds' head read (ADR-1778 section 9)."""

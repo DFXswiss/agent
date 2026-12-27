@@ -34,10 +34,13 @@ Meanwhile starts that waited for disk ended after 300 seconds, although the clos
    Its VM is not deleted; the runner finds its job by the ID it noted when the job began, reads the output on and returns the result as if nothing had happened.
    The time limit of the command and the life of the VM keep counting over the restart.
    A test run requested after the restart waits until the runner has judged the runs of the process before it, so a task never gets a second heavy run next to one that goes on.
+   That wait ends after 60 seconds per attempt, since the volume of the VMs may be away for hours; the answer then names the restart.
+   Runs that go on may hold all the room of a device, so the proof after an update ([runbook](../runbooks/platform-release.md) section 2) then answers `occupied` instead of a fault, and the rollout goes on.
 4. **A run that is lost says so and is started again.**
    When the VM or the job is gone, the run's record ends `error` with the reason `restart` and the output up to there.
    The next attempt runs on the workspace that was exported for the first one, never on a later state of the session, and its output begins with a note about the lost run and the end of its output.
    The attempts are those the pipeline already has (four), so a run that every restart kills still ends; its last answer names the reason and the output.
+   Until then the operation keeps its turn: a heavy run requested meanwhile for the same pull request is refused as if the lost one still went.
 5. **What is kept lies sealed on the device.**
    `<runner home>/run-files` holds, per operation and sealed with the task's key, the workspace, the note of the job that began, and the result or the lost output.
    They go with the end of the operation.

@@ -127,17 +127,21 @@ from datetime import datetime, timedelta
 from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from agent_hub.auth.fields import ModelId
 from agent_hub.capacity import disk, marks, rebalance, room
 from agent_hub.capacity.held import held_back
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device.features import CAPACITY_MOVE, announced
 from agent_hub.errors import HubError, busy
 from agent_hub.features import PLACED_TEST_RUNS, Switches
+from agent_hub.runplace import relay as runrelay
 from agent_hub.runplace import store as runplace
 from agent_hub.scheduler import load, occupancy
-from agent_hub.scheduler.core import Candidate, Capacity, judge, order, passed_over
+from agent_hub.scheduler import settings as scheduler_settings
+from agent_hub.scheduler.core import Candidate, Capacity, judge, order
+from agent_hub.scheduler.health import FAILING_THRESHOLD
 from agent_hub.sessions import work_cap
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import TaskRow
@@ -180,6 +184,8 @@ a poll answered before its retry time carries none, and the runner keeps the las
 WAIT = "wait"
 """The reason of the answer `impossible` when the backstop ended a wait (`BACKSTOP`); `disk` when no device can ever
 hold the size."""
+MODEL = "model"
+"""The reason of the answer `impossible` of a run whose model access the hub refuses (`_model_refused`, ADR-2970)."""
 BACKSTOP = timedelta(seconds=300)
 """The longest a ticket waits for the disk or for the move of its task (`BOUNDED`) from its first poll: then the hub
 ends it with `impossible` and the reason `wait`, whatever another device might give later or however often a move is
@@ -224,6 +230,22 @@ class Declared(BaseModel):
     disk_gib: int | None = Field(strict=True, ge=1, le=65536)
 
 
+class RunModel(BaseModel):
+    """The model access a `test.run` asks for (ADR-2970, `agent_hub.runplace.relay`): the models its command may call
+    and the tokens all its requests may use together."""
+
+    model_config = ConfigDict(extra="forbid")
+    models: list[ModelId] = Field(min_length=1, max_length=4)
+    max_tokens: int = Field(strict=True, ge=1, le=20_000_000)
+
+    @field_validator("models")
+    @classmethod
+    def _once(cls, value: list[str]) -> list[str]:
+        if len(set(value)) != len(value):
+            raise ValueError("each model once")
+        return value
+
+
 class Request(BaseModel):
     model_config = ConfigDict(extra="forbid")
     session_id: UUID
@@ -235,6 +257,12 @@ class Request(BaseModel):
     """The `test.run` operation of a start of kind `run` (required there, refused on any other kind)."""
     declared: Declared | None = None
     """The run's resource declaration (kind `run` only; null without one)."""
+    model: RunModel | None = None
+    """The model access the run asks for (kind `run` only; absent: none)."""
+
+    def ask(self) -> runplace.Ask | None:
+        """`model` as the hub binds it to the operation (`runplace.check_operation`)."""
+        return None if self.model is None else (tuple(self.model.models), self.model.max_tokens)
 
 
 def _admit(
@@ -593,7 +621,13 @@ def _admit_run(
     reads = disk.Reads(db, now)
     candidates = load.candidates(db, task.wg_id, now, online, run=True, reads=reads)
     classes, held = runplace.eligible_targets(
-        db, caller, [item.device_id for item in candidates], seq, now, org=task.org_id
+        db,
+        caller,
+        [item.device_id for item in candidates],
+        seq,
+        now,
+        org=task.org_id,
+        platform_only=req.model is not None,
     )
     wanted = run_classes(req.cpus, req.declared)
     sized = {
@@ -659,9 +693,8 @@ def _admit_run(
 def _run_ranked(candidates: list[Candidate], now: datetime) -> list[Candidate]:
     """The targets of a placed run in the order of a decision (ADR-1452, `scheduler.core.order`), from the devices that
     hold the test VM's disk and CPU and offer its size (`_admit_run`): online, at the minimum runner version,
-    not an unpaid platform device, with a fresh load score, and without repeated start failures or a delayed runner
-    while another one has neither (points 8 and 9 of `scheduler.core`, `passed_over`). Never the points of a new
-    session - its room, a class that offers its size
+    not an unpaid platform device, with a fresh load score, and without repeated start failures while another one
+    has none (point 8 of `scheduler.core`). Never the points of a new session - its room, a class that offers its size
     (`load.candidates` with `run`), its workgroup's refusal, its subscription, model or keys - which a test VM does not
     need (ADR-1774 section 1)."""
     rows = [
@@ -669,8 +702,9 @@ def _run_ranked(candidates: list[Candidate], now: datetime) -> list[Candidate]:
         for item in candidates
         if item.online and not item.below_minimum and not item.unpaid and item.load is not None and item.load.fresh(now)
     ]
-    left = passed_over(row[1] for row in rows)
-    rows = [row for row in rows if row[1].device_id not in left]
+    failing = {row[1].device_id for row in rows if row[1].start_failures >= FAILING_THRESHOLD}
+    if failing and len(failing) < len(rows):
+        rows = [row for row in rows if row[1].device_id not in failing]
     weights = occupancy.weights({row[1].device_id: row[1].cores for row in rows})
     return [item for _score, item, _fit in order(rows, weights, strain=False)]
 
@@ -703,7 +737,7 @@ def _run_sizes(cpus: int, classes: tuple[str, ...]) -> tuple[int, int]:
     return max(memory_mib(cpus, name) for name in classes), max(disk.need_mib(cpus, name) for name in classes)
 
 
-def _dispatch_run(  # noqa: PLR0911 - closed, duplicate, placed, waiting, ended and unjudged answer apart
+def _dispatch_run(  # noqa: PLR0911, PLR0912 - closed, duplicate, placed, waiting, ended and unjudged answer apart
     db: room.Connection,
     device: UUID,
     req: Request,
@@ -723,11 +757,23 @@ def _dispatch_run(  # noqa: PLR0911 - closed, duplicate, placed, waiting, ended 
     for good: a poll, a retry or a close of the same ticket with another operation or other cores is `409 id_conflict`.
     Then the ticket's live attempt is answered (its lease settled: a lease that ran out ends the attempt, on another
     device or on the caller's own alike), a closed ticket answers the attempt that started, and an open ticket without
-    a live attempt is judged by `_admit_run`. Nothing of this grants the caller a VM outside a placement."""
+    a live attempt is judged by `_admit_run`. Nothing of this grants the caller a VM outside a placement.
+
+    A run that asks for model access (ADR-2970) is judged against the access of its session with the operation's first
+    ticket (`_model_refused`) and bound to the operation; from then on every poll must name the same models and limit
+    (`409 id_conflict`), so neither a later ticket nor a changed poll widens it. A first ticket without model access
+    binds as well: no later one adds it."""
     assert req.operation_id is not None
     runplace.served(now)  # a request of placed runs reached the hub: no lease lapses within one lease of a gap
-    runplace.check_operation(
-        db, req.operation_id, session_id=req.session_id, task_id=task.id, device=device, cpus=req.cpus, key=key
+    asked = runplace.check_operation(
+        db,
+        req.operation_id,
+        session_id=req.session_id,
+        task_id=task.id,
+        device=device,
+        cpus=req.cpus,
+        key=key,
+        ask=req.ask(),
     )
     need, disk_need = _run_sizes(req.cpus, run_classes(req.cpus, req.declared))
     row = db.execute(
@@ -748,6 +794,9 @@ def _dispatch_run(  # noqa: PLR0911 - closed, duplicate, placed, waiting, ended 
         ).fetchone()
         assert inserted is not None
         seq, retry, created, judged = inserted[0], now, now, None
+        refused = None if asked is not None else _model_refused(db, req, now)
+        if refused is not None:
+            return _end(db, seq, INELIGIBLE, refused, now)
     else:
         seq, cpus, operation, closed, retry, created, judged = row
         if cpus != req.cpus or operation is None or str(operation) != str(req.operation_id):
@@ -755,6 +804,8 @@ def _dispatch_run(  # noqa: PLR0911 - closed, duplicate, placed, waiting, ended 
         if closed is not None:
             runplace.settle_started(db, seq, now)
             return runplace.ended_outcome(db, seq, now) or {"state": "closed"}
+        if asked != req.ask():
+            raise HubError("id_conflict")  # an open ticket whose first poll asked for no model access
         placed = _placed_run(db, seq, now)
         if placed is not None:
             return placed
@@ -785,6 +836,21 @@ def _dispatch_run(  # noqa: PLR0911 - closed, duplicate, placed, waiting, ended 
         return _end(db, seq, reason, waited(None, disk_need, req.cpus, now - waiting_since, reason), now)
     db.execute("UPDATE hub.work_start SET retry_at=%s,reason=%s WHERE seq=%s", (now + RETRY, reason, seq))
     return {"state": "unplaced", "reason": reason, **rollout}
+
+
+def _model_refused(db: room.Connection, req: Request, now: datetime) -> dict[str, Any] | None:
+    """The answer `impossible` with the reason `model` when the hub refuses the model access a new run ticket asks for
+    (`runrelay.refusal`); else None, with the ask bound to the operation. No statement for a run without one."""
+    if req.model is None:
+        return None
+    assert req.operation_id is not None
+    settings = scheduler_settings.access()
+    allowed = {} if settings is None else settings.catalog.allowed
+    message = runrelay.refusal(db, req.session_id, req.model.models, allowed)
+    if message is not None:
+        return {"state": IMPOSSIBLE, "reason": MODEL, "message": message}
+    runrelay.bind(db, req.operation_id, req.session_id, req.model.models, req.model.max_tokens, now=now)
+    return None
 
 
 def _placed_run(db: room.Connection, seq: int, now: datetime) -> dict[str, Any] | None:
@@ -1214,7 +1280,8 @@ def dispatch(  # noqa: PLR0911, PLR0912 - closed, refused, run, placed and today
     effects: Effects,
     switches: Switches | None = None,
 ) -> dict[str, Any]:
-    if (req.kind == "run") != (req.operation_id is not None) or (req.kind != "run" and req.declared is not None):
+    of_run = req.declared is not None or req.model is not None  # the fields only a run may name
+    if (req.kind == "run") != (req.operation_id is not None) or (req.kind != "run" and of_run):
         raise HubError("request_invalid")
     task_id, vm_class = _owner(db, device, req)
     key = (req.session_id, req.ticket, device, req.kind)

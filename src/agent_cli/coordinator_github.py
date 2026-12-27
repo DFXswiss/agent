@@ -86,6 +86,7 @@ from .github_accounts import AccountError
 from .hub import Hub, HubError
 from .pr_guard_config import PrGuardLookupError, fetch_trusted_pr_guard, one_review_for
 from .pr_lifecycle import (
+    LIGHT_STATUS,
     a38_passed_job_names_from_comment,
     required_check_matches,
 )
@@ -1337,7 +1338,14 @@ def _classify_rollup_and_inventory(
     *,
     passed_a38: frozenset[str] = frozenset(),
 ) -> _CiObservation:
-    """Classify fetched rollup+inventory facts. Never guesses from log text."""
+    """Classify fetched rollup+inventory facts. Never guesses from log text.
+
+    The hub's own entry of the light checks repeats what the inventory says and is no check.
+    """
+    rollup = [
+        check for check in rollup
+        if not (isinstance(check, dict) and check.get("context") == LIGHT_STATUS)
+    ]
     pending = False
     failures: list[str] = []
     action_required: list[str] = []

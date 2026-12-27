@@ -9,8 +9,9 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+from agent_hub.db.kept import Read
 from agent_hub.device.state import Section, StateRequest
-from agent_hub.github.identities import device_defaults, device_enablement
+from agent_hub.github.identities import defaults_read, device_defaults, device_enablement, enablement_read
 
 
 def provide(request: StateRequest) -> Mapping[str, Any]:
@@ -22,4 +23,10 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
     }
 
 
-SECTION = Section(fields=("github_defaults", "github_enablement"), provide=provide)
+def lists(request: StateRequest) -> tuple[Read, Read]:
+    """The reads of both fields."""
+    assigned = list(request.view.assigned())
+    return defaults_read(assigned), enablement_read(assigned)
+
+
+SECTION = Section(fields=("github_defaults", "github_enablement"), provide=provide, lists=lists)

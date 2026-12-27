@@ -40,6 +40,8 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub.db import kept
+from agent_hub.db.kept import Read
 from agent_hub.errors import HubError
 from agent_hub.subscriptions.shared import OWNER_IN_ORG
 
@@ -137,8 +139,11 @@ def same(connection: Connection, owner: UUID, ref: str | None) -> bool:
     return ref is not None and connection.execute(SAME, (owner, ref)).fetchone() is not None
 
 
+def duplicates_read(owners: Iterable[UUID] | None = None) -> Read:
+    """The read of `duplicate_owners`."""
+    return Read(DUPLICATES, {"owners": None if owners is None else [str(owner) for owner in owners]})
+
+
 def duplicate_owners(connection: Connection, owners: Iterable[UUID] | None = None) -> list[UUID]:
     """The owners whose primary record is a duplicate, sorted (module docstring)."""
-    listed = None if owners is None else [str(owner) for owner in owners]
-    rows = connection.execute(DUPLICATES, {"owners": listed}).fetchall()
-    return [UUID(str(row[0])) for row in rows]
+    return [UUID(str(row[0])) for row in kept.rows(connection, duplicates_read(owners))]

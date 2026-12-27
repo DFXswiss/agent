@@ -163,7 +163,7 @@ class Watch:
         """Every statement of the hub over the budget, of any owner: its ms and its line."""
         self.load: bursts.Bursts | None = None
         """The load that waits for the pushes of its rounds."""
-        done, record, original = timing.statement_done, timing.TIMINGS.request, process.process
+        done, record = timing.statement_done, timing.TIMINGS.request
         begin = timing.begin
 
         def measured_begin(scope: Any, begun: float) -> timing.RequestClock:
@@ -212,15 +212,19 @@ class Watch:
                     )
                 )
 
-        def measured_process(connection: Any, device: Any, *args: Any, **kwargs: Any) -> Any:
-            self.running.set()
-            self.known.begun.append((time.time(), connection.info.backend_pid, str(device)))
-            return original(connection, device, *args, **kwargs)
+        def measured_transaction(original: Any) -> Any:
+            def measured(connection: Any, device: Any, *args: Any, **kwargs: Any) -> Any:
+                self.running.set()
+                self.known.begun.append((time.time(), connection.info.backend_pid, str(device)))
+                return original(connection, device, *args, **kwargs)
+
+            return measured
 
         monkeypatch.setattr(timing, "begin", measured_begin)
         monkeypatch.setattr(timing, "statement_done", measured_done)
         monkeypatch.setattr(timing.TIMINGS, "request", measured_request)
-        monkeypatch.setattr(routes, "process", measured_process)
+        # once for each part of a push (`agent_hub.outbox.process`, rule 2)
+        monkeypatch.setattr(routes, "process", measured_transaction(process.process))
 
     @property
     def where(self) -> str:

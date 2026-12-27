@@ -134,8 +134,9 @@ class World(NoGit):
     api_url: str = "https://api.github.com"
     bot_id: int | None = 77
     company_app: str | None = "dfx-agent"
-    cache_key: str = "key"
+    cache_key: str = "gate"
     cache: ResponseCache = field(default_factory=ResponseCache)
+    """What the device keeps of missing files (`agent_runner.github.absent`), new with every world."""
 
     # -- the commit graph ---------------------------------------------------------------------------------------------
 

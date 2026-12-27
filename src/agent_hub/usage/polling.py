@@ -49,6 +49,8 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.credentials.eligibility import ORG_KEY_HOLDER
+from agent_hub.db import kept
+from agent_hub.db.kept import Read
 from agent_hub.features import MULTI_AGENT, Switches
 
 Connection = psycopg.Connection[Any]
@@ -158,6 +160,11 @@ def _params(
     }
 
 
+def candidates_read(device_id: UUID | str, kinds: Sequence[str]) -> Read:
+    """The read of the owners a device can poll for (`_CANDIDATES`)."""
+    return Read(_CANDIDATES, {"kinds": list(kinds), "device": str(UUID(str(device_id)))})
+
+
 def poll_owners(
     connection: Connection,
     device_id: UUID | str,
@@ -172,7 +179,7 @@ def poll_owners(
     the central executors that take the measurement; `kinds` the kinds that make an owner (`subscription_kinds`)."""
     params = {**_params(now, window, owner, central, kinds), "device": str(UUID(str(device_id)))}
     if owner is None:
-        candidates = [row[0] for row in connection.execute(_CANDIDATES, params).fetchall()]
+        candidates = [row[0] for row in kept.rows(connection, candidates_read(device_id, kinds))]
         if not candidates:
             return []
         params["owners"] = candidates
