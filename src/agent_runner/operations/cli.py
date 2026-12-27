@@ -59,7 +59,7 @@ def _seconds(text: str) -> int:
     return int(text)
 
 
-def _connect(dsn: str | None) -> psycopg.Connection[Any]:
+def connect(dsn: str | None) -> psycopg.Connection[Any]:
     """The runner store of this device (`vm.cli.existing_store` opened and migrated it); `store_unavailable` when the
     device has none."""
     if dsn is None:
@@ -70,7 +70,7 @@ def _connect(dsn: str | None) -> psycopg.Connection[Any]:
 def cmd_drain(args: argparse.Namespace, ctx: Any) -> int:
     config: Config = ctx.config(require=frozenset())
     started = time.monotonic()
-    with store_cli.existing_store(config, ctx) as dsn, _connect(dsn) as conn:
+    with store_cli.existing_store(config, ctx) as dsn, connect(dsn) as conn:
         drain.begin(conn, datetime.now(UTC))
         running = drain.executing(conn)
         while running and time.monotonic() - started < args.wait:
@@ -91,7 +91,7 @@ def cmd_drain(args: argparse.Namespace, ctx: Any) -> int:
 
 def cmd_resume(_args: argparse.Namespace, ctx: Any) -> int:
     config: Config = ctx.config(require=frozenset())
-    with store_cli.existing_store(config, ctx) as dsn, _connect(dsn) as conn:
+    with store_cli.existing_store(config, ctx) as dsn, connect(dsn) as conn:
         removed = drain.end(conn)
     ctx.out.fact("operations.resume", {"removed": removed})
     return EXIT_OK

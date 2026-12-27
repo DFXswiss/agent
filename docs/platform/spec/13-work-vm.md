@@ -861,6 +861,11 @@ refused address-independently; private ranges are in the table.
   `watcher_unhooked`, `anchor_mismatch`, …).
   While it reloads and verifies the watcher it holds the lock
   `/var/run/agent.workvm.lock` (so does `uninstall`); the maintenance daemon leaves the watcher alone meanwhile.
+- `agent-runner workvm prove` (runner account, daemon settings) asks the running daemon for a proof that it starts work VMs, and changes nothing else.
+  It writes `workvm_proof_request` (`<id> <UTC time>`) into `runner.sync_state` and waits up to 900 s for `workvm_proof_result` (`<id> <cause>`, `-` for none).
+  The daemon's task `workvm_proof` looks every 5 s: it checks the boundary without the cached answer, starts a VM without a session, task or organization, checks the boundary again and deletes the VM; a device that is not ready is asked again every 10 s for 300 s.
+  Output `runner.workvm.proof state=<proven|failed> cause=<starting|slots|image|volume|boundary|no_room|start|silent|-> seconds=<n>`, exit 1 unless `proven`.
+  Every update of a runner ends with it (platform-release.md §2.5).
 - HOT-57: when the slot number shrinks (it follows the RAM), the slot accounts beyond it (`<prefix>wvm<NN>` up to 249)
   stay, but `install` first writes the wrapper and sudoers without them (the runner can no longer act as them), then
   kills every process of them before the new anchor loads (while the old anchor still names them); the new anchor ends
