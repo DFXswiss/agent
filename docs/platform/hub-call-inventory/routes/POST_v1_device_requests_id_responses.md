@@ -1,3 +1,3 @@
 | Method | Path | Auth | Kind | State |
 |---|---|---|---|---|
-| POST | `/v1/device/requests/{id}/responses` | device | plain | partly measured [P-PR2900](../P-PR2900.md) |
+| POST | `/v1/device/requests/{id}/responses` | device | plain | violation [V-PR2849-b](../V-PR2849-b.md) |

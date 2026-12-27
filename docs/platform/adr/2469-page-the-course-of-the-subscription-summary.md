@@ -3,6 +3,7 @@
 Status: Accepted (2026-12-24), the orchestrator's decision of 2026-12-24 for part 3 of the subscription step table, reversible by the owner.
 Applies the paging of option 2 of ADR-2200 (Accepted 2026-12-24, option 2; #2200) to the course of `GET /v1/me/subscriptions/summary` alone; builds on the step table of #2448 and its backfill of #2458; amends nothing else of ADR-2200.
 Amended by [ADR-2721](2721-read-the-course-from-prepared-rows-only.md) (2026-12-24): points 3 and 4, every span is read from prepared rows and comes in pages, and `history_page` has `prepared`.
+Amended by ADR-2721 point 10 (2026-12-27): points 2, 3 and 6, the hub makes the whole course outside the request and one answer holds it, so there are no passes and no cursors; the page size of point 5 stays the hub's own slice of reading.
 
 - [KONZEPT](../KONZEPT.md): [E-87](../KONZEPT.md#e-87), [E-30](../KONZEPT.md#e-30), [E-04](../KONZEPT.md#e-04)
 - Deviates from DESIGN.md: no

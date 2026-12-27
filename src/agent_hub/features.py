@@ -143,7 +143,8 @@ COORDINATOR_REVIEW1_SCOPE = "coordinator_review1_scope"
 """The scope of Review 1 of a later round in the working mode `coordinator` (ADR-1476, `agent_hub.coordinator.scope`):
 the hub writes the interdiff since the last reviewed head, the touched files and the earlier findings into the mode's
 driver state, and the job `review_1` and its fixed prompt name them. While it is off the hub scopes nothing and every
-Review 1 reviews the whole diff, as ADR-1417 version 1; Review 2 always does."""
+Review 1 reviews the whole diff, as ADR-1417 version 1; Review 2 always does, except the reduced review of a conflict
+resolution (ADR-3099)."""
 COORDINATOR_CHECK_TRIAGE = "coordinator_check_triage"
 """The coordinator of the working mode `coordinator` triages a red check before it wakes the model (ADR-1467,
 `agent_hub.coordinator.checks`): it leaves out the failures of an older head on the head and has a red run re-run once.

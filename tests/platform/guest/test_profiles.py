@@ -310,7 +310,7 @@ def test_the_stored_profile(tmp_path: Path, context: ControlContext, monkeypatch
 
 
 def test_the_session_facts_carry_the_brief_the_hub_sent(context: ControlContext) -> None:
-    """Rule E-76: the brief of block 5b comes from the profile's `brief`, never from its name."""
+    """Rule E-76: the brief comes from the profile's `brief`, never from its name."""
     manager = sessions.manager(context)
     limits = {"memory_max": 1, "cpu_quota": 1, "tasks_max": 1, "runtime_max_sec": 1}
     data = {
