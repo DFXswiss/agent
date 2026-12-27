@@ -8,7 +8,8 @@ allow. Production's audit is longer (`tests/platform/hub/audit_api/test_verify_t
 a range of the index `audit_account_credential`, whose length is the number of versions of that one record: 10,000 here,
 an estimate above production's, where nobody has stored the mission yet.
 
-Measured are the reads, the writes and the deletion of the documents, the refusal of a session of a task, the versions
+Measured are the reads, the writes and the deletion of the documents, the creation of the state under a new ID and its
+refusal under the ID of the deleted record with 10,000 versions, the refusal of a session of a task, the versions
 of the state (`GET /v1/me/audit?credential=`: the newest page, the largest page, a page deep in the history and another
 person's record), the same list without that filter and the rotation that seals all four documents again. Each figure is
 taken twice: from the request to the last byte at the client, and by the hub itself (`agent_hub.http.timing`, the
@@ -16,6 +17,7 @@ measure of ADR-1191 section 2) with the longest statement; the bound holds for b
 
 from __future__ import annotations
 
+import uuid
 from functools import partial
 from typing import Any
 
@@ -23,6 +25,7 @@ import psycopg
 import pytest
 
 from agent_hub.audit.query import encode_before
+from agent_hub.credentials import records
 from agent_hub.crypto.ids import uuid7
 from agent_hub.http import timing
 from tests.platform.hub import statement_budget
@@ -172,11 +175,28 @@ def test_the_calls_of_the_mission_answer_within_100_ms(
         record = desk.record(writer, STATE, epoch=current[0], record_id=uuid7(), body=BODIES[STATE])
         status(desk.put(writer, record, 0), 200)
 
+    def created(record_id: str) -> Json:
+        """A first version of the state under `record_id`, with no state stored."""
+        writer.browser.delete(f"{path}/{STATE}")
+        return desk.record(writer, STATE, epoch=current[0], record_id=record_id, body=BODIES[STATE])
+
     status(writer.browser.delete(f"{path}/{STATE}"), 200)
     figures[f"DELETE {path}/{STATE}"] = slowest_sent(
         again, lambda _stored: status(writer.browser.delete(f"{path}/{STATE}"), 200)
     )
+    figures[f"PUT {path}/{STATE} (created)"] = slowest_sent(
+        lambda: created(uuid7()), lambda record: status(desk.put(writer, record, 0), 200)
+    )
+    figures[f"PUT {path}/{STATE} (the ID of a deleted record: 409)"] = slowest_sent(
+        lambda: created(state), lambda record: status(desk.put(writer, record, 0), 409)
+    )
     figures.update(_at_hub(at_hub))
     print(f"\n{TRIES} calls each")
     report(figures)
+    # the look for a deleted record's ID is one probe of its index, whatever the number of versions (`written_before`)
+    plan = "\n".join(
+        str(line) for (line,) in desk.world.rows(f"EXPLAIN {records.WRITTEN_BEFORE}", uuid.UUID(writer.id), state)
+    )
+    assert "using audit_account_credential" in plan, plan
+    assert "Sort" not in plan, plan
     assert all(seconds < BOUND for seconds in figures.values()), figures

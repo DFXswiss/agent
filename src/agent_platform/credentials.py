@@ -10,7 +10,8 @@ the user, the actor or another active agent of the user (ADR-432) - for the kind
 entitled to the user's `CK`, which writes the record's next version when it links a Telegram account (ADR-706 section
 3; ADR-082 section 9.14 admits no device here for any other kind) - and its signature verifies under that key; its
 body is opened with the `CK` epoch of its header. A `guard` may decide from the stored record not to write; a `409
-version_conflict` is retried once on a re-read record.
+version_conflict` is retried once on a re-read record; a record created again after a deletion is retried on only for a
+caller whose guard judges it (`put_record`, `judges_record`).
 A stored version that a former agent of the user wrote (replaced or disconnected, `Account.former_agents`) is not
 written over: the write is refused (`author_not_writer`) - the rotation re-signs such a primary record (ADR-082 section
 9.5) - so no field the guard keeps is lost.
@@ -621,12 +622,11 @@ def _put(
     return {"stored": True, "version": answer.get("version")}
 
 
-def _written_meanwhile(error: PlatformError) -> bool:
-    """Whether the hub refused a write because the stored record is not the one it was based on: another version, or
-    another record of the same version, since a record created after a deletion counts from 1 again."""
-    code = error.fields.get("hub_error")
-    other = code == "request_invalid" and error.detail.get("pointers") == ["/record/header/id"]
-    return code == "version_conflict" or other
+def _another_record(error: PlatformError) -> bool:
+    """Whether the hub refused a write because another record of the same version is stored: the one the write was
+    based on was deleted and the document created again, which counts from 1 again."""
+    pointers = error.detail.get("pointers")
+    return error.fields.get("hub_error") == "request_invalid" and pointers == ["/record/header/id"]
 
 
 def put_record(
@@ -637,13 +637,17 @@ def put_record(
     plain: Fields | None = None,
     *,
     new_id: str | None = None,
+    judges_record: bool = False,
 ) -> dict[str, Any]:
     """Store a new version of the user's record of `kind` (with the further plaintext fields of `plain`, asked for
-    only when it is written; `new_id` the ID of the record when none is stored); one retry when somebody else wrote,
-    deleted or created the record meanwhile (`_written_meanwhile`), for which `guard` judges the record stored then."""
+    only when it is written; `new_id` the ID of the record when none is stored); one retry on a `409
+    version_conflict`, for which `guard` judges the record stored then. A record created after a deletion meanwhile
+    (`_another_record`) is written over by no retry, except with `judges_record`: the caller's `guard` holds the ID of
+    the stored record against its base or builds `body` from that record's content (`agent_platform.mission`)."""
     try:
         return _put(account, kind, body, guard, plain, new_id)
     except PlatformError as error:
-        if not _written_meanwhile(error):
+        conflict = error.fields.get("hub_error") == "version_conflict"
+        if not conflict and not (judges_record and _another_record(error)):
             raise
     return _put(account, kind, body, guard, plain, new_id)

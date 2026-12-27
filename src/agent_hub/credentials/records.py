@@ -14,7 +14,9 @@ only the metadata of 04-crypto.md section 7 (owner, kind, version, epoch). Every
 4. `expected_version` against the stored version (0 = no record): `409 version_conflict` with `detail.expected`. A
    repeated write of the stored bytes is answered with the stored version (an idempotent retry). An update keeps the
    record ID of the stored record (`request_invalid`, pointer `/record/header/id`); a new record whose ID is used by
-   another record is `409 id_conflict`.
+   another record is `409 id_conflict`. So is a new record of the mission of a user's orchestrators
+   (`ORCHESTRATOR_KINDS`) whose ID the user ever wrote a credential record under, also a deleted one (`written_before`):
+   both count from version 1, so a write based on the deleted document would else replace the one created after it.
 
 **GitHub identities (ADR-078) and subscriptions (ADR-090).** An owner may hold up to `MAX_RECORDS[kind]` records of a
 kind in `MULTI_KINDS` (`github`; users: `claude_subscription`, `mailbox`, `personal_rules`); other kinds are one
@@ -410,6 +412,21 @@ def removed(connection: Connection, org: UUID, record_id: UUID) -> bool:
     return bool(cast(tuple[bool], row)[0])
 
 
+WRITTEN_BEFORE = (
+    "SELECT 1 FROM hub.audit WHERE actor_id = %s AND target_id = %s AND org_id IS NULL AND action = 'credential.put'"
+    " ORDER BY (- seq) LIMIT 1"
+)
+"""The newest version a user ever wrote under a record ID (`written_before`): one probe of the partial index
+`audit_account_credential`, the only one that returns the order `(- seq)` for account rows."""
+
+
+def written_before(connection: Connection, user: UUID, record_id: UUID) -> bool:
+    """The user, or an agent of the user, stored a version of an own credential record with this ID, which may be
+    deleted since: the audit of the write, in the transaction of the write and never deleted. The caller holds the
+    owner's lock (`lock_owner`), so no write or deletion of the owner runs beside the answer."""
+    return connection.execute(WRITTEN_BEFORE, (user, str(record_id))).fetchone() is not None
+
+
 def program_full(kind: str) -> HubError:
     """The refusal of one more subscription of the program `kind` beyond its `MAX_SUBSCRIPTIONS`: `size_exceeded` whose
     reason names the program (`PROGRAM_FULL`), since the other program's limit may have places left."""
@@ -427,7 +444,8 @@ def _insert(
     primary: bool,
 ) -> UUID:
     """Store a new record (`size_exceeded` beyond `MAX_RECORDS` and, for a subscription, beyond the
-    `MAX_SUBSCRIPTIONS` of its program, `program_full`; `409 id_conflict` for a used ID)."""
+    `MAX_SUBSCRIPTIONS` of its program, `program_full`; `409 id_conflict` for a used ID, and for a record of
+    `ORCHESTRATOR_KINDS` also for one of a deleted record, `written_before`)."""
     if kind == SUBSCRIPTION or (kind in ORG_PRIMARY_KINDS and not primary):
         if held_subscriptions(connection, owner.id, kind) >= MAX_SUBSCRIPTIONS:
             raise program_full(kind)
@@ -438,6 +456,8 @@ def _insert(
         if cast(tuple[int], count)[0] >= MAX_RECORDS[kind]:
             raise HubError("size_exceeded")
     record_id = UUID(cast(str, header["id"]))
+    if kind in ORCHESTRATOR_KINDS and written_before(connection, owner.id, record_id):
+        raise HubError("id_conflict")
     try:
         with connection.transaction():
             connection.execute(

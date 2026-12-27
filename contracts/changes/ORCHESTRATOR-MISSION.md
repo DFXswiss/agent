@@ -16,6 +16,7 @@ Additive contract changes (ADR-027 section 3): four credential kinds that hold t
 
 No field changes: `expected_version` and the signed `header.id` of `PUT /v1/me/credentials/{kind}` name the version and the record a write is based on.
 Another version is `409 version_conflict`, another record `400 request_invalid` with the pointer `/record/header/id`, also when both records are at the same version because the document was deleted and created again.
+A document of the mission is never created under the ID of a deleted record of the user: `409 id_conflict`, an existing code of the route.
 The agent tool takes both from the caller (`mission set --base-version --base-record`).
 
 ## Account audit

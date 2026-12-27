@@ -185,6 +185,48 @@ def test_a_write_on_a_deleted_record_never_replaces_the_one_created_after_it(des
     assert writer.browser.get(f"/v1/me/credentials/{kind}").json() == {"record": again}
 
 
+@pytest.mark.parametrize("kind", KINDS)
+def test_the_id_of_a_deleted_record_is_never_used_again(desk: Desk, kind: str) -> None:
+    """A document created again under the ID of the deleted one would be at version 1 of that record again, so a write
+    based on the deleted text would pass both checks and replace it. The hub refuses the ID to every writer, also a
+    repeat of the very bytes stored before and another document, and the versions of the two never mix."""
+    writer = desk.scene.writer
+    local, hosted = _agent(desk, writer)[1], _in_session(desk, hosted=True)
+    first = desk.record(writer, kind)
+    record_id = first["header"]["id"]
+    assert desk.put(writer, first, 0).status_code == 200
+    based_on_first = desk.record(writer, kind, version=2, record_id=record_id)
+    assert hosted.browser.delete(f"/v1/me/credentials/{kind}").status_code == 200
+    another = next(found for found in KINDS if found != kind)
+    for actor, record in (
+        (hosted, desk.record(writer, kind, record_id=record_id)),
+        (writer, first),
+        (local, desk.record(writer, another, record_id=record_id)),
+    ):
+        refused = desk.put(actor, record, 0)
+        assert (refused.status_code, refused.json()) == (409, {"error": "id_conflict"})
+    assert _listed(writer) == []
+    late = desk.put(local, based_on_first, 1)
+    assert (late.status_code, late.json()) == (409, {"error": "version_conflict", "detail": {"expected": 0}})
+    # a new ID creates the document, and the write on the deleted one still changes nothing
+    again = desk.record(writer, kind)
+    assert desk.put(hosted, again, 0).json() == {"version": 1}
+    assert desk.put(local, based_on_first, 1).json()["error"] == "request_invalid"
+    assert writer.browser.get(f"/v1/me/credentials/{kind}").json() == {"record": again}
+    for found in (record_id, again["header"]["id"]):
+        rows = writer.browser.get("/v1/me/audit", params={"credential": found}).json()["rows"]
+        assert [row["detail"]["version"] for row in rows] == [1]
+
+
+def test_the_id_of_a_deleted_record_of_another_kind_may_be_written_again(desk: Desk) -> None:
+    """The rule is the mission's alone: every other kind is stored as before."""
+    writer = desk.scene.writer
+    record = desk.record(writer, "github")
+    for _ in range(2):
+        assert desk.put(writer, record, 0).json() == {"version": 1}
+        assert writer.browser.delete("/v1/me/credentials/github").status_code == 200
+
+
 def test_an_agent_s_write_notifies_the_user_except_for_the_state(desk: Desk) -> None:
     """The state is written in every pass of an orchestrator: it is audited, and no notification is left."""
     writer = desk.scene.writer

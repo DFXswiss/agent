@@ -17,6 +17,7 @@ import pytest
 
 from agent_platform import connector, credentials, mission, relay
 from agent_platform.account import Account
+from agent_platform.cli import API_KEY_KINDS
 from agent_platform.resign import REPAIR, Resigner
 from agent_platform.state import Home
 from agent_runner.crypto import credential as credential_format
@@ -197,6 +198,32 @@ def test_a_document_created_again_right_before_the_write_stays(tool: Tool, hub: 
     done = tool.run("mission", "repositories", "add", "--repo", "example-org/third")[1]
     assert (done["version"], done["record"]) == (2, base(hub, account, "repositories")[-1])
     assert stored(hub, account, "repositories") == [OTHER, "example-org/third"]
+
+
+@pytest.mark.parametrize(("family", "kind"), sorted(API_KEY_KINDS.items()))
+def test_an_api_key_created_again_right_before_a_write_is_kept(
+    tool: Tool, hub: HubFake, account: User, family: str, kind: str
+) -> None:
+    """A write without a guard judges nothing, so it is not made again on a record another client created after a
+    deletion: the hub's refusal is the answer, and the replacement key stays."""
+    store = ("credentials", "set-api-key", "--family", family)
+    assert tool.run(*store, stdin="sk-test-first")[0] == 0
+    write = hub.r_credential_put
+    writes: list[str] = []
+
+    def raced(request: Any, body: Any, found: str) -> tuple[int, Any]:
+        if not writes:
+            seal(hub, account, found, {"key": "sk-test-replacement"})
+        writes.append(found)
+        return write(request, body, found)
+
+    hub.override("r_credential_put", raced)
+    code, answer = tool.run(*store, stdin="sk-test-late")
+    assert (code, answer["error"], answer["hub_error"]) == (1, "hub_refused", "request_invalid")
+    assert writes == [kind]
+    record = hub.credentials[(account.id, kind)]["record"]
+    kept = open_credential(account.cred_keys[record["header"]["epoch"]], record, account.identity.sig_public())
+    assert parse_json(kept) == {"key": "sk-test-replacement"}
 
 
 def test_a_change_of_a_list_keeps_what_another_orchestrator_added(tool: Tool, hub: HubFake, account: User) -> None:

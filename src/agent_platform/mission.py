@@ -16,7 +16,8 @@ has stored none.
   code and never hides the others.
 - `mission set`: replaces a document. The call names the version and the record it is based on (`--base-version`,
   `--base-record`); on any other it is refused with the present ones, also when another orchestrator writes at the same
-  time, so nobody's text is lost. The record counts too: a document created after a deletion starts at version 1 again.
+  time, so nobody's text is lost. The record counts too: a document created after a deletion starts at version 1 again,
+  and the hub never takes the ID of a deleted record for it.
 - `mission repositories add|remove` and `mission instructions add`: change the stored list. On a write of somebody else
   meanwhile they read it again and make the same change there. A stored list that does not open is never replaced.
 - `mission history`: who wrote which version when, from the account's audit; the hub never knows the content. It
@@ -169,7 +170,8 @@ def parse_content(name: str, raw: str) -> Any:
 
 def _write(account: Account, name: str, body: dict[str, Any], guard: Guard) -> dict[str, Any]:
     """Store `body` when `guard` allows it; the answer names the version and the record the next write is based on
-    (`record` None when nothing is stored and nothing was written)."""
+    (`record` None when nothing is stored and nothing was written). Both guards judge a record created again after a
+    deletion (`judges_record`): `replace` checks its base again, `change` makes its edit on what is stored then."""
     new_id = uuid7()
     held: list[object] = []
 
@@ -178,7 +180,7 @@ def _write(account: Account, name: str, body: dict[str, Any], guard: Guard) -> d
         held[:] = [new_id if record is None and kept is None else _record_id(record)]
         return kept
 
-    answer = put_record(account, DOCUMENTS[name].kind, body, judged, new_id=new_id)
+    answer = put_record(account, DOCUMENTS[name].kind, body, judged, new_id=new_id, judges_record=True)
     return {"doc": name, **answer, "record": held[0]}
 
 

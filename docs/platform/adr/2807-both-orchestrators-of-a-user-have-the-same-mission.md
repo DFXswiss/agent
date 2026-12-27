@@ -23,6 +23,7 @@ It replaces, for the hosted orchestrator, the limit of [ADR-320](320-hosted-orch
 
 - Both orchestrators of a user have the mission of [orchestrator-mission.md](../orchestrator-mission.md): its duties, and per duty the rights and tools it needs.
 - The user's own mission text, repository list, standing instructions and state are the user's sealed content on the platform; the repository holds the mechanism and a neutral default.
+  A write names the version and the record it is based on, and the hub never takes the ID of a deleted record for a new document, so no orchestrator writes over a text it has not read.
 - Only one orchestrator runs the passes at a time, and none touches what another session of the user leads.
 
 ### 2. The rights of the hosted orchestrator
