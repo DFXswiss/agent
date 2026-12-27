@@ -40,7 +40,9 @@ The order of the steps is today's process of the harness rules, moved unchanged 
    per head, then `done`; `failure` - the job `fix_checks`; still pending or none - `checks`, and `asked` after
    `CHECKS_WAIT`. With the triage of ADR-1467 (`Facts.rerun`, the switch `coordinator_check_triage`): a failure whose
    red runs the hub may re-run gets the job `rerun` first, once per head (`State.reran`); while the same attempts are
-   still red the machine waits up to `RERUN_WAIT`, then - or when the re-run failed again - `fix_checks`.
+   still red the machine waits up to `RERUN_WAIT`, then - or when the re-run failed again - `fix_checks`. While the
+   hub's writer re-runs red checks itself (`Facts.hub_reruns`, ADR-1661 step 5) it alone does: the machine orders no
+   job `rerun`, waits as long for that re-run and then orders the fix (`_hub_retries`).
 
 With the light checks on push of ADR-1478 (`Facts.light`, the switch `coordinator_light_on_push`): the first job
 `review_1` of a head names the dispatch of its light checks, so they run in parallel with Review 1; a red check of the
@@ -559,6 +561,12 @@ class Facts:
     """The switch `coordinator_base_merge` is on and the facts of the conflicting head are not built yet (ADR-1469)."""
     rerun: Runs = ()
     """The red runs of the head the hub may re-run once (ADR-1467, `store.triage_of`); empty without the triage."""
+    hub_reruns: bool = False
+    """The hub's writer re-runs the red light checks of the pull request itself (`agent_hub.prflow.live.reruns`; never
+    a fork's): the machine orders no job `rerun`, so a head gets one re-run on one path."""
+    hub_reran: datetime | None = None
+    """When that writer claimed its newest re-run of the head that may have reached GitHub, whatever its switches say
+    now (`agent_hub.prflow.live.reran_at`); None without one."""
     stale: int = 0
     """The failures of an older head on this head the hub left out (ADR-1467), for the measurement."""
     light: tuple[str, ...] = ()
@@ -945,7 +953,11 @@ class State:
     scope: Scope | None = None
     """The hub's scope of Review 1 of the head, None while it has none (ADR-1476)."""
     reran: Runs = ()
-    """The runs of the head the job `rerun` named (ADR-1467): a head gets that job once."""
+    """The runs of the head the job `rerun` named (ADR-1467): a head gets that job once. With `rerun_since` those the
+    hub re-runs itself, without a job."""
+    rerun_since: datetime | None = None
+    """When the machine first left the red runs of the head to the hub's own re-run (`_hub_retries`); None for the job
+    `rerun`."""
     stale: int = 0
     """The most failures of an older head the hub left out on this head (ADR-1467, `Facts.stale`)."""
     lit: bool = False
@@ -1037,6 +1049,7 @@ class State:
             **({"quick": True} if self.quick else {}),
             **({"limited": list(self.limited)} if self.limited else {}),
             **({"limited_since": format_time(self.limited_since)} if self.limited_since is not None else {}),
+            **({"rerun_since": format_time(self.rerun_since)} if self.rerun_since is not None else {}),
             **({"silent_since": format_time(self.silent_since)} if self.silent_since is not None else {}),
             **({"conflict_given": True} if self.conflict_given else {}),
             **({"late_since": format_time(self.late_since)} if self.late_since is not None else {}),
@@ -1091,6 +1104,7 @@ class State:
             quick=value.get("quick") is True,  # a state stored before the hub leads has none of these
             limited=tuple(int(item) for item in value.get("limited") or ()),
             limited_since=None if value.get("limited_since") is None else parse_time(value["limited_since"]),
+            rerun_since=None if value.get("rerun_since") is None else parse_time(value["rerun_since"]),
             silent_since=None if value.get("silent_since") is None else parse_time(value["silent_since"]),
             conflict_given=value.get("conflict_given") is True,
             late_since=None if value.get("late_since") is None else parse_time(value["late_since"]),
@@ -1948,12 +1962,14 @@ def _red(
     # Nor where the platform runs the light checks itself: its GitHub runs are no light checks (`light.PLATFORM`).
     # Nor after the hub's second start of a run its time limit ended: that start is the head's one retry.
     retry = not (state.limited or light.manual_retry(facts.repo) or light.platform_runs(facts.repo))
+    if retry:
+        state = _hub_retries(facts, state, now)
     if facts.rerun and not state.reran and retry:
         # ADR-1467: the red runs are re-run once before the model looks at them; no round, nothing is fixed
         rerun = _order(state, now, make_id, RERUN, runs=facts.rerun, run=running, records=facts.records, **kept)
         return replace(rerun, reran=facts.rerun, running=running, running_since=since)
-    if set(facts.rerun) & set(state.reran) and now - _rerun_began(state) <= RERUN_WAIT:
-        # the re-run has not shown yet: the attempts the job named are still the red ones
+    if set(facts.rerun) & set(_awaited(state)) and now - _rerun_began(facts, state) <= RERUN_WAIT:
+        # the re-run has not shown yet: the attempts the job named, or the hub re-runs itself, are still the red ones
         return _waiting(state, (RERUN_PENDING, None, ()))
     if review and running == 1:
         running, since = None, None  # the fix job ends Review 1 (`texts.STOP_REVIEW`)
@@ -1962,6 +1978,35 @@ def _red(
         state, FIX_CHECKS, now, make_id, run=run, comment_id=comment_id, records=records, findings=findings, **kept
     )
     return replace(fixed, running=running, running_since=since)
+
+
+def _hub_retries(facts: Facts, state: State, now: datetime) -> State:
+    """The state of a red head whose one re-run is the hub's own (`Facts.hub_reruns`, after a clean Review 1, without
+    which the hub re-runs nothing) or was already (`Facts.hub_reran`): its red runs count as re-run without a job
+    `rerun`, and the wait begins. Once the hub no longer does it and never did, the job is the machine's again."""
+    clean = facts.review1 is not None and facts.review1.result == NO_DEFECT
+    if not (facts.hub_reran is not None or (facts.hub_reruns and clean)):
+        return state if state.rerun_since is None else replace(state, reran=(), rerun_since=None)
+    if state.reran or not facts.rerun:
+        return state
+    return replace(state, reran=facts.rerun, rerun_since=now)
+
+
+def _awaited(state: State) -> Runs:
+    """The attempts whose re-run the machine waits for: those of the job `rerun`, or of the hub's own re-run, which
+    takes first attempts only (`agent_hub.prflow.runs.rerun`), so a later red attempt is fixed at once."""
+    if state.rerun_since is None:
+        return state.reran
+    return tuple(item for item in state.reran if item[1] == 1)
+
+
+def ordered_rerun(stored: Mapping[str, Any] | None, head: str) -> bool:
+    """Whether the kept driver state `stored` (`State.json`, with the other pull requests' states of `store.OTHERS`)
+    holds a job `rerun` of `head`: a session re-runs its red runs, so the hub does not (`agent_hub.prflow.live`)."""
+    states = [stored or {}, *((stored or {}).get("others") or {}).values()]
+    return any(
+        found.get("head") == head and bool(found.get("reran")) and found.get("rerun_since") is None for found in states
+    )
 
 
 def _fixing(state: State, kind: str, comment_id: int | None = None, *, findings: bool = False) -> bool:
@@ -1999,9 +2044,12 @@ def _began(state: State) -> datetime:
     return since
 
 
-def _rerun_began(state: State) -> datetime:
+def _rerun_began(facts: Facts, state: State) -> datetime:
     """When the wait for the re-run began: the delivery of the job `rerun`, also after the machine went back to the wait
-    for a review the job left running (ADR-1478), whose step began earlier; else the step's start (`_began`)."""
+    for a review the job left running (ADR-1478), whose step began earlier; else the step's start (`_began`). For the
+    hub's own re-run the later of the first sight of the red runs and the hub's newest claim (`_hub_retries`)."""
+    if state.rerun_since is not None:
+        return max(state.rerun_since, facts.hub_reran or state.rerun_since)
     order = state.order
     if order is not None and order.kind == RERUN:
         return cast(datetime, order.delivered_at)  # the machine decides only on a delivered job

@@ -35,11 +35,11 @@ hub/autofix,2026-12-26T23:47:23Z,151.511,4,fail,2027-01-10T00:00:00Z
 
 hub/automation,2026-12-25T00:17:37Z,125.786,4,pass,
 
-hub/automerge,2026-12-27T03:32:32Z,516.367,2,fail,2027-01-03T00:00:00Z
+hub/automerge,2026-12-27T04:45:55Z,267.499,4,fail,2027-01-10T00:00:00Z
 
 hub/automerge: decided and handover reports,2026-12-25T02:23:28Z,126.377,4,pass,
 
-hub/automerge: decisions of the hub,2026-12-27T03:17:18Z,222.534,2,fail,2027-01-10T00:00:00Z
+hub/automerge: decisions of the hub,2026-12-27T05:20:41Z,234.775,4,fail,2027-01-10T00:00:00Z
 
 hub/automerge: read reasons,2026-12-26T18:23:51Z,233.771,2,pass,
 
@@ -169,7 +169,7 @@ hub/operations: child sessions,2026-12-27T05:36:31Z,286.881,4,pass,
 
 hub/operations: records,2026-12-27T03:27:28Z,581.691,4,fail,2027-01-10T00:00:00Z
 
-hub/operations: register and dispatch,2026-12-27T04:18:41Z,367.443,2,fail,2027-01-03T00:00:00Z
+hub/operations: register and dispatch,2026-12-27T05:02:49Z,232.536,4,fail,2027-01-10T00:00:00Z
 
 hub/orchestration,2026-12-27T06:43:03Z,192.286,4,fail,2027-01-10T00:00:00Z
 
@@ -183,7 +183,7 @@ hub/platform,2026-12-27T05:05:58Z,114.168,4,pass,
 
 hub/profiles and reports,2026-12-27T07:14:52Z,141.903,4,fail,2027-01-10T00:00:00Z
 
-hub/pull request flow,2026-12-27T06:11:34Z,113.179,4,pass,
+hub/pull request flow,2026-12-27T07:31:10Z,228.105,4,pass,
 
 hub/pulls,2026-12-27T05:02:48Z,263.538,4,pass,
 

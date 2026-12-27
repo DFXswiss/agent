@@ -47,7 +47,8 @@
   task.
 - The triage of ADR-1467 (`checks_of`, `triage_of`): while the switch `coordinator_check_triage` is on
   (`src/agent_hub/features.json`), the checks of the head leave out the failures of an older head on it, and the runs
-  the hub may re-run once reach the machine (`Facts.rerun`); off, the facts are read as before.
+  the hub may re-run once reach the machine (`Facts.rerun`), with whether the hub's writer re-runs them itself or did
+  (`_hub_reruns`); off, the facts are read as before.
 - The light checks on push of ADR-1478 (`light_of`): while the switch `coordinator_light_on_push` is on, the light
   workflows of the repository and the head branch reach the machine (`Facts.light`, `Facts.branch`).
 - The hand-back (ADR-1417 addendum "The hand-back", `hand_backs`): once the task's newest main session ended its turn
@@ -244,7 +245,9 @@ _PULLS = (
     " AND w.owner = g.owner AND w.workflow_file IS NOT NULL))))),"
     " ARRAY(SELECT DISTINCT w.workflow_file FROM hub.gh_workflow_run w WHERE w.repository_id = r.github_id"
     " AND w.head_sha = p.head_sha AND w.owner = split_part(r.full_name, '/', 1)"
-    " AND w.workflow_file IS NOT NULL AND w.conclusion IS DISTINCT FROM 'skipped')"
+    " AND w.workflow_file IS NOT NULL AND w.conclusion IS DISTINCT FROM 'skipped'),"
+    # whose writer re-runs a red head (`_hub_reruns`)
+    " p.org_id"
     " FROM hub.core_pull_task ct"
     " JOIN hub.core_pull p ON p.repo_id = ct.repo_id AND p.number = ct.number JOIN hub.core_repo r ON r.id = p.repo_id"
     " LEFT JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
@@ -942,6 +945,7 @@ def _facts_of(
         overlap=basemerge.taken(kept) if prepared and kept is not None else None,
         overlap_pending=prepared and not usable,
         rerun=rerun,
+        **(_hub_reruns(connection, pull, kept, switches) if ci == "failure" and rerun else {}),
         stale=stale,
         light=light_workflows,
         branch=str(pull[22]),
@@ -973,6 +977,21 @@ def _facts_of(
     if found.leads and light_absent(repo, Delivered(*pull[28:31]), kept, built, None if first is None else first.at):
         found = replace(found, light_absent=True)
     return found, device
+
+
+def _hub_reruns(
+    connection: Connection, pull: Any, kept: dict[str, Any] | None, switches: Switches | None
+) -> dict[str, Any]:
+    """Whether the hub re-runs the red runs of a pull request (a row of `_PULLS`) itself, and when it did for the head
+    (`machine.Facts.hub_reruns`, `hub_reran`); `kept` its usable facts. The planner re-runs nothing of a fork
+    (`agent_hub.prflow.plan`), so such a pull request keeps the job `rerun`."""
+    from agent_hub.prflow import live  # noqa: PLC0415 - the flow reads the coordinator's light checks
+
+    own = kept is not None and kept.get("fork") is False
+    return {
+        "hub_reruns": own and live.reruns(switches, cast(UUID, pull[31])),
+        "hub_reran": live.reran_at(connection, pull[10], int(pull[2]), str(pull[4])),
+    }
 
 
 @dataclass(frozen=True)
