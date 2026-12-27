@@ -49,9 +49,9 @@ hub/backup: restore,2026-12-26T20:46:48Z,521.635,2,fail,2027-01-10T00:00:00Z
 
 hub/backup: split and memory,2026-12-26T10:23:28Z,275.665,4,pass,
 
-hub/basics,2026-12-27T00:12:44Z,446.847,2,pass,
+hub/basics,2026-12-27T01:10:44Z,247.494,4,pass,
 
-hub/billing and costs,2026-12-26T16:24:58Z,244.523,2,fail,2027-01-09T00:00:00Z
+hub/billing and costs,2026-12-27T01:13:26Z,283.418,4,fail,2027-01-09T00:00:00Z
 
 hub/boards,2026-12-26T19:59:02Z,121.409,2,pass,
 

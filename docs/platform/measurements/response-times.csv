@@ -815,7 +815,7 @@ GET /v1/orgs/{org}/audit,2.4,2026-12-26T09:30:19.488Z,
 
 GET /v1/orgs/{org}/audit/verify,2.6,2026-12-26T10:17:35.533Z,
 
-GET /v1/orgs/{org}/billing,2.2,2026-12-26T11:01:33.472Z,
+GET /v1/orgs/{org}/billing,4.2,2026-12-27T01:17:13.755Z,
 
 GET /v1/orgs/{org}/boards/{board},3.1,2026-12-26T11:11:33.255Z,
 
@@ -901,7 +901,7 @@ POST /v1/orgs/{org}/log,10.4,2026-12-26T17:04:39.591Z,
 
 GET /v1/orgs/{org}/main-agents,3.6,2026-12-26T09:30:16.387Z,
 
-GET /v1/orgs/{org}/market-prices,3.0,2026-12-26T10:17:41.700Z,
+GET /v1/orgs/{org}/market-prices,3.9,2026-12-27T01:18:33.385Z,
 
 GET /v1/orgs/{org}/measuring-runs,5.9,2026-12-26T19:20:22.316Z,
 
