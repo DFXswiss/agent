@@ -33,6 +33,7 @@ from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import lock_task
 from agent_hub.urgency import jobs, rule, store
 from agent_hub.urgency import signals as urgency_signals
+from tests.platform.hub import person_waits
 from tests.platform.hub.models.candidate_support import PROGRAM, pin
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import (
@@ -814,7 +815,7 @@ def test_sessions_the_rule_never_holds(keys: Keys) -> None:
         assert _holds(keys, session) == []
 
 
-def _open_pull(keys: Keys, session: str, *, labels: list[str] | None = None) -> None:
+def _open_pull(keys: Keys, session: str, *, waits: str | None = None) -> None:
     """An open pull request of a listed core repository that the session's task created (ADR-1137, ADR-1517)."""
     [(task, org)] = keys.rows("SELECT task_id::text, org_id::text FROM hub.session WHERE id = %s", session)
     repo = str(uuid7())
@@ -827,15 +828,16 @@ def _open_pull(keys: Keys, session: str, *, labels: list[str] | None = None) -> 
     )
     keys.execute(
         "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
-        " created_at, updated_at, class, counted, merge_ready, release, read_at, written_by, labels)"
+        " created_at, updated_at, class, counted, merge_ready, release, read_at, written_by)"
         " VALUES (%s, %s, %s, 41, 'Invented change', 'dev-one', true, 'open', 'develop', 'feature', %s, now(), now(),"
-        " 'draft', true, false, false, now(), 'reconcile', %s)",
+        " 'draft', true, false, false, now(), 'reconcile')",
         str(uuid7()),
         org,
         repo,
         "c" * 40,
-        labels or [],
     )
+    if waits is not None:
+        person_waits.wait(keys, login=waits, repo_id=repo)
     keys.execute(
         "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, role, source, operation_id, at)"
         " VALUES (%s, %s, %s, 41, %s, 'created', 'operation', %s, now())",
@@ -850,14 +852,14 @@ def _open_pull(keys: Keys, session: str, *, labels: list[str] | None = None) -> 
 def test_a_task_working_on_an_open_pull_request_is_never_held(keys: Keys) -> None:
     """ADR-1517 section 6, "Never paused" (the owner's order of 2026-12-19): while `open_pull_guard` is on, the main
     session of a task that works on an open pull request waiting for no person gets the walk's order below the
-    threshold; a pull request that waits for a person (`waits-for:<login>`) gives no exemption."""
+    threshold; a pull request that waits for a person gives no exemption."""
     record = _low(keys)
     working = _obeying(keys)
     _open_pull(keys, working)
     assert _placed(keys, working) == Order("subscription", SHARED, record)
     assert _holds(keys, working) == []
     waiting = _obeying(keys)
-    _open_pull(keys, waiting, labels=["waits-for:owner-login"])
+    _open_pull(keys, waiting, waits="owner-login")
     assert _placed(keys, waiting) == Order("subscription", SHARED, record, _now(keys) + NEXT, False, rule.REASON)
 
 

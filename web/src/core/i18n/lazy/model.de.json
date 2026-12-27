@@ -51,6 +51,7 @@
   "org.operator": "Abos der Organisation",
   "org.operator.not-granted": "Für diese Organisation sind keine gemeinsamen Abos freigegeben.",
   "org.operator.empty": "Kein Abo der Organisation gemeldet.",
+  "org.provider.unknown": "Anbieter nicht gemeldet",
   "org.state.usable": "verfügbar",
   "org.state.exhausted": "erschöpft",
   "org.state.blocked": "gesperrt",
