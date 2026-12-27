@@ -82,6 +82,10 @@ for a job of platform-pr-check: 4 s job start, 1 s set up, 12 s checkout, 3 s Py
 SAVES_ESTIMATE = 20
 """The saves of the Python environment and of mypy's cache in the part `platform` (ADR-2775) where a push run writes
 them, which no push run has measured yet: a push writes mypy's cache on every head."""
+LISTS_ESTIMATE = {"develop": 10}
+"""The step `The two lists of the release gate` of the part `platform` (ADR-2559, amendment of 2026-12-27), which
+judges both lists on develop and on a pull request; on staging and main it ends at once. `scripts/list_checks.py` took
+9.6 s on one core over the whole repository; no run has measured the step yet."""
 PLATFORM_BASIS: dict[str, tuple[tuple[int, str], tuple[int, str]]] = {
     "develop": ((265, "51646842928"), (109, "51639683775")),
     "staging": ((250, "51611509571"), (109, "51639683775")),
@@ -96,9 +100,9 @@ far below its safety net of 600 s."""
 
 def platform_estimate(event: str) -> int:
     """The part `platform` with the static checks of a cold push run: both measurements, less the setup the static
-    checks no longer make, plus the saves of the caches."""
+    checks no longer make, plus the saves of the caches and the step of the two lists."""
     (part, _run), (static, _static_run) = PLATFORM_BASIS[event]
-    return part + static - SETUP_SAVED + SAVES_ESTIMATE
+    return part + static - SETUP_SAVED + SAVES_ESTIMATE + LISTS_ESTIMATE.get(event, 0)
 
 
 WEB_UPDATE = (194, "51677963302")
@@ -193,7 +197,7 @@ INVENTORY: dict[str, dict[tuple[str, str], tuple[int, str]]] = {
 minute), or an estimate of `ESTIMATES`. A longer measurement replaces its figure; a total above `BUDGET_SECONDS` is no
 reason to lower an estimate or to raise the budget: work beyond the budget moves to the manual suites
 (CONTRIBUTING.md)."""
-SUMS = {"pull_request": 526, "develop": 426, "staging": 443, "main": 273}
+SUMS = {"pull_request": 526, "develop": 436, "staging": 443, "main": 273}
 """The sum of each event, as the pull request text and CONTRIBUTING.md name it, each of a cold run: measured for a pull
 request update, estimates for a push since ADR-2775 until the first push runs measure them."""
 PUSHES = ("develop", "staging", "main")
@@ -403,13 +407,14 @@ def test_the_warm_update_is_named_beside_the_cold_figures_and_changes_none() -> 
 @pytest.mark.parametrize("event", sorted(PLATFORM_BASIS))
 def test_the_part_platform_with_the_static_checks_stays_far_under_its_safety_net_even_cold(event: str) -> None:
     """ADR-2775: on a push the part `platform` runs the static checks with its one setup. Even counted as both measured
-    jobs with their own setups and the saves of a cold run, without the setup it saves, it stays under `COLD_LIMIT` and
+    jobs with their own setups, the saves of a cold run and the two lists, without the setup it saves, it stays under
+    `COLD_LIMIT` and
     its warning of 7 minutes, so far under its safety net of 10 minutes; its figure is that sum less the saved setup,
     an estimate until a push run measures it."""
     (part, run), (static, static_run) = PLATFORM_BASIS[event]
     assert run.isdigit()
     assert static_run.isdigit()
-    upper = part + static + SAVES_ESTIMATE
+    upper = part + static + SAVES_ESTIMATE + LISTS_ESTIMATE.get(event, 0)
     assert upper <= COLD_LIMIT
     assert upper < WARN_SECONDS
     assert INVENTORY[event][(CHECK, "platform")] == (upper - SETUP_SAVED, ESTIMATE)
@@ -551,12 +556,13 @@ def test_the_measured_cold_update_stays_within_the_limit() -> None:
     """The jobs of this workflow took 476 s in the longest measured update before ADR-2775, over the former share of
     360 s, so that warning fired on every run whatever the rest of the event took. With the static checks in the part
     `platform` they take at most 511 s of an update by the longest measurement of each job (308 + 194 + 9), the whole
-    event 526 s, within the limit of 540 s, so the warning does not fire for it."""
+    event 526 s, within the limit of 540 s, so the warning does not fire for it, also not with the step of the two
+    lists, which those runs did not have yet."""
     own = sum(INVENTORY["pull_request"][(CHECK, job)][0] for job in (*PARTS, FINAL))
     assert own == 511
     total = own + static_work(("pull_request",)) + other_work(("pull_request",))
     assert total == SUMS["pull_request"] == 526
-    assert total <= LIMIT_SECONDS < BUDGET_SECONDS
+    assert total + LISTS_ESTIMATE["develop"] <= LIMIT_SECONDS < BUDGET_SECONDS
 
 
 def test_the_budget_step_reads_through_env_and_never_fails_the_job(files: dict[str, Any]) -> None:
@@ -773,8 +779,11 @@ def test_no_unaccounted_automatic_or_heavy_work(files: dict[str, Any]) -> None:
 @pytest.mark.parametrize(
     ("base", "checks"),
     [
-        # develop has no rule file: no ruleset of develop requires a check (the correction of ADR-1921, owner order of
-        # 2026-12-21; tests/platform/test_develop_merge_gate.py keeps it so)
+        # the statuses of the dispatched runs, no job names (tests/platform/test_develop_merge_gate.py)
+        (
+            "develop",
+            ["platform-pr-check / check (workflow_dispatch)", "platform-static / static (workflow_dispatch)"],
+        ),
         ("staging", ["check", "static", "release source branch"]),
         ("main", ["check", "static", "release source branch", "release gate"]),
     ],

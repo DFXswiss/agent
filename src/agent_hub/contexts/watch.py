@@ -56,7 +56,7 @@ itself. It decides centrally **who** watches what and keeps the result:
 - **Live** (PR-LIST-OPEN): a report that changes what a reader is shown of a link - its first report, another state,
   another conflict, or a state the hub no longer called current read again (`_shown_anew`), or another `untold` (a
   session told, another reason) - sends the frame `pr_watch` `{wg_id, epoch, tag, watch, untold}` after the commit
-  (`link_frame`; the job `contexts.pr_watch_untold` sends it for each link it audits), only to the readers of the
+  (`_send`; the job `contexts.pr_watch_untold` sends it for each link it audits), only to the readers of the
   link's workgroup, so an open
   "Pull requests" view updates the row as the device's read arrives; a `checking` of a stored state, a report that
   only confirms a current state and `untold`, and the report of a closed task's link (it changes no stored state)
@@ -1777,8 +1777,8 @@ def _frames(
     its end, one statement per workgroup each (`_untold_all`), not two per link: read per item it cost two plans of
     about 0.3 ms each per link (ADR-1191). A frame carries the link's state at the end of the report, so a session the
     report started for a task also frames that task's other reported links, which a read right after each item did not
-    see. The `watch` of the framed links is read once per workgroup (`watches`), not once per link (`link_frame`:
-    a hundred reads for a report of a hundred notices, ADR-2431)."""
+    see. The `watch` of the framed links is read once per workgroup (`watches`), not once per link (a hundred reads for
+    a report of a hundred notices, ADR-2431)."""
     if not framed:
         return
     after = _untold_all(connection, [entry.item for entry in framed], now=now, online=online)
@@ -1859,15 +1859,25 @@ def autofix_on(switches: Switches | None) -> bool:
     return autofix.enabled(switches)
 
 
-def link_frame(
-    connection: Connection, effects: Effects, org_id: UUID, link: tuple[str, int, str], *, now: datetime, shown: Any
+def link_frames(
+    connection: Connection,
+    effects: Effects,
+    org_id: UUID,
+    wg_id: UUID,
+    links: Sequence[tuple[int, str]],
+    *,
+    now: datetime,
+    shown: Mapping[tuple[int, str], Any],
 ) -> None:
-    """The `pr_watch` frame `{wg_id, epoch, tag, watch, untold}` of the link `(wg, epoch, tag)` with its `watch` as the
-    list serves it and its `untold` (`shown`, null within the bound), sent after the commit (`effects`): a client sets
-    or clears both from it, so the line never mixes a new state with an old reason."""
-    wg_id, epoch, tag = link
-    kept = watches(connection, UUID(wg_id), [(epoch, tag)], now=now).get((epoch, tag))
-    _send(effects, org_id, link, kept, shown)
+    """The `pr_watch` frame `{wg_id, epoch, tag, watch, untold}` of each link `(epoch, tag)` of the workgroup, in the
+    order of `links`, with its `watch` as the list serves it and its `untold` (`shown`, null for a link it does not
+    name: within the bound), sent after the commit (`effects`): a client sets or clears both from it, so the line never
+    mixes a new state with an old reason. One read for all of them (`watches`), never one per link: a member's request
+    sends 50 of them while it holds the audit lock and the names lock (`agent_hub.pulls.linked.named_by_member`), and
+    every writer that waits for one of them waits for each read (ADR-1191 section 2)."""
+    kept = watches(connection, wg_id, list(links), now=now)
+    for epoch, tag in links:
+        _send(effects, org_id, (str(wg_id), epoch, tag), kept.get((epoch, tag)), shown.get((epoch, tag)))
 
 
 READER_ENDED_MAX = 200
@@ -1932,7 +1942,7 @@ def reader_frames(connection: Connection, settled: Settled, *, now: datetime, ef
 
 
 def _send(effects: Effects, org_id: UUID, link: tuple[str, int, str], kept: Any, shown: Any) -> None:
-    """Queue the `pr_watch` frame of the link with its `watch` (`kept`) and `untold` (`shown`) (`link_frame`)."""
+    """Queue the `pr_watch` frame of the link with its `watch` (`kept`) and `untold` (`shown`) (`link_frames`)."""
     wg_id, epoch, tag = link
     data = {"wg_id": wg_id, "epoch": epoch, "tag": tag, "watch": kept, "untold": shown}
     effects.org_frame(org_id, FRAME, data, wg_id=wg_id)
@@ -2339,9 +2349,12 @@ def unread_frames(
     keys = _keys(sorted(set(links)), now)
     scope = f"(l.wg_id, l.epoch, l.tag) IN ({_SCANNED})"
     bound = now - timedelta(seconds=BOUND_S)
+    shown: dict[tuple[UUID, UUID], dict[tuple[int, str], Any]] = {}  # by organization and workgroup
     for row in connection.execute(_UNREAD_ANY.format(scope=scope), {**keys, "bound": bound}).fetchall():
-        shown = None if row[16] is None else _unread_shown(row)
-        link_frame(connection, effects, cast(UUID, row[15]), (str(row[0]), row[1], row[2]), now=now, shown=shown)
+        cause = None if row[16] is None else _unread_shown(row)
+        shown.setdefault((cast(UUID, row[15]), cast(UUID, row[0])), {})[(row[1], row[2])] = cause
+    for (org_id, wg_id), found in shown.items():
+        link_frames(connection, effects, org_id, wg_id, list(found), now=now, shown=found)
 
 
 def read_detail(error: str, at: datetime | None, reset_at: datetime | None) -> dict[str, Any]:

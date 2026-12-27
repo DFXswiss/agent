@@ -116,7 +116,7 @@ jobs:
       (github.event_name == 'merge_group' && startsWith(github.ref, 'refs/heads/gh-readonly-queue/develop/'))
     runs-on: ubuntu-latest
     # statuses: the pending commit status of a dispatched run and the status of its static checks (ADR-2111,
-    # ADR-2775); a push or merge queue run posts none
+    # ADR-2775), which a push or merge queue run posts none of, and the statuses of the two lists of the release gate
     permissions:
       actions: read
       checks: read
@@ -494,6 +494,52 @@ jobs:
         with:
           path: .mypy_cache
           key: ${{ steps.cachekey.outputs.mypy_key }}
+      # The two list checks of the release gate, early (ADR-2559, amendment of 2026-12-27): they only read files and
+      # start no test. On develop a row that would hold the release fails this part, so `check` is red and holds the
+      # release develop -> staging; on every other branch only a reason the change itself brings fails it, and any other
+      # one is named in a green status. Each list has a commit status of its own on the head, with the message of the
+      # release gate, on a push to develop as well. After the saves of the caches, so that an old row on develop costs
+      # no later run its cache. Staging and main have the release gate itself.
+      - name: The two lists of the release gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF: ${{ github.ref }}
+          COMMIT: ${{ github.sha }}
+        run: |
+          # values come through env; bash compares the ref with case, as the first step does
+          case "$REF" in
+            refs/heads/staging | refs/heads/main)
+              echo "the release gate judges the two lists of this branch"
+              exit 0
+              ;;
+            refs/heads/develop) hold=all ;;
+            *) hold=own ;;
+          esac
+          out="$RUNNER_TEMP/lists"
+          code=0
+          python3 -I scripts/list_checks.py --hold "$hold" --json "$out.json" > "$out.md" || code=$?
+          tee -a "$GITHUB_STEP_SUMMARY" < "$out.md"
+          if [ ! -s "$out.json" ]; then
+            echo "::error title=lists of the release gate::not judged (exit code $code)"
+            exit 1
+          fi
+          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          while IFS=$'\t' read -r context state level description soon; do
+            echo "::$level title=$context::$description"
+            if [ -n "$soon" ]; then echo "::warning title=$context::$soon"; fi
+            for try in 1 2 3; do
+              if gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$COMMIT" -f state="$state" -f context="$context" \
+                -f description="$description" -f target_url="$url" > /dev/null; then
+                break
+              fi
+              if [ "$try" = 3 ]; then
+                echo "::warning::the commit status ${context} (${state}) was not posted"
+              else
+                sleep 2
+              fi
+            done
+          done < <(jq -r '.[] | [.context, .state, .level, .description, .soon] | @tsv' "$out.json")
+          exit "$code"
       - name: The time of this part
         env:
           PART: platform tests

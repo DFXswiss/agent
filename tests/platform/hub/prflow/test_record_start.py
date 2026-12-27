@@ -99,6 +99,15 @@ def _facts(owner: psycopg.Connection[Any], scene: Scene, state: str = "current",
         )
 
 
+def lead(owner: psycopg.Connection[Any], scene: Scene) -> None:
+    """The scene's task created the pull request, so it leads it: its reviews are ordered (`prflow.unled`)."""
+    owner.execute(
+        "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, session_id, operation_id, role, source,"
+        " at) VALUES (%s, %s, %s, %s, %s, %s, %s, 'created', 'operation', now())",
+        (uuid7(), scene.org, scene.repo, NUMBER, scene.task, scene.session, uuid7()),
+    )
+
+
 def _passes(
     pool: Pool, begin: datetime, monkeypatch: pytest.MonkeyPatch, dispatcher: Dispatching, *, first: int, last: int
 ) -> dict[UUID, int]:

@@ -2,16 +2,20 @@
 want of a model access gets the hub's next attempt once its owner stores the credential that serves it, of either agent
 program - in the transaction that stores the credential, or at once when the credential arrived while the start ran -
 which takes over the undelivered prompts exactly as the capacity retry does; nothing else starts an attempt: no
-credential of another kind, no other failure of a pinned combination, no change that is no login."""
+credential of another kind, no other failure of a pinned combination, no change that is no login.
+
+The credentials of both programs act alike and leave the same audit rows (owner order of 2026-12-27)."""
 
 from __future__ import annotations
 
+from typing import Any
 from uuid import UUID
 
 import pytest
 
+from agent_hub.crypto.encoding import format_time
 from agent_hub.scheduler import signals as scheduler_signals
-from agent_hub.sessions import model_retry
+from agent_hub.sessions import model_retry, recovery
 from agent_hub.sessions.effects import Effects
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.scheduler.access_cases import (
@@ -26,7 +30,7 @@ from tests.platform.hub.scheduler.access_cases import (
     stored,
 )
 from tests.platform.hub.scheduler.test_capacity_refusal import first_prompt, mains, pending
-from tests.platform.hub.tasks.support import Desk, hints
+from tests.platform.hub.tasks.support import Desk, audit_rows, hints
 
 REASON = "model_access_unavailable"
 """The reason of the attempt's first transition, for a task of either program."""
@@ -46,6 +50,18 @@ def _store(desk: Desk, owner: str, kind: str) -> int:
     effects.flush()
     scheduler_signals.wait()
     return created
+
+
+def _attempts(desk: Desk, first: str) -> list[tuple[str, tuple[Any, ...]]]:
+    """The audit rows of every attempt after the session `first`: the action, then `(actor_kind, actor_id, target_id,
+    detail)`."""
+    actions = ("session.requested", "session.recovered")
+    return [(action, row) for action in actions for row in audit_rows(desk, action) if row[2] != first]
+
+
+def _requested(session: str, reason: str) -> tuple[str, tuple[Any, ...]]:
+    detail = {"reason": reason, "model_access": None, "model_id": None}
+    return "session.requested", ("hub", None, session, detail)
 
 
 def _failed(desk: Desk, case: Case, detail: str = "credential") -> tuple[str, str]:
@@ -175,6 +191,7 @@ def test_a_mark_without_kinds_is_one_of_the_first_program(desk: Desk) -> None:
 @pytest.mark.parametrize("written", ["its own", "the other program's"])
 @both_programs
 def test_a_credential_that_arrived_while_the_start_ran_continues_at_once(desk: Desk, case: Case, written: str) -> None:
+    """`model_retry.planned`, with the audit row of its attempt."""
     task, first = started(desk, case)
     [(device,)] = desk.rows("SELECT device_id::text FROM hub.session WHERE id = %s", first)
     on = desk.scene.device if device == desk.scene.device.id else desk.scene.other_device
@@ -184,12 +201,15 @@ def test_a_credential_that_arrived_while_the_start_ran_continues_at_once(desk: D
     lacking(desk, case, first)
     desk.hub.clock.advance(1)
     desk.transition(first, "failed", case.reason, device=on)
-    found = [(state, reason) for _, state, _, reason in mains(desk, task)]
+    rows = mains(desk, task)
+    found = [(state, reason) for _, state, _, reason in rows]
     if written == "its own":
         assert found == [("failed", None), ("requested", REASON)]
         assert desk.task(task)["state"] == "starting"
+        assert _attempts(desk, first) == [_requested(rows[1][0], REASON)]
     else:
         assert found == [("failed", None)]
+        assert _attempts(desk, first) == []
 
 
 @both_programs
@@ -213,6 +233,19 @@ def test_an_older_credential_gets_the_platforms_own_attempt(desk: Desk, case: Ca
         task,
         first,
     ) == [(case.reason, "platform_recovery")]
+    attempt = mains(desk, task)[1][0]
+    [(not_before,)] = desk.rows("SELECT not_before FROM hub.session WHERE id = %s", attempt)
+    recovered = {
+        "from_session": first,
+        "cause": case.reason,
+        "attempt": 1,
+        "attempts": recovery.MAX_ATTEMPTS,
+        "not_before": format_time(not_before),
+    }
+    assert _attempts(desk, first) == [
+        _requested(attempt, "platform_recovery"),
+        ("session.recovered", ("hub", None, attempt, recovered)),
+    ]
 
 
 @both_programs
