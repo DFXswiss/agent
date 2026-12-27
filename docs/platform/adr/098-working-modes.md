@@ -168,7 +168,8 @@ The rule of §2 (a mode whose direct needs are off is refused with
   merge-lane recipe); they act only on tasks that chose the mode.
   The web may show the modes a workgroup used before
   as suggestions; a suggestion is never a choice.
-  The one preselection is `coordinator` while the organization's setting `default_modes` names it (section 3, [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) addenda "The chosen default" and "The default is a setting"): it is ticked in the creating person's own form or named by the person's own `task create`, which the person sees and may decline, so the hub still switches on only what that person sends.
+  The one preselection is `coordinator` while the organization's setting `default_modes` names it (section 3, [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) addenda "The chosen default" and "The default is a setting").
+  It is ticked in the creating person's own form or named by the person's own `task create`, which the person sees and may decline, so the hub still switches on only what that person sends.
   Since the owner's order of 2026-12-24 there is a second one: the hub's own switch-on of `coordinator` behind the switch `hub_leads_pulls` ([ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) addendum "The hub leads every pull request").
 - A mode that `needs` another is refused while the other is off (`mode_needs`).
   Nothing is switched on implicitly,
