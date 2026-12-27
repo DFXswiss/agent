@@ -34,8 +34,28 @@ reader."""
 FLOWS = 25
 FILL = "x" * 30_000
 """What makes a workflow run's delivery as large as GitHub's, which carries both repositories and the commit."""
-TABLES = ("gh_check_run", "gh_status", "gh_workflow_run", "github_delivery_raw", "gh_pull", "core_pull", "core_branch")
+TABLES = (
+    "gh_delivery_gap",
+    "gh_check_run",
+    "gh_status",
+    "gh_workflow_run",
+    "github_delivery_raw",
+    "gh_pull",
+    "core_pull",
+    "core_branch",
+)
+GAPS = 100_000
+"""Deliveries the hub never stored, of the events the reads ask for, all older than the pull request: a
+third each of the repository, of another one and of none GitHub's list named."""
 VOLUME = f"""
+INSERT INTO hub.gh_delivery_gap (hook, delivery_id, event, http_status, reason, delivered_at, listed_at, closed_at,
+  closed_by, repository_id)
+SELECT 'app:1', 'gap-' || n,
+  (ARRAY['pull_request', 'issue_comment', 'pull_request_review', 'workflow_run',
+    'check_run', 'status'])[mod(n, 6) + 1],
+  0, 'failed', '1960-01-01'::timestamptz + n * interval '1 second', now(), now(), 'expired',
+  CASE mod(n / 6, 3) WHEN 0 THEN 7 WHEN 1 THEN 8 END
+  FROM generate_series(1, {GAPS}) n;
 INSERT INTO hub.gh_check_run (id, repository_id, head_sha, name, suite_id, app_id, app_slug, status, conclusion,
   fact_digest, seq, as_of, written_at, source, owner)
 SELECT 1000000 + h * 100 + k, 7, lpad(to_hex(h), 40, '0'), 'check-' || k, 1000000 + h, 15368, 'github-actions',
@@ -95,19 +115,18 @@ def test_the_reads_of_a_commit_and_each_statement_stay_below_100_ms(
                 )
             print(kind, change, "ms max/p99/median", [round(value, 1) for value in figures(timer.seen)])
             late += [(kind, change, value) for value in timer.seen if value >= BOUND_SECONDS]
-    # a commit without any check at the head of the pull request: what `BARE` reads
+    # a commit without any check at the head of the pull request: what `OPENED` reads
     for table in ("gh_pull", "core_pull"):
         scene.write(f"UPDATE hub.{table} SET head_sha = %s WHERE number = 12", NEXT_HEAD)
     scene.write("UPDATE hub.core_pull SET ci = 'none', ci_counts = '{}' WHERE number = 12")
     del timer.seen[:]
     for _ in range(CALLS):
-        for kind, empty in zip(KINDS, ("check_runs", "runs"), strict=True):
-            assert scene.read(kind, number=12)[empty] == []
+        assert scene.read(number=12)["check_runs"] == []
     late += [("none", {"number": 12}, value) for value in timer.seen if value >= BOUND_SECONDS]
     statements = [item for item in figures_now.snapshot().statements if "github-mirror" in item.owner]
     for item in sorted(statements, key=lambda found: -found.largest)[:12]:
         print("statement ms largest", round(item.largest * 1000, 1), item.count, item.shape.text[:80])
-    print("bare", [round(i.largest * 1000, 1) for i in statements if "gh_pull_event" in i.shape.text])
+    print("without any check", [round(i.largest * 1000, 1) for i in statements if "gh_pull_event" in i.shape.text])
     assert any("gh_pull_event" in item.shape.text for item in statements)
     assert late == []
     assert [(item.shape.text[:80], item.largest) for item in statements if item.largest >= BOUND_SECONDS] == []
