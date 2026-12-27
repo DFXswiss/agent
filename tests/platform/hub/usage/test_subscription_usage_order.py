@@ -1,6 +1,7 @@
 """U-HUB-usage (SUB-USAGE-ORDER, ADR-103 section 9): `GET /v1/me/subscriptions/usage` with `order` reads no figure in
-the request. `order=new` leaves an order and is answered at once, a request with its ID fetches the figures: those the
-request without `order` answers, which stays as it was. The orders themselves (`agent_hub.subscriptions.orders`) are
+the request. `order=new` leaves an order and is answered at once, a request with its ID fetches the figures. A client
+from before it asks for a chosen span without `order`: it is told to repeat its request and then gets the same figures.
+The orders themselves (`agent_hub.subscriptions.orders`) are
 tested in `tests/platform/hub/models/test_subscription_orders.py`."""
 
 from __future__ import annotations
@@ -48,6 +49,17 @@ def _get(actor: Actor, params: dict[str, str], *, contract: bool = True) -> http
     return response
 
 
+def _repeat(actor: Actor, params: dict[str, str]) -> dict[str, Any] | None:
+    """One request without an order: the figures, None when the hub asks to repeat it."""
+    response = actor.browser.get(ROUTE, params=params, extensions={"one_answer": True})
+    if response.status_code == 200:
+        found: dict[str, Any] = response.json()
+        return found
+    assert (response.status_code, response.json()["error"]) == (429, "rate_limited"), response.text
+    assert response.headers["retry-after"] == "1"
+    return None
+
+
 def _placed(actor: Actor, params: dict[str, str], order: str = "new") -> str:
     """The order an answer without figures names."""
     body = _get(actor, {**params, "order": order}).json()
@@ -70,7 +82,7 @@ def _fetched(actor: Actor, params: dict[str, str], order: str) -> dict[str, Any]
 
 @pytest.mark.parametrize("narrow", ["", "subscription", "task", "session"])
 @pytest.mark.parametrize("period", ["range", "week"])
-def test_the_order_gives_the_figures_of_the_request_without_one(
+def test_a_request_with_and_one_without_an_order_get_the_same_figures_and_a_span_is_never_read_inside_it(
     meter: Meter, used: list[str], held: _Held, monkeypatch: pytest.MonkeyPatch, period: str, narrow: str
 ) -> None:
     writer, real, threads = meter.scene.writer, usage.answer, []
@@ -88,17 +100,35 @@ def test_the_order_gives_the_figures_of_the_request_without_one(
         params["since"] = format_time(meter.hub.clock() - timedelta(days=60))
     if narrow:
         params[narrow] = {"subscription": used[0], "task": task, "session": session}[narrow]
-    expected = _get(writer, params).json()
-    assert expected["people"]
     monkeypatch.setattr(usage, "answer", answer)
     order = _placed(writer, params)
     # asked for again while it waits, by its ID or as a new one: the same order, and nothing is read
     assert (_placed(writer, params, order), _placed(writer, params)) == (order, order)
     assert threads == []
+    if period == "range":
+        assert [_repeat(writer, params) for _ in range(3)] == [None] * 3
+    assert threads == []
     held.free()
-    assert _fetched(writer, params, order) == expected
-    assert _fetched(writer, params, order) == expected
-    assert threads == ["agent-hub-summary"]
+    ordered = _fetched(writer, params, order)
+    assert ordered["people"]
+    assert _fetched(writer, params, order) == ordered
+    assert _get(writer, params).json() == ordered
+    # the span by one order each, the running window inside the request
+    made = "agent-hub-summary"
+    assert threads[0] == made and len(threads) == 2 and (threads[1] == made) == (period == "range")
+
+
+def test_the_answer_of_a_request_without_an_order_is_given_once(meter: Meter, used: list[str]) -> None:
+    """The next request for the same span asks for its own time, and nobody gets the answer of somebody else."""
+    writer, stranger = meter.scene.writer, meter.scene.stranger
+    params = {"period": "range", "since": format_time(meter.hub.clock() - timedelta(days=60))}
+    first = _get(writer, params).json()
+    meter.hub.clock.advance(600)
+    second = _get(writer, params).json()
+    assert second["until"] == format_time(meter.hub.clock()) != first["until"]
+    assert _repeat(writer, params) is None
+    assert _get(stranger, params).json()["subscriptions"] == []
+    assert len(_get(writer, params).json()["subscriptions"]) == 2
 
 
 def test_a_span_without_an_end_ends_when_its_work_begins(meter: Meter, used: list[str], held: _Held) -> None:

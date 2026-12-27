@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
+from urllib.parse import urlencode
 
 import pytest
 
@@ -1062,6 +1063,34 @@ def test_a_chosen_span_is_ordered_and_its_figures_fetched(
     assert pauses == list(subsummary.ORDER_PAUSES[:3])
     assert tool.run("subscriptions", "usage", "--period", "week")[0] == 0
     assert state.usage_queries[-1] == {"period": "week"}
+
+
+def test_a_tool_that_names_no_order_waits_and_gets_its_figures(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A released tool from before SUB-USAGE-ORDER asks for its span as it did: the hub answers `429` while it makes
+    the figures, and the client waits and repeats the request, so the command goes on working."""
+    pauses: list[float] = []
+    monkeypatch.setattr("agent_platform.hub.time", SimpleNamespace(sleep=pauses.append))
+
+    def before(asking: Any, query: dict[str, str]) -> Any:
+        return asking.call("GET", subscriptions.USAGE_ROUTE + "?" + urlencode(query))
+
+    monkeypatch.setattr(subscriptions, "_usage_answer", before)
+    figures: Json = {"period": "range", "subscriptions": [], "people": [], "people_total": {"people": 0}}
+    waits = (429, {"error": "rate_limited"}, {"Retry-After": "1"})
+    answers: list[Any] = [waits, waits, (200, figures)]
+    asked: list[dict[str, str]] = []
+
+    def usage(_body: Any, request: Any) -> Any:
+        asked.append(dict(request.query))
+        return answers.pop(0)
+
+    hub.hooks[("GET", subscriptions.USAGE_ROUTE)] = usage
+    code, found = tool.run(*RANGE)
+    assert (code, found["people_total"]) == (0, {"people": 0}), found
+    assert asked == [{"period": "range", "since": RANGE[-1]}] * 3
+    assert pauses == [1.0, 1.0]
 
 
 def test_a_span_the_hub_does_not_make_in_time_is_reported(

@@ -25,7 +25,7 @@
       "$ref": "../common.json#/$defs/uuid"
     },
     "order": {
-      "description": "SUB-USAGE-ORDER (ADR-103 section 9): `new` leaves an order for the figures and is answered at once, the `order.id` of that answer fetches them; the other parameters stay unchanged. Without it the hub answers with the figures at once, as before.",
+      "description": "SUB-USAGE-ORDER (ADR-103 section 9): `new` leaves an order for the figures and is answered at once, the `order.id` of that answer fetches them; the other parameters stay unchanged. Without it a running window is answered with its figures at once; a `range` gets `429 rate_limited` with `Retry-After` until its figures are made, and the unchanged repetition fetches them.",
       "type": "string",
       "pattern": "^(new|[A-Za-z0-9_-]{22})$"
     }

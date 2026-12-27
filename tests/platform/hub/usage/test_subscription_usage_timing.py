@@ -13,7 +13,8 @@ of one task on every subscription (ADR-103 section 8):
 A chosen span is ordered and fetched (SUB-USAGE-ORDER, ADR-103 section 9): 30 days of that use, read from the
 five-minute rows alone, as a span from before the sums per hour. Its figures take longer than 100 ms to make; every
 request - the one that leaves the order, those that find it in work and the one that fetches the answer - and every
-statement of the work stay within them."""
+statement of the work stay within them. So do those of a client that names no order and repeats its request (an agent
+tool from before SUB-USAGE-ORDER)."""
 
 from __future__ import annotations
 
@@ -45,7 +46,7 @@ DAY = 24 * 12
 WEEK = 7 * DAY
 LONG_DAYS = 30
 ORDERS = 5
-"""How often each long span is ordered."""
+"""How often each long span is ordered, by a client that names its order and by one that does not."""
 _SESSIONS = (
     "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, depth, state, created_at, ended_at)"
     " SELECT i, t.id, t.org_id, t.wg_id, t.owner_id, 0, 'stopped', %(now)s, %(now)s"
@@ -133,22 +134,24 @@ def seed_days(meter: Meter, database: HubDatabase, days: int) -> tuple[list[str]
         return records, _use(meter, connection, uses, 9)
 
 
-def _ordered_times(at_hub: AtHub, meter: Meter, query: str) -> tuple[list[float], Any]:
-    """The time of every request of one order at the hub, and the answer it gave."""
-    writer, times, order = meter.scene.writer, [], "new"
+def _ordered_times(at_hub: AtHub, meter: Meter, query: str, *, named: bool = True) -> tuple[list[float], Any]:
+    """The time of every request of one order at the hub, and the answer it gave; not `named`: of a client that
+    repeats its request instead of naming the order."""
+    writer, times, order = meter.scene.writer, [], "&order=new" if named else ""
     until = time.monotonic() + 60
     while True:
         meter.hub.app.state.hub.limiter._buckets["session"].clear()
         answers: list[Any] = []
-        read = partial(writer.browser.get, f"{ROUTE}?{query}&order={order}")
+        read = partial(writer.browser.get, f"{ROUTE}?{query}{order}", extensions={"one_answer": True})
         times.append(at_hub.once(lambda read=read, answers=answers: answers.append(read())))
         [answer] = answers
-        assert answer.status_code == 200, answer.text
+        assert answer.status_code == 200 or (not named and answer.status_code == 429), answer.text
         body = answer.json()
-        if "order" not in body:
+        if answer.status_code == 200 and "order" not in body:
             return times, body
         assert time.monotonic() < until
-        order = body["order"]["id"]
+        if named:
+            order = f"&order={body['order']['id']}"
         time.sleep(0.02)
 
 
@@ -169,8 +172,8 @@ def test_a_long_span_is_ordered_and_every_request_and_statement_stays_within_100
         held = timing.Timings()
         monkeypatch.setattr(timing, "TIMINGS", held)
         times, entries = [], 0
-        for _ in range(ORDERS):
-            found, body = _ordered_times(at_hub, meter, span + narrow)
+        for at in range(2 * ORDERS):
+            found, body = _ordered_times(at_hub, meter, span + narrow, named=at % 2 == 0)
             assert len(found) > 1  # the first request leaves the order and never holds the figures
             times += found
             entries = len(body["subscriptions"])

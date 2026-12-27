@@ -315,10 +315,13 @@ So the request accepts and returns, as the summary does ([ADR-2721](2721-read-th
 - A span without `until` ends when the work of its order begins, so nothing between the request and its work is left out.
 - **Every filter works the same way**: `subscription`, `session` and `task` are part of the order.
 - **The clients** order the period `range` only; the running windows are answered within the request, as before.
-- **Mixed versions**: a request without `order` is answered with the figures at once, as before, so no released agent tool and no open page is refused.
-  Such a client's long span still takes its time inside the request, over 100 ms at the volume of production ([V-PR3222](../hub-call-inventory/V-PR3222.md)), until the client is updated.
-  ADR-2721 decided the other way for the summary, whose older agent tools report `response_invalid`; here the owner's order was that no released tool is refused.
-  An older hub refuses the unknown parameter, and both clients ask once more without it.
+- **A client from before this change** names no `order`, and its span is not made inside the request either: every request holds the bound, whatever the client's version (the owner's order of 2026-12-27).
+  Its request leaves an order as well and is answered at once with `429 rate_limited` and `Retry-After: 1`; the same request again fetches the figures (`orders.repeated`).
+  An answer without figures would break the contract such a client checks (`response_invalid`, as ADR-2721 accepted for the summary), and a `503` is not repeated by the agent tool.
+  A `429` with `Retry-After` it has waited out by itself since 2026-12-09 (#783), up to 30 seconds, so its commands go on working and take about a second more.
+  The figures of such an order are given once and are kept a minute at most, so a later request asks for its own time.
+  A page opened before the change and an agent tool from before 2026-12-09 do not repeat by themselves: they show the refusal for a chosen span until they ask again.
+- **Mixed versions, the other way round**: an older hub refuses the unknown parameter, and both clients ask once more without it.
 
 ## Consequences
 

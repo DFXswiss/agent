@@ -12,7 +12,9 @@ The hub read and computed the use of a chosen span inside `GET /v1/me/subscripti
 - `order=new` leaves an order and is answered at once.
   The client asks again with the `id` and its other parameters unchanged until the answer holds the figures.
 - A request with an order the hub does not keep leaves a new one, and its answer names it: the client goes on with that one.
-- A request without `order` is answered with the figures at once, as before.
+- A request without `order` for a running window (`five_hour`, `week`) is answered with the figures at once, as before.
+- A request without `order` for a `range` is answered at once with `429 rate_limited` and `Retry-After: 1` while the hub makes its figures.
+  The same request again fetches them; they are given once.
 
 ## Hub
 
@@ -31,7 +33,8 @@ The hub read and computed the use of a chosen span inside `GET /v1/me/subscripti
 
 ## Compatibility
 
-- An older client with this hub sends no `order` and gets the figures in the first answer.
-  Its long span is still made inside the request and can take longer than 100 ms, until the client is updated.
+- An older client with this hub sends no `order`.
+  The agent tool has waited a `429` out and repeated the request by itself since 2026-12-09 (#783), so its user gets the figures about a second later and no command fails.
+  A page opened before the change, and an agent tool from before 2026-12-09, show the refusal for a chosen span; asked again within a minute, they get the figures.
 - These clients with an older hub: it refuses the parameter it does not know, and the client asks again without it.
 - So neither side has to be updated first.
