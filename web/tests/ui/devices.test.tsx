@@ -1163,8 +1163,9 @@ describe('the load score with its two bars, and the reason of the warning (E-71,
     expect(sheet).toHaveAccessibleName('What is short');
     const text = screen.getByTestId('devices.item.capacity-low.why.text');
     expect(text).toHaveTextContent('The hub names what is short of the room for a new VM');
-    // the rule no longer names the CPU: the load is no reason of the warning (E-71)
-    expect(text).not.toHaveTextContent(/CPU/);
+    // the CPU is no reason of the warning (E-71); the rule names it only for where new sessions go
+    expect(text).toHaveTextContent('short of memory, CPU or disk takes no new session');
+    expect(text.textContent!.match(/CPU/g)).toHaveLength(1);
     expect(screen.queryByTestId('devices.capacity-low.why.cpu')).toBeNull();
     expect(screen.getByTestId('devices.capacity-low.why.memory')).toHaveTextContent(
       'Memory: 39.1 of 488 GiB free for new VMs, less than 10 % (48.8 GiB) – low.',
@@ -1266,7 +1267,7 @@ describe('the load score with its two bars, and the reason of the warning (E-71,
     expect(badge).toHaveAttribute('data-tone', 'warn');
     fireEvent.click(within(row).getByTestId('devices.item.capacity-low.why'));
     expect(screen.getByTestId('devices.capacity-low.why.unknown')).toHaveTextContent(
-      'does not report its free memory yet',
+      'has not reported its free memory',
     );
     expect(screen.queryByTestId('devices.capacity-low.why.cpu')).toBeNull();
     expect(screen.queryByTestId('devices.capacity-low.why.memory')).toBeNull();

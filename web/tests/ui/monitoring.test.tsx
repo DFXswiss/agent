@@ -1491,7 +1491,9 @@ describe('monitoring tree rows', () => {
       const build = treeBuilder(input(['sessions vm-0000000a']));
       deviceChildren(build, tree.devices[0]!);
       expect(keys(build.rows)).toEqual(['1 v vm-0000000a', `2 s ${S1}`]);
-      expect(build.rows[0]).toMatchObject({ kind: 'vm', limit: null, count: 1, open: true });
+      expect(build.rows[0]).toMatchObject({ kind: 'vm', count: 1, open: true });
+      // a VM has no limit of sessions
+      expect(build.rows[0]).not.toHaveProperty('limit');
       const empty = treeBuilder(input());
       deviceChildren(empty, { ...tree.devices[0]!, vms: [] });
       expect(empty.rows).toEqual([{ kind: 'none', key: `nv ${CARD}`, level: 1, of: 'device', id: CARD }]);

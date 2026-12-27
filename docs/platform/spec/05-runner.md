@@ -1218,7 +1218,7 @@ The runner carries it out in step 2 of the placement (`VmManager._choose_once`, 
 
 - the running VMs of `order` come first, in that order, then every other running VM of the workgroup by VM ID (one the hub does not know yet, for example);
 - a VM of `withheld` is passed over (`passed_over=<vm>:withheld`, `agent_runner_vm_room_checks_total{result="withheld"}`), so steps 3 and 4 take the session;
-  while one is there they stop no VM of another workgroup for a slot;
+  while one is there they stop no VM of another workgroup for its room;
   when they give no VM for any reason the withheld VMs are taken in the hub's order, each through the room check (`_withheld_last`);
   when none of them has room and the refusal was for lack of capacity, steps 3 and 4 run once more with eviction (`_beyond_running`), so the hub's order never refuses or evicts a session the order by ID would have placed;
   a withheld VM of another size or an older golden is passed over for that, as without the hub's order;

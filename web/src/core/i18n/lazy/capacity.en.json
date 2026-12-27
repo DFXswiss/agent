@@ -24,6 +24,6 @@
   "why.promised.ok": "Promises: {promised} of at most {max} GiB promised to VMs – not low.",
   "why.queued.short": "Queue: {count} VM(s) wait for {memory} GiB; after them less than 10 % ({threshold} GiB) is left free – they will take the free memory.",
   "why.queued.ok": "Queue: {count} VM(s) wait for {memory} GiB; after them at least 10 % ({threshold} GiB) is left free – not low.",
-  "why.unknown": "The device does not report its free memory yet (an older runner version), so the hub cannot tell whether it has 10 % of its room for new VMs free.",
+  "why.unknown": "The device has not reported its free memory (no report yet, or an older runner version), so the hub cannot tell whether it has 10 % of its room for new VMs free.",
   "why.hub": "The hub does not name what is short yet (an older hub version): it only reports that capacity is low."
 }

@@ -24,6 +24,6 @@
   "why.promised.ok": "Zusagen: {promised} von höchstens {max} GiB an VMs zugesagt – nicht knapp.",
   "why.queued.short": "Warteschlange: {count} VM(s) warten auf {memory} GiB; danach bleiben weniger als 10 % ({threshold} GiB) frei – sie belegen den freien Arbeitsspeicher.",
   "why.queued.ok": "Warteschlange: {count} VM(s) warten auf {memory} GiB; danach bleiben mindestens 10 % ({threshold} GiB) frei – nicht knapp.",
-  "why.unknown": "Das Gerät meldet seinen freien Arbeitsspeicher noch nicht (ältere Runner-Version), darum kann der Hub nicht sagen, ob es 10 % seines Platzes für neue VMs frei hat.",
+  "why.unknown": "Das Gerät hat seinen freien Arbeitsspeicher nicht gemeldet (noch keine Meldung oder ältere Runner-Version), darum kann der Hub nicht sagen, ob es 10 % seines Platzes für neue VMs frei hat.",
   "why.hub": "Der Hub nennt noch nicht, was knapp ist (ältere Hub-Version): er meldet nur, dass die Kapazität knapp ist."
 }

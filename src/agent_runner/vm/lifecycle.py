@@ -61,7 +61,7 @@ workgroup for a session, in the deterministic order of ADR-075 section 4 (05-run
    past, ADR-075 addendum 2): warm pool (`Pool.take`, only when its `decisions.vm_size.cpus` are the placement's), else
    clone + start on the hot path (`Provisioner.create`); while the device has no ready golden yet (a device just added
    builds it, KOR-67) this is `capacity_exhausted` (`golden`): the hub places the next attempt and the task waits
-   instead of failing. Such a device reports no free slot in its heartbeat (`report`), so the hub places nothing on
+   instead of failing. Such a device reports no free RAM in its heartbeat (`report`), so the hub places nothing on
    it until the golden is ready; the refusal only covers the time before that heartbeat;
 5. else `capacity_exhausted` (the hub places the next attempt).
 
@@ -72,7 +72,7 @@ analysis and is never chosen again - neither as a preference nor as a stopped VM
 above, so the session starts on another VM of the workgroup or on a new one (pool, else clone; there is no fixed
 number of VMs per workgroup); the sessions of the VM set aside move there with their next prompt and continue from
 their checkpoints (`prompts.resume`, `contexts.restore`). A failed replacement ends the request with `vm_set_aside`
-(a clear reason instead of `vm_start_failed`); no slot (`capacity_exhausted`) and no ready golden wait as before.
+(a clear reason instead of `vm_start_failed`); no room (`capacity_exhausted`) and no ready golden wait as before.
 Setting aside is logged (`runner.alert vm_broken`, once per VM) and shown in the metric
 `agent_runner_device_vms_broken`, which the alert `agent-runner-vm-broken` watches. The VM goes only when the
 operator deleted its instance after the analysis (`limactl delete`; the reconciliation then marks it `deleted`) or
