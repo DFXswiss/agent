@@ -38,13 +38,20 @@ export interface PickerProps<T> {
 export const noneChosen = (): null => null;
 
 /** The items whose text holds `query` (all of them for an empty one). */
+export function matching<T>(
+  items: readonly T[],
+  text: (item: T) => string,
+  query: string,
+  locale: string,
+): readonly T[] {
+  const needle = query.trim().toLocaleLowerCase(locale);
+  return needle === '' ? items : items.filter((item) => text(item).toLocaleLowerCase(locale).includes(needle));
+}
+
+/** `matching` in the language of the page, found anew only when something of it changed. */
 export function useMatches<T>(items: readonly T[], text: (item: T) => string, query: string): readonly T[] {
   const { locale } = useI18n();
-  const needle = query.trim().toLocaleLowerCase(locale);
-  return useMemo(
-    () => (needle === '' ? items : items.filter((item) => text(item).toLocaleLowerCase(locale).includes(needle))),
-    [items, text, needle, locale],
-  );
+  return useMemo(() => matching(items, text, query, locale), [items, text, query, locale]);
 }
 
 /** How many choices match, in words: the bound when there are more than are shown, nothing found, or their number. */

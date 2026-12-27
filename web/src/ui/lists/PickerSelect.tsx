@@ -3,14 +3,15 @@
 // key, Enter or typing opens its choices below it, at most `PICKER_LIMIT` that match, the chosen one named and the
 // number of matches said. The arrow keys move, Enter chooses, Escape closes only the choices and not the dialog around
 // the field. Opened, the chosen option is the marked one where it is among the options shown, and else none is: Enter
-// changes a choice only after an arrow key or a search, since some fields save at once. The choices stand in the flow
+// changes a choice only after an arrow key or a search, since some fields save at once. A live update of the options
+// never moves the mark to another one: when the marked option is gone, none is marked. The choices stand in the flow
 // of the page, so no card or dialog cuts them off; in a row of filters they lie over what follows (`overlay`), so the
 // fields beside it stay where they are. The label of the field leads to it by `htmlFor` and stands beside it, never
 // around it: a label around it would take in the choices.
 import '../../core/i18n/lazy/lists';
 import { type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import { useI18n } from '../i18n';
-import { PICKER_LIMIT, useChosenText, useMatches, useMatchNote } from './Picker';
+import { matching, PICKER_LIMIT, useChosenText, useMatches, useMatchNote } from './Picker';
 
 type Attributes = Readonly<Record<`data-${string}`, string>>;
 
@@ -117,13 +118,16 @@ function SearchedSelect({
   overlay = false,
   attributes,
 }: PickerSelectProps) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const base = useId();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
-  // the option the keys are at; -1 for none
-  const [active, setActive] = useState(-1);
+  // the value of the option the keys are at, null for none; its place follows from the options shown
+  const [active, setActive] = useState<string | null>(null);
+  // a field that is disabled while it is open closes, and stays closed when it can be used again
+  if (open && disabled) setOpen(false);
   const box = useRef<HTMLDivElement>(null);
+  const input = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLUListElement>(null);
   const pressed = useRef(false);
   const matches = useMatches(options, optionText, query);
@@ -134,14 +138,12 @@ function SearchedSelect({
   const name = chosen === undefined ? '' : optionText(chosen);
   // as wide as its longest option within a bound, like a native select, where the layout leaves the width to it
   const size = Math.min(40, Math.max(20, ...options.map((option) => optionText(option).length)));
-  // a list that got shorter while it is open (an account gone) keeps its marked choice within it
-  const marked = Math.min(active, shown.length - 1);
+  const marked = shown.findIndex((option) => option.value === active);
   const optionId = (index: number) => `${base}-option-${index}`;
   const show = (text: string) => {
     setQuery(text);
     // a search marks its first match, the open list its chosen option or none (module comment)
-    const at = options.findIndex((option) => option.value === value);
-    setActive(text.trim() !== '' ? 0 : at < PICKER_LIMIT ? at : -1);
+    setActive(text.trim() === '' ? value : (matching(options, optionText, text, locale)[0]?.value ?? null));
     setOpen(true);
   };
   const close = () => setOpen(false);
@@ -150,6 +152,11 @@ function SearchedSelect({
     close();
     if (option.value !== value) onChange(option.value);
   };
+  // the name in the closed field is selected while the field has the focus, so a text that comes without a key (pasted,
+  // dictated, from a phone's keyboard) takes its place and is searched alone
+  useEffect(() => {
+    if (!open && document.activeElement === input.current) input.current!.select();
+  }, [open, name]);
   // the marked option stays in the window while the keys move it
   useEffect(() => {
     // jsdom has no `scrollIntoView`
@@ -184,8 +191,10 @@ function SearchedSelect({
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault();
       if (!open) show('');
-      else if (event.key === 'ArrowDown') setActive(marked + 1 < shown.length ? marked + 1 : 0);
-      else setActive(marked > 0 ? marked - 1 : shown.length - 1);
+      else {
+        const next = event.key === 'ArrowDown' ? shown[marked + 1] : shown[marked - 1];
+        setActive((next ?? shown.at(event.key === 'ArrowDown' ? 0 : -1))?.value ?? null);
+      }
     } else if (event.key === 'Enter') {
       // never sends the form the field stands in
       event.preventDefault();
@@ -206,6 +215,7 @@ function SearchedSelect({
     <div ref={box} className="relative flex min-w-0 max-w-full flex-col gap-1">
       <div className="relative flex min-w-0 flex-col">
         <input
+          ref={input}
           id={id}
           type="text"
           size={size}
@@ -225,6 +235,7 @@ function SearchedSelect({
           aria-controls={`${base}-list`}
           {...(open && marked >= 0 && { 'aria-activedescendant': optionId(marked) })}
           onChange={(event) => show(event.target.value)}
+          onFocus={(event) => event.target.select()}
           onClick={() => {
             if (!open) show('');
           }}

@@ -7115,6 +7115,8 @@ A choice that can grow with the organization is no list but a searched field, on
 - `CheckPicker`: several names to tick, on the `Picker`.
 - `PickerSelect`: the one choice of a form field; the native select up to ten options, beyond that a combobox whose choices open below it.
   Opened, it marks the chosen option where that is among the ten shown and none otherwise, so Enter alone never changes a choice; a search marks its first match, and the marked option is kept in the window while the arrow keys move it.
+  A live update never moves the mark to another option: when the marked one is gone, none is marked.
+  A text that reaches the closed field without a key (pasted, from a phone's keyboard) takes the place of the shown name and is searched alone.
   The choices stand in the flow of a form or dialog, so nothing cuts them off, and lie over the page in a row of filters, so the fields beside it stay in place.
   Every select of the web client whose options come from data or can be more than ten is a `PickerSelect`; a plain `<select>` is only for a closed set of at most ten.
 

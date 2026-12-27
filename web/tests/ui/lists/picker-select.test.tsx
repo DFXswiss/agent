@@ -1,8 +1,9 @@
 // U-WEB-ui-picker-select (ADR-086 section 1): the one choice of a form field – a native select up to ten options, beyond
 // that a combobox that is searched: at most ten matches, their number said, the chosen name kept in view, by mouse,
-// touch and keyboard, closing with Escape without closing the dialog around it, marking the chosen option when it opens
-// and keeping the marked one in the window.
+// touch and keyboard, closing with Escape without closing the dialog around it, marking the chosen option as it opens,
+// keeping the marked one in the window and through a live update, and taking a pasted text as the search.
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createI18n } from '../../../src/core/i18n';
@@ -48,15 +49,16 @@ function mount(options: readonly PickerOption[], extra: { readonly first?: strin
   const seen = vi.fn();
   const submit = vi.fn((event: { preventDefault: () => void }) => event.preventDefault());
   const outer = vi.fn();
-  const element = (shown: readonly PickerOption[]) => (
+  const element = (shown: readonly PickerOption[], more: Extra = {}) => (
     <I18nProvider value={createI18n('en')}>
       <form onSubmit={submit} onKeyDown={(event) => outer(event.key)}>
-        <Field options={shown} seen={seen} {...extra} />
+        <Field options={shown} seen={seen} {...extra} {...more} />
       </form>
     </I18nProvider>
   );
   const view = render(element(options));
-  return { seen, submit, outer, show: (shown: readonly PickerOption[]) => view.rerender(element(shown)) };
+  const show = (shown: readonly PickerOption[], more?: Extra) => view.rerender(element(shown, more));
+  return { seen, submit, outer, show };
 }
 
 const field = () => screen.getByTestId<HTMLInputElement>('pick');
@@ -198,9 +200,41 @@ describe('PickerSelect', () => {
     expect(shown()).toHaveLength(10);
   });
 
-  it('can be disabled', () => {
-    mount(make(12), { disabled: true });
+  it('closes when it is disabled while it is open, and stays closed when it can be used again', () => {
+    const { show } = mount(make(12));
+    fireEvent.click(field());
+    expect(shown()).toHaveLength(10);
+    show(make(12), { disabled: true });
     expect(field()).toBeDisabled();
+    expect(field()).toHaveValue('Name 0');
+    expect(field()).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('listbox')).toBeNull();
+    show(make(12));
+    expect(field()).toBeEnabled();
+    expect(shown()).toEqual([]);
+  });
+
+  it('searches a text pasted into the closed field alone, not behind the chosen name', async () => {
+    const user = userEvent.setup();
+    const { seen } = mount(make(12));
+    // the focus without a click or a key: the field stays closed
+    field().focus();
+    expect(shown()).toEqual([]);
+    expect([field().selectionStart, field().selectionEnd]).toEqual([0, 'Name 0'.length]);
+    await user.paste('name 11');
+    expect(field()).toHaveValue('name 11');
+    expect(shown()).toEqual(['Name 11']);
+    // chosen: the field is closed and keeps the focus, and the next text takes the place of the new name
+    key('Enter');
+    expect(seen).toHaveBeenCalledExactlyOnceWith('v11');
+    expect(field()).toHaveValue('Name 11');
+    expect(field()).toHaveFocus();
+    await user.paste('name 3');
+    expect(field()).toHaveValue('name 3');
+    expect(shown()).toEqual(['Name 3']);
+    // closed by Escape as well
+    key('Escape');
+    expect([field().selectionStart, field().selectionEnd]).toEqual([0, 'Name 11'.length]);
   });
 
   it('marks the chosen option when it opens, so Enter twice changes nothing', () => {
@@ -334,13 +368,26 @@ describe('PickerSelect', () => {
     expect(screen.getByTestId('pick.list').parentElement).toHaveClass('absolute');
   });
 
-  it('keeps the marked option within a list that got shorter', () => {
-    const { show } = mount(make(12));
+  it('keeps the mark at its option through a live update, and marks none when that option is gone', () => {
+    const { seen, show } = mount(make(14));
+    const without = (...gone: readonly string[]) => make(14).filter((option) => !gone.includes(option.value));
     fireEvent.change(field(), { target: { value: 'name 1' } });
-    expect(shown()).toEqual(['Name 1', 'Name 10', 'Name 11']);
-    key('ArrowUp');
+    expect(shown()).toEqual(['Name 1', 'Name 10', 'Name 11', 'Name 12', 'Name 13']);
+    key('ArrowDown');
+    key('ArrowDown');
     expect(marked()).toBe('Name 11');
-    show(make(11));
-    expect(marked()).toBe('Name 10');
+    // one before it leaves, then one comes in before it: the mark stays at its option
+    show(without('v10'));
+    expect(marked()).toBe('Name 11');
+    show([{ value: 'new', label: 'Name 1 new' }, ...make(14)]);
+    expect(marked()).toBe('Name 11');
+    // the marked one leaves: Enter chooses none of the others
+    show(without('v11'));
+    expect(field()).not.toHaveAttribute('aria-activedescendant');
+    key('Enter');
+    expect(seen).not.toHaveBeenCalled();
+    expect(shown()).toEqual(['Name 1', 'Name 10', 'Name 12', 'Name 13']);
+    key('ArrowDown');
+    expect(marked()).toBe('Name 1');
   });
 });
