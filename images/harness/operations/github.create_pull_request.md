@@ -1,6 +1,5 @@
 <!-- when: to open a pull request, also one that builds on another one -->
-- `github.create_pull_request` – open a pull request (`draft` optional; `body` is the summary the comment rules ask
-  for, a pull request without one is refused):
+- `github.create_pull_request` – open a pull request, always as a draft; without the summary in `body` it is refused:
   `{"type": "github.create_pull_request", "params": {"repo": "example-org/example-repo", "head": "fix-typo", "base": "main", "title": "Fix a typo in the README", "body": "One word.", "draft": true}}`
   The rules of its title and its text stand in the entry of `github.comment`: read it before you write them.
   Open it against the base branch, also when it builds on another pull request.
