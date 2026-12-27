@@ -36,8 +36,11 @@ Where this topic names an open step, a subagent reports the point to its main ag
 
 ## What stays with a person
 
-- A release into `staging` or `main`, a pull request from a fork, a change of any file in `.github/`, and a change of
-  the merge rules themselves (`.agent/ci.json`, the guard, the auto-merge code).
+- A release into `main`, a pull request from a fork, a change of any file in `.github/`, and a change of the merge
+  rules themselves (`.agent/ci.json`, the guard, the auto-merge code).
+- A release into `staging` is an agent's merge, but not yours: `github.merge` refuses every release, and a locally
+  connected agent merges it with `agent-platform merge request --release`.
+  Name it as an open point.
 - Holding a finished pull request open: a draft alone does not hold it.
   When an instruction says draft only or no merge and the hub would merge it by itself, hold it at once.
   The main session records an open step (`person.request`) with the reason `missing_access`, that a person sets
