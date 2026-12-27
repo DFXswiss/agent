@@ -11,7 +11,6 @@ The key of the company record (section 1) and the CI controller's copy are never
 Amended on 2026-12-19 by the owner's rule that DEV and STG never reach a real DFX repository ([addendum](#addendum-2026-12-19-no-real-dfx-repository-outside-production)): access is decided by the organization records an environment's hub holds, never by a name in code; turning `environments.dev` on is task #2184's step once that isolation is verified.
 Amended on 2026-12-21 by the owner's order ([ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md), "Correction of 2026-12-21 (owner order)"): the required check `agent/approval` is withdrawn for the `develop` rulesets of every repository of section 2.
 No instruction applies a required status check to a `develop` branch, and a person can always merge into `develop` by hand; `staging` and `main` stay as decided.
-This replaces the sentence above and the notes below that repeat it, except that `agent/approval` stays withdrawn for `develop`.
 
 - [KONZEPT](../KONZEPT.md): [E-50](../KONZEPT.md#e-50), [E-62](../KONZEPT.md#e-62), [E-19](../KONZEPT.md#e-19), [E-93](../KONZEPT.md#e-93)
 - Deviates from DESIGN.md: no
