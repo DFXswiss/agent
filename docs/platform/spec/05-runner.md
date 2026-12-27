@@ -427,8 +427,9 @@ There is no count of VM slots (ADR-364): admission follows the memory the host r
   their stream go when it is closed; `tests/platform/runner/test_httpshare.py` refuses httpx's own client and a call
   that is still held without a garbage collection.
   A failure named in a frame it passed keeps that frame and every body in it the same way.
-  The packages that call other services therefore drop the name (`finally: del <name>`), and the operations pipeline
-  keeps a copy of an executor's failure without its traceback; the same file checks both.
+  The packages that call other services and those of the credentials, prompts, placed runs and VMs therefore drop the
+  name (`finally: del <name>`), and the operations pipeline keeps a copy of an executor's failure without its
+  traceback; the same file checks both.
 - Each VM's host share is counted by the device admission when the VM is admitted (§3.8): workgroup VMs (in the
   capacity, in flight and in a refused session's hold), work, browser and test VMs and pool entries
   (`vm.capacity.vm_footprint_mib`).
@@ -598,6 +599,9 @@ Steps (each idempotent):
   new main session (DR-01, KOR-09).
   `pushed_origin_seq`
   advances only on `acked_through`.
+  A push of the loop writes once: `pushed_origin_seq` is stored in the transaction that seals the next batch, at most
+  one interval after the answer, and the batch is taken after the wait of the interval, not before it as well.
+  A runner that ends in between sends the items again (`replayed`).
   `409 origin_seq_gap` → resend from `detail.expected`; when `expected` lies below
   the stored items (they were pruned, the hub was restored from an older export) the runner confirms the hub's
   position (`GET /v1/device/state`: `active`, `last_origin_seq == expected − 1`), renumbers its stored items gaplessly
@@ -2967,8 +2971,11 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   log line (`workspace_incomplete`, `checkpoint_due`, ...; ADR-093 section 1): the task stays where its files are.
   A subagent has no checkpoint: while one of the task that worked on this device has not ended, the answer is `busy` with `subagent_files`, without an export.
   Under the locks the runner looks at both again, without an export: a turn that ended since the checkpoint made a new one due (`checkpoint_due`).
-  A checkpoint that failed and waits for its next try is not tried earlier for a request (`checkpoint_due`), so requests never use up its attempts.
-  After such a `busy` the hub's job asks a waiting session of a short device again after 5 minutes at the earliest (`marks.BUSY_WAIT`), its balancing step after the cooldown of a move (ADR-1452); a prompt, the end of a turn that waits for its move and a waiting work start ask at once.
+  A checkpoint that failed and waits for its next try is not tried earlier for a request (`checkpoint_due`), so requests never use up its attempts; that holds for a cut too.
+  What a cut turn writes in the seconds between that export and the locks (at most 5 s for the question for running jobs)
+  is not looked for: an export under the locks would hold them for seconds, and the next session gets the turn's prompt again.
+  A subagent on another device is the hub's to know: while one that worked has not ended, the hub does not ask for a release or a cut at all (`marks.remote_child_busy`).
+  After such a `busy` the hub's job asks a waiting session of a short device again 5 minutes after the answer at the earliest (`marks.BUSY_WAIT`), its balancing step after the cooldown of a move (ADR-1452); a prompt, the end of a turn that waits for its move and a waiting work start ask at once.
 - **The locks.**
   The device decides under, in this order, the `Deliverer.lock` of the main session, the `Turns.lock` of
   every live subagent of the task and the per-VM lock of every work VM of the task (`WorkVms.vm_lock`), never under
@@ -3161,6 +3168,10 @@ registry of what a move closes is `agent_runner.sessions.moving`.
 - Core and reference ([ADR-2944](../adr/2944-session-rules-are-a-core-with-a-reference-on-demand.md)): `RULES.md` is what every session reads at its start, the reference beside it what a session reads when it needs it, with the tool `get_reference` (`03-api.md` §8.1).
   - Files: `/opt/agent-guest/harness/topics/<topic>.md` and `/opt/agent-guest/harness/operations/<operation type>.md`, one per type of `contracts/ops/INDEX.json` but the two refused questions (`human.question`, `human.approval`, [ADR-2911](../adr/2911-sessions-ask-nothing-open-steps-for-a-person.md)), owned by root and read-only like the rules.
     The first line `<!-- when: <when to read it> -->` is the line an unknown name is answered with.
+  - Index: after the rules stands `## Topics`, one line per topic this session can read with its `when` line (`agent_guest.harness.topics_block`), by the same filter as the answer of `get_reference`; without a readable topic there is none.
+  - Roles: what holds only for a process analysis, a hosted orchestrator or the orchestrator session of a task stands in a `for` block of the core and in a topic only that role reads (`process-analysis`, `hosted-orchestrator`, `orchestrator-session`); the context block has no brief of its own.
+  - Working modes: the section "Working modes" of the core maps every mode name of the runner's line to its topic (`mode-coordinator`, `mode-monitor`, `working-modes`) or, for `auto_merge`, to its section.
+  - [session-rules-mapping.md](../session-rules-mapping.md) names for every statement that moved where it stands now.
   - Marks: the lines between `<!-- for: <terms> -->` and `<!-- for end -->` reach only the sessions for which every term holds; `!` negates a term, and an alternative is a second block.
     A `for` block may hold switch blocks (`<!-- switch: … -->`), never the other way round, and blocks of one kind do not nest.
   - Terms: `main`, `subagent`, `hosted`, `orchestrator`, `analysis`, `op:<operation type>` (the profile allows the type, or there is no profile) and `tool:<name>` (one of `Edit`, `NotebookEdit`, `Write`, `AskUserQuestion` is not withheld).
@@ -3604,6 +3615,18 @@ On a platform device whose hub names `relay` in `central.functions` (a valid cen
   At most 256 connections at once (one more is answered `503`), every socket operation of a client
   bounded by 120 s. The settings `MODEL_UPSTREAM_ANTHROPIC` and `MODEL_UPSTREAM_OPENROUTER` are the central
   executor's.
+
+**Placed test runs at the relay** ([ADR-2970](../adr/2970-a-test-run-gets-model-access-through-a-grant-of-its-own.md), `agent_runner.relay.runs`).
+The central executor also serves the test runs of `central.relay.runs`: it issues one grant per attempt (`runner.run_grant`), posts it to `POST /v1/device/run-relay-grants` and matches a request's token against both kinds of grants.
+For a run it checks every request before it resolves a credential, with a refusal of its own that is no observation of the access:
+
+- an unknown or ended grant is `401`, a body without a listed model `400`, a used-up token limit `403` and a request beyond 4 at once `429`;
+- the wire is the one of the first agent program (`anthropic-messages`), for the families `claude` and `openrouter`.
+
+The tokens of an answer - input, output and both kinds of cache tokens - count against the limit; an answer that does not say them uses up the rest.
+A grant ends once the hub no longer lists its attempt, and 90 minutes after its issue in any case.
+Every 2 seconds the executor writes the new usage of its runs as outbox items `run_usage` in one transaction with the count of the grant.
+A failure of this part leaves the sessions of the relay as they are.
 
 ### 10.2b The direct path of the second agent program (owner decision of 2026-12-14)
 
@@ -6369,7 +6392,7 @@ not offer the excluded tools and records an excluded operation as locally reject
 profile.
 The guest offers no file tool that writes (`Write`, `Edit`, `NotebookEdit`) to a session with the profile
 `orchestrator` or with a profile whose `withheld_tools` names one of them, and gives a main session whose profile
-carries `brief: "orchestrator_session"` the brief "Orchestrator session" of the rules (ADR-1012 §2).
+carries `brief: "orchestrator_session"` the rules of the role `orchestrator` (§8, ADR-1012 §2).
 What a device applies beyond the types is the hub's decision (rule E-76): to a runner that announced `profile.tools`
 a profile of the section `agent_profiles` and of `child_profile` carries `withheld_tools`, `brief` and
 `children_at_hub` where the hub set them (`contracts/common.json#/$defs/device_agent_profile`; for the computed
@@ -6392,7 +6415,7 @@ identical reads within 300 s in one `audit.repeat` row instead of a row each, AD
 The runner announces
 `platform.analysis` (`Agent-Features`), which the hub requires for analysis tasks.
 A session with the profile
-`analysis` is restricted like any other profile; its main session's harness names the analysis brief.
+`analysis` is restricted like any other profile; its main session reads the rules of the role `analysis` (§8).
 
 > Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a (rule [E-62](../KONZEPT.md#e-62), last steps of
 > P7): the central executor answers every platform read tool of a session on a platform device - these four and

@@ -207,6 +207,10 @@ def test_a_head_without_any_check_is_never_asked_and_keeps_no_checks(ops: Ops) -
         (None, True, "master", "release_base"),
         (guardless(mergeable=False), True, BASE, "not_mergeable"),
         (guardless(changes_requested=True), True, BASE, "changes_requested"),
+        # what only a person merges is named alone, never before a rule a person waits for as well
+        (guardless(protected=True), True, BASE, "protected_path"),
+        (guardless(protected=True, fork=True), True, BASE, "fork"),
+        (guardless(protected=True, fork=True, wording=False), True, BASE, "pr_text"),
     ],
 )
 def test_a_head_the_conditions_hold_back_keeps_its_reason_and_asks_nothing(

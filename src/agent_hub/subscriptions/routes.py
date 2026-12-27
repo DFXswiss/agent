@@ -17,8 +17,9 @@
 | `PUT /v1/device/subscriptions/{id}` | `device_eligible`: a `claude.login` of the owner, a re-seal or a renewal |
 
 While the switch `urgency_quota_pause` is on, the summary also names `urgency_holds` (ADR-1148 section 7 point 3,
-`agent_hub.urgency.store.summary_holds`), read in the route's transaction from the database at the request; switched
-off the field is absent and the rule is not asked.
+`agent_hub.urgency.store.summary_holds`), read in the transaction of the answer; switched off the field is absent and
+the rule is not asked. The request itself reads and computes no figure: it leaves an order or fetches the answer of one
+(`agent_hub.subscriptions.orders`).
 While the switch `multi_agent` is on, the summary also has a row of the caller's own subscription login of the second
 agent program (`summary.program_rows`); switched off it is not read.
 
@@ -81,7 +82,7 @@ from agent_hub.agents.scope import session_paired
 from agent_hub.credentials import notices, orgkas, records, renewal
 from agent_hub.credentials.eligibility import holds, is_org, writes_for
 from agent_hub.credentials.routes import user_author
-from agent_hub.crypto.encoding import b64u_decode
+from agent_hub.crypto.encoding import b64u_decode, format_time
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
 from agent_hub.features import (
@@ -100,7 +101,7 @@ from agent_hub.orgs.logs import platform_state
 from agent_hub.orgs.routes import parse_id, user_id
 from agent_hub.requests.store import authorizes_write, bind_record, bound_record, login_record
 from agent_hub.sessions.effects import Effects
-from agent_hub.subscriptions import addresses, checks, hours, orgowned, refusals, store, summary, tokens, usage
+from agent_hub.subscriptions import addresses, checks, hours, orders, orgowned, refusals, store, summary, tokens, usage
 from agent_hub.urgency import store as urgency
 from agent_hub.workgroups.routes import path_id
 
@@ -152,15 +153,16 @@ async def _in_transaction[T](context: HubContext, work: Callable[[Any], T]) -> T
     return await asyncio.to_thread(run)
 
 
+def _json(body: dict[str, Any]) -> bytes:
+    """`body` (plain JSON values only) as FastAPI would encode it."""
+    return json.dumps(body, ensure_ascii=False, allow_nan=False, indent=None, separators=(",", ":")).encode()
+
+
 async def _encoded(body: dict[str, Any]) -> Response:
     """`body` (plain JSON values only) as the JSON response FastAPI would write for it, encoded off the event loop: the
     list and the figures of a user with hundreds of subscriptions are answers of hundreds of KB, and their encoding on
     the loop held every other request of the page (owner rule 2026-12-12: the page loads within 100 ms)."""
-
-    def encode() -> bytes:
-        return json.dumps(body, ensure_ascii=False, allow_nan=False, indent=None, separators=(",", ":")).encode()
-
-    return Response(await asyncio.to_thread(encode), media_type="application/json")
+    return Response(await asyncio.to_thread(_json, body), media_type="application/json")
 
 
 def _path(text: str, *, write: bool = False) -> UUID:
@@ -315,36 +317,48 @@ async def get_subscriptions_summary(
     ahead: str | None = None,
     variant: str | None = None,
     cursor: str | None = None,
+    order: str | None = None,
 ) -> Response:
-    # `skip` and `unloaded` of older clients stay declared - the pipeline refuses an undeclared parameter, and such a
-    # client must keep its page - but are never read (owner rule 2026-12-10: no client verdict changes a figure)
-    del skip, unloaded
+    # `skip`, `unloaded` and `cursor` of older clients stay declared - the pipeline refuses an undeclared parameter -
+    # but are never read (owner rule 2026-12-10: no client verdict changes a figure; an answer holds the whole course)
+    del skip, unloaded, cursor
     user, now = user_id(principal), context.clock()
-    params = {
-        "names": names,
-        "since": since,
-        "until": until,
-        "step": step,
-        "ahead": ahead,
-        "variant": variant,
-        "cursor": cursor,
-    }
-    query = summary.checked(params, now)
+    found = orders.find(context, user, order)
+    if found is None:
+        params = {"names": names, "since": since, "until": until, "step": step, "ahead": ahead, "variant": variant}
+        found = _ordered(context, user, summary.checked(params, now), tuple(params.values()))
+    elif found.answer.done():
+        return Response(found.answer.result(), media_type="application/json")
+    placed = {"id": found.id, "state": found.state}
+    return Response(
+        _json({"at": format_time(now), "general": None, "fable": None, "order": placed}), media_type="application/json"
+    )
+
+
+def _ordered(context: HubContext, user: UUID, query: summary.Query, asked: tuple[str | None, ...]) -> orders.Order:
+    """The order of the summary for `query` (`orders.place`). Its figures are those of the time its work begins, so also
+    a request that shares a waiting order gets none older than itself."""
     held = context.config.features.enabled(URGENCY_QUOTA_PAUSE)
     programs = context.config.features.enabled(MULTI_AGENT)
 
-    def work(connection: Any) -> tuple[summary.Inputs, dict[str, Any] | None]:
+    def work(connection: Any, begun: summary.Query, now: datetime) -> tuple[summary.Inputs, dict[str, Any] | None]:
         platform = platform_state(connection, context.config.platform_root_key)
         holds = urgency.summary_holds(connection, user, now) if held else None
-        return summary.read(connection, user, query, platform, now, programs=programs), holds
+        return summary.read(connection, user, begun, platform, now, programs=programs), holds
 
-    # the reads in the transaction; the computation (the course of up to 400 steps) and its encoding after it, off the
-    # event loop
-    inputs, holds = await _in_transaction(context, work)
-    body = await asyncio.to_thread(summary.compute, inputs, query, now)
-    if holds is not None:
-        body["urgency_holds"] = holds
-    return await _encoded(body)
+    def answer() -> bytes:
+        now = context.clock()
+        begun = query.begun(now)
+        # the reads in the transaction; the computation (the course of up to 400 steps) and its encoding after it, once
+        # the connection is given back
+        with context.pool.connection() as connection, connection.transaction():
+            inputs, holds = work(connection, begun, now)
+        body = summary.compute(inputs, begun, now)
+        if holds is not None:
+            body["urgency_holds"] = holds
+        return _json(body)
+
+    return orders.place(context, user, asked, answer)
 
 
 def _org_on(context: HubContext) -> bool:
