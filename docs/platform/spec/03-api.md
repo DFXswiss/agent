@@ -6881,7 +6881,7 @@ Outbox item kinds and their effect at the hub (closed list `contracts/enums/outb
     or, with `subscriptions.outcomes`, `{owner_id,failure,fetched_at}` with the optional `subscription_id` and `family` (ADR-1892 §6d): the measurement gave no reading, `failure` one of `rate_limited`, `unreachable`, `provider_error`, `invalid_answer`, `no_windows`, `unopened`, `no_login`; kept in `subscription_failure` until the next reading, and nothing else changes
   - The causes `address_unknown` and `login_incomplete` come only while the hub's device state says `subscriptions.addresses: true` (ADR-1892 §6e).
     `login_incomplete` names the `version` of the record the device opened, and no other cause names one; it always comes with the `subscription_id` of the record, also of a primary one, and changes nothing without it.
-    While it is the stored version the hub removes the record within 15 s; a report about another version changes nothing.
+    While it is the stored version the record is in no list, and the hub removes it within 15 s once that version is 30 minutes old by its own time, when no login can fill it any more; a report about another version changes nothing.
   - Effect: `quota_snapshot` (an `unavailable` report deletes the owner's rows with `fetched_at` ≤ its own; they stay in `row_history`, E-66); with `subscription_id`: `subscription_quota` of that record (newer fetch wins; a gone or primary record drops it, with `family` only a gone one or one of another owner)
     An `unavailable` report of the owner's own subscription ends no limit, but the hub decides again for the sessions that wait on it, since the windows of a former login no longer hold them (ADR-818 §6 amendment 2026-12-17).
 - `item_kind`: `metrics`

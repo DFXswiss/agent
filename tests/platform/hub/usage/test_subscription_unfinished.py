@@ -12,7 +12,7 @@ import pytest
 
 from agent_hub.subscriptions import need, outcomes
 from agent_hub.subscriptions.jobs import name_unaddressed
-from agent_hub.subscriptions.unfinished import remove
+from agent_hub.subscriptions.unfinished import LOGIN, remove
 from tests.platform.hub import subscription_addresses as scenes
 from tests.platform.hub.usage.support import Meter, window
 from tests.platform.hub.usage.test_subscription_outcomes import CLAUDE, PROGRAM, _listed, _pending, _record
@@ -37,6 +37,12 @@ def _told(meter: Meter) -> list[str]:
     return [str(row[0]) for row in found]
 
 
+def _aged(meter: Meter, record: str) -> None:
+    """No login can fill the record any more: it was stored `LOGIN` ago by the hub's time."""
+    at = meter.hub.clock() - LOGIN
+    meter.execute("UPDATE hub.credential SET created_at = %s, updated_at = %s WHERE id = %s", at, at, record)
+
+
 def _stored(meter: Meter, record: str) -> bool:
     return bool(meter.rows("SELECT 1 FROM hub.credential WHERE id = %s", record))
 
@@ -53,6 +59,9 @@ def test_a_login_that_never_completed_is_in_no_list_and_is_removed(meter: Meter,
     assert summary.status_code == 200, summary.text
     assert record not in summary.text
     assert _told(meter) == []  # nobody has to act on a record that goes
+    # a client from before writes the record first, so its login may still run: the hub's own time decides
+    assert (remove(context), _stored(meter, record)) == (0, True)
+    _aged(meter, record)
     assert remove(context) == 1
     assert (_stored(meter, record), _stored(meter, other)) == (False, True)
     assert remove(context) == 0
@@ -68,6 +77,7 @@ def test_a_login_stored_after_the_report_keeps_the_record(meter: Meter) -> None:
     writer = meter.scene.writer
     record = _record(meter, writer)
     _report(meter, INCOMPLETE, record, at=meter.time())
+    _aged(meter, record)
     meter.execute("UPDATE hub.credential SET version = 2 WHERE id = %s", record)
     assert remove(meter.hub.app.state.hub) == 0
     # listed again, and the need of the version before is not named
@@ -80,6 +90,7 @@ def test_a_login_stored_after_the_report_keeps_the_record(meter: Meter) -> None:
 def test_a_late_report_about_the_version_before_removes_nothing_whatever_its_clock_says(meter: Meter) -> None:
     writer = meter.scene.writer
     record = _record(meter, writer)
+    _aged(meter, record)
     meter.execute("UPDATE hub.credential SET version = 2 WHERE id = %s", record)
     _report(meter, INCOMPLETE, record, at=meter.time(3))
     assert meter.rows("SELECT 1 FROM hub.subscription_need WHERE credential_id = %s", record) == []
@@ -90,6 +101,7 @@ def test_a_late_report_about_the_version_before_removes_nothing_whatever_its_clo
 def test_a_report_without_the_id_of_the_record_removes_nothing(meter: Meter) -> None:
     """It may be about the record its owner replaced since, which had the same version."""
     record = _record(meter, meter.scene.writer, primary=True)
+    _aged(meter, record)
     _report(meter, INCOMPLETE, None, at=meter.time())
     assert meter.rows("SELECT 1 FROM hub.subscription_need WHERE credential_id = %s", record) == []
     assert remove(meter.hub.app.state.hub) == 0

@@ -1254,7 +1254,7 @@ def test_a_refused_login_nobody_names_keeps_its_need_and_its_record(store_dsn: s
         found = renewer(env, endpoint)
         await found.tick(BY_ID, NOW)
         await found.tick(addressed(ORG_A), NOW + 1)
-        await found._report(ORG_A, [dead], NOW + 10 * need.LOGIN_S, tokens=True)
+        await found._report(ORG_A, [dead], NOW + 86_400, tokens=True)
         assert await needs(env) == [(dead, {"cause": "renewal_failed", "blocker": "manual"})]
 
     run_org(store_dsn, body)
@@ -1267,11 +1267,10 @@ def test_the_version_named_is_the_judged_one(store_dsn: str) -> None:
         record = hub.add({"kind": "oauth_login", "name": "Seat"}, owner=ORG_A, kind=KIND)
         found = renewer(env, endpoint)
         await found.tick(addressed(ORG_A), NOW)
-        since = found.facts[record][1].empty_since
-        assert since is not None
+        assert found.facts[record][1].empty
         hub.add(org_login("new", LATER), owner=ORG_A, kind=KIND, version=2, record_id=record)
         found.sent.clear()
-        await found._report(ORG_A, [record], since + need.LOGIN_S, tokens=True)
+        await found._report(ORG_A, [record], NOW + 1, tokens=True)
         assert (await needs(env))[-1] == (record, INCOMPLETE)
 
     run_org(store_dsn, body)
@@ -1280,18 +1279,14 @@ def test_the_version_named_is_the_judged_one(store_dsn: str) -> None:
 def test_a_record_of_the_second_program_waits_for_the_address_round_and_counts_as_unfinished(store_dsn: str) -> None:
     async def body(env: Env, endpoint: Endpoint, hub: SubscriptionHub) -> None:
         record = hub.add({"kind": "oauth_login", "name": "Seat"}, owner=ORG_A, kind=KIND)
-        written = hub.served[record].record["header"]["ts"]
         need.judged(env.context)[ORG_A] = {}
         found = renewer(env, endpoint)
         await found.tick(addressed(ORG_A), NOW)
         assert await needs(env) == []
         need.judged(env.context)[ORG_A] = {record: 1}
-        since = found.facts[record][1].empty_since
-        assert since is not None
-        assert time_text(since) == written
-        await found._report(ORG_A, [record], since + need.LOGIN_S - 1, tokens=True)
-        await found._report(ORG_A, [record], since + need.LOGIN_S, tokens=True)
-        assert await needs(env) == [(record, None), (record, INCOMPLETE)]
+        await found._report(ORG_A, [record], NOW + 1, tokens=True)
+        await found._report(ORG_A, [record], NOW + 2, tokens=True)
+        assert await needs(env) == [(record, INCOMPLETE)]
 
     run_org(store_dsn, body)
 

@@ -227,7 +227,7 @@ def test_a_setup_token_is_named_by_the_providers_profile(store_dsn: str) -> None
 
 
 @pytest.mark.parametrize("answer", [httpx.Response(403), httpx.Response(200, json={"account": {}})])
-def test_a_record_nobody_names_is_reported_by_its_id_and_asked_again_after_a_day(
+def test_a_record_nobody_names_is_reported_by_its_id_and_asked_about_once_per_login(
     store_dsn: str, answer: httpx.Response
 ) -> None:
     """Nothing is written for it - never an empty address -, and its owner logs it in again."""
@@ -236,10 +236,14 @@ def test_a_record_nobody_names_is_reported_by_its_id_and_asked_again_after_a_day
         record = hub.add(subscription_body(email=None), owner=ALICE)
         routes.owner_due.add(record)
         await synced(env)
-        for at, asked in ((NOW, 1), (NOW + POLL_S, 1), (NOW + addresses.ABSENT_S + 1, 2)):
+        for at in (NOW, NOW + POLL_S, NOW + 100 * POLL_S):
             await writer.tick(DESIRED, [ALICE], at)
-            assert (routes.puts, len(seen)) == ([], asked)
-            assert env.log().count(f"runner.quota address_unknown id={record}\n") == asked
+            assert (routes.puts, len(seen)) == ([], 1)
+            assert env.log().count(f"runner.quota address_unknown id={record}\n") == 1
+        hub.add(subscription_body(email=None), owner=ALICE, version=2, record_id=record)
+        await synced(env)
+        await writer.tick(DESIRED, [ALICE], NOW + 101 * POLL_S)
+        assert (routes.puts, len(seen)) == ([], 2)
 
     run(store_dsn, body, answer)
 
@@ -256,7 +260,7 @@ def test_a_marked_record_nobody_names_needs_a_login_until_its_address_is_stored(
         takes = {**DESIRED, "subscriptions": {"api": 10, "outcomes": True, "addresses": True}}
 
         def wanted(record_id: str, version: int = 1, state: dict[str, Any] = takes) -> need.Need | None:
-            return need.with_address(env.context, state, (ALICE, record_id, version), None, found=WORKS, now=NOW)
+            return need.with_address(env.context, state, (ALICE, record_id, version), None, found=WORKS)
 
         assert wanted(record) is None
         for at in (NOW, NOW + POLL_S):  # asked at the provider once, needed in every round
@@ -264,7 +268,7 @@ def test_a_marked_record_nobody_names_needs_a_login_until_its_address_is_stored(
             assert wanted(record) == need.Need("address_unknown", "manual")
         assert (wanted(unmarked), wanted(record, 2), wanted(record, state=DESIRED)) == (None, None, None)
         token = need.Need("token_refused", "manual")
-        assert need.with_address(env.context, takes, (ALICE, record, 1), token, found=WORKS, now=NOW) == token
+        assert need.with_address(env.context, takes, (ALICE, record, 1), token, found=WORKS) == token
         routes.owner_due.clear()  # a client stored it
         await writer.tick(takes, [ALICE], NOW + 2 * POLL_S)
         assert wanted(record) is None

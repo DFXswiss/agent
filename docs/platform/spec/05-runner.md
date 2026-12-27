@@ -4084,7 +4084,7 @@ platform budget counts the pending cost (§10.2), every pending item besides the
   That is the address sealed for each organization the hub names due under the newest `OK` it holds, and for the record's owner (`owner_due`) under the `CK` epoch of the record.
   It asks the hub when it holds a new version of a record and every 900 s.
   The address is the one the record names, for the second program the one of its access token first; where it names none, the owner's address the hub holds under an older epoch is opened with that epoch's `CK` and sealed again;
-  a record of the first program without either is asked for at the provider's profile endpoint, at most once per version and 24 h.
+  a record of the first program without either is asked for at the provider's profile endpoint, once per version: another login is asked about anew.
   An address the record names is stored whatever became of its login.
   When nothing names an address, nothing is written: the log names the record (`address_unknown id=…`), and a record the hub holds no address of is reported with the need `address_unknown` (§10.6a).
   The provider names no address only when it answers so: `401`/`403` (no right to the profile) or a profile without one; a transport error, `429`, `5xx` or a malformed document is no answer.
@@ -4198,11 +4198,12 @@ from the usage endpoint's answer (`quota/need.py`):
   token is renewed before its end (§10.6), a record logged out by its owner needs nothing.
   `address_unknown` (ADR-1892 §6e): the hub marks the record `owner_due`, and neither the record nor the provider names its account's address (§10.6); its owner logs it in once.
   Its blocker is `manual`; it yields to every cause of the token, and starts neither a login of the platform nor an alert.
-  `login_incomplete` (ADR-1892 §6e, blocker `manual`, before every other cause): the record is no subscription, and **the hub removes it**.
-  It names the `version` of the record the device opened, and no other cause does, and its item always names the `subscription_id`, also of a primary record: the hub removes nothing while another version is stored, whatever the device's clock says.
+  `login_incomplete` (ADR-1892 §6e, blocker `manual`, before every other cause): the record holds no login and nothing a login left.
+  The device says only that, in the round it opened the record; **the hub decides** when no login can fill it any more, and removes it.
+  It names the `version` of the record the device opened, and no other cause does, and its item always names the `subscription_id`, also of a primary record: the hub removes nothing while another version is stored, and it reads the record's age from its own time, never from the device's.
   The version and the judged body are of one cached row, read once: a login stored before the report leaves the older number in it, so the report changes nothing.
   Without a known version there is no such report.
-  - Its login never completed: the opened record is still its first version, holds no login and nothing a login left (no `relogin`, `expires_at`, `scopes`, plan or account, and no kind of a pasted token), and it is older than 30 minutes, so no login that could fill it still runs.
+  - The opened record is still its first version, holds no login and nothing a login left (no `relogin`, `expires_at`, `scopes`, plan or account, and no kind of a pasted token).
     A record logged out by its owner keeps what its login left, so it is never one.
   - A login that completed and has ended since - its renewal refused, its token over - is never one, also when nobody names its address: the record keeps its name, use and history and waits for its owner's login.
 - **blocker** - what stops the platform: none (the platform logs it in again itself, §11.7), `mailbox_missing`,

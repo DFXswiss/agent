@@ -300,15 +300,13 @@ class FurtherPoller:
         mailbox = await self.can_sign_in(item, now)
         return need.judge(found, now, refused=refused, mailbox=mailbox, failed=self.blocker(item))
 
-    async def reported(
-        self, item: subscriptions.Subscription, wanted: need.Need | None, now: float
-    ) -> need.Need | None:
+    async def reported(self, item: subscriptions.Subscription, wanted: need.Need | None) -> need.Need | None:
         """The need the hub is told, given what the record's token needs (`need.with_address`)."""
         found = await self.facts_of(item)
         if found is None:
             return wanted
         record = (item.owner, item.id, item.version)
-        return need.with_address(self.context, self.desired, record, wanted, found=found, now=now)
+        return need.with_address(self.context, self.desired, record, wanted, found=found)
 
     async def attend(self, item: subscriptions.Subscription, now: float) -> None:
         """Start the platform's own login when it is due and possible, and report a record without token that must
@@ -328,7 +326,7 @@ class FurtherPoller:
         if found.token:
             return
         need.watch_for(self.context, "further").mark(item.id, wanted, now, measured=False)
-        wanted = await self.reported(item, wanted, now)
+        wanted = await self.reported(item, wanted)
         if self.sent.get(item.id) == (item.version, wanted):
             return
         self.sent[item.id] = (item.version, wanted)
@@ -502,7 +500,7 @@ class FurtherPoller:
             return found
         wanted = await self.need_of(item, now, refused=refused)
         need.watch_for(self.context, "further").mark(item.id, wanted, now, measured=not refused)
-        wanted = await self.reported(item, wanted, now)
+        wanted = await self.reported(item, wanted)
         if wanted is not None:
             found["need"] = wanted.body()
             self.line(f"need id={item.id} cause={wanted.cause} blocker={wanted.blocker}")

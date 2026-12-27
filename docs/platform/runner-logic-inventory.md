@@ -79,11 +79,11 @@ Since rule [E-96](KONZEPT.md#e-96) (2026-12-22) what a package of this inventory
 | Risk | moves | removed | stays | total |
 |---|---|---|---|---|
 | high | 139 | 16 | 4 | 159 |
-| medium | 194 | 29 | 14 | 237 |
+| medium | 193 | 29 | 14 | 236 |
 | low | 92 | 24 | 92 | 208 |
-| total | 425 | 69 | 110 | 604 |
+| total | 424 | 69 | 110 | 603 |
 
-604 items in 1052 modules; 538 modules decide nothing (their line in the module table names why).
+603 items in 1052 modules; 538 modules decide nothing (their line in the module table names why).
 The figures were counted again from the summary and the module table on 2026-12-21, when the four items RG-01 to RG-04 (the GitHub gates, [additions-github-gates.md](runner-logic-inventory/additions-github-gates.md), ADR-1932) were added; their line numbers refer to b4a8ee6, and six module lines that had called them "decides no work" name them now.
 The item AP-01 (the admission of an admin's private organization's order, [additions-admin-private.md](runner-logic-inventory/additions-admin-private.md), ADR-1907) has the verdict `stays`; its line numbers refer to the head of #1907 that adds it, and the four modules it names had a line already.
 AP-01 also names `src/agent_runner/model/ordered.py` (`_program_org`, `_served_opened`): the session's device opens an organization's subscription of the second program and admits the record of an organization the private organization is served for by the same check; its module line names AP-01 beside MQ-33.
@@ -112,7 +112,7 @@ On 2026-12-27 #3146 added the module line of `src/agent_runner/workvm/runkeep.py
 On 2026-12-27 #3228 added the module lines of `src/agent_runner/operations/pull_note.py` and `src/agent_runner/queries/notes.py` (#2925), neither of which names an item, and removed the second line of `src/agent_runner/workvm/runkeep.py`: 603 items, 1042 module lines, of which 529 name no item.
 On 2026-12-27 #3351 added the module line of `src/agent_runner/runplace/shutdown.py`, which names no item: 603 items, 1043 module lines, of which 530 name no item.
 On 2026-12-27 #3422 added the module line of `src/agent_runner/github/rights.py` (#3069), which names no item, and counted the module table again, with module lines no count above included: 603 items, 1049 module lines, of which 536 name no item.
-On 2026-12-27 #3327 added the item MQ-56 (when a record counts as one whose login never completed, medium, moves, WP-24), a new decision of the device; the module line of `src/agent_runner/quota/need.py` names it: 604 items, 1052 module lines, of which 538 name no item.
+On 2026-12-27 #3327 counted the module table again and added no item: the device reports that a record holds no login and nothing a login left, and the hub decides when it goes (ADR-1892 section 6e): 603 items, 1052 module lines, of which 538 name no item.
 The items of the handover of test runs and CI checks (EA-01 to EA-04) and of the log upload (CT-11) are removed with their code:
 the hub stores no copy of code (owner decision of 2026-12-12, ADR-631 and ADR-080, addenda).
 Their modules (`src/agent_runner/handover/`, `src/agent_runner/contexts/logs.py`) are gone and have no line in the module table.
@@ -2539,13 +2539,6 @@ covers that.
   - Kind: policy-check, estimate
   - Where: `src/agent_runner/quota/need.py` `cause` (102), `judge` (117), `judge_primary` (126); `src/agent_runner/quota/further.py` `FurtherPoller.need_of` (264); `src/agent_runner/quota/subscription.py` `SubscriptionPoller.with_need` (284)
   - Decides: the cause and blocker shown to the person (expiring within 6 h, expired, refused, renewal failed; mailbox missing, human check, login failed, manual).
-  - Package: WP-24
-- ID: MQ-56
-  - Risk: medium
-  - Verdict: moves
-  - Kind: threshold
-  - Where: `src/agent_runner/quota/need.py` `unfinished`, `LOGIN_S`
-  - Decides: a record without a login and without anything a login left counts as one whose login never completed once it is 1800 s old, twice the life of a login request; the hub removes it (`login_incomplete`, ADR-1892 section 6e).
   - Package: WP-24
 - ID: RV-01
   - Risk: medium
@@ -6377,7 +6370,7 @@ covers that.
 - Module: `src/agent_runner/quota/further.py`
   - Items: MQ-47, MQ-49, MQ-50, MQ-51, MQ-52
 - Module: `src/agent_runner/quota/need.py`
-  - Items: MQ-49, MQ-56
+  - Items: MQ-49
 - Module: `src/agent_runner/quota/openrouter.py`
   - Items: MQ-47
 - Module: `src/agent_runner/quota/operator.py`

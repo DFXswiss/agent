@@ -576,7 +576,7 @@ def org_list(account: Account, args: Any, _context: Context) -> dict[str, Any]:
             body.clear()
         except subscriptions.Unverifiable as error:
             entry["unverifiable"] = error.code
-        # the one name of the row, as the page's list of the organization names it (`recordTitle` of the web)
+        # the one name of the row, as the page's list of the organization names it (`titleById` of the web)
         if opened is not None and entry.get("email") is None:
             entry["email"] = subaddresses.stored_address(opener, owner, stored.get(record_id), opened)
         subaddresses.needs_login(entry, subsummary.login_command(record_id))

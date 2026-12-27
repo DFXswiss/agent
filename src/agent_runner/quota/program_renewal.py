@@ -400,7 +400,7 @@ class ProgramRenewer:
             version, found = known
             token = need.judge_primary(found, now, refused=False) if tokens else None
             record = (owner, record_id, version)
-            wanted = need.with_address(self.context, self.desired, record, token, found=found, now=now)
+            wanted = need.with_address(self.context, self.desired, record, token, found=found)
             before = self.sent.get(record_id)
             if before is not None and before[1] == wanted and (wanted is None or before[0] == version):
                 continue

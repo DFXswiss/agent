@@ -21,8 +21,9 @@ record has its address when it is first listed:
   profile endpoint with its own token (`account.read_address`). The address the hub already holds for the owner under
   an older epoch is opened with that epoch's key and sealed again (`_stored`): a rotated key never makes a record
   nameless, whatever became of its login. When nothing names one, nothing is written and the
-  record is logged by its ID (`address_unknown id=…`), at most once per version and `ABSENT_S`: its owner logs it
-  in again. While the hub holds no address of such a record, the readings report it with the need `address_unknown`
+  record is logged by its ID (`address_unknown id=…`), once per version, since the same login gets the same answer: its
+  owner logs it in again. While the hub holds no address of such a record, the readings report it with the need
+  `address_unknown`
   (`need.unnamed`, `need.with_address`). An address the record names is stored whatever became of its login;
 - **before the reading**: the versions this round judged are kept (`need.judged`), and a version it has not judged is
   read only after the next round (`need.waits`). When the hub or the provider gives no answer about a new version of a
@@ -61,8 +62,6 @@ from agent_runner.sync.http import HubRefusal, HubTransportError
 from agent_runner.sync.runtime import runtime
 
 ATTRIBUTE = "quota_address_writer"
-ABSENT_S = 24 * 3600.0
-"""How long the answer of a provider that names no address of a record version holds before it is asked again."""
 
 
 @dataclass
@@ -77,8 +76,8 @@ class AddressWriter:
     usage_url: str = ""
     client: ClientFactory = default_client
     owners: dict[str, OwnerView] = field(default_factory=dict)
-    absent: dict[str, tuple[int, float]] = field(default_factory=dict)
-    """Record ID -> (the version whose provider named no address, when it is asked again)."""
+    absent: dict[str, int] = field(default_factory=dict)
+    """Record ID -> the version whose provider named no address: another login is asked about anew."""
     unread: dict[str, int] = field(default_factory=dict)
     """Record ID -> the version whose provider gave no answer."""
 
@@ -133,14 +132,14 @@ class AddressWriter:
         except (HubRefusal, HubTransportError, wire.ResponseInvalid):
             view.versions = {}  # asked again with the next round
             raise
-        unnamed = await self._listed(sync, listed, held, now)
+        unnamed = await self._listed(sync, listed, held)
         kept = {name: before[name] for name in before if self.unread.get(name) == versions.get(name, 0)}
         need.unnamed(self.context)[owner] = {**kept, **unnamed}
         judged[owner] = {name: version for name, version in versions.items() if kept.get(name, version) == version}
         if len(judged[owner]) < len(versions):
             view.versions = {}  # a version that still waits for its reading is asked about with the next round
 
-    async def _listed(self, sync: Any, listed: list[Any], held: dict[str, Subscription], now: float) -> dict[str, int]:
+    async def _listed(self, sync: Any, listed: list[Any], held: dict[str, Subscription]) -> dict[str, int]:
         """Write what the hub's list names due; the marked records nobody names, with their versions."""
         for record_id in held:
             self.unread.pop(record_id, None)  # only an answer missing in this round counts
@@ -154,13 +153,13 @@ class AddressWriter:
             if item is None or not (due or own):
                 continue
             try:
-                email = await self._address(item, now, kept)
+                email = await self._address(item, kept)
                 if email is not None:
                     await self._write(sync, item, due, email, own=own)
             except (HubRefusal, HubTransportError, cache.CredentialUnavailable) as exc:
                 self.owners[item.owner].versions = {}  # asked again with the next round
                 self.line(f"address_failed id={record_id} error={type(exc).__name__}")
-            if own and kept is None and self.absent.get(item.id, (0, 0.0))[0] == item.version:
+            if own and kept is None and self.absent.get(item.id) == item.version:
                 unnamed[item.id] = item.version
         return unnamed
 
@@ -180,9 +179,9 @@ class AddressWriter:
             self.line(f"address_unopened id={item.id} error={type(exc).__name__}")
             return None
 
-    async def _address(self, item: Subscription, now: float, kept: object) -> str | None:
+    async def _address(self, item: Subscription, kept: object) -> str | None:
         """The record's address (`kept`: the one the hub holds, `_stored`); None while the provider gives no answer, and
-        for a record that names none (logged once per version and `ABSENT_S`, module docstring)."""
+        for a record that names none (logged once per version, module docstring)."""
         async with subscriptions.opened(self.context, item) as body:
             token, email = body.get("token"), body.get("email")
         named = token_address(token) if item.kind == PROGRAM_KIND else None
@@ -191,8 +190,7 @@ class AddressWriter:
         stored = await self._stored(item, kept)
         if stored is not None:
             return stored
-        waits = self.absent.get(item.id)
-        if waits is not None and waits[0] == item.version and now < waits[1]:
+        if self.absent.get(item.id) == item.version:
             return None
         known, found = True, None
         if item.kind != PROGRAM_KIND and isinstance(token, str) and token:
@@ -202,7 +200,7 @@ class AddressWriter:
         if found is not None:
             self.absent.pop(item.id, None)
         elif known:
-            self.absent[item.id] = (item.version, now + ABSENT_S)
+            self.absent[item.id] = item.version
             self.line(f"address_unknown id={item.id}")
         return found
 

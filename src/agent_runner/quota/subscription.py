@@ -360,7 +360,7 @@ class SubscriptionPoller:
             return
         opened, record_id, found = known
         record = (owner, record_id, opened)
-        wanted = need.with_address(self.context, self.desired, record, None, found=found, now=now)
+        wanted = need.with_address(self.context, self.desired, record, None, found=found)
         if wanted is not None:
             item = {"owner_id": owner, "unavailable": True, "fetched_at": time_text(now)}
             item |= self._named(wanted, record_id)
@@ -380,7 +380,7 @@ class SubscriptionPoller:
         wanted = need.judge_primary(found, now, refused=refused)
         need.watch_for(self.context, "primary").mark(record_id, wanted, now, measured=not refused)
         record = (owner, record_id, opened)
-        wanted = need.with_address(self.context, self.desired, record, wanted, found=found, now=now)
+        wanted = need.with_address(self.context, self.desired, record, wanted, found=found)
         if wanted is None:
             return item
         self.line(f"need owner={owner} cause={wanted.cause} blocker={wanted.blocker}")

@@ -389,10 +389,13 @@ This section replaces every sentence of sections 6c and 6d that names a missing 
 
 **A login that never completed.**
 
-- A record that holds no login and nothing a login left, older than any login that could still fill it, is no subscription (`login_incomplete`), and the job `subscriptions.unfinished` removes it within seconds, with the audit row `credential.delete` of the hub.
+- A record that holds no login and nothing a login left is no subscription (`login_incomplete`): it is in no list from the device's report on.
+  The job `subscriptions.unfinished` removes it, with the audit row `credential.delete` of the hub, within seconds once it is 30 minutes old: twice the 15 minutes a login request lives, so no login can fill it any more.
+- The device reports only the fact, in the round it opened the record; the 30 minutes and the removal are the hub's, by its own time ([E-76](../KONZEPT.md#e-76)).
+- The removal is a recorded exception to [E-66](../KONZEPT.md#e-66) (addition of 2026-12-27).
 - A login that completed is never one, also after it ended or was refused: nothing it left is ever removed by the platform.
   Only the first version of a record proves that no login completed; one that was written again since - for example by the withdrawal of a pool secret - stays.
-- `login_incomplete` holds for every record, not only a marked one, and names the ID and the version of the record the device opened: the hub compares versions, never times, so a login stored meanwhile stays.
+- `login_incomplete` holds for every record, not only a marked one, and names the ID and the version of the record the device opened: the hub removes that version alone, so a login stored meanwhile stays.
   A provider that does not answer, or a record the device cannot open, is never a reason to remove one.
 - The job `subscriptions.addresses` logs the ID of each record that still has no address and their count, never an address.
 

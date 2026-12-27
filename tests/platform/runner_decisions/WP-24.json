@@ -1,19 +1,15 @@
 {
-  "ceiling": 17,
+  "ceiling": 16,
   "names": {
     "agent_runner.credentials.cache": {
       "PUT_ATTEMPTS": "CR-06"
-    },
-    "agent_runner.quota.addresses": {
-      "ABSENT_S": "MQ-47"
     },
     "agent_runner.quota.further": {
       "EARLY_RETRY_S": "MQ-47",
       "RETRY_S": "MQ-50"
     },
     "agent_runner.quota.need": {
-      "EXPIRING_S": "MQ-49",
-      "LOGIN_S": "MQ-56"
+      "EXPIRING_S": "MQ-49"
     },
     "agent_runner.quota.openrouter": {
       "STALE_S": "MQ-47"

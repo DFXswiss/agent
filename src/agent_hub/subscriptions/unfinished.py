@@ -3,10 +3,11 @@ completed, and a record from before whose account nobody can name. No list, coun
 
 The hub opens no record, so the device that measures its owner says what it is (`agent_runner.quota.need`):
 
-- `INCOMPLETE`: the login of the record never completed - it holds none, and nothing one left. Nothing of it can be
-  used or shown, so the job `subscriptions.unfinished` removes it (`remove`), with the audit row of every removal of a
-  record (`credential.delete`, the hub as actor). The report names the version of the record the device opened and
-  counts for that version alone, never by a time: a login stored meanwhile stays.
+- `INCOMPLETE`: the record holds no login, and nothing one left. Nothing of it can be used or shown, so it is in no
+  list from the report on. The device says only that; the hub decides when its login can not complete any more: once
+  the stored version is `LOGIN` old by the hub's own time, the job `subscriptions.unfinished` removes the record
+  (`remove`), with the audit row of every removal of a record (`credential.delete`, the hub as actor). The report names
+  the version of the record the device opened and counts for that version alone: a login stored meanwhile stays.
 - `ADDRESS_UNKNOWN`: nobody names the account of the record. It stays, and a login that works serves its sessions; its
   owner is told to log it in again (`subscription.attention`), and that login stores the address. One whose login has
   ended keeps the need of its token instead and is never removed either.
@@ -19,6 +20,7 @@ listed again. Neither cause is a need an answer names (`CAUSES`), since no answe
 from __future__ import annotations
 
 import logging
+from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -33,9 +35,12 @@ from agent_hub.subscriptions.outcomes import INCOMPLETE
 
 Connection = psycopg.Connection[Any]
 LOG = logging.getLogger("agent_hub")
+LOGIN = timedelta(minutes=30)
+"""How long after its record was stored a login may still complete: twice the 15 minutes a login request lives. A client
+from before writes the record first, and it never loses the record while that login runs."""
 MOST = 50
 """The most records one pass removes, each in its own transaction; the next pass takes the rest."""
-_REPORTED = f"n.cause = '{INCOMPLETE}' AND n.record_version = c.version"
+_REPORTED = f"n.cause = '{INCOMPLETE}' AND n.record_version = c.version AND c.updated_at <= %s"
 FOUND = (
     "SELECT n.credential_id FROM hub.subscription_need n JOIN hub.credential c ON c.id = n.credential_id"
     f" WHERE {_REPORTED} ORDER BY n.credential_id LIMIT %s"
@@ -56,7 +61,7 @@ def _remove(context: Any, record: UUID) -> bool:
         if identity is None:
             return False
         records.lock_owner(connection, identity.owner.id, identity.owner.kind)
-        if connection.execute(STILL, (record,)).fetchone() is None:
+        if connection.execute(STILL, (record, now - LOGIN)).fetchone() is None:
             return False
         change = records.delete_identity(
             connection, identity, actor=None, now=now, root_key=context.config.platform_root_key
@@ -74,6 +79,7 @@ def _remove(context: Any, record: UUID) -> bool:
 
 def remove(context: Any) -> int:
     """One pass of the job `subscriptions.unfinished`; the number of records removed."""
+    before: datetime = context.clock() - LOGIN
     with transaction(context.pool) as connection:
-        found = [UUID(str(row[0])) for row in connection.execute(FOUND, (MOST,)).fetchall()]
+        found = [UUID(str(row[0])) for row in connection.execute(FOUND, (before, MOST)).fetchall()]
     return sum(_remove(context, record) for record in found)
