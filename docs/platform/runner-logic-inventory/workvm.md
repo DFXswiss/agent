@@ -31,6 +31,7 @@
 - `src/agent_runner/workvm/sync.py` | WV-34, WV-42
 - `src/agent_runner/workvm/tasks.py` | WV-45
 - `src/agent_runner/workvm/testrun.py` | WV-01, WV-03, WV-17, WV-23, WV-27
+- `src/agent_runner/workvm/unsaved.py` | WV-15
 - `src/agent_runner/workvm/volume.py` | WV-22
 
 ## Items
@@ -245,6 +246,7 @@
 - adr538: none
 - risk: high
 - since WP-00 (2026-12-21, #1966): the hub sends `decisions.idle.workvm_s` and `decisions.idle.workvm_keep_stopped_s`; the two settings are not read.
+- since #2959 (2026-12-26): `WorkVms.give_back_pass` deletes the stopped VM of a suspended session earlier when it held nothing unsaved (`agent_runner.workvm.unsaved`) and the session's checkpoint is complete; the device decides it, because only it sees the content of the VM, and it only shortens the hub's keep time.
 
 ### WV-16  Warm pool
 - where: `src/agent_runner/workvm/manager.py` `WorkVms.pool_pass` (1939), `WorkVms._from_pool` (1859)
@@ -344,7 +346,7 @@
 - where: `src/agent_runner/workvm/manager.py` `WorkVms.reconcile` (3124), `WorkVms._take_up` (3189), `WorkVms._adoptable` (3225), `WorkVms._adopt` (3229); `testrun.py` `TestRuns.reconcile` (579), `TestRuns._salvage` (645)
 - names: `agent_runner.workvm.manager:WorkVms.reconcile`, `agent_runner.workvm.manager:WorkVms._take_up`, `agent_runner.workvm.manager:WorkVms._adoptable`, `agent_runner.workvm.manager:WorkVms._adopt`, `agent_runner.workvm.manager:OWNED_SCOPES`, `agent_runner.workvm.testrun:TestRuns.reconcile`
 - kind: policy-check, choose
-- decides: after a restart, task and session VMs are taken up again; run, browser, login and CI VMs are deleted; every running test run ends `error` (`restart`) and is never run again; waiting requests are dropped.
+- decides: after a restart, task and session VMs are taken up again; browser, login and CI VMs are deleted; a test run whose VM and job still run goes on, another one ends `error` (`restart`) and its operation runs it again within its attempts (ADR-3021); waiting requests are dropped.
 - inputs: local rows, Lima listings.
 - hub knows today: the outcome (the operation fails `timeout`, sealed events).
 - two devices differ: a release restart kills running test runs on the restarted device only; versions differ on what is adopted.
@@ -637,10 +639,10 @@
 - risk: low
 
 ### WV-45  Cadence and order of the housekeeping passes
-- where: `src/agent_runner/workvm/tasks.py` `run_workvm` (62), `run_workvm_health` (99), `INTERVAL` (31), `HEALTH_INTERVAL` (96), `run_workvm_disk` (116), `DISK_INTERVAL` (112)
-- names: `agent_runner.workvm.tasks:run_workvm`, `agent_runner.workvm.tasks:run_workvm_health`, `agent_runner.workvm.tasks:INTERVAL`, `agent_runner.workvm.tasks:HEALTH_INTERVAL`, `agent_runner.workvm.tasks:run_workvm_disk`, `agent_runner.workvm.tasks:DISK_INTERVAL`
+- where: `src/agent_runner/workvm/tasks.py` `run_workvm` (65), `run_workvm_health` (106), `INTERVAL` (34), `HEALTH_INTERVAL` (103), `run_workvm_disk` (123), `DISK_INTERVAL` (119), `run_workvm_placed` (136), `run_workvm_proof`, `PROOF_INTERVAL`
+- names: `agent_runner.workvm.tasks:run_workvm`, `agent_runner.workvm.tasks:run_workvm_health`, `agent_runner.workvm.tasks:INTERVAL`, `agent_runner.workvm.tasks:HEALTH_INTERVAL`, `agent_runner.workvm.tasks:run_workvm_disk`, `agent_runner.workvm.tasks:DISK_INTERVAL`, `agent_runner.workvm.tasks:run_workvm_placed`, `agent_runner.workvm.tasks:PROOF_INTERVAL`
 - kind: schedule
-- decides: that guard, browser idle, idle, pressure, slot, sweep and pool passes run every 60 s in that order, health every 30 s, and the slots' disk answers (`workvm_disk`, #1855) every 15 s.
+- decides: that guard, browser idle, idle, pressure, slot, sweep and pool passes run every 60 s in that order, the pass of the placed work VMs (`workvm_placed`, ML-18) every 60 s beside them, health every 30 s, the slots' disk answers (`workvm_disk`, #1855) every 15 s, a look every 5 s for a proof an update asks for (`workvm/proof.py`).
 - inputs: constants.
 - hub knows today: nothing.
 - two devices differ: none that matters.

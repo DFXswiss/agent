@@ -67,6 +67,7 @@ from agent_hub.crypto.encoding import parse_time
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
+from agent_hub.events.routes import parse_count
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.orgs import rights
@@ -138,18 +139,22 @@ def _id(name: str, value: str | None) -> UUID | None:
         raise _invalid(name) from None
 
 
-def _rows(value: str | None) -> int | None:
-    """The query `limit`, from 1 to `read.ROWS_MAX`, else `400 request_invalid` at `/limit`; None without it."""
-    if value is None:
-        return None
-    if NUMBER_RE.fullmatch(value) is None or int(value) > read.ROWS_MAX:
-        raise _invalid("limit")
-    return int(value)
-
-
 def _repo(value: str | None) -> str | None:
     """The query `repo`: an `owner/name` in any case, or an alias."""
     return None if value is None else cast(str, _match("repo", value, REPO_RE, ALIAS_RE)).lower()
+
+
+def _limit(value: str | None, maximum: int) -> int | None:
+    """`limit` of the query, the rows of the answer from 1 to `maximum`, else `400 request_invalid` at `/limit`; None
+    without it: the read's own page."""
+    if value is None:
+        return None
+    if len(value) > len(str(maximum)):  # Python does not convert thousands of digits
+        raise _invalid("limit")
+    try:
+        return parse_count(value, maximum, 1, maximum)
+    except HubError:
+        raise _invalid("limit") from None
 
 
 def _since(value: str | None) -> datetime | None:
@@ -234,7 +239,7 @@ async def get_summary(
         show=_choice("show", show, read.SHOWS),
         repo=_repo(repo),
         sort=_choice("sort", sort, read.SORTS),
-        limit=_rows(limit),
+        limit=_limit(limit, read.ROWS_MAX),
     )
     decides = context.config.features.enabled(features.RECORDS_DECIDE)
     return await _read(
@@ -277,7 +282,7 @@ async def get_pulls(
         ignored=_flag("ignored", ignored) is True,
         after=_id("after", after),
     )
-    rows, counted = _rows(limit), _choice("total", total, ("true",)) is not None
+    rows, counted = _limit(limit, read.ROWS_MAX), _choice("total", total, ("true",)) is not None
     if counted and rows is None:
         raise _invalid("total")  # a count goes only with a short page (`read.ROWS_MAX`)
     decides = context.config.features.enabled(features.RECORDS_DECIDE)
@@ -382,12 +387,19 @@ def _age(value: str | None) -> str | None:
     query_features=AGED,
 )
 async def get_open_counts(
-    context: Context, principal: CurrentPrincipal, org: str, *, person: str | None = None, age: str | None = None
+    context: Context,
+    principal: CurrentPrincipal,
+    org: str,
+    *,
+    person: str | None = None,
+    age: str | None = None,
+    limit: str | None = None,
 ) -> dict[str, Any]:
     now, wanted, older = context.clock(), _id("person", person), _age(age)
+    size = _limit(limit, overview.MAX_REPOS)
 
     def work(connection: Any, org_id: UUID, user: UUID) -> dict[str, Any]:
-        return overview.counts(connection, org_id, now, _person(connection, org_id, user, wanted), older)
+        return overview.counts(connection, org_id, now, _person(connection, org_id, user, wanted), older, limit=size)
 
     return await _read(context, principal, org, "open_counts", work)
 
@@ -451,6 +463,7 @@ async def get_open_all(
     age: str | None = None,
     sort: str | None = None,
     after: str | None = None,
+    limit: str | None = None,
 ) -> dict[str, Any]:
     """Every open pull request of the repositories of the overview setting (`agent_hub.pulls.every`, ADR-1516 section
     10), only while the feature `pulls_one_page` is on: off, the route does not exist. Its `age` is the page's age
@@ -467,6 +480,7 @@ async def get_open_all(
         age=_choice("age", age, tuple(ages)),
         sort=_choice("sort", sort, every.SORTS) or "newest",
         after=_id("after", after),
+        limit=_limit(limit, every.OPEN_ALL_MAX),
     )
     now, decides = context.clock(), context.config.features.enabled(features.RECORDS_DECIDE)
     return await _read(

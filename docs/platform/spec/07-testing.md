@@ -1119,6 +1119,9 @@ pull request (`scripts/agent_ci_check.py`, [ADR-817](../adr/817-ci-never-queues-
 - Workflow: `heavy-results.yml`
   - Trigger: manual only, by a person
   - Jobs: `commit` fixes the tested commit of develop; one call per heavy suite and of `platform-hub-volume.yml`; `enter` enters the reports in `docs/platform/test-results.csv` without a write right; `open` runs no code of that commit, checks the file and opens the pull request with it (CONTRIBUTING, "Heavy test suites"); one hosted job at a time
+- Workflow: `due-tests.yml`
+  - Trigger: manual only, by a person or on a person's order, on any branch, with the optional input `runs` ([ADR-2968](../adr/2968-the-heavy-tests-a-branch-touches-run-on-one-github-runner.md))
+  - Jobs: `due-tests` (360 minutes) names the heavy test runs with `scripts/due_tests.py select`, prepares what the workflows of their suites prepare, starts them one after the other with `scripts/due_tests.py run` and publishes the lines for `scripts/due_tests.py enter`; it commits nothing and posts no commit status
 - Workflow: `platform-heavy-results-check.yml` (`heavy results check`)
   - Trigger: manual only, by a person on `develop` who wants to know how the results stand; it holds nothing ([ADR-2559](../adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)); on any other branch it fails
   - Jobs: `check` (3 minutes) reads `docs/platform/test-results.csv` and the source of the tests at the head of that release pull request with `scripts/heavy_results_check.py --commit`, starts no test,

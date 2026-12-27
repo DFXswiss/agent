@@ -35,6 +35,7 @@ import { orgSealed } from '../../../core/work/names';
 import { typeLabel, type WorkRow } from '../../../core/work/naming';
 import { loadTypes } from '../../../core/work/types';
 import { useStore } from '../../hooks/useStore';
+import { Info, InfoField } from '../../calm/Info';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
 import { useWorkNames } from '../../work/hooks';
@@ -359,30 +360,42 @@ function CapturePlan({
         </div>
       )}
       <div className="flex flex-col gap-1">
-        <label htmlFor={`${id}-points`} className="text-sm font-medium">
-          {t('backlog.field.points')}
-        </label>
-        <input
-          id={`${id}-points`}
-          type="text"
-          inputMode="numeric"
-          className={INPUT}
-          maxLength={3}
-          value={values.points ?? ''}
-          disabled={disabled}
-          aria-invalid={invalid || undefined}
-          aria-describedby={`${id}-points-note`}
-          onChange={(event) => onChange({ ...values, points: event.target.value })}
-          data-testid="tickets.capture.points"
-        />
-        <span
-          id={`${id}-points-note`}
-          className={`text-xs ${invalid ? 'text-theme-danger-text' : 'text-theme-text-muted'}`}
-          role={invalid ? 'status' : undefined}
-          data-testid="tickets.capture.points.note"
+        <InfoField
+          info={
+            <Info topic={t('backlog.field.points')} testId="tickets.capture.points.info">
+              {t('backlog.field.points.hint')}
+            </Info>
+          }
         >
-          {t(invalid ? 'backlog.field.points.invalid' : 'backlog.field.points.hint')}
-        </span>
+          <div className="flex flex-col gap-1">
+            <label htmlFor={`${id}-points`} className="text-sm font-medium">
+              {t('backlog.field.points')}
+            </label>
+            <input
+              id={`${id}-points`}
+              type="text"
+              inputMode="numeric"
+              className={INPUT}
+              maxLength={3}
+              value={values.points ?? ''}
+              disabled={disabled}
+              aria-invalid={invalid || undefined}
+              aria-describedby={invalid ? `${id}-points-note` : undefined}
+              onChange={(event) => onChange({ ...values, points: event.target.value })}
+              data-testid="tickets.capture.points"
+            />
+          </div>
+        </InfoField>
+        {invalid && (
+          <span
+            id={`${id}-points-note`}
+            className="text-xs text-theme-danger-text"
+            role="status"
+            data-testid="tickets.capture.points.note"
+          >
+            {t('backlog.field.points.invalid')}
+          </span>
+        )}
       </div>
     </>
   );

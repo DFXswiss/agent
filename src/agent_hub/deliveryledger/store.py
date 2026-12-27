@@ -449,14 +449,13 @@ class Health:
     open_failed: int
     open_signature: int
     open_unstored: int
-    budget_unknown: bool
     ask_hold_until: datetime | None = None
     address_state: str | None = None
 
 
 HEALTH = (
     "SELECT hook, kind, compared_through, compared_at, walk_started_at IS NOT NULL, listed_at, error, error_at,"
-    " import_reason, import_at, open_failed, open_signature, open_unstored, budget_unknown, ask_hold_until,"
+    " import_reason, import_at, open_failed, open_signature, open_unstored, ask_hold_until,"
     " address_state FROM hub.gh_hook_health ORDER BY hook LIMIT %s"
 )
 
@@ -479,9 +478,8 @@ def health(connection: Any) -> list[Health]:
             int(r[10]),
             int(r[11]),
             int(r[12]),
-            bool(r[13]),
+            r[13],
             r[14],
-            r[15],
         )
         for r in rows
     ]

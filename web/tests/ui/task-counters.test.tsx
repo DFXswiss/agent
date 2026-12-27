@@ -18,7 +18,18 @@ const ANSWER = {
   by_status: { todo: 2, inProgress: 1, completed: 0 },
   by_urgency: { low: 0, normal: 2, high: 0, urgent: 1 },
   by_overview: { working: 1, waiting: 0, no_agent: 2 },
-  by_situation: { answer: 0, person: 0, merge: 1, decision: 0, stuck: 0, paused: 0, result: 1, todo: 0, working: 1 },
+  by_situation: {
+    answer: 0,
+    person: 0,
+    merge: 1,
+    decision: 0,
+    stuck: 0,
+    paused: 0,
+    pull: 0,
+    result: 1,
+    todo: 0,
+    working: 1,
+  },
   total: 3,
 };
 

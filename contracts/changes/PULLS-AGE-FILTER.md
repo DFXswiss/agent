@@ -32,13 +32,15 @@ While the switch is off the hub answers exactly as before and the web client sho
 - The job `pulls.open_history` counts them from the very rows it reads for each complete snapshot, whatever the switch, so the chart has figures once the switch is on.
 - `src/agent_hub/contexts/watch.py`, a protected path of auto-merge, is not changed.
 - The list of every open pull request reads the bound of either set in its one statement (`agent_hub.pulls.every.HOURS`) with the same definition of age; the route chooses the set by the switch.
-- Its timing with each age alone and with a person is entry M68 of `docs/platform/hub-call-inventory.md`: at most 21.3 ms per request, 0 over 100 ms.
+- Its timing with each age alone and with a person is in `docs/platform/hub-call-inventory/V-PR2829.md` (until #2829 entry M68): at most 21.3 ms per request, 0 over 100 ms.
 - Tests: `tests/platform/hub/pulls/routes/test_age_filter.py`, `tests/platform/hub/contexts/test_pr_age_filter.py`, `tests/platform/hub/pulls/routes/test_pulls_open_all.py`, the timing in `tests/platform/hub/pulls/routes/test_pulls_open_all_timing.py`.
 
 ## Clients
 
 - The web client reads the switch from `GET /v1/config` and shows and sends the age only while `pulls_one_page` is on as well (`pullsAgeFilterActive`); with the one page off, the former pages send no `age`.
 - On, the filter "Age" (All, > 24h, > 3d, > 7d) stands beside "Responsible person" at the top of `/o/:org/pulls` (`web/src/ui/screens/open-pulls/age.tsx`); the choice stands in the address as `age`, and the former `age=stale` reads as `24h`.
+- Without an age in the address the one page starts with `24h`; "All" stands in the address as `age=all`, for which the client sends no `age` (ADR-1516 section 9, amendment of 2026-12-26).
+- The hub never gets `all`, and the page of one repository has no default.
 - Every read of the page sends it: the chart, the repositories, the figures, the numbers per person, the list of every open pull request with its totals, the workgroup's list and the merged pull requests, and the page of one repository.
 - The list of every open pull request then shows no age control of its own (`oage` of the address is ignored), so the page has one age filter.
 - The figure "Older than 24 h", the column of the old pull requests per person and the list's own filter "Age" leave the page.

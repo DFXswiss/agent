@@ -13,8 +13,8 @@
 * no login of Claude Code's own: every create, resume and restore removes ``home/.claude/.credentials.json``
   (``forget_logins``, HOT-26) - the model access is the gateway's (``ANTHROPIC_AUTH_TOKEN`` = session token), and an
   old login file kept in a resumed or restored sandbox would win over it ("OAuth access token has expired")
-* the organization's skills of ``harness.skills`` at ``home/.claude/skills``, root-owned and read-only, replacing any
-  earlier set at every create, resume and restore (``skills.py``, ADR-433)
+* the organization's skills of ``harness.skills`` at ``/srv/sessions/<id>/skills``, root's alone, replacing any earlier
+  set at every create, resume and restore of every agent program (``skills.py``, ADR-433)
 * the harness file ``/run/agent-guest/harness/<id>.md`` (``harness.py``; the name of the start's ``profile`` decides
   about its block ``## Process analysis``, ADR-097)
 * journal ``session.state sandbox_ready`` with ``harness_version``
@@ -101,14 +101,17 @@ when a conversation starts fresh. The meta file therefore records the fact lines
 knows the current facts; a restore (or a resume into a new sandbox) knows nothing certain - its notice carries the
 runner's ``restore.note`` (or ``CONTINUED_SENTENCE``) and every current fact line; a resume of this sandbox's own
 conversation keeps what it knows and gets ``RESUMED_SENTENCE`` with the changed lines only when a fact changed. The
-organization's skills (ADR-433 section 4) are told the same way: the meta file keeps the digest of the skills block
-the conversation knows (``skills``), and a start whose block differs puts it into the notice (``notice.skills``).
-Claude Code adds at most 10 000 characters of a hook's context to the conversation, so the notice only announces the
-block and ``take_notice`` hands it over in pieces on the following decorated answers (``skills_parts``, cleared by
-every new start); the block becomes known with its last piece.
+organization's skills (ADR-433 section 4) are told the same way: the meta file keeps one digest per skill the
+conversation knows (``skills``), and a start whose set differs puts what changed into the notice (``notice.skills``):
+the new and changed skills with their descriptions and the removed ones by name, or the whole set when what the
+conversation knows is unknown. The session reads the skills themselves with ``read_skill``.
 ``take_notice`` (api.sock op ``session.notice``, ``hook_addons/notice.py``) hands the notice out once - the first
-decorated hook answer after the start - and records its facts as known; the meta file is root-only and replaced
-atomically, so a restart of the control process neither loses nor repeats it. Repeating the request of an
+decorated hook answer after the start - and what does not fit one answer (``harness.NOTICE_CHARS``) with the next
+ones. One rule holds for all of it: the meta file says what the conversation was last told, renewed with every text
+handed out. So a resume goes on with what is still untold (``notice.pieces``: the pieces told of a long line), and a
+fact that differs from what was last told is told, also one that returned to an older value; when a new start comes
+between two texts, unchanged facts of the older one may be told once more. The meta file is root-only and replaced
+atomically, so a restart of the control process neither loses nor repeats a text. Repeating the request of an
 active session answers again (the runner may retry; a pending start lost with a restart of the control process is
 prepared again when the request arrives before the start-up hook ended the session, see ``reattach``); a different
 request, or a resume with another task, parent or depth, is ``id_conflict``; a ``stopped`` or ``failed`` session is
@@ -754,7 +757,8 @@ class SessionManager:
             raise SessionError("request_invalid") from None
 
     def _facts(self, data: Mapping[str, Any], restarted: bool) -> harness.SessionFacts:
-        limits, profile = data["limits"], data.get("profile")
+        limits = data["limits"]
+        audience = harness.Audience.of(data["depth"], data.get("profile"))
         return harness.SessionFacts(
             session_id=data["session_id"],
             task_id=data["task_id"],
@@ -767,8 +771,10 @@ class SessionManager:
             runtime_max_sec=limits["runtime_max_sec"],
             runtime_unbounded=runtime_unbounded(limits),
             restarted=restarted,
-            profile_name=None if profile is None else profile.get("name"),
-            brief=None if profile is None else profile.get("brief"),
+            profile_name=audience.profile_name,
+            brief=audience.brief,
+            operations=audience.operations,
+            withheld=audience.withheld,
         )
 
     def _fact_lines(self, data: Mapping[str, Any]) -> list[str]:
@@ -785,7 +791,7 @@ class SessionManager:
             self._facts(data, restarted),
             data["harness"]["context_markdown"],
             data["harness"].get("personal_rules"),
-            skills.texts(skills.check(data["harness"].get("skills"))),
+            skills.listed(skills.check(data["harness"].get("skills"))),
             switches=frozenset(data["harness"].get("rule_switches", ())),
         )
         model, prompt = data["model"], data.get("initial_prompt")
@@ -852,7 +858,7 @@ class SessionManager:
                 self._fact_lines(data),
                 start="fresh" if resume is None else "replaced",
                 sentence=_note(data),
-                skills_text=skills.block(skills.check(data["harness"].get("skills"))),
+                skill_set=skills.check(data["harness"].get("skills")),
             )
             meta = {
                 "request_sha256": digest,
@@ -862,6 +868,8 @@ class SessionManager:
                 "access": data["model"]["access"],
                 "program": relay.program_of(data.get("agent_program")).name,
                 "profile": data.get("profile"),
+                # the switches the rules of this start were read with: `get_reference` reads with the same
+                "rule_switches": data["harness"].get("rule_switches", []),
                 # the hub's moved-target rule of this start (ADR-1316 D-5), applied at each turn's end
                 moved_target.FIELD: data.get(moved_target.FIELD),
                 # the hub's question rule of this start (ADR-2194): AskUserQuestion is refused, not passed on
@@ -897,8 +905,8 @@ class SessionManager:
     ) -> None:
         """The directories of a new session in its base, owned by its account: `work/`, `home/` and the runtime's own
         (`home/.claude` for Claude Code, the Codex state directory, the third program's settings directory;
-        `_seed_runtime`), the restored workspace, and for Claude Code the forgotten logins and the organization's
-        skills."""
+        `_seed_runtime`), the restored workspace, for Claude Code the forgotten logins, and the organization's skills,
+        which stay root's."""
         runtime = {"claude": ("home/.claude",), "codex": (unit.CODEX_STATE_DIR,)}.get(
             start.agent, ("home/.gemini", unit.AGY_STATE_DIR)
         )
@@ -912,7 +920,7 @@ class SessionManager:
             contexts.restore(staged, base, lambda parent, name: self.system.chown(name, uid, dir_fd=parent))
         if start.agent == "claude":
             forget_logins(base)
-            skills.install(base, data["harness"].get("skills"), lambda path: self.system.chown(path, uid))
+        skills.install(base, data["harness"].get("skills"))
 
     @staticmethod
     def _seed_runtime(
@@ -1026,7 +1034,7 @@ class SessionManager:
             self._fact_lines(data),
             start=start_kind,
             sentence=sentence,
-            skills_text=skills.block(skills.check(data["harness"].get("skills"))),
+            skill_set=skills.check(data["harness"].get("skills")),
         )
         try:
             base = self.paths.session_dir(existing.id)
@@ -1036,7 +1044,7 @@ class SessionManager:
                 )
             if start.agent == "claude":
                 forget_logins(base)
-            skills.install(base, data["harness"].get("skills"), lambda path: self.system.chown(path, existing.uid))
+            skills.install(base, data["harness"].get("skills"))
             harness.write(self.paths.harness_file(existing.id), text)
             meta = {
                 "request_sha256": digest,
@@ -1046,6 +1054,8 @@ class SessionManager:
                 "access": data["model"]["access"],
                 "program": relay.program_of(data.get("agent_program")).name,
                 "profile": data.get("profile"),
+                # the switches the rules of this start were read with: `get_reference` reads with the same
+                "rule_switches": data["harness"].get("rule_switches", []),
                 # the hub's moved-target rule of this start (ADR-1316 D-5), applied at each turn's end
                 moved_target.FIELD: data.get(moved_target.FIELD),
                 # the hub's question rule of this start (ADR-2194): AskUserQuestion is refused, not passed on
@@ -1448,9 +1458,8 @@ class SessionManager:
             submitted = f"{submitted}\n\n{speaker}"
         if running is not None and running.start.resume is not None and not running.noticed:
             running.noticed = True
-            notice = self.take_notice(session_id)
-            if notice:
-                submitted = f"{notice}\n\n{submitted}"
+            # every text at once: a prompt has no limit like that of a hook's context
+            submitted = "\n\n".join([*iter(partial(self.take_notice, session_id), None), submitted])
         result = protocol.turn(prompt_id, submitted)
         if result.record is not None:
             self.context.journal.append(result.record.kind, result.record.body, session_id)
@@ -1733,49 +1742,35 @@ class SessionManager:
             return self._deferred.pop(session_id, None)
 
     def take_notice(self, session_id: str) -> str | None:
-        """The pending session notice (see the module docstring), handed out once; its facts become known. A changed
-        skills block follows in pieces, one per later call (``skills_parts``, ``harness.skills_part``); it becomes
-        known with its last piece."""
+        """The next text of the pending session notice (``harness.notice``), each handed out once. The meta file then
+        says what the conversation was last told (see the module docstring): the skills, which the first text tells
+        whole, and of the pending facts those told; a fact this start no longer has is not among them, so it is told
+        again when a later start brings it back."""
         with self._lock:
             meta = self._meta(session_id)
             pending = meta.get("notice")
             if not isinstance(pending, dict):
-                return self._next_skills_part(session_id, meta)
-            current = _lines(pending.get("facts")) or []
+                return None
+            # each line once (``harness.fact_lines``), also from the meta file of an earlier guest
+            current, pieces = list(dict.fromkeys(_lines(pending.get("facts")) or [])), pending.get("pieces")
             told = pending.get("skills")
-            told = told if isinstance(told, str) else None
-            text = harness.notice(_lines(pending.get("sentences")) or [], current, _lines(meta.get("facts")), told)
-            del meta["notice"]
-            meta["facts"] = current
+            told = told if isinstance(told, dict) else None  # an earlier guest's text: unknown to the next start
+            notice = harness.notice(
+                _lines(pending.get("sentences")) or [],
+                current,
+                _lines(meta.get("facts")),
+                None if told is None else harness.SkillsChange(**told["change"]),
+                pieces if isinstance(pieces, int) else None,
+            )
             if told is not None:
-                meta.pop("skills_parts", None)
-                parts = harness.skills_parts(told) if told else []
-                if parts:
-                    meta["skills_parts"] = {"parts": parts, "total": len(parts), "digest": _digest(told)}
-                else:
-                    meta["skills"] = _digest(told)
+                meta["skills"] = told["digests"]
+            meta["facts"] = [line for line in current if line not in notice.facts]
+            if notice.sentences or notice.facts:
+                meta["notice"] = {"sentences": notice.sentences, "facts": current, "pieces": notice.pieces}
+            else:
+                del meta["notice"]
             self._write_meta(session_id, meta)
-            return text
-
-    def _next_skills_part(self, session_id: str, meta: dict[str, Any]) -> str | None:
-        """The next piece of a skills block being handed over (``take_notice``); None when there is none."""
-        queue = meta.get("skills_parts")
-        parts = _lines(queue.get("parts")) if isinstance(queue, dict) else None
-        total, digest = (queue.get("total"), queue.get("digest")) if isinstance(queue, dict) else (None, None)
-        if not parts or not isinstance(total, int) or not isinstance(digest, str):
-            if queue is not None:
-                del meta["skills_parts"]
-                self._write_meta(session_id, meta)
-            return None
-        part = parts.pop(0)
-        text = harness.skills_part(part, total - len(parts), total)
-        if parts:
-            meta["skills_parts"] = {"parts": parts, "total": total, "digest": digest}
-        else:
-            del meta["skills_parts"]
-            meta["skills"] = digest
-        self._write_meta(session_id, meta)
-        return text
+            return notice.text
 
     # -- end of the agent ---------------------------------------------------------------------------------
 
@@ -2422,6 +2417,12 @@ class SessionManager:
         depth = identity.get("depth") if isinstance(identity, dict) else None
         return depth if type(depth) is int else None
 
+    def rule_switches(self, session_id: str) -> frozenset[str]:
+        """The switches the session's rules were read with at its current start (``harness.rule_switches`` of the
+        request); empty for a start before the guest kept them."""
+        found = self._meta(session_id).get("rule_switches")
+        return frozenset(found) if isinstance(found, list) else frozenset()
+
     def meta_of(self, session_id: str) -> dict[str, Any]:
         """The meta of the session's current start (empty when unknown): the rules of that start the control process
         applies (``agent_guest.questions``)."""
@@ -2527,46 +2528,70 @@ def _note(data: Mapping[str, Any]) -> str:
 
 
 def notice_keys(
-    previous: Mapping[str, Any], current: list[str], *, start: str, sentence: str | None, skills_text: str = ""
+    previous: Mapping[str, Any],
+    current: list[str],
+    *,
+    start: str,
+    sentence: str | None,
+    skill_set: skills.Decoded = (),
 ) -> dict[str, Any]:
     """The ``facts``, ``skills`` and ``notice`` keys of a session's new meta file (see the module docstring).
 
     ``start`` is ``fresh`` (no ``--resume``: the harness file reaches the model, which then knows ``current``),
     ``replaced`` (the conversation files came from elsewhere: what it knows is unknown, an earlier pending notice is
     void, ``sentence`` is always told) or ``kept`` (this sandbox's own conversation: the known facts and a pending
-    notice of ``previous`` stay, ``sentence`` is told only when a fact line changed).
+    notice of ``previous`` stay, ``sentence`` is told only when a fact line changed or is still untold; a long line
+    goes on where it stopped when the facts are the same).
 
-    ``skills_text`` is the harness block of this start's skills (``skills.block``, ``""`` for none; ADR-433 section
-    4). ``skills`` records the digest of the block the conversation knows (null: unknown, as after a replace until
-    its notice was handed out, and while the pieces of a block are being handed over; a meta file without it is of a
-    conversation from before the skills: none); when this start's block differs, or the known one is unknown, the
-    notice carries it (``notice.skills``), so a resumed conversation never keeps skills that were changed or removed.
-    """
-    digest = _digest(skills_text)
+    ``skill_set`` is this start's set (``skills.check``; ADR-433 section 4). ``skills`` records the digest of every
+    skill the conversation knows (``skills.digests``; null: unknown, as after a replace until its notice was handed
+    out; ``_known_skills``); when this start's set differs, or the known one is unknown, the notice tells it
+    (``notice.skills`` ``{digests, change}``), so a resumed conversation never keeps skills that were changed or
+    removed."""
+    digests = skills.digests(skill_set)
     if start == "fresh":
-        return {"facts": current, "skills": digest}
+        return {"facts": current, "skills": digests}
     kept = start == "kept"
     known = _lines(previous.get("facts")) if kept else None
-    # a hand-over in progress (`skills_parts`) may have given the conversation part of another block: unknown
-    handing_over = isinstance(previous.get("skills_parts"), dict)
-    known_skills = previous.get("skills", _digest("")) if kept and not handing_over else None
+    known_skills = _known_skills(previous) if kept else None
     pending = previous.get("notice") if kept else None
     sentences = (_lines(pending.get("sentences")) if isinstance(pending, dict) else None) or []
     changed = known is None or any(line not in known for line in current)
-    skills_changed = known_skills != digest
+    skills_changed = known_skills != digests
     if sentence is not None and sentence not in sentences and (not kept or changed or skills_changed):
         sentences.append(sentence)
     keys: dict[str, Any] = {} if known is None else {"facts": known}
-    keys["skills"] = known_skills if isinstance(known_skills, str) else None
+    keys["skills"] = known_skills
     if sentences or changed or skills_changed:
         keys["notice"] = {"sentences": sentences, "facts": current}
+        if isinstance(pending, dict) and "pieces" in pending and pending.get("facts") == current:
+            keys["notice"]["pieces"] = pending["pieces"]
         if skills_changed:
-            keys["notice"]["skills"] = skills_text
+            keys["notice"]["skills"] = {"digests": digests, "change": _skills_change(known_skills, digests, skill_set)}
     return keys
 
 
-def _digest(text: str) -> str:
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+def _known_skills(previous: Mapping[str, Any]) -> dict[str, str] | None:
+    """The digests of the skills a kept conversation knows by its meta file; None when they are unknown. A meta file
+    without them is of a conversation from before the skills, which knows none. An earlier guest kept one digest of the
+    whole block: that of no skills says none, every other one, and a block it was still handing over
+    (``skills_parts``), is unknown."""
+    if "skills_parts" in previous:
+        return None
+    found = previous.get("skills", {})
+    if found == hashlib.sha256(b"").hexdigest():
+        return {}
+    return found if isinstance(found, dict) else None
+
+
+def _skills_change(
+    known: Mapping[str, str] | None, digests: Mapping[str, str], skill_set: skills.Decoded
+) -> dict[str, Any]:
+    """What a notice tells about the skills of this start (the fields of ``harness.SkillsChange``)."""
+    found = {"present": bool(digests), "whole": known is None}
+    changed = {name for name, digest in digests.items() if known is None or known.get(name) != digest}
+    listed = [[name, text] for name, text in skills.listed(skill_set) if name in changed]
+    return {**found, "listed": listed, "removed": [name for name in known or () if name not in digests]}
 
 
 def _encodable(text: str) -> bool:

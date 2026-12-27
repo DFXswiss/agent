@@ -17,6 +17,7 @@ import { idOf } from '../core/log/world';
 import { orgWorld } from '../core/org/world';
 import { mount, names } from './org-world';
 import derived from '../../../contracts/fixtures/api/workgroup-get.response/valid/derived.json';
+import { explained } from './explained';
 
 afterEach(() => vi.useRealTimers());
 
@@ -125,6 +126,9 @@ describe('workgroup screen', () => {
     fireEvent.click(opener);
     expect(screen.getByTestId('workgroups.placement.loading')).toBeVisible();
     expect(screen.getByTestId('workgroups.placement.save')).toBeDisabled();
+    // no field yet: the focus is on "Cancel", not on the (i) that stands before it
+    expect(screen.getByTestId('workgroups.placement.info')).toBeEnabled();
+    expect(screen.getByTestId('workgroups.placement.cancel')).toHaveFocus();
     act(() => release());
     await waitFor(() => expect(screen.getByTestId('workgroups.placement.vm_per_task')).toBeVisible());
     // no device to choose, also with devices assigned
@@ -203,7 +207,9 @@ describe('workgroup screen', () => {
     fireEvent.click(within(opened(row())).getByTestId('workgroups.placement.open'));
     const box = await screen.findByTestId('workgroups.placement.vm_per_task');
     expect(box).not.toBeChecked();
-    expect(screen.getByText('Test workgroup: a VM of its own per task')).toBeVisible();
+    expect(box).toHaveAccessibleName('Test workgroup: a VM of its own per task');
+    expect(explained('workgroups.placement.info')).toContain('The platform chooses the device');
+    expect(explained('workgroups.placement.vm_per_task.info')).toContain('a fresh VM of the current version');
     fireEvent.click(box);
     expect(box).toBeChecked();
     fireEvent.click(screen.getByTestId('workgroups.placement.save'));
@@ -384,6 +390,11 @@ describe('workgroup screen', () => {
     expect(screen.getByTestId('workgroups.vm-switch.dialog.sessions')).toHaveTextContent(
       'Paused sessions that move along: 2 (000000a1, 000000b2)',
     );
+    // the confirmation opens on "Cancel", not on the (i) that stands before it
+    expect(screen.getByTestId('workgroups.vm-switch.dialog.cancel')).toHaveFocus();
+    // what happens to the sessions stands in the dialog, how the platform does it behind the (i)
+    expect(screen.getByTestId('workgroups.vm-switch.dialog')).toHaveTextContent('continue from their saved state');
+    expect(explained('workgroups.vm-switch.dialog.info')).toContain('A VM with a working session is never switched.');
     fireEvent.click(screen.getByTestId('workgroups.vm-switch.dialog.confirm'));
     await waitFor(() =>
       expect(screen.getByTestId('workgroups.vm-switch.dialog.error')).toHaveAttribute('data-code', 'forbidden'),
@@ -410,7 +421,7 @@ describe('workgroup screen', () => {
     const never = within(item('vm-ffffffff')).getAllByTestId('workgroups.vm-switch.hold');
     expect(never.map((node) => node.dataset.reason)).toEqual(['checkpoint_impossible', 'checkpoint_impossible']);
     expect(never[0]).toHaveTextContent('Session 000000a1 cannot be saved on this VM');
-    expect(never[0]).toHaveTextContent('Without a switch by hand the VM stays on its version');
+    expect(never[0]).toHaveTextContent('The VM stays on its version until you switch it by hand');
     expect(screen.queryByTestId('workgroups.vm-switch.dialog.without')).toBeNull();
     fireEvent.click(switchNow('vm-ffffffff')!);
     expect(screen.getByTestId('workgroups.vm-switch.dialog.without')).toHaveTextContent(
@@ -581,7 +592,7 @@ describe('workgroup screen', () => {
     fireEvent.click(screen.getByTestId('workgroups.org-rename.open'));
     expect(screen.getByTestId('workgroups.org-rename.name')).toHaveValue('');
     expect(screen.getByTestId('workgroups.org-rename.confirm')).toBeDisabled();
-    expect(screen.getByTestId('workgroups.org-rename')).toHaveTextContent('unless it was given a name of its own');
+    expect(explained('workgroups.org-rename.info')).toContain('unless it was given a name of its own');
     fireEvent.change(screen.getByTestId('workgroups.org-rename.name'), { target: { value: 'Example Labs' } });
     fireEvent.click(screen.getByTestId('workgroups.org-rename.confirm'));
     await waitFor(() => expect(screen.queryByTestId('workgroups.org-rename')).toBeNull());
@@ -641,7 +652,12 @@ describe('org switcher', () => {
     fireEvent.click(screen.getByTestId('org-switcher.create.open'));
     expect(await screen.findByTestId('org-switcher.create.display-name')).toHaveValue('Ada');
     fireEvent.change(screen.getByTestId('org-switcher.create.display-name'), { target: { value: 'Ada L.' } });
-    expect(screen.getByTestId('org-switcher.create.platform-note')).toBeInTheDocument();
+    // the (i) explains the whole dialog: it stands beside its heading, outside the dialog's name
+    const head = within(screen.getByTestId('org-switcher.create.head'));
+    expect(screen.getByTestId('org-switcher.create')).toHaveAccessibleName('Create organization');
+    fireEvent.click(head.getByTestId('org-switcher.create.platform-note'));
+    expect(screen.getByTestId('org-switcher.create.platform-note.text')).toHaveTextContent('uses your own devices');
+    fireEvent.click(screen.getByTestId('org-switcher.create.platform-note.close'));
     expect(screen.getByTestId('org-switcher.create.confirm')).toBeDisabled();
     fireEvent.change(screen.getByTestId('org-switcher.create.name'), { target: { value: 'Acme' } });
     const posted: string[] = [];

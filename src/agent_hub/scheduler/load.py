@@ -132,7 +132,7 @@ from agent_hub.features import (
 from agent_hub.macbooking import store as mac_store
 from agent_hub.monitor import keys as monitor_keys
 from agent_hub.platformjoin.sql import self_joined
-from agent_hub.scheduler import diskroom, health, occupancy, reach, settings
+from agent_hub.scheduler import delivery, diskroom, health, occupancy, reach, settings
 from agent_hub.scheduler.canary import with_canary
 from agent_hub.scheduler.core import (
     FREE_CPU,
@@ -442,30 +442,26 @@ def structural_sql(*, run: bool = False) -> str:
 
 
 def other_structural_sql() -> str:
-    """The statement of `other_structural`: named parameters `wg`, `device`, `feature` and `runtime`. One probe of the
+    """The statement of `other_structural`: named parameters `wg`, `device` and `features`. One probe of the
     workgroup's assignments with the joins and conditions of `candidates_sql` (`ASSIGNED`, `structural_sql`), stopped
-    at the first device found (`EXISTS`); a `runtime` other than NULL asks the announcement `with_runtime` asks."""
+    at the first device found (`EXISTS`) that announced every one of `features`."""
     return (
         "SELECT EXISTS (SELECT 1"
         + ASSIGNED
         + " WHERE a.wg_id = %(wg)s AND a.unassigned_seq IS NULL AND a.device_id <> %(device)s"
-        " AND %(feature)s = ANY(d.features) AND (%(runtime)s::text IS NULL OR %(runtime)s::text = ANY(d.features))"
-        + structural_sql()
-        + ")"
+        " AND d.features @> %(features)s::text[]" + structural_sql() + ")"
     )
 
 
-def other_structural(
-    connection: Connection, wg_id: UUID | str, device_id: UUID | str, feature: str, *, runtime: str | None = None
-) -> bool:
-    """Whether the workgroup has a device other than `device_id` that announced `feature` - and `runtime`, the device
-    feature of the program a task is pinned to (`runtime_of`), as `with_runtime` and `inputs` ask it - and that the
-    conditions of `candidates` that do not depend on the moment let through (`structural_sql`): it may be offline,
-    stale, below the minimum runner version, without keys or full now and still take work once that passes, while a
-    device those conditions leave out never does (a class that does not offer the workgroup's session VM size, a
-    central certificate, a self-joined device without platform access, a device that does not run the task's program).
-    One statement (`other_structural_sql`)."""
-    params = {"wg": wg_id, "device": device_id, "feature": feature, "runtime": runtime}
+def other_structural(connection: Connection, wg_id: UUID | str, device_id: UUID | str, features: Iterable[str]) -> bool:
+    """Whether the workgroup has a device other than `device_id` that announced every one of `features` - the protocol
+    feature the child needs, the runtime of the program its task is pinned to (`runtime_of`) and of its own program, as
+    `with_runtime` and `inputs` ask them - and that the conditions of `candidates` that do not depend on the moment let
+    through (`structural_sql`): it may be offline, closed for new sessions, stale, below the minimum runner version,
+    without keys or full now and still take work once that passes, while a device those conditions leave out never does
+    (a class that does not offer the workgroup's session VM size, a central certificate, a self-joined device without
+    platform access, a device that does not run the program). One statement (`other_structural_sql`)."""
+    params = {"wg": wg_id, "device": device_id, "features": list(features)}
     row = connection.execute(other_structural_sql(), params).fetchone()
     return bool(row is not None and row[0])
 
@@ -515,8 +511,9 @@ def candidates(
     reads: diskroom.Reads | None = None,
 ) -> list[Candidate]:
     """The active devices assigned to the workgroup with presence, capacity, VMs, pending sessions, their stored load
-    and their start failures in the window of `agent_hub.scheduler.health` (module docstring). `run`: the targets of a
-    placed test run, whose class need not offer the workgroup's session VM size (`class_allows`, ADR-1776).
+    and their start failures in the window of `agent_hub.scheduler.health` (module docstring), and the prompts that wait
+    too long there by the hub's newest measurement (`agent_hub.scheduler.delivery`, no statement). `run`: the targets
+    of a placed test run, whose class need not offer the workgroup's session VM size (`class_allows`, ADR-1776).
     `reserved_now` false: the disk reservations are not read here, every candidate carries none, for a caller that
     reads them after the placement lock (`refreshed`, at the same hub clock) before anything judges them - `decide`:
     the read here was its slowest statement and its result was always replaced (V7 of the hub call inventory).
@@ -529,6 +526,7 @@ def candidates(
     found = _rows(connection, wg_id, now, online_seconds, by_free=by_free, run=run)
     unpaid = bool(found) and credit.exhausted(connection, found[0][8], now)
     failed = health.failures(connection, now, [str(row[0]) for row in found])
+    late = delivery.STATE.counts(now)
     reserved = (
         _reservations(connection, [str(row[0]) for row in found], now, reads=reads)  # #1855
         if reserved_now
@@ -541,7 +539,7 @@ def candidates(
         Candidate(
             device_id=str(row[0]),
             online=bool(row[2]),
-            capacity=Capacity.of(row[1]),
+            capacity=capacity,
             vms=tuple(vms.get(str(row[0]), ())),
             pending=int(row[4]),
             refused=bool(row[3]),
@@ -550,16 +548,17 @@ def candidates(
             unpaid=unpaid and row[7] == "platform",
             load=stored_load(row[9], row[10], cpu_use_pct=row[14]),
             start_failures=failed.get(str(row[0]), 0),
+            prompts_waiting=late.get(str(row[0]), 0),
             below_minimum=not row[11],
             cores=occupancy.cores(row[1]),
             session_cpus=int(row[12] or 0),
             session_disk_mib=_session_disk_mib(row[12], row[13]),
-            session_memory_mib=_session_memory_mib(row[12], row[13], row[1]),
+            session_memory_mib=_session_memory_mib(row[12], row[13], capacity),
             reserved=reserved.get(str(row[0]), diskroom.NONE),
             free_milli=int(row[15]) if by_free and row[15] is not None else None,
             read_at=now,
         )
-        for row in found
+        for row, capacity in ((row, Capacity.of(row[1])) for row in found)  # each stored capacity read once
     ]
 
 
@@ -571,12 +570,12 @@ def _session_disk_mib(cpus: Any, vm_class: Any) -> int:
     return vm_size.disk_gib(int(cpus), str(vm_class)) * 1024
 
 
-def _session_memory_mib(cpus: Any, vm_class: Any, stored: Any) -> int:
-    """The RAM of a new session VM of `cpus` cores on a device of `vm_class` whose stored capacity is `stored`
+def _session_memory_mib(cpus: Any, vm_class: Any, capacity: Capacity) -> int:
+    """The RAM of a new session VM of `cpus` cores on a device of `vm_class` and `capacity`
     (`vm_size.memory_mib` with its VM memory budget); 0 when either is unknown (`_session_disk_mib`)."""
     if not cpus or vm_class not in vm_size.CLASSES:
         return 0
-    return vm_size.memory_mib(int(cpus), str(vm_class), Capacity.of(stored).vm_memory_budget_mib or None)
+    return vm_size.memory_mib(int(cpus), str(vm_class), capacity.vm_memory_budget_mib or None)
 
 
 def _reservations(

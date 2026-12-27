@@ -14,7 +14,8 @@ The lifespan opens the writer pool (unless one is given), verifies the stored pl
 (`agent_hub.orgs.logs.warm_platform_state`), does ahead what the first requests of a process would do
 (`_first_requests_prepared`), starts the read-log writer, the live service of the process
 (`agent_hub.stream.service`, `app.state.stream`: browser streams, device sockets, the LISTEN/NOTIFY bus) and the job
-runner, and on shutdown closes the live channels, stops the jobs, writes the remaining read-log rows and closes the
+runner - with the jobs one build of the platform overview's stored answer (`agent_hub.platform.fleet_store`) - and on
+shutdown closes the live channels, stops the jobs, writes the remaining read-log rows and closes the
 pool it opened. A hub that runs its jobs with the switch `merge_executor` on puts the merge assessment in place as the
 merge executor's assessor (`agent_hub.mergepolicy.engine.install`, ADR-1688) and restores the fail-closed one at stop.
 """
@@ -56,6 +57,7 @@ from agent_hub.http.pipeline import HubPipeline
 from agent_hub.http.readlog import READ_WINDOW_SECONDS, ReadLog
 from agent_hub.http.routing import HubRouter, route_spec, served_routes
 from agent_hub.jobs import Job, JobRunner, check_jobs
+from agent_hub.loki import pending as log_answers
 from agent_hub.mergepolicy import engine as merge_engine
 from agent_hub.merging import jobs as merging_jobs
 from agent_hub.merging import policy as merging_policy
@@ -63,7 +65,10 @@ from agent_hub.notifications import kinds as notification_kinds
 from agent_hub.notifications import preferences
 from agent_hub.operations import limits as operation_limits
 from agent_hub.orgs import logs as org_logs
+from agent_hub.platform import fleet_store
+from agent_hub.platform.routes import fleet_builds
 from agent_hub.prflow import ready_writer
+from agent_hub.records import outside
 from agent_hub.registry import (
     DECISION_FIELDS,
     JOBS,
@@ -140,6 +145,8 @@ def _configure_registries(config: HubConfig) -> None:
     review_columns.bind(config.features)
     # the hub merges every finished pull request by itself only while `hub_self_merge` is on (KONZEPT E-60)
     selfmerge.bind(config.features)
+    # a resting task names what a pull request outside the core repositories lacks only while the hub keeps those
+    outside.bind(config.features)
     # an open to-do keeps a task open only while the switch `task_todos` is on (pull-request-records.md)
     completion.bind(config.features)
     # the live builds of the images of the VMs count in the occupancy only while the switch is on (ML-05)
@@ -206,8 +213,8 @@ def _merging_started(context: Any, config: HubConfig, *, run_jobs: bool) -> bool
         # from memory: the executor claims no other organization's request (`merging.policy.hand_over_orgs`)
         writable=merging_jobs.writable_of(context, config),
     )
-    # the Ready-only writer of the installation's organization, while the hub acts outside the core repositories
-    # (switch `pull_records_outside_hub`); off, no writer is registered, as before
+    # the writer of the installation's organization: the full one of the orchestration while the switch `hub_pr_live` is
+    # on, else the Ready-only one while the hub marks a pull request ready itself; without the one App none
     ready_writer.register(config, wanted=ready_writer.wanted)
     return run_jobs and merge_engine.install(context)
 
@@ -319,6 +326,9 @@ def create_app(
         installed = _merging_started(context, config, run_jobs=run_jobs)
         if run_jobs:
             runner.start()
+            # one build of the platform overview's answer, outside every request and not awaited here: the row holds
+            # an answer before the first reader comes (`agent_hub.platform.fleet_store`, "Built at the start")
+            fleet_builds(app.state, context).start()
         if freeze_heap:
             freeze_start_heap()
         try:
@@ -326,9 +336,11 @@ def create_app(
         finally:
             await _shutdown_begun(context, stream)
             dfx_socket_key.stop()  # a pending key delivery ends now, not at its deadline (ADR-1759 section 5)
+            await log_answers.stop()  # the accepted log queries record their outcome while the pool is open
             await runner.stop()
             _merging_stopped(installed=installed)
             await read_log.stop()
+            await fleet_store.stop(app.state)  # a running build of the fleet's answer ends before its pool closes
             if own_pool is not None:
                 await asyncio.to_thread(own_pool.close)
 

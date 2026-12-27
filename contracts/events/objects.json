@@ -962,6 +962,7 @@
             "decision",
             "stuck",
             "paused",
+            "pull",
             "result",
             "todo"
           ]
@@ -3842,6 +3843,27 @@
           "properties": {
             "tool": {
               "type": "string",
+              "const": "read_skill"
+            },
+            "arguments": {
+              "$ref": "../mcp/objects.json#/$defs/input_read_skill"
+            },
+            "result_count": {
+              "$ref": "../common.json#/$defs/count"
+            }
+          },
+          "required": [
+            "tool",
+            "arguments",
+            "result_count"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "tool": {
+              "type": "string",
               "const": "get_operation"
             },
             "arguments": {
@@ -4447,7 +4469,7 @@
     },
     "body_browser_action": {
       "type": "object",
-      "description": "one tool call of a platform browser session, text only: no picture of the page (13-work-vm.md section 13.5, ADR-085 amendment of 2026-12-12: the hub stores no pictures); text of a password field is ••••",
+      "description": "one tool call of a platform browser session, text only: no picture of the page (13-work-vm.md section 13.5, ADR-085 amendment of 2026-12-12: the hub stores no pictures); text of a password field and of a typing that did not succeed is ••••",
       "properties": {
         "browser_id": {
           "$ref": "../ops/objects.json#/$defs/browser_id"

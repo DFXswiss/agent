@@ -155,7 +155,7 @@ Nothing of this section is extended on macOS; fixes until its package are allowe
   save_failed`) still happens but is not counted by the next daemon.
   When the daemon fails after it decided to end,
   its exit watchdog stays armed.
-  The passes of the tasks `workvm`, `workvm_health`, `workvm_disk`,
+  The passes of the tasks `workvm`, `workvm_health`, `workvm_disk`, `workvm_placed`,
   `vm-pool` and `vm-idle` catch a failure per VM, pool entry and instance (`runner.workvm step_failed`) and per pass
   (`pass_failed`); the first failure of a pass raises `runner.alert pass_failing` once, also one of the whole device
   such as `errno=EMFILE`.
@@ -201,6 +201,7 @@ Nothing of this section is extended on macOS; fixes until its package are allowe
     answers `runner.vm.cordon vm_id= state=cordoned` / `runner.vm.uncordon vm_id= state=open|replace` (`replace`: a requested replacement keeps it closed) with `working`, `resting` and `children` (the sessions on the VM now); refused like `vm replace` (`vm_id_invalid`, `vm_not_replaceable`, `store_unavailable`; ADR-075 addendum 10)
 - Command: `agent-runner operations drain [--wait S]` / `agent-runner operations resume`
   - Purpose: before a planned restart (a release, ADR-618): `drain` sets the drain marker (`runner.sync_state` `operations_drain`, the UTC time it began) under an exclusive advisory lock and waits up to `--wait` seconds (default 300, at most 900) until no operation is `executing`;
+    the types of `drain.RESUMABLE` (`test.run`, `subagent.request`, `subagent.instruct`) are left out, since the next daemon takes them up again (§12 step 6);
     from then on no executor starts (§12 step 6), also across the restart, until `resume` removes the marker or it is older than 1200 s; answers `runner.operations.drain state=drained executing=0 waited_s=<n>` (exit 0) or `state=busy executing=<n> waited_s=<n> types=<…> oldest_s=<n>` (exit 1) and `runner.operations.resume removed=yes|no`;
     refused `store_unavailable` (`operations/drain.py`, `operations/cli.py`)
 - Command: `agent-runner service install` / `service uninstall`
@@ -418,6 +419,16 @@ There is no count of VM slots (ADR-364): admission follows the memory the host r
   reached by the daemon's statements today (the module names each): a row never fetched, JSON inside an array column,
   the statement text and values that are neither text nor bytes (numbers, arrays of numbers); the JSON of a named
   cursor's page counts toward the page's first row only, not toward the row that carries it.
+- And only while an HTTP call leaves nothing behind.
+  An answer of `httpx` and its stream hold each other, so the whole body of the request and of the answer stayed in
+  memory until a full garbage collection, which counts objects (about 60 per call), not bytes: gigabytes could gather
+  between two of them on a runner with many long-lived objects.
+  Every module of the runner therefore takes `AsyncClient` or `Client` of `agent_runner.httpshare`, whose answers let
+  their stream go when it is closed; `tests/platform/runner/test_httpshare.py` refuses httpx's own client and a call
+  that is still held without a garbage collection.
+  A failure named in a frame it passed keeps that frame and every body in it the same way.
+  The packages that call other services therefore drop the name (`finally: del <name>`), and the operations pipeline
+  keeps a copy of an executor's failure without its traceback; the same file checks both.
 - Each VM's host share is counted by the device admission when the VM is admitted (§3.8): workgroup VMs (in the
   capacity, in flight and in a refused session's hold), work, browser and test VMs and pool entries
   (`vm.capacity.vm_footprint_mib`).
@@ -634,8 +645,18 @@ Steps (each idempotent):
   Reconcile step `outbox` (order 45) discards a queue only when the verified log shows the device
   may no longer read the scope, with audit `runner.alert {alert:"outbox_discarded",value:<items>}`; held items are not
   part of the outbox backlog.
-- Pull: one cursor per scope (`inbox_cursor`), `GET /v1/device/pull` until empty after each `events`/`prompt`
-  hint and every 30 s.
+- Pull: one cursor per scope (`inbox_cursor`), `GET /v1/device/pull` until empty after each `events` hint and every
+  30 s.
+  The pull names the kinds the runner has a consumer for and asks for the heads of its scopes: once a scope has no such
+  event left, its cursor is set to the head, so the events of other kinds - nearly all of a workgroup's traffic - are
+  passed in one step, never received.
+  What a session waits for is fetched by its own key also above the cursor and while a pull runs, so it never waits
+  behind the events of other sessions: a routed prompt together with the earlier prompts of its task, the request of a
+  child placed on the device and the result an operation waits for.
+  The workgroup's settings between the cursor and such an event come first; the cursor stays, and the pull passes the
+  event later without handing it over again.
+  A workgroup scope that has not begun yet is begun first, and a scope the device left or whose organization it stopped
+  during a pull keeps its cursor.
   A runner that announces `wait.self_pull` gets the `events` hint only for the kinds a device consumes (ADR-1191,
   `agent_hub.events.notify.HINTED_KINDS`), so it asks for every pull it waits for itself: a wraps run that stored a
   key (`keys_stored`), a reconcile run whose verified logs give the device a scope its newest pull did not cover
@@ -653,15 +674,16 @@ Steps (each idempotent):
   the older ones with the first page.
   A workgroup scope the device gets for the first time (no cursor) begins at its present position (ADR-538 §6a): the device loads the state kinds (`settings.workgroup`, `task.meta`, `task.agent_name`, the whiteboard kinds) up to the position the hub names with them (`heads=true`), sets its cursor there and keeps it in `inbox_start`; it loads no history.
   A begin keeps the position of each event it handled (`inbox_begin`), so one that fails or is cut off goes on behind it with the next pull; one pull reads at most 1000 pages of a begin and the next one, which starts at once, goes on, so no number of events is too many.
-  What lies below the position is fetched only as something names it (`Inbox.fetch`, the same checks and consumers): a routed prompt by its `scope_seq`, a child's `operation.params` and an operation's `operation.result` by `ref`, a task's chat by `task` (`queries.refetch`).
+  What lies below the position is fetched as well only as something names it (`Inbox.fetch`, the same checks and consumers): a routed prompt by its `scope_seq`, a child's `operation.params` and an operation's `operation.result` by `ref`, a task's chat by `task` (`queries.refetch`).
   A fetch that fails never stands for "nothing there".
   The org scope holds only state and is pulled from its start; a scope with a cursor is never begun again.
   One kind comes of every epoch: `settings.skills` of the org scope (ADR-433
   §1), which the consumer `skills.settings` keeps also unopened (`Consumer.unopened`), so a skill source this device
   cannot read fails the organization's starts loudly instead of being missing.
-  The hub records which scopes a pull in this form drained
-  (`device_presence.inbox_drained`); the record is kept, but the scheduler no longer reads it: a device that is still
-  catching up on the workgroup is no longer passed over (ADR-819 §4, 03-api.md §4.6.2).
+  The hub records which scopes a pull without `kinds` drained (`device_presence.inbox_drained`).
+  The runner's pull names its kinds since 2026-12-26, so only an older runner's pull is recorded.
+  The scheduler does not read the record: a device that is still catching up on the workgroup is not passed over
+  (ADR-819 §4, 03-api.md §4.6.2).
 - WebSocket: signed upgrade; heartbeat every 15 s with capacity, sessions, VMs; reconnect backoff 1 s doubling to
   30 s, ±20 % jitter, reset after 30 s stable.
   Order on reconnect: reconcile → push outbox → pull.
@@ -1504,8 +1526,8 @@ Work VMs (13-work-vm.md) run in slots, one macOS account with its own Lima home 
 The slot assignment of `agent_runner/workvm/manager.py` is the only mechanism that hands out and frees slots; a slot
 counts only while its VM is needed, and **the free resources, not a fixed number, decide how many run**:
 
-- **Slot accounts** (`workvm.accounts.slot_count`): as many standard work VMs as the device's admission could ever admit
-  (`(RAM - reserve) x MEMORY_OVERCOMMIT / (8192 + host share)`, at least 1, at most 250 - the port range of the
+- **Slot accounts** (`workvm.accounts.slot_count`): as many work VMs of one core as the device's admission could ever admit
+  (`(RAM - reserve) x MEMORY_OVERCOMMIT / (2048 + host share)`, at least 1, at most 250 - the port range of the
   accounts and the store's checks, migration `0067_workvm_slot_range`) - isolation units, not a number of what may run:
   they never limit before the resources do; when every account is held while the host has room, a ready pool entry or
   the least recently used idle VM gives its account back at once (`_free_a_slot`, stopped `idle`, disk kept; owner,
@@ -1543,7 +1565,7 @@ counts only while its VM is needed, and **the free resources, not a fixed number
   the stop checks both again under the VM's lock and backs off, and a call counts before it reads the VM's state - and
   the session waits for room or is placed again by the hub.
   The workgroup pool refill
-  uses only room nobody holds (`Capacity.slots_free_now`).
+  uses only free RAM nobody holds or waits for (`Capacity.room_now_mib` less the waiting requests' RAM).
   Run and browser VMs are not yielding.
   Today a work VM never runs
   on another device than its session (ADR-059 decision 11): an open deviation, never a rule, since the owner's sharpening of [E-78](../KONZEPT.md#e-78) point 6 of 2026-12-22, ended by ML-18 to ML-20 of [runner-host-inventory.md](../runner-host-inventory.md); a request that does not fit waits; the hub places new
@@ -1567,6 +1589,7 @@ counts only while its VM is needed, and **the free resources, not a fixed number
   The idle pass, the browser idle pass, the slot pass,
   the sweep, the pressure pass, the pool refill and the credit stop are held while the volume of the slot homes is
   away (13 §6.1, HOT-25).
+  The exception is a VM the hub placed on another device (ML-18, 13 §8), which has no disk on that volume: the credit stop and the browser idle pass still end it.
   A VM whose job list cannot be read is stopped only after a fresh look finds the volume in
   place and no look found it away since the list was asked for, and only when the job list asked again after that look
   names no running job - a list that fails again counts as none only when one more fresh look after it finds the
@@ -1647,7 +1670,8 @@ counts only while its VM is needed, and **the free resources, not a fixed number
   `running` with its files and jobs, a stopped one stays `stopped` with its disk, one whose instance stopped with the
   device becomes `stopped` (disk kept), one being stopped follows its instance; a VM of a slot Lima cannot list is
   kept as it is for the slot pass.
-  Deleted (`restart`) are only run, browser and login VMs (their owner went with the
+  The VM of a test run that is taken up again goes on as well (13 §12.2, ADR-3021).
+  Deleted (`restart`) are only the other run VMs, browser and login VMs (their owner went with the
   old process), a start or deletion the restart cut off, and a VM whose instance is gone; every own `wvm-` instance
   without a row too, and the mirror rows of requests of the old process are removed (`runner.workvm waits_cleared
   count=`).
@@ -2227,7 +2251,7 @@ A row without it gets no line.
 - Session notice (KOR-33, addon `hook_addons/notice.py`): after a resume or restore the first `PreToolUse`,
   `PostToolUse` or accepted `UserPromptSubmit` answer (normally the resumed prompt itself) carries the pending
   notice of §8 once as `additionalContext` (`contracts/mcp/objects.json#/$defs/session_notice`), before a ping
-  notice (joined by a blank line).
+  notice (joined by a blank line); what is over its 5 000 characters goes with the next such answers.
   Claude Code 2.1.330 sends no `SessionStart` hook (ADR-029), so the first decorated
   answer is the earliest point.
 - Draft pull request before the code (contracts/changes/DRAFT-PR.md, addon `hook_addons/draft_pr.py`,
@@ -2896,12 +2920,14 @@ Deltas of different subscriptions are not merged.
   `POST /v1/device/pr-outcomes`; the hub's answer per
   task (`runner.pr_outcome.task_state`) ends the reports of a completed or closed task.
   With the hub's switch `rounds_from_hub` on (ADR-2032), a due pull request whose merge (with GitHub's time) or open state the hub served to this daemon's conflict watch is taken from there until the hub's `served_until` instead of being read; a close is always read at GitHub.
+  Any other due pull request of a repository the hub lists as a core one is asked of the hub by its name first (`github.hubpull.outcome`, `GET /v1/device/core-pulls/{owner}/{name}/{number}` with the session and the operation that opened it, ADR-2032 S11).
+  The hub's state, GitHub's time of its end, and for the review facts the merged head and base are taken while the hub keeps them current; every other answer is read at GitHub.
   With the hub's switch `pr_outcomes_book` on, a pull request whose link the hub covers (`covered` in the watch's newest assignment) is never read at GitHub: a merge at GitHub's time the hub named, a close at GitHub's time and the open state only until `served_until`, a reopen as the open state again.
   With nothing current of such a link the round logs `pr_outcome_unread` with the reason `hub_not_current` and asks again next round.
   A covered link whose assignment names no state of it any more (its reader's state is no longer served) is read as before, unless the hub named its merge: the hub books nothing for it then and takes the device's report again.
   A covered link the assignment no longer names at all is read as before too, unless the hub named its merge: the hub books its end without the watch's report then.
   The round logs `pr_outcome_uncovered` with the reason `hub_not_assigned`, `hub_not_serving` or `hub_not_covering` once when such a coverage ends; an assignment that cannot be asked ends none.
-  The first round after a start waits for the watch's first assignment, at most one round, and the review facts of a covered merge take its head and base from the hub; the head, base and rule of the base are read once per merged head.
+  The first round after a start waits for the watch's first assignment, at most one round, and the review facts of a covered merge take its head and base from the hub; the head, base and rule of the base are read once per merged head, and the repository's rule once per round and identity (#3054).
   A merged one carries its A38 review facts at the merged head (`reviews`, ADR-1153): `unread` until the hub's answer
   asked for them (`read_reviews`) and the device read them with the same identity after that report, both `none` for a
   base whose rule asks no A38 reviews; the hub names the session that gets the instruction of a merge obligation
@@ -2941,7 +2967,10 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   the session's due checkpoint - for a cut always a new one - within 20 s.
   Unless the checkpoint is complete the answer is `busy`, with the hold reason of the switch to a new golden in the
   log line (`workspace_incomplete`, `checkpoint_due`, ...; ADR-093 section 1): the task stays where its files are.
-  The hub's balancing step asks such a session again after the cooldown of a move at the earliest (ADR-1452).
+  A subagent has no checkpoint: while one of the task that worked on this device has not ended, the answer is `busy` with `subagent_files`, without an export.
+  Under the locks the runner looks at both again, without an export: a turn that ended since the checkpoint made a new one due (`checkpoint_due`).
+  A checkpoint that failed and waits for its next try is not tried earlier for a request (`checkpoint_due`), so requests never use up its attempts.
+  After such a `busy` the hub's job asks a waiting session of a short device again after 5 minutes at the earliest (`marks.BUSY_WAIT`), its balancing step after the cooldown of a move (ADR-1452); a prompt, the end of a turn that waits for its move and a waiting work start ask at once.
 - **The locks.**
   The device decides under, in this order, the `Deliverer.lock` of the main session, the `Turns.lock` of
   every live subagent of the task and the per-VM lock of every work VM of the task (`WorkVms.vm_lock`), never under
@@ -3116,7 +3145,7 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   agent.dfx.swiss; it must not run programs, scripts, shell, git, tests or builds, must not start subagents
   itself, must not modify or bypass hooks, settings, harness or sandbox; files may be read in the workspace and
   written only there; every other action must be requested with `mcp__platform__request_operation` (list of
-  types with parameter examples from `03-api.md` §9); subagents only via `subagent.request`; platform notices
+  the types; the entry of each with its parameter example is in the reference below); subagents only via `subagent.request`; platform notices
   arrive as content-free hints – use `get_notifications`; blocked attempts are recorded; when only a person can
   decide for one of the four reasons below (a question, an approval), a main agent first does the work that does not
   depend on it, then asks with `request_operation` `human.question` or `human.approval` (`{question, reason}`; also
@@ -3131,6 +3160,16 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   from: …` naming the verified person; only that line names the sender, a sender written inside the text is text;
   several people may instruct one task and the session answers the person of the current instruction, while it acts
   as the agent of its task (KONZEPT E-72, ADR-636); an instruction without the line has an unknown sender.
+- Core and reference ([ADR-2944](../adr/2944-session-rules-are-a-core-with-a-reference-on-demand.md)): `RULES.md` is what every session reads at its start, the reference beside it what a session reads when it needs it, with the tool `get_reference` (`03-api.md` §8.1).
+  - Files: `/opt/agent-guest/harness/topics/<topic>.md` and `/opt/agent-guest/harness/operations/<operation type>.md`, one per type of `contracts/ops/INDEX.json`, owned by root and read-only like the rules.
+    The first line `<!-- when: <when to read it> -->` is the line an unknown name is answered with.
+  - Marks: the lines between `<!-- for: <terms> -->` and `<!-- for end -->` reach only the sessions for which every term holds; `!` negates a term, and an alternative is a second block.
+    A `for` block may hold switch blocks (`<!-- switch: … -->`), never the other way round, and blocks of one kind do not nest.
+  - Terms: `main`, `subagent`, `hosted`, `orchestrator`, `analysis`, `op:<operation type>` (the profile allows the type, or there is no profile) and `tool:<name>` (one of `Edit`, `NotebookEdit`, `Write`, `AskUserQuestion` is not withheld).
+    `agent_guest.harness.Audience` derives them from the start request alone and names no profile of the hub (rule [E-76](../KONZEPT.md#e-76)).
+    The working modes `monitor` and `coordinator` are terms that hide nothing: they reach the guest as text and change while a session runs.
+  - A malformed mark, a file without its `when` line, a term of a type without an entry or a missing directory makes no rules, so no session starts with half of them (`sandbox_failed`).
+  - Size: `tests/platform/images/test_harness_reference.py` holds the most lines and bytes the platform puts into a session of each role, in every combination of the switches; the numbers only go down.
 - Generated context block (`agent_guest.harness.render`): org/workgroup/task/session names and IDs, task owner
   display name, rights, parent session (subagents), limits, the MCP tool list with one example each, and – for
   restarted sessions – the instruction to read history with `get_task_messages`.
@@ -3164,22 +3203,22 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   to it (`credentials.acting.opened_for_start`, KONZEPT E-72 point 1B; else `github_not_connected`), the listed skill
   directories
   are read and checked (`agent_runner/skills/manifest.py`) and kept per commit in `<runner home>/skill-sets/`, and
-  the set goes as `harness.skills` to the guest, which installs it root-owned and read-only at
-  `$CLAUDE_CONFIG_DIR/skills/` and renders the `SKILL.md` of every skill into the harness file under
-  `# Organization skills`, before the personal rules, each under `## <name>` in a code fence longer than any backtick
-  run of it (the sandbox denies the `Skill` tool and reads below the home, so this block is what the model reads; at
-  most 56 Ki characters of block per set).
-  A resumed or restored conversation whose known block differs gets the
-  block of its start through session notices: announced, then in pieces of at most 3 000 characters on the following
-  hook answers (Claude Code adds at most 10 000 characters of a hook's context, shared with the other texts of the
-  answer; `sessions.notice_keys`, `take_notice`).
+  the set goes as `harness.skills` to the guest, which installs it for root alone at `/srv/sessions/<id>/skills`, for
+  every agent program, and puts the name and the description of every skill, one line each, into the harness file under
+  `# Organization skills`, before the personal rules (at most 16 Ki characters per set).
+  The session reads the `SKILL.md` and the other files with the tool `read_skill`, which control answers from the
+  installed set (api.sock op `skill.read`); the sandbox still denies the `Skill` tool and reads below the home.
+  A resumed or restored conversation that knows another set is told in its session notice what changed, or the whole
+  list when what it knows is unknown (`sessions.notice_keys`, `harness.skills_notice`).
+  A guest without the change `ADR-433-on-demand` pastes every `SKILL.md` instead; a set over its bounds is
+  `guest_outdated` for it.
   The runner runs the guest's own check before
   it sends a set (`manifest.fits_guest`) and tries a `source_unreachable` load again after 5 s and 20 s, all within 480 s (below the watchdog's 600 s
   for `vm_ready`).
   Every start records the sealed `session.status` `skills` and the outbox audit
   `session.skills`; a failure fails the start `skills_unavailable`.
 - Rendered by control into `/run/agent-guest/harness/<session_id>.md` (root, 0444) = RULES.md + context;
-  `harness_version` (sha256 of RULES.md) journaled in `session.state` and stored at the hub transition reason.
+  `harness_version` (sha256 over RULES.md and every file of the reference, ADR-2944) journaled in `session.state` and stored at the hub transition reason.
   Placed via `--append-system-prompt-file` (top-level system prompt; Spike C: mid-conversation system messages
   are rewritten by OpenRouter).
 - The harness file reaches the model only when a conversation starts fresh.
@@ -3201,12 +3240,19 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   by the api.sock op `session.notice` (§5.5) and its facts become known; the meta file is replaced atomically, so a
   restart of the control process neither loses nor repeats it.
   The conversation's history is never replaced.
-  A
-  changed block of the organization's skills (ADR-433 section 4) is announced in that notice and follows as further
-  notices, one piece of at most 3 000 characters on each following decorated hook answer (Claude Code adds at most
-  10 000 characters of a hook's context, which the sender line, the draft pull request notice, the waiting
-  instruction and a ping notice of the same answer share); it becomes known with its last piece, and a new start during the hand-over
-  hands the block of that start over again.
+  A notice holds at most 5 000 characters: Claude Code adds at most 10 000 of a hook's context, which the sender line,
+  the draft pull request notice, the waiting instruction and a ping notice of the same answer share.
+  What does not fit follows in the next hook answers, each a notice of its own; the one before says so, and a fact line
+  of over 4 000 characters is told in pieces.
+  The meta file says what the conversation was last told and is renewed with every notice handed out: a resume with the
+  same facts goes on with what is still untold, also within a long line, and a fact that differs from what was last told
+  is told, also one that returned to an older value.
+  When a new start comes between two notices, unchanged facts of the older start may be told once more.
+  A program without hooks gets all of them with its first prompt.
+  When the organization's skills changed (ADR-433 section 4), the first notice names the new and changed ones with their
+  descriptions and the removed ones, and the meta file, which keeps one digest per known skill, records them with it.
+  Room for the two fixed sentences of this part - the first one, and the one that asks to list the set when a skill is
+  left out - is reserved before the facts; the part takes what the facts leave, at most 3 000 characters.
 
 ## 9. Pings (ADR-020)
 
@@ -4631,6 +4677,7 @@ given up, the login or the browser session ended), `idle` (120 s without a recor
 `{step:"done", reason}`.
 The hub's remote screen channels, which wait up to 120 s for the other end of the tunnel (`unpaired`), are open calls under rule [E-87](../KONZEPT.md#e-87) until the owner decides ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) sections 5 and 6).
 The password and the key are never logged.
+As long as the screen of a session's platform browser is offered or connected, that browser stays open and its session does not act in it ([ADR-106](../adr/106-vnc-when-a-human-is-needed.md) section 4a, 13-work-vm.md §13.2).
 
 ### 11.3b `terminal.attach` – the person's terminal on a session's pane (ADR-544, KONZEPT E-56)
 
@@ -4648,10 +4695,11 @@ The session must run on this device with its pane (`agent_starting`, `prompt_del
 `working`, `idle`) in a VM whose golden has the guest change `ADR-544`; a suspended session is woken first without a
 prompt - a main session by the prompt delivery (`prompts.deliver.Deliverer.wake_session`), a subagent by the subagent
 controller with its limits and harness line (`subagents.turns.Turns.wake_child`), both through
-`prompts.resume.Resumer.wake` (a wake to be tried again before its request went to the guest puts the session back to
-`suspended` when that wake moved it out of `suspended`, never a session that was `resuming` already), its `resuming`
-transition with the reason `terminal_wake` (a resume by `prompts.wake.wake_vm` for a monitor run or a platform prompt
-carries `platform_wake` and ends the same way, ADR-1495 section 7), kept as the row's
+`prompts.resume.Resumer.wake` (a wake to be tried again puts the session back to `suspended`, but only when the runner
+moved it to `resuming` and no request went to a guest since; one resume of a session runs at a time), its `resuming`
+transition with the reason `terminal_wake` (a resume for a monitor run or a platform prompt, also a
+notice of the conflict watch or of a merge obligation, a fix order and the continuation after a model error, carries
+`platform_wake` and ends the same way, ADR-1495 section 7), kept as the row's
 `resume_reason` - and its pane awaited (180 s): once its guest reports the
 resumed agent ready (`prompt_delivering`, no transition from `resuming`) the journal makes it `idle`
 (`sessions/journal.py`), also when the window closed meanwhile; else `failed no_terminal`.
@@ -4832,8 +4880,10 @@ which the watch reports as it is, with no read of the pull request for its state
 A `conflict` of such a link needs no confirmation and no read at all: it is told on exactly the head and base tip the hub names (ADR-1316 P9a).
 The device reads GitHub with the task's identity only while the hub's `text_due` holds (its head, base, base tip or GitHub's `updated_at` moved since the mark of the last judgement): the pull request for its title and text, the base tip, the rule on a new tip and the changed files when the text changed;
 that judgement goes back with the hub's `text_mark`, and a failure of that read changes no state.
+Where the item names the hub's own judgement that the title and text keep the rule (`text_kept`, #3054), the watch reports no code under the hub's mark and reads nothing at GitHub (`watch._hub_kept`).
 Once the identity is picked and its client exists, that read is named to the round's GraphQL query of that client's key alone (`BackgroundPulls`, ADR-809 §3; `pullbatch.want`), and a link whose identity is ruled out names nothing.
-The pull request is taken from that query only when the query holds it, GitHub had settled its merge state, the answer holds the title, the text and the changed file count, and its author is a user or a bot (`pullbatch.pull` with `text`), else read with REST as before; the base tip comes from the query where it names the base branch.
+The pull request is taken from that query only when the query holds it, the answer holds the title, the text and the changed file count, and its author is a user or a bot (`pullbatch.pull` with `text`), else read with REST as before; the base tip comes from the query where it names the base branch.
+While GitHub computes the merge state the query's count of changed files is unknown: a text judged before needs none, and a new one takes the count the item names for exactly that head (`changed_files`, #3054), else reads it from the query asked again, then with one REST read (`pulls.read_counted`, ADR-2032 S11).
 A covered link whose item carries no `pull` is `checking` and read nowhere (ADR-1316 section 5, no device fallback), also one whose named pull request the hub's records do not tie to the link's task (the hub names `untied` past the bound; an `unbound` of an older hub is ignored).
 A link the reader does not cover (another organization, a repository it does not read, an older hub without `core_repos`) is read as above.
 A conflict the hub reports as told (`told_key`) is not told again.
@@ -5265,7 +5315,9 @@ Pipeline for every `request_operation`:
 6. Decision: `accepted` → execute (§12.1) with transitions `executing` → `succeeded|failed` - unless a drain holds it
    (`agent-runner operations drain`, §1.2, ADR-618): the marker is checked in the transaction that would set
    `executing`, under the drain's shared advisory lock, and a held operation stays `accepted` (`drain_held` in the log,
-   once) until the drain ends; `duplicate` → load
+   once) until the drain ends.
+   An operation found `executing` after a restart ends `timeout`, but one of `drain.RESUMABLE` (`test.run`, `subagent.request`, `subagent.instruct`) is taken up again on the attempt it was in ([ADR-3021](../adr/3021-a-restart-never-throws-away-a-test-run.md)).
+   `duplicate` → load
    the original's `operation.result` (if the original is not final yet: wait within the MCP wait time, else return
    `pending` with `duplicate_of`), return with `status:"duplicate"`; `denied`/`rejected` → return.
    The original
@@ -5276,7 +5328,15 @@ Pipeline for every `request_operation`:
    If the MCP call already returned `pending`, a ping `operation.finished` is sent, which wakes an idle main session
    (§9 "Wake").
 
-### 12.1 Executors (host side, REST only, no `git` binary, scratch under `tmp/op-<id>`)
+### 12.1 Executors (host side, REST and Git's smart HTTP protocol, no `git` binary, scratch under `tmp/op-<id>`)
+
+- **Git data travels over the Git protocol** (ADR-370 addendum of 2026-12-26, #3055): GitHub does not count its requests against the REST quota.
+  The reads of a branch's tip, of commits, trees, blobs, archives and comparisons that the steps below name are sent over REST only when the Git protocol does not answer.
+  - Reads (`POST <web>/<r>.git/git-upload-pack`, protocol version 2): refs (`gitdata.tip`), the commit graph (`gitdata.merge_base`, `gitdata.contains`), listings of trees (`gitdata.listings`), contents (`objects.fetch`), the files of a commit (`archives.plain`).
+  - Every object is read under the ID its content has, so a wrong one is never taken for the one asked for.
+  - Writes (`GET <web>/<r>.git/info/refs?service=git-receive-pack`, `POST <web>/<r>.git/git-receive-pack`): new blobs and trees with one push of a ref `refs/agent/transfer/<UUIDv7>` that is deleted again, also after a failure (`gitsend.held`); the creation and the move of a branch from exactly the commit it was seen at (`gitsend.move`).
+  - `POST /repos/{r}/git/commits` stays, one per commit: GitHub signs an App's commit, or takes a person's signature, only there.
+  - The token goes as HTTP Basic credential to the configured web host only, without a redirect; it reaches no VM and no log.
 
 - Type: `github.list_repositories`
   - Steps: `GET /user/installations` → `GET /user/installations/{id}/repositories` (paginated); a token without the GitHub App (`403` on `/user/installations`, ADR-053) lists `GET /user/repos` (paginated, same limits) instead - the same for a connection with an existing token (§11.4); mark `allowed` from settings (every entry when the workgroup sets no list, ADR-054);
@@ -5287,7 +5347,7 @@ Pipeline for every `request_operation`:
     The tree has no `.git` (files `0600`, `0700` for `100755`, HOT-62): for real Git a session uses `github.bundle`
 - Type: `github.bundle`
   - Steps: HOT-58.
-    Resolve `ref` (default branch when absent) and `base` (`GET /repos/{r}/commits/{ref}`) → one Git fetch over smart HTTP, protocol version 2 (`POST <web>/<r>.git/git-upload-pack`, `command=fetch` with every `want` and `done`, the token as HTTP Basic credential to the configured web host only, no redirect, the only exception to "REST only";
+    Resolve `ref` (default branch when absent) and `base` (`GET /repos/{r}/commits/{ref}`) → one Git fetch over smart HTTP, protocol version 2 (`POST <web>/<r>.git/git-upload-pack`, `command=fetch` with every `want` and `done`, the token as HTTP Basic credential to the configured web host only, no redirect;
     still no `git` binary) streamed to scratch (≤ 512 MiB, `size_exceeded`) → read as untrusted (`gitwire`: pkt-line framing, side bands, `ERR` → `not_found`, pack header and the trailer of the repository's object format, SHA-1 or SHA-256; the objects are not parsed) → v2 bundle (a v3 bundle with `@object-format=sha256` for a SHA-256 repository;
     `refs/heads/head`, `refs/heads/base` when the base differs, `HEAD`) → plain tar with the one file → `files/import?dir=bundles/<owner>/<name>&replace=true`.
     GitHub serves every commit reachable from a ref of `repo`, pull-request heads included, so the head of a pull request from a fork - whatever the fork is called (HOT-56) - comes from the target repository.
@@ -5306,6 +5366,11 @@ Pipeline for every `request_operation`:
     For `kept` true the answer is the hub's state with `hub_read_at` and no request to GitHub; a guest without `HUB-PULL-STATE` gets it without `hub_read_at`.
     For `kept` false, and for `404` of a hub of before the route, the brief read goes to GitHub as described above.
     A hub out of reach, `429` or `5xx` fails the read `hub_unreachable` (retried); another refusal or an answer outside the contract fails it `upstream_error`.
+    A full read asks the hub's mirror the same way (ADR-2032 S9b, #3054, `github.mirror`): the pull request from `GET /v1/device/github-mirror/{owner}/{name}/pulls/{number}`, its comments from `.../issues/{number}/comments`.
+    Its files with their patches then come from `GET /repos/{r}/compare/{base}...{head}` with both commits named by their SHA, which the response cache keeps for good, so one head costs one request and a second read none;
+    a comparison that does not list exactly the pull request's `changed_files`, or a pull request of more than 300, is read from `/files` as before.
+    `github.list_reviews` takes the head and GitHub's reviews from the mirror (`.../pulls/{number}/reviews`, S9c).
+    Each part the hub does not answer is read at GitHub as described above; `projecting` is asked again after 1 s and 2 s first.
 - Type: `github.create_branch`
   - Steps: `GET /repos/{r}/git/ref/heads/{from}` (or commit sha) → `POST /repos/{r}/git/refs`; through the fork (HOT-33, below): `POST /repos/{r}/forks` when there is none yet → `POST /repos/{fork}/merge-upstream {branch: from}` (a `from` that names a branch) → `POST /repos/{fork}/git/refs`;
     with a company account's GitHub App the token asks for `workflows: write` only when the new ref brings a change below `.github/workflows/` against the default branch or holds a file there that differs from the default branch's (`push.app_widens_new_ref`, ADR-681 §2)
@@ -5318,7 +5383,7 @@ Pipeline for every `request_operation`:
     a commit only writes git objects (`contents: write`), also one that changes `.github/workflows/`: `workflows: write` is asked by the push that moves the branch (ADR-681 §2)
   - The parent's tree is the one the entries of that listing make: asked with a commit, GitHub's trees API lists its root tree and names the commit in the answer's `sha` (ADR-2032).
 - Type: `github.push`
-  - Steps: check fast-forward (`GET /repos/{r}/compare/{head}...{sha}` status `ahead`/`identical`) → `PATCH /repos/{r}/git/refs/heads/{branch}` `force:false` or `POST /git/refs` if missing; the push of a merge commit marks its preparation `pushed` (KOR-48);
+  - Steps: check fast-forward (`GET /repos/{r}/compare/{head}...{sha}` status `ahead`/`identical`; no request when the daemon made the commits since `head` itself, ADR-370 addendum of 2026-12-26) → `PATCH /repos/{r}/git/refs/heads/{branch}` `force:false` or `POST /git/refs` if missing; the push of a merge commit marks its preparation `pushed` (KOR-48);
     with a company account's GitHub App the pre-check compares the branch's head (or the default branch) with the commit and asks for `workflows: write` only when the push brings a change below `.github/workflows/` or the commit holds a file there that differs from the default branch's (`push.workflows_between`, ADR-681 §2)
 - Type: `github.merge_base` (KOR-48, ADR-084 §4)
   - Steps: pre-check: `GET /repos/{r}/pulls/{n}` (open, head in the same repository or on the task's own branch of its identity's fork, whose writes go to that fork) → base tip `GET /git/ref/heads/{base}` → merge base `GET /compare/{tip}...{head}` (`up_to_date` when equal) → workspace protection (one export, compared with the head's tree and the stored digest;
@@ -5326,8 +5391,10 @@ Pipeline for every `request_operation`:
     ≤ 1000) → line merges (diff3 style) → only what differs from the pre-check's export (`files/import?…&replace=true&changes=true`, HOT-52 stage 4; the whole tree when the guest refuses it or there was no export) → merged blobs of protected names `POST /git/blobs` → `runner.merge_prep` (migration `0027_merge_prep`) and `runner.workspace_state`; both pruned after 7 days by `retention`
     - A head in the repository itself with an identity that may only read it: the pre-check runs once more with the identity that writes the repository (`identity.WriterNeeded`, ADR-078 addendum of 2026-12-24), else `repo_read_only`; the merge commit and its push act with the identity of the preparation (`merge_prep.acted`).
     - The merge commit of such a head and its push never go to a fork (`commit._merge_here`, `push._merge_here`): when the preparation's identity does not act, their pre-checks ask for the writing identity the same way, before `fork.route`.
+    - A generated list whose lines conflict is merged by its rows (`merge_lists`, ADR-3037); `github.rebase` does the same.
     - The contents come from the pre-check's export first, when there is one (`merge_base.fill`).
-    - The tarballs are read only while more than 20 contents are missing (`BLOB_READS_CHEAP`), and the rest is read one blob at a time.
+    - Then one Git fetch brings the missing blobs without a counted request (`objects.fetch`, ADR-370 addendum of 2026-12-26).
+    - The tarballs are read only while more than 20 contents are missing after it (`BLOB_READS_CHEAP`), and the rest is read one blob at a time.
 - Type: name rule (ADR-657; `github.vendor_names`)
   - Steps: pre-check of every type that sends a text (`text_gate.TEXT_FIELDS`: `github.comment`, `github.create_pull_request`, `github.update_pull_request`, `github.create_issue` and `github.update_issue` through `text_gate.issue_checked`, `github.commit`), after the identity resolution, before the repository check and before anything is written:
     a title, text, label or message that names a vendor or model of AI, carries a generated-with footer or a co-author trailer of AI is `params_invalid` with the pointer of the parameter and the message `vendor_names=<codes>: <field> line <n> column <m>: …` and the fix, registered as a local rejection.
@@ -5414,11 +5481,14 @@ Pipeline for every `request_operation`:
     on every other host and path (another service's GraphQL API, every REST write) only `createPullRequest`, `revertPullRequest` and `markPullRequestReadyForReview` in any text are refused
 - Type: `github.list_pull_requests`
   - Steps: `GET /repos/{r}/pulls?state&base&sort&direction&per_page&page` (one page; `next_page` from the `Link` header)
+    The open ones by their creation come from the hub first (`GET /v1/device/github-mirror/{owner}/{name}/pulls`, ADR-2032 S9b, #3054), and GitHub is asked only for what the hub does not answer.
 - Type: `github.request_connection`
   - Steps: no GitHub call: `{login}` of the task owner's credential
 - Type: `github.get_job_logs` (ADR-552)
   - Steps: the runs: `GET /repos/{r}/actions/runs/{run_id}`, or the head of `GET /pulls/{n}` / the commit of `GET /commits/{ref}` → `GET /actions/runs?head_sha=<sha>` (newest 20) → per run `GET /actions/runs/{id}/jobs` (paginated), the failed jobs (at most 20) → per job `GET /actions/jobs/{id}/logs`:
     GitHub's redirect to the plain text log followed once without the token (any `https` URL without credentials, `client.log_allowed`), streamed into the excerpts (`github.joblogs`) in pieces off the event loop (`bulkio.run`), at most 64 MiB per log; `404`/`410` of a log → `log: "missing"`
+    With `number` or `ref` the head and its runs come from the hub first (`GET /v1/device/github-mirror/{owner}/{name}/actions/runs`, ADR-2032 S9e, #3054, `github.mirror`), and the jobs are then asked only for the runs the hub names `failed`.
+    What the hub does not answer, and `run_id`, is read at GitHub as described above.
 - Type: `github.rerun` (ADR-552)
   - Steps: pre-check: `GET /repos/{r}` → `GET /actions/runs/{run_id}` (finished) → the pull requests of the task (`results.task_pulls`: this device's `github.create_pull_request` operations, then the hub's registration) → `GET /pulls/{n}` until one's head repository and branch (or head commit) are the run's;
     the run's attempt is a dedupe field · executor: `GET /actions/runs/{run_id}` again (a higher attempt: started already, success) → `POST /actions/runs/{run_id}/rerun-failed-jobs` or `…/rerun`; `403` without an access step, `409`, `422` → `rights_denied`
@@ -5481,6 +5551,7 @@ Since 2026-12-23 (#2272) a `push` ends every kept answer of the repository excep
 fallback time (10 min live, else 60 s), and answers `wait_ended` `finished`, `no_checks` (a commit without checks is waited for until a read after the fallback
 time still finds none), `timed_out` or `restart` (a drain began;
 checked at least every 30 s).
+Each read of the checks, also the ones of the wait, asks the hub's mirror first (`GET /v1/device/github-mirror/{owner}/{name}/checks`, ADR-2032 S9e, #3054) and GitHub only for what the hub does not answer.
 Error mapping of every GitHub type: `401` → `github_not_connected` (token revoked or expired; in a formal check that
 reaches GitHub this holds the operation for a new connection, §12 step 3); `404` → `not_found`; `410` (issues disabled in the repository) → `not_found` with
 "Issues are disabled in this repository."; `403` with `x-github-sso: required…` → `upstream_error` with a message
@@ -5665,7 +5736,8 @@ A new need of sessions is checked against this rule before a VM tool is offered 
 - **Execution** (`loki.executors`): `POST /v1/device/loki/query` `{operation_id, session_id, attempt, params}`; the
   hub's `{outcome: "ok", result}` is the result, its `{outcome: "failed", code, message, retryable}` the failure; at
   `{outcome: "pending"}` (the runner announces `loki.pending`, ADR-1191) the query runs at the hub and the executor asks
-  again with the same body every 0.25 s, also after an ask the hub did not answer, at most 40 s (`timeout`, retryable); an
+  again with the same body every 0.25 s, also after an ask the hub did not answer; all of it ends after 40 s, also inside an ask under way
+  (`timeout`, retryable; `hub_unreachable`, retryable, when the hub answered no further ask); an
   answer outside the contract is `upstream_error`; a hub that cannot be reached or answers `429`/`5xx` is
   `hub_unreachable`, retryable; any other refusal of the hub (`404` for an operation it does not know of this
   device's session, `400`, `403`) is `upstream_error` naming the hub's code, not retried.
@@ -6066,7 +6138,7 @@ Until the wiring follows (the registration at the hub, `central.transfers`, the 
   Where its task has as many sessions that have not ended as the hub setting `AGENT_HUB_SUBAGENT_MAX_TASK_LIVE` (default 20, a bound per task, ADR-088 section 2), it is denied with `limit_exceeded`, whose sentence names the setting `subagent_max_task_live` (`agent_runner.subagents.limits.denied_message`).
   It is denied the same way where as many first children of the sessions of the parent's device wait without a device as the hub setting `AGENT_HUB_SUBAGENT_MAX_DEVICE_WAITING` (default 100, at most 1000), whose sentence names `subagent_max_device_waiting`; each setting is named only when the hub sent it.
   Both reach the session in `get_context.limits` (to a guest with the change `E-92-V5-WAITING-LIMITS`) and in the harness line, apart from the other limits.
-  A review subagent of its own program (ADR-1882) that no device of its program takes now gets its fallback model instead of waiting.
+  A review subagent of its own program (ADR-1882) waits the same way for a device that runs that program; it gets its fallback model instead only where no other device of the workgroup could ever start it.
   The preference for the parent's device and the fallback to it while `child_anywhere` is off, and a child that stays with its parent, are today's state, open deviations of E-78 (sharpened 2026-12-22) that ML-17 of ADR-2020 ends, never a rule.
   A child placed on another device is reached through the hub (a child on another
   device, below).

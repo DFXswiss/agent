@@ -2,17 +2,24 @@
 // sentence under a heading, field or control stays reachable behind the (i) beside it (`calm/Info.tsx`). The (i) is
 // a named button that opens the explanation in a sheet and closes it again; inside a dialog, Escape closes only the
 // explanation. Every restored text is wired to the (i) of its place and opens there, in English and German.
+import '../../../src/core/i18n/lazy/automation';
+import '../../../src/core/i18n/lazy/backlog';
 import '../../../src/core/i18n/lazy/combination';
 import '../../../src/core/i18n/lazy/costs';
+import '../../../src/core/i18n/lazy/credentials';
 import '../../../src/core/i18n/lazy/devices';
+import '../../../src/core/i18n/lazy/github';
 import '../../../src/core/i18n/lazy/handling';
 import '../../../src/core/i18n/lazy/identities';
+import '../../../src/core/i18n/lazy/login-check';
+import '../../../src/core/i18n/lazy/mailbox';
 import '../../../src/core/i18n/lazy/members';
 import '../../../src/core/i18n/lazy/merge';
 import '../../../src/core/i18n/lazy/milestone';
 import '../../../src/core/i18n/lazy/model';
 import '../../../src/core/i18n/lazy/monitoring';
 import '../../../src/core/i18n/lazy/monitors';
+import '../../../src/core/i18n/lazy/orgskills';
 import '../../../src/core/i18n/lazy/platform-fleet';
 import '../../../src/core/i18n/lazy/profiles';
 import '../../../src/core/i18n/lazy/pulls';
@@ -20,8 +27,16 @@ import '../../../src/core/i18n/lazy/repos';
 import '../../../src/core/i18n/lazy/subscriptions';
 import '../../../src/core/i18n/lazy/subusage';
 import '../../../src/core/i18n/lazy/support';
+import '../../../src/core/i18n/lazy/ticketing';
+import '../../../src/core/i18n/lazy/tickets';
+import '../../../src/core/i18n/lazy/topicconfig';
 import '../../../src/core/i18n/lazy/value';
+import '../../../src/core/i18n/lazy/vault-view';
+import '../../../src/core/i18n/lazy/watching';
 import '../../../src/core/i18n/lazy/wg-settings';
+import '../../../src/core/i18n/lazy/workconfig';
+import '../../../src/core/i18n/lazy/workgroups';
+import '../../../src/core/i18n/lazy/worknav';
 import { cleanup, fireEvent, screen } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -44,7 +59,7 @@ const RESTORED: readonly (readonly [source: string, testId: string, key: string]
   ['src/ui/screens/wg-settings/WgSettingsScreen.tsx', 'wg-settings.repositories.info', 'wg-settings.repositories.hint'],
   ['src/ui/screens/wg-settings/ProductionLogsSection.tsx', 'wg-settings.logs.info', 'wg-settings.logs.intro'],
   ['src/ui/screens/wg-settings/ProfilesSection.tsx', 'wg-settings.profiles.info', 'profiles.hint'],
-  ['src/ui/screens/wg-settings/SupportSection.tsx', 'support.section.info', 'support.section.intro'],
+  ['src/ui/screens/wg-settings/SupportSection.tsx', 'support.section.info', 'support.section.title.info'],
   ['src/ui/screens/wg-settings/AgentDefaultSection.tsx', 'wg-settings.agent-default.info', 'combination.wg.intro'],
   ['src/ui/merges/MergeRequestSection.tsx', 'merge.approve.info', 'merge.approve.note'],
   ['src/ui/merges/MergeRequestSection.tsx', 'merge.info', 'merge.intro'],
@@ -72,15 +87,77 @@ const RESTORED: readonly (readonly [source: string, testId: string, key: string]
   ['src/ui/screens/platform-fleet/PlatformFleetScreen.tsx', 'platform-fleet.info', 'platform-fleet.figure.vms.hint'],
   ['src/ui/screens/repos/ReposScreen.tsx', 'repos.info', 'repos.intro'],
   ['src/ui/screens/open-pulls/OpenPullsScreen.tsx', 'open-pulls.info', 'repos.open.intro'],
+  ['src/ui/screens/open-pulls/OpenPullsScreen.tsx', 'open-pulls.person.info', 'repos.open.person.hint'],
+  ['src/ui/screens/open-pulls/OnePullsPage.tsx', 'open-pulls.section.info', 'pulls.one.differ'],
+  ['src/ui/screens/open-pulls/OnePullsPage.tsx', 'pulls.all.info', 'pulls.every.linked.intro'],
+  ['src/ui/screens/open-pulls/OnePullsPage.tsx', 'pulls.obligations.info', 'pulls.obligations.intro'],
+  ['src/ui/screens/open-pulls/EveryOpenPull.tsx', 'pulls.every.release.info', 'pulls.every.release.intro'],
+  ['src/ui/screens/pulls/PullsObligationsScreen.tsx', 'pulls.obligations.info', 'pulls.obligations.intro'],
+  ['src/ui/pulls/AutoMerge.tsx', 'pulls.auto-merge.info', 'pulls.auto-merge.intro'],
   ['src/ui/screens/pull-overview/PullOverviewScreen.tsx', 'pull-overview.info', 'repos.setting.intro'],
   ['src/ui/screens/costs/value/ValueScreen.tsx', 'value.info', 'value.intro'],
   ['src/ui/screens/costs/value/ValueSubscriptionsScreen.tsx', 'value.subscriptions.info', 'value.subscriptions.intro'],
   ['src/ui/subscriptions/UsageOverview.tsx', 'subusage.info', 'subusage.intro'],
   ['src/ui/screens/costs/CostsScreen.tsx', 'costs.info', 'costs.intro'],
   ['src/ui/screens/milestones/MilestonesScreen.tsx', 'milestones.info', 'milestone.intro'],
+  ['src/ui/screens/topics/TopicsScreen.tsx', 'topics.info', 'worknav.topics.intro'],
+  ['src/ui/screens/work-config/IssueTypesScreen.tsx', 'workconfig.types.info', 'workconfig.types.intro'],
+  ['src/ui/screens/work-config/ResolutionsScreen.tsx', 'workconfig.resolutions.info', 'workconfig.resolutions.intro'],
+  ['src/ui/screens/automation/RuleScreen.tsx', 'automation.runs.info', 'automation.runs.intro'],
+  ['src/ui/screens/task/work/AutomationField.tsx', 'task.automation.offer.info', 'automation.task.offer.prompt.info'],
+  ['src/ui/screens/task/TaskFields.tsx', 'task.start.info', 'tickets.start.prompt.info'],
+  ['src/ui/screens/task/work/SprintField.tsx', 'task.sprint.points.info', 'backlog.field.points.hint'],
+  ['src/ui/screens/tasks/CaptureWork.tsx', 'tickets.capture.points.info', 'backlog.field.points.hint'],
+  ['src/ui/screens/tasks/CaptureForm.tsx', 'tickets.capture.info', 'tickets.capture.heading.info'],
+  ['src/ui/screens/tasks/FieldsDialog.tsx', 'fields.info', 'ticketing.fields.new.info'],
+  ['src/ui/screens/backlog/BacklogScreen.tsx', 'backlog.kanban.info', 'backlog.kanban.info'],
+  ['src/ui/screens/backlog/BacklogScreen.tsx', 'backlog.create.name.info', 'backlog.create.name.hint'],
+  ['src/ui/screens/backlog/BacklogScreen.tsx', 'backlog.start.utc', 'backlog.start.first.info'],
+  ['src/ui/screens/workgroups/WorkgroupsScreen.tsx', 'workgroups.org-rename.info', 'workgroups.org-rename.note'],
+  ['src/ui/screens/workgroups/WorkgroupsScreen.tsx', 'workgroups.placement.info', 'workgroups.placement.note'],
+  [
+    'src/ui/screens/workgroups/WorkgroupsScreen.tsx',
+    'workgroups.placement.vm_per_task.info',
+    'workgroups.placement.vm_per_task_note',
+  ],
+  ['src/ui/screens/workgroups/WorkgroupsScreen.tsx', 'workgroups.vm-switch.dialog.info', 'workgroups.vm-switch.how'],
+  ['src/ui/screens/topic-settings/TopicSettingsScreen.tsx', 'topicconfig.key.info', 'topicconfig.key.info'],
+  ['src/ui/screens/topic-settings/TopicSettingsScreen.tsx', 'topicconfig.key.prefix.info', 'topicconfig.key.rule'],
+  ['src/ui/screens/topic-settings/BoardsSection.tsx', 'topicconfig.boards.info', 'topicconfig.boards.computed.info'],
+  ['src/ui/screens/topic-settings/BoardsSection.tsx', 'topicconfig.board.start', 'topicconfig.boards.start'],
+  ['src/ui/screens/topic-settings/BoardsSection.tsx', 'topicconfig.filters.intro', 'topicconfig.boards.filters-intro'],
+  ['src/ui/screens/milestones/MilestoneForm.tsx', 'milestone.form.time.info', 'milestone.form.time.info'],
+  ['src/ui/screens/task/work/TimeField.tsx', 'task.time.estimate.info', 'watching.duration.hint'],
   ['src/ui/screens/monitors/MonitorsScreen.tsx', 'monitors.info', 'monitors.intro'],
   ['src/ui/screens/pulls/PullsScreen.tsx', 'pulls.info', 'pulls.intro'],
   ['src/ui/screens/monitoring/UnassignedScreen.tsx', 'monitoring.unassigned.info', 'monitoring.unassigned.hint'],
+  ['src/ui/settings/sections/github/Release.tsx', 'github.release.info', 'github.release.label.info'],
+  ['src/ui/settings/sections/credentials/HumanCheck.tsx', 'claude.verify.info', 'login-check.verify.about'],
+  ['src/ui/settings/sections/credentials/OrgKas.tsx', 'orgkas.info', 'credentials.orgkas.intro'],
+  ['src/ui/settings/sections/passkeys/AccountCode.tsx', 'passkeys.account-code.info', 'passkeys.account-code.about'],
+  ['src/ui/settings/sections/vault/VaultPolicy.tsx', 'vault.policy.personal', 'vault-view.policy.personal'],
+  ['src/ui/settings/sections/vault/VaultReveal.tsx', 'vault.reveal.info', 'vault-view.reveal.intro'],
+  ['src/ui/settings/sections/vault/VaultVm.tsx', 'vault.vm.info', 'vault-view.vm.task.info'],
+  ['src/ui/settings/sections/vault/VaultVm.tsx', 'vault.confirm.info', 'vault-view.confirm.session.info'],
+  ['src/ui/settings/sections/github/ConnectFlow.tsx', 'github.token.info', 'github.token.intro'],
+  ['src/ui/settings/sections/mailboxes/MailboxCard.tsx', 'mbcard.provider.info', 'mailbox.provider.again'],
+  ['src/ui/settings/sections/org-skills/index.tsx', 'skills.info', 'orgskills.source.info'],
+  ['src/ui/settings/sections/billing/index.tsx', 'billing.market.info', 'billing.market.about'],
+  ['src/ui/shell/CreateOrgDialog.tsx', 'org-switcher.create.platform-note', 'orgs.create.platform-note'],
+  ['src/ui/screens/wg-settings/GithubDefault.tsx', 'wg-settings.github.info', 'identities.wg-default.intro'],
+  ['src/ui/screens/wg-settings/GithubDefault.tsx', 'wg-settings.github.info', 'identities.wg-default.none.about'],
+  [
+    'src/ui/screens/wg-settings/AutoMergeSection.tsx',
+    'wg-settings.auto-merge.account.info',
+    'wg-settings.auto-merge.account.hint',
+  ],
+  [
+    'src/ui/screens/github-accounts/CompanyAccountsScreen.tsx',
+    'company-github.private.info',
+    'identities.company.private.about',
+  ],
+  ['src/ui/screens/members/AccessParts.tsx', 'members.accounts.info', 'members.accounts.restricted.note'],
+  ['src/ui/settings/sections/credentials/ProgramLogin.tsx', 'openai-login.info', 'credentials.program-login.stored'],
 ];
 
 /** The (i) with the text of `textKey` in the reader's locale, as a page shows it. */

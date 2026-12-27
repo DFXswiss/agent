@@ -758,6 +758,11 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # the person's step confirmations (ADR-1750 gap G1, 20261219174500_step_confirmation): decided and used,
         # never deleted
         "step_confirmation": (Kept(_user(), ("id",)),),
+        # the orchestrators of a user (20261226100731_orchestrator_claim_and_leads): the claim, the leads and the
+        # watched tasks end or change their holder, never deleted; the renewal of a claim alone keeps nothing
+        "orchestrator_claim": (Kept(_user(), ("user_id",), bumped=("expires_at",)),),
+        "orchestrator_lead": (Kept(_user(), ("user_id", "target")),),
+        "orchestrator_watch": (Kept(_user(), ("user_id", "task_id")),),
         # the release gate of ADR-1821 (20261219170459_release_approvals): a release request turns ordered or void,
         # never deleted; the facts of a release pull request are overwritten by the job `release.facts`, whose read
         # time alone keeps nothing (`release_approval` and `release_approval_again` are append-only)
@@ -775,6 +780,10 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # ended once, never deleted; the job `release.facts` overwrites the branch head it read, whose read time alone
         # keeps nothing
         "release_canary": (Kept(WG, ("task_id",), bumped=("read_at", "error_at")),),
+        # a review of a release a person started (20261226105959_release_review_run): it gets its result or its end
+        # once, then the time its result was written on GitHub (20261226121000_release_review_posted) or, when it was
+        # replaced, the closing of its task, never deleted
+        "release_review_run": (Kept(WG, ("task_id",)),),
         # the update of a runner device in a rollout (ADR-1821 section 14, 20261225105448_release_update): ordered once,
         # ended once, never deleted
         "release_update": (Kept(WG, ("release_id", "device_id")),),
@@ -786,6 +795,8 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "measuring_run": (Kept(ORG, ("id",)),),
         "measuring_job": (Kept(ORG, ("id",)),),
         "measuring_row": (Kept(ORG, ("run_id", "list", "entry")),),
+        # 20261226190000_measuring_placements: the setting is overwritten by an admin's next change
+        "measuring_setting": (Kept(ORG, ("org_id",)),),
         # the merge constraints the hub keeps of a workgroup (ADR-1316 D-7, 20261219132049_wg_merge_constraints): one
         # row per workgroup, overwritten by the next publication, never deleted
         "wg_merge_constraints": (Kept(WG, ("wg_id",)),),
@@ -1046,6 +1057,27 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "the sums of subscription_usage per UTC hour, kept by its trigger and its back-fill; the rows they sum keep"
             " their own history (20261225031248_subscription_usage_hour)",
         ),
+        "token_usage_person_day": (
+            "3c",
+            "the sums of token_usage per day, added to by the job subscriptions.sum_usage_days alone; the rows they sum"
+            " are never deleted (20261226115432_usage_day)",
+        ),
+        "token_usage_access_day": ("3c", "as token_usage_person_day, per access kind (20261226115432_usage_day)"),
+        "subscription_usage_org_day": (
+            "3c",
+            "the sums of subscription_usage per day, added to by the job subscriptions.sum_usage_days alone, gone with"
+            " their record; the rows they sum keep their own history (20261226115432_usage_day)",
+        ),
+        "subscription_usage_person_day": (
+            "3c",
+            "as subscription_usage_org_day, per person (20261226115432_usage_day)",
+        ),
+        "token_usage_late": (
+            "3c",
+            "a difference on its way into the day sums, deleted by the step that adds it there; the row it came from is"
+            " in token_usage (20261226115432_usage_day)",
+        ),
+        "subscription_usage_late": ("3c", "as token_usage_late, of subscription_usage (20261226115432_usage_day)"),
         "schema_version": ("3c", "written by `agent-hub migrate` only"),
         "dedupe_slot": ("3c", "the operation keeps dedupe_epoch and dedupe_tag, its course is in operation_transition"),
         "task_attention": ("3c", "derived from the task's events and operations (ADR-076, job attention.backfill)"),
@@ -1138,6 +1170,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "3c",
             "the changes of the open sessions' numbers the triggers of hub.session insert, deleted when the job"
             " monitoring.session_counts folds them into session_open_count; every session is in hub.session",
+        ),
+        "fleet_answer": (
+            "3c",
+            "one row, the newest answer of GET /v1/platform/fleet the hub built, replaced by the next build"
+            " (platform.fleet_store, 20261226085904_fleet_answer); derived from the tables it reads, which keep their"
+            " own history",
         ),
         "metric_latest": (
             "3c",
@@ -1319,6 +1357,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one row, the mark of the one-time back-fill of subscription_usage_hour, written by the job's first pass"
             " and moved by each hour (subscriptions.fill_usage_hours, 20261225031248_subscription_usage_hour); no row:"
             " it has not started; not exported, so a restored hub fills again",
+        ),
+        "usage_day_fill": (
+            "cursor",
+            "one row per source, which hours are in the day sums, written by the job's first pass and moved by each"
+            " hour (subscriptions.sum_usage_days, 20261226115432_usage_day); no row: none is; not exported, so a"
+            " restored hub sums again",
         ),
         "audit_verify": (
             "cursor",

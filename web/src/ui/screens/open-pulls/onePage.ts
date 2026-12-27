@@ -3,10 +3,13 @@
 // as they are (the responsible person, the filters and the order of the list) and the section to show in the
 // fragment (`#list`, `#people`, `#obligations`, `#repos`, `#open`: every open pull request), before the search text
 // the fragment may hold (`q`, D-796-4). The former pages of a workgroup and their sub-pages lead here with their query
-// (`onePageAddress`).
+// (`onePageAddress`). What an address without a person or an age means is said in `core/pulls/filters.ts`.
 
 /** The key of the chosen workgroup in the address of the one page. */
 export const WG_KEY = 'wg';
+/** The key of the filter "No task" of every open pull request (`EveryOpenPull`), which stands on the page only while no
+ *  person is chosen; `filters.ts` reads it as well. */
+export const TASK_KEY = 'otask';
 
 /** The most rows each heavy list of the one page renders at once: two of its windows' pages of 25. The page stacks
  *  lists of heavy rows - every open pull request (`EveryOpenPull`, its feature and its release list, about 38 elements

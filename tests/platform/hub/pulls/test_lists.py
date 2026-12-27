@@ -140,7 +140,7 @@ def test_a_row_that_stands_twice_is_unreadable() -> None:
         "endpoint,duration_ms\nGET /a,1\n",
         TIME_HEADER + ",1,0,\n",
         TIME_HEADER + "GET /\x00,1,0,\n",
-        TIME_HEADER + "x" * 201 + ",1,0,\n",
+        TIME_HEADER + "x" * 1025 + ",1,0,\n",
         TIME_HEADER + '"GET /a"b,0,0,\n',
     ],
     ids=["empty", "header", "no name", "nul", "name too long", "quote"],
@@ -149,6 +149,16 @@ def test_a_file_out_of_form_is_refused_as_a_whole(text: str) -> None:
     with pytest.raises(ListUnreadable) as refused:
         lists.parse(TIMES, text)
     assert refused.value.code == "unreadable"
+
+
+def test_a_long_name_holds_no_other_row_back() -> None:
+    """A name no repair can take (over 200 bytes) is kept with every row beside it."""
+    long = "GET /" + "x" * 1019
+    assert lists.parse(TIMES, TIME_HEADER + f"GET /a,0,0,\n{long},0,0,\nGET /b,0,0,\n") == (
+        Row("GET /a", NEVER),
+        Row(long, NEVER),
+        Row("GET /b", NEVER),
+    )
 
 
 def test_a_file_with_too_many_rows_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -238,6 +248,8 @@ def test_the_first_pass_reads_every_list_with_one_query(held: Scene) -> None:
         ("b", "never", None, None, None, None, None),
     ]
     assert _rows(held, "staging", TESTS) == [("a", "run", AT, 12.5, 2, "fail", None)]
+    heads = "SELECT count(*) FROM hub.core_branch WHERE head_sha = lists_sha AND name IN ('develop', 'staging')"
+    assert held.one(heads) == (2,)  # the commits these files belong to
 
 
 def test_an_unchanged_list_is_neither_read_nor_written_again(held: Scene) -> None:
@@ -487,9 +499,12 @@ def test_a_statement_takes_a_bounded_number_and_size_of_names(monkeypatch: pytes
     assert parts("a", "b" * 11, "c") == [["a"], ["b" * 11], ["c"]]  # a name above the bound goes alone
 
 
-def test_the_names_that_vanished_are_marked_by_their_keys_alone(held: Scene) -> None:
+def test_the_names_that_vanished_are_marked_by_their_keys_alone(held: Scene, monkeypatch: pytest.MonkeyPatch) -> None:
     """The mark of a batch reads its own rows, not every row the list ever had: with the plan PostgreSQL keeps for a
-    repeated statement as well (ADR-1191)."""
+    repeated statement as well (ADR-1191), whatever number of rows `BATCH` and `BATCH_BYTES` allow
+    today."""
+    monkeypatch.setattr(lists, "BATCH", 250)
+    monkeypatch.setattr(lists, "BATCH_BYTES", 1024 * 1024)
     repo, spec = held.repo(), Spec("develop", TESTS, TEST_PATH)
     turns = [[Row(f"{turn} {index} {'x' * 100}", NEVER) for index in range(500)] for turn in "abc"]
     read: list[int] = []
@@ -515,7 +530,7 @@ def test_the_names_that_vanished_are_marked_by_their_keys_alone(held: Scene) -> 
     found = _rows(held, "develop", TESTS)
     assert len(found) == 1500
     assert {row[0] for row in found if row[-1] is None} == {row.entry for row in turns[-1]}
-    assert read == [lists.BATCH] * 4
+    assert read == [250] * 4
 
 
 # --- the time of the statements ------------------------------------------------------------------------------------

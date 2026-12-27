@@ -41,7 +41,7 @@ import pytest
 import yaml
 
 from agent_runner.ci.definition import HEAVY, LIGHT, parse
-from tests.platform import dispatch_status
+from tests.platform import dispatch_status, harness_text
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = ROOT / ".github" / "workflows"
@@ -67,6 +67,10 @@ CALLED_SUITES = HEAVY_SUITES | {"platform-guest-linux.yml", "platform-hub-volume
 volume run of the hub."""
 HEAVY_RESULTS_FILE = "heavy-results.yml"
 """The one workflow that runs every heavy suite, on a person's order, and enters the results (ADR-2559)."""
+DUE_TESTS_FILE = "due-tests.yml"
+"""The one workflow that runs single heavy test runs, the ones a branch touches, on a person's order (ADR-2968)."""
+BY_ORDER = CALLED_SUITES | {HEAVY_RESULTS_FILE, DUE_TESTS_FILE}
+"""Every workflow that runs heavy tests on a hosted runner; only an order of a person starts one."""
 HEAVY_RUNNER = {"group": "heavy-runner-${{ github.ref_name }}", "queue": "max"}
 """The group every job of a heavy workflow waits in: one hosted runner per branch, and so per pull request. Without
 `queue: max` a third waiting job would silently cancel the second one."""
@@ -157,7 +161,7 @@ GUARD_REMOVED = ("a38-guard.yml", "a38-pr-event.yml")
 CONTROL_PINS = {
     "auto-release-pr.yaml": "e3ac7fa9a82c44690d20f55ebd3d77842c6a33b750968779950522e2ba1546d2",
     "platform-release-source.yml": "8b467de2058f75b81628ae9d40d129013808f4a4be89d95a8545cf177d5152ed",
-    RELEASE_GATE_FILE: "85a989d77406c472c6d7c75c7dc7e72d1f6ab21ad741b08705dfa468f952c5e6",
+    RELEASE_GATE_FILE: "32f72faae5d23548c972498a0120e1f8d88f26e42ad7f9f6334f6bb4c079b590",
 }
 """SHA-256 of the triggers and the jobs of each control workflow (`pin`): a new trigger, a new step, command, action,
 runner or job fails until the owner's rule covers it and the pin is updated here."""
@@ -199,7 +203,7 @@ CONTROL_FILE_PINS = {
     f"{WF}ci-cancel-platform-pr-check.yml": "efce5080f7d673c84c2d7a54b20146a6c45ee59a104abdda0c07023d1c7f1d87",
     f"{WF}ci-cancel-nothing.yml": "b14273d0af1bed28f763d0c98775c3f74dac1c1167a6db25c1655c0bc8b91a52",
     f"{WF}platform-release-source.yml": "57a715fc4cce8878337c4c01efe3e83272fbc3c88e9581af4b444413486efff8",
-    f"{WF}{RELEASE_GATE_FILE}": "304cfd07776bdb994c78a0a055420066036fa67de9fdd056a3c7d6f4bc27dfcb",
+    f"{WF}{RELEASE_GATE_FILE}": "fde20852a010134f629b67a7309fac28147f3cccc0ad2b79de457a4736452bd6",
     f"{WF}{HEAVY_CHECK_FILE}": "ca53e60fe493f4f455df0bd0e4c4047d0baf69d756ea732b987e6e9a527bb321",
     "examples/a38-guard.yml": "1b447fbacd6c65908fcbd2cd3111800fa4661ee8aa28a19946f9e54be1aebef6",
     "examples/a38-pr-event.yml": "5fc82bf9d7abc319af7aae11bfa161c58d3bc026ca7f64423048dc64182c979a",
@@ -618,6 +622,8 @@ TRIGGER_SETS: dict[str, dict[str, dict[str, Any]]] = {
     **{name: {"workflow_call": {}} for name in CANCEL_LINKS},
     # by hand only: every heavy suite on one commit of develop, and the pull request with their results
     "heavy-results.yml": {"workflow_dispatch": {"inputs": ["commit"]}},
+    # by hand only: the heavy test runs a branch touches, or the ones the input names (ADR-2968)
+    DUE_TESTS_FILE: {"workflow_dispatch": {"inputs": ["runs"]}},
     "platform-guest-linux.yml": HEAVY_TRIGGER_SET,
     # the volume run of the hub: by hand, with the ref it measures, or called by `heavy-results.yml`
     "platform-hub-volume.yml": {"workflow_dispatch": {"inputs": ["ref"]}, "workflow_call": CALL_TRIGGER},
@@ -1614,7 +1620,7 @@ def _job_group_breaches(name: str, where: str, job: dict[str, Any]) -> list[str]
     run."""
     if where == f"{name}/{dispatch_status.CANCELLED_JOB}":
         return [f"{where}: the status of a cancelled run waits in a group"] if "concurrency" in job else []
-    if name in CALLED_SUITES | {HEAVY_RESULTS_FILE}:
+    if name in BY_ORDER:
         return _heavy_runner_breaches(where, job, HEAVY_RUNNER_OF.get(name, HEAVY_RUNNER))
     if "concurrency" in job and name not in CANCEL_LINKS:
         return [f"{where}: job-level concurrency"]
@@ -1940,14 +1946,14 @@ def test_the_adr_s_rule_names_the_review_process_exception() -> None:
 def test_every_allowlisted_workflow_exists() -> None:
     names = set(committed())
     allowlisted = LIGHT_FILES | HEAVY_SUITES | CONTROL | DEPLOY | set(SERIALIZED_GROUPS) | CANCELLERS | {GATE_FILE}
-    assert allowlisted | CALLED_SUITES | {HEAVY_CHECK_FILE} <= names
+    assert allowlisted | BY_ORDER | {HEAVY_CHECK_FILE} <= names
 
 
 def test_only_an_order_of_a_person_starts_a_heavy_suite() -> None:
     """ADR-2559: by hand, or called by `heavy-results.yml`, which starts only by hand as well. No other workflow calls
     one, and no step of any workflow dispatches one."""
     workflows = committed()
-    for name in sorted(CALLED_SUITES | {HEAVY_RESULTS_FILE}):
+    for name in sorted(BY_ORDER):
         assert set(triggers(workflows[name])) <= MANUAL, name
     called: dict[str, set[str]] = {}
     for name, data in workflows.items():
@@ -1957,7 +1963,7 @@ def test_only_an_order_of_a_person_starts_a_heavy_suite() -> None:
                 called.setdefault(name, set()).add(file)
             for step in job.get("steps") or []:
                 run = str(step.get("run") or "")
-                named = [suite for suite in (*CALLED_SUITES, HEAVY_RESULTS_FILE) if suite in run]
+                named = [file for file in BY_ORDER if file in run]
                 assert not (named and STARTS.search(run)), (name, job_name)
     assert called == {
         HEAVY_RESULTS_FILE: CALLED_SUITES - {"platform-guest-linux.yml"},
@@ -3606,6 +3612,24 @@ BREACHES: list[tuple[str, str, Any, str]] = [
         "platform-guest-linux.yml",
         lambda d: d["jobs"]["linux-root"].pop("concurrency"),
         "not in the group of the one heavy runner",
+    ),
+    (
+        "K-due-tests-without-the-group",
+        DUE_TESTS_FILE,
+        lambda d: d["jobs"]["due-tests"].pop("concurrency"),
+        "not in the group of the one heavy runner",
+    ),
+    (
+        "K-due-tests-beside-an-older-run-of-the-branch",
+        DUE_TESTS_FILE,
+        lambda d: d["concurrency"].update({"cancel-in-progress": False}),
+        "(cancel-in-progress)",
+    ),
+    (
+        "D-due-tests-on-pull-request",
+        DUE_TESTS_FILE,
+        lambda d: d[True].update({"pull_request": {"branches": ["develop"]}}),
+        "trigger set changed",
     ),
     (
         "K-heavy-job-that-cancels-a-waiting-one",
@@ -5480,6 +5504,9 @@ OLD_ORDER = ("Review 1 -> label `ci`", "set `ci` before posting Review 1", "by h
 
 
 def _doc(relative: str) -> str:
+    """The text on one line; the session rules together with their reference, which a session reads on demand."""
+    if relative == "images/harness/RULES.md":
+        return normal(harness_text.whole())
     return normal((ROOT / relative).read_text(encoding="utf-8"))
 
 

@@ -199,6 +199,7 @@ TRIGGERS: tuple[Trigger, ...] = (
                 "agent-core-prd.yaml",
                 "auto-release-pr.yaml",
                 "ci-after-review-1.yml",
+                "due-tests.yml",
                 "heavy-results.yml",
                 "platform-guest-linux.yml",
                 "platform-heavy-results-check.yml",

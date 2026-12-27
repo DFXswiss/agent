@@ -156,6 +156,11 @@
       "reason": "The hub calls at a volume like production's (make platform-volume, ADR-1191 section 7) on GitHub's hosted runner with its JSON report as an artifact; runs only on a manual start, of a ref a person names or called by heavy-results.yml, never on a pull request, a label, a push, a comment or a schedule (ADR-889); a shared runner, not the dedicated runner ADR-1191 section 7 asks for; not part of the author report."
     },
     {
+      "workflow": ".github/workflows/due-tests.yml",
+      "job": "due-tests",
+      "reason": "The heavy test runs a branch touches, or the ones a person names, one after the other on one GitHub-hosted runner (scripts/due_tests.py, ADR-2968); only when a person starts that workflow or orders its start (workflow_dispatch), never on a pull request, a label, a push, a comment or a schedule; its results are rows of docs/platform/test-results.csv the author enters, not part of the author report."
+    },
+    {
       "workflow": ".github/workflows/heavy-results.yml",
       "job": "commit",
       "reason": "Fixes the commit of develop that heavy-results.yml tests and refuses one that is not on develop; only when a person starts that workflow (workflow_dispatch), never on a pull request, a label, a push, a comment or a schedule; tests nothing itself."

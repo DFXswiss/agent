@@ -75,7 +75,7 @@ BROWSER_TOOLS = (
     "browser_download",
     "browser_screenshot",
 )
-PACKAGE_TOOLS = (*QUERY_TOOLS, "request_operation", *WORKVM_TOOLS, *BROWSER_TOOLS, "dfx_debug")
+PACKAGE_TOOLS = (*QUERY_TOOLS, "request_operation", *WORKVM_TOOLS, *BROWSER_TOOLS, "dfx_debug", "read_skill")
 IDENTITY = {"get_task": ("task_id", "id"), "get_operation": ("operation_id",), "get_subagent_result": ("session_id",)}
 CHILD_ID = "01a1ee56-5e00-7028-8f1b-340691d99f28"
 TASK_ID = "01a1ee56-5e00-7003-8f1b-340691d99f12"
@@ -794,7 +794,9 @@ def test_request_operation_local_check_forwards_and_rejects(
     assert result["isError"] is False
     assert schemas.errors("mcp/tools/request_operation.output.json", value) == []
     [record] = forwarded(context)
-    assert value == {"operation_id": record["body"]["operation_id"], "status": "rejected", "error": error}
+    # the session's copy says more (ADR-2944, test_get_reference.py); the runner's stays the plain error
+    told = request_operation.explained(kind, error, None)
+    assert value == {"operation_id": record["body"]["operation_id"], "status": "rejected", "error": told}
     assert record["kind"] == "operation.request"
     assert (record["body"]["type"], record["body"]["params"], record["body"]["idempotency_key"]) == (kind, params, "k")
     assert (record["body"]["local_check"], record["body"]["local_error"]) == ("rejected", error)

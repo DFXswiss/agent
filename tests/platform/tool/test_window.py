@@ -1304,7 +1304,11 @@ def test_log_says_every_situation_in_words(tool: Tool, hub: HubFake, account: Us
         ({"state": "idle"}, {"task_id": task, "category": "needs_decision", "reason": "approval"},
          "The session waits for an answer of a person (in its window, the browser or `agent-platform task answer`)."),
         ({"state": "idle"}, {"task_id": task, "category": "needs_decision", "reason": "merge"},
-         "The session finished its turn; its pull request waits for the merge."),
+         "The session finished its turn; its pull request waits for a person's merge."),
+        ({"state": "idle"}, {"task_id": task, "category": "done", "reason": "pull_review_missing"},
+         "The session finished its turn; a review of the current head of its pull request is missing."),
+        ({"state": "idle"}, {"task_id": task, "category": "done", "reason": "pull_hub_merge"},
+         "The session finished its turn; its pull request is ready, and the hub merges it by itself."),
         ({"state": "working"}, {"task_id": task, "category": "needs_decision", "reason": "quota_choice"},
          f"The session waits for model quota; a person may let it go on with DFX access (agent-platform task"
          f" model-consent --task {task}), otherwise it goes on by itself when the quota is back."),
@@ -1345,6 +1349,13 @@ def test_log_says_every_situation_in_words(tool: Tool, hub: HubFake, account: Us
     mac = Mac(tmp_path)
     window.window_log(signed_in(tool), mac.make(), task, rounds=1)
     assert "== The session's start is stuck: The task's session has waited on its device" in mac.text()
+    # so is a resume that does not end
+    row.update(state="working")
+    since = [{"state": "resuming", "at": "2026-01-01T00:00:00.000Z"}]
+    hub.tasks[task]["sessions"] = [{"session": {**stuck, "state": "resuming"}, "transitions": since}]
+    mac = Mac(tmp_path)
+    window.window_log(signed_in(tool), mac.make(), task, rounds=1)
+    assert "== The session's resume is stuck: A paused session of the task has been resuming" in mac.text()
 
 
 def test_log_says_when_the_hub_is_unreachable_and_back(tool: Tool, hub: HubFake, account: User, tmp_path: Path) -> None:

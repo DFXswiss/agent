@@ -27,7 +27,7 @@ The architecture-relevant ones are ADR-033.
    the hub; `author_not_writer` otherwise); the read projection keeps the prompt as history.
 5. Routing check: local main session (depth 0), same task as the event and as the routing, same workgroup (= scope)
    and org, the routing's `scope_seq` equals the event's. A routing to a session that is not local yet is no
-   refusal (the start asks for its first prompt); a routing of an event that is not stored triggers one inbox pull;
+   refusal (the start asks for its first prompt); an event that is not stored is fetched by its own key, and pulled when that did not bring it;
    when the scope's inbox cursor is at or beyond the event's `scope_seq` and it is still missing, the inbox refused
    or skipped it → `prompt_unverified`.
    Refusals are audited once per (event, session) and daemon.
