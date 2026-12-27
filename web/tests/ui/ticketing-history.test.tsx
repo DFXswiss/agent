@@ -112,12 +112,14 @@ async function world() {
   return t;
 }
 
-/** The changes and who made them, in the order they happened (the list shows the newest first). */
-const what = () =>
+/** The changes of each entry, a line each, and who made them, in the order they happened (the list shows the newest
+ *  first). */
+const changes = () =>
   screen
     .getAllByTestId('task.history.what')
-    .map((node) => node.textContent)
+    .map((node) => node.textContent!.split('\n'))
     .reverse();
+const what = () => changes().flat();
 const who = () =>
   screen
     .getAllByTestId('task.history.who')
@@ -197,11 +199,7 @@ describe('the history tab', () => {
     expect(screen.queryByTestId('task.history.page.intro')).toBeNull();
     expect(t.client.of(PATH).map((call) => call.target)).toEqual([`/v1/tasks/${TASK}/history?limit=100`]);
     expect(screen.queryByTestId('task.history.empty')).toBeNull();
-    const changes = screen
-      .getAllByTestId('task.history.entry')
-      .map((node) => [...node.querySelectorAll('[data-testid="task.history.what"]')].map((line) => line.textContent))
-      .reverse();
-    expect(changes).toEqual([
+    expect(changes()).toEqual([
       ['Captured the task', 'Ticket status: – → To do'],
       ['Ticket status: To do → Completed'],
       ['Ticket status: Completed → To do', 'Reopened the task'],
@@ -244,7 +242,7 @@ describe('the history tab', () => {
       'dateTime',
       '2026-11-21T12:00:01.000Z',
     );
-    expect(screen.getAllByTestId('task.history.what')[0]!.parentElement).toHaveClass('font-semibold');
+    expect(screen.getAllByTestId('task.history.what')[0]).toHaveClass('font-semibold');
     // an event of another task changes nothing shown: the same entries, rendered as they were
     const before = what();
     act(() => putEvents(t.store, t.wg, [entry(t, t.wg, 40, { kind: 'task.meta', task: OTHER }, { title: 'Other' })]));
@@ -257,7 +255,7 @@ describe('the history tab', () => {
     t.client.on(PATH, answer([captured]));
     mount(t, <HistoryTab orgId={t.org} taskId={TASK} />);
     expect(screen.getByTestId('task.history.body')).toHaveAttribute('aria-busy', 'true');
-    await waitFor(() => expect(what()).toEqual(['Ticket status: – → To do', 'Captured the task']));
+    await waitFor(() => expect(what()).toEqual(['Captured the task', 'Ticket status: – → To do']));
     expect(screen.getByTestId('task.history.body')).toHaveAttribute('aria-busy', 'false');
     expect(screen.queryByTestId('task.history.overview.show-all')).toBeNull();
     expect(t.client.of(PATH).map((call) => call.target)).toEqual([`/v1/tasks/${TASK}/history?limit=10`]);
@@ -347,7 +345,7 @@ describe('the history tab', () => {
     expect(screen.queryByTestId('task.history.empty')).toBeNull();
     t.client.on(PATH, answer([ofRow(row(t, 1, 'task.create', { urgency: 'high' }))]));
     fireEvent.click(screen.getByRole('button', { name: 'Erneut versuchen' }));
-    const lines = ['Dringlichkeit: – → Hoch', 'Ticket-Status: – → In Arbeit', 'Hat die Aufgabe angelegt'];
+    const lines = ['Hat die Aufgabe angelegt', 'Ticket-Status: – → In Arbeit', 'Dringlichkeit: – → Hoch'];
     await waitFor(() => expect(what()).toEqual(lines));
     expect(screen.queryByTestId('task.history.error')).toBeNull();
     // a live change whose read fails: said above the entries shown before
@@ -392,13 +390,13 @@ describe('the history tab', () => {
     putEvents(t.store, t.wg, [sealed(t, 11, 11, 'task.fields', { values, labels: [] })]);
     t.client.on(PATH, answer([ofEvent(11)]));
     mount(t, <HistoryTab orgId={t.org} taskId={TASK} />);
-    await waitFor(() => expect(screen.getAllByTestId('task.history.what')).toHaveLength(10));
+    await waitFor(() => expect(what()).toHaveLength(10));
     const more = screen.getByTestId('task.history.changes');
     expect(more).toHaveTextContent('Show all changes');
     expect(more).toHaveAttribute('href', `/o/${t.org}/t/${TASK}/history`);
     cleanup();
     showAll(t);
-    await waitFor(() => expect(screen.getAllByTestId('task.history.what')).toHaveLength(12));
+    await waitFor(() => expect(what()).toHaveLength(12));
     expect(screen.queryByTestId('task.history.changes')).toBeNull();
   });
 

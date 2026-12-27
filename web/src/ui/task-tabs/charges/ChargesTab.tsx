@@ -1,9 +1,8 @@
 // Tab "Costs" of a task (12-billing.md sections 6 and 9, ADR-062 section 7): the charges of the task per session -
 // model tokens and VM runtime - the total and, when the hub sends it, the consumption per person (ADR-083) (`GET
 // /v1/tasks/{task}/charges`), read when the tab opens. Beside other content a list shows ten entries: the ten newest
-// sessions, the only ones read here, and the first ten people, each with "Show all" to its list page below the task
-// (`ChargesScreen.tsx`). The hub names the number of neither, so the links name none. A hub without paging answers the
-// whole list and says when its cap cut it.
+// sessions and the first ten people, the only ones read here, each with "Show all" and the hub's number to its list
+// page below the task (`ChargesScreen.tsx`).
 import { Card } from '../../calm/Card';
 import { Overview, OVERVIEW_LIMIT, OverviewList } from '../../calm/Overview';
 import { BUTTON, CARD_BODY } from '../../screens/task/look';
@@ -26,6 +25,11 @@ import { useReason } from '../../settings/sections/github/reason';
 import { personAttributes, personKey, PersonUsageRow } from '../people';
 
 const NO_ROWS: readonly SessionCharges[] = [];
+
+interface Counts {
+  readonly sessions: number | null;
+  readonly people: number | null;
+}
 
 export const sessionKey = (row: SessionCharges) => row.sessionId;
 
@@ -51,6 +55,8 @@ export function ChargesTab({ orgId, taskId }: TaskTabProps) {
   // the total of the whole task, from its newest page (read before the rows are shown)
   const [total, setTotal] = useState(0);
   const [people, setPeople] = useState<readonly PersonConsumption[] | null>(null);
+  // the hub's numbers of the two lists, from the same page
+  const [counts, setCounts] = useState<Counts>({ sessions: null, people: null });
   const [reload, setReload] = useState(0);
   const read = useCallback(
     async (before: string | null) => {
@@ -58,6 +64,7 @@ export function ChargesTab({ orgId, taskId }: TaskTabProps) {
       if (before === null) {
         setTotal(page.totalMicroUsd!);
         setPeople(page.people);
+        setCounts({ sessions: page.total, people: page.peopleTotal });
       }
       return page;
     },
@@ -102,7 +109,7 @@ export function ChargesTab({ orgId, taskId }: TaskTabProps) {
           )}
           <PagedNotes list={list} note="billing.task.truncated" testId="charges" />
           <Overview
-            total={null}
+            total={counts.sessions}
             more={list.more || rows.length > OVERVIEW_LIMIT}
             allTo={pages}
             testId="charges.sessions.overview"
@@ -127,7 +134,7 @@ export function ChargesTab({ orgId, taskId }: TaskTabProps) {
               <p data-testid="charges.people.empty">{t('billing.usage.empty')}</p>
             ) : (
               <Overview
-                total={null}
+                total={counts.people}
                 more={people.length > OVERVIEW_LIMIT}
                 allTo={`${pages}/people`}
                 testId="charges.people.overview"

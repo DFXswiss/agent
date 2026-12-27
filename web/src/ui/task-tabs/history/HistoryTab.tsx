@@ -15,9 +15,9 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { TimeLabel } from '../../calm/TimeLabel';
 import { AGENT, DEVICE } from '../../../core/log/state';
+import { countedTotal } from '../../../core/org/pages';
 import type { FieldDef } from '../../../core/tasks/fields';
 import {
-  HISTORY_TOTAL_MAX,
   type HistoryChange,
   type HistoryEntry,
   historyEntry,
@@ -139,7 +139,7 @@ export function useTaskHistory(orgId: string, taskId: string, limit: number): Ta
   const read = useCallback(
     async (before: string | null) => {
       const page = await loadHistoryPage(app.tasks, orgId, wg, taskId, before, limit);
-      setTotal(page.total > HISTORY_TOTAL_MAX ? null : page.total);
+      setTotal(countedTotal(page.total));
       return page;
     },
     [app, orgId, wg, taskId, limit],
@@ -397,20 +397,17 @@ export function HistoryRow({ item }: RowProps<HistoryItem>) {
           </span>
         )}
       </span>
-      <div className="col-span-2 flex min-w-0 flex-col gap-1 font-semibold text-gray-900 md:col-span-1">
-        {lines.map((line, index) => (
-          <p
-            key={entry.changes[index]!.field}
-            className="whitespace-pre-wrap [overflow-wrap:anywhere]"
-            data-testid="task.history.what"
-          >
-            {line}
-          </p>
-        ))}
+      <div className="col-span-2 flex min-w-0 flex-col gap-1 md:col-span-1">
+        <p
+          className="whitespace-pre-wrap font-semibold text-gray-900 [overflow-wrap:anywhere]"
+          data-testid="task.history.what"
+        >
+          {lines.join('\n')}
+        </p>
         {allTo !== undefined && item.what.length > OVERVIEW_LIMIT && (
           <Link
             to={allTo}
-            className="inline-flex min-h-11 items-center self-start font-normal underline md:min-h-8"
+            className="inline-flex min-h-11 items-center self-start underline md:min-h-8"
             data-testid="task.history.changes"
           >
             {t('ticketing.history.more')}

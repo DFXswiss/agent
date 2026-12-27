@@ -20,6 +20,13 @@ export const LIMIT = 100;
 /** The largest page the hub serves (the device lists use it: a presence poll re-reads the loaded range). */
 export const LIMIT_MAX = 200;
 
+/** The hub counts the entries of a list exactly up to here; a larger number says "that many or more". */
+const COUNTED_MAX = 10_000;
+
+/** The hub's number of the entries of a list; null when it names none, or one that is not exact. */
+export const countedTotal = (value: unknown): number | null =>
+  Number.isSafeInteger(value) && (value as number) >= 0 && (value as number) <= COUNTED_MAX ? (value as number) : null;
+
 /** One page of a list. */
 export interface ListPage<T> {
   readonly rows: T[];

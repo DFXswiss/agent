@@ -712,10 +712,6 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 1,
     reason: 'the tiers a subscription can be given (a closed list of six tiers)',
   },
-  'src/ui/task-tabs/history/HistoryTab.tsx': {
-    count: 1,
-    reason: 'the changes of one entry (the custom values of a task, at most 50, and its labels; on the tab ten)',
-  },
   'src/ui/task-tabs/consumption/ConsumptionTab.tsx': {
     count: 1,
     reason: 'the models of one task (one row per model the task used, a handful; ADR-477)',

@@ -31,9 +31,6 @@ import { LINK_KINDS, type LinkChoice, type LinkKind, linkSide } from './links';
 import type { TasksContext } from './pull';
 import { loadTask, SendError } from './send';
 
-/** The hub counts the entries exactly up to this number; a larger total means more than that. */
-export const HISTORY_TOTAL_MAX = 10_000;
-
 export type HistoryValue =
   | { readonly type: 'none' }
   | { readonly type: 'unrecorded' }
@@ -285,7 +282,7 @@ export function historyEvent(scope: ScopeEvents | undefined, task: string, scope
 
 /** A page of the history with the number of all its entries. */
 export interface HistoryPage extends ListPage<HistoryRecord> {
-  /** Exact up to `HISTORY_TOTAL_MAX`. */
+  /** As the hub names it: exact up to the bound of its count (`countedTotal`). */
   readonly total: number;
 }
 

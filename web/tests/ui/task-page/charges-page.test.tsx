@@ -1,7 +1,7 @@
 // U-WEB-task-charges-page (12-billing.md section 9; calm pages C4): the two full lists of the costs of a task - the
 // sessions read page by page as the list is scrolled, a failed further page said above them and read again, a failed
-// first read instead of the list; the people of the hub's answer with a search by name - and the tab "Costs", which
-// shows the first ten people and links to all.
+// first read instead of the list; the people, read the same way, with a search by name - and the tab "Costs", which
+// shows the first ten of each and links to all with the hub's number.
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HubError } from '../../../src/core/net/signedFetch';
@@ -100,37 +100,66 @@ describe('the full list of the charges of a task per session', () => {
 });
 
 describe('the charges of a task per person', () => {
-  const people = (t: World) => [
-    person(t.me.id),
-    ...Array.from({ length: 10 }, (_, n) => person(`u${n}`)),
-    person(null),
-  ];
+  const PEOPLE = `${CHARGES}/people`;
+  const newest = { sessions: [session('s1000000')], total_micro_usd: 1, next_before: null };
 
-  it('shows the first ten in the tab with one link to all', async () => {
+  it('shows the first ten in the tab with one link to all, named by the number of the hub', async () => {
     const t = await world();
-    t.client.on(CHARGES, () => ({
-      sessions: [session('s1000000')],
-      total_micro_usd: 1,
-      next_before: null,
-      people: people(t),
-    }));
+    const people = [person(t.me.id), ...Array.from({ length: 9 }, (_, n) => person(`u${n}`))];
+    t.client.on(CHARGES, () => ({ ...newest, total: 1, people, people_total: 12 }));
     mountPath(t, '/tab', <ChargesTab orgId={t.org} taskId={TASK} />, '/tab');
     expect(await screen.findAllByTestId('charges.people.item')).toHaveLength(10);
     const all = screen.getByTestId('charges.people.overview.show-all');
-    expect(all).toHaveTextContent(/^Show all$/);
+    expect(all).toHaveTextContent('12');
     expect(all).toHaveAttribute('href', `/o/${t.org}/t/${TASK}/charges/people`);
     expect(screen.queryByTestId('charges.sessions.overview.show-all')).toBeNull();
+    expect(t.client.of(CHARGES).map((call) => call.target.split('?')[1])).toEqual(['limit=10']);
   });
 
-  it('lists every person of the answer and searches them by name', async () => {
+  it('names the number of the sessions in the link to all of them', async () => {
     const t = await world();
-    t.client.on(CHARGES, () => ({ sessions: [], total_micro_usd: 1, next_before: null, people: people(t) }));
+    const sessions = Array.from({ length: 10 }, (_, n) => session(`s${n}000000`));
+    t.client.on(CHARGES, () => ({ ...newest, sessions, next_before: 'c1', total: 41, people: [], people_total: 0 }));
+    mountPath(t, '/tab', <ChargesTab orgId={t.org} taskId={TASK} />, '/tab');
+    const all = await screen.findByTestId('charges.sessions.overview.show-all');
+    expect(all).toHaveTextContent('41');
+    expect(all).toHaveAttribute('href', `/o/${t.org}/t/${TASK}/charges`);
+  });
+
+  it('searches every person by name, reading the further pages by itself', async () => {
+    const t = await world();
+    const first = [person(t.me.id), ...Array.from({ length: 99 }, (_, n) => person(`u${n}`))];
+    t.client.on(PEOPLE, (_body, target) =>
+      target.includes('before=')
+        ? { people: [person(null)], next_before: null, total: 101 }
+        : { people: first, next_before: 'c1', total: 101 },
+    );
     showPeople(t);
-    const rows = await screen.findByTestId('task.charges.people.page.rows');
-    await waitFor(() => expect(rows.querySelectorAll('[data-user]')).toHaveLength(12));
+    await screen.findByTestId('task.charges.people.page.rows');
     fireEvent.change(screen.getByRole('searchbox', { name: 'Search people' }), { target: { value: 'not attr' } });
     await waitFor(() =>
       expect(screen.getByTestId('task.charges.people.page.rows').querySelectorAll('[data-user]')).toHaveLength(1),
     );
+    expect(t.client.of(PEOPLE).map((call) => call.target.split('?')[1])).toEqual(['limit=100', 'before=c1&limit=100']);
+  });
+
+  it('says a failed further page above the people read before, with Read again', async () => {
+    const t = await world();
+    let fail = true;
+    t.client.on(PEOPLE, (_body, target) => {
+      if (!target.includes('before='))
+        return { people: Array.from({ length: 100 }, (_, n) => person(`u${n}`)), next_before: 'c1', total: 101 };
+      if (fail) throw new HubError('unavailable', 503);
+      return { people: [person(null)], next_before: null, total: 101 };
+    });
+    showPeople(t);
+    await screen.findByTestId('task.charges.people.page.rows');
+    toEnd('task.charges.people.page.rows');
+    readOn('task.charges.people.page.rows');
+    const failed = await screen.findByTestId('task.charges.people.page.more-failed');
+    fail = false;
+    fireEvent.click(within(failed).getByTestId('task.charges.people.page.more-failed.retry'));
+    await waitFor(() => expect(screen.queryByTestId('task.charges.people.page.more-failed')).toBeNull());
+    expect(t.client.of(PEOPLE)).toHaveLength(3);
   });
 });

@@ -13,7 +13,7 @@
 // next page as the reader reaches the end; a hub without paging answers the whole list (cut at its cap with
 // `truncated`).
 import { HubError } from '../net/signedFetch';
-import { LIMIT, type ListPage, readHubPage } from '../org/pages';
+import { countedTotal, LIMIT, type ListPage, readHubPage } from '../org/pages';
 import { isRecord } from '../registry';
 import type { RequestsContext } from '../requests/client';
 
@@ -77,8 +77,12 @@ export interface SessionCharges extends Consumption {
 export interface TaskChargesPage extends ListPage<SessionCharges> {
   /** The total of the whole task (null on an older page that does not say it). */
   readonly totalMicroUsd: number | null;
-  /** The consumption per person of the whole task (null from an older hub and on an older page). */
+  /** The number of sessions with charges (null when the hub names none). */
+  readonly total: number | null;
+  /** The first people of the consumption per person of the whole task (null from an older hub and on an older page). */
   readonly people: readonly PersonConsumption[] | null;
+  /** The number of all rows of the consumption per person (null when the hub names none). */
+  readonly peopleTotal: number | null;
 }
 
 const num = (value: unknown): number => (typeof value === 'number' && Number.isFinite(value) ? value : NaN);
@@ -190,7 +194,7 @@ export async function loadOrgBilling(context: RequestsContext, org: string): Pro
   return found;
 }
 
-/** The sessions the tab "Costs" shows of a task's charges, the newest ones; the list page has them all. */
+/** The sessions and the people the tab "Costs" shows of a task's charges; their list pages have them all. */
 export const CHARGES_FIRST = 10;
 
 /** The page of the task's charges below `before` (null: the newest), or the whole list on a hub without paging. */
@@ -215,8 +219,21 @@ export async function loadTaskChargesPage(
     nextBefore: page.nextBefore,
     truncated: page.truncated,
     totalMicroUsd: Number.isFinite(total) ? total : null,
+    total: countedTotal(page.body.total),
     people: people(page.body.people),
+    peopleTotal: countedTotal(page.body.people_total),
   };
+}
+
+/** The page of the consumption per person of a task below `before` (null: the first), the highest amount first. */
+export async function loadTaskChargesPeople(
+  context: RequestsContext,
+  task: string,
+  before: string | null,
+): Promise<ListPage<PersonConsumption>> {
+  const path = `/v1/tasks/${encodeURIComponent(task)}/charges/people`;
+  const { items, nextBefore, truncated } = await readHubPage(context.client, path, 'people', before, LIMIT);
+  return { rows: people(items)!, nextBefore, truncated };
 }
 
 /** micro-USD as dollars: two decimals, four below one cent so small charges are not shown as $0.00. */
