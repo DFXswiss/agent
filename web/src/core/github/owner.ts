@@ -83,6 +83,8 @@ export interface Release {
 export interface OwnerBranch {
   readonly name: string;
   readonly ci: CiState;
+  /** When the hub read it last, null while it never did: `ci` says nothing then. */
+  readonly readAt: string | null;
 }
 
 /** What a repository's facts say about their age: `problem` is why they are not current, null when they are. */
@@ -261,7 +263,7 @@ function repo(value: unknown): OwnerRepo {
     pulls: orNull(found.pulls, (item) => counts(item, ['open', ...PULL_STATES])),
     branches: list(found.branches).map((item) => {
       const branch = record(item);
-      return { name: str(branch.name), ci: ciState(branch.ci) };
+      return { name: str(branch.name), ci: ciState(branch.ci), readAt: orNull(branch.read_at, str) };
     }),
     releases: list(found.releases).map(release),
     lists: { develop: files('develop'), staging: files('staging') },
