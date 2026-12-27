@@ -315,6 +315,7 @@ So the request accepts and returns, as the summary does ([ADR-2721](2721-read-th
 - A span without `until` ends when the work of its order begins, so nothing between the request and its work is left out.
 - **Every filter works the same way**: `subscription`, `session` and `task` are part of the order.
 - **The clients** order the period `range` only; the running windows are answered within the request, as before.
+- **Measured**: with 92 days of the use of production no request took over 47.5 ms and no statement over 77.1 ms ([M-PR3339](../hub-call-inventory/M-PR3339.md)).
 - **A client from before this change** names no `order`, and its span is not made inside the request either: every request holds the bound, whatever the client's version (the owner's order of 2026-12-27).
   Its request leaves an order as well and is answered at once with `429 rate_limited` and `Retry-After: 1`; the same request again fetches the figures (`orders.repeated`).
   An answer without figures would break the contract such a client checks (`response_invalid`, as ADR-2721 accepted for the summary), and a `503` is not repeated by the agent tool.
