@@ -327,6 +327,31 @@ def test_a_mode_wake_to_a_working_session_follows_the_waiting_instruction(rig: R
     run(rig, body)
 
 
+@pytest.mark.parametrize("reads", [True, False])
+def test_the_turn_of_a_platform_prompt_names_it_only_to_a_hub_that_reads_it(rig: Rig, reads: bool) -> None:
+    """The hub then knows that the session took a pass whose own report was lost (`agent_hub.orchestration.delivery`);
+    an older hub would refuse the field, and typed text is no prompt of the platform."""
+
+    async def body(env: Any) -> None:
+        pk = await setup(env)
+        if reads:
+            found = pk.kit.session_env
+            found.desired = {**(found.desired or {}), "platform_prompt_reports": True}
+        sid = await pk.add_session(state="idle")
+        assert await obligations.notify(pk.deliverer, sid, NOTICE, CONFLICT)
+        await pk.journal(sid, state="prompt_accepted", prompt_id=NOTICE, at=AT)
+        await pk.journal(sid, state="idle", at=AT)
+        await pk.journal(sid, state="prompt_accepted", prompt_id=session_id(71), at=AT)
+        begun = [item for item in await pk.kit.of_kind("session_transition") if item["state"] == "working"]
+        assert [(item["reason"], item.get("platform_prompt_id")) for item in begun] == [
+            (journal.PLATFORM_TURN, NOTICE if reads else None),
+            (journal.TYPED_TURN, None),
+        ]
+        assert ["platform_prompt_id" in item for item in begun] == [reads, False]
+
+    run(rig, body)
+
+
 def test_only_the_platforms_own_prompts_mark_a_turn(rig: Rig) -> None:
     async def body(env: Any) -> None:
         pk = await setup(env)

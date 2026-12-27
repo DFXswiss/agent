@@ -520,6 +520,31 @@ def test_held_within_does_nothing_outside_a_block_or_for_another_connection(
     assert [stored.hash for stored in read_audit(writer)] == [HASH_1]
 
 
+def test_a_recheck_runs_under_the_lock_and_rolls_the_write_back(
+    writer: psycopg.Connection[Any], migrated_db: HubDatabase
+) -> None:
+    """`rechecked`: the check sees the transaction that appends, with the audit lock held; what it raises undoes the
+    write. Without a check, after the block and for an append that does not wait, nothing runs."""
+    seen: list[bool] = []
+
+    def refuse(connection: psycopg.Connection[Any]) -> None:
+        with migrated_db.connect(migrated_db.writer_role) as other:
+            row = other.execute(chain.TRY_AUDIT_LOCK, (chain.AUDIT_LOCK,)).fetchone()
+        seen.append(connection is writer and row == (False,))
+        raise RuntimeError("the state changed")
+
+    with chain.rechecked(refuse):
+        with pytest.raises(RuntimeError, match="the state changed"):
+            chain.append_audit(writer, ROW_1)
+        with chain.rechecked(None):
+            assert chain.append_audit(writer, ROW_1).seq == 1  # the refused row left no gap
+        found = chain.try_append_audits(writer, [ROW_2])
+        assert found is not None
+    assert seen == [True]
+    assert chain.append_audit(writer, ROW_1).seq == 3
+    assert verify_chain(writer).ok
+
+
 def test_a_held_row_is_checked_when_it_is_held(writer: psycopg.Connection[Any]) -> None:
     with writer.transaction(), chain.held(writer):
         with pytest.raises(AuditRowInvalid):

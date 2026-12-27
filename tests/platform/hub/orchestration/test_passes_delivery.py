@@ -113,6 +113,63 @@ def test_a_pass_waits_for_a_session_that_rests(hosted: Hosted, state: str) -> No
     assert len(hosted.listed()) == 1
 
 
+def begin(hosted: Hosted, prompt: str, session: str | None = None) -> None:
+    """The session began a turn with the platform prompt `prompt`, as its device's outbox reports it."""
+    outbox = hosted.crew.checkpoints.outbox
+    named = session or hosted.session
+    [(_seq, _status, error)] = outbox.statuses(
+        outbox.transition(outbox.position() + 1, named, "working", "platform_prompt", platform_prompt_id=prompt)
+    )
+    assert error is None
+
+
+def test_a_turn_with_the_prompt_of_a_pass_delivers_it_without_its_report(hosted: Hosted) -> None:
+    """The guest took the pass and the report failed: the claim of the order ends while the session works, and the pass
+    is neither cancelled nor are its events named again."""
+    task = hosted.watched()
+    hosted.turn(task, "idle")
+    hosted.sweep()
+    [found] = hosted.listed()
+    hosted.hub.clock.advance(40 * 60)
+    begin(hosted, found["prompt_id"])
+    row = hosted.row()
+    assert (row.pass_id, row.last_pass, row.last_session) == (None, UUID(found["id"]), UUID(hosted.session))
+    assert hosted.crew.main.read()["claim"]["expires_at"] == hosted.crew.later(minutes=45)
+    assert hosted.report(found["id"]) == (200, {"state": "delivered"})  # the report, late: it changes nothing
+    hosted.sweep(minutes=50)
+    assert (hosted.steps(), hosted.kept(task)) == (["ordered", "delivered"], None)
+
+
+def test_a_turn_with_another_prompt_or_of_another_session_delivers_no_pass(hosted: Hosted) -> None:
+    begin(hosted, uuid7())  # no pass is open
+    hosted.rest()
+    hosted.sweep()
+    [found] = hosted.listed()
+    begin(hosted, uuid7())
+    _task, other = hosted.crew.checkpoints.outbox.session()
+    hosted.desk.execute("UPDATE hub.session SET state = 'idle' WHERE id = %s", other)
+    begin(hosted, found["prompt_id"], other)
+    assert hosted.row().pass_id == UUID(found["id"])
+    # a newer session serves the orchestrator meanwhile
+    hosted.rest()
+    ended = hosted.session
+    hosted.replace()
+    hosted.desk.execute("UPDATE hub.session SET state = 'idle' WHERE id = %s", ended)
+    begin(hosted, found["prompt_id"], ended)
+    assert (hosted.row().pass_id, hosted.steps()) == (UUID(found["id"]), ["ordered"])
+
+
+def test_a_turn_with_the_prompt_of_a_cancelled_pass_loses_no_event(hosted: Hosted) -> None:
+    """The transition comes after the user paused: the events are open again, so the next pass names them once more."""
+    task = hosted.watched()
+    hosted.turn(task, "idle")
+    hosted.sweep()
+    [found] = hosted.listed()
+    hosted.steer("pause")
+    begin(hosted, found["prompt_id"])
+    assert (hosted.row().last_pass, hosted.kept(task)) == (None, "idle")
+
+
 def test_a_pass_waits_for_a_session_that_serves_its_tools(crew: Crew) -> None:
     hosted = Hosted(crew, connected=False)
     assert hosted.sweep() == 0

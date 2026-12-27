@@ -328,6 +328,9 @@ class SessionTransitionBody(Strict):
     the device cut."""
     prompt_event_id: Uuid7 | None = None
     """With `cut` and only then: the queue prompt that started the cut turn."""
+    platform_prompt_id: Uuid7 | None = None
+    """The platform prompt that began the turn, only with `working` and the reason `platform_prompt`
+    (`agent_hub.orchestration.delivery.taken`)."""
 
     @model_validator(mode="after")
     def _optional_fields(self) -> SessionTransitionBody:
@@ -343,8 +346,12 @@ class SessionTransitionBody(Strict):
                 "resync",
                 "restored_object",
                 "jobs",
+                "platform_prompt_id",
             ),
         )
+        begun = (self.state, self.reason) == ("working", "platform_prompt")
+        if self.platform_prompt_id is not None and not begun:
+            raise ValueError("only a turn of a platform prompt names it")
         if self.state == "failed" and {"wait_until", "dfx_choice"} & self.model_fields_set:
             raise ValueError("a failed session does not wait")
         if self.state != "failed" and "restored_object" in self.model_fields_set:

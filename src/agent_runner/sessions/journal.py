@@ -89,7 +89,7 @@ from agent_runner.guestlink.client import JournalRecord
 from agent_runner.model import gateways
 from agent_runner.sessions import moving, records
 from agent_runner.sessions.clip import cap, clip
-from agent_runner.sessions.events import fail, reports_restore, session_event
+from agent_runner.sessions.events import fail, reports_prompts, reports_restore, session_event
 from agent_runner.sessions.moving import move_end, moves_of
 from agent_runner.sessions.records import AGENT_READY, WAKE_REASONS, LocalSession
 from agent_runner.sync import outbox as deferred
@@ -415,6 +415,7 @@ async def _apply_state(
 ) -> None:
     state, reason, claude_id = _state_fields(record)
     fields: dict[str, object] = {}
+    extra: dict[str, object] | None = None
     if claude_id is not None and claude_id != session.claude_session_id:
         fields["claude_session_id"] = claude_id
     if state == "prompt_refused":
@@ -430,6 +431,8 @@ async def _apply_state(
             # the hub never counts a turn of the platform's own prompt or of typed text as a delivered prompt
             kind = await turn_reason(conn, session, record.body.get("prompt_id"))
             reason = kind or reason
+            if kind == PLATFORM_TURN and reports_prompts(journal.env):
+                extra = {"platform_prompt_id": record.body.get("prompt_id")}
             if session.depth == 0:
                 await _turn_began(journal, conn, session, record.body.get("prompt_id"), kind)
                 # every accepted prompt is a new turn, also typed text and a platform prompt (#2310)
@@ -446,7 +449,6 @@ async def _apply_state(
                 conn, outbox, session.id, reason, at=at, fields=fields, details=details, report_restore=report
             )
         else:
-            extra = None
             ending = await move_end(conn, journal.env.context, session.id) if target == "stopped" else None
             if ending is not None:
                 # a session released or cut for a move ends with `device_short` (and the cut), whoever reports it first

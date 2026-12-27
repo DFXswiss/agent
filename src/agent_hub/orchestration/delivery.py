@@ -9,8 +9,11 @@ order, and an event of a task the user reads no more is left out of the prompt. 
 last pass and renews the claim, so a pass handed over late still starts with the whole of it; `held` and `refused`
 leave it open.
 
-A pass is handed over once, but its events may be named twice: when the report of a pass the session took is lost and
-the pass is cancelled before the session rests again, they are open again. So none is ever lost.
+A lost report leaves nothing open: the transition with which the session begins the turn names its prompt
+(`PROMPT_REPORTS`), and the one of an open pass delivers it in that same transaction (`taken`); the device keeps the
+transition until the hub took it. So a pass the session works on is cancelled only when that transition comes after the
+claim expired or the user paused, or from a device whose runner names no prompt; its events are open again then and may
+be named twice. None is ever lost.
 
 The text names the cause, the IDs of the tasks and the kinds of their events (`text`). It carries no title and no text
 of a task, of GitHub or of a log.
@@ -39,6 +42,9 @@ from agent_hub.orchestration.holder import HOSTED
 Connection = psycopg.Connection[Any]
 KIND = "monitor"
 PROMPT_KIND = "orchestrator.pass"
+PROMPT_REPORTS = "platform_prompt_reports"
+"""The field of the device state, always true, that tells a runner that this hub reads `platform_prompt_id` of a
+`session_transition`; an older hub refuses the field."""
 LINE = "the platform starts a pass of the hosted orchestrator."
 NOTHING_NEW = "Nothing new in this pass."
 """The whole answer of a pass that found nothing: the runner sends exactly this text to no Telegram chat
@@ -156,6 +162,34 @@ def outcome(  # noqa: PLR0917 - one report of a device
     if outcome != "delivered":
         unchanged()
         return {"state": "open"}
+    _deliver(connection, device, user, row, session, now)
+    return {"state": "delivered"}
+
+
+_OPEN_OF = (
+    f"SELECT o.user_id, p.pass_id FROM hub.session s JOIN {ROWS} o ON o.task_id = s.task_id"
+    " JOIN hub.orchestrator_passes p ON p.user_id = o.user_id WHERE s.id = %s AND p.pass_id IS NOT NULL"
+)
+
+
+def taken(connection: Connection, device: UUID, session: UUID, prompt: UUID, now: datetime) -> None:
+    """The session began a turn with the platform prompt `prompt`: the open pass it is the prompt of is delivered
+    (module docstring), any other prompt changes nothing. The caller applied the transition, so it holds the session's
+    row, as every transition does before it takes the audit lock."""
+    found = connection.execute(_OPEN_OF, (session,)).fetchone()
+    if found is None or messages.stable_id(PROMPT_KIND, found[1]) != prompt:
+        return
+    user, key = found
+    connection.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))
+    row = passes.read_row(connection, user, lock=True)
+    if row.pass_id == key and notices.serving_owner(connection, user) == (session, device):
+        _deliver(connection, device, user, row, session, now)
+
+
+def _deliver(  # noqa: PLR0917 - one delivery
+    connection: Connection, device: UUID, user: UUID, row: passes.Row, session: UUID, now: datetime
+) -> None:
+    """The open pass of the locked `row` is the last one, and the claim starts anew with it."""
     connection.execute(
         "UPDATE hub.orchestrator_passes SET last_pass = pass_id, last_cause = cause, last_at = %s, last_session = %s,"
         " pass_id = NULL, cause = NULL, ordered_at = NULL, event_tasks = NULL, event_kinds = NULL, led_tasks = NULL"
@@ -165,6 +199,5 @@ def outcome(  # noqa: PLR0917 - one report of a device
     claim = store.claim(connection, user, now)
     if claim is not None and claim.holder == HOSTED:
         store.renew_claim(connection, user, HOSTED, now + passes.CLAIM, now)
-    detail: dict[str, Any] = {"pass_id": str(key), "cause": row.cause, "session_id": str(session)}
+    detail: dict[str, Any] = {"pass_id": str(row.pass_id), "cause": row.cause, "session_id": str(session)}
     passes.audit(connection, user, now, "delivered", ("device", device), **detail)
-    return {"state": "delivered"}

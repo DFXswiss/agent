@@ -27,7 +27,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
@@ -75,6 +75,9 @@ _HELD: ContextVar[tuple[psycopg.Connection[Any], list[AuditRow]] | None] = Conte
 """The connection of the open `held` block and the rows `hold` keeps for it (prepared, `_prepared`)."""
 MAX_DETAIL_KEYS = 32
 MAX_DETAIL_TEXT = 256
+Check = Callable[[psycopg.Connection[Any]], None]
+_RECHECK: ContextVar[list[Check] | None] = ContextVar("audit_recheck", default=None)
+"""The check of the open `rechecked` block, emptied at its end: a task that outlives the request keeps its context."""
 
 _TARGET_KIND_RE = re.compile(r"[a-z_]{1,32}")
 _TARGET_ID_RE = re.compile(r"[ -~]{1,128}")
@@ -294,6 +297,21 @@ def _prepared(row: AuditRow) -> AuditRow:
 
 
 @contextmanager
+def rechecked(check: Check | None) -> Iterator[None]:
+    """A block in which every `append_audits` runs `check` on its connection once it holds the audit lock: what the
+    check raises rolls the caller's transaction back. The lock is held until the commit, so what every change of the
+    checked state also does under the lock cannot change between the check and the commit. The request pipeline sets it
+    for the route of an orchestrator's write (`agent_hub.orchestration.gate`); None: no check inside the block."""
+    found = [] if check is None else [check]
+    token = _RECHECK.set(found)
+    try:
+        yield
+    finally:
+        found.clear()
+        _RECHECK.reset(token)
+
+
+@contextmanager
 def held(connection: psycopg.Connection[Any]) -> Iterator[None]:
     """A block of one transaction on `connection` in which `hold` keeps a row instead of appending it: the kept rows
     join the next append on that connection, before its own rows - so every row keeps its place in the chain -, and
@@ -461,6 +479,8 @@ def _append(
         head = reading.fetchone()
         if not wait and locked[1] is not True:
             return None
+        for check in (_RECHECK.get() or ()) if wait else ():
+            check(connection)
         seq, prev_hash = (0, None) if head is None else (int(head[0]), str(head[1]))
         for stored_row in stored_rows:
             seq += 1

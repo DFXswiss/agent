@@ -11,7 +11,9 @@ a device) sets `session.vm_id` unless that VM is known as another device's or an
 device without the feature `vm.choice` (one VM per workgroup), an open session without a VM takes the active VM of
 its device and workgroup (`handlers_vm.link_session_vm`). `wait_until` and `dfx_choice` (KOR-50) are stored with a
 `suspended` transition of reason `model_quota_exhausted` only. `jobs` (ADR-631 section 5) is stored for a child that
-runs on another device than its parent (`agent_hub.operations.remote.jobs`).
+runs on another device than its parent (`agent_hub.operations.remote.jobs`). `platform_prompt_id` names the platform
+prompt that began the turn: the open pass of a hosted orchestrator it belongs to is delivered with the transition
+(`agent_hub.orchestration.delivery.taken`).
 
 ADR-631: the `stopping` and `stopped` with `device_short` of a cut session name the cut turn's prompt
 (`prompt_event_id`, recorded by `apply`). Before the push takes the audit lock (`prepare`, called by
@@ -29,6 +31,7 @@ from uuid import UUID
 from agent_hub.capacity import rebalance
 from agent_hub.loki import claims
 from agent_hub.operations import remote
+from agent_hub.orchestration import delivery
 from agent_hub.outbox.base import ItemContext, PushContext, moment
 from agent_hub.outbox.bodies import RawItem, SessionTransitionBody
 from agent_hub.outbox.handlers_vm import chooses_vms, link_session_vm
@@ -98,6 +101,9 @@ def handle(item: ItemContext, body: SessionTransitionBody) -> None:
     # - only one that changed the state: the current state again (a resync report, `_rewait`) stores no model access
     if applied.changed:
         claims.answered(item.connection, item.device, body.session_id, body.state, item.origin_seq)
+    if body.platform_prompt_id is not None:
+        prompt = UUID(str(body.platform_prompt_id))
+        delivery.taken(item.connection, UUID(str(item.device)), UUID(session_id), prompt, item.now)
     if body.vm_id is not None:
         item.connection.execute(
             "UPDATE hub.session s SET vm_id = %s WHERE s.id = %s AND s.device_id = %s AND NOT EXISTS (SELECT 1"

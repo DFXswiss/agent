@@ -65,6 +65,11 @@ With write rights such a text could do harm, so the bound does not rest on the m
 - **What remains.**
   A deceived orchestrator could write a wrong or unwanted comment or issue, also one that carries text it read elsewhere into a public repository, or give a task a wrong prompt.
   The rules forbid carrying private content into another repository, no check can prove it, and the audit names each write.
+  It could also carry private text out in the address of a page it opens in the platform browser (`browser.open`, `browser_navigate`, `browser_tabs`: any http or https address of at most 4,096 characters) or in the words of a web search (`WebSearch`, where the session's model access offers it).
+  The profile allows both, because the orchestrator reads pages ([ADR-912](912-orchestrator-reads-code-and-web-pages.md)), and no check looks at what an address or a search carries.
+  What limits it: without the right `browser.input` it cannot click, type, submit, upload or run a script in a page, and the browser is a fresh VM without the user's sign-ins.
+  The task's record keeps each call afterwards, an address with its first 2,048 characters and a search with its first line of at most 256.
+  What does not limit it: the record stops nothing and may show a long text cut, and the rules on private content name comments and issues of other repositories, not addresses and searches.
   It could also write a standing instruction, the mission text, the repository list or the state (`mission instructions add`, `mission set`, `mission repositories add`).
   Such a write outlives the session and reaches the user's other orchestrator, which takes a stored standing instruction for an order of the user.
   The rules let it store as a standing instruction only what the user said in a prompt; no check can prove it, and no confirmation of the user comes first.

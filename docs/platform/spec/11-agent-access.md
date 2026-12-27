@@ -494,6 +494,7 @@ Where this specification still keeps a step from one side (§11a, ADR-1528 secti
 A user's local sessions and the hosted orchestrator have one mission and share one claim on its passes and the leads per task and per pull request.
 A local session declares its name (`--as`, `AGENT_PLATFORM_LEAD`, header `Agent-Lead`), since the sessions of one computer share one agent; the hub names the hosted orchestrator `hosted` itself.
 While one of them leads a task or a pull request, the request pipeline refuses every write of the others on it (`409 conflict` `led_by_other` with the holder and the end); `agent_hub.orchestration.gate` lists these writes, and a new route on a task or a pull request fails its test until it is listed.
+The write's own transaction judges the lead once more under the audit lock, so a lead handed over in between refuses the write as well.
 A note about a pull request (`pull.note`, ADR-2925) is none of these writes: it is a finding for the responsible task, changes nothing of the pull request and is accepted while another one leads it.
 A pull request's own lead decides, without one that of its task.
 The person in the web, an agent without a name and an ordinary session are never held back by a lead.
@@ -508,6 +509,9 @@ Only the holder of the claim runs passes: a pass takes or renews the claim for t
 An event of a task another orchestrator leads wakes nobody; the next pass only reports it.
 The prompt is fixed text of the platform with task IDs and event kinds.
 The report that a pass was handed over renews the claim, so a late pass still starts with the whole of it.
+When that report is lost, the transition with which the session begins the turn delivers the pass: it names the prompt (`platform_prompt_id`, [03-api.md](03-api.md) §6.1).
+A session the model quota suspended in a pass may go on after the claim expired: while another orchestrator holds the claim then, its writes on tasks and pull requests are refused `409 conflict` `claim_held`, until a person begins a turn of it.
+The hub does not see such a pass in a GitHub operation of the session or in a write that names no task and no pull request.
 A used-up model quota, credit or cost bound stops the passes: `mission passes show` names the reason and the next time, and the notification of the orchestrator's task tells the user as for every task.
 An event stays open meanwhile and goes with the first pass afterwards.
 

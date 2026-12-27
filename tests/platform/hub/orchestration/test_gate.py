@@ -3,18 +3,25 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from datetime import timedelta
 from typing import Any, get_args
+from uuid import UUID
 
 import pytest
 from pydantic import BaseModel
 
 from agent_hub.app import collect_routes, discovered_routers
 from agent_hub.crypto.ids import uuid7
+from agent_hub.db.pool import transaction
+from agent_hub.http import pipeline
 from agent_hub.http.routing import route_spec
 from agent_hub.http.writelog import WRITE_METHODS
 from agent_hub.orchestration.gate import EXEMPT, GUARDED
-from tests.platform.hub.merging.support import HEAD, pull, repo_id
+from agent_hub.orchestration.holder import HOSTED, Holder
+from agent_hub.orchestration.store import Target, hand_lead, take_claim
+from tests.platform.hub.merging.support import HEAD, grant, pull, repo_id
+from tests.platform.hub.orchestration.hosted_support import Hosted
 from tests.platform.hub.orchestration.support import Caller, Crew, refusal
 from tests.platform.hub.workflowruns.support import AGENT, FORK, Estate, Provider, sender
 
@@ -201,6 +208,123 @@ def test_the_next_orchestrator_works_on_after_a_handover_an_end_or_the_expiry(cr
         assert status == 200
         rows = crew.checkpoints.outbox.desk.rows("SELECT state FROM hub.task WHERE id = %s", scene.task)
         assert rows == [("closed",)]
+
+
+def meanwhile(monkeypatch: pytest.MonkeyPatch, act: Callable[[Any], object]) -> None:
+    """`act` commits a transaction of its own between the pipeline's check of a write and the write's transaction."""
+    first = pipeline.check_lead
+
+    def checked(context: Any, *request: Any) -> Any:
+        found = first(context, *request)
+        with transaction(context.pool) as connection:
+            act(connection)
+        return found
+
+    monkeypatch.setattr(pipeline, "check_lead", checked)
+
+
+@pytest.mark.parametrize("write", ["prompt", "merge", "close"])
+def test_a_lead_handed_over_after_the_first_check_refuses_the_old_holders_write(
+    crew: Crew, monkeypatch: pytest.MonkeyPatch, write: str
+) -> None:
+    """The write's own transaction judges the lead again: nothing of the old holder's write is stored, the refusal is
+    audited, and the same write of the new holder succeeds."""
+    scene, desk = crew.checkpoints.scene, crew.checkpoints.outbox.desk
+    task = pull(crew.checkpoints, NUMBER)
+    path, body, stored = {
+        "prompt": (
+            f"/v1/tasks/{task}/prompts",
+            {"event": scene.prompt(scene.writer, task)},
+            f"SELECT count(*) FROM hub.event WHERE task_id = '{task}' AND kind = 'prompt'",
+        ),
+        "merge": (
+            f"/v1/workgroups/{scene.wg}/merge-requests",
+            {
+                "repo": "DFXswiss/agent",
+                "number": NUMBER,
+                "base": "develop",
+                "head_sha": HEAD,
+                "idempotency_key": "key-of-the-handover",
+            },
+            "SELECT count(*) FROM hub.merge_request",
+        ),
+        "close": (
+            f"/v1/tasks/{task}/close",
+            {},
+            f"SELECT count(*) FROM hub.task WHERE id = '{task}' AND state = 'closed'",
+        ),
+    }[write]
+    assert grant(crew.checkpoints, crew.user)[0] == 200
+    before = desk.rows(stored)
+    assert crew.main.lead("set", {"task_id": task}, until=crew.later(hours=1))[0] == 200
+
+    def hand(connection: Any) -> None:
+        now = crew.hub.clock()
+        hand_lead(connection, UUID(crew.user), Target(task=UUID(task)), None, HOSTED, None, now, force=True)
+
+    with monkeypatch.context() as patched:
+        meanwhile(patched, hand)
+        answer = crew.main.send("POST", path, body, contract=False)
+    assert refusal(answer) == (409, "led_by_other", crew.hosted.holder)
+    assert desk.rows(stored) == before
+    assert len(crew.audited("request.refused")) == 1
+    crew.hub.clock.advance(1)
+    status, answered = crew.hosted.send("POST", path, body, contract=False)
+    assert status == 200, answered
+    assert desk.rows(stored) == [(before[0][0] + 1,)]
+
+
+def turn(hosted: Hosted, state: str, reason: str | None = None) -> None:
+    """The orchestrator's session goes to `state`, as its device reports it."""
+    hosted.hub.clock.advance(1)
+    outbox = hosted.crew.checkpoints.outbox
+    [(_seq, _status, error)] = outbox.statuses(
+        outbox.transition(outbox.position() + 1, hosted.session, state, reason)
+    )
+    assert error is None
+
+
+def close(crew: Crew) -> tuple[int, Any, Any]:
+    """The hosted orchestrator closes a task of its user."""
+    crew.hub.clock.advance(1)
+    return refusal(crew.hosted.send("POST", f"/v1/tasks/{crew.task()}/close", {}, contract=False))
+
+
+def test_a_pass_that_goes_on_after_its_claim_was_taken_writes_nothing(
+    crew: Crew, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The model quota suspends the session in a pass, the claim expires, and the runner lets the turn go on later. The
+    session writes while nobody holds the claim and is refused once another orchestrator does, also when that one takes
+    it between the two checks, until a person begins a turn."""
+    hosted = Hosted(crew)
+    assert close(crew) == (200, None, None)  # it had no pass yet
+    hosted.sweep()
+    hosted.passed()
+    turn(hosted, "working", "platform_prompt")
+    turn(hosted, "suspended", "model_quota_exhausted")
+    crew.hub.clock.advance(46 * 60)
+    turn(hosted, "resuming")
+    turn(hosted, "idle")
+    turn(hosted, "working", "platform_prompt")
+    assert crew.main.read()["claim"] is None
+    assert close(crew) == (200, None, None)
+
+    def taken(connection: Any) -> None:
+        now = crew.hub.clock()
+        holder = Holder(UUID(str(crew.main.agent)), "orchestrator")
+        take_claim(connection, UUID(crew.user), holder, now + timedelta(minutes=45), now)
+
+    with monkeypatch.context() as patched:
+        meanwhile(patched, taken)
+        assert close(crew) == (409, "claim_held", crew.main.holder)
+    assert close(crew) == (409, "claim_held", crew.main.holder)
+    assert crew.main.lead("set", {"task_id": crew.task()}, until=crew.later(hours=1))[0] == 200  # the holder works on
+    hosted.replace()  # a session that replaced it goes on with the same pass
+    turn(hosted, "working", "platform_prompt")
+    assert close(crew) == (409, "claim_held", crew.main.holder)
+    turn(hosted, "idle")
+    turn(hosted, "working")  # a person's prompt
+    assert close(crew) == (200, None, None)
 
 
 def test_the_own_lead_of_a_pull_request_leaves_its_task_free(crew: Crew) -> None:

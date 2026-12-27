@@ -7,15 +7,26 @@ task or a pull request the hub sees in the clear, `EXEMPT` every other write tha
 `tests/platform/hub/orchestration/test_gate.py` requires each route in one of them.
 
 A pull request's own lead decides; without one the lead of its task does. A write on a target another orchestrator leads
-is refused `409 conflict` with the reason `led_by_other`, the holder and the end. The check reads before the route's own
-transaction: a lead set in that short moment holds from the next write on.
+is refused `409 conflict` with the reason `led_by_other`, the holder and the end.
+
+The hosted orchestrator also loses these writes, with the reason `claim_held`, while it still works on a pass and
+another orchestrator holds the claim on the passes: a session the model quota suspended in a pass goes on by itself
+after the claim expired. It works on a pass until a person's prompt or typed text begins a turn of its task after the
+last pass was delivered (`_ON_PASS`); what a person orders it is no pass, so the claim holds none of it back. While
+nobody else holds the claim it goes on with the pass.
+
+The check runs twice: before the route, and once more inside each transaction of the route right after its audit row
+took the global audit lock (`agent_hub.audit.chain.rechecked`), which every guarded write appends before its commit.
+Every change of a lead or of the claim commits under the same lock, so one that changed hands since the first check
+refuses the write and rolls it back, and one that changes hands later comes after the write's commit. The targets are
+those the first check found: the write itself may remove the link they were found by.
 """
 
 from __future__ import annotations
 
 import json
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime
 from typing import Any
 from uuid import UUID
@@ -23,9 +34,11 @@ from uuid import UUID
 import psycopg
 from pydantic import ValidationError
 
+from agent_hub.audit.chain import Check
 from agent_hub.http.context import HubContext
-from agent_hub.orchestration.holder import Holder
-from agent_hub.orchestration.store import Lead, Target, held, leads_of
+from agent_hub.orchestration.holder import HOSTED, Holder
+from agent_hub.orchestration.store import Lead, Target, claim, held, leads_of
+from agent_hub.sessions.prompts import PLATFORM_TURN
 from agent_hub.workflowruns.models import RunRequest
 from agent_hub.workflowruns.target import pulls_of
 
@@ -50,12 +63,24 @@ _TASK_OF_PULL = (
 core repository, else the task of the newest link that names the pull request."""
 
 
+def _deciding(connection: Connection, user: UUID, target: Target) -> list[Target]:
+    """The targets whose lead decides for `target`, the first led one alone: a pull request, then its task."""
+    if target.task is not None:
+        return [target]
+    row = connection.execute(_TASK_OF_PULL, {"user": user, "repo": target.repo, "number": target.number}).fetchone()
+    return [target] if row is None or row[0] is None else [target, Target(task=row[0])]
+
+
+def _leads(connection: Connection, user: UUID, deciding: Sequence[Sequence[Target]], now: datetime) -> list[Lead]:
+    """The lead that decides for each of the targets, without those nobody leads."""
+    found = leads_of(connection, user, [target for order in deciding for target in order], now)
+    first = (next((found[target.key] for target in order if target.key in found), None) for order in deciding)
+    return [lead for lead in first if lead is not None]
+
+
 def lead_of_pull(connection: Connection, user: UUID, target: Target, now: datetime) -> Lead | None:
     """The lead that decides for a pull request: its own, else that of its task."""
-    row = connection.execute(_TASK_OF_PULL, {"user": user, "repo": target.repo, "number": target.number}).fetchone()
-    task = None if row is None or row[0] is None else Target(task=row[0])
-    found = leads_of(connection, user, [target] if task is None else [target, task], now)
-    return found.get(target.key) or (None if task is None else found.get(task.key))
+    return next(iter(_leads(connection, user, [_deciding(connection, user, target)], now)), None)
 
 
 def _task(value: object) -> list[Target]:
@@ -225,23 +250,49 @@ EXEMPT: Mapping[tuple[str, str], str] = {
 reason."""
 
 
+_ON_PASS = (
+    "SELECT 1 FROM hub.orchestrator_passes p JOIN hub.session b ON b.id = p.last_session WHERE p.user_id = %s"
+    " AND NOT EXISTS (SELECT 1 FROM hub.session s JOIN hub.session_transition t ON t.session_id = s.id"
+    " WHERE s.task_id = b.task_id AND s.depth = 0 AND t.state = 'working' AND t.received_at > p.last_at"
+    " AND t.reason IS DISTINCT FROM %s)"
+)
+"""Whether no person began a turn of the hosted orchestrator's task since its last pass was delivered, also in a session
+that replaced the one of the pass (module docstring)."""
+
+
+def _pass_lost(connection: Connection, user: UUID, now: datetime) -> None:
+    """Refuse the hosted orchestrator's write for a pass whose claim another orchestrator holds (module docstring)."""
+    current = claim(connection, user, now)
+    if current is None or current.holder == HOSTED:
+        return
+    if connection.execute(_ON_PASS, (user, PLATFORM_TURN)).fetchone() is not None:
+        raise held("claim_held", current.holder, current.expires_at)
+
+
 def check(  # noqa: PLR0917 - one write, as the pipeline holds it
     context: HubContext, user: UUID, holder: Holder, route: tuple[str, str], path: Mapping[str, Any], body: bytes
-) -> None:
-    """Refuse an orchestrator's write on a task or a pull request another orchestrator of the user leads."""
+) -> Check | None:
+    """Refuse an orchestrator's write on a task or a pull request another orchestrator of the user leads, and the hosted
+    one's for a pass it lost; the same check for the write's own transaction (module docstring), None when the write
+    names no target."""
     try:
         parsed = json.loads(body) if body else None
     except (ValueError, RecursionError):
         parsed = None  # it names no target; the path still does, and a route without a body would not refuse this one
     request: Request = (path, parsed)
-    now = context.clock()
+    deciding: list[list[Target]] = []
+
+    def again(connection: Connection) -> None:
+        now = context.clock()
+        for lead in _leads(connection, user, deciding, now):
+            if lead.holder != holder:
+                raise held("led_by_other", lead.holder, lead.until)
+        if holder == HOSTED:
+            _pass_lost(connection, user, now)
+
     with context.pool.connection() as connection:
-        targets = GUARDED[route](connection, request)
-        tasks = [target for target in targets if target.task is not None]
-        found = list(leads_of(connection, user, tasks, now).values()) if tasks else []
-        for target in targets:
-            lead = None if target.task is not None else lead_of_pull(connection, user, target, now)
-            found += [] if lead is None else [lead]
-    for lead in found:
-        if lead.holder != holder:
-            raise held("led_by_other", lead.holder, lead.until)
+        deciding += [_deciding(connection, user, target) for target in GUARDED[route](connection, request)]
+        if not deciding:
+            return None
+        again(connection)
+    return again

@@ -1,7 +1,7 @@
 """`agent_hub.outbox.bodies.SessionTransitionBody._optional_fields`, every branch: optional fields are left out, never
 null; a failed session does not wait; only a failed start names its restored checkpoint; a cut names its prompt and a
 prompt only a cut; only the stopping and the end of a session with `device_short` name a cut, without wait, choice or
-resync; `jobs` goes with a state that has not failed and not with a cut."""
+resync; `jobs` goes with a state that has not failed and not with a cut; only the turn of a platform prompt names it."""
 
 from __future__ import annotations
 
@@ -32,6 +32,7 @@ TAKEN = [
     pytest.param(_body(**{**CUT, "state": "stopping"}), id="cut stopping"),
     pytest.param(_body(state="idle", jobs=True), id="jobs"),
     pytest.param(_body(state="idle", jobs=False, resync=True), id="jobs ended with resync"),
+    pytest.param(_body(reason="platform_prompt", platform_prompt_id=PROMPT), id="platform prompt"),
 ]
 REFUSED = [
     *(
@@ -62,6 +63,9 @@ REFUSED = [
     pytest.param(_body(**CUT, resync=True), id="cut resyncs"),
     pytest.param(_body(state="failed", reason="vm_start_failed", jobs=True), id="jobs on failed"),
     pytest.param(_body(**CUT, jobs=False), id="jobs with a cut"),
+    pytest.param(_body(reason="platform_prompt", platform_prompt_id=None), id="platform prompt null"),
+    pytest.param(_body(platform_prompt_id=PROMPT), id="platform prompt of a person's turn"),
+    pytest.param(_body(state="idle", reason="platform_prompt", platform_prompt_id=PROMPT), id="platform prompt idle"),
 ]
 
 

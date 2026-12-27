@@ -24,7 +24,9 @@ A pass is one platform prompt to the session of the user's hosted orchestrator, 
 - Fixed text of the platform with task IDs and event kinds only; no title, no text of a task, of GitHub or of a log.
 - A suspended session whose VM lost the orchestrator tool gets no pass until something else resumes it; the state then names `claim_missing`, and its events stay open.
 - What keeps the session from a turn (used-up credit, the model quota, the urgency rule) keeps an ordered pass back too.
-- The events of a pass may be named twice, when its delivery report is lost and the pass is cancelled before the session rests; none is lost.
+- A pass is delivered by its report or, when that report is lost, by the transition with which the session begins the turn: it names the prompt (`platform_prompt_id`), and the device keeps it until the hub took it.
+- The events of a pass may be named twice only when that transition comes after the claim expired or the user paused, or from an older runner, which names no prompt; none is lost.
+- A session that goes on with a pass after a pause for the model quota is refused its writes on tasks and pull requests (`claim_held`) while another orchestrator holds the claim ([ORCHESTRATOR-CLAIM](ORCHESTRATOR-CLAIM.md)).
 - A session that ended is placed again for it as for a monitor notice (`monitor.orchestrator`), at most 3 times an hour, never after a person stopped it.
 
 ## Routes (`user`)
@@ -39,6 +41,10 @@ A pass is one platform prompt to the session of the user's hosted orchestrator, 
 
 ## Runner
 - The Telegram mirror sends the fixed answer `Nothing new in this pass.` to no chat; every other text goes out as before.
+- Device state: `platform_prompt_reports: true` - this hub reads `platform_prompt_id` of a `session_transition`; a hub of this change always sends it.
+- Outbox `session_transition`: optional `platform_prompt_id`, only with the state `working` and the reason `platform_prompt`, only to a hub that sends `platform_prompt_reports`.
+- Roll-out: hub first; a runner names no prompt to an older hub, and an older runner names none to this one, so both keep the report alone.
+- Fixtures: `valid/working-platform-prompt.json`, `invalid/platform-prompt-on-idle.json`.
 
 ## Tool
 - `mission passes show|pause|resume`.

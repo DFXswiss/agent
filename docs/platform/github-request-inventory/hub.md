@@ -505,6 +505,7 @@ Amended on 2026-12-26 (#3054): also the files of its pull are no longer read aga
 | H-102 | Once per blob SHA of a new migration |
 | H-104 | About 4 per head of an open pull request: waits, started, runs, ended; ≤ 60 per minute |
 | H-105 to H-110 | Once per head whose clean review names an earlier head; per pass ≤ 5 in and 5 outside the core repositories |
+| H-111, H-112 | One per request a user's agent stored, ≤ 20 per pass of 5 s |
 
 Notes to the formulas:
 

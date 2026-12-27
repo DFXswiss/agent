@@ -18,7 +18,7 @@
       "additionalProperties": false
     },
     "body_session_transition": {
-      "description": "session state change reported by the runner (03-api.md section 6.1); the third alternative is the stopping and the end of a session whose turn was cut for a move (ADR-631): stopping or stopped with device_short, cut and prompt_event_id",
+      "description": "session state change reported by the runner (03-api.md section 6.1); the third alternative is the stopping and the end of a session whose turn was cut for a move (ADR-631): stopping or stopped with device_short, cut and prompt_event_id; the fourth is a turn a platform prompt began, with that prompt",
       "oneOf": [
         {
           "type": "object",
@@ -205,6 +205,56 @@
             "at",
             "cut",
             "prompt_event_id"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "session_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "state": {
+              "type": "string",
+              "const": "working"
+            },
+            "reason": {
+              "type": "string",
+              "const": "platform_prompt"
+            },
+            "at": {
+              "$ref": "../common.json#/$defs/time"
+            },
+            "agent_version": {
+              "$ref": "../common.json#/$defs/version_text"
+            },
+            "model_access": {
+              "$ref": "../common.json#/$defs/model_access"
+            },
+            "model_id": {
+              "$ref": "../common.json#/$defs/model_id"
+            },
+            "claude_session_id_present": {
+              "type": "boolean"
+            },
+            "vm_id": {
+              "$ref": "../common.json#/$defs/vm_id"
+            },
+            "jobs": {
+              "type": "boolean",
+              "description": "as in the first alternative"
+            },
+            "platform_prompt_id": {
+              "$ref": "../common.json#/$defs/uuid",
+              "description": "the platform prompt the turn began with; only to a hub whose device state sends platform_prompt_reports. The prompt of an open pass of the hosted orchestrator delivers that pass (agent_hub.orchestration.delivery)"
+            }
+          },
+          "required": [
+            "session_id",
+            "state",
+            "reason",
+            "at",
+            "platform_prompt_id"
           ],
           "additionalProperties": false
         }
