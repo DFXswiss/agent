@@ -36,6 +36,7 @@ import { T0 } from '../core/log/world';
 import { keysAnswer } from '../core/release/key-pages';
 import { taskWorld } from '../core/tasks/world';
 import { appStandIn } from './app-stand-in';
+import { explained } from './explained';
 
 const RP = 'agent.dfx.swiss';
 const ORIGIN = 'https://agent.dfx.swiss';
@@ -352,6 +353,8 @@ describe('the approval page', () => {
     expect(screen.getAllByTestId('deploy.all.line')).toHaveLength(12);
     expect(screen.getAllByTestId('deploy.all.line')[11]).toHaveTextContent('sk-ecdsa-sha2-nistp256@openssh.com');
     expect(screen.getByTestId('deploy.count')).toHaveAttribute('data-count', '1');
+    expect(explained('deploy.count.info')).toContain('The device counts only the keys on its own list');
+    expect(explained('deploy.count.info')).toContain('You can give both signatures yourself');
     // no key signs a text that is not shown above it: the warning and every line of the request precede each button
     expect(screen.getByTestId('deploy.warning')).toBeVisible();
     const what = screen.getByTestId('deploy.lines.what');

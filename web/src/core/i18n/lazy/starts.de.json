@@ -1,6 +1,5 @@
 {
   "title": "Wer hat wen gestartet",
-  "intro": "Eine Linie von einer Session zu einer Session darunter bedeutet: Die obere Session hat die untere gestartet. Die Uhrzeit ist der Start der Session.",
   "loading": "Lade, wer wen gestartet hat …",
   "empty": "In den Aufgaben, die du lesen darfst, ist noch keine Session gestartet.",
   "reload": "Neu laden",
