@@ -3221,7 +3221,7 @@ The tables of `HISTORY`, with excluded (–), watched (w) and digested (#) colum
 `release_requested_at`, `release_closed_at`, `release_target`, `release_cut`, `release_event_id`, `release_outcome`,
 `release_need_mib`, whose every step `session_release` [AO] also holds; and the newest outside claim of
 `0108_outside_claims`: `outside_claimed_at`, `outside_claim_position`, which a new claim replaces and a later
-transition clears), `session_access` (every replaced access order of a session, `20261210163000_session_access_history`), `task` (update only, w `moved_at`,
+transition clears; and `state_reason`, which the next judgement of a waiting child replaces and its placement clears, `20261227221201_session_history_state_reason`), `session_access` (every replaced access order of a session, `20261210163000_session_access_history`), `task` (update only, w `moved_at`,
 `move_after_turn`: the move marks of `0103_task_move_marks`; a task is never deleted),
 `wg_placement`, `wg_vm_policy`, `logs_release` (a switch of the production-log release overwrites `enabled`, `set_by`,
 `set_at`; `0106_production_logs`), `task_mode` (w `reason`, `driver_state`), `monitor` (w `state`, `reason`,
