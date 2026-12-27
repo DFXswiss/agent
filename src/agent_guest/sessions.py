@@ -577,7 +577,8 @@ class _End:
     details: dict[str, Any]
     reason: str | None
     """The failure the unit's end itself names; None: only that the agent ended."""
-    at_limit: bool
+    rests: bool
+    """Whether an ``idle`` session rests instead of failing (``rests_at_limit``)."""
 
 
 @dataclass(eq=False)
@@ -1531,7 +1532,7 @@ class SessionManager:
                 ended = True
             session = self.context.state.session(session_id)
             if how is not None and not stopped and session is not None and session.state not in ENDED_STATES:
-                if how.at_limit and session.state == "idle":
+                if session.state == "idle" and how.rests:
                     self._rest(session)
                 else:
                     starting = session.state == "agent_starting"
@@ -2094,7 +2095,7 @@ class SessionManager:
             session = self.context.state.session(session_id)
             stopped = running.stopped or session_id in self._stopping
             if how is not None and session is not None and not stopped and session.state not in ENDED_STATES:
-                if session.state == "idle" and how.at_limit:
+                if session.state == "idle" and how.rests:
                     self._rest(session)
                 else:
                     early = elapsed < START_WINDOW_SECONDS
@@ -2119,7 +2120,7 @@ class SessionManager:
             sys.stderr.write(f"agent-guest-control: session {session_id} ended by the VM's out-of-memory killer\n")
         details = self._end_details(session_id, started_at, code, elapsed)
         # the bound of a main session's unit, not an end of its agent's work (`rests_at_limit`)
-        at_limit = (
+        rests = (
             code != SANDBOX_EXIT
             and not oom
             and rests_at_limit(details, self._meta(session_id).get("rest_at_limit") is True)
@@ -2131,7 +2132,7 @@ class SessionManager:
             # a short VM also within the start window: the start did not fail, so the checkpoint is not to blame
             # (`agent_start_failed` marks a restored checkpoint as a start failure)
             reason = "agent_exited" if vm_short else "oom"
-        return _End(details, reason, at_limit)
+        return _End(details, reason, rests)
 
     def _rest(self, session: Session) -> None:
         """(Under the lock.) No turn ran when the unit reached its lifetime: the session rests as after the runner's

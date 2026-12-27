@@ -4896,6 +4896,8 @@ covers that.
   - Items: none - fixed configuration of the second agent program and its stdio transport (ADR-1027)
 - Module: `src/agent_guest/codex_stdio.py`
   - Items: GU-04
+- Module: `src/agent_guest/codex_terminal.py`
+  - Items: none - carries the second agent program's terminal client to the running conversation over a local socket (ADR-544)
 - Module: `src/agent_guest/config.py`
   - Items: GU-16, GU-26, GU-29
 - Module: `src/agent_guest/contentfree.py`
@@ -5177,6 +5179,8 @@ covers that.
   - Items: AD-04
 - Module: `src/agent_guest/state.py`
   - Items: none - carries out assignment
+- Module: `src/agent_guest/terminal_pane.py`
+  - Items: none - opens and closes the terminal pane of a session of the second agent program (ADR-544)
 - Module: `src/agent_guest/ticker.py`
   - Items: none - thread scheduling mechanic
 - Module: `src/agent_guest/tmux.py`

@@ -46,6 +46,10 @@
     "agent_guest.codex_stdio": {
       "DEFAULT_TIMEOUT": "transport"
     },
+    "agent_guest.codex_terminal": {
+      "POLL_SECONDS": "transport",
+      "SEND_SECONDS": "transport"
+    },
     "agent_guest.control": {
       "POLL_SECONDS": "transport",
       "SWITCH_SECONDS": "physics"
@@ -121,6 +125,8 @@
       "Ticker.schedule": "format"
     },
     "agent_guest.tmux": {
+      "ATTEND_SECONDS": "transport",
+      "RESTART_SECONDS": "transport",
       "TIMEOUT": "physics"
     },
     "agent_guest.transcribe": {
