@@ -4,8 +4,10 @@ answer within 100 ms each at a volume like production's, all their statements to
 
 The estate is that of the scheduler's timing test (100,000 tasks, 520,000 main sessions on 300 devices); `CROWD` resting
 sessions of it stand on one connected device, more than the largest device held on 2026-12-26 (128), every second one
-suspended, each with `STEPS` transitions, so the statement reads the newest of many. For `delivered` every one of them
-took a turn up just before, after a long rest."""
+suspended, each with `STEPS` transitions, so the statement reads the newest of many. Every step to
+`working` names since when its session could have taken a prompt, as the hub stores it. For `delivered` every one of
+them took a turn up just before, after a long rest, and `LONG` of them have the longest history of production (933
+steps on 2026-12-25)."""
 
 from __future__ import annotations
 
@@ -26,6 +28,8 @@ from tests.platform.hub.tasks.support import Desk
 
 CROWD = 200
 STEPS = 40
+LONG = 5
+LONG_STEPS = 933
 
 
 @pytest.mark.timing
@@ -49,9 +53,10 @@ def test_the_late_prompts_are_measured_within_100_ms_at_production_volume(
     owner.execute("UPDATE hub.session SET device_id = %s WHERE id = ANY(%s)", (device, crowd))
     owner.execute("UPDATE hub.session SET state = 'suspended' WHERE id = ANY(%s)", (crowd[::2],))
     owner.execute(
-        "INSERT INTO hub.session_transition (session_id, seq, state, at, received_at)"
+        "INSERT INTO hub.session_transition (session_id, seq, state, at, received_at, ready_since)"
         " SELECT s.id, n, CASE WHEN n %% 2 = 0 THEN 'idle' ELSE 'working' END, %(old)s + n * interval '1 minute',"
-        " %(old)s + n * interval '1 minute' FROM unnest(%(ids)s::uuid[]) s(id), generate_series(1, %(steps)s) n",
+        " %(old)s + n * interval '1 minute', CASE WHEN n %% 2 = 1 THEN %(old)s END"
+        " FROM unnest(%(ids)s::uuid[]) s(id), generate_series(1, %(steps)s) n",
         {"old": now - timedelta(hours=3), "ids": crowd, "steps": STEPS},
     )
     desk.hub.clock.advance(1)
@@ -68,12 +73,21 @@ def test_the_late_prompts_are_measured_within_100_ms_at_production_volume(
         after = load.online_after(now, 30)
         assert delivery.measure(connection, now, after) == {str(device): delivery.Waits(1, 60.0)}
         figures = {"delivery.measure": _slowest(lambda: delivery.measure(connection, now, after))}
+    # the steps between: every session's last one before the turn, all of them for the long histories
+    owner.execute(
+        "INSERT INTO hub.session_transition (session_id, seq, state, at, received_at, ready_since)"
+        " SELECT s.id, n, CASE WHEN n %% 2 = 0 THEN 'working' ELSE 'idle' END, %(old)s, %(old)s,"
+        " CASE WHEN n %% 2 = 0 THEN %(old)s::timestamptz END"
+        " FROM unnest(%(ids)s::uuid[]) WITH ORDINALITY s(id, place), generate_series(%(first)s, %(last)s) n"
+        " WHERE n = %(last)s OR s.place <= %(long)s",
+        {"old": now - timedelta(hours=2), "ids": crowd, "first": STEPS + 1, "last": LONG_STEPS, "long": LONG},
+    )
     # a new process reads one interval and the overlap back
     since, taken_at = delivery.State().since(now), now - timedelta(seconds=delivery.INTERVAL_SECONDS)
     owner.execute(
-        "INSERT INTO hub.session_transition (session_id, seq, state, at, received_at)"
-        " SELECT s.id, %(seq)s, 'working', %(at)s, %(at)s FROM unnest(%(ids)s::uuid[]) s(id)",
-        {"seq": STEPS + 1, "at": taken_at, "ids": crowd},
+        "INSERT INTO hub.session_transition (session_id, seq, state, at, received_at, ready_since)"
+        " SELECT s.id, %(seq)s, 'working', %(at)s, %(at)s, %(old)s FROM unnest(%(ids)s::uuid[]) s(id)",
+        {"seq": LONG_STEPS + 1, "at": taken_at, "ids": crowd, "old": now - timedelta(hours=2)},
     )
     owner.execute("UPDATE hub.session SET active_at = %s WHERE id = ANY(%s)", (taken_at, crowd))
     owner.execute(

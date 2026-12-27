@@ -15,6 +15,7 @@ import pytest
 
 from agent_hub.billing import credit
 from agent_hub.capacity import room, starts
+from agent_hub.models import moves
 from agent_hub.operations import placement
 from agent_hub.scheduler import delivery, health, jobs, load
 from agent_hub.scheduler.core import Candidate, Placement, choose
@@ -522,6 +523,72 @@ def test_what_no_runner_delayed_is_no_late_delivery(two: Desk) -> None:
     assert taken(two, began) == {other.id: delivery.Waits(1, 60.0)}
     two.offline(other)
     assert taken(two, began) == {}
+
+
+@pytest.mark.parametrize("then", ["failed", "stopped", "paused", "ordered", "connected"])
+def test_what_follows_a_late_delivery_does_not_hide_it(two: Desk, then: str) -> None:
+    """Review 2 of #3212: a session that failed two seconds after it took its prompt was read no more, and a pause, an
+    order or a connection after the delivery passed for the end of a hold before it."""
+    task, session = two.started()
+    device = placed_on(two, session)
+    two.walk(session, *READY, "working", "idle", device=device)
+    pass_time(two, 600)
+    began = two.hub.clock()
+    assert two.prompt(two.scene.writer, task).status_code == 200
+    pass_time(two, 14)
+    two.transition(session, "working", device=device)
+    pass_time(two, 2)
+    now = two.hub.clock()
+    if then == "failed":
+        two.transition(session, "failed", "agent_exited", device=device)
+    elif then == "stopped":
+        two.walk(session, "idle", "stopping", "stopped", device=device)
+    elif then == "paused":
+        two.transition(session, "idle", device=device)
+        wait = (now + timedelta(hours=1), False)
+        two.transition(session, "suspended", "model_quota_exhausted", device=device, wait=wait)
+    elif then == "ordered":
+        order_waits(two, session)
+    else:
+        two.execute("UPDATE hub.device_presence SET connected_at = %s WHERE device_id = %s", now, device.id)
+    assert taken(two, began) == {device.id: delivery.Waits(1, 14.0)}
+
+
+@pytest.mark.parametrize("hold", ["lifted before", "lifted meanwhile", "still held", "paid meanwhile"])
+def test_a_session_resumed_from_a_quota_pause_counts_from_the_end_of_its_hold(two: Desk, hold: str) -> None:
+    """Review 2 of #3212: the reason `model_quota_exhausted` outlives the wait, so no resume from such a pause counted.
+    The resume itself overwrites when the wait was lifted."""
+    task, session = two.started()
+    device = placed_on(two, session)
+    two.walk(session, *READY, "working", "idle", device=device)
+    began = two.hub.clock()
+    wait = (began + timedelta(hours=1), False)
+    two.transition(session, "suspended", "model_quota_exhausted", device=device, wait=wait)
+
+    def lift() -> None:
+        with two.hub.pool.connection() as connection, connection.transaction():
+            assert moves.wait(connection, UUID(session), None, False, two.hub.clock())
+
+    pass_time(two, 60)
+    if hold in ("lifted before", "paid meanwhile"):
+        lift()
+    pass_time(two, 60)
+    assert two.prompt(two.scene.writer, task).status_code == 200
+    pass_time(two, 60)
+    if hold == "lifted meanwhile":
+        lift()
+    elif hold == "paid meanwhile":
+        two.execute(
+            "INSERT INTO hub.credit_entry (org_id, n, at, kind, amount_micro_usd, balance_micro_usd, reason, actor)"
+            " SELECT org_id, (SELECT COALESCE(max(e.n), 0) + 1 FROM hub.credit_entry e WHERE e.org_id = s.org_id), %s,"
+            " 'manual', 1, 1, NULL, 'operator' FROM hub.session s WHERE s.id = %s",
+            two.hub.clock(),
+            session,
+        )
+    pass_time(two, 14)
+    two.transition(session, "resuming", device=device)
+    waited = {"lifted before": 74.0, "lifted meanwhile": 14.0, "paid meanwhile": 14.0}.get(hold)
+    assert taken(two, began) == ({} if waited is None else {device.id: delivery.Waits(1, waited)})
 
 
 def test_a_child_whose_first_instruction_came_late_counts(two: Desk) -> None:

@@ -72,7 +72,7 @@ from agent_hub.capacity import rebalance, room
 from agent_hub.contexts import start_failures
 from agent_hub.errors import HubError
 from agent_hub.models.families import FAMILIES
-from agent_hub.scheduler import load
+from agent_hub.scheduler import delivery, load
 from agent_hub.sessions import child_retry, failover, model_retry, prompts, recovery, retry, rows
 from agent_hub.sessions.derive import (
     ALLOWED,
@@ -143,13 +143,14 @@ _FAMILY_OF = (
 )
 """SQL: the family of the reported model access (`k.model_access`), NULL when none is reported."""
 _STORE_ALL = (
-    "INSERT INTO hub.session_transition (session_id, seq, state, reason, at, received_at, reported_by)"
+    "INSERT INTO hub.session_transition (session_id, seq, state, reason, at, received_at, reported_by, ready_since)"
     " SELECT k.id, (SELECT COALESCE(MAX(t.seq), 0) + 1 FROM hub.session_transition t WHERE t.session_id = k.id),"
-    " k.state, k.reason, k.at, k.received_at, k.reported_by FROM unnest(%b::uuid[], %b::text[], %b::text[],"
+    " k.state, k.reason, k.at, k.received_at, k.reported_by, {ready} FROM unnest(%b::uuid[], %b::text[], %b::text[],"
     " %b::timestamptz[], %b::timestamptz[], %b::uuid[]) WITH ORDINALITY AS k(id, state, reason, at, received_at,"
-    " reported_by, n) ORDER BY k.n"
+    " reported_by, n) JOIN hub.session s ON s.id = k.id ORDER BY k.n"
 )
-"""The transitions of several sessions (each once) in one statement, each after the session's newest."""
+"""The transitions of several sessions (each once) in one statement, each after the session's newest. Before the session
+rows change (`_UPDATE_ALL`): `{ready}` reads them (`agent_hub.scheduler.delivery.READY_SINCE_SQL`)."""
 _UPDATE_ALL = (
     "UPDATE hub.session s SET state = k.state, state_reason = k.reason, active_at = k.received_at,"
     " ready_at = CASE WHEN k.state = 'prompt_delivering' THEN COALESCE(s.ready_at, k.received_at) ELSE s.ready_at END,"
@@ -305,7 +306,7 @@ def record_all(
     sets = [each.state == SUSPENDED and each.reason == MODEL_QUOTA for each in steps]
     ends = [each.state in FINAL for each in steps]
     connection.execute(
-        _STORE_ALL,
+        _STORE_ALL.format(ready=delivery.ready_since_sql()),
         (
             sessions,
             [each.state for each in steps],
