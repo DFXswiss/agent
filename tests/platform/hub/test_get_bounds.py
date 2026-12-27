@@ -221,6 +221,7 @@ BOUNDS: dict[str, str] = {
     "/v1/me/agents": "structural: the user's agents (each one a confirmed pairing)",
     # HOME-TOTALS: one entry per membership, complete like the memberships of `GET /v1/me`
     "/v1/me/attention/summary": "structural: one summary per org of the user's memberships and their sums",
+    "/v1/me/open-steps": "paged",  # ADR-2911: `before` and `limit` (1 to 100)
     "/v1/me/tasks/counts": "structural: seven counters and a total of the dashboard over the user's orgs (ADR-108)",
     "/v1/me/audit": "paged",
     "/v1/me/bundles/recovery": ONE,
@@ -320,7 +321,8 @@ BOUNDS: dict[str, str] = {
     "/v1/orgs/{org}/audit/verify": "structural: a summary of the chain",
     "/v1/orgs/{org}/billing": (
         "structural: the newest 100 credit entries (credits_truncated when cut), 30 days and one row per workgroup of"
-        " the org"
+        " the org; with `limit` at most that many rows of each list, with `part` one page of one list"
+        " (contracts/changes/LISTS-BILLING.md)"
     ),
     "/v1/orgs/{org}/catch-up": KEYS,
     # ADR-906 section 1 (WM-02), agent_hub.workflows.store: the stored bounds, archived objects included
@@ -391,7 +393,10 @@ BOUNDS: dict[str, str] = {
     # ADR-906 section 5 (WM-09), agent_hub.dates.timeline: `cursor` and `limit` (PAGE_MAX 100), at most 1000 links
     "/v1/orgs/{org}/topics/{topic}/timeline": "paged",
     # ADR-477 section 7: the operator adds entries one by one with their source
-    "/v1/orgs/{org}/market-prices": "structural: the platform's market price list (administrative set)",
+    "/v1/orgs/{org}/market-prices": (
+        "structural: the platform's market price list (administrative set); with `before` or `limit` one page of it"
+        " (contracts/changes/LISTS-BILLING.md)"
+    ),
     # ADR-1010: every person with people=all (agent_hub.costs.read.PEOPLE_MAX), 1000 tasks and models
     "/v1/orgs/{org}/costs": "capped:10000",
     # ADR-1010: 50 tasks a page (PAGE_MAX, after `before`), at most 1000 models (MODELS_MAX)

@@ -334,17 +334,19 @@ For both:
 A release gate on GitHub cannot read the hub, so the hub writes the result of each review a person started on the head of the release pull request (`agent_hub.release.record_status`, the job `release.records`).
 
 - Each finished review becomes one commit status on exactly the head it is of: `release record / release review` or `release record / Cloudflare security review`.
-  Its state is `success` for a passed review and `failure` for a failed one, and its link is the page of the pull request.
+  Its state is `success` for a passed review and `failure` for a failed one, and its link is the page of the pull request the review was started from.
 - The status says only passed or failed.
   The count of the findings and the text of the review never reach GitHub.
 - Who may have a review recorded is decided here alone: a person with a live grant to merge the repository into `main`, which a merge manager gives and takes back.
   No list of logins on GitHub, such as an Actions variable, takes part.
-- The job writes the newest finished review of each type at the present head of every open release pull request of a coordinated repository.
+- The job writes the finished review of each type that decides at the present head of every open release pull request of a coordinated repository.
   A result of an older head is written when the pull request returns to that head.
 - A status GitHub did not take is sent again, first after 30 seconds and then after growing waits of at most 15 minutes.
   `posted_at` of the review is the time of the pass in which GitHub took it, so a restart of the hub loses none.
-- Right before each status is sent the job reads again whether its review is still the newest of the present head; an older result is not sent.
+- Right before each status is sent the job reads again whether its review still decides at the present head; a result that no longer does is not sent.
 - A status belongs to the commit: another release pull request into the same base with exactly the same head finds the result there already.
+  So the reviews of the commit count together, whichever pull request they were started from.
+  Reviews of two pull requests can overlap: a pass counts only when no review of the commit failed after the pass was started, so only a review started after a failure takes the failure away.
 - DFX Agent's App writes it with the operation `status.release`, which writes these two statuses and nothing else ([ADR-1759](adr/1759-one-github-app-for-dfx-agent.md) section 3).
 
 What a gate that reads them has to do:
