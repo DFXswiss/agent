@@ -122,6 +122,7 @@ def judge(reviewed: str, head: str, base: str) -> dict[str, Any]:
         and not (file.previous is None and own_change.automatic(*(content(place, file.name) for place in places)))
     ]
     changed += [name for name in found.merged if not own_change.automatic(*(content(place, name) for place in places))]
+    changed += [name for name in found.removed if entry(places[2], name) is not None]
     for name in found.lists:
         (kept if own_change.rows_kept(*(content(place, name) for place in places)) else changed).append(name)
     if changed:

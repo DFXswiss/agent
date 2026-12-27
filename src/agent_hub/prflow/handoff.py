@@ -9,7 +9,7 @@ An outcome per intent:
 
 - `needs_person`: a release step (`needs_person` true). The queue refuses a release base for the hub's own paths, and a
   release stays a person's request through the Agent; nothing is called.
-- `unlinked`: no task links the pull request (`hub.core_pull_task`), so it has no workgroup; it stays a person's
+- `unlinked`: no open task links the pull request (`hub.core_pull_task`), so it has no workgroup; it stays a person's
   request.
 - `enqueued`: the queue took the request, or answered the first request of the same key (a repeated pass).
 - `refused:<reason>`: the queue refused it - `not_open`, `base_mismatch`, `stale_head` (the reader's row moved since the
@@ -34,12 +34,13 @@ from agent_hub.merging import requests
 from .plan import Intent
 from .store import Pull
 
-ORIGIN = "coordinator"
+ORIGIN = requests.COORDINATOR
 _WORKGROUP = (
     "SELECT t.wg_id FROM hub.core_pull_task ct JOIN hub.task t ON t.id = ct.task_id"
-    " WHERE ct.repo_id = %s AND ct.number = %s ORDER BY ct.at DESC, ct.id DESC LIMIT 1"
+    " WHERE ct.repo_id = %s AND ct.number = %s AND t.state <> 'closed' ORDER BY ct.at DESC, ct.id DESC LIMIT 1"
 )
-"""The workgroup of the newest task linked to the pull request."""
+"""The workgroup of the newest open task linked to the pull request: a closed task orders no merge, as auto-merge takes
+no link of one (`agent_hub.automerge.store.Link.candidate`)."""
 
 
 def workgroup(connection: Any, pull: Pull) -> UUID | None:
