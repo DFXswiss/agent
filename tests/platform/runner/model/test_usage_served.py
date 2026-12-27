@@ -366,7 +366,7 @@ CREATED = datetime(2025, 1, 1, tzinfo=UTC)
     ],
 )
 def test_the_first_record_of_a_session_from_before_the_set_was_kept(
-    store_dsn: str, tmp_path: Path, given: dict[str, Any], cached: str, change: str | None, expected: dict[str, Any]
+    store_dsn: str, tmp_path: Path, *, given: dict[str, Any], cached: str, change: str | None, expected: dict[str, Any]
 ) -> None:
     """A session with NULL `held_records` on its first order, whose guest names no record: the owner's own record counts
     only when it was made before the session, so it is the one the session began on."""
