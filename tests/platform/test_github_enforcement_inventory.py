@@ -284,6 +284,7 @@ def test_no_finding_asks_for_a_change_of_a_role_a_key_or_a_setting() -> None:
         "collaborators": ok([{"login": "p", "type": "User", "role_name": "write"}]),
         "teams": ok([{"slug": "dev", "permission": "push"}]),
         "keys": ok([{"id": 2, "read_only": False}]),
+        "ruleset_details": {"2": ok({**UPDATE, "bypass_actors": [HUB]})},
     }
     members = ok([{"login": "a"}, {"login": "b"}, {"login": "c"}])
     snapshot = {**snapshot_of(repo, org), "outage_team": {"slug": "o", "team": ok({"id": TEAM}), "members": members}}
